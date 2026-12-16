@@ -855,10 +855,11 @@ Repeatable `--module-only <provider.so>` (profile, trace and run)
 turns discovery scanning off entirely: exactly the listed provider
 files are pinned before startup, and no process is enumerated or
 scanned (`scan_ms` reads `0`). File probes on a listed inode fire for
-any process that maps it — including processes started after the
-capture — under the command's usual scope (`--system`, `--pid` or
-`--cgroup`), so a workload that loads a listed file mid-capture is
-covered; a provider that is never listed is never observed. Under
+any process in the command's scope that maps it, including processes
+started after the capture began; this works the same with `--system`,
+`--pid` and `--cgroup`. A workload that loads a listed file
+mid-capture is therefore covered; a provider that is never listed is
+never observed. Under
 `run`, the listed files pin and attach before the started command is
 released from its start pause, and no settlement scan of the child's
 mappings runs. The one whole-system walk that still runs is the

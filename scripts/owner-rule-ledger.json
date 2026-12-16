@@ -9784,8 +9784,8 @@
     "--pid",
     "--cgroup"
    ],
-   "sentence": "File probes on a listed inode fire for any process that maps it — including processes started after the capture — under the command's usual scope (`--system`, `--pid` or `--cgroup`), so a workload that loads a listed file mid-capture is covered; a provider that is never listed is never observed.",
-   "sha256": "25f1f803de5bb26c2f6e3d509b2558058c2c4a6e25bcaf618bb1015038d4426c",
+   "sentence": "File probes on a listed inode fire for any process in the command's scope that maps it, including processes started after the capture began; this works the same with `--system`, `--pid` and `--cgroup`.",
+   "sha256": "a4b6e80ff90f5b3a85679354d1de980aab9a7638da5a254aea26ad0e1f70222a",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
    "count": 1
@@ -9829,7 +9829,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 873,
+   "line": 874,
    "triggers": [
     "run"
    ],
@@ -9841,7 +9841,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 897,
+   "line": 898,
    "triggers": [
     "--module",
     "--max-scan-pids"
@@ -9854,7 +9854,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 905,
+   "line": 906,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -9867,7 +9867,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 905,
+   "line": 906,
    "triggers": [
     "--cgroup"
    ],
@@ -9879,7 +9879,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 932,
+   "line": 933,
    "triggers": [
     "run"
    ],
@@ -9891,7 +9891,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 944,
+   "line": 945,
    "triggers": [
     "--pid",
     "run",
@@ -9905,7 +9905,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 944,
+   "line": 945,
    "triggers": [
     "at-a-time"
    ],
@@ -9917,7 +9917,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 944,
+   "line": 945,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -9931,7 +9931,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 944,
+   "line": 945,
    "triggers": [
     "--cgroup",
     "--module"
@@ -9944,7 +9944,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 944,
+   "line": 945,
    "triggers": [
     "--cgroup"
    ],
@@ -9956,7 +9956,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 944,
+   "line": 945,
    "triggers": [
     "run"
    ],
@@ -9968,7 +9968,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 944,
+   "line": 945,
    "triggers": [
     "--cgroup"
    ],
@@ -9980,7 +9980,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 944,
+   "line": 945,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -9992,7 +9992,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1035,
+   "line": 1036,
    "triggers": [
     "run"
    ],
@@ -10004,7 +10004,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1035,
+   "line": 1036,
    "triggers": [
     "run"
    ],
@@ -10016,7 +10016,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1035,
+   "line": 1036,
    "triggers": [
     "run"
    ],
@@ -10028,7 +10028,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1035,
+   "line": 1036,
    "triggers": [
     "run"
    ],
@@ -10040,7 +10040,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1035,
+   "line": 1036,
    "triggers": [
     "run"
    ],
@@ -10052,7 +10052,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1035,
+   "line": 1036,
    "triggers": [
     "run"
    ],
@@ -10064,7 +10064,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1035,
+   "line": 1036,
    "triggers": [
     "run"
    ],
@@ -10076,7 +10076,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1121,
+   "line": 1122,
    "triggers": [
     "run",
     "--module"
@@ -10089,7 +10089,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1131,
+   "line": 1132,
    "triggers": [
     "run"
    ],
@@ -10101,7 +10101,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1158,
+   "line": 1159,
    "triggers": [
     "run"
    ],
@@ -10113,7 +10113,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1166,
+   "line": 1167,
    "triggers": [
     "run"
    ],
@@ -10125,7 +10125,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1166,
+   "line": 1167,
    "triggers": [
     "run"
    ],
@@ -10137,7 +10137,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1166,
+   "line": 1167,
    "triggers": [
     "run"
    ],
@@ -10149,7 +10149,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1166,
+   "line": 1167,
    "triggers": [
     "run"
    ],
@@ -10161,7 +10161,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1166,
+   "line": 1167,
    "triggers": [
     "run"
    ],
@@ -10173,7 +10173,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1255,
+   "line": 1256,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -10185,7 +10185,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1255,
+   "line": 1256,
    "triggers": [
     "--cgroup"
    ],
@@ -10197,7 +10197,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1268,
+   "line": 1269,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -10209,7 +10209,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1268,
+   "line": 1269,
    "triggers": [
     "--cgroup"
    ],
@@ -10221,7 +10221,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1312,
+   "line": 1313,
    "triggers": [
     "--module"
    ],
@@ -10233,7 +10233,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1362,
+   "line": 1363,
    "triggers": [
     "run"
    ],
@@ -10245,7 +10245,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1405,
+   "line": 1406,
    "triggers": [
     "run"
    ],
@@ -10257,7 +10257,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1432,
+   "line": 1433,
    "triggers": [
     "--pid"
    ],
@@ -10269,7 +10269,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1441,
+   "line": 1442,
    "triggers": [
     "--pid",
     "run"
@@ -10282,7 +10282,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1457,
+   "line": 1458,
    "triggers": [
     "idle"
    ],
@@ -10294,7 +10294,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1457,
+   "line": 1458,
    "triggers": [
     "--cgroup"
    ],
@@ -10306,7 +10306,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1492,
+   "line": 1493,
    "triggers": [
     "narrow"
    ],
@@ -10318,7 +10318,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1503,
+   "line": 1504,
    "triggers": [
     "idle",
     "concurrency"
@@ -10331,7 +10331,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1512,
+   "line": 1513,
    "triggers": [
     "--pid"
    ],
@@ -10343,7 +10343,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1512,
+   "line": 1513,
    "triggers": [
     "--cgroup"
    ],
@@ -10355,7 +10355,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -10369,7 +10369,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "run"
    ],
@@ -10381,7 +10381,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "--pid"
    ],
@@ -10393,7 +10393,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "--module"
    ],
@@ -10405,7 +10405,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "run"
    ],
@@ -10417,7 +10417,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "run"
    ],
@@ -10429,7 +10429,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "run"
    ],
@@ -10441,7 +10441,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -10455,7 +10455,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "--pid"
    ],
@@ -10467,7 +10467,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "run"
    ],
@@ -10479,7 +10479,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "narrow",
     "--module"
@@ -10492,7 +10492,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "run",
     "--module"
@@ -10505,7 +10505,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "run"
    ],
@@ -10517,7 +10517,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "run"
    ],
@@ -10529,7 +10529,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "run"
    ],
@@ -10541,7 +10541,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "--module"
    ],
@@ -10553,7 +10553,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "run"
    ],
@@ -10565,7 +10565,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "narrow",
     "--module"
@@ -10578,7 +10578,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "run"
    ],
@@ -10590,7 +10590,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "--pid"
    ],
@@ -10602,7 +10602,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1533,
+   "line": 1534,
    "triggers": [
     "run"
    ],
@@ -10614,7 +10614,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1845,
+   "line": 1846,
    "triggers": [
     "overlap"
    ],
@@ -10626,7 +10626,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1952,
+   "line": 1953,
    "triggers": [
     "run"
    ],
@@ -10638,7 +10638,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1990,
+   "line": 1991,
    "triggers": [
     "run"
    ],
@@ -10650,7 +10650,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 1995,
+   "line": 1996,
    "triggers": [
     "--pid"
    ],
@@ -10662,7 +10662,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2041,
+   "line": 2042,
    "triggers": [
     "run"
    ],
@@ -10674,7 +10674,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2041,
+   "line": 2042,
    "triggers": [
     "quiet"
    ],
@@ -10686,7 +10686,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2063,
+   "line": 2064,
    "triggers": [
     "--cgroup"
    ],
@@ -10698,7 +10698,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2063,
+   "line": 2064,
    "triggers": [
     "--cgroup"
    ],
@@ -10710,7 +10710,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2063,
+   "line": 2064,
    "triggers": [
     "run"
    ],
@@ -10722,7 +10722,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2063,
+   "line": 2064,
    "triggers": [
     "run"
    ],
@@ -10734,7 +10734,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2063,
+   "line": 2064,
    "triggers": [
     "run"
    ],
@@ -10746,7 +10746,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2063,
+   "line": 2064,
    "triggers": [
     "run"
    ],
@@ -10758,7 +10758,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2216,
+   "line": 2217,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -10772,7 +10772,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2216,
+   "line": 2217,
    "triggers": [
     "--pid"
    ],
@@ -10784,7 +10784,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2216,
+   "line": 2217,
    "triggers": [
     "--pid"
    ],
@@ -10796,7 +10796,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2216,
+   "line": 2217,
    "triggers": [
     "run"
    ],
@@ -10808,7 +10808,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2216,
+   "line": 2217,
    "triggers": [
     "quiet"
    ],
@@ -10820,7 +10820,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2216,
+   "line": 2217,
    "triggers": [
     "--pid"
    ],
@@ -10832,7 +10832,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2216,
+   "line": 2217,
    "triggers": [
     "run"
    ],
@@ -10844,7 +10844,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2216,
+   "line": 2217,
    "triggers": [
     "--cgroup",
     "run"
@@ -10857,7 +10857,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2216,
+   "line": 2217,
    "triggers": [
     "--pid"
    ],
@@ -10869,7 +10869,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2216,
+   "line": 2217,
    "triggers": [
     "run"
    ],
@@ -10881,7 +10881,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2216,
+   "line": 2217,
    "triggers": [
     "run"
    ],
@@ -10893,7 +10893,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2403,
+   "line": 2404,
    "triggers": [
     "--pid"
    ],
@@ -10905,7 +10905,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2403,
+   "line": 2404,
    "triggers": [
     "--pid",
     "--cgroup"
@@ -10918,7 +10918,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2431,
+   "line": 2432,
    "triggers": [
     "narrow"
    ],
@@ -10930,7 +10930,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2438,
+   "line": 2439,
    "triggers": [
     "narrow"
    ],
@@ -10942,7 +10942,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2438,
+   "line": 2439,
    "triggers": [
     "run"
    ],
@@ -10954,7 +10954,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2498,
+   "line": 2499,
    "triggers": [
     "run"
    ],
@@ -10966,7 +10966,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2498,
+   "line": 2499,
    "triggers": [
     "--pid"
    ],
@@ -10978,7 +10978,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2498,
+   "line": 2499,
    "triggers": [
     "run"
    ],
@@ -10990,7 +10990,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2498,
+   "line": 2499,
    "triggers": [
     "run"
    ],
@@ -11002,7 +11002,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2534,
+   "line": 2535,
    "triggers": [
     "--pid"
    ],
@@ -11014,7 +11014,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2613,
+   "line": 2614,
    "triggers": [
     "quiet"
    ],
@@ -11026,7 +11026,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2675,
+   "line": 2676,
    "triggers": [
     "quiet"
    ],
@@ -11038,7 +11038,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2718,
+   "line": 2719,
    "triggers": [
     "run"
    ],
@@ -11050,7 +11050,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2722,
+   "line": 2723,
    "triggers": [
     "narrow"
    ],
@@ -11062,7 +11062,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2722,
+   "line": 2723,
    "triggers": [
     "run",
     "narrow"
@@ -11075,7 +11075,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2730,
+   "line": 2731,
    "triggers": [
     "--pid",
     "run"
@@ -11088,7 +11088,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2737,
+   "line": 2738,
    "triggers": [
     "run"
    ],
@@ -11100,7 +11100,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2744,
+   "line": 2745,
    "triggers": [
     "run"
    ],
@@ -11112,7 +11112,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2744,
+   "line": 2745,
    "triggers": [
     "--pid"
    ],
@@ -11124,7 +11124,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2788,
+   "line": 2789,
    "triggers": [
     "--max-scan-pids"
    ],
@@ -11136,7 +11136,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2857,
+   "line": 2858,
    "triggers": [
     "--pid"
    ],
@@ -11148,7 +11148,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2866,
+   "line": 2867,
    "triggers": [
     "--pid",
     "--cgroup",
@@ -11162,7 +11162,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2872,
+   "line": 2873,
    "triggers": [
     "--pid",
     "run"
@@ -11175,7 +11175,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2872,
+   "line": 2873,
    "triggers": [
     "--pid",
     "run"
@@ -11188,7 +11188,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2939,
+   "line": 2940,
    "triggers": [
     "run"
    ],
@@ -11200,7 +11200,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2939,
+   "line": 2940,
    "triggers": [
     "run"
    ],
@@ -11212,7 +11212,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2956,
+   "line": 2957,
    "triggers": [
     "run"
    ],
@@ -11224,7 +11224,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2967,
+   "line": 2968,
    "triggers": [
     "run"
    ],
@@ -11236,7 +11236,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2967,
+   "line": 2968,
    "triggers": [
     "run"
    ],
@@ -11248,7 +11248,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2967,
+   "line": 2968,
    "triggers": [
     "run",
     "narrow"
@@ -11261,7 +11261,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2996,
+   "line": 2997,
    "triggers": [
     "--pid",
     "run"
@@ -11274,7 +11274,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 2996,
+   "line": 2997,
    "triggers": [
     "--pid",
     "run"
@@ -11287,7 +11287,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3005,
+   "line": 3006,
    "triggers": [
     "--pid"
    ],
@@ -11299,7 +11299,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3023,
+   "line": 3024,
    "triggers": [
     "--pid"
    ],
@@ -11311,7 +11311,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3028,
+   "line": 3029,
    "triggers": [
     "--pid",
     "run"
@@ -11324,7 +11324,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3028,
+   "line": 3029,
    "triggers": [
     "--pid",
     "run"
@@ -11337,7 +11337,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3028,
+   "line": 3029,
    "triggers": [
     "--cgroup",
     "run"
@@ -11350,7 +11350,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3028,
+   "line": 3029,
    "triggers": [
     "--pid"
    ],
@@ -11362,7 +11362,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3068,
+   "line": 3069,
    "triggers": [
     "--pid"
    ],
@@ -11374,7 +11374,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3068,
+   "line": 3069,
    "triggers": [
     "--pid"
    ],
@@ -11386,7 +11386,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3143,
+   "line": 3144,
    "triggers": [
     "quiet"
    ],
@@ -11398,7 +11398,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3184,
+   "line": 3185,
    "triggers": [
     "run"
    ],
@@ -11410,7 +11410,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3198,
+   "line": 3199,
    "triggers": [
     "run"
    ],
@@ -11422,7 +11422,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3222,
+   "line": 3223,
    "triggers": [
     "run"
    ],
@@ -11434,7 +11434,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3222,
+   "line": 3223,
    "triggers": [
     "--cgroup"
    ],
@@ -11446,7 +11446,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3222,
+   "line": 3223,
    "triggers": [
     "--cgroup",
     "--max-scan-pids"
@@ -11459,7 +11459,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3288,
+   "line": 3289,
    "triggers": [
     "concurrency"
    ],
@@ -11471,7 +11471,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3288,
+   "line": 3289,
    "triggers": [
     "run"
    ],
@@ -11483,7 +11483,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3288,
+   "line": 3289,
    "triggers": [
     "--cgroup"
    ],
@@ -11495,7 +11495,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3331,
+   "line": 3332,
    "triggers": [
     "run"
    ],
@@ -11507,7 +11507,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3392,
+   "line": 3393,
    "triggers": [
     "--pid"
    ],
@@ -11519,7 +11519,7 @@
   },
   {
    "file": "docs/usage.md",
-   "line": 3392,
+   "line": 3393,
    "triggers": [
     "run"
    ],

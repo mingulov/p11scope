@@ -316,8 +316,11 @@ fn spent_frame_stops_the_stride_and_parks_the_cursor() {
         "the stop books the frame's deferral once (latch)"
     );
 
-    // A fresh frame resumes at the stopped view.
-    engine.frame_work_budget_ns = LIVE_FRAME_WORK_BUDGET_NS;
+    // A fresh frame resumes at the stopped view. The frame never
+    // expires (deadline saturates at u64::MAX), so the post-arm
+    // spent-frame leg cannot fire on a slow host: one arm, one export
+    // attach, one intent left — independent of wall-clock timing.
+    engine.frame_work_budget_ns = u64::MAX;
     let mut session = ScriptedSession::default();
     let mut additions = true;
     let mut pending = PendingViewRetirements::new();

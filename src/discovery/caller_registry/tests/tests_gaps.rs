@@ -440,3 +440,59 @@ pub(super) fn a_late_distinct_gap_is_retained_after_many_duplicate_passes() {
     assert_eq!(registry.gap_repeats(), &[100, 1]);
     assert_eq!(registry.gaps_suppressed(), 0);
 }
+
+#[test]
+pub(super) fn unproven_seed_shared_endpoint_attributes_to_the_mapped_sharer_not_the_first() {
+    // Two admitted recorders, caller maps only the second-sorting one:
+    // the exclusion must aggregate under the mapped sharer (the
+    // placement winner the count takes), never under modules.first().
+    let mut registry = registry();
+    let a = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+    let b = module_info("/lib/b.so", 12, AdmissionState::Admitted);
+    let (ka, kb) = (a.key.clone(), b.key.clone());
+    assert!(ka < kb, "premise: first() would pick a.so");
+    registry.note_mapping(CallerId(0), 50, b.clone(), 100);
+    registry.publish();
+    registry.note_bound_witness(CallerId(0), vec![ka.clone(), kb.clone()], 200);
+    registry.publish();
+    registry.file_unproven_seed_excluded(CallerId(0), &[ka.clone(), kb.clone()]);
+    registry.stage_settled_aggregates();
+    registry.publish();
+    let rows: Vec<_> = registry
+        .gaps()
+        .iter()
+        .filter(|gap| gap.subject == UNPROVEN_SETUP_SEED_EXCLUDED)
+        .collect();
+    assert_eq!(rows.len(), 1, "{:?}", registry.gaps());
+    let id_b = registry.module_id_for(&kb).unwrap();
+    assert_eq!(rows[0].module, Some(id_b), "{:?}", rows[0]);
+    assert!(
+        rows[0].reason.contains("(1 exclusion)"),
+        "single exclusion: {}",
+        rows[0].reason
+    );
+}
+
+#[test]
+pub(super) fn unproven_seed_shared_endpoint_with_two_mapped_sharers_discloses_module_less() {
+    // Caller maps both sharers: genuinely ambiguous, so the filing
+    // takes the immediate module-less row instead of guessing
+    // modules.first(). (Neither-mapped shares the same arm.)
+    let mut registry = registry();
+    let a = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+    let b = module_info("/lib/b.so", 12, AdmissionState::Admitted);
+    let (ka, kb) = (a.key.clone(), b.key.clone());
+    registry.note_mapping(CallerId(0), 50, a.clone(), 100);
+    registry.note_mapping(CallerId(0), 50, b.clone(), 100);
+    registry.publish();
+    registry.note_bound_witness(CallerId(0), vec![ka.clone(), kb.clone()], 200);
+    registry.publish();
+    registry.file_unproven_seed_excluded(CallerId(0), &[ka.clone(), kb.clone()]);
+    let rows: Vec<_> = registry
+        .gaps()
+        .iter()
+        .filter(|gap| gap.subject == UNPROVEN_SETUP_SEED_EXCLUDED)
+        .collect();
+    assert_eq!(rows.len(), 1, "{:?}", registry.gaps());
+    assert_eq!(rows[0].module, None, "{:?}", rows[0]);
+}

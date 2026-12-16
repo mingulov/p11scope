@@ -545,18 +545,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     }
 
     /// Files the counted disclosure for one weak-evidence single-call
-    /// exclusion: aggregated under the pair's first admitted module
-    /// when the bind resolved modules (production always resolves at
-    /// least one); an immediate module-less row when it resolved none
-    /// (bind-harness callers only — never silent either way).
-    fn note_unproven_seed_excluded(&mut self, modules: &[ModuleKey]) {
-        match modules.first() {
-            Some(key) => {
-                let module = self.registry.module_id_for(key);
-                self.registry.push_unproven_seed_excluded(key, module);
-            }
-            None => self.registry.record_unproven_seed_excluded_immediate(),
-        }
+    /// exclusion through the registry (which owns module selection).
+    fn note_unproven_seed_excluded(&mut self, caller: CallerId, modules: &[ModuleKey]) {
+        self.registry.file_unproven_seed_excluded(caller, modules);
     }
 
     pub(super) fn bind_pair_count(
@@ -632,7 +623,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 };
                 let revived = self.pair_dropped_tombstones.contains_key(&key);
                 if unproven_single && !revived {
-                    self.note_unproven_seed_excluded(modules);
+                    self.note_unproven_seed_excluded(caller, modules);
                 }
                 self.pair_dropped_tombstones
                     .get(&key)

@@ -331,6 +331,22 @@ impl CallerRegistry {
         }
     }
 
+    /// Files the counted disclosure for one weak-evidence single-call
+    /// exclusion: aggregated under the pair's first admitted module
+    /// when the bind resolved modules; an immediate module-less row
+    /// when it resolved none (bind-harness callers only — never
+    /// silent either way). Crate-visible: the bind site lives in
+    /// the coordinator, not the registry.
+    pub(crate) fn file_unproven_seed_excluded(&mut self, _caller: CallerId, modules: &[ModuleKey]) {
+        match modules.first() {
+            Some(key) => {
+                let module = self.module_id_for(key);
+                self.push_unproven_seed_excluded(key, module);
+            }
+            None => self.record_unproven_seed_excluded_immediate(),
+        }
+    }
+
     /// Count one unproven-seed exclusion into the (module, subject)
     /// accumulator, keeping the module resolved at the first
     /// exclusion. Nothing retains mid-run; the settle disclosure

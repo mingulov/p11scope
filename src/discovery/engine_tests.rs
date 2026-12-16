@@ -111675,7 +111675,7 @@ fn stop_then_read_sites_settle_before_sigstop() {
         .is_some(),
         "peer wait: no READY report check"
     );
-    let template = needle_fn_body(source, "loaded_seed_provider_with_seed_table");
+    let template = needle_fn_body(source, "loaded_seed_provider_with_seed_table_and_layout");
     assert!(
         template.contains("fputs(\"READY\\n\", ready)"),
         "seed runner template: no READY report"

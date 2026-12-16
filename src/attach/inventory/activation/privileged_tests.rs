@@ -434,6 +434,10 @@ int main(int argc, char **argv) {
             "-no-pie",
             "-rdynamic",
             "-pthread",
+            // Pin separate-code: host linkers that merge `.rodata`
+            // into the RX LOAD by default (aarch64) would otherwise
+            // trip the fail-closed RX gap in clean-scene tests.
+            "-Wl,-z,separate-code",
         ]);
         if ia32 {
             compiler.arg("-m32");

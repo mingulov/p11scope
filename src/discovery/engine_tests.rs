@@ -27046,7 +27046,7 @@ fn compile_tabled_provider(dir: &std::path::Path, stem: &str) -> PathBuf {
     std::fs::write(&source, TABLED_PROVIDER_C).unwrap();
     assert!(
         std::process::Command::new("gcc")
-            .args(["-shared", "-fPIC", "-o"])
+            .args(["-shared", "-fPIC", "-Wl,-z,separate-code", "-o"])
             .arg(&library)
             .arg(&source)
             .status()
@@ -56689,7 +56689,7 @@ struct E07Provider {
 
 impl E07Provider {
     fn dlopen() -> Self {
-        Self::dlopen_with_layout(FixtureLinkLayout::SeparateCode)
+        Self::dlopen_with_layout(FixtureLinkLayout::HostDefault)
     }
 
     fn dlopen_with_layout(layout: FixtureLinkLayout) -> Self {
@@ -57050,7 +57050,7 @@ fn e07_unchanged_complete_loader_rescan_retires_nothing() {
     if !crate::test_support::isolation::enter(TEST, "e07-unchanged-complete") {
         return;
     }
-    let provider = E07Provider::dlopen();
+    let provider = E07Provider::dlopen_with_layout(FixtureLinkLayout::SeparateCode);
     let mut engine = e07_engine();
     engine.module_hints = vec![provider.path.clone()];
     let view_id = engine.views[0].id();
@@ -57648,7 +57648,7 @@ fn e07_complete_rescan_with_retargeted_table_retires_stale_targets() {
     if !crate::test_support::isolation::enter(TEST, "e07-retargeted-table") {
         return;
     }
-    let provider = E07Provider::dlopen();
+    let provider = E07Provider::dlopen_with_layout(FixtureLinkLayout::SeparateCode);
     let mut engine = e07_engine();
     engine.module_hints = vec![provider.path.clone()];
     let view_id = engine.views[0].id();
@@ -58411,8 +58411,8 @@ fn review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan() {
     if !crate::test_support::isolation::enter(TEST, "e07-metadata-unmap") {
         return;
     }
-    let first = E07Provider::dlopen();
-    let second = E07Provider::dlopen();
+    let first = E07Provider::dlopen_with_layout(FixtureLinkLayout::SeparateCode);
+    let second = E07Provider::dlopen_with_layout(FixtureLinkLayout::SeparateCode);
     let mut engine = e07_engine();
     engine.module_hints = vec![first.path.clone(), second.path.clone()];
     let view_id = engine.views[0].id();
@@ -58587,7 +58587,7 @@ fn e07_complete_rescan_with_fewer_loads_lowers_load_count() {
     if !crate::test_support::isolation::enter(TEST, "e07-fewer-loads") {
         return;
     }
-    let provider = E07Provider::dlopen();
+    let provider = E07Provider::dlopen_with_layout(FixtureLinkLayout::SeparateCode);
     let mut engine = e07_engine();
     engine.module_hints = vec![provider.path.clone()];
     let view_id = engine.views[0].id();

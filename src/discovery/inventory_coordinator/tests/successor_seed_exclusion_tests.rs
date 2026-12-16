@@ -492,4 +492,14 @@ fn counts_for_a_weak_setup_first_row_without_modules_disclose_immediately() {
         .find(|gap| gap.subject == crate::discovery::caller_registry::UNPROVEN_SETUP_SEED_EXCLUDED)
         .expect("the exclusion gap is retained");
     assert_eq!(gap.module, None);
+    assert!(
+        gap.reason.contains("(1 exclusion, no recorder resolved)"),
+        "empty reason says so: {}",
+        gap.reason
+    );
+    assert!(
+        !gap.reason.contains("this module's count"),
+        "module-less reason never claims a module: {}",
+        gap.reason
+    );
 }

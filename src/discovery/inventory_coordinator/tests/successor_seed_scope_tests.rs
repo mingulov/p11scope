@@ -6,7 +6,7 @@
 //! has a killing test. Split beside `successor_seed_tests.rs` for
 //! the size ratchet; the family names only `pub(super)` harness
 //! helpers.
-use super::successor_seed_tests::unproven_seed_gaps;
+use super::successor_seed_tests::{settle_disclosure, unproven_seed_gaps};
 use super::tests::{NativeScene, exec_hook_drain, watched_native_with_setup};
 use super::*;
 
@@ -168,6 +168,7 @@ fn counts_for_a_successor_seeded_only_by_another_objects_setup_endpoint_keep_bas
         .find(|edge| edge.caller == successor)
         .expect("the successor has an edge");
     assert_eq!(edge.entry_count, 44);
+    settle_disclosure(&mut native);
     assert_eq!(unproven_seed_gaps(&native), 0);
 }
 
@@ -206,6 +207,7 @@ fn counts_for_an_ordinary_first_row_with_live_setup_endpoint_keep_base_zero() {
         .find(|edge| edge.caller == caller)
         .expect("the caller has an edge");
     assert_eq!(edge.entry_count, 44);
+    settle_disclosure(&mut native);
     assert_eq!(unproven_seed_gaps(&native), 0);
 }
 
@@ -232,6 +234,7 @@ fn counts_for_a_successor_with_witnessed_setup_row_base_past_one_seed_only() {
         .find(|edge| edge.caller == successor)
         .expect("the successor has an edge");
     assert_eq!(edge.entry_count, 43);
+    settle_disclosure(&mut native);
     assert_eq!(unproven_seed_gaps(&native), 0);
 }
 
@@ -259,5 +262,6 @@ fn counts_for_a_successor_whose_own_endpoint_attached_after_the_spawn_keep_base_
         .find(|edge| edge.caller == successor)
         .expect("the successor has an edge");
     assert_eq!(edge.entry_count, 44);
+    settle_disclosure(&mut native);
     assert_eq!(unproven_seed_gaps(&native), 0);
 }

@@ -64,6 +64,7 @@ fn counts_for_a_setup_first_row_base_past_the_seed() {
         "the rebased seed discloses its window: {:?}",
         registry.gaps()
     );
+    settle_disclosure(&mut native);
     assert_eq!(unproven_seed_gaps(&native), 0);
 }
 
@@ -96,6 +97,7 @@ fn counts_for_an_ordinary_first_row_keep_base_zero_at_the_same_timing() {
         .find(|edge| edge.caller == caller)
         .expect("the caller has an edge");
     assert_eq!(edge.entry_count, 44);
+    settle_disclosure(&mut native);
     assert_eq!(unproven_seed_gaps(&native), 0);
 }
 
@@ -155,6 +157,7 @@ fn counts_for_a_prepared_setup_first_row_base_past_the_seed() {
         "the rebased seed discloses its window: {:?}",
         registry.gaps()
     );
+    settle_disclosure(&mut native);
     assert_eq!(unproven_seed_gaps(&native), 0);
 }
 
@@ -256,6 +259,7 @@ fn counts_for_a_minted_successor_with_dropped_setup_row_keep_base_zero() {
         .find(|edge| edge.caller == successor)
         .expect("the successor has an edge");
     assert_eq!(edge.entry_count, 44);
+    settle_disclosure(&mut native);
     assert_eq!(unproven_seed_gaps(&native), 0);
 }
 
@@ -336,6 +340,7 @@ fn counts_for_a_hook_minted_successor_with_unread_setup_row_keep_base_zero() {
         .find(|edge| edge.caller == successor)
         .expect("the successor has an edge");
     assert_eq!(edge.entry_count, 44);
+    settle_disclosure(&mut native);
     assert_eq!(unproven_seed_gaps(&native), 0);
 }
 
@@ -606,6 +611,7 @@ fn counts_for_a_successor_reviving_past_a_nonzero_tombstone_cover_no_seed() {
         .find(|edge| edge.caller == successor)
         .expect("the successor has an edge");
     assert_eq!(edge.entry_count, 39);
+    settle_disclosure(&mut native);
     assert_eq!(unproven_seed_gaps(&native), 0);
 }
 
@@ -690,7 +696,23 @@ fn counts_for_a_late_bound_setup_first_row_base_past_the_seed() {
         "the rebased seed discloses its window: {:?}",
         registry.gaps()
     );
+    settle_disclosure(&mut native);
     assert_eq!(unproven_seed_gaps(&native), 0);
+}
+
+/// Settle through the real Finish arm (what every terminal tail
+/// calls): aggregate-filed exclusions retain only here, so absence
+/// pins settle before reading — a pre-settle zero cannot observe an
+/// aggregate-filed exclusion. Shared with the scope sibling.
+pub(super) fn settle_disclosure(native: &mut NativeScene) {
+    let domain = native.domain;
+    native.stage(NativeBatch::Finish { domain });
+    native.scene.coordinator.commit_batch(false).unwrap();
+    let _ = native
+        .scene
+        .coordinator
+        .disclose_settled_aggregates_for_final();
+    native.scene.coordinator.commit_batch(false).unwrap();
 }
 
 /// Unproven-seed-exclusion gaps on the scene: every weak-evidence

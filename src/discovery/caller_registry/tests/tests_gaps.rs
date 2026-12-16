@@ -534,3 +534,89 @@ pub(super) fn unproven_seed_two_exclusions_fold_into_one_counted_gap() {
         rows[0].reason
     );
 }
+
+#[test]
+fn unproven_seed_staged_mapping_wins_over_the_pre_publish_snapshot() {
+    // Production ordering (scan/stage/publish): B's mapping is
+    // staged but unpublished when the exclusion files, in the same
+    // publication. The disclosure must aggregate under B (the edge
+    // the witness takes at publication) — never module-less from
+    // the pre-publish snapshot (no edge yet), and never first().
+    let mut registry = registry();
+    let a = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+    let b = module_info("/lib/b.so", 12, AdmissionState::Admitted);
+    let (ka, kb) = (a.key.clone(), b.key.clone());
+    assert!(ka < kb, "premise: first() would pick a.so");
+    registry.note_mapping(CallerId(0), 50, b.clone(), 100);
+    registry.file_unproven_seed_excluded(CallerId(0), &[ka.clone(), kb.clone()]);
+    registry.note_bound_witness(CallerId(0), vec![ka.clone(), kb.clone()], 200);
+    registry.publish();
+    registry.stage_settled_aggregates();
+    registry.publish();
+    let rows: Vec<_> = registry
+        .gaps()
+        .iter()
+        .filter(|gap| gap.subject == UNPROVEN_SETUP_SEED_EXCLUDED)
+        .collect();
+    assert_eq!(rows.len(), 1, "{:?}", registry.gaps());
+    let id_b = registry.module_id_for(&kb).unwrap();
+    assert_eq!(rows[0].module, Some(id_b), "{:?}", rows[0]);
+}
+
+#[test]
+fn unproven_seed_staged_second_mapping_forces_ambiguity_not_first_module() {
+    // A committed, B staged in the same publication: at publication
+    // the witness goes Shared, so the disclosure must be the
+    // module-less row — never the pre-publish aggregate on A. The
+    // settle makes the wrong pin visible (aggregates stay silent
+    // until settle).
+    let mut registry = registry();
+    let a = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+    let b = module_info("/lib/b.so", 12, AdmissionState::Admitted);
+    let (ka, kb) = (a.key.clone(), b.key.clone());
+    registry.note_mapping(CallerId(0), 50, a.clone(), 100);
+    registry.publish();
+    registry.note_mapping(CallerId(0), 50, b.clone(), 100);
+    registry.file_unproven_seed_excluded(CallerId(0), &[ka.clone(), kb.clone()]);
+    registry.note_bound_witness(CallerId(0), vec![ka.clone(), kb.clone()], 200);
+    registry.publish();
+    registry.publish();
+    registry.stage_settled_aggregates();
+    registry.publish();
+    let rows: Vec<_> = registry
+        .gaps()
+        .iter()
+        .filter(|gap| gap.subject == UNPROVEN_SETUP_SEED_EXCLUDED)
+        .collect();
+    assert_eq!(rows.len(), 1, "{:?}", registry.gaps());
+    assert_eq!(rows[0].module, None, "{:?}", rows[0]);
+}
+
+#[test]
+fn unproven_seed_single_staged_module_resolves_its_id_at_publication() {
+    // First-discovered single module: no committed ID at filing,
+    // mapping in the same publication. The aggregate must resolve
+    // the ID at publication (like RecordKeyedGap), never file None.
+    let mut registry = registry();
+    let a = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+    let key_a = a.key.clone();
+    registry.note_mapping(CallerId(0), 50, a.clone(), 100);
+    registry.file_unproven_seed_excluded(CallerId(0), &[key_a.clone()]);
+    registry.note_bound_witness(CallerId(0), vec![key_a.clone()], 200);
+    registry.publish();
+    registry.stage_settled_aggregates();
+    registry.publish();
+    let rows: Vec<_> = registry
+        .gaps()
+        .iter()
+        .filter(|gap| gap.subject == UNPROVEN_SETUP_SEED_EXCLUDED)
+        .collect();
+    assert_eq!(rows.len(), 1, "{:?}", registry.gaps());
+    let id_a = registry.module_id_for(&key_a).unwrap();
+    assert_eq!(rows[0].module, Some(id_a), "{:?}", rows[0]);
+    assert!(
+        rows[0].reason.contains("(1 exclusion)"),
+        "single exclusion: {}",
+        rows[0].reason
+    );
+}

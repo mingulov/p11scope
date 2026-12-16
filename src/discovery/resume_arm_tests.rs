@@ -21,7 +21,7 @@ fn retained_sleeper_view(engine: &mut Engine, id: u32) -> (SettledChild, Process
 }
 
 /// One retained provider module for `view`, the way a scanned admission
-/// leaves it: the resume tripwire fingerprints exactly this set.
+/// leaves it: the resume snapshot records exactly this set.
 fn retain_provider_module_for(view: ProcessViewId, engine: &mut Engine, path: &str) {
     let (_fixture, _seed_view, scanned, _pins) = loaded_seed_provider();
     let mut owned = scanned;
@@ -443,4 +443,378 @@ fn h1_skip_records_an_intent_and_the_next_pass_arms_without_rescan() {
         "still no re-request"
     );
     child.close();
+}
+
+/// Devin 1, pid recycle: a dead pid fails the start-time proof, so the
+/// intent drops and a fresh arm re-requests — the arm never runs. True
+/// pid reuse shares this exact proof leg (Changed either way, pidfd or
+/// fallback); a reaped death is its deterministic stand-in.
+#[test]
+fn resume_after_pid_death_drops_and_rerequests() {
+    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+    let (mut child, view) = retained_sleeper_view(&mut engine, 41);
+    let pid = child.pid();
+    engine.record_resume_arm(view);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let arms = engine.loader_arms();
+    serve_up_to(&mut engine, GRAPH_STRIDE);
+    assert_eq!(engine.loader_arms(), arms, "no arm on a dead pid");
+    assert!(engine.resume_arms.queue.is_empty(), "intent dropped");
+    assert!(
+        engine.refresh_queue.contains_key(&pid),
+        "fresh arm re-requested"
+    );
+}
+
+/// Devin 1, exec: an exec keeps the pid and its start time, so the
+/// generation proof still passes — only the live executable identity
+/// retires the intent. A gated `sh` blocks on a file the test creates,
+/// then execs `sleep`; the test polls the exe link (bounded) so the
+/// flip is observed, not slept for.
+#[test]
+fn resume_after_exec_drops_and_rerequests() {
+    let dir = tempfile::tempdir().expect("exec gate dir");
+    let gate = dir.path().join("go");
+    let mut cmd = std::process::Command::new("sh");
+    cmd.arg("-c")
+        .arg("while [ ! -e \"$0\" ]; do sleep 0.05; done; exec sleep 600")
+        .arg(&gate);
+    let child = ParkedSleep::spawn_unparked(&mut cmd);
+    let pid = child.pid();
+    wait_sleep_child_settled(pid);
+    let (_edir, mut engine) = owned_run_incomplete_scan_engine(true);
+    let view = ProcessViewId(42);
+    engine.views.push(ProcessView::open(view, pid).unwrap());
+    engine.record_resume_arm(view);
+    std::fs::write(&gate, b"go").unwrap();
+    let before = std::fs::read_link(format!("/proc/{pid}/exe")).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let now = std::fs::read_link(format!("/proc/{pid}/exe")).unwrap();
+        if now != before {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "exec gate never flipped"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let position = engine
+        .views
+        .iter()
+        .position(|candidate| candidate.id() == view)
+        .unwrap();
+    assert!(
+        engine.views[position].still_the_same(),
+        "exec keeps the generation proof: only the exe leg may fire"
+    );
+    let arms = engine.loader_arms();
+    serve_up_to(&mut engine, GRAPH_STRIDE);
+    assert_eq!(engine.loader_arms(), arms, "no arm on an exec'd image");
+    assert!(engine.resume_arms.queue.is_empty(), "intent dropped");
+    assert!(
+        engine.refresh_queue.contains_key(&pid),
+        "fresh arm re-requested"
+    );
+}
+
+/// Devin 1, file replaced at the same path: the rescan that observes
+/// the new file retires the stale intent — the maps device, the maps
+/// inode and the proof identity each fire alone — while the unchanged
+/// twin still arms exactly once.
+#[test]
+fn resume_after_file_replacement_drops_and_rerequests() {
+    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+    let (child_dev, view_dev) = retained_sleeper_view(&mut engine, 43);
+    let (child_ino, view_ino) = retained_sleeper_view(&mut engine, 44);
+    let (child_map, view_map) = retained_sleeper_view(&mut engine, 45);
+    let (child_same, view_same) = retained_sleeper_view(&mut engine, 46);
+    retain_provider_module_for(view_dev, &mut engine, "/run/dev.so");
+    retain_provider_module_for(view_ino, &mut engine, "/run/ino.so");
+    retain_provider_module_for(view_map, &mut engine, "/run/map.so");
+    retain_provider_module_for(view_same, &mut engine, "/run/same.so");
+    for view in [view_dev, view_ino, view_map, view_same] {
+        engine.record_resume_arm(view);
+    }
+    // Simulate the rescans observing each replacement: same path, new file.
+    let module = engine
+        .modules
+        .iter_mut()
+        .find(|module| module.scanned.view == view_dev)
+        .unwrap();
+    module.scanned.key.device.major = module.scanned.key.device.major.wrapping_add(1);
+    let module = engine
+        .modules
+        .iter_mut()
+        .find(|module| module.scanned.view == view_ino)
+        .unwrap();
+    module.scanned.key.inode = module.scanned.key.inode.wrapping_add(1);
+    let module = engine
+        .modules
+        .iter_mut()
+        .find(|module| module.scanned.view == view_map)
+        .unwrap();
+    let mapped = module
+        .scanned
+        .mapped_identity
+        .get_or_insert(crate::discovery::identity::FileIdentity { dev: 0, ino: 0 });
+    mapped.ino = mapped.ino.wrapping_add(1);
+    let arms = engine.loader_arms();
+    serve_up_to(&mut engine, GRAPH_STRIDE);
+    assert_eq!(
+        engine.loader_arms(),
+        arms + 1,
+        "only the unchanged twin arms"
+    );
+    assert!(
+        engine.resume_arms.queue.is_empty(),
+        "changed intents dropped"
+    );
+    for pid in [child_dev.pid(), child_ino.pid(), child_map.pid()] {
+        assert!(
+            engine.refresh_queue.contains_key(&pid),
+            "replaced file re-requests a fresh arm"
+        );
+    }
+    assert!(
+        !engine.refresh_queue.contains_key(&child_same.pid()),
+        "unchanged twin needs no rescan"
+    );
+}
+
+/// Devin 2 + spark F1, armed leg: the arm ran and a live context is
+/// bound when the frame dies — the intent is re-recorded (no refresh),
+/// and the view rides the tick's incomplete set to the tested tail.
+/// The preflighted context makes the bound postcheck deterministic
+/// without caps: the arm itself no-ops on the bound view.
+#[test]
+fn post_arm_frame_exhaustion_with_live_context_rerecords_without_refresh() {
+    use p11scope_manifest::elf::SymbolFact;
+
+    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+    let (_child, view) = retained_sleeper_view(&mut engine, 47);
+    let pid = _child.pid();
+    let prepared = engine
+        .loader_registry
+        .preflight(LoaderContextSpec {
+            view,
+            loader: PinnedObjectId(10),
+            mapping: None,
+            hook: SymbolFact {
+                virtual_address: 0x70,
+                file_offset: 0x70,
+            },
+            state_address: None,
+        })
+        .expect("preflight a test context");
+    let id = engine
+        .loader_registry
+        .prepare(prepared)
+        .expect("prepare it");
+    engine
+        .loader_registry
+        .mark_attached(id)
+        .expect("mark attached");
+    assert!(engine.loader_view_has_live_context(view));
+    engine.record_resume_arm(view);
+    engine.lose_frame_after_arm_for_test = true;
+    let arms = engine.loader_arms();
+    let mut session = ScriptedSession::default();
+    let mut additions = true;
+    let mut pending = PendingViewRetirements::new();
+    let mut closure = PauseClosure::new(true);
+    let mut incomplete = BTreeSet::new();
+    let strided = engine
+        .serve_resume_arm_up_to(
+            &mut session,
+            &mut additions,
+            &mut pending,
+            &mut closure,
+            &mut incomplete,
+            GRAPH_STRIDE,
+        )
+        .unwrap();
+    assert_eq!(engine.loader_arms(), arms + 1, "the attempt ran");
+    assert!(!strided, "a bound no-op reports no change");
+    assert_eq!(
+        engine.resume_arms.queue.len(),
+        1,
+        "armed leg re-records the intent"
+    );
+    assert!(
+        !engine.refresh_queue.contains_key(&pid),
+        "no refresh on the armed leg"
+    );
+    assert!(
+        incomplete.contains(&view),
+        "armed leg rides the tick incomplete set"
+    );
+    assert!(
+        !engine.lose_frame_after_arm_for_test,
+        "exhaustion hook consumed"
+    );
+}
+
+/// Devin 2 + spark F1, unarmed leg: no live context is bound when the
+/// frame dies — the intent drops and a refresh is queued, and the view
+/// rides the tick's incomplete set. The forced locate failure keeps the
+/// arm unbound deterministically with or without caps.
+#[test]
+fn post_arm_frame_exhaustion_without_context_queues_refresh() {
+    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+    let (_child, view) = retained_sleeper_view(&mut engine, 48);
+    let pid = _child.pid();
+    engine.record_resume_arm(view);
+    engine.fail_next_loader_locate_for_test = true;
+    engine.lose_frame_after_arm_for_test = true;
+    let arms = engine.loader_arms();
+    let mut session = ScriptedSession::default();
+    let mut additions = true;
+    let mut pending = PendingViewRetirements::new();
+    let mut closure = PauseClosure::new(true);
+    let mut incomplete = BTreeSet::new();
+    engine
+        .serve_resume_arm_up_to(
+            &mut session,
+            &mut additions,
+            &mut pending,
+            &mut closure,
+            &mut incomplete,
+            GRAPH_STRIDE,
+        )
+        .unwrap();
+    assert_eq!(engine.loader_arms(), arms + 1, "the attempt ran");
+    assert!(
+        engine.resume_arms.queue.is_empty(),
+        "unarmed leg drops the intent"
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&pid),
+        "unarmed leg queues a fresh arm"
+    );
+    assert!(
+        incomplete.contains(&view),
+        "unarmed leg rides the tick incomplete set"
+    );
+}
+
+/// Devin 3, transaction leg: the stride never runs inside a
+/// pressure-service transaction — no arms, intents kept, cursor
+/// unmoved — so stride arms cannot pollute the transaction's
+/// attempted accounting or mutate its unselected views.
+#[test]
+fn stride_skips_pressure_service_transaction_and_keeps_intents() {
+    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+    let (_child, view) = retained_sleeper_view(&mut engine, 49);
+    engine.record_resume_arm(view);
+    engine.pressure_service_active = true;
+    engine.pressure_protection = PressureProtection {
+        pids: BTreeSet::new(),
+        block_all: true,
+    };
+    let arms = engine.loader_arms();
+    let mut session = ScriptedSession::default();
+    let mut additions = true;
+    let mut pending = PendingViewRetirements::new();
+    let mut closure = PauseClosure::new(true);
+    let mut incomplete = BTreeSet::new();
+    let strided = engine
+        .serve_resume_arm_stride(
+            &mut session,
+            &mut additions,
+            &mut pending,
+            &mut closure,
+            &mut incomplete,
+        )
+        .unwrap();
+    assert!(!strided, "transaction serves no stride");
+    assert_eq!(engine.loader_arms(), arms, "no arms inside a transaction");
+    assert_eq!(
+        engine.resume_arms.queue.len(),
+        1,
+        "intent waits for the normal pass"
+    );
+    assert_eq!(engine.resume_arms.cursor, None, "cursor unmoved");
+}
+
+/// Devin 3, shield leg: with the service flag down but a rotation
+/// pending, shielded views are skipped without consuming the stride
+/// while the unshielded twin serves — the shield is transient, the
+/// owed arm waits it out.
+#[test]
+fn stride_skips_shielded_views_but_serves_the_rest() {
+    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+    let (shielded_child, shielded) = retained_sleeper_view(&mut engine, 50);
+    let (_twin, twin) = retained_sleeper_view(&mut engine, 51);
+    engine.record_resume_arm(shielded);
+    engine.record_resume_arm(twin);
+    engine.pressure_service_active = false;
+    engine.pressure_rotation_pending = true;
+    engine.pressure_protection = PressureProtection {
+        pids: BTreeSet::from([shielded_child.pid()]),
+        block_all: false,
+    };
+    let arms = engine.loader_arms();
+    let mut session = ScriptedSession::default();
+    let mut additions = true;
+    let mut pending = PendingViewRetirements::new();
+    let mut closure = PauseClosure::new(true);
+    let mut incomplete = BTreeSet::new();
+    engine
+        .serve_resume_arm_stride(
+            &mut session,
+            &mut additions,
+            &mut pending,
+            &mut closure,
+            &mut incomplete,
+        )
+        .unwrap();
+    assert_eq!(engine.loader_arms(), arms + 1, "only the twin arms");
+    assert_eq!(engine.resume_arms.queue.len(), 1, "shielded intent kept");
+    assert!(
+        engine.resume_arms.queue.contains_key(&shielded),
+        "the kept intent is the shielded one"
+    );
+}
+
+/// Devin 4: exploratory eviction never strands the sole owner of
+/// deferred arm work — the intent-covered view survives while its
+/// otherwise-identical twin evicts, and the intent stays queued.
+#[test]
+fn intent_covered_view_is_never_evicted_and_twin_evicts() {
+    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+    let (_owner_child, owner) = retained_sleeper_view(&mut engine, 52);
+    let (_sibling_child, sibling) = retained_sleeper_view(&mut engine, 53);
+    assert!(
+        engine.exploratory_evictable(owner),
+        "bare owner starts evictable"
+    );
+    assert!(
+        engine.exploratory_evictable(sibling),
+        "bare sibling starts evictable"
+    );
+    engine.record_resume_arm(owner);
+    assert!(
+        !engine.exploratory_evictable(owner),
+        "intent-covered view is not ballast"
+    );
+    assert!(
+        engine.exploratory_evictable(sibling),
+        "sibling without an intent stays evictable"
+    );
+    engine.evict_exploratory_views(&BTreeSet::from([owner, sibling]));
+    assert!(
+        engine.views.iter().any(|view| view.id() == owner),
+        "owner survives eviction"
+    );
+    assert!(
+        !engine.views.iter().any(|view| view.id() == sibling),
+        "twin evicts"
+    );
+    assert!(
+        engine.resume_arms.queue.contains_key(&owner),
+        "owed arm not stranded"
+    );
 }

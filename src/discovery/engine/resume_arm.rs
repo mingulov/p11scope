@@ -11,6 +11,7 @@
 //! the declaring parent.
 
 use super::*;
+use crate::discovery::identity::FileIdentity;
 use std::ops::Bound;
 
 /// Test-only per-arm-attempt outcome kind. Unlike `object_skips`
@@ -72,15 +73,30 @@ pub(super) fn arm_refreshed_views_with(
     Ok(changed)
 }
 
+/// One retained module's identity at intent-record time: the maps key
+/// the scan attributed plus the proof-time file identity the arm used.
+/// Structured, never folded — the serve path rechecks every field, and
+/// the maps device and the proof device stay in their own domains (on
+/// btrfs `st_dev` is per-subvolume while maps renders `s_dev`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct ResumeModuleSnapshot {
+    pub(super) path: String,
+    pub(super) key: ObjectKey,
+    pub(super) mapped: Option<FileIdentity>,
+}
+
 /// Deferred-arm resume intent (option 1): an arm the spent live frame
-/// deferred, recorded WITHOUT forcing a rescan. Keyed to the same
-/// identity and generation as the arm — the view id plus its admission
-/// allocation — with the retained module set fingerprinted alongside.
-/// Validated at serve time; dropped on any change.
+/// deferred, recorded WITHOUT forcing a rescan. A resumed arm attaches
+/// only to the exact image it started on: the same view allocation, the
+/// same live process generation (pid start time), the same live
+/// executable file, and the exact module identity set. Validated at
+/// serve time; dropped on any change, and the drop re-requests a fresh
+/// arm unless the view itself is gone or recycled.
 #[derive(Debug, Clone)]
 pub(super) struct ResumeArmIntent {
     admission: ViewAdmission,
-    fingerprint: u64,
+    exe: Option<FileIdentity>,
+    modules: Vec<ResumeModuleSnapshot>,
 }
 
 /// Option 2 stride state: pending resume intents in view-id order plus
@@ -93,60 +109,45 @@ pub(super) struct ResumeArmState {
     pub(super) cursor: Option<ProcessViewId>,
 }
 
-/// Module-set tripwire for resume validation: any change in the view's
-/// retained modules (path set, identity, table/export counts, loader
-/// flags) changes the value. Fails closed — an unstable order only
-/// forces a rescan, never a stale arm.
-fn resume_module_fingerprint<'a>(modules: impl Iterator<Item = &'a ScannedModule>) -> u64 {
-    let mut fingerprint: u64 = 0;
-    let mut count: u64 = 0;
-    for module in modules {
-        count += 1;
-        fingerprint = fingerprint
-            .wrapping_mul(31)
-            .wrapping_add(module.path.len() as u64);
-        for byte in module.path.bytes() {
-            fingerprint = fingerprint.wrapping_mul(31).wrapping_add(byte as u64);
-        }
-        fingerprint = fingerprint.wrapping_mul(31).wrapping_add(module.key.inode);
-        fingerprint = fingerprint
-            .wrapping_mul(31)
-            .wrapping_add(module.same_file_loads as u64);
-        fingerprint = fingerprint
-            .wrapping_mul(31)
-            .wrapping_add(module.tables.len() as u64);
-        fingerprint = fingerprint
-            .wrapping_mul(31)
-            .wrapping_add(module.exports.len() as u64);
-        fingerprint = fingerprint
-            .wrapping_mul(31)
-            .wrapping_add(module.double_loaded as u64);
-        fingerprint = fingerprint
-            .wrapping_mul(31)
-            .wrapping_add(module.key_is_identity as u64);
-    }
-    fingerprint.wrapping_mul(31).wrapping_add(count)
+/// Live executable identity of one pid: the file `/proc/<pid>/exe`
+/// names right now. `None` on any error — an unreadable executable
+/// proves nothing, so the serve path fails closed.
+fn live_exe_identity(pid: u32) -> Option<FileIdentity> {
+    std::fs::File::open(format!("/proc/{pid}/exe"))
+        .ok()
+        .and_then(|file| file.metadata().ok())
+        .map(|metadata| FileIdentity::of(&metadata))
 }
 
 impl Engine {
-    /// Retained modules of one view, in retained order, for the resume
-    /// tripwire. Provider-free views hold no modules and fingerprint
-    /// the empty set; gaining a provider changes the set and retires
-    /// any intent, so the new image always rescans first.
-    fn retained_modules_for_resume(
-        &self,
-        view: ProcessViewId,
-    ) -> impl Iterator<Item = &ScannedModule> {
-        self.modules
+    /// Structured identity snapshot of one view's retained modules, in
+    /// sorted order, for resume validation. Provider-free views hold no
+    /// modules and snapshot the empty set; gaining a provider changes
+    /// the set and retires any intent, so the new image always rescans
+    /// first. Decode results (tables, exports, load counts) are NOT part
+    /// of the snapshot: decode progress across passes is not an image
+    /// change, and the scan flow's own gates already observe new loads.
+    fn snapshot_resume_modules(&self, view: ProcessViewId) -> Vec<ResumeModuleSnapshot> {
+        let mut modules: Vec<ResumeModuleSnapshot> = self
+            .modules
             .iter()
-            .filter_map(move |module| (module.scanned.view == view).then_some(&module.scanned))
+            .filter(|module| module.scanned.view == view)
+            .map(|module| ResumeModuleSnapshot {
+                path: module.scanned.path.clone(),
+                key: module.scanned.key,
+                mapped: module.scanned.mapped_identity,
+            })
+            .collect();
+        modules.sort();
+        modules
     }
 
     /// Option 1: record a deferred arm WITHOUT forcing a rescan. The
     /// scan that produced this view is done and fresh — only the arm is
     /// owed — so the view's refresh request completes normally and the
     /// intent carries the owed arm to the next pass, where serving
-    /// revalidates identity, generation and module set.
+    /// revalidates the view allocation, the live process generation,
+    /// the live executable image and the exact module identity set.
     pub(super) fn record_resume_arm(&mut self, view: ProcessViewId) {
         let Some(position) = self
             .views
@@ -156,12 +157,15 @@ impl Engine {
             return;
         };
         let admission = self.views[position].view_admission();
-        let fingerprint = resume_module_fingerprint(self.retained_modules_for_resume(view));
+        let pid = self.views[position].pid();
+        let exe = live_exe_identity(pid);
+        let modules = self.snapshot_resume_modules(view);
         self.resume_arms.queue.insert(
             view,
             ResumeArmIntent {
                 admission,
-                fingerprint,
+                exe,
+                modules,
             },
         );
     }
@@ -171,6 +175,9 @@ impl Engine {
     /// the stride by `GRAPH_STRIDE` — no constant added, none raised.
     /// Each served view arms and attaches its exports, mirroring the
     /// late phase; export outcomes land in the tick's incomplete set.
+    /// Never inside a pressure-service transaction: the transaction
+    /// serves only its selection, and stride arms would pollute its
+    /// attempted accounting — intents wait for the normal pass.
     pub(super) fn serve_resume_arm_stride(
         &mut self,
         session: &mut dyn EngineSession,
@@ -179,6 +186,9 @@ impl Engine {
         closure: &mut PauseClosure,
         incomplete: &mut BTreeSet<ProcessViewId>,
     ) -> Result<bool> {
+        if self.pressure_service_active {
+            return Ok(false);
+        }
         self.serve_resume_arm_up_to(
             session,
             additions_allowed,
@@ -194,7 +204,9 @@ impl Engine {
     /// not work); attempts consume it; the unserved remainder keeps its
     /// rotation place for the next pass. Closed additions serve nothing.
     /// A refused re-request keeps its intent — the owed arm is never
-    /// lost to a full refresh queue.
+    /// lost to a full refresh queue. Shielded views are skipped without
+    /// consuming the bound: a pressure episode's protection outlasts
+    /// its transactions, and the intent waits it out.
     pub(super) fn serve_resume_arm_up_to(
         &mut self,
         session: &mut dyn EngineSession,
@@ -254,8 +266,16 @@ impl Engine {
                 continue;
             };
             let pid = self.views[position].pid();
+            if self.pressure_view_shielded(pid) {
+                // A pressure episode protects this pid: leave it alone
+                // and serve past it. The intent stays queued — the
+                // shield is transient, the owed arm is not lost.
+                continue;
+            }
             let admission = self.views[position].view_admission();
-            let fingerprint = resume_module_fingerprint(self.retained_modules_for_resume(view));
+            let same_process = self.views[position].still_the_same();
+            let exe = live_exe_identity(pid);
+            let modules = self.snapshot_resume_modules(view);
             let intent = self.resume_arms.queue.get(&view).cloned();
             match intent {
                 None => continue,
@@ -265,10 +285,31 @@ impl Engine {
                     self.resume_arms.queue.remove(&view);
                     self.resume_arms.cursor = Some(view);
                 }
-                Some(intent) if intent.fingerprint != fingerprint => {
-                    // Changed image: only a rescan re-observes it. A
-                    // refused re-request keeps the intent — the owed
-                    // arm retries next rotation instead of vanishing.
+                Some(_) if !same_process => {
+                    // Dead or recycled pid: the start-time proof no
+                    // longer names this process. Drop and re-request —
+                    // the rescan sorts a corpse from a newcomer.
+                    if self.request_refresh(pid, crate::attach::monotonic_ns()) {
+                        self.resume_arms.queue.remove(&view);
+                    }
+                    self.resume_arms.cursor = Some(view);
+                }
+                Some(intent) if intent.exe.is_none() || intent.exe != exe => {
+                    // Changed (or unprovable) executable image: an exec
+                    // keeps the pid and its start time, so generation
+                    // alone is blind to it. Only a rescan re-observes
+                    // the new image. A refused re-request keeps the
+                    // intent — the owed arm retries next rotation.
+                    if self.request_refresh(pid, crate::attach::monotonic_ns()) {
+                        self.resume_arms.queue.remove(&view);
+                    }
+                    self.resume_arms.cursor = Some(view);
+                }
+                Some(intent) if intent.modules != modules => {
+                    // Changed module identity set: only a rescan
+                    // re-observes it. A refused re-request keeps the
+                    // intent — the owed arm retries next rotation
+                    // instead of vanishing.
                     if self.request_refresh(pid, crate::attach::monotonic_ns()) {
                         self.resume_arms.queue.remove(&view);
                     }
@@ -299,23 +340,34 @@ impl Engine {
                     // next pass, mirroring the late export loop (which
                     // runs after this stride, so no stamp set exists yet
                     // to consult).
-                    if self.frame_work_exhausted() {
+                    let frame_spent = self.frame_work_exhausted();
+                    #[cfg(test)]
+                    let frame_spent =
+                        frame_spent || std::mem::take(&mut self.lose_frame_after_arm_for_test);
+                    if frame_spent {
+                        // The arm ran but its export attach cannot: the
+                        // frame is spent. Both legs route through the
+                        // tick's incomplete set so the tested tail owns
+                        // the retry — and bound state comes from an
+                        // exact postcheck, never the arm's changed flag.
                         self.note_frame_deferral();
-                        if armed {
-                            // Export pending on a bound view: re-intent
-                            // it. The arm no-ops next pass (already
-                            // bound) and the export proceeds — no
-                            // rescan forced for a scheduling delay.
+                        incomplete.insert(view);
+                        if self.loader_view_has_live_context(view) {
+                            // Bound: the context is live and only its
+                            // exports are unattached. Re-record — the
+                            // next-pass stride attaches them without a
+                            // rescan, and the tail skips intent-covered
+                            // views, so no refresh is queued.
                             self.record_resume_arm(view);
                         } else {
-                            // Unarmed and export-skipped: rejoin the
-                            // refresh flow the way the export-incomplete
-                            // tail rejoins it. A refusal only waits for
-                            // the next event — nothing attachable is
-                            // lost, and a failed arm never retries from
-                            // an intent every pass.
+                            // Unbound: nothing was built on, so only a
+                            // rescan re-observes it. Queue the refresh
+                            // here — the tail only retries views that
+                            // bound a context or owe getters, so it
+                            // would not re-request this one on its own.
                             self.request_refresh(pid, crate::attach::monotonic_ns());
                         }
+                        break;
                     } else {
                         let outcome =
                             self.attach_refreshed_exports(view, session, additions_allowed);

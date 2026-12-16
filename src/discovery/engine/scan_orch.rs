@@ -898,9 +898,10 @@ impl Engine {
     /// in-flight work that eviction would strand. Every conjunct is load-
     /// bearing — a view holding modules, loader contexts, pin claims,
     /// scan inputs with modules, selection state, retirement or exit
-    /// intents, queued records, or a pending refresh is authoritative or
-    /// active, never exploratory. Cgroup admission-ledger entries are the
-    /// one exception: they close at eviction like any other removal.
+    /// intents, deferred-arm resume intents, queued records, or a pending
+    /// refresh is authoritative or active, never exploratory. Cgroup
+    /// admission-ledger entries are the one exception: they close at
+    /// eviction like any other removal.
     pub(super) fn exploratory_evictable(&self, id: ProcessViewId) -> bool {
         let Some(view) = self.views.iter().find(|view| view.id() == id) else {
             return false;
@@ -939,6 +940,12 @@ impl Engine {
             || self.pending_retirements.contains(&id)
             || self.ready_expected_removals.contains(&id)
         {
+            return false;
+        }
+        // Deferred-arm resume intents: the stride owns the owed arm, and
+        // evicting the view would strand it — the release leg drops the
+        // intent silently, so the arm would never run.
+        if self.resume_arms.queue.contains_key(&id) {
             return false;
         }
         if self.pending_loader_scans.keys().any(|key| key.view == id) {

@@ -427,6 +427,8 @@ impl Engine {
             #[cfg(test)]
             lose_generation_after_arm_for_test: false,
             #[cfg(test)]
+            lose_frame_after_arm_for_test: false,
+            #[cfg(test)]
             collected_graphs_created: 0,
             #[cfg(test)]
             collected_intake_intents: 0,

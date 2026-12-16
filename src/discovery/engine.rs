@@ -1641,6 +1641,11 @@ pub struct Engine {
     pub(crate) inject_loader_pin_skip_for_test: Option<Skipped>,
     #[cfg(test)]
     pub(crate) lose_generation_after_arm_for_test: bool,
+    /// Forces the resume stride's post-arm frame check to read spent
+    /// once: the attempt runs, then the export leg deterministically
+    /// takes the re-record/re-request path. Consumed on read.
+    #[cfg(test)]
+    pub(crate) lose_frame_after_arm_for_test: bool,
     /// Graphs created by the barrier (test count, G12/G20/G22/G23).
     #[cfg(test)]
     collected_graphs_created: u32,

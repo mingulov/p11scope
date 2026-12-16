@@ -500,7 +500,7 @@ pub(super) fn unproven_seed_shared_endpoint_with_two_mapped_sharers_discloses_mo
     assert!(
         rows[0]
             .reason
-            .contains("(1 exclusion, 2 candidate recorders)"),
+            .contains("excluded with no single module resolved (1 exclusion, 2 candidate recorders)"),
         "module-less reason names the candidate count: {}",
         rows[0].reason
     );

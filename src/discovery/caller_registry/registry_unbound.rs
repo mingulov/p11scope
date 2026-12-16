@@ -393,7 +393,7 @@ impl CallerRegistry {
             module: None,
             pid: None,
             subject: UNPROVEN_SETUP_SEED_EXCLUDED.to_string(),
-            reason: unproven_seed_excluded_ambiguous_reason(candidates),
+            reason: unproven_seed_excluded_ambiguous_reason(1, candidates),
             budget: None,
             units: None,
         });

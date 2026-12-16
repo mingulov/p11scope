@@ -354,7 +354,7 @@ fn owned_exclusion_count_parses_both_plural_shapes() {
     assert_eq!(parse_exclusion_count("(2 placements)"), None);
     assert_eq!(
         parse_exclusion_count(
-            "an unproven setup seed excluded with no module resolved (1 exclusion, 2 candidate recorders): each excluded"
+            "an unproven setup seed excluded with no single module resolved (1 exclusion, 2 candidate recorders): each excluded"
         ),
         Some(1)
     );

@@ -565,16 +565,21 @@ impl CallerRegistry {
         for ((key, subject), aggregate) in
             std::mem::take(&mut self.unproven_seed_excluded_aggregates)
         {
+            // A module-less aggregate (single candidate, never
+            // acquired an ID) renders the candidate wording, never
+            // the "this module's count" template; the key suffix
+            // still names the exact candidate.
+            let reason = if aggregate.module.is_none() {
+                unproven_seed_excluded_ambiguous_reason(aggregate.exclusions, 1)
+            } else {
+                unproven_seed_excluded_reason(aggregate.exclusions)
+            };
             let gap = RegistryGap {
                 caller: None,
                 module: aggregate.module,
                 pid: None,
                 subject: subject.to_string(),
-                reason: with_key(
-                    unproven_seed_excluded_reason(aggregate.exclusions),
-                    aggregate.module,
-                    &key,
-                ),
+                reason: with_key(reason, aggregate.module, &key),
                 budget: None,
                 units: None,
             };

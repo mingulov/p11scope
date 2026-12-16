@@ -146,8 +146,8 @@ mod imp {
     #[track_caller]
     pub fn note_all(_skips: &[Skipped]) {}
 
-    pub fn lines(_published: &[Skipped]) -> Vec<String> {
-        Vec::new()
+    pub fn lines(published: &[Skipped]) -> Vec<String> {
+        lines_of(global_ledger(), published)
     }
 
     pub fn lines_of(_ledger: &Mutex<Ledger>, _published: &[Skipped]) -> Vec<String> {

@@ -90,6 +90,11 @@ const SPLIT_SOURCES_ALLOW: &[(&str, usize, &str)] = &[
     ),
     (
         "src/doctor.rs",
+        0,
+        "split moved the static-anchor pin to tests/report.rs",
+    ),
+    (
+        "src/doctor/tests/report.rs",
         1,
         "readers of will-split files; the count falls as swaps land",
     ),

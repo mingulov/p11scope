@@ -581,24 +581,20 @@ impl Engine {
         }
     }
 
-    /// Attaches one view's dynamic export work. Returns
-    /// `(retire, complete, skipped, attached)`: `skipped` is true only when
-    /// closed additions skipped unattached work, distinguishing it from an
-    /// ordinary open-tick failure, which leaves `complete` false with
-    /// `skipped` false; `attached` is true when at least one hook newly
-    /// attached, so the startup completion can tell whether it added
-    /// coverage.
+    /// Attaches one view's dynamic export work. Returns `(retire, complete, skipped, attached)`:
+    /// `skipped` is true only when closed additions skipped unattached work, distinguishing it from
+    /// an ordinary open-tick failure, which leaves `complete` false with `skipped` false;
+    /// `attached` is true when at least one hook newly attached, so the startup completion can tell
+    /// whether it added coverage.
     ///
-    /// An attach that linked also receipts itself on stderr under
-    /// `P11SCOPE_CAPTURE_DIAGNOSTICS=1` only
-    /// ([`Self::note_dynamic_export_attached`]): committed, or
-    /// generation-lost-but-linked, including idempotent re-attaches. The
-    /// getter cells set that switch and gate their programs on those
-    /// per-offset lines, since an fdinfo small-cookie count cannot tell a
-    /// count-only static slot from the getter hook at the same offset.
+    /// An attach that linked also receipts itself on stderr under `P11SCOPE_CAPTURE_DIAGNOSTICS=1`
+    /// only ([`Self::note_dynamic_export_attached`]): committed, or generation-lost-but-linked,
+    /// including idempotent re-attaches. The getter cells set that switch and gate their programs
+    /// on those per-offset lines, since an fdinfo small-cookie count cannot tell a count-only
+    /// static slot from the getter hook at the same offset.
     ///
-    /// No identity rides the line: the ABI plus the file offset cannot
-    /// name a process, a path, or a proof.
+    /// No identity rides the line: the ABI plus the file offset cannot name a process, a path, or a
+    /// proof.
     pub(super) fn note_dynamic_export_attached(work: &DynamicExportWork) {
         if crate::run::capture_diagnostics_env_on() {
             eprintln!(
@@ -1319,19 +1315,14 @@ impl Engine {
         proofs
     }
 
-    /// Condition 4: the witness fd's `(st_dev, st_ino)` equals the pin's
-    /// own held fd identity, and the witness fd's open-time
-    /// `(ino, size, ctime)` equals the pin's held baseline.
-    /// Same-domain by construction: raw keys are maps-visible
-    /// identities, which live in a different device domain than fd
-    /// stats on split filesystems (btrfs: fd `0:37` vs maps `00:23`
-    /// for the same file), so comparing the witness fd against raw
-    /// keys would refuse every proof there. The pin half closes the
-    /// copy-up race: a copy-up between the witness start and the
-    /// pre-arm pin keeps the overlay `(dev, ino)` stable while
-    /// rewriting ctime (size is preserved), so the proof relies on
-    /// ctime — the fd identity alone would join the lower watch to
-    /// the copied-up pin.
+    /// Condition 4: the witness fd's `(st_dev, st_ino)` equals the pin's own held fd identity, and
+    /// the witness fd's open-time `(ino, size, ctime)` equals the pin's held baseline. Same-domain
+    /// by construction: raw keys are maps-visible identities, which live in a different device
+    /// domain than fd stats on split filesystems (btrfs: fd `0:37` vs maps `00:23` for the same
+    /// file), so comparing the witness fd against raw keys would refuse every proof there. The pin
+    /// half closes the copy-up race: a copy-up between the witness start and the pre-arm pin keeps
+    /// the overlay `(dev, ino)` stable while rewriting ctime (size is preserved), so the proof
+    /// relies on ctime — the fd identity alone would join the lower watch to the copied-up pin.
     pub(crate) fn witness_pin_matches(
         fd_dev: u64,
         fd_ino: u64,

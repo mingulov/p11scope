@@ -201,20 +201,16 @@ impl Engine {
         }
     }
 
-    /// The generation proof a refresh waiter carries: relief admits a
-    /// waiter, and refusal defers it, only on a live proof. An exact
-    /// retained owner is pin-checked itself (its pid, start time, and
-    /// generation binding come from its own pin): a dead or missing
-    /// owner is never rescued by a same-pid sibling, and a pin-live
-    /// owner wins even over a contradictory exit — but only on a
-    /// generation-strong (pidfd-backed) pin, which is death-sensitive;
-    /// a weak start-time-only pin cannot prove a generation alive (an
-    /// unreaped zombie still matches), so a recorded exit of the exact
-    /// identity always wins over it. The view id must name this pid.
-    /// The exit-order check always runs, and for pid-wide (viewless or
-    /// missing-owner) work it decides before view liveness, so a live
-    /// sibling satisfies only work no exit orders away from it. A bare
-    /// pid or a dead view is not a waiter.
+    /// The generation proof a refresh waiter carries: relief admits a waiter, and refusal defers
+    /// it, only on a live proof. An exact retained owner is pin-checked itself (its pid, start
+    /// time, and generation binding come from its own pin): a dead or missing owner is never
+    /// rescued by a same-pid sibling, and a pin-live owner wins even over a contradictory exit —
+    /// but only on a generation-strong (pidfd-backed) pin, which is death-sensitive; a weak
+    /// start-time-only pin cannot prove a generation alive (an unreaped zombie still matches), so a
+    /// recorded exit of the exact identity always wins over it. The view id must name this pid. The
+    /// exit-order check always runs, and for pid-wide (viewless or missing-owner) work it decides
+    /// before view liveness, so a live sibling satisfies only work no exit orders away from it. A
+    /// bare pid or a dead view is not a waiter.
     pub(super) fn waiter_proof(
         &self,
         pid: u32,
@@ -289,16 +285,14 @@ impl Engine {
         self.refresh_queue.complete(serviced, failed);
     }
 
-    /// Requests a refresh for the retained, still-current owners of a
-    /// skipped replacement's deactivated slots. A replacement skipped
-    /// before its links attach — the precheck's `None` arm (A1) or the
-    /// `else` branch when additions already closed or the attach phase
-    /// lost a generation (#1) — leaves the surviving owner's endpoints
-    /// deactivated with their old links detached; a retained owner that
-    /// is neither stale nor newcomer would otherwise never be rescanned.
-    /// The next tick rebuilds and re-attaches them through the normal
-    /// path — still no active-without-link window — and consumes the
-    /// request, so one event re-requests exactly once.
+    /// Requests a refresh for the retained, still-current owners of a skipped replacement's
+    /// deactivated slots. A replacement skipped before its links attach — the precheck's `None` arm
+    /// (A1) or the `else` branch when additions already closed or the attach phase lost a
+    /// generation (#1) — leaves the surviving owner's endpoints deactivated with their old links
+    /// detached; a retained owner that is neither stale nor newcomer would otherwise never be
+    /// rescanned. The next tick rebuilds and re-attaches them through the normal path — still no
+    /// active-without-link window — and consumes the request, so one event re-requests exactly
+    /// once.
     pub(super) fn request_replaced_owner_refresh(&mut self, candidate: &LiveCandidate) {
         let mut owners = BTreeSet::new();
         for slot in &candidate.delta.replace {
@@ -1563,11 +1557,8 @@ impl Engine {
         if self.latch_pinned_changed_between_builds_for_test {
             self.pinned.latch_changed_for_test();
         }
-        // Test-only staging for the reuse twin: file one typed
-        // deferral here, after the First build's fence snapshot and
-        // before the Final fence check — exactly where a
-        // between-builds newest-count upsert lands. Same shape, new
-        // counts: the counter fence must see the changed row.
+        // Test-only staging for the reuse twin: file the staged typed deferral between the First
+        // snapshot and the Final fence check (same shape, new counts).
         #[cfg(test)]
         if let Some((subject, reason)) = self.restage_deferral_between_builds_for_test.take() {
             self.mark_deferral(&subject, reason);

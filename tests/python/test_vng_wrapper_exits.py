@@ -73,20 +73,8 @@ case "$mode" in
             echo '{"cell":"privileged_run_tree_'$c'","pass":true,"qualification":"qualified","detail":"stub"}'
         done > "$out/cells/results.jsonl"
         echo "SUMMARY pass=10 fail=0" > "$out/cells/summary.txt"
-        proof="$out/guest-stage-local.proof"
-        tab=$(printf '\t')
-        ok_tb="ok${tab}$FAKE_RT_TESTBIN${tab}h${tab}tmpfs"
-        ok_ob="ok${tab}$FAKE_RT_OBSERVER${tab}h${tab}tmpfs"
-        case "$mode" in
-            rt-good) printf '%s\n%s\nSTAGE-OK 2\n' "$ok_tb" "$ok_ob" > "$proof";;
-            rt-no-proof) :;;
-            rt-no-stage-ok) printf '%s\n%s\n' "$ok_tb" "$ok_ob" > "$proof";;
-            rt-stage-zero) printf '%s\n%s\nSTAGE-OK 0\n' "$ok_tb" "$ok_ob" > "$proof";;
-            rt-failed-after-ok) printf '%s\n%s\nSTAGE-OK 2\nSTAGE-FAILED late\n' "$ok_tb" "$ok_ob" > "$proof";;
-            rt-no-testbin) printf '%s\nSTAGE-OK 1\n' "$ok_ob" > "$proof";;
-            rt-no-observer) printf '%s\nSTAGE-OK 1\n' "$ok_tb" > "$proof";;
-            rt-skipped-not-ok) printf 'skipped%s%s\n%s\nSTAGE-OK 1\n' "$tab" "$FAKE_RT_TESTBIN" "$ok_ob" > "$proof";;
-        esac
+        # The guest proof is test-supplied bytes (none when unset).
+        if [ -n "${FAKE_RT_PROOF+x}" ]; then printf '%s' "$FAKE_RT_PROOF" > "$out/guest-stage-local.proof"; fi
         echo "cells-done runtree_exit=0"
         exit 0;;
     cli-pass-*) n="${mode#cli-pass-}";;
@@ -267,7 +255,7 @@ class VngWrapperExitTests(unittest.TestCase):
                         f"diag missing; stderr: {result.stderr}")
         self.assertLess(elapsed, 25, f"watchdog did not trip fast: {elapsed:.1f}s")
 
-    def run_runtree(self, mode, id_stub=None, extra_env=None):
+    def run_runtree(self, mode, id_stub=None, extra_env=None, binary=None):
         # The run-tree wrapper takes TESTBIN OUTDIR KERNEL and stages
         # the kernel config from RUN_TREE_VNG_CACHE. inner.sh is
         # generated before vng runs, so even a vng failure leaves it
@@ -282,11 +270,14 @@ class VngWrapperExitTests(unittest.TestCase):
                    RUN_TREE_VNG_CACHE=str(self.vng_cache),
                    RUN_TREE_OBSERVER=str(self.observer),
                    VNG_BOOT_WATCH_TEST="1")
-        if extra_env:
-            env.update(extra_env)
+        for key, value in (extra_env or {}).items():
+            if value is None:
+                env.pop(key, None)
+            else:
+                env[key] = value
         env["PATH"] = str(self.staged_bin) + os.pathsep + env["PATH"]
         out = self.home_scratch / ("out-runtree-" + mode.replace("/", "-"))
-        command = [str(RUNTREE_WRAPPER), str(self.binary), str(out), "v6.6.157"]
+        command = [str(RUNTREE_WRAPPER), str(binary or self.binary), str(out), "v6.6.157"]
         return subprocess.run(command, capture_output=True, text=True,
                               timeout=120, env=env), out
 
@@ -316,31 +307,137 @@ class VngWrapperExitTests(unittest.TestCase):
         body = (out / "inner.sh").read_text(encoding="utf-8")
         self.assertIn("guest-stage-local.sh", body)
         self.assertIn("--proof \"$OUT/guest-stage-local.proof\"", body)
-        for flag in ("--softhsm", '--bin "$TESTBIN"', '--bin "$OBSERVER"'):
+        for flag in ("--softhsm", '--bin "testbin=$TESTBIN"', '--bin "observer=$OBSERVER"',
+                     '--bin "touch=$(command -v touch)"', '--bin "sleep=$(command -v sleep)"',
+                     '--bin "sh=$(command -v sh)"',
+                     '--bin "softhsm2-util=$(command -v softhsm2-util)"'):
             self.assertIn(flag, body)
         stage = body.index('bash "$STAGER"')
         self.assertIn("|| {", body[stage:stage + 120])
         self.assertLess(stage, body.index('"$RUNNER"'))
 
-    def run_runtree_gate(self, mode):
-        result, out = self.run_runtree(mode, extra_env={
-            "FAKE_RT_TESTBIN": str(self.binary.resolve()),
-            "FAKE_RT_OBSERVER": str(self.observer.resolve())})
+    SHA = "a" * 64
+
+    def proof(self, drop=(), fstype=None, extra=(), count=None, final=None,
+              paths=None, newline=True, replace=None):
+        # The strict proof the stager writes: one ok row per required
+        # label plus a loader library, then STAGE-OK <n>.
+        paths = dict({
+            "testbin": str(self.binary.resolve()),
+            "observer": str(self.observer.resolve()),
+            "sh": "/usr/bin/dash", "sleep": "/usr/bin/sleep", "touch": "/usr/bin/touch",
+            "softhsm2-util": "/usr/bin/softhsm2-util",
+            "softhsm": "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
+            "ld.so.cache": "/etc/ld.so.cache", "lib": "/lib64/ld-linux-x86-64.so.2"},
+            **(paths or {}))
+        rows = []
+        for label, path in paths.items():
+            if label in drop:
+                continue
+            ftype = (fstype or {}).get(label, "tmpfs")
+            rows.append("ok\t%s\t%s\t%s\t%s" % (label, path, self.SHA, ftype))
+        rows.extend(extra)
+        n = sum(1 for r in rows if r.startswith("ok\t"))
+        lines = list(rows)
+        if final != "":
+            lines.append(final if final is not None else "STAGE-OK %d" % (n if count is None else count))
+        text = "\n".join(lines) + ("\n" if newline else "")
+        return replace(text) if replace else text
+
+    def run_runtree_gate(self, proof, **kw):
+        env = {"FAKE_RT_PROOF": proof} if proof is not None else {}
+        result, out = self.run_runtree("rt-run", extra_env=env, **kw)
         return result
 
     def test_runtree_gate_passes_with_a_complete_proof(self):
-        result = self.run_runtree_gate("rt-good")
+        result = self.run_runtree_gate(self.proof())
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertIn("PASS", result.stdout)
 
-    def test_runtree_gate_refuses_a_bad_proof(self):
-        for mode in ("rt-no-proof", "rt-no-stage-ok", "rt-stage-zero",
-                     "rt-failed-after-ok", "rt-no-testbin", "rt-no-observer",
-                     "rt-skipped-not-ok"):
-            with self.subTest(mode=mode):
-                result = self.run_runtree_gate(mode)
+    def test_runtree_gate_accepts_skipped_optional_rows_and_multi_labels(self):
+        proof = self.proof(drop=("sh",), paths={"sleep": "/usr/bin/sleep"},
+                           extra=("ok\tsh,dash\t/usr/bin/dash\t%s\ttmpfs" % self.SHA,
+                                  "skipped\tdash\t/usr/bin/dash2"))
+        result = self.run_runtree_gate(proof)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+    def test_runtree_gate_refuses_every_bad_proof_shape(self):
+        sha = self.SHA
+        real = str(self.binary.resolve())
+        shapes = {
+            "no proof file": None,
+            "empty proof": "",
+            "no final line": self.proof(final=""),
+            "STAGE-OK 0": self.proof(final="STAGE-OK 0"),
+            "count too high": self.proof(count=99),
+            "count too low": self.proof(count=1),
+            "leading zero count": self.proof(final="STAGE-OK 08"),
+            "trailing text on final": self.proof(final="STAGE-OK 8 extra"),
+            "STAGE-OK not last": self.proof(extra=("STAGE-OK 8",), final="STAGE-FAILED late"),
+            "stray line": self.proof(extra=("garbage",)),
+            "no trailing newline": self.proof(newline=False),
+            "testbin on 9p": self.proof(fstype={"testbin": "9p"}),
+            "sleep on 9p": self.proof(fstype={"sleep": "9p"}),
+            "fstype tmpfs2": self.proof(fstype={"touch": "tmpfs2"}),
+            "short digest": self.proof(replace=lambda t: t.replace(sha, "h", 1)),
+            "upper-case digest": self.proof(replace=lambda t: t.replace(sha, "A" * 64, 1)),
+            "relative path": self.proof(paths={"touch": "usr/bin/touch"}),
+            "five-field row": self.proof(extra=("ok\tx\t/y\t%s" % sha,)),
+            "six-field row": self.proof(extra=("ok\tx\t/y\t%s\ttmpfs\textra" % sha,)),
+            "duplicate path": self.proof(extra=("ok\tdup\t/usr/bin/touch\t%s\ttmpfs" % sha,)),
+            "testbin is skipped": self.proof(drop=("testbin",),
+                                             extra=("skipped\ttestbin\t" + real,)),
+            "testbin wrong path": self.proof(paths={"testbin": "/usr/bin/other"}),
+            "observer wrong path": self.proof(paths={"observer": "/usr/bin/other"}),
+            "testbin twice": self.proof(extra=("ok\ttestbin\t/usr/bin/second\t%s\ttmpfs" % sha,)),
+        }
+        for label in ("testbin", "observer", "sh", "sleep", "touch",
+                      "softhsm2-util", "softhsm", "ld.so.cache"):
+            shapes["missing " + label] = self.proof(drop=(label,))
+        for name, proof in shapes.items():
+            with self.subTest(shape=name):
+                result = self.run_runtree_gate(proof)
                 self.assertEqual(result.returncode, 2, result.stderr + result.stdout)
                 self.assertIn("were not staged on tmpfs", result.stderr)
+
+    def test_runtree_default_observer_is_the_deps_sibling(self):
+        deps = self.home_scratch / "target" / "debug" / "deps"
+        deps.mkdir(parents=True)
+        testbin = deps / "run_tree-abc"
+        testbin.write_text("#!/bin/sh\nexit 0\n")
+        testbin.chmod(0o700)
+        obs = self.home_scratch / "target" / "debug" / "p11scope"
+        obs.write_text("#!/bin/sh\nexit 0\n")
+        obs.chmod(0o700)
+        proof = self.proof(paths={"testbin": str(testbin.resolve()),
+                                  "observer": str(obs.resolve())})
+        result, _ = self.run_runtree("rt-run", binary=testbin,
+                                     extra_env={"RUN_TREE_OBSERVER": None,
+                                                "FAKE_RT_PROOF": proof})
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        # Twin: the same proof naming a different observer path is refused.
+        wrong = self.proof(paths={"testbin": str(testbin.resolve())})
+        result, _ = self.run_runtree("rt-run", binary=testbin,
+                                     extra_env={"RUN_TREE_OBSERVER": None,
+                                                "FAKE_RT_PROOF": wrong})
+        self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_runtree_refuses_a_missing_or_relocated_observer(self):
+        # Layout outside deps/ with no override: refused by name.
+        result, _ = self.run_runtree("rt-run", extra_env={"RUN_TREE_OBSERVER": None})
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("not under a cargo deps/", result.stderr)
+        # Override naming a missing file, and one that is not executable.
+        result, _ = self.run_runtree("rt-run", extra_env={
+            "RUN_TREE_OBSERVER": str(self.home_scratch / "absent")})
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("observer not executable", result.stderr)
+        plain = self.home_scratch / "plain"
+        plain.write_text("x")
+        plain.chmod(0o600)
+        result, _ = self.run_runtree("rt-run", extra_env={"RUN_TREE_OBSERVER": str(plain)})
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("observer not executable", result.stderr)
 
     def test_runtree_refuses_a_root_invoker_without_a_drop_target(self):
         # A root invoker names no non-root account: fail fast in the

@@ -21,15 +21,16 @@
 #
 # Guest-local inputs: before the cells run, scripts/ci/guest-stage-local.sh
 # copies TESTBIN, the observer (its compiled-in CARGO_BIN_EXE_p11scope
-# path), SoftHSM, softhsm2-util, sh/dash/sleep, ld.so.cache and the ldd
+# path), SoftHSM, softhsm2-util, sh/dash/sleep/touch, ld.so.cache and the ldd
 # closure of all of them onto a guest tmpfs and bind-mounts the copies
 # over their 9p paths: each 9p read is a slow round trip, and under load
 # that latency (not the product) failed the arming cells. The helper
 # byte-asserts every copy and fstype-asserts every path, and fails closed:
 # a guest that cannot stage never runs the cells on 9p. The per-run proof
-# is OUTDIR/guest-stage-local.proof; the harness requires its STAGE-OK
-# line. RUN_TREE_OBSERVER overrides the observer path (default: the
-# p11scope next to the test's target/<profile>/deps directory).
+# is OUTDIR/guest-stage-local.proof; the harness judges it strictly (see
+# the gate below). RUN_TREE_OBSERVER overrides the observer path; the
+# default is the p11scope next to the test's target/<profile>/deps
+# directory, and a test binary outside a deps/ directory is refused.
 #
 # The pre-arm witness needs the running kernel's LTO status from
 # /boot/config-{release}, but the shared rootfs only carries the host's
@@ -72,8 +73,15 @@ STAGER="$HERE/guest-stage-local.sh"
 [ -x "$STAGER" ] || { echo "run-tree-vng.sh: guest stager missing: $STAGER" >&2; exit 2; }
 # The observer the test binary drives is its build-time CARGO_BIN_EXE
 # sibling: target/<profile>/p11scope beside target/<profile>/deps/.
-OBSERVER="${RUN_TREE_OBSERVER:-$(dirname "$(dirname "$TESTBIN")")/p11scope}"
-if [ -x "$OBSERVER" ]; then
+if [ -n "${RUN_TREE_OBSERVER:-}" ]; then
+    OBSERVER=$RUN_TREE_OBSERVER
+elif [ "$(basename "$(dirname "$TESTBIN")")" = deps ]; then
+    OBSERVER="$(dirname "$(dirname "$TESTBIN")")/p11scope"
+else
+    echo "run-tree-vng.sh: test binary is not under a cargo deps/ directory; set RUN_TREE_OBSERVER to the p11scope it drives: $TESTBIN" >&2
+    exit 2
+fi
+if [ -f "$OBSERVER" ] && [ -x "$OBSERVER" ]; then
     OBSERVER=$(realpath -e -- "$OBSERVER") || exit 2
 else
     echo "run-tree-vng.sh: observer not executable: $OBSERVER (set RUN_TREE_OBSERVER)" >&2; exit 2
@@ -142,9 +150,10 @@ chown "$SUDO_UID:$SUDO_GID" "$T" || exit 2
 df -T "$T" | tail -n 1
 # Guest-local inputs (fail closed): the guest never runs cells on 9p.
 set -- --proof "$OUT/guest-stage-local.proof" --work /tmp/guest-stage --softhsm \
-    --bin "$TESTBIN" --bin "$(command -v sh)" --bin "$(command -v sleep)" \
-    --bin "$(command -v softhsm2-util)" --bin-opt /usr/bin/dash
-set -- "$@" --bin "$OBSERVER"
+    --bin "testbin=$TESTBIN" --bin "sh=$(command -v sh)" --bin "sleep=$(command -v sleep)" \
+    --bin "touch=$(command -v touch)" --bin "softhsm2-util=$(command -v softhsm2-util)" \
+    --bin-opt "dash=/usr/bin/dash"
+set -- "$@" --bin "observer=$OBSERVER"
 bash "$STAGER" "$@" || { echo "guest-stage-local failed"; exit 2; }
 TMPDIR="$T" "$RUNNER" "$TESTBIN" "$OUT/cells" > "$OUT/run.log" 2>&1
 rc=$?
@@ -190,16 +199,58 @@ if [ ! -s "$OUT/cells/results.jsonl" ] || [ ! -s "$OUT/cells/summary.txt" ]; the
     echo "run-tree-vng.sh: guest produced no cell results on $KERNEL" >&2
     exit 2
 fi
-# The guest proof must end in STAGE-OK: no proof, no verdict.
-# It must also name TESTBIN and the observer as staged paths, so an edit
-# that drops one from the stager call cannot keep a green STAGE-OK.
+# The guest proof is typed evidence, judged strictly: every line an exact
+# ok/skipped record (5/3 tab-separated fields, absolute path, 64-hex
+# sha256, fstype exactly tmpfs), the last line exactly "STAGE-OK <n>" with
+# n equal to the ok count, no STAGE-FAILED or stray line, unique paths,
+# and the labelled inputs the cells read all present (testbin and observer
+# at the harness's own paths). No proof, a malformed one or an incomplete
+# one is a harness error, never a verdict.
 PROOF="$OUT/guest-stage-local.proof"
-staged_ok=no
-if [ -s "$PROOF" ] && tail -n 1 "$PROOF" | grep -q '^STAGE-OK [1-9]'; then
-    staged_ok=$(awk -F '\t' -v t="$TESTBIN" -v o="$OBSERVER" \
-        '$1 == "ok" && $2 == t { a = 1 } $1 == "ok" && $2 == o { b = 1 } END { print (a && b) ? "yes" : "no" }' "$PROOF")
-fi
-if [ "$staged_ok" != yes ]; then
+if ! python3 -I - "$PROOF" "$TESTBIN" "$OBSERVER" <<'PY'
+import re, sys
+path, testbin, observer = sys.argv[1:4]
+REQUIRED = ("testbin", "observer", "sh", "sleep", "touch", "softhsm2-util",
+            "softhsm", "ld.so.cache")
+LABELS = r"[A-Za-z0-9._-]+(?:,[A-Za-z0-9._-]+)*"
+OK = re.compile(r"ok\t(" + LABELS + r")\t(/[^\t\n]+)\t([0-9a-f]{64})\ttmpfs")
+SKIP = re.compile(r"skipped\t[A-Za-z0-9._-]+\t/[^\t\n]+")
+LAST = re.compile(r"STAGE-OK ([1-9][0-9]*)")
+try:
+    text = open(path, encoding="utf-8").read()
+except OSError as err:
+    sys.exit(f"proof unreadable: {err}")
+if not text.endswith("\n"):
+    sys.exit("proof does not end in a newline")
+lines = text[:-1].split("\n")
+last = LAST.fullmatch(lines[-1])
+if not last:
+    sys.exit("last line is not exactly STAGE-OK <n>")
+rows = []
+for line in lines[:-1]:
+    m = OK.fullmatch(line)
+    if m:
+        rows.append(m.groups())
+    elif not SKIP.fullmatch(line):
+        sys.exit("malformed proof line: %r" % line)
+if int(last.group(1)) != len(rows):
+    sys.exit("STAGE-OK count %s != %d ok rows" % (last.group(1), len(rows)))
+paths = [r[1] for r in rows]
+if len(paths) != len(set(paths)):
+    sys.exit("duplicate staged path")
+by_label = {}
+for labels, p, _sum in rows:
+    for label in labels.split(","):
+        by_label.setdefault(label, []).append(p)
+for need in REQUIRED:
+    if need not in by_label:
+        sys.exit("required input not staged: " + need)
+if by_label["testbin"] != [testbin]:
+    sys.exit("testbin row is not %s" % testbin)
+if by_label["observer"] != [observer]:
+    sys.exit("observer row is not %s" % observer)
+PY
+then
     echo "run-tree-vng.sh: guest inputs were not staged on tmpfs on $KERNEL (see $PROOF)" >&2
     exit 2
 fi

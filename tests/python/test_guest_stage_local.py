@@ -137,7 +137,7 @@ class GuestStageTests(unittest.TestCase):
         lines = self.proof_lines()
         self.assertRegex(lines[-1], r"^STAGE-OK [1-9][0-9]*$")
         ok = [l.split("\t") for l in lines if l.startswith("ok\t")]
-        staged = [row[1] for row in ok]
+        staged = [row[2] for row in ok]
         self.assertEqual(len(staged), len(set(staged)), "a path was staged twice")
         self.assertEqual(int(lines[-1].split()[1]), len(ok))
         for need in (os.path.realpath("/bin/sh"), ls, str(self.script.resolve()),
@@ -146,9 +146,20 @@ class GuestStageTests(unittest.TestCase):
             self.assertIn(need, staged)
         self.assertTrue([p for p in staged if "libc.so" in p], staged)
         for row in ok:
-            self.assertEqual(len(row[2]), 64)
-            self.assertEqual(row[3], self.fstype)
-        self.assertIn("skipped\t" + str(self.dir / "absent"), lines)
+            self.assertEqual(len(row), 5)
+            self.assertEqual(len(row[3]), 64)
+            self.assertEqual(row[4], self.fstype)
+        # The bare dynamic loader line of ldd is staged too (awk branch 2).
+        loader = [l for l in subprocess.run(["ldd", "/bin/sh"], capture_output=True,
+                                            text=True).stdout.split("\n")
+                  if l.strip().startswith("/")]
+        self.assertTrue(loader, "no bare loader line in ldd /bin/sh on this host")
+        loader_path = os.path.realpath(loader[0].split()[0])
+        self.assertIn(loader_path, staged)
+        labels = {r[2]: r[1] for r in ok}
+        self.assertEqual(labels[loader_path], "lib")
+        self.assertEqual(labels[os.path.realpath("/etc/ld.so.cache")], "ld.so.cache")
+        self.assertIn("skipped\t-\t" + str(self.dir / "absent"), lines)
         binds = [l.split(" ", 1)[1] for l in self.mount_log.read_text().splitlines()
                  if l.startswith("--bind")]
         self.assertEqual(len(binds), len(ok))
@@ -176,9 +187,51 @@ class GuestStageTests(unittest.TestCase):
         result = self.run_helper("--softhsm", env_extra={
             "GUEST_STAGE_SOFTHSM_CANDIDATES": f"{self.dir}/nope.so {first} {second}"})
         self.assertEqual(result.returncode, 0, result.stderr)
-        staged = [l.split("\t")[1] for l in self.proof_lines() if l.startswith("ok\t")]
+        rows = [l.split("\t") for l in self.proof_lines() if l.startswith("ok\t")]
+        staged = [r[2] for r in rows]
         self.assertIn(str(first.resolve()), staged)
+        self.assertEqual({r[2]: r[1] for r in rows}[str(first.resolve())], "softhsm")
         self.assertNotIn(str(second.resolve()), staged)
+
+    def test_labels_are_recorded_and_merge_on_a_shared_path(self):
+        # /bin/sh and a second label on the same realpath: one row, both labels.
+        sh = os.path.realpath("/bin/sh")
+        result = self.run_helper("--bin", "sh=/bin/sh", "--bin-opt", "dash=" + sh,
+                                 "--bin-opt", "gone=" + str(self.dir / "absent"),
+                                 "--file", "data=" + str(self.data))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = self.proof_lines()
+        rows = {l.split("\t")[2]: l.split("\t")[1] for l in lines if l.startswith("ok\t")}
+        self.assertEqual(rows[sh], "sh,dash")
+        self.assertEqual(rows[str(self.data.resolve())], "data")
+        self.assertIn("skipped\tgone\t" + str(self.dir / "absent"), lines)
+
+    def test_exact_path_dedupe_not_substring(self):
+        # "/x y" staged first must not swallow a later "/x".
+        spaced = self.dir / "x y"
+        spaced.write_text("1")
+        plain = self.dir / "x"
+        plain.write_text("2")
+        result = self.run_helper("--file", str(spaced), "--file", str(plain))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        staged = [l.split("\t")[2] for l in self.proof_lines() if l.startswith("ok\t")]
+        self.assertIn(str(spaced.resolve()), staged)
+        self.assertIn(str(plain.resolve()), staged)
+
+    def test_fstype_override_is_ignored_outside_the_test_seam(self):
+        # Fake root id, no GUEST_STAGE_TEST: the asserted type stays tmpfs.
+        self.install("id", "#!/bin/sh\necho 0\n")
+        env = dict(os.environ, GUEST_STAGE_EXPECT_FSTYPE=self.fstype,
+                   FAKE_MOUNT_LOG=str(self.mount_log))
+        env.pop("GUEST_STAGE_TEST", None)
+        env["PATH"] = str(self.bin) + os.pathsep + env["PATH"]
+        result = subprocess.run([str(HELPER), "--proof", str(self.proof), "--work",
+                                 str(self.work), "--file", str(self.data)],
+                                capture_output=True, text=True, timeout=60, env=env)
+        if self.fstype == "tmpfs":
+            self.skipTest("scratch is tmpfs: override indistinguishable")
+        self.assert_failed_closed(result, "work-fstype")
+        self.assertIn("want tmpfs", result.stderr)
 
     def test_softhsm_missing_fails_closed(self):
         result = self.run_helper("--softhsm", env_extra={

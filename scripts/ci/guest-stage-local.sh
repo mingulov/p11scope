@@ -11,6 +11,8 @@
 # copies every file the cell reads onto a guest tmpfs and bind-mounts each
 # copy over its 9p path, so the same paths now resolve to guest memory.
 #
+#   Every PATH may carry a label, LABEL=/abs/path, which the proof records
+#   so the host gate can require named inputs (testbin, observer, sh, ...).
 #   --bin PATH      a required executable; its ldd closure (the loader and
 #                   every shared library) is staged with it
 #   --bin-opt PATH  like --bin, but a PATH that does not exist is recorded
@@ -20,8 +22,13 @@
 #                   Debian/Ubuntu and Fedora/RHEL directories (never one
 #                   hard-coded path), with its ldd closure
 #   --work DIR      mount point for the staging tmpfs (created here)
-#   --proof FILE    per-run proof: one "ok<TAB>path<TAB>sha256<TAB>fstype"
-#                   line per staged path, then a final "STAGE-OK <count>"
+#   --proof FILE    per-run proof, strict format, one record per line:
+#                     ok<TAB>labels<TAB>path<TAB>sha256<TAB>fstype
+#                     skipped<TAB>label<TAB>path          (--bin-opt only)
+#                   then a final "STAGE-OK <count>" (count = number of ok
+#                   lines). labels is a comma list; closure libraries carry
+#                   "lib", /etc/ld.so.cache carries "ld.so.cache", the
+#                   SoftHSM module carries "softhsm".
 #
 # /etc/ld.so.cache is always staged. Every copy is byte-asserted (sha256
 # of source and copy) and every staged path is fstype-asserted to be
@@ -33,7 +40,8 @@
 # Test seam (tests/python/test_guest_stage_local.py only): with
 # GUEST_STAGE_TEST=1 the root check is skipped, and
 # GUEST_STAGE_EXPECT_FSTYPE replaces "tmpfs" as the asserted type, so the
-# script can run unprivileged against a fake `mount` on PATH.
+# script can run unprivileged against a fake `mount` on PATH. Outside the
+# seam the asserted type is always tmpfs.
 set -u
 
 PROOF=""
@@ -67,8 +75,10 @@ done
 [ -n "$WORK" ] || fail usage "--work is required"
 : > "$PROOF" || fail proof-unwritable "cannot write $PROOF"
 
-WANT=${GUEST_STAGE_EXPECT_FSTYPE:-tmpfs}
-if [ "${GUEST_STAGE_TEST:-0}" != 1 ]; then
+WANT=tmpfs
+if [ "${GUEST_STAGE_TEST:-0}" = 1 ]; then
+    WANT=${GUEST_STAGE_EXPECT_FSTYPE:-tmpfs}
+else
     [ "$(id -u)" = 0 ] || fail not-root "guest root required"
 fi
 for tool in ldd sha256sum stat realpath mount awk; do
@@ -103,24 +113,40 @@ if [ "$SOFTHSM" = 1 ]; then
     [ -n "$SOFTHSM_LIB" ] || fail softhsm-missing "no libsofthsm2.so in the paths the cells probe"
 fi
 
-BINS=()
+# Items are parallel arrays: label, path. split_arg parses LABEL=/abs/path.
+LBL=""; PTH=""
+split_arg() {
+    if [[ $1 =~ ^([A-Za-z0-9._-]+)=(/.*)$ ]]; then
+        LBL=${BASH_REMATCH[1]}; PTH=${BASH_REMATCH[2]}
+    else
+        LBL="-"; PTH=$1
+    fi
+}
+BIN_L=(); BIN_P=()
 SKIPPED=()
-for b in "${REQ[@]+"${REQ[@]}"}"; do
-    [ -e "$b" ] || fail bin-missing "$b"
-    BINS+=("$b")
+for a in "${REQ[@]+"${REQ[@]}"}"; do
+    split_arg "$a"
+    [ -e "$PTH" ] || fail bin-missing "$PTH"
+    BIN_L+=("$LBL"); BIN_P+=("$PTH")
 done
-for b in "${OPT[@]+"${OPT[@]}"}"; do
-    if [ -e "$b" ]; then BINS+=("$b"); else SKIPPED+=("$b"); fi
+for a in "${OPT[@]+"${OPT[@]}"}"; do
+    split_arg "$a"
+    if [ -e "$PTH" ]; then BIN_L+=("$LBL"); BIN_P+=("$PTH"); else SKIPPED+=("$LBL"$'\t'"$PTH"); fi
 done
-[ -z "$SOFTHSM_LIB" ] || BINS+=("$SOFTHSM_LIB")
+if [ -n "$SOFTHSM_LIB" ]; then BIN_L+=(softhsm); BIN_P+=("$SOFTHSM_LIB"); fi
 
-FILES=(/etc/ld.so.cache)
-for d in "${DATA[@]+"${DATA[@]}"}"; do
-    [ -e "$d" ] || fail file-missing "$d"
-    FILES+=("$d")
+IT_L=(ld.so.cache); IT_P=(/etc/ld.so.cache)
+for a in "${DATA[@]+"${DATA[@]}"}"; do
+    split_arg "$a"
+    [ -e "$PTH" ] || fail file-missing "$PTH"
+    IT_L+=("$LBL"); IT_P+=("$PTH")
 done
-for b in "${BINS[@]+"${BINS[@]}"}"; do
-    FILES+=("$b")
+# Labelled executables first, then their closure libraries (label "lib"),
+# so a path reachable both ways keeps its explicit label.
+CL_P=()
+for i in "${!BIN_P[@]}"; do
+    b=${BIN_P[$i]}
+    IT_L+=("${BIN_L[$i]}"); IT_P+=("$b")
     out=$(ldd "$b" 2>&1)
     rc=$?
     if [ $rc -ne 0 ]; then
@@ -132,18 +158,27 @@ for b in "${BINS[@]+"${BINS[@]}"}"; do
     case "$out" in
         *"not found"*) fail ldd-unresolved "$b: $out";;
     esac
+    # Two line shapes: "libc.so.6 => /path (0x..)" and the bare loader
+    # "/lib64/ld-linux-x86-64.so.2 (0x..)".
     while IFS= read -r lib; do
-        [ -n "$lib" ] && FILES+=("$lib")
+        [ -n "$lib" ] && CL_P+=("$lib")
     done < <(printf '%s\n' "$out" | awk '/=> \//{print $3} /^[[:space:]]*\//{print $1}')
+done
+for lib in "${CL_P[@]+"${CL_P[@]}"}"; do
+    IT_L+=(lib); IT_P+=("$lib")
 done
 
 n=0
-SEEN=" "
-STAGED=()
-for f in "${FILES[@]}"; do
+declare -A IDX=()
+ST_P=(); ST_S=(); ST_L=()
+for i in "${!IT_P[@]}"; do
+    f=${IT_P[$i]}; lbl=${IT_L[$i]}
     r=$(realpath -e -- "$f") || fail unresolvable "$f"
-    case "$SEEN" in *" $r "*) continue;; esac
-    SEEN="$SEEN$r "
+    if [ -n "${IDX[$r]+x}" ]; then
+        k=${IDX[$r]}
+        case ",${ST_L[$k]}," in *",$lbl,"*) ;; *) ST_L[k]="${ST_L[$k]},$lbl";; esac
+        continue
+    fi
     [ -f "$r" ] || fail not-a-file "$f -> $r"
     dst="$WORK/f$n"
     cp -p -- "$r" "$dst" || fail copy-failed "$r"
@@ -151,25 +186,26 @@ for f in "${FILES[@]}"; do
     b=$(sha256sum -- "$dst" | awk '{print $1}')
     [ -n "$a" ] && [ "$a" = "$b" ] || fail copy-differs "$r (source $a, copy $b)"
     mount --bind "$dst" "$r" || fail bind-failed "$r"
-    STAGED+=("$r|$a")
+    IDX[$r]=$n
+    ST_P+=("$r"); ST_S+=("$a"); ST_L+=("$lbl")
     n=$((n + 1))
 done
-# FILES always holds /etc/ld.so.cache, so n >= 1 by construction.
+# IT always holds /etc/ld.so.cache, so n >= 1 by construction.
 
 # Prove, after every bind: the path is on tmpfs and still has the bytes.
 # The proof is written once, at the end, so a proof-write failure is one
 # site and "exit 0 only after STAGE-OK" holds.
 LINES=""
-for b in "${SKIPPED[@]+"${SKIPPED[@]}"}"; do
-    LINES="${LINES}skipped"$'\t'"${b}"$'\n'
+for sk in "${SKIPPED[@]+"${SKIPPED[@]}"}"; do
+    LINES="${LINES}skipped"$'\t'"${sk}"$'\n'
 done
-for e in "${STAGED[@]}"; do
-    r=${e%|*}; sum=${e##*|}
+for i in "${!ST_P[@]}"; do
+    r=${ST_P[$i]}; sum=${ST_S[$i]}
     t=$(fstype_of "$r") || fail fstype-failed "$r"
     [ "$t" = "$WANT" ] || fail not-tmpfs "$r is $t after bind, want $WANT"
     after=$(sha256sum -- "$r" | awk '{print $1}')
     [ "$after" = "$sum" ] || fail bound-differs "$r (want $sum, got $after)"
-    LINES="${LINES}ok"$'\t'"${r}"$'\t'"${sum}"$'\t'"${t}"$'\n'
+    LINES="${LINES}ok"$'\t'"${ST_L[$i]}"$'\t'"${r}"$'\t'"${sum}"$'\t'"${t}"$'\n'
 done
 printf '%sSTAGE-OK %s\n' "$LINES" "$n" >> "$PROOF" || fail proof-write "cannot write $PROOF"
 echo "guest-stage-local: staged $n files on $WANT (proof $PROOF)"

@@ -818,3 +818,45 @@ fn intent_covered_view_is_never_evicted_and_twin_evicts() {
         "owed arm not stranded"
     );
 }
+
+/// Site 6 refusal leg (spark F2): a changed image at a full refresh
+/// queue keeps the intent — the owed arm waits for capacity instead of
+/// dropping work the queue could not accept. Relief is staged to zero
+/// so even the live waiter is refused deterministically.
+#[test]
+fn changed_image_at_a_full_queue_keeps_the_intent() {
+    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+    let (_child, view) = retained_sleeper_view(&mut engine, 54);
+    let pid = _child.pid();
+    retain_provider_module_for(view, &mut engine, "/run/refused.so");
+    engine.record_resume_arm(view);
+    // Hermetic fill: impossible pids no relief pass can reach.
+    let mut pending = PendingViewRetirements::new();
+    for pid in FAKE_PID_FLOOR..=(FAKE_PID_FLOOR + MAX_PENDING_REFRESH as u32 + 43) {
+        engine.dispatch_lifecycle_record(
+            &mut ScriptedSession::default(),
+            &exec_record_for(pid),
+            &mut pending,
+        );
+    }
+    assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
+    assert!(
+        !engine.refresh_queue.contains_key(&pid),
+        "the fill must not queue our pid: site 7 would keep the intent vacuously"
+    );
+    engine.refresh_queue.set_relief_allowance_for_test(0);
+    // The rescan observes a changed module set: same path, new file.
+    let module = engine
+        .modules
+        .iter_mut()
+        .find(|module| module.scanned.view == view)
+        .unwrap();
+    module.scanned.key.inode = module.scanned.key.inode.wrapping_add(1);
+    let arms = engine.loader_arms();
+    serve_up_to(&mut engine, GRAPH_STRIDE);
+    assert_eq!(engine.loader_arms(), arms, "no arm on a changed image");
+    assert!(
+        engine.resume_arms.queue.contains_key(&view),
+        "refused re-request keeps the intent"
+    );
+}

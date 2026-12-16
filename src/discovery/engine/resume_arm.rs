@@ -329,12 +329,23 @@ impl Engine {
                     self.resume_arms.queue.remove(&view);
                     self.resume_arms.cursor = Some(view);
                     attempts += 1;
-                    let armed = self.arm_loader_or_partial(
+                    let armed = match self.arm_loader_or_partial(
                         position,
                         session,
                         additions_allowed,
                         pending_views,
-                    )?;
+                    ) {
+                        Ok(armed) => armed,
+                        // The intent is already popped: re-drive the arm
+                        // through a refresh before the error aborts the
+                        // pass, mirroring the unarmed-exhausted leg — the
+                        // late phase retains its request and retries, so
+                        // the stride must not lose its own.
+                        Err(report) => {
+                            self.request_refresh(pid, crate::attach::monotonic_ns());
+                            return Err(report);
+                        }
+                    };
                     changed |= armed;
                     // The arm ran; its exports attach now or ride the
                     // next pass, mirroring the late export loop (which

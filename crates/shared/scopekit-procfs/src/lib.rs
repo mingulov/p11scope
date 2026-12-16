@@ -29,6 +29,7 @@ pub mod maps;
 pub mod maps_read;
 pub mod metered;
 pub mod mountinfo;
+pub mod mountinfo_io;
 pub mod ns;
 pub mod proc_dir;
 pub mod stat;

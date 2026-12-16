@@ -230,7 +230,7 @@
     "regress071_privileged_tests::privileged_profile_system_bigchild_kills_exact_lp64",
     "regress071_privileged_tests::privileged_profile_system_newcomer_flood_exact_lp64",
     "regress071_privileged_tests::privileged_inventory_system_shortlived_stream_exact_lp64",
-    "regress071_privileged_tests::privileged_inventory_system_shortlived_stream_weak_seed_exact_lp64",
+    "regress071_privileged_tests::weak_seed_tests::privileged_inventory_system_shortlived_stream_weak_seed_exact_lp64",
     "regress071_privileged_tests::privileged_profile_system_bind_mount_two_view_exact_lp64",
     "inventory_present::reload_disclosure_privileged_tests::privileged_inventory_reload_disclosure_lists_churned_identity",
     "inventory_present::reload_disclosure_privileged_tests::privileged_inventory_reload_disclosure_omits_key_without_churn",

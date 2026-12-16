@@ -2592,8 +2592,8 @@
       "cell": "privileged"
     },
     {
-      "file": "src/regress071_privileged_tests.rs",
-      "path": "regress071_privileged_tests::privileged_inventory_system_shortlived_stream_weak_seed_exact_lp64",
+      "file": "src/regress071_weak_seed_tests.rs",
+      "path": "regress071_privileged_tests::weak_seed_tests::privileged_inventory_system_shortlived_stream_weak_seed_exact_lp64",
       "reason": "privileged: inventory --system excludes weak single-call seeds exactly",
       "cell": "privileged"
     },

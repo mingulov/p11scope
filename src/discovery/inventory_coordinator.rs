@@ -8129,7 +8129,7 @@ pub(crate) mod tests {
     fn reclaim_stall_reason_pluralizes_counts() {
         use crate::inventory::ReclaimCounts;
         let reason = |worker_busy: u64, held: usize, unavailable: u64| {
-            InventoryCoordinator::<OsProcessSource>::reclaim_stall_reason(ReclaimCounts {
+            super::counts::reasons::reclaim_stall_reason(ReclaimCounts {
                 worker_busy,
                 held,
                 handed: 0,
@@ -33077,21 +33077,6 @@ int main(void) {
             .gaps()
             .iter()
             .filter(|gap| gap.subject == crate::discovery::caller_registry::DEMOTED_COUNT_PLACED)
-            .count()
-    }
-
-    /// Unproven-seed-exclusion gaps on the scene: every weak-evidence
-    /// single-call exclusion discloses through exactly one.
-    pub(super) fn unproven_seed_gaps(native: &NativeScene) -> usize {
-        native
-            .scene
-            .coordinator
-            .registry
-            .gaps()
-            .iter()
-            .filter(|gap| {
-                gap.subject == crate::discovery::caller_registry::UNPROVEN_SETUP_SEED_EXCLUDED
-            })
             .count()
     }
 

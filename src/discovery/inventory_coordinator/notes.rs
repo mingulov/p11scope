@@ -229,7 +229,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         self.note_scope_gap(
             "pass-heap reclaim stalled".into(),
-            Self::reclaim_stall_reason(counts),
+            super::counts::reasons::reclaim_stall_reason(counts),
         );
         true
     }

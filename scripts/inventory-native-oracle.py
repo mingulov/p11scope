@@ -3250,9 +3250,12 @@ def _check_demotion_segment(receipt, inventory, ledger, manifest):
                     (x["disposition"] != "accepted" or x["eligibility_epoch"] != rec["epoch"] or
                      x["attach_revision"] != s["attach_revision"] or x["owners"] != s["owners"])
                     for x in scans.values()), "invalid_retirement_fence")
+                # The fence read is seq-ordered strictly after the scan; the
+                # clock corroboration allows equality — one CLOCK_MONOTONIC
+                # quantum can cover the scan end and the read start.
                 demotion_require(s["disposition"] == "accepted" and s["eligibility_epoch"] == rec["epoch"] and s["owners"] == [new["module_id"]] and
-                                 r["seq"] > s["seq"] and r["origin"] == "refresh" and r["health"] == "healthy" and r["pre_ns"] > s["post_ns"], "invalid_retirement_fence")
-                eligible = [x for x in reads.values() if s["seq"] < x["seq"] <= r["seq"] and x["origin"] == "refresh" and x["health"] == "healthy" and x["pre_ns"] > s["post_ns"] and x["count"] > read_previous[x["read_id"]]]
+                                 r["seq"] > s["seq"] and r["origin"] == "refresh" and r["health"] == "healthy" and r["pre_ns"] >= s["post_ns"], "invalid_retirement_fence")
+                eligible = [x for x in reads.values() if s["seq"] < x["seq"] <= r["seq"] and x["origin"] == "refresh" and x["health"] == "healthy" and x["pre_ns"] >= s["post_ns"] and x["count"] > read_previous[x["read_id"]]]
                 demotion_require(not eligible or eligible[0]["read_id"] == r["read_id"], "first_retirement_fence_mismatch")
                 demotion_require(r["count"] > read_previous[r["read_id"]], "non_advancing_retirement_fence")
         elif kind == "stage":
@@ -3928,6 +3931,21 @@ def demotion_self_test():
         case("C7-equal-fence", "fail", "non_advancing_retirement_fence", equal_fence)
         case("initial-row-fence", "fail", "invalid_retirement_fence",
              lambda r, i, l, m: r["records"][5].update(origin="initial_row"))
+        # Scan end and fence-read start share one quantum (scan post 96,
+        # read pre 96): the seq order already proves succession, so the
+        # clock corroboration accepts equality.
+        def equal_retirement_fence(r, i, l, m):
+            r["records"][5].update(pre_ns=96)
+            i["edges"][1]["entries"]["coverage"]["since_ns"] = 96
+        case("equal-retirement-fence-boundary", "pass", "qualified", equal_retirement_fence)
+        # A fence read starting before the scan ended is backwards, not
+        # coarse: still refused. The public coverage tracks the read so
+        # the fence order is the only violated property.
+        def fence_before_scan_end(r, i, l, m):
+            r["records"][5].update(pre_ns=95)
+            i["edges"][1]["entries"]["coverage"]["since_ns"] = 95
+        case("retirement-fence-before-scan-end", "fail", "invalid_retirement_fence",
+             fence_before_scan_end)
         case("wrong-artifact", "fail", "artifact_binding_mismatch", bind=False)
         case("wrong-pending-handle", "fail", "decision_mismatch",
              lambda r, i, l, m: r["records"][10].update(pending_handle=2))

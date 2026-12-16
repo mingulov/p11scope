@@ -6,6 +6,13 @@ use super::*;
 #[path = "owned_watch_revalidate.rs"]
 mod revalidate;
 
+/// One view's gap record: spent retries, last gap tick, first
+/// complete gap tick (`u64::MAX` = none yet), admission, and the
+/// module-set fingerprint (`None` = no evidence this sight).
+pub(super) type TableGapScanEntry = (u32, u64, u64, Option<ViewAdmission>, Option<u64>);
+
+const FRESH_GAP_ENTRY: TableGapScanEntry = (0, u64::MAX, u64::MAX, None, None);
+
 impl Engine {
     /// Whether the owned child `pid` still has a provider whose function
     /// table is not published (GT-4): a loader memory scan deferred at an
@@ -458,22 +465,32 @@ impl Engine {
         }
     }
 
-    /// Whether a complete table-gap scan of this retained view reproduces
-    /// an emptiness an earlier tick already saw: the first sight still
-    /// owes its rescan (the loader may not have relocated yet), but a
-    /// complete repeat across a tick boundary proves the decode empty
-    /// and owes none. Fail-closed on every conjunct: an incomplete
-    /// scan, a view the engine does not retain (the admission scan,
-    /// whose first decode proves no absence), a first sight with no
-    /// earlier gap tick, and a same-tick repeat (no boundary for the
-    /// loader to settle across) never prove.
-    fn table_gap_decode_proven(&self, view: ProcessViewId, complete: bool) -> bool {
+    /// Whether this complete gap scan proves the decode empty: the
+    /// same retained generation showed complete across the settle
+    /// bound with an unchanged module set. Fail-closed: incomplete,
+    /// unretained, first, in-window, changed-generation and
+    /// unevidenced sights never prove.
+    fn table_gap_decode_proven(
+        &self,
+        view: ProcessViewId,
+        complete: bool,
+        maps_fp: Option<u64>,
+    ) -> bool {
         complete
-            && self.views.iter().any(|retained| retained.id() == view)
             && self
-                .owned_table_gap_scans
-                .get(&view)
-                .is_some_and(|entry| entry.1 != self.inventory_tick_serial)
+                .views
+                .iter()
+                .find(|retained| retained.id() == view)
+                .is_some_and(|retained| {
+                    self.owned_table_gap_scans.get(&view).is_some_and(|entry| {
+                        self.inventory_tick_serial.saturating_sub(entry.2)
+                            >= TABLE_GAP_PROOF_SETTLE_TICKS
+                            && entry.3.as_ref().is_some_and(|admission| {
+                                retained.view_admission().same_allocation(admission)
+                            })
+                            && entry.4.is_some_and(|fp| Some(fp) == maps_fp)
+                    })
+                })
     }
 
     /// Whether an owned run member's view owes a prompt rescan after this
@@ -501,15 +518,17 @@ impl Engine {
     /// spend the incomplete budget, so a racing newcomer's incomplete
     /// scan still owes its prompt retry after any number of gap ticks,
     /// and the reverse. The bound itself never rises for either. A
-    /// complete repeat of a retained generation an earlier tick
-    /// already saw empty proves the decode ([`table_gap_decode_proven`])
-    /// and owes none.
-    pub(super) fn owe_incomplete_owned_rescan(
+    /// complete repeat of the same retained generation across the
+    /// settle bound with an unchanged module set proves the decode
+    /// ([`table_gap_decode_proven`]) and owes none; a generation or
+    /// module-set move re-opens the proof instead.
+    pub(super) fn owe_incomplete_owned_rescan_inner(
         &mut self,
         view: ProcessViewId,
         complete: bool,
         found_modules: bool,
         table_gap: bool,
+        maps_fp: Option<u64>,
     ) -> bool {
         // The two grounds exclude each other in production: `found_modules`
         // is `!modules.is_empty()` and `table_gap_rescan_owed` needs a
@@ -556,12 +575,15 @@ impl Engine {
             self.owned_incomplete_scans.remove(&view);
         }
         if table_gap {
-            if self.table_gap_decode_proven(view, complete) {
-                // A complete scan of the retained generation reproduced
-                // the emptiness an earlier tick already saw: proven
-                // absence, so no retry is spent and none owed. The gap
-                // record stays (a clean scan still forgets it), so the
-                // next gap tick stays proven too. The incomplete ground
+            let admission = self
+                .views
+                .iter()
+                .find(|retained| retained.id() == view)
+                .map(ProcessView::view_admission);
+            if self.table_gap_decode_proven(view, complete, maps_fp) {
+                // Proven absence: no retry spent, none owed. The record
+                // stays (a clean scan still forgets it), so the next
+                // gap tick stays proven too. The incomplete ground
                 // above never owes alongside: it requires !complete.
                 if let Some(entry) = self.owned_table_gap_scans.get_mut(&view) {
                     entry.1 = tick;
@@ -571,11 +593,33 @@ impl Engine {
                 let entry = self
                     .owned_table_gap_scans
                     .entry(view)
-                    .or_insert((0, u64::MAX));
+                    .or_insert(FRESH_GAP_ENTRY);
+                // A generation change expires the record: an exec
+                // admits anew, so a stored admission that mismatches
+                // the view's restarts the episode (fresh budget, like
+                // a release) instead of inheriting the old image.
+                let changed = matches!(
+                    (admission.as_ref(), entry.3.as_ref()),
+                    (Some(current), Some(stored)) if !current.same_allocation(stored)
+                );
+                if changed {
+                    *entry = FRESH_GAP_ENTRY;
+                }
                 if entry.1 != tick {
                     entry.0 = entry.0.saturating_add(1);
                     entry.1 = tick;
                 }
+                // A fingerprint move restarts the proof from scratch.
+                if entry.4 != maps_fp {
+                    entry.2 = u64::MAX;
+                }
+                if complete && entry.2 == u64::MAX {
+                    entry.2 = tick;
+                }
+                if admission.is_some() {
+                    entry.3 = admission;
+                }
+                entry.4 = maps_fp;
                 owed |= entry.0 <= OWNED_INCOMPLETE_SCAN_RETRIES;
                 retries.1 = entry.0;
             }
@@ -592,6 +636,19 @@ impl Engine {
             ));
         }
         owed
+    }
+
+    /// Whether the view owes a prompt rescan, for a sight without
+    /// mapping evidence (the admission scan): records and counts
+    /// like the inner, but never proves.
+    pub(super) fn owe_incomplete_owned_rescan(
+        &mut self,
+        view: ProcessViewId,
+        complete: bool,
+        found_modules: bool,
+        table_gap: bool,
+    ) -> bool {
+        self.owe_incomplete_owned_rescan_inner(view, complete, found_modules, table_gap, None)
     }
 
     /// Whether this retiring slot's entry pin belongs to a module of the
@@ -816,6 +873,38 @@ pub(crate) const OWNED_WATCH_RUN_IO_CAP_BYTES: u64 = 2_097_152;
 /// short-lived worker still attaches inside its life; past the bound the
 /// view keeps its partial result and the scan's own gaps, as before.
 pub(crate) const OWNED_INCOMPLETE_SCAN_RETRIES: u32 = 3;
+
+/// Settle between the first complete gap sight and a proving
+/// repeat (R-RUNTREE-ARM-1215 fix2). A correctness bound, not a
+/// budget: the retry bound above never rises for it.
+pub(super) const TABLE_GAP_PROOF_SETTLE_TICKS: u64 = 2;
+
+/// Module-set fingerprint: length plus a positional fold of file,
+/// load and decode shape. A change tripwire, not an identity; a
+/// flap only re-opens the proof, never proves.
+pub(super) fn table_gap_maps_fingerprint(modules: &[ScannedModule]) -> u64 {
+    let mut fp = modules.len() as u64;
+    for module in modules {
+        for byte in module.path.bytes() {
+            fp = fp.wrapping_mul(31).wrapping_add(u64::from(byte));
+        }
+        fp = fp.wrapping_mul(31).wrapping_add(module.key.inode);
+        fp = fp
+            .wrapping_mul(31)
+            .wrapping_add(u64::from(module.same_file_loads));
+        fp = fp.wrapping_mul(31).wrapping_add(module.tables.len() as u64);
+        fp = fp
+            .wrapping_mul(31)
+            .wrapping_add(module.exports.len() as u64);
+        fp = fp
+            .wrapping_mul(31)
+            .wrapping_add(u64::from(module.double_loaded));
+        fp = fp
+            .wrapping_mul(31)
+            .wrapping_add(u64::from(module.key_is_identity));
+    }
+    fp
+}
 
 /// Lazily selects up to `limit` user pids from `pids` in order, calling
 /// `is_user` one pid at a time and stopping once `limit` are taken (or

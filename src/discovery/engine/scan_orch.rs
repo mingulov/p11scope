@@ -836,11 +836,12 @@ impl Engine {
                     // modules withdraw (the tail only — sibling views'
                     // rows ride); the rescan files its own, or the render
                     // backstop names the gap if no rescan lands.
-                    if self.owe_incomplete_owned_rescan(
+                    if self.owe_incomplete_owned_rescan_inner(
                         *view_id,
                         complete,
                         !modules.is_empty(),
                         Self::table_gap_rescan_owed(&modules),
+                        Some(table_gap_maps_fingerprint(&modules)),
                     ) {
                         let mut owed_tail: Vec<Skipped> = skipped.drain(skips_before..).collect();
                         Self::retract_owed_table_gap_rows(&mut owed_tail, &modules);

@@ -838,7 +838,7 @@ fn run_while_same_with<T>(
 }
 
 /// Allocation identity of one admitted view; carries no descriptor.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct ViewAdmission(std::sync::Arc<()>);
 impl ViewAdmission {
     pub(crate) fn same_allocation(&self, other: &Self) -> bool {

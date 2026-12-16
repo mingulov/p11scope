@@ -296,7 +296,22 @@ Not green, honestly:
   timeout), not host slowness; after tolerating equality it passes
   10/10 isolated on this host. The full ARM suite was not re-run at
   the later tip; the counts above are the fix5-tip baseline. None of
-  the 49 is blanket-skipped: on x86_64 they are unaffected.
+  the 49 is blanket-skipped: each passes on x86_64 and fails on ARM
+  only from host-environment or toolchain-layout differences, never
+  from shared observer logic.
+- Full lib suite at the fix8 tip (`a39df7729`, same ARM host and
+  x86-64 um790): x86_64 is 14,685 passed / 0 failed / 375 ignored
+  (15,060); ARM is 14,634 passed / 47 failed / 373 ignored
+  (15,054; six tests are `cfg(target_arch = "x86_64")`). 46 of the
+  47 ARM failures fail identically in the fix7 evidence (host
+  environment, ia32/`-m32`, x86-ELF-layout-pinned expectations, and
+  timing cells); the 47th,
+  `inventory_io_stop_in_the_check_keeps_decoded_modules`, is a
+  pre-scan fixture-text flake (passes isolated). The fix8 round
+  itself closed 114 ARM regressions from the fail-closed RX gap:
+  host-default ARM links merge `.rodata` into the RX LOAD, so
+  clean-scene fixtures are now pinned to `-z separate-code`
+  (gap-world twins keep explicit merged links).
 - `p11scope-discover` integration tests (19): this kernel boots
   without Landlock in its active LSM list (`/sys/kernel/security/lsm`
   lacks `landlock`), so the fence correctly refuses with

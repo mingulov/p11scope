@@ -300,7 +300,12 @@ fit whole is refused whole with its demand stated. The terminal report names
 each refused or partially covered module with its reason: with `-v`, `run`
 and `profile`
 print a `Module gaps` section with the first five and an "and K more" line,
-and `inventory` prints the admission reason under each refused module. A
+and `inventory` prints the admission reason under each refused module.
+File-backed data inside an executable segment is outside the memory
+scan's reach: when the observer cannot prove a module's executable
+bytes are code-only, the module keeps a named `Module gaps` row
+instead of verified absence, with instructions to observe the bytes
+through `p11scope-discover --module` and a passed-back manifest. A
 capture whose only mapped provider is the forwarding layer (a process that
 has not loaded the providers below it yet) starts with the layer named as
 a `PARTIAL` gap — nothing of it is published yet — and attaches each

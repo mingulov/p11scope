@@ -4012,14 +4012,19 @@ impl IdentitySweep {
 
     fn gcc(dir: &Path, out: &str, source: &Path, args: &[&str], libs: &[&str]) -> Result<PathBuf> {
         let bin = dir.join(out);
-        let status = Command::new("gcc")
-            .args(args)
+        let mut cmd = Command::new("gcc");
+        cmd.args(args)
             .arg("-o")
             .arg(&bin)
             .arg(source)
-            .args(libs)
-            .status()
-            .context("running gcc")?;
+            .args(libs);
+        // Pin shared fixtures to separate-code: host linkers that
+        // merge `.rodata` into the RX LOAD by default (aarch64) would
+        // otherwise trip the fail-closed RX gap in clean-scene tests.
+        if args.contains(&"-shared") {
+            cmd.arg("-Wl,-z,separate-code");
+        }
+        let status = cmd.status().context("running gcc")?;
         ensure!(status.success(), "gcc failed for {out}");
         Ok(bin)
     }

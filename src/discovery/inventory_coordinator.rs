@@ -7111,6 +7111,12 @@ pub(crate) mod tests {
         let bin = dir.join(out);
         let mut cmd = std::process::Command::new("gcc");
         cmd.args(args).arg("-o").arg(&bin).arg(source).args(libs);
+        // Pin shared fixtures to separate-code: host linkers that
+        // merge `.rodata` into the RX LOAD by default (aarch64) would
+        // otherwise trip the fail-closed RX gap in clean-scene tests.
+        if args.contains(&"-shared") {
+            cmd.arg("-Wl,-z,separate-code");
+        }
         assert!(
             cmd.status().unwrap().success(),
             "gcc failed for {out}: {cmd:?}"

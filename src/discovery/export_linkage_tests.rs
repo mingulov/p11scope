@@ -257,7 +257,7 @@ fn build_preload_source(dir: &Path, stem: &str, sources: &str) -> PathBuf {
     let path = dir.join(format!("{stem}.so"));
     std::fs::write(&c, sources).unwrap();
     let output = std::process::Command::new("gcc")
-        .args(["-shared", "-fPIC", "-O0", "-o"])
+        .args(["-shared", "-fPIC", "-O0", "-Wl,-z,separate-code", "-o"])
         .arg(&path)
         .arg(&c)
         .output()
@@ -346,7 +346,7 @@ impl Loaded {
         let path = dir.path().join("provider.so");
         std::fs::write(&c, source(variant)).unwrap();
         let output = std::process::Command::new("gcc")
-            .args(["-shared", "-fPIC", "-O0", "-o"])
+            .args(["-shared", "-fPIC", "-O0", "-Wl,-z,separate-code", "-o"])
             .arg(&path)
             .arg(&c)
             .output()
@@ -421,7 +421,7 @@ impl Loaded {
         let path = dir.path().join("provider.so");
         std::fs::write(&c, source(variant)).unwrap();
         let output = std::process::Command::new("gcc")
-            .args(["-shared", "-fPIC", "-O0", "-o"])
+            .args(["-shared", "-fPIC", "-O0", "-Wl,-z,separate-code", "-o"])
             .arg(&path)
             .arg(&c)
             .output()

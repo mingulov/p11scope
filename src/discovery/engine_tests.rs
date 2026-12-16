@@ -18525,7 +18525,7 @@ impl DiscoveryLifecycleFixture {
         for (output, extra) in [
             (
                 &provider,
-                &["-shared", "-fPIC", "-DDISCOVERY_LIFECYCLE_PROVIDER"][..],
+                &["-shared", "-fPIC", "-DDISCOVERY_LIFECYCLE_PROVIDER", "-Wl,-z,separate-code"][..],
             ),
             (&driver, &[][..]),
         ] {
@@ -21114,7 +21114,7 @@ fn loaded_seed_provider_with_owned_loader(
     ScannedModule,
     PinnedObjects,
 ) {
-    loaded_seed_provider_with_owned_loader_and_layout(owned_loader, FixtureLinkLayout::HostDefault)
+    loaded_seed_provider_with_owned_loader_and_layout(owned_loader, FixtureLinkLayout::SeparateCode)
 }
 
 fn loaded_seed_provider_with_owned_loader_and_layout(
@@ -21141,7 +21141,7 @@ fn loaded_seed_provider_with_seed_table(
     loaded_seed_provider_with_seed_table_and_layout(
         owned_loader,
         readable_table,
-        FixtureLinkLayout::HostDefault,
+        FixtureLinkLayout::SeparateCode,
     )
 }
 
@@ -22350,7 +22350,7 @@ fn armed_seed_route_with_retained_provider(
     DiscoveryRecord,
     ScriptedSession,
 ) {
-    armed_seed_route_with_retained_provider_and_layout(loader_hits, FixtureLinkLayout::HostDefault)
+    armed_seed_route_with_retained_provider_and_layout(loader_hits, FixtureLinkLayout::SeparateCode)
 }
 
 fn armed_seed_route_with_retained_provider_and_layout(
@@ -22394,7 +22394,7 @@ fn armed_seed_route(
     DiscoveryRecord,
     ScriptedSession,
 ) {
-    armed_seed_route_with_layout(loader_hits, FixtureLinkLayout::HostDefault)
+    armed_seed_route_with_layout(loader_hits, FixtureLinkLayout::SeparateCode)
 }
 
 fn armed_seed_route_with_layout(
@@ -56689,7 +56689,7 @@ struct E07Provider {
 
 impl E07Provider {
     fn dlopen() -> Self {
-        Self::dlopen_with_layout(FixtureLinkLayout::HostDefault)
+        Self::dlopen_with_layout(FixtureLinkLayout::SeparateCode)
     }
 
     fn dlopen_with_layout(layout: FixtureLinkLayout) -> Self {
@@ -90732,7 +90732,7 @@ fn raw_scan_tables_scan_finished_and_skipped_unfinished() {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/provider-compatibility.c");
     assert!(
         Command::new("cc")
-            .args(["-shared", "-fPIC", "-std=c11", "-O0", "-DCOMPAT_FAT_DATA"])
+            .args(["-shared", "-fPIC", "-std=c11", "-O0", "-DCOMPAT_FAT_DATA", "-Wl,-z,separate-code"])
             .arg(&fixture)
             .arg("-o")
             .arg(&library)
@@ -90972,7 +90972,7 @@ int main(int argc, char **argv) {
     let compile = |pad: usize| {
         assert!(
             Command::new("cc")
-                .args(["-shared", "-fPIC", "-std=c11", "-O0"])
+                .args(["-shared", "-fPIC", "-std=c11", "-O0", "-Wl,-z,separate-code"])
                 .arg(format!("-DPOOL_PAD_BYTES={pad}"))
                 .arg(&pool_c)
                 .arg("-o")
@@ -108877,7 +108877,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/inventory_workload_tests.rs",
-            910,
+            916,
             13,
             "std::process::Command::new(sleep)",
             "grow_native_owners_to_257",
@@ -109285,11 +109285,11 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 878),
             (
                 "src/discovery/inventory_workload_tests.rs".to_string(),
-                1986
+                1992
             ),
             (
                 "src/discovery/inventory_workload_tests.rs".to_string(),
-                2002
+                2008
             ),
         ],
         "unexpected split-half configuration: {splits:?}"
@@ -109334,7 +109334,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/inventory_workload_tests.rs",
-            2002,
+            2008,
             "ChildReaper(child);",
             8,
             &["wait_for("],

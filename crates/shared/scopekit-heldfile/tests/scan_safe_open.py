@@ -891,7 +891,7 @@ def self_test():
         failures.append(
             "canary: compound-gated not in PROD_ONLY_TOKENS")
     for rel, ln, want_ok, what in [
-            ("crates/manifest/src/identity/tests.rs", 296, True,
+            ("crates/manifest/src/identity/tests.rs", 298, True,
              "identity/tests.rs compound-included row"),
             ("src/attach/image_bank_proof.rs", 336, True,
              "image_bank_proof compound inclusion row"),

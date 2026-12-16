@@ -1340,9 +1340,9 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/doctor.rs:2206` | crate::userns::NEXT_STEP.to_string() | userns-next,userns-path | prod | STAYS (message text) |
 | `src/doctor.rs:2285` | return crate::process_access::FIX.into(); | label-fix,label-path | prod | STAYS (doctor/gap vocabulary) |
 | `src/doctor.rs:2394` | let _ = writeln!(out, "cause: {}", crate::userns::CAUSE_LINE); | userns-cause-line,userns-path | prod | STAYS (message text) |
-| `src/doctor/tests.rs:32` | crate::caps::read_effective().unwrap_or(0), | cap-read-eff,caps-path | test |  |
-| `src/doctor/tests.rs:33` | &crate::caps::current_binary(), | cap-current-bin,caps-path | test |  |
-| `src/doctor/tests.rs:34` | crate::userns::in_init_user_ns(), | userns-init,userns-path | test |  |
+| `src/doctor/tests.rs:34` | crate::caps::read_effective().unwrap_or(0), | cap-read-eff,caps-path | test |  |
+| `src/doctor/tests.rs:35` | &crate::caps::current_binary(), | cap-current-bin,caps-path | test |  |
+| `src/doctor/tests.rs:36` | crate::userns::in_init_user_ns(), | userns-init,userns-path | test |  |
 | `src/doctor/tests/lanes.rs:127` | std::fs::read_dir("/proc/self/fd") | fd-self-fd | test |  |
 | `src/doctor/tests/output.rs:352` | detected.push(user_namespace_check(&ObserverUserNs::Nested)); | userns-enum | test |  |
 | `src/doctor/tests/output.rs:354` | let cause = format!("cause: {}", crate::userns::CAUSE_LINE); | userns-cause-line,userns-path | test |  |
@@ -1404,11 +1404,11 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/doctor/tests/report.rs:842` | assert!(!CAP_BITS.iter().any(\|(_, name)\| *name == "CAP_SYS_RESOURCE")); | cap-bits-table | test |  |
 | `src/doctor/tests/report.rs:843` | assert!(decode_caps(0).is_empty()); | cap-decode | test |  |
 | `src/doctor/tests/report.rs:845` | assert!(decode_caps(1u64 << 12).is_empty()); | cap-decode | test |  |
-| `src/fanotify/tests.rs:198` | if let Ok(entries) = std::fs::read_dir("/proc/self/fd") { | fd-self-fd | test |  |
-| `src/fanotify/tests.rs:260` | rlim_cur: 0, | rlimit-cur | test |  |
-| `src/fanotify/tests.rs:261` | rlim_max: 0, | rlimit-max | test |  |
-| `src/fanotify/tests.rs:264` | let floor: libc::c_int = if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) } == 0 { | rlimit-get,rlimit-nofile | test |  |
-| `src/fanotify/tests.rs:267` | 1024u64.min(lim.rlim_cur.saturating_sub(16)) as libc::c_int | rlimit-cur | test |  |
+| `src/fanotify/tests.rs:200` | if let Ok(entries) = std::fs::read_dir("/proc/self/fd") { | fd-self-fd | test |  |
+| `src/fanotify/tests.rs:262` | rlim_cur: 0, | rlimit-cur | test |  |
+| `src/fanotify/tests.rs:263` | rlim_max: 0, | rlimit-max | test |  |
+| `src/fanotify/tests.rs:266` | let floor: libc::c_int = if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) } == 0 { | rlimit-get,rlimit-nofile | test |  |
+| `src/fanotify/tests.rs:269` | 1024u64.min(lim.rlim_cur.saturating_sub(16)) as libc::c_int | rlimit-cur | test |  |
 | `src/fanotify/tests/drain.rs:859` | libc::EMFILE, | fd-emfile | test |  |
 | `src/fanotify/tests/drain.rs:864` | libc::ENFILE, | fd-enfile | test |  |
 | `src/fd_budget.rs:18` | pub(crate) const FD_RESERVE: u64 = 128; | fd-reserve-const | prod | STAYS (reserve constant in the app) |

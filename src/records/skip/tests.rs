@@ -1,3 +1,5 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 use super::*;
 use crate::discovery::scan as old_scan;
 /// Every projection arm's exact internal pair, from the old unit-test

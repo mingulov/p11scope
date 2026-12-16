@@ -175,6 +175,16 @@ impl WrapWorkload {
     /// `number()` limits (`diagnostics-wrap-ledger.c`), so a bad schedule
     /// is refused here with its values, never as a workload exit-2.
     fn spawn_schedule(schedule: &WrapSchedule) -> Result<Self> {
+        Self::spawn_schedule_inner(schedule, false)
+    }
+
+    /// Deterministic equal-stamp run: the fixture forces
+    /// after == before at every call under `P11SCOPE_EQUAL_STAMPS=1`.
+    fn spawn_schedule_equal_stamps(schedule: &WrapSchedule) -> Result<Self> {
+        Self::spawn_schedule_inner(schedule, true)
+    }
+
+    fn spawn_schedule_inner(schedule: &WrapSchedule, equal_stamps: bool) -> Result<Self> {
         use std::os::unix::fs::OpenOptionsExt;
         let args = schedule_args(schedule)?;
         let source = std::env::var_os("P11SCOPE_DIAGNOSTICS_WRAP_PREBUILT_DIR")
@@ -190,7 +200,8 @@ impl WrapWorkload {
                 .success()
         );
         let out = dir.path().join("workload.out");
-        let child = Command::new(dir.path().join("workload"))
+        let mut command = Command::new(dir.path().join("workload"));
+        command
             .args([
                 dir.path().to_path_buf(),
                 fifo.clone(),
@@ -200,8 +211,11 @@ impl WrapWorkload {
             .stdin(Stdio::null())
             .stdout(std::fs::File::create(&out)?)
             .stderr(std::fs::File::create(dir.path().join("workload.err"))?)
-            .die_with_parent()
-            .spawn()?;
+            .die_with_parent();
+        if equal_stamps {
+            command.env("P11SCOPE_EQUAL_STAMPS", "1");
+        }
+        let child = command.spawn()?;
         let process = LedgerProcess {
             child: RefCell::new(child),
             out,
@@ -8668,4 +8682,44 @@ fn wrap_stamps_tolerate_equality() {
     assert!(sequential_read_ok(100, 100));
     assert!(sequential_read_ok(100, 101));
     assert!(!sequential_read_ok(101, 100));
+}
+
+/// The wrap C fixture under equal-stamp injection: every emitted call
+/// carries after == before, and the workload still exits clean — the
+/// committed driver for the `P11SCOPE_EQUAL_STAMPS` branch. Same
+/// prebuilt32-object cell gating as the other wrap legs.
+#[test]
+#[ignore = "prebuilt32-object fixture; wrap equal-stamp injection leg"]
+fn wrap_fixture_tolerates_equal_call_timestamps() -> Result<()> {
+    let schedule = WrapSchedule {
+        counted: 1,
+        shared: 1,
+        run_seconds: 30,
+        deadline_ms: 30_000,
+    };
+    let workload = WrapWorkload::spawn_schedule_equal_stamps(&schedule)?;
+    workload.command("ready", "ready", 0)?;
+    workload.command("count", "a-done", 1)?;
+    workload.command("load-b", "b-ready", 0)?;
+    workload.command("shared", "shared-done", 1)?;
+    workload.command("unload-a", "a-unmapped", 0)?;
+    workload.command("fence", "fence-done", 1)?;
+    workload.command("proof", "final-calls", 1)?;
+    workload.command("stop", "done", 0)?;
+    ensure!(
+        workload.process.child.borrow_mut().wait()?.success(),
+        "the equal-stamp workload must exit clean"
+    );
+    let ledger = jsonl_records(&workload.dir.path().join("calls.jsonl"))?;
+    let calls: Vec<_> = ledger.iter().filter(|row| row["kind"] == "call").collect();
+    ensure!(!calls.is_empty(), "the leg must emit calls");
+    for call in &calls {
+        let before = call["before_call_ns"].as_u64().context("call entry")?;
+        let after = call["after_return_ns"].as_u64().context("call return")?;
+        ensure!(
+            before == after,
+            "injected call stamps must be equal: {call:?}"
+        );
+    }
+    Ok(())
 }

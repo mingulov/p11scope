@@ -136,7 +136,7 @@ evidence-atomic removals — each shown red against its named test.
 | Seed-table lookup | Four helper copies (`engine_tests.rs:29611, 96895, 97232, 97420`) | Address resolves only through a readable mapping (`permissions[0] == b'r'`), matching production; x86 resolves to the same mapping | `complete_initial_arming_closed_universe_admits_no_foreign_slot` (+2 siblings), `exhausted_selection_authority_keeps_a_readable_opaque_table_count_only` (guard-VMA-first mutant unreadable → 0 slots) |
 | Custody line pins | `sleep_spawns_hold_a_guard_or_exemption` tables (`engine_tests.rs` custody/audit section, 75 pinned rows) | Exact `splits`/`transfer_defs` (file, line, column, token) pins; `SPLIT_GUARDS` rows are window searches (guard within N lines) whose exactness comes from the companion `splits` pin; a row shifted beyond its window fails loudly and blesses nothing | The custody test itself (off-by-one line/column/token mutants killed; `transfer_defs` exact-pin +1 killed, `SPLIT_GUARDS` window kills beyond the window; see fix-round report) |
 | BPF reader admission | Map-definitions checker `inspect` arch allowance (`scripts/check-bpf-map-defs.py`) | `AARCH64_ARG_REGISTER_HELPERS` admitted only when `bpf_target_arch(elf) == "aarch64"`; an x86 object carrying an aarch64 reader is refused | `MapDefsTests.test_aarch64_reader_refused_in_x86_object`, driven by `tests/bpf_map_contracts.rs` (14-case pin); unconditional-admission mutant killed |
-| RX-resident data gap | `executable_segment_holds_data` (`crates/manifest/src/elf.rs`), consumed at the scan no-table branch (`src/discovery/scan/bracket.rs`) | Data section or data header inside executable file bytes files the named not-scanned gap (`RX_RESIDENT_DATA_MARKER`) instead of verified absence, on any architecture; pure-code RX still verifies absent | `executable_segment_holding_rodata_is_detected` (six layouts) + `executable_segment_detector_agrees_with_a_toolchain_layout`, `rx_resident_rodata_files_a_coverage_gap_not_verified_absence` + `separate_rodata_keeps_verified_absence` twin; 9-mutant sweep killed (see fix-round report) |
+| RX-resident data gap | `rx_segment_proof` (`crates/manifest/src/elf.rs`), carried on `ScannedModule` through merge/copy/restore and consumed at every scan row site plus the render backstop (`src/discovery/scan/bracket.rs`, `src/discovery/engine/scan_orch.rs`) | Data section or data header (incl. RELRO) inside executable file bytes files the named not-scanned gap (`RX_RESIDENT_DATA_MARKER`) whatever tables decoded; sectionless or unevaluated RX fails closed to a second named gap (`RX_UNPROVEN_SEGMENT_MARKER`); only proven code-only RX verifies absent, on any architecture | `executable_segment_holding_rodata_is_detected` (nine layouts incl. RELRO twins and unknown shapes) + `executable_segment_detector_agrees_with_a_toolchain_layout`, `rx_resident_rodata_files_a_coverage_gap_not_verified_absence` + `separate_rodata_keeps_verified_absence` + `rx_resident_rodata_with_decoded_table_still_files_the_gap` + backstop/merge twins; 8-mutant sweep killed (see fix-round report) |
 
 x86 parity proof (same-path sequential builds at `66ca0b36a` and
 `9a0e0bb4f`; section comparison excluding debug/BTF/
@@ -191,12 +191,18 @@ sources at different paths legitimately differ there.
   executable segment files the named not-scanned coverage gap
   (`RX_RESIDENT_DATA_MARKER`: "file-backed data inside an
   executable segment was not scanned",
-  `src/discovery/scan/decode.rs`) and the scan withholds its
-  completed-scan status there — nothing is misattributed, no wrong
-  table data is emitted, and no verified-absence row covers bytes
-  the sweep never examined. Full parity (actually searching that
-  data) still needs an owner decision to admit read-only
-  file-backed data inside an executable LOAD safely.
+  `src/discovery/scan/decode.rs`) — whether zero, one, or many
+  tables decoded from its swept mappings — and the scan withholds
+  its completed-scan status there; a module whose executable bytes
+  cannot be proven code-only (sectionless or otherwise unevaluated
+  contents) files a second named gap
+  (`RX_UNPROVEN_SEGMENT_MARKER`) instead. Nothing is misattributed,
+  no wrong table data is emitted, and no verified-absence row covers
+  bytes the sweep never examined. The remaining trust is in section
+  flags: a section lying about `SHF_EXECINSTR` over data bytes is
+  still believed. Full parity (actually searching that data) still
+  needs an owner decision to admit read-only file-backed data
+  inside an executable LOAD safely.
 - Coarse-timestamp change detection (preview limitation, all
   architectures): identity pins judge `(ino, size, ctime)`
   (`src/discovery/identity.rs`) and the `elf_needed` verdict cache

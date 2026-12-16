@@ -307,7 +307,7 @@ fn a_getter_manifest_program_object_is_scanned_without_narrowing() {
 
 /// F5: under `--module` narrowing, a disjoint `--exclude-module` is
 /// still evaluated (before the hint filter): the excluded mapping is
-/// recorded as excluded, never misreported as "matched no mapped file",
+/// recorded as excluded, never misreported as "not mapped in the target",
 /// while the hinted module is still examined and nothing is attached
 /// for the excluded one. Uses a stopped child and two of its own
 /// mapped libraries with distinct basenames, so no host path is

@@ -1404,6 +1404,8 @@ pub struct Engine {
     /// Loader-arm attempts driven by inventory (`arm_loader_or_partial`
     /// calls) — the hook half of the same oracle.
     loader_arms: u64,
+    /// Pending deferred-arm resume intents with the stride rotation cursor.
+    resume_arms: ResumeArmState,
     /// Startup T3: initial loader arming (plus the first exports attach,
     /// backlog drain and capture-facts publication) is still owed past
     /// session return. Set only by a non-owned start;

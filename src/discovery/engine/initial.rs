@@ -334,6 +334,7 @@ impl Engine {
             deep_scans: 0,
             deep_scan_selection: None,
             loader_arms: 0,
+            resume_arms: ResumeArmState::default(),
             initial_arming_pending: false,
             inventory_passes: 0,
             dropped_pass_gaps: BTreeMap::new(),

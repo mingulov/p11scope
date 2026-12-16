@@ -899,6 +899,11 @@ impl Engine {
         // service pass restores this via its fairness checkpoint.)
         let newcomers: BTreeSet<u32> = self.scheduler.newcomers_in(&new_pids);
         self.scheduler.note_enumeration(&live);
+        // Option 2: one bounded resume-arm stride before scans continue,
+        // so arming gets its share of every pass; the remainder resumes
+        // next pass. An arms-only pass drains through the quiet return.
+        let stride_changed =
+            self.serve_resume_arm_stride(session, additions_allowed, pending_views)?;
         // A droppable carried row is scheduled work like any other: the
         // tick proceeds to assembly so a proven-unmapped carrier retires
         // on the next genuinely idle pass instead of waiting for
@@ -935,7 +940,7 @@ impl Engine {
             for skip in skipped {
                 self.mark_partial(&skip.subject, &skip.reason);
             }
-            return Ok(false);
+            return Ok(stride_changed);
         }
 
         // The tick's deep-scan phase starts here: refreshed rescans plus
@@ -1216,6 +1221,7 @@ impl Engine {
             } else {
                 self.latch_candidate_ambiguity(&candidate.plan)
             };
+        changed |= stride_changed;
         // The latch above is the one post-First-build plan mutation reuse
         // must see: a latched ambiguity changes the plan the Final build
         // would clone, so a changed latch disables reuse below.
@@ -1969,12 +1975,11 @@ impl Engine {
         let arm_result = if arms_ran {
             arm_refreshed_views_with(&tick_arm_order, |position| {
                 // H-1: a spent live frame arms no more views; each one left
-                // is requested, so the next frame rescans and arms it.
+                // records a resume intent, so the next pass arms it
+                // without forcing a rescan (validated at serve time).
                 if self.frame_work_exhausted() {
                     self.note_frame_deferral();
-                    let pid = self.views[position].pid();
-                    failed_refresh_pids.insert(pid);
-                    self.request_refresh(pid, crate::attach::monotonic_ns());
+                    self.record_resume_arm(tick_view_ids[position]);
                     return Ok(false);
                 }
                 if let Some(child) = child_priority

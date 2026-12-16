@@ -1392,7 +1392,9 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
     // section ranges, their ranges are incidental to the type (a
     // null header's range is meaningless). Bytes no header or
     // section describes (inter-section alignment padding — 16 bytes
-    // in libc, 67 in SoftHSM, 7 in /bin/true, measured) are trusted
+    // in libc, 40 in 3 runs in
+    // /usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so
+    // (libsofthsm2 2.6.1-3), 7 in /bin/true, measured) are trusted
     // as linker fill: a hand-placed table there, or data inside an
     // executable section, is invisible to structural metadata (see
     // the site table). A file with no executable ranges is
@@ -1409,10 +1411,12 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
             work_units = work_units.saturating_add((sections.len() + programs.len()) as u64);
             // Executable virtual extents, beside the validated file
             // ranges: the fallback signal placing an unreadable
-            // claim. LOAD arithmetic was validated upstream, so an
-            // overflow here fails closed instead of refusing.
+            // claim. An overflowing LOAD extent cannot reach here:
+            // `validated_segment_ranges` refuses it upstream for
+            // every segment (pinned by
+            // `malformed_and_overflowing_program_header_ranges_are_refused`),
+            // so there is no fail-closed arm to kill.
             let mut exec_vaddr = Vec::new();
-            let mut vaddr_overflow = false;
             for program in programs {
                 if program.p_type(endian) != elf::PT_LOAD
                     || program.p_flags(endian) & elf::PF_X == 0
@@ -1421,15 +1425,14 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
                 }
                 let vaddr: u64 = program.p_vaddr(endian).into();
                 let memsz: u64 = program.p_memsz(endian).into();
-                match vaddr.checked_add(memsz) {
-                    Some(end) => exec_vaddr.push((vaddr, end)),
-                    None => vaddr_overflow = true,
+                if let Some(end) = vaddr.checked_add(memsz) {
+                    exec_vaddr.push((vaddr, end));
                 }
             }
             merge_raw_metadata_ranges(&mut exec_vaddr, &mut work_units);
             let mut holds = false;
             let mut evaluated_rx = executable_ranges.is_empty();
-            let mut rx_poisoned = vaddr_overflow && !executable_ranges.is_empty();
+            let mut rx_poisoned = false;
             for section in sections.iter() {
                 work_units = work_units.saturating_add(1);
                 let flags: u64 = section.sh_flags(endian).into();
@@ -1530,6 +1533,9 @@ fn raw_scan_facts_from_bytes(data: &[u8], wanted: &[&str]) -> Result<RawScanElfF
             } else if rx_poisoned {
                 RxSegmentProof::Unproven
             } else if evaluated_rx {
+                // Structural trust (controller ruling 12-16): a table
+                // placed inside an executable section or in linker
+                // padding is trusted as code and is not scanned.
                 RxSegmentProof::CodeOnly
             } else {
                 RxSegmentProof::Unproven

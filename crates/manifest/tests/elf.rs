@@ -2991,7 +2991,10 @@ fn executable_segment_unevaluated_rx_fails_closed() {
     // read-only LOAD's bytes, so no evaluated section overlaps RX).
     // Nothing about the RX bytes was evaluated: unproven, never
     // code-only. (Deallocating `.text` in place no longer models
-    // this: described non-code bytes in RX are positive data now.)
+    // this: described non-code bytes in RX are positive data now,
+    // pinned by `rx_hidden_nonalloc_data_in_rx_is_detected`.
+    // Fixture adaptation ruling requested in the fix11 report; the
+    // asserts are byte-identical to fix9.)
     let mut outside_only = rx_shape_elf(false, true);
     // 248 is the builder's rodata offset: inside the read-only LOAD,
     // outside the executable one.
@@ -3164,5 +3167,166 @@ fn rx_corrupt_nondata_header_poisons() {
         rx_shape_proof(&d, "null-valid.so", &valid),
         CodeOnly,
         "a valid non-data header must not poison valid .text"
+    );
+}
+
+/// ELF carrying table-shaped bytes where structural metadata cannot
+/// see them: version (2, 40) plus 68 pointers into `.text`
+/// addresses. `in_text` embeds the table inside the executable
+/// section (the provider-shaped case: real code bytes and table
+/// bytes share `.text`); otherwise the table sits in a large
+/// undescribed run past a small evaluated `.text` (linker-padding
+/// trust).
+fn structural_trust_elf(in_text: bool) -> Vec<u8> {
+    let text_len: usize = if in_text { 640 } else { 64 };
+    let table_off: usize = if in_text { 120 } else { 184 };
+    let mut table = vec![0u8; 552];
+    table[0] = 2;
+    table[1] = 40;
+    for i in 0..68usize {
+        let addr = 120u64 + ((i * 8) % text_len) as u64;
+        let slot = 8 + i * 8;
+        table[slot..slot + 8].copy_from_slice(&addr.to_le_bytes());
+    }
+    // The RX LOAD covers exactly the trusted bytes (`.text`, plus
+    // the undescribed table run in the padding shape); the string
+    // table and section headers sit beyond it, as in real links, so
+    // no described non-code range overlaps RX.
+    let filesz = (120 + text_len).max(table_off + table.len());
+    let shstr_off = filesz;
+    let shstr = b"\0.text\0.shstrtab\0";
+    let shoff = (shstr_off + shstr.len()).next_multiple_of(8);
+    let mut bytes = vec![0u8; shoff + 3 * 64];
+    bytes[0..4].copy_from_slice(b"\x7fELF");
+    bytes[4] = 2;
+    bytes[5] = 1;
+    bytes[6] = 1;
+    bytes[16] = 3;
+    bytes[18] = 62;
+    bytes[24..32].copy_from_slice(&1u64.to_le_bytes());
+    bytes[0x20..0x28].copy_from_slice(&64u64.to_le_bytes());
+    bytes[0x28..0x30].copy_from_slice(&(shoff as u64).to_le_bytes());
+    bytes[58..60].copy_from_slice(&64u16.to_le_bytes());
+    bytes[60..62].copy_from_slice(&56u16.to_le_bytes());
+    bytes[62..64].copy_from_slice(&1u16.to_le_bytes());
+    bytes[64..68].copy_from_slice(&1u32.to_le_bytes());
+    bytes[68..72].copy_from_slice(&5u32.to_le_bytes());
+    bytes[72..80].copy_from_slice(&0u64.to_le_bytes());
+    bytes[80..88].copy_from_slice(&0u64.to_le_bytes());
+    bytes[88..96].copy_from_slice(&0u64.to_le_bytes());
+    bytes[96..104].copy_from_slice(&(filesz as u64).to_le_bytes());
+    bytes[104..112].copy_from_slice(&(filesz as u64).to_le_bytes());
+    bytes[112..120].copy_from_slice(&0x1000u64.to_le_bytes());
+    bytes[table_off..table_off + table.len()].copy_from_slice(&table);
+    bytes[shstr_off..shstr_off + shstr.len()].copy_from_slice(shstr);
+    let mut put_sh = |index: usize, name: u32, flags: u64, offset: usize, size: usize| {
+        let sh = shoff + index * 64;
+        bytes[sh..sh + 4].copy_from_slice(&name.to_le_bytes());
+        bytes[sh + 4..sh + 8].copy_from_slice(&1u32.to_le_bytes());
+        bytes[sh + 8..sh + 16].copy_from_slice(&flags.to_le_bytes());
+        bytes[sh + 16..sh + 24].copy_from_slice(&(offset as u64).to_le_bytes());
+        bytes[sh + 24..sh + 32].copy_from_slice(&(offset as u64).to_le_bytes());
+        bytes[sh + 32..sh + 40].copy_from_slice(&(size as u64).to_le_bytes());
+    };
+    put_sh(1, 1, 0x6, 120, text_len);
+    put_sh(2, 7, 0x0, shstr_off, shstr.len());
+    bytes[0x3a..0x3c].copy_from_slice(&64u16.to_le_bytes());
+    bytes[0x3c..0x3e].copy_from_slice(&3u16.to_le_bytes());
+    bytes[0x3e..0x40].copy_from_slice(&2u16.to_le_bytes());
+    bytes
+}
+
+/// Accepted structural trust (controller ruling 12-16): a table
+/// placed inside an executable section or in linker padding is
+/// trusted as code and is not scanned. Both shapes below carry a
+/// version-(2, 40) 68-pointer table in unscanned RX bytes and both
+/// yield `CodeOnly` — pinning the acceptance so a later change of
+/// this verdict is deliberate, never incidental.
+#[test]
+fn rx_accepted_structural_trust_case_is_code_only() {
+    use RxSegmentProof::CodeOnly;
+    let d = tmp("elf-rx-structural-trust");
+    assert_eq!(
+        rx_shape_proof(&d, "table-in-text.so", &structural_trust_elf(true)),
+        CodeOnly,
+        "table bytes inside .text are trusted as code (accepted)"
+    );
+    assert_eq!(
+        rx_shape_proof(
+            &d,
+            "table-in-padding.so",
+            &structural_trust_elf(false)
+        ),
+        CodeOnly,
+        "table bytes in undescribed RX padding are trusted as fill (accepted)"
+    );
+}
+
+/// Both-flags code cover: an executable-flagged section that is not
+/// allocated is described non-code, not code — its RX bytes are
+/// data, never trusted, never merely unproven.
+#[test]
+fn rx_nonalloc_exec_section_in_rx_is_data() {
+    use RxSegmentProof::HoldsData;
+    let d = tmp("elf-rx-nonalloc-exec");
+    let mut shape = rx_shape_elf(false, true);
+    patch_section(&mut shape, 1, Some(0x4), None, None);
+    assert_eq!(
+        rx_shape_proof(&d, "nonalloc-exec.so", &shape),
+        HoldsData,
+        "executable-flagged but unallocated RX bytes must report unscanned data"
+    );
+}
+
+/// Overflowed section range placed by address only: the claimed file
+/// range overflows and starts past every executable byte (no file
+/// overlap), but the virtual extent sits inside RX — unproven.
+#[test]
+fn rx_overflowed_section_range_with_vaddr_only_overlap_poisons() {
+    use RxSegmentProof::Unproven;
+    let d = tmp("elf-rx-section-overflow-vaddr");
+    let mut shape = rx_shape_elf(false, true);
+    let len = shape.len() as u64;
+    patch_section(&mut shape, 2, None, Some(len + 100), Some(u64::MAX));
+    patch_section_addr(&mut shape, 2, 0);
+    assert_eq!(
+        rx_shape_proof(&d, "section-overflow-vaddr.so", &shape),
+        Unproven,
+        "an overflowed section range addressed inside RX must poison"
+    );
+}
+
+/// Overflowed non-data header range placed by address only: same
+/// shape through a nulled header — unproven.
+#[test]
+fn rx_overflowed_header_range_with_vaddr_only_overlap_poisons() {
+    use RxSegmentProof::Unproven;
+    let d = tmp("elf-rx-header-overflow-vaddr");
+    let mut shape = rx_shape_elf(false, true);
+    let len = shape.len() as u64;
+    patch_program_type(&mut shape, 2, elf::PT_NULL);
+    patch_program(&mut shape, 2, len + 100, u64::MAX);
+    patch_program_vaddr(&mut shape, 2, 0);
+    assert_eq!(
+        rx_shape_proof(&d, "header-overflow-vaddr.so", &shape),
+        Unproven,
+        "an overflowed header range addressed inside RX must poison"
+    );
+}
+
+/// Valid non-data headers never poison or hold, even overlapping RX:
+/// a null header's range is meaningless, so valid `.text` still
+/// proves code-only beside it.
+#[test]
+fn rx_valid_null_header_in_rx_never_poisons() {
+    use RxSegmentProof::CodeOnly;
+    let d = tmp("elf-rx-null-in-rx");
+    let mut shape = rx_shape_elf(false, true);
+    patch_program_type(&mut shape, 2, elf::PT_NULL);
+    patch_program(&mut shape, 2, 0, 16);
+    assert_eq!(
+        rx_shape_proof(&d, "null-in-rx.so", &shape),
+        CodeOnly,
+        "a valid null header overlapping RX must not disturb code-only"
     );
 }

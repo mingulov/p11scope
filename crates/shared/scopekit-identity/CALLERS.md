@@ -161,11 +161,11 @@ spellings. Deliberately outside, with their owners:
 | `src/discovery/identity/file_proofs_open.rs:226` | `learned_retry_maps_key` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (derived fstat key) |
 | `src/discovery/identity/file_proofs_keys.rs:811` | `pin_map_files_fallback` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (fd_key) |
 | `src/discovery/identity/file_proofs_keys.rs:812` | `pin_map_files_fallback` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (fd_key) |
-| `src/discovery/member_stop.rs:328` | `mount_types` | `exact:kernel_dev` | `dev::MapsDev` | SERVED | switch: to_kernel on the decimal pair (mountinfo parse stays parser-side) |
-| `src/discovery/member_stop.rs:416` | `kernel_dev` | `exact:kernel_dev` | `dev::MapsDev` | PORTED kernel encode, second spelling | definition; provably identical to to_kdev; frozen copy in tests/differential_dev.rs |
-| `src/discovery/member_stop.rs:417` | `kernel_dev` | `exact:kdev-encode-arith` | `dev::MapsDev` | PORTED arithmetic | the unmasked shift itself, ported verbatim |
-| `src/discovery/member_stop.rs:478` | `exec_rows` | `exact:kernel_dev` | `dev::MapsDev` | SERVED | switch: to_kernel on the parsed hex pair (maps parse stays parser-side) |
-| `src/discovery/member_stop.rs:482` | `exec_rows` | `exact:kernel_dev` | `dev::MapsDev` | SERVED | switch: to_kernel on the parsed hex pair |
+| `src/discovery/member_stop.rs:319` | `mount_types` | `exact:kernel_dev` | `dev::MapsDev` | SERVED | switch: to_kernel on the decimal pair (mountinfo parse stays parser-side) |
+| `src/discovery/member_stop.rs:407` | `kernel_dev` | `exact:kernel_dev` | `dev::MapsDev` | PORTED kernel encode, second spelling | definition; provably identical to to_kdev; frozen copy in tests/differential_dev.rs |
+| `src/discovery/member_stop.rs:408` | `kernel_dev` | `exact:kdev-encode-arith` | `dev::MapsDev` | PORTED arithmetic | the unmasked shift itself, ported verbatim |
+| `src/discovery/member_stop.rs:469` | `exec_rows` | `exact:kernel_dev` | `dev::MapsDev` | SERVED | switch: to_kernel on the parsed hex pair (maps parse stays parser-side) |
+| `src/discovery/member_stop.rs:473` | `exec_rows` | `exact:kernel_dev` | `dev::MapsDev` | SERVED | switch: to_kernel on the parsed hex pair |
 | `src/discovery/scan/witness.rs:781` | `opened_file_identity_guard` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (module file owns the guard) |
 | `src/discovery/scan/witness.rs:782` | `opened_file_identity_guard` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (module file owns the guard) |
 | `src/discovery/scan/acquire.rs:1291` | `restated_fd_key` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode |
@@ -203,6 +203,7 @@ does a test record no blanket covers.
 | `src/discovery/inventory_owner_tests.rs` | TEST fixtures | |
 | `src/discovery/kernel_identity_tests.rs` | TEST fixtures | |
 | `src/discovery/member_stop.rs` | TEST mount/rows twins | |
+| `src/discovery/quantum_prefault_tests.rs` | TEST prefault custody fixture devices | libc::makedev words for ext4/btrfs/stranger twins |
 | `src/discovery/scan/tests.rs` | TEST guard and fallback twins | |
 | `src/discovery/sweep_attribution_tests.rs` | TEST sweep twins | |
 | `src/discovery/unbound_exe.rs` | TEST parser twins and cells | |

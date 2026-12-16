@@ -779,74 +779,74 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/d4_zombie_cells.rs:1744` | _resources: &IoResources, | fd-io-resources | test |  |
 | `src/discovery/d4_zombie_cells.rs:1765` | let policy = SegmentPolicy::from_headroom(16, 1, 1); | fd-from-headroom,fd-segment-policy | test |  |
 | `src/discovery/d4_zombie_cells.rs:1766` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
-| `src/discovery/engine/initial.rs:91` | handle_table: HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES), | fd-max-handles,fd-path | prod | STAYS (reserve constant) |
-| `src/discovery/engine/initial_plan.rs:75` | if let Some(block) = crate::process_access::detect(&pids) { | label-path | prod | SERVED (through the staying diagnosis) |
-| `src/discovery/engine/initial_plan.rs:76` | crate::process_access::warn_once(&block); | label-path | prod | SERVED (through the staying diagnosis) |
-| `src/discovery/engine/initial_plan.rs:78` | subject: crate::process_access::CHECK_NAME.into(), | label-check-name,label-path | prod | SERVED (through the staying diagnosis) |
-| `src/discovery/engine/initial_plan.rs:79` | reason: crate::process_access::gap_reason(&block, None), | label-path | prod | SERVED (through the staying diagnosis) |
-| `src/discovery/engine/initial_plan.rs:189` | let mut reserve_tick = crate::fd_budget::FdReserveTick::sample(); | fd-path,fd-reserve-tick-var,fd-tick | prod | SERVED (path swap) |
-| `src/discovery/engine/initial_plan.rs:190` | if reserve_tick.is_none() && crate::fd_budget::note_unreadable_reported() { | fd-noted,fd-path,fd-reserve-tick-var | prod | SERVED (path swap; gap text stays) |
-| `src/discovery/engine/initial_plan.rs:192` | subject: crate::fd_budget::UNREADABLE_SUBJECT.into(), | fd-path,fd-unreadable-subject | prod | STAYS (message text) |
-| `src/discovery/engine/initial_plan.rs:193` | reason: crate::fd_budget::UNREADABLE_REASON.into(), | fd-path,fd-unreadable-reason | prod | STAYS (message text) |
-| `src/discovery/engine/initial_plan.rs:221` | if crate::fd_budget::reserve_defers(reserve_tick.as_ref()) { | fd-defers,fd-path,fd-reserve-tick-var | prod | SHAPE (pass `FD_RESERVE`, S2) |
-| `src/discovery/engine/initial_plan.rs:242` | if crate::fd_budget::library_handle_budget_exhausted( | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
-| `src/discovery/engine/initial_plan.rs:252` | subject: crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT.into(), | fd-budget-subject,fd-path | prod | STAYS (message text) |
-| `src/discovery/engine/initial_plan.rs:253` | reason: crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_INITIAL.into(), | fd-budget-reason,fd-path | prod | STAYS (message text) |
-| `src/discovery/engine/initial_plan.rs:330` | if let Some(tick) = reserve_tick.as_mut() { | fd-reserve-tick-var | prod | SERVED (path swap) |
-| `src/discovery/engine/initial_plan.rs:331` | tick.note_opened(); | fd-tick-note | prod | SERVED (path swap) |
-| `src/discovery/engine/initial_plan.rs:376` | reserve_tick.as_mut(), | fd-reserve-tick-var | prod | SERVED (path swap) |
-| `src/discovery/engine/initial_plan.rs:450` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_INITIAL.into() | fd-budget-reason,fd-path | prod | STAYS (message text) |
-| `src/discovery/engine/initial_plan.rs:465` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_INITIAL.into() | fd-budget-reason,fd-path | prod | STAYS (message text) |
-| `src/discovery/engine/initial_plan.rs:513` | if let Some(tick) = reserve_tick.as_mut() { | fd-reserve-tick-var | prod | SERVED (path swap) |
-| `src/discovery/engine/initial_plan.rs:514` | tick.note_opened_n(discovered.handle_table.stats().admits - admits_before); | fd-tick-note-n | prod | SERVED (path swap) |
-| `src/discovery/engine/initial_plan.rs:1639` | mut reserve: Option<&mut crate::fd_budget::FdReserveTick>, | fd-path,fd-tick | prod | SERVED (type re-point) |
-| `src/discovery/engine/initial_plan.rs:1873` | tick.note_mount_table_park(mount_parked_before, view.has_parked_mount_table()); | fd-tick-park | prod | SERVED (path swap) |
-| `src/discovery/engine/learn.rs:1758` | .any(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED); | fd-budget-reason,fd-path | prod | STAYS (message text) |
+| `src/discovery/engine/initial.rs:88` | handle_table: HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES), | fd-max-handles,fd-path | prod | STAYS (reserve constant) |
+| `src/discovery/engine/initial_plan.rs:87` | if let Some(block) = crate::process_access::detect(&pids) { | label-path | prod | SERVED (through the staying diagnosis) |
+| `src/discovery/engine/initial_plan.rs:88` | crate::process_access::warn_once(&block); | label-path | prod | SERVED (through the staying diagnosis) |
+| `src/discovery/engine/initial_plan.rs:90` | subject: crate::process_access::CHECK_NAME.into(), | label-check-name,label-path | prod | SERVED (through the staying diagnosis) |
+| `src/discovery/engine/initial_plan.rs:91` | reason: crate::process_access::gap_reason(&block, None), | label-path | prod | SERVED (through the staying diagnosis) |
+| `src/discovery/engine/initial_plan.rs:200` | let mut reserve_tick = crate::fd_budget::FdReserveTick::sample(); | fd-path,fd-reserve-tick-var,fd-tick | prod | SERVED (path swap) |
+| `src/discovery/engine/initial_plan.rs:201` | if reserve_tick.is_none() && crate::fd_budget::note_unreadable_reported() { | fd-noted,fd-path,fd-reserve-tick-var | prod | SERVED (path swap; gap text stays) |
+| `src/discovery/engine/initial_plan.rs:203` | subject: crate::fd_budget::UNREADABLE_SUBJECT.into(), | fd-path,fd-unreadable-subject | prod | STAYS (message text) |
+| `src/discovery/engine/initial_plan.rs:204` | reason: crate::fd_budget::UNREADABLE_REASON.into(), | fd-path,fd-unreadable-reason | prod | STAYS (message text) |
+| `src/discovery/engine/initial_plan.rs:232` | if crate::fd_budget::reserve_defers(reserve_tick.as_ref()) { | fd-defers,fd-path,fd-reserve-tick-var | prod | SHAPE (pass `FD_RESERVE`, S2) |
+| `src/discovery/engine/initial_plan.rs:253` | if crate::fd_budget::library_handle_budget_exhausted( | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
+| `src/discovery/engine/initial_plan.rs:263` | subject: crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT.into(), | fd-budget-subject,fd-path | prod | STAYS (message text) |
+| `src/discovery/engine/initial_plan.rs:264` | reason: crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_INITIAL.into(), | fd-budget-reason,fd-path | prod | STAYS (message text) |
+| `src/discovery/engine/initial_plan.rs:341` | if let Some(tick) = reserve_tick.as_mut() { | fd-reserve-tick-var | prod | SERVED (path swap) |
+| `src/discovery/engine/initial_plan.rs:342` | tick.note_opened(); | fd-tick-note | prod | SERVED (path swap) |
+| `src/discovery/engine/initial_plan.rs:387` | reserve_tick.as_mut(), | fd-reserve-tick-var | prod | SERVED (path swap) |
+| `src/discovery/engine/initial_plan.rs:461` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_INITIAL.into() | fd-budget-reason,fd-path | prod | STAYS (message text) |
+| `src/discovery/engine/initial_plan.rs:476` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_INITIAL.into() | fd-budget-reason,fd-path | prod | STAYS (message text) |
+| `src/discovery/engine/initial_plan.rs:524` | if let Some(tick) = reserve_tick.as_mut() { | fd-reserve-tick-var | prod | SERVED (path swap) |
+| `src/discovery/engine/initial_plan.rs:525` | tick.note_opened_n(discovered.handle_table.stats().admits - admits_before); | fd-tick-note-n | prod | SERVED (path swap) |
+| `src/discovery/engine/initial_plan.rs:1615` | mut reserve: Option<&mut crate::fd_budget::FdReserveTick>, | fd-path,fd-tick | prod | SERVED (type re-point) |
+| `src/discovery/engine/initial_plan.rs:1849` | tick.note_mount_table_park(mount_parked_before, view.has_parked_mount_table()); | fd-tick-park | prod | SERVED (path swap) |
+| `src/discovery/engine/learn.rs:1760` | .any(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED); | fd-budget-reason,fd-path | prod | STAYS (message text) |
 | `src/discovery/engine/scan_orch.rs:80` | reserve: Option<&mut crate::fd_budget::FdReserveTick>, | fd-path,fd-tick | prod | SERVED (type re-point) |
-| `src/discovery/engine/scan_orch.rs:1698` | reserve: Option<&mut crate::fd_budget::FdReserveTick>, | fd-path,fd-tick | prod | SERVED (type re-point) |
-| `src/discovery/engine/telemetry.rs:839` | subject: crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT.into(), | fd-budget-subject,fd-path | prod | STAYS (message text) |
-| `src/discovery/engine/telemetry.rs:840` | reason: crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE.into(), | fd-budget-reason,fd-path | prod | STAYS (message text) |
-| `src/discovery/engine/views.rs:2315` | let mut reserve_tick = crate::fd_budget::FdReserveTick::sample(); | fd-path,fd-reserve-tick-var,fd-tick | prod | SERVED (path swap) |
-| `src/discovery/engine/views.rs:2316` | if reserve_tick.is_none() && crate::fd_budget::note_unreadable_reported() { | fd-noted,fd-path,fd-reserve-tick-var | prod | SERVED (path swap; gap text stays) |
-| `src/discovery/engine/views.rs:2318` | subject: crate::fd_budget::UNREADABLE_SUBJECT.into(), | fd-path,fd-unreadable-subject | prod | STAYS (message text) |
-| `src/discovery/engine/views.rs:2319` | reason: crate::fd_budget::UNREADABLE_REASON.into(), | fd-path,fd-unreadable-reason | prod | STAYS (message text) |
-| `src/discovery/engine/views.rs:2379` | if crate::fd_budget::reserve_defers(reserve_tick.as_ref()) { | fd-defers,fd-path,fd-reserve-tick-var | prod | SHAPE (pass `FD_RESERVE`, S2) |
-| `src/discovery/engine/views.rs:2398` | if crate::fd_budget::library_handle_budget_exhausted( | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
-| `src/discovery/engine/views.rs:2410` | subject: crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT.into(), | fd-budget-subject,fd-path | prod | STAYS (message text) |
-| `src/discovery/engine/views.rs:2411` | reason: crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE.into(), | fd-budget-reason,fd-path | prod | STAYS (message text) |
-| `src/discovery/engine/views.rs:2542` | if let Some(tick) = reserve_tick.as_mut() { | fd-reserve-tick-var | prod | SERVED (path swap) |
-| `src/discovery/engine/views.rs:2543` | tick.note_opened(); | fd-tick-note | prod | SERVED (path swap) |
-| `src/discovery/engine/views.rs:2570` | reserve_tick.as_mut(), | fd-reserve-tick-var | prod | SERVED (path swap) |
-| `src/discovery/engine/views.rs:2629` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE.into() | fd-budget-reason,fd-path | prod | STAYS (message text) |
-| `src/discovery/engine/views.rs:2644` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE.into() | fd-budget-reason,fd-path | prod | STAYS (message text) |
-| `src/discovery/engine/views.rs:2663` | if let Some(tick) = reserve_tick.as_mut() { | fd-reserve-tick-var | prod | SERVED (path swap) |
-| `src/discovery/engine/views.rs:2664` | tick.note_opened_n(self.handle_table.stats().admits - admits_before); | fd-tick-note-n | prod | SERVED (path swap) |
-| `src/discovery/engine_tests.rs:49897` | current.rlim_max >= SOFT, | rlimit-max | test |  |
-| `src/discovery/engine_tests.rs:49906` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1; | fd-path,fd-reserve-const | test |  |
-| `src/discovery/engine_tests.rs:49909` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
-| `src/discovery/engine_tests.rs:50079` | current.rlim_max >= SOFT, | rlimit-max | test |  |
-| `src/discovery/engine_tests.rs:50085` | let target_open = SOFT - crate::fd_budget::FD_RESERVE + 1; | fd-path,fd-reserve-const | test |  |
-| `src/discovery/engine_tests.rs:50088` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
-| `src/discovery/engine_tests.rs:52699` | assert!(!format!("{lost:?}").contains("/proc/self/fd")); | fd-self-fd | test |  |
-| `src/discovery/engine_tests.rs:64409` | let mut tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
-| `src/discovery/engine_tests.rs:64433` | tick.opened_for_test(), | fd-opened-test | test |  |
-| `src/discovery/engine_tests.rs:64481` | let mut tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
-| `src/discovery/engine_tests.rs:64500` | tick.opened_for_test(), | fd-opened-test | test |  |
-| `src/discovery/engine_tests.rs:64942` | current.rlim_max >= SOFT, | rlimit-max | test |  |
-| `src/discovery/engine_tests.rs:64952` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1; | fd-path,fd-reserve-const | test |  |
-| `src/discovery/engine_tests.rs:64955` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
-| `src/discovery/engine_tests.rs:65011` | "no EMFILE: the stop came first: {skipped:?}" | fd-emfile | test |  |
-| `src/discovery/engine_tests.rs:88213` | crate::test_support::isolation::FdLimitGuard::current().rlim_cur >= 32768, | rlimit-cur | test |  |
-| `src/discovery/engine_tests.rs:103186` | skip.subject == crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT | fd-budget-subject,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103187` | && skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103282` | .filter(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE) | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103300` | .filter(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE) | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103350` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103381` | skip.subject == crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT | fd-budget-subject,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103382` | && skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103585` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103652` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103806` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine/scan_orch.rs:1692` | reserve: Option<&mut crate::fd_budget::FdReserveTick>, | fd-path,fd-tick | prod | SERVED (type re-point) |
+| `src/discovery/engine/telemetry.rs:833` | subject: crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT.into(), | fd-budget-subject,fd-path | prod | STAYS (message text) |
+| `src/discovery/engine/telemetry.rs:834` | reason: crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE.into(), | fd-budget-reason,fd-path | prod | STAYS (message text) |
+| `src/discovery/engine/views.rs:2312` | let mut reserve_tick = crate::fd_budget::FdReserveTick::sample(); | fd-path,fd-reserve-tick-var,fd-tick | prod | SERVED (path swap) |
+| `src/discovery/engine/views.rs:2313` | if reserve_tick.is_none() && crate::fd_budget::note_unreadable_reported() { | fd-noted,fd-path,fd-reserve-tick-var | prod | SERVED (path swap; gap text stays) |
+| `src/discovery/engine/views.rs:2315` | subject: crate::fd_budget::UNREADABLE_SUBJECT.into(), | fd-path,fd-unreadable-subject | prod | STAYS (message text) |
+| `src/discovery/engine/views.rs:2316` | reason: crate::fd_budget::UNREADABLE_REASON.into(), | fd-path,fd-unreadable-reason | prod | STAYS (message text) |
+| `src/discovery/engine/views.rs:2376` | if crate::fd_budget::reserve_defers(reserve_tick.as_ref()) { | fd-defers,fd-path,fd-reserve-tick-var | prod | SHAPE (pass `FD_RESERVE`, S2) |
+| `src/discovery/engine/views.rs:2395` | if crate::fd_budget::library_handle_budget_exhausted( | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
+| `src/discovery/engine/views.rs:2407` | subject: crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT.into(), | fd-budget-subject,fd-path | prod | STAYS (message text) |
+| `src/discovery/engine/views.rs:2408` | reason: crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE.into(), | fd-budget-reason,fd-path | prod | STAYS (message text) |
+| `src/discovery/engine/views.rs:2539` | if let Some(tick) = reserve_tick.as_mut() { | fd-reserve-tick-var | prod | SERVED (path swap) |
+| `src/discovery/engine/views.rs:2540` | tick.note_opened(); | fd-tick-note | prod | SERVED (path swap) |
+| `src/discovery/engine/views.rs:2567` | reserve_tick.as_mut(), | fd-reserve-tick-var | prod | SERVED (path swap) |
+| `src/discovery/engine/views.rs:2626` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE.into() | fd-budget-reason,fd-path | prod | STAYS (message text) |
+| `src/discovery/engine/views.rs:2641` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE.into() | fd-budget-reason,fd-path | prod | STAYS (message text) |
+| `src/discovery/engine/views.rs:2660` | if let Some(tick) = reserve_tick.as_mut() { | fd-reserve-tick-var | prod | SERVED (path swap) |
+| `src/discovery/engine/views.rs:2661` | tick.note_opened_n(self.handle_table.stats().admits - admits_before); | fd-tick-note-n | prod | SERVED (path swap) |
+| `src/discovery/engine_tests.rs:49663` | current.rlim_max >= SOFT, | rlimit-max | test |  |
+| `src/discovery/engine_tests.rs:49672` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1; | fd-path,fd-reserve-const | test |  |
+| `src/discovery/engine_tests.rs:49675` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
+| `src/discovery/engine_tests.rs:49846` | current.rlim_max >= SOFT, | rlimit-max | test |  |
+| `src/discovery/engine_tests.rs:49852` | let target_open = SOFT - crate::fd_budget::FD_RESERVE + 1; | fd-path,fd-reserve-const | test |  |
+| `src/discovery/engine_tests.rs:49855` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
+| `src/discovery/engine_tests.rs:52702` | assert!(!format!("{lost:?}").contains("/proc/self/fd")); | fd-self-fd | test |  |
+| `src/discovery/engine_tests.rs:64411` | let mut tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
+| `src/discovery/engine_tests.rs:64435` | tick.opened_for_test(), | fd-opened-test | test |  |
+| `src/discovery/engine_tests.rs:64483` | let mut tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
+| `src/discovery/engine_tests.rs:64502` | tick.opened_for_test(), | fd-opened-test | test |  |
+| `src/discovery/engine_tests.rs:64944` | current.rlim_max >= SOFT, | rlimit-max | test |  |
+| `src/discovery/engine_tests.rs:64954` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1; | fd-path,fd-reserve-const | test |  |
+| `src/discovery/engine_tests.rs:64957` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
+| `src/discovery/engine_tests.rs:65013` | "no EMFILE: the stop came first: {skipped:?}" | fd-emfile | test |  |
+| `src/discovery/engine_tests.rs:88215` | crate::test_support::isolation::FdLimitGuard::current().rlim_cur >= 32768, | rlimit-cur | test |  |
+| `src/discovery/engine_tests.rs:103188` | skip.subject == crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT | fd-budget-subject,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103189` | && skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103284` | .filter(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE) | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103302` | .filter(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE) | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103352` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103383` | skip.subject == crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT | fd-budget-subject,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103384` | && skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103587` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103654` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103808` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
 | `src/discovery/handle_table.rs:292` | if crate::fd_budget::library_handle_budget_exhausted(self.len(), limit) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
 | `src/discovery/handle_table.rs:294` | if crate::fd_budget::library_handle_budget_exhausted(self.len(), limit) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
 | `src/discovery/handle_table.rs:452` | && crate::fd_budget::library_handle_budget_defers_next_new( | fd-handle-defers,fd-path | prod | SERVED (path swap) |
@@ -1822,45 +1822,45 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/run/launch_env.rs:1021` | libc::PR_CAP_AMBIENT_CLEAR_ALL, | cap-ambient-clear | prod | STAYS (verified child zeroing is not the keep-set shed; errno returns, no allocation) |
 | `src/run/launch_env.rs:1032` | let mut actual_caps = [CapData { | cap-data | prod | STAYS (verified child zeroing is not the keep-set shed; errno returns, no allocation) |
 | `src/run/launch_env.rs:1053` | \|\| unsafe { libc::syscall(libc::SYS_capget, &mut header, actual_caps.as_mut_ptr()) } != 0 | cap-sys-get | prod | STAYS (verified child zeroing is not the keep-set shed; errno returns, no allocation) |
-| `src/run/launch_run.rs:128` | let nofile = crate::fd_budget::raise_nofile_soft_to_hard(); | fd-path,fd-raise-hard | prod | SERVED (path swap) |
-| `src/run/launch_run.rs:130` | emit_capture_diagnostic(&crate::fd_budget::nofile_startup_line(&nofile)); | fd-path,fd-startup-line | prod | STAYS (message text) |
-| `src/run/tests.rs:2865` | .any(\|line\| line == "CapEff:\\t0000000000000000"), | cap-eff-line | test |  |
-| `src/run/tests.rs:3058` | let code = match close_inherited_descriptors(keep, use_close_range) { | close-inherited | test |  |
-| `src/run/tests.rs:3122` | "placing a descriptor at or above {at}: {} (the soft RLIMIT_NOFILE must exceed it)", | rlimit-nofile | test |  |
-| `src/run/tests.rs:3155` | rlim_cur: 0, | rlimit-cur | test |  |
-| `src/run/tests.rs:3156` | rlim_max: 0, | rlimit-max | test |  |
-| `src/run/tests.rs:3161` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
-| `src/run/tests.rs:3163` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
-| `src/run/tests.rs:3171` | "reading RLIMIT_NOFILE: {}", | rlimit-nofile | test |  |
-| `src/run/tests.rs:3175` | current.rlim_cur > highest, | rlimit-cur | test |  |
-| `src/run/tests.rs:3177` | current.rlim_cur | rlimit-cur | test |  |
-| `src/run/tests.rs:3179` | let hard_target = hard.unwrap_or(current.rlim_max); | rlimit-max | test |  |
-| `src/run/tests.rs:3192` | rlim_cur: soft, | rlimit-cur | test |  |
-| `src/run/tests.rs:3193` | rlim_max: hard_target, | rlimit-max | test |  |
-| `src/run/tests.rs:3196` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
-| `src/run/tests.rs:3198` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
-| `src/run/tests.rs:3206` | let code = match close_inherited_descriptors(keep, false) { | close-inherited | test |  |
-| `src/run/tests.rs:3285` | rlim_cur: 0, | rlimit-cur | test |  |
-| `src/run/tests.rs:3286` | rlim_max: 0, | rlimit-max | test |  |
-| `src/run/tests.rs:3291` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
-| `src/run/tests.rs:3293` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
-| `src/run/tests.rs:3301` | "reading RLIMIT_NOFILE: {}", | rlimit-nofile | test |  |
-| `src/run/tests.rs:3306` | let hard = current.rlim_max.min(4096); | rlimit-max | test |  |
-| `src/run/tests.rs:3318` | rlim_cur: 512, | rlimit-cur | test |  |
-| `src/run/tests.rs:3319` | rlim_max: hard, | rlimit-max | test |  |
-| `src/run/tests.rs:3322` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
-| `src/run/tests.rs:3324` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
-| `src/run/tests.rs:3333` | let code = match close_sweep_range(target as u32, target as u32) { | close-sweep | test |  |
-| `src/run/tests.rs:3403` | rlim_cur: u64::from(edge), | rlimit-cur | test |  |
-| `src/run/tests.rs:3404` | rlim_max: u64::from(edge), | rlimit-max | test |  |
-| `src/run/tests.rs:3407` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
-| `src/run/tests.rs:3409` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
-| `src/run/tests.rs:3418` | const SELF_FD: &[u8; 14] = b"/proc/self/fd\\0"; | fd-self-fd | test |  |
-| `src/run/tests.rs:3423` | let dense = i32::from(probe < 0 && last_errno() == libc::EMFILE); | fd-emfile | test |  |
-| `src/run/tests.rs:3435` | code = match close_inherited_descriptors(keep, false) { | close-inherited | test |  |
-| `src/run/tests.rs:3554` | k: libc::SYS_close_range as u32, | close-sys | test |  |
-| `src/run/tests.rs:3600` | report[1] = match close_inherited_descriptors(keep, true) { | close-inherited | test |  |
-| `src/run/tests.rs:17953` | if let Err(errno) = unsafe { close_inherited_descriptors([writer.as_raw_fd()], true) } { | close-inherited | test |  |
+| `src/run/launch_run.rs:126` | let nofile = crate::fd_budget::raise_nofile_soft_to_hard(); | fd-path,fd-raise-hard | prod | SERVED (path swap) |
+| `src/run/launch_run.rs:128` | emit_capture_diagnostic(&crate::fd_budget::nofile_startup_line(&nofile)); | fd-path,fd-startup-line | prod | STAYS (message text) |
+| `src/run/tests.rs:2840` | .any(\|line\| line == "CapEff:\\t0000000000000000"), | cap-eff-line | test |  |
+| `src/run/tests.rs:3033` | let code = match close_inherited_descriptors(keep, use_close_range) { | close-inherited | test |  |
+| `src/run/tests.rs:3097` | "placing a descriptor at or above {at}: {} (the soft RLIMIT_NOFILE must exceed it)", | rlimit-nofile | test |  |
+| `src/run/tests.rs:3130` | rlim_cur: 0, | rlimit-cur | test |  |
+| `src/run/tests.rs:3131` | rlim_max: 0, | rlimit-max | test |  |
+| `src/run/tests.rs:3136` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
+| `src/run/tests.rs:3138` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
+| `src/run/tests.rs:3146` | "reading RLIMIT_NOFILE: {}", | rlimit-nofile | test |  |
+| `src/run/tests.rs:3150` | current.rlim_cur > highest, | rlimit-cur | test |  |
+| `src/run/tests.rs:3152` | current.rlim_cur | rlimit-cur | test |  |
+| `src/run/tests.rs:3154` | let hard_target = hard.unwrap_or(current.rlim_max); | rlimit-max | test |  |
+| `src/run/tests.rs:3167` | rlim_cur: soft, | rlimit-cur | test |  |
+| `src/run/tests.rs:3168` | rlim_max: hard_target, | rlimit-max | test |  |
+| `src/run/tests.rs:3171` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
+| `src/run/tests.rs:3173` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
+| `src/run/tests.rs:3181` | let code = match close_inherited_descriptors(keep, false) { | close-inherited | test |  |
+| `src/run/tests.rs:3260` | rlim_cur: 0, | rlimit-cur | test |  |
+| `src/run/tests.rs:3261` | rlim_max: 0, | rlimit-max | test |  |
+| `src/run/tests.rs:3266` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
+| `src/run/tests.rs:3268` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
+| `src/run/tests.rs:3276` | "reading RLIMIT_NOFILE: {}", | rlimit-nofile | test |  |
+| `src/run/tests.rs:3281` | let hard = current.rlim_max.min(4096); | rlimit-max | test |  |
+| `src/run/tests.rs:3293` | rlim_cur: 512, | rlimit-cur | test |  |
+| `src/run/tests.rs:3294` | rlim_max: hard, | rlimit-max | test |  |
+| `src/run/tests.rs:3297` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
+| `src/run/tests.rs:3299` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
+| `src/run/tests.rs:3308` | let code = match close_sweep_range(target as u32, target as u32) { | close-sweep | test |  |
+| `src/run/tests.rs:3378` | rlim_cur: u64::from(edge), | rlimit-cur | test |  |
+| `src/run/tests.rs:3379` | rlim_max: u64::from(edge), | rlimit-max | test |  |
+| `src/run/tests.rs:3382` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
+| `src/run/tests.rs:3384` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
+| `src/run/tests.rs:3393` | const SELF_FD: &[u8; 14] = b"/proc/self/fd\\0"; | fd-self-fd | test |  |
+| `src/run/tests.rs:3398` | let dense = i32::from(probe < 0 && last_errno() == libc::EMFILE); | fd-emfile | test |  |
+| `src/run/tests.rs:3410` | code = match close_inherited_descriptors(keep, false) { | close-inherited | test |  |
+| `src/run/tests.rs:3529` | k: libc::SYS_close_range as u32, | close-sys | test |  |
+| `src/run/tests.rs:3575` | report[1] = match close_inherited_descriptors(keep, true) { | close-inherited | test |  |
+| `src/run/tests.rs:17950` | if let Err(errno) = unsafe { close_inherited_descriptors([writer.as_raw_fd()], true) } { | close-inherited | test |  |
 | `src/scope/inventory_cgroup.rs:303` | return Err(incomplete(CgroupIncomplete::FdLimit)); | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
 | `src/scope/inventory_cgroup.rs:352` | FdLimit, | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
 | `src/scope/inventory_cgroup.rs:1027` | Some(CgroupIncomplete::FdLimit) | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |

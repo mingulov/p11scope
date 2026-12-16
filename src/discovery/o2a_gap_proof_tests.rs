@@ -389,7 +389,7 @@ fn table_gap_fingerprint_trips_on_module_set_moves() {
         "the same set fingerprints the same"
     );
     assert_ne!(
-        table_gap_maps_fingerprint(&[loader.clone()]),
+        table_gap_maps_fingerprint(std::slice::from_ref(&loader)),
         fp,
         "a departure trips"
     );

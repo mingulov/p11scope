@@ -26350,3 +26350,132 @@ fn rx_interface_phase_stop_or_row_keeps_the_gap() {
         "some allowance refuses after the RX table decoded"
     );
 }
+
+/// The RX table phase's own completion record withholds even when
+/// its stop files no row: the candidate ceiling reports once, so a
+/// data-sweep refusal that already filed the ceiling row leaves the
+/// RX table phase refused silently. The RX table is then never
+/// decoded, and the gap must still file.
+#[test]
+fn rx_table_phase_silent_refusal_keeps_the_gap() {
+    let mut fixture = rx_data_fixture(0x500, 0x500);
+    write_rx_table(&fixture, 0x1600);
+    // Two data tables in the rw-p mapping [0x4000, 0x6000).
+    write_rx_table(&fixture, 0x4800);
+    write_rx_table(&fixture, 0x4c00);
+    let path = fixture.path.display().to_string();
+    let mut silent_refusals = 0;
+    for headroom in 1..=8usize {
+        let mut budget = CaptureWorkBudget::default();
+        saturate_table_candidates(&mut budget, MAX_TABLE_CANDIDATES - headroom);
+        let Ok(outcome) = fixture.run(&mut budget) else {
+            continue;
+        };
+        let Some(module) = outcome.modules().iter().find(|module| module.path == path) else {
+            continue;
+        };
+        let skipped = outcome.skipped();
+        let ceiling_rows = skipped
+            .iter()
+            .filter(|skip| skip.reason.contains("table decode ceiling reached"))
+            .count();
+        let data_decoded = module.tables.iter().any(|table| table.address == 0x4800);
+        let rx_decoded = module.tables.iter().any(|table| table.address == 0x1600);
+        if !(data_decoded && !rx_decoded && ceiling_rows > 0) {
+            continue;
+        }
+        silent_refusals += 1;
+        assert!(
+            has_rx_gap(module, skipped),
+            "headroom {headroom}: a silently refused RX table phase keeps the gap: {skipped:?}"
+        );
+    }
+    assert!(
+        silent_refusals > 0,
+        "some headroom refuses the RX table after the data sweep reported the ceiling"
+    );
+}
+
+/// A row the RX interface phase files while its sweep still finishes
+/// (the interface-record ceiling refusing the RX triple: refused
+/// triples are skipped, not fatal) withholds the examination: the
+/// interface the RX bytes describe was not recorded, so the gap
+/// files beside the decoded RX table.
+#[test]
+fn rx_interface_phase_refusal_row_keeps_the_gap() {
+    let mut fixture = rx_data_fixture(0x500, 0x500);
+    write_rx_table(&fixture, 0x1600);
+    write_interface_triple(&fixture, 0x1500, 0x1600);
+    let mut budget = CaptureWorkBudget::default();
+    while budget.admit_interface() {}
+    let (module, skipped) = {
+        let outcome = fixture.run(&mut budget).expect("the scan runs");
+        let path = fixture.path.display().to_string();
+        let module = outcome
+            .modules()
+            .iter()
+            .find(|module| module.path == path)
+            .cloned()
+            .expect("the hinted provider is scanned");
+        (module, outcome.skipped().to_vec())
+    };
+    assert!(
+        module.tables.iter().any(|table| table.address == 0x1600),
+        "the RX table decodes: {skipped:?}"
+    );
+    assert!(
+        module.interfaces.is_empty(),
+        "the ceiling refused the RX triple: {:?}",
+        module.interfaces
+    );
+    assert!(
+        skipped
+            .iter()
+            .any(|skip| skip.reason.contains("interface") && scan_skip_truncates(&skip.reason)),
+        "the interface phase filed the ceiling row: {skipped:?}"
+    );
+    assert!(
+        has_rx_gap(&module, &skipped),
+        "a refusal row from the interface phase keeps the gap: {skipped:?}"
+    );
+}
+
+/// The RX interface phase's own completion record withholds even when
+/// its refusal files no row: the interface ceiling reports once, so a
+/// data-resident triple refused first files the row and the RX
+/// triple's refusal is silent. The gap must still file.
+#[test]
+fn rx_interface_phase_silent_refusal_keeps_the_gap() {
+    let mut fixture = rx_data_fixture(0x500, 0x500);
+    write_rx_table(&fixture, 0x1600);
+    write_interface_triple(&fixture, 0x1500, 0x1600);
+    // r--p data mapping [0x7000, 0x8000): swept before the RX phase.
+    write_interface_triple(&fixture, 0x7100, 0x1600);
+    let mut budget = CaptureWorkBudget::default();
+    while budget.admit_interface() {}
+    let outcome = fixture.run(&mut budget).expect("the scan runs");
+    let path = fixture.path.display().to_string();
+    let module = outcome
+        .modules()
+        .iter()
+        .find(|module| module.path == path)
+        .expect("the hinted provider is scanned");
+    let skipped = outcome.skipped();
+    assert!(
+        module.tables.iter().any(|table| table.address == 0x1600),
+        "the RX table decodes: {skipped:?}"
+    );
+    assert!(module.interfaces.is_empty(), "{:?}", module.interfaces);
+    assert_eq!(
+        skipped
+            .iter()
+            .filter(|skip| skip.reason.contains("interface") && scan_skip_truncates(&skip.reason))
+            .count(),
+        1,
+        "the ceiling row files once (for the data triple): {skipped:?}"
+    );
+    assert!(
+        has_rx_gap(module, skipped),
+        "the silently refused RX triple keeps the gap: {skipped:?}"
+    );
+}

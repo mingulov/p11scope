@@ -308,8 +308,10 @@ RX coverage gap with instructions to observe the bytes through
 `p11scope-discover --module` and a passed-back manifest — but the
 public row is flattened to the generic name `discovery subject`
 with reason `discovery unavailable` (the module path and the remedy
-instructions do not reach the JSON `discovery[].skipped` row or the
-text output, and the human `Module gaps` section, which lists attach
+instructions do not reach the JSON top-level `evidence.skipped[]`
+row or the text output — per-module `discovery[].skipped[]` carries
+only table entries attributable to a module, never object-as-a-whole
+losses — and the human `Module gaps` section, which lists attach
 refusals and lowerings only, carries no RX row). The capture still
 reports `PARTIAL`, so absence is never verified; for comparison,
 the benign no-table row projects to the more specific public reason

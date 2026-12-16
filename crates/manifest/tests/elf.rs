@@ -3310,6 +3310,39 @@ fn rx_overflowed_header_range_with_vaddr_only_overlap_poisons() {
     );
 }
 
+/// SFrame is unwinding data (the `.sframe` section's program-header
+/// face): a valid range overlapping RX proves unscanned data, never
+/// code-only — even with valid `.text` and no section describing it.
+#[test]
+fn rx_sframe_header_in_rx_is_data() {
+    use RxSegmentProof::HoldsData;
+    let d = tmp("elf-rx-sframe");
+    let mut shape = rx_shape_elf(false, true);
+    patch_program_type(&mut shape, 2, elf::PT_GNU_SFRAME);
+    patch_program(&mut shape, 2, 0, 16);
+    assert_eq!(
+        rx_shape_proof(&d, "sframe-in-rx.so", &shape),
+        HoldsData,
+        "a valid SFrame range overlapping RX must report unscanned data"
+    );
+}
+
+/// ARM exception index is unwinding data (the `EH_FRAME` analog on
+/// the lane arch): same rule as SFrame.
+#[test]
+fn rx_arm_exidx_header_in_rx_is_data() {
+    use RxSegmentProof::HoldsData;
+    let d = tmp("elf-rx-exidx");
+    let mut shape = rx_shape_elf(false, true);
+    patch_program_type(&mut shape, 2, elf::PT_ARM_EXIDX);
+    patch_program(&mut shape, 2, 0, 16);
+    assert_eq!(
+        rx_shape_proof(&d, "exidx-in-rx.so", &shape),
+        HoldsData,
+        "a valid ARM exidx range overlapping RX must report unscanned data"
+    );
+}
+
 /// Valid non-data headers never poison or hold, even overlapping RX:
 /// a null header's range is meaningless, so valid `.text` still
 /// proves code-only beside it.

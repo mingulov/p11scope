@@ -196,13 +196,15 @@ sources at different paths legitimately differ there.
   its completed-scan status there; a module whose executable bytes
   cannot be proven code-only (sectionless or otherwise unevaluated
   contents) files a second named gap
-  (`RX_UNPROVEN_SEGMENT_MARKER`) instead. Nothing is misattributed,
-  no wrong table data is emitted, and no verified-absence row covers
-  bytes the sweep never examined. The remaining trust is in section
-  flags: a section lying about `SHF_EXECINSTR` over data bytes is
-  still believed. Full parity (actually searching that data) still
-  needs an owner decision to admit read-only file-backed data
-  inside an executable LOAD safely.
+  (`RX_UNPROVEN_SEGMENT_MARKER`) instead. Nothing is misattributed
+  and no wrong table data is emitted. Verified absence covers only
+  bytes proven code-only or accepted by structural trust
+  (controller ruling 12-16): a table placed inside an executable
+  section or in linker padding is trusted as code and is not
+  scanned — a truthful `.text` section can contain both code and
+  data without lying about its flags, and undescribed padding is
+  trusted as linker fill. Full parity (actually searching that
+  data) is the tracked v0.8.2 RX byte-scan item.
 - Coarse-timestamp change detection (preview limitation, all
   architectures): identity pins judge `(ino, size, ctime)`
   (`src/discovery/identity.rs`) and the `elf_needed` verdict cache

@@ -1131,7 +1131,15 @@ fn subtract_raw_zero_fill_projections(
 /// code: the loader maps whatever file range they name, so one
 /// overlapping an executable LOAD proves that segment holds data even
 /// when the section table is stripped away. `PT_GNU_RELRO` names bytes
-/// that are data by definition (relocated, then remapped read-only).
+/// that are data by definition (relocated, then remapped read-only);
+/// `PT_GNU_SFRAME` is unwinding data (the `.sframe` face);
+/// `PT_ARM_EXIDX` is the ARM exception index (the `EH_FRAME` analog
+/// on the lane arch; the shared value fails closed on foreign files
+/// carrying MIPS/PARISC/IA64 names for it). Every other `PT_*` in
+/// `object-0.39.1` is excluded — null/load/stack/shlib carry no
+/// defined file content, the markers are not types, and the
+/// remaining processor/OS names are foreign to the lane (see the
+/// site table).
 fn data_segment_type(kind: u32) -> bool {
     matches!(
         kind,
@@ -1143,6 +1151,8 @@ fn data_segment_type(kind: u32) -> bool {
             | elf::PT_GNU_EH_FRAME
             | elf::PT_GNU_PROPERTY
             | elf::PT_GNU_RELRO
+            | elf::PT_GNU_SFRAME
+            | elf::PT_ARM_EXIDX
     )
 }
 

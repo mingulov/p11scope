@@ -61,11 +61,11 @@ fn tick_deferrals_project_to_their_finite_reasons() {
         ),
         (
             "3 new processes pending; tick admitted 2 for deep scanning (tick limit 64)",
-            "tick admission window exhausted; pending new processes were deferred to the next tick",
+            "tick deep-scan quantum exhausted; the tick's remaining views were deferred to the next tick",
         ),
         (
             "1 new process pending; tick admitted 0 for deep scanning (tick limit 64)",
-            "tick admission window exhausted; pending new processes were deferred to the next tick",
+            "tick deep-scan quantum exhausted; the tick's remaining views were deferred to the next tick",
         ),
     ] {
         let projected = capture_skipped_out(&Skipped {
@@ -108,4 +108,42 @@ fn tick_deferrals_project_to_their_finite_reasons() {
             "{subject} :: {reason}"
         );
     }
+}
+
+/// Production-shaped cause check: the real newcomer-isolation
+/// producer sentence (trials stopped when the tick quantum was
+/// spent) projects the quantum reason, never the admission-window
+/// one; the real admission-cap sentence projects the admission
+/// reason, never the quantum one. A cross-wire in either
+/// direction is wrong public data.
+#[test]
+fn tick_deferral_causes_project_from_their_producers() {
+    use crate::discovery::engine::skip_dedup::DeferralReason;
+    let isolation = DeferralReason::NewcomerIsolation {
+        pending: 3,
+        admitted: 2,
+        limit: 64,
+    }
+    .render();
+    let projected = capture_skipped_out(&Skipped {
+        subject: "live discovery tick".into(),
+        reason: isolation.clone(),
+    });
+    assert_eq!(projected.name, "discovery subject", "{isolation}");
+    assert_eq!(
+        projected.reason,
+        "tick deep-scan quantum exhausted; the tick's remaining views were deferred to the next tick",
+        "{isolation}"
+    );
+    let hold = "new processes pending beyond the tick admission limit; deferred to the next tick";
+    let projected = capture_skipped_out(&Skipped {
+        subject: "live discovery tick".into(),
+        reason: hold.into(),
+    });
+    assert_eq!(projected.name, "discovery subject", "{hold}");
+    assert_eq!(
+        projected.reason,
+        "tick admission window exhausted; pending new processes were deferred to the next tick",
+        "{hold}"
+    );
 }

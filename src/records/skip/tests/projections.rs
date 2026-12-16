@@ -464,7 +464,7 @@ fn classify_names_every_arm() {
             "3 new processes pending; tick admitted 2 for deep scanning (tick limit 64)",
             false
         ),
-        K::AdmissionWindowPending
+        K::TickQuantumDeferred
     );
     assert_eq!(
         SkipKind::classify(RUN_TREE_SUBJECT, RUN_TREE_DEGRADED, false),
@@ -655,10 +655,10 @@ fn newcomer_isolation_matcher_accepts_producer_shapes_only() {
 }
 
 /// Producer and fold agree: every rendered newcomer-isolation
-/// deferral classifies to the admission-window kind and renders
+/// deferral classifies to the tick-quantum kind and renders
 /// the finite public reason, never the count-bearing text.
 #[test]
-fn newcomer_isolation_render_folds_to_the_admission_reason() {
+fn newcomer_isolation_render_folds_to_the_quantum_reason() {
     use crate::discovery::engine::skip_dedup::DeferralReason;
     for (pending, admitted, limit) in [
         (1usize, 0usize, 64usize),
@@ -677,12 +677,12 @@ fn newcomer_isolation_render_folds_to_the_admission_reason() {
             "the rendered shape matches: {text:?}"
         );
         let kind = SkipKind::classify("live discovery tick", &text, false);
-        assert_eq!(kind, SkipKind::AdmissionWindowPending, "{text:?}");
+        assert_eq!(kind, SkipKind::TickQuantumDeferred, "{text:?}");
         let out = kind.render("live discovery tick", false);
         assert_eq!(out.name, "discovery subject");
         assert_eq!(
             out.reason,
-            "tick admission window exhausted; pending new processes were deferred to the next tick",
+            "tick deep-scan quantum exhausted; the tick's remaining views were deferred to the next tick",
             "{text:?}"
         );
     }

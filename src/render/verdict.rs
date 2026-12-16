@@ -351,18 +351,17 @@ pub(super) fn limit_skip_reason(subject: &str, reason: &str) -> Option<&'static 
         return Some(DISCOVERY_WORK_CEILING_DEFERRED);
     }
     if subject == "live discovery tick"
-        && matches!(
+        && (matches!(
             reason,
             "tick deep-scan quantum exhausted; refreshed views deferred to the next tick"
                 | "tick deep-scan quantum exhausted; remaining new processes deferred to the next tick"
-        )
+        ) || is_newcomer_isolation_deferral(reason))
     {
         return Some(TICK_QUANTUM_DEFERRED);
     }
     if subject == "live discovery tick"
-        && (reason
+        && reason
             == "new processes pending beyond the tick admission limit; deferred to the next tick"
-            || is_newcomer_isolation_deferral(reason))
     {
         return Some(ADMISSION_WINDOW_PENDING);
     }

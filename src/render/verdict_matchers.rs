@@ -11,8 +11,9 @@
 pub(super) const TICK_QUANTUM_DEFERRED: &str =
     "tick deep-scan quantum exhausted; the tick's remaining views were deferred to the next tick";
 /// The tick admission window's finite public reason: newcomers
-/// pending beyond the tick's admission budget deferred to the next
-/// tick, whether held at the window or by newcomer isolation.
+/// pending beyond the tick's admission budget, held at the window
+/// and deferred to the next tick. Newcomer isolation is quantum-
+/// caused and folds to the quantum reason, never here.
 pub(super) const ADMISSION_WINDOW_PENDING: &str =
     "tick admission window exhausted; pending new processes were deferred to the next tick";
 

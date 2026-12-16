@@ -296,9 +296,13 @@ Not green, honestly:
   timeout), not host slowness; after tolerating equality it passes
   10/10 isolated on this host. The full ARM suite was not re-run at
   the later tip; the counts above are the fix5-tip baseline. None of
-  the 49 is blanket-skipped: each passes on x86_64 and fails on ARM
-  only from host-environment or toolchain-layout differences, never
-  from shared observer logic.
+  the 49 is blanket-skipped: each passes on x86_64. (Correction: the
+  earlier revision claimed ARM failures never come from shared
+  observer logic; the fix8 evidence refutes that for one cell —
+  `auto_kernel_custody_holds_anchors_to_cap` races its held-anchor
+  count 447→512 against a stable cap 432 with no fixture builders in
+  the test, a pre-existing product race in shared pin-accounting
+  logic. It is tracked as its own open item below, not as a flapper.)
 - Full lib suite at the fix8 tip (`a39df7729`, same ARM host and
   x86-64 um790): x86_64 is 14,685 passed / 0 failed / 375 ignored
   (15,060); ARM is 14,634 passed / 47 failed / 373 ignored
@@ -311,7 +315,53 @@ Not green, honestly:
   itself closed 114 ARM regressions from the fail-closed RX gap:
   host-default ARM links merge `.rodata` into the RX LOAD, so
   clean-scene fixtures are now pinned to `-z separate-code`
-  (gap-world twins keep explicit merged links).
+  (gap-world twins keep explicit merged links). Per-test classes for
+  the 47 (short names; every signature below is quoted from the
+  fix8 ARM shard logs, so the next reviewer can verify without
+  them):
+  - x86-only fixture cells, 4: the two `detailed_*thread/sibling*exit`
+    and two `detailed_*exec*` lifecycle cells — fixture C carries
+    `#error "…qualifies LP64 x86-64 only"` (`SYS_poll` undeclared
+    on aarch64).
+  - ia32/`-m32` toolchain, 2: `owned_inventory_fixture_ia32_*` and
+    `acquired_ia32_sparse_table_*` — `cc: error: unrecognized
+    command-line option '-m32'` (no ia32 multilib on the ARM host).
+  - static-build toolchain, 8: `e06_*static*` ×2, `opus_r4_b4_*`
+    ×2, `opus_static_sleeper_fallback_*`, `reconcile_marked_waiter_*`
+    (all "no busybox … and the gcc static fallback failed"),
+    `arming_a_static_executable_*` (missing static fixture file),
+    `selected_dependency_abi_mismatch_*` (gcc opposite-arch build
+    fails).
+  - x86-ELF-layout-pinned expectations, 18: `elf_needed_*` ×2
+    (`left: 1, right: 2` closure counts), `publication_tests::*`
+    ×10 (`scan-only baseline` / sweep-count differences, e.g.
+    `left: 1, right: 27`), `test_late_provider_*` ("late.so must
+    be a discovered module"), `inventory_partial_third_provider_*`
+    (`left: 0, right: 1`), `learned_pin_operator_lines_*`
+    (unexpected structured row at Quiet),
+    `owned_tree_watch_repeat_*` ×2 (4-vs-3 mapping hits;
+    6650 second-run bytes), `fedora_softhsm_copy_*` (the host
+    `libsofthsm2.so` is aarch64, the test asserts x86-64).
+  - host environment, 12: `global_retirement_session_bound_*`
+    (`TooManyOpenFiles` under shard load), the fd-identity family
+    ×5 (`watched_file_*`, `check_unchanged_*` ×3,
+    `retain_inventory_target_*`), `inventory_coordinator::*` ×3
+    (cgroup/walk setup-progress pins),
+    `cgroup_runtime_snapshot_*` (1M-pass budget),
+    `headline_workload_holds_*` (the ledger's SoftHSM aborts,
+    `SecureAllocator` vector assertion), `inventory_dependent_*`
+    (`cargo metadata` exit 101 on the snapshot tree).
+  - timing cell, 1: `teardown_shared_budget_*` (a 5 ms remainder
+    ignored after a wait).
+  - pre-scan flake, 1: `inventory_io_stop_in_the_check_*`
+    (fails in-shard and solo intermittently, passes solo
+    majority; pre-scan assert untouched by the lane).
+  - shared-logic product race (open item), 1:
+    `auto_kernel_custody_holds_anchors_to_cap` ("full custody
+    held 465 of 432", racing 447→512 fix7→fix8). Not a flapper
+    label: the held-anchor count races against a stable cap with
+    no fixture builders in the test, so a real pin-accounting
+    bug is still on the table; it needs its own triage round.
 - `p11scope-discover` integration tests (19): this kernel boots
   without Landlock in its active LSM list (`/sys/kernel/security/lsm`
   lacks `landlock`), so the fence correctly refuses with

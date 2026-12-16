@@ -129987,7 +129987,10 @@ fn mapped_object_shell_is_never_evaluated() {
 fn preexec_loader_module_shell_is_never_evaluated() {
     let module = preexec_loader_module(
         ProcessViewId(0),
-        crate::process::MountNamespaceId { device: 1, inode: 2 },
+        crate::process::MountNamespaceId {
+            device: 1,
+            inode: 2,
+        },
         ObjectKey {
             device: Device { major: 8, minor: 1 },
             inode: 42,
@@ -129999,10 +130002,7 @@ fn preexec_loader_module_shell_is_never_evaluated() {
         RxSegmentProof::Unevaluated,
         "prearm reads no file bytes: {module:?}"
     );
-    assert!(
-        !module.table_decode_attempted,
-        "prearm attempts no decode"
-    );
+    assert!(!module.table_decode_attempted, "prearm attempts no decode");
 }
 
 /// A live-publication shell carries observed tables, not file
@@ -130140,7 +130140,10 @@ fn merge_scanned_module_keeps_verdict_over_never_read_shell() {
         same_file_loads: 1,
         pre_copy_up: None,
         view: ProcessViewId(0),
-        mount_namespace: crate::process::MountNamespaceId { device: 1, inode: 2 },
+        mount_namespace: crate::process::MountNamespaceId {
+            device: 1,
+            inode: 2,
+        },
         key: ObjectKey {
             device: Device { major: 8, minor: 1 },
             inode: 42,
@@ -130197,5 +130200,144 @@ fn merge_scanned_module_keeps_verdict_over_never_read_shell() {
     assert!(
         !shells[0].table_decode_attempted,
         "no attempt on either side stays unattempted"
+    );
+}
+
+/// The stepped copy carries RX evidence verbatim: replacing the
+/// carry with `CodeOnly` would silently clear retained gap evidence
+/// (or a never-read shell's gap), so every variant is copied and
+/// pinned.
+#[test]
+fn scanned_module_copy_carries_rx_evidence_verbatim() {
+    let source = |proof: RxSegmentProof| ScannedModule {
+        rx_segment_proof: proof,
+        table_decode_attempted: true,
+        key_is_identity: false,
+        module_hint: None,
+        mapped_identity: None,
+        double_loaded: false,
+        same_file_loads: 1,
+        pre_copy_up: None,
+        view: ProcessViewId(0),
+        mount_namespace: crate::process::MountNamespaceId {
+            device: 1,
+            inode: 2,
+        },
+        key: ObjectKey {
+            device: Device { major: 8, minor: 1 },
+            inode: 42,
+        },
+        path: "/opt/p.so".into(),
+        tables_scan_finished: false,
+        tables_decode_stopped: false,
+        decoder_abi: None,
+        exports: vec!["C_GetFunctionList".to_string()],
+        tables: vec![ScannedTable {
+            version: (2, 40),
+            walk: "full",
+            entries: Vec::new(),
+            null_entries: Vec::new(),
+            unpinned: Vec::new(),
+            address: 0x1000,
+            file_offset: None,
+            live_return: false,
+            manifest_supported: false,
+            extension_impossible: false,
+        }],
+        interfaces: Vec::new(),
+    };
+    for proof in [
+        RxSegmentProof::CodeOnly,
+        RxSegmentProof::HoldsData,
+        RxSegmentProof::Unproven,
+        RxSegmentProof::Unevaluated,
+    ] {
+        let module = source(proof);
+        let mut cursor = ScannedModuleCopy::new();
+        let mut rows = Vec::new();
+        let mut done = false;
+        for _ in 0..100_000 {
+            if cursor.step(&module, &mut rows) {
+                done = true;
+                break;
+            }
+        }
+        assert!(done, "the copy must complete ({proof:?})");
+        assert_eq!(rows.len(), 1, "one module copies to one row ({proof:?})");
+        assert_eq!(
+            rows[0].rx_segment_proof, proof,
+            "the copy must carry the RX verdict, never rewrite it ({proof:?})"
+        );
+        assert_scanned_module_copy_is_exact(&rows[0], &module);
+    }
+}
+
+/// Metadata-only restoration carries RX evidence verbatim: a
+/// matched retained module's verdict (data, unproven, or never-read)
+/// survives into its fresh shell, and unmatched shells keep theirs.
+#[test]
+fn metadata_restoration_carries_rx_evidence_verbatim() {
+    let scanned = |proof: RxSegmentProof, path: &str| ScannedModule {
+        rx_segment_proof: proof,
+        table_decode_attempted: false,
+        key_is_identity: false,
+        module_hint: None,
+        mapped_identity: None,
+        view: ProcessViewId(9),
+        mount_namespace: crate::process::MountNamespaceId {
+            device: 1,
+            inode: 2,
+        },
+        key: ObjectKey {
+            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            inode: 42,
+        },
+        double_loaded: false,
+        same_file_loads: 1,
+        pre_copy_up: None,
+        path: path.into(),
+        tables_scan_finished: false,
+        tables_decode_stopped: false,
+        decoder_abi: None,
+        exports: vec!["C_GetFunctionList".to_string()],
+        tables: vec![],
+        interfaces: vec![],
+    };
+    for proof in [
+        RxSegmentProof::HoldsData,
+        RxSegmentProof::Unproven,
+        RxSegmentProof::Unevaluated,
+    ] {
+        let retained = ReconciledModule {
+            scanned: scanned(proof, "/opt/p.so"),
+            object: crate::discovery::identity::PinnedObjectId(7),
+            entry_objects: vec![],
+            forward_verified: vec![],
+            exports: std::sync::Arc::from([]),
+            getter_present: false,
+            witness_fault: false,
+        };
+        let mut found = vec![scanned(RxSegmentProof::CodeOnly, "/opt/p.so")];
+        Engine::restore_retained_decode_state(&mut found, std::slice::from_ref(&retained));
+        assert_eq!(
+            found[0].rx_segment_proof, proof,
+            "restoration must carry the retained verdict, never the shell's ({proof:?})"
+        );
+    }
+    let retained = ReconciledModule {
+        scanned: scanned(RxSegmentProof::HoldsData, "/opt/p.so"),
+        object: crate::discovery::identity::PinnedObjectId(7),
+        entry_objects: vec![],
+        forward_verified: vec![],
+        exports: std::sync::Arc::from([]),
+        getter_present: false,
+        witness_fault: false,
+    };
+    let mut fresh = vec![scanned(RxSegmentProof::Unevaluated, "/opt/new.so")];
+    Engine::restore_retained_decode_state(&mut fresh, std::slice::from_ref(&retained));
+    assert_eq!(
+        fresh[0].rx_segment_proof,
+        RxSegmentProof::Unevaluated,
+        "an unmatched shell keeps its own never-read verdict"
     );
 }

@@ -2990,13 +2990,7 @@ fn executable_segment_unevaluated_rx_fails_closed() {
     // instead of merely running past EOF — still an unreadable
     // RX-overlapping claim, still unproven.
     let mut overflow_beside_text = rx_shape_elf(false, true);
-    patch_section(
-        &mut overflow_beside_text,
-        2,
-        None,
-        Some(1),
-        Some(u64::MAX),
-    );
+    patch_section(&mut overflow_beside_text, 2, None, Some(1), Some(u64::MAX));
     assert_eq!(
         rx_shape_proof(&d, "overflow-beside-text.so", &overflow_beside_text),
         Unproven,

@@ -24,8 +24,6 @@ mod exit_proof;
 mod inventory_claims;
 #[path = "member_stop_charge_tests.rs"]
 pub(super) mod member_stop_charge;
-#[path = "o2a_gap_proof_tests.rs"]
-mod o2a_gap_proof;
 #[path = "o2c_deferral_tests.rs"]
 mod o2c_deferral;
 #[path = "quantum_prefault_tests.rs"]

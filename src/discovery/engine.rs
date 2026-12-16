@@ -675,13 +675,13 @@ pub struct Engine {
     /// prompt rescan (`OWNED_INCOMPLETE_SCAN_RETRIES`). A complete scan
     /// forgets the view; each tick prunes views no longer retained.
     owned_incomplete_scans: BTreeMap<ProcessViewId, (u32, u64)>,
-    /// Table-gap scans per owned run member view: the bounded gap
-    /// rescan's own counter (same `OWNED_INCOMPLETE_SCAN_RETRIES`
-    /// bound) plus the emptiness-proof record (first complete sight,
-    /// admission, module-set fingerprint). A scan without a gap
-    /// forgets the view; each tick prunes views no longer retained,
-    /// and neither budget spends the other.
-    owned_table_gap_scans: BTreeMap<ProcessViewId, TableGapScanEntry>,
+    /// Table-gap scans per owned run member view, for the bounded gap
+    /// rescan (the same `OWNED_INCOMPLETE_SCAN_RETRIES` bound, its own
+    /// counter). A scan without a gap forgets the view; each tick
+    /// prunes views no longer retained. Separate from the incomplete
+    /// budget above: gap retries must never spend it, and incomplete
+    /// retries must never spend this one.
+    owned_table_gap_scans: BTreeMap<ProcessViewId, (u32, u64)>,
     /// Inventory refresh ticks so far: one bounded incomplete-scan retry
     /// is spent per tick, however many rescans the tick runs.
     pub(crate) inventory_tick_serial: u64,

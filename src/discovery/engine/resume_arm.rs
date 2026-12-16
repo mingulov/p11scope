@@ -1,12 +1,14 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! split-from: src/discovery/engine.rs, src/discovery/engine/refresh.rs
+//! split-from: src/discovery/engine.rs
 //!
 //! Tick arm phase: arm order, the arm driver, and (options 1+2) deferred-arm
 //! resume with interleaved bounded strides. An arm the spent live frame
 //! defers resumes next pass from a validated intent instead of forcing a
 //! full rescan, and every pass serves a bounded stride of those intents
-//! before scans continue, so arming always gets its share.
+//! before scans continue, so arming always gets its share. The arm-order
+//! helpers moved in from `engine/refresh.rs`; the outcome records from
+//! the declaring parent.
 
 use super::*;
 use std::ops::Bound;

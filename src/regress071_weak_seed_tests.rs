@@ -360,7 +360,7 @@ fn owned_exclusion_scan_counts_owned_rows_only() {
     // formatter): the owned row counts; the ambient module row, the
     // module-less row and the other-subject row do not.
     let doc = serde_json::json!({"gaps": [
-        {"module": "m3", "subject": EXCLUDED_SUBJECT, "reason": "an unproven setup seed excluded from this module's count (2 exclusions): each excluded first-sight single call on a setup endpoint may be the setup seed (weak attach-vs-spawn evidence); excluded calls never stage, so the count covers only proven calls", "repeats": 1},
+        {"module": "m3", "subject": EXCLUDED_SUBJECT, "reason": "an unproven setup seed excluded from this module's count (2 exclusions): each excluded first-sight single call on a setup endpoint may be the setup seed (weak attach-vs-spawn evidence); excluded calls never reach an edge, but when a caller wins no edge the commit fold subsumes its held absolute and the count covers the call", "repeats": 1},
         {"module": "m7", "subject": EXCLUDED_SUBJECT, "reason": "an unproven setup seed excluded from this module's count (5 exclusions): each excluded", "repeats": 1},
         {"module": null, "subject": EXCLUDED_SUBJECT, "reason": "an unproven setup seed excluded from this module's count (1 exclusion): each excluded", "repeats": 1},
         {"module": "m3", "subject": "demoted count placed", "reason": "placed (9 placements)", "repeats": 1},

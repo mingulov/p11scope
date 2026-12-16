@@ -249,10 +249,11 @@ pub(super) struct UnprovenSeedAggregate {
 /// Format an aggregated unproven-seed-exclusion reason: the exclusion
 /// count plus the ambiguity every excluded call shares (one
 /// first-sight call on a setup endpoint with weak attach-vs-spawn
-/// evidence, which may be the setup seed and is never staged).
+/// evidence, which may be the setup seed and never reaches an edge;
+/// the commit fold may still subsume it when the caller wins none).
 pub(super) fn unproven_seed_excluded_reason(exclusions: u64) -> String {
     format!(
-        "an unproven setup seed excluded from this module's count ({} exclusion{}): each excluded first-sight single call on a setup endpoint may be the setup seed (weak attach-vs-spawn evidence); excluded calls never stage, so the count covers only proven calls",
+        "an unproven setup seed excluded from this module's count ({} exclusion{}): each excluded first-sight single call on a setup endpoint may be the setup seed (weak attach-vs-spawn evidence); excluded calls never reach an edge, but when a caller wins no edge the commit fold subsumes its held absolute and the count covers the call",
         exclusions,
         if exclusions == 1 { "" } else { "s" },
     )

@@ -729,20 +729,29 @@ setup-member first sight with weaker evidence (same-tick births;
 unknown start times; a missing attach cutover; endpoints attached
 after the spawn; delayed attach receipts) but exactly one observed
 call excludes that call as a possible seed instead of staging it:
-the count covers only proven calls, and each exclusion discloses
-through exactly one counted `unproven setup seed excluded` gap
-recording a count of exclusions on its module. Ordinary endpoints
-keep base 0 regardless of timing. Each rebased seed discloses its
-window through exactly one `demoted count placed` gap recording a
-count of placements on its module; an excluded seed's staged growth
-demotes the same way, so an excluded pair may carry both gaps.
+each exclusion discloses through exactly one counted
+`unproven setup seed excluded` gap recording a count of exclusions
+on its module. An edged count covers only proven calls; when the
+caller wins no edge (unknown start), the commit fold subsumes the
+held absolute and the count covers the call anyway — the gap still
+discloses the bind-time decision. Ordinary endpoints keep base 0
+regardless of timing. Each rebased seed discloses its window through
+exactly one `demoted count placed` gap recording a count of
+placements on its module; an excluded seed's staged growth demotes
+the same way, so an excluded pair may carry both gaps.
 
 Residual (explicit): a setup-member first sight with weaker evidence
 and more than one observed call keeps base 0 and stages whole — the
 seed may be among the calls (+1 risk), but excluding would drop
-proven calls along with it. Unknown, unauthorized, empty or aliased
-slot names likewise keep base 0: without a proven slot the endpoint
-is not a setup member at all.
+proven calls along with it. A weak single-call setup first sight on
+a revived pair (a tombstone exists) is counted from the tombstone
+base instead of excluded: with a zero tombstone the whole absolute
+stages, and with a nonzero tombstone the seed may be among the
+post-tombstone calls (+1 risk either way). An exclusion the commit
+fold subsumes (no edge won) is disclosed but still counted (see
+above). Unknown, unauthorized, empty or aliased slot names likewise
+keep base 0: without a proven slot the endpoint is not a setup
+member at all.
 
 ### A leader exit retires sessions even while other threads live
 

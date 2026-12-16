@@ -863,6 +863,20 @@ fn changed_image_at_a_full_queue_keeps_the_intent() {
     );
 }
 
+/// Site 1, zero-bound leg: a zero bound serves nothing and keeps every
+/// intent — dropping work the pass never attempted would lose arms.
+#[test]
+fn zero_bound_serves_nothing_and_keeps_intents() {
+    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
+    let (_child, view) = retained_sleeper_view(&mut engine, 57);
+    engine.record_resume_arm(view);
+    let arms = engine.loader_arms();
+    assert!(!serve_up_to(&mut engine, 0), "zero bound changes nothing");
+    assert_eq!(engine.loader_arms(), arms, "no arms on a zero bound");
+    assert_eq!(engine.resume_arms.queue.len(), 1, "intent kept");
+    assert_eq!(engine.resume_arms.cursor, None, "cursor unmoved");
+}
+
 /// Devin 1, pid reuse: the generation leg's isolated killer. Same live
 /// pid, same executable file, wrong incarnation — the arm must never
 /// attach to the new incarnation. The staged pin reads Changed while

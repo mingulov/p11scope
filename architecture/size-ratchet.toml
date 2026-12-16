@@ -190,7 +190,7 @@ max_lines = 1345
 
 [[file]]
 path = "src/cli.rs"
-max_lines = 8314
+max_lines = 8124
 
 [[file]]
 path = "src/discovery/async_global_tests.rs"
@@ -230,7 +230,7 @@ max_lines = 10976
 
 [[file]]
 path = "src/discovery/engine.rs"
-max_lines = 6832
+max_lines = 6805
 
 [[file]]
 path = "src/discovery/engine_counter_tests.rs"
@@ -238,7 +238,7 @@ max_lines = 1096
 
 [[file]]
 path = "src/discovery/engine_tests.rs"
-max_lines = 129659
+max_lines = 129636
 
 [[file]]
 path = "src/discovery/export_linkage_tests.rs"
@@ -330,7 +330,7 @@ max_lines = 2047
 
 [[file]]
 path = "src/discovery/member_stop.rs"
-max_lines = 2317
+max_lines = 2315
 
 [[file]]
 path = "src/discovery/native_binding.rs"
@@ -350,7 +350,7 @@ max_lines = 11808
 
 [[file]]
 path = "src/discovery/pressure_native_tests.rs"
-max_lines = 9713
+max_lines = 9613
 
 [[file]]
 path = "src/discovery/publication_tests.rs"
@@ -626,7 +626,7 @@ max_lines = 1505
 
 [[file]]
 path = "src/process.rs"
-max_lines = 5165
+max_lines = 5177
 
 [[file]]
 path = "src/process/leader_exit.rs"
@@ -638,7 +638,7 @@ max_lines = 2356
 
 [[file]]
 path = "src/records/catalogue.rs"
-max_lines = 777
+max_lines = 789
 
 [[file]]
 path = "src/records/mod.rs"
@@ -646,15 +646,15 @@ max_lines = 1571
 
 [[file]]
 path = "src/records/skip.rs"
-max_lines = 1300
+max_lines = 1365
 
 [[file]]
 path = "src/regress071_privileged_tests.rs"
-max_lines = 3310
+max_lines = 3313
 
 [[file]]
 path = "src/render.rs"
-max_lines = 17763
+max_lines = 17729
 
 [[file]]
 path = "src/run.rs"

@@ -2,8 +2,8 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! O2c deferred-arm site tracing and attribution-ledger counts.
 
-use super::*;
 use super::super::loader_arm::outcome::deferred_arm_attribution;
+use super::*;
 
 /// B3-live twin: with the table full, loader arming defers for a
 /// refresh with one gap; after release the next arming succeeds.

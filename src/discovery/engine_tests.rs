@@ -116268,27 +116268,55 @@ fn table_gap_owes_a_bounded_rescan() {
 /// A complete table-gap scan of a retained view that an earlier tick
 /// already saw empty still owes its rescan on the next pass: a new
 /// module can map the provider in the same image, so proven emptiness
-/// never skips the bounded gap retry.
+/// never skips the bounded gap retry. Driven through the production
+/// retained-view scan path (`scan_inventory_views`, the caller that
+/// hands the rescan decision its mapping evidence) against a real
+/// provider that exports its getters but publishes no table.
 #[test]
 fn proven_empty_table_gap_still_owes_its_next_rescan() {
-    let (_dir, mut engine) = owned_run_incomplete_scan_engine(true);
-    let child = SettledChild::spawn();
-    let view = ProcessViewId(9);
-    engine
-        .views
-        .push(ProcessView::open(view, child.id()).unwrap());
-    for tick in 0..OWNED_INCOMPLETE_SCAN_RETRIES {
+    let (fixture, view, scanned, _pins) = loaded_seed_provider_with_seed_table(false, false);
+    let pid = view.pid();
+    let id = view.id();
+    let provider = scanned.path.clone();
+    let (_dir, mut engine) = owned_run_incomplete_scan_engine(false);
+    engine.owned_run_pid = Some(pid);
+    engine.views.push(view);
+    for tick in 0..=OWNED_INCOMPLETE_SCAN_RETRIES {
         engine.inventory_tick_serial = u64::from(tick);
+        let (scans, failed, deferred, skipped) =
+            engine.scan_inventory_views(&BTreeSet::from([id]), "table gap rescan", &mut || Some(0));
+        assert_eq!(
+            scans.len(),
+            1,
+            "tick {tick}: the retained view scanned: {failed:?}"
+        );
+        let (_, modules, _) = &scans[0];
+        let gap = modules
+            .iter()
+            .find(|module| module.path == provider)
+            .unwrap_or_else(|| panic!("tick {tick}: the provider scanned: {modules:?}"));
         assert!(
-            engine.owe_incomplete_owned_rescan(view, true, true, true),
-            "tick {tick}: the retained view's complete gap repeat still owes its rescan"
+            gap.tables.is_empty() && !gap.exports.is_empty(),
+            "tick {tick}: the gap is real: no decoded table for a hook-bearing module"
+        );
+        assert!(
+            skipped
+                .iter()
+                .all(|skip| !crate::discovery::scan::scan_skip_truncates(&skip.reason)),
+            "tick {tick}: the gap scan is complete: {skipped:?}"
+        );
+        assert!(
+            engine.owned_table_gap_scans.contains_key(&id),
+            "tick {tick}: the scan took the table-gap ground"
+        );
+        assert_eq!(
+            deferred.contains(&pid),
+            tick < OWNED_INCOMPLETE_SCAN_RETRIES,
+            "tick {tick}: a repeat sight of the same empty decode still owes its rescan \
+             through the bound"
         );
     }
-    engine.inventory_tick_serial = u64::from(OWNED_INCOMPLETE_SCAN_RETRIES);
-    assert!(
-        !engine.owe_incomplete_owned_rescan(view, true, true, true),
-        "past the shared bound the partial result stands"
-    );
+    drop(fixture);
 }
 
 /// Table-gap rescans never spend the incomplete-scan budget: three

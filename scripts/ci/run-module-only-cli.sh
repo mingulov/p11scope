@@ -333,7 +333,12 @@ command -v timeout >/dev/null 2>&1 || {
 }
 
 PRIVTMP=$(mktemp -d) || exit 2
-chmod 700 "$PRIVTMP" || exit 2
+# Traversal (never listing) for the run cell's demoted owned child,
+# which reaches its workload and ledger as the invoking user while
+# the test stages them as root (cf. OWNED_CHILD_TMP_TESTS in
+# run-privileged-lib-tests.sh). Without o+x the run cell hangs on
+# its GO/ledger paths under sudo and times out.
+chmod 711 "$PRIVTMP" || exit 2
 cleanup() {
     if command -v pkill >/dev/null 2>&1; then
         # Best effort: only our own strays can name the fresh private

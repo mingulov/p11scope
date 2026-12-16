@@ -414,11 +414,16 @@ fn privileged_run_module_only_exact_counts() {
     let workload = build_workload(dir.path());
     // The owned child runs as the invoker, not as root: its ledger and
     // token files live in a world-accessible work dir (the report
-    // itself stays in the trusted cell dir).
+    // itself stays in the trusted cell dir). The cell root itself
+    // allows traversal (never listing) so the demoted child reaches
+    // the workload, module, config and work dir under a private
+    // TMPDIR (the CI cell runner points TMPDIR at a root-only dir).
     let work = dir.path().join("work");
     std::fs::create_dir(&work).expect("work dir");
     {
         use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o711))
+            .expect("traverse cell dir");
         std::fs::set_permissions(&work, std::fs::Permissions::from_mode(0o777))
             .expect("open work dir");
         let mut stack = vec![dir.path().join("tokens")];

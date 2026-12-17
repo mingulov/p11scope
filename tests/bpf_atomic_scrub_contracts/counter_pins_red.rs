@@ -40,12 +40,24 @@ fn counter_map_accesses_are_pinned() {
     let units: BTreeSet<Unit> = table.pins.iter().map(|row| row.unit).collect();
     assert_eq!(kinds.len(), 5, "all five kinds in use: {kinds:?}");
     assert_eq!(units.len(), 3, "all three units in use: {units:?}");
+    // A counter misclassified as a flag would also admit sticky stores.
+    // Check every declaration, including the bank proof's second RV_COUNTS.
+    for row in &table.maps {
+        if table
+            .pins
+            .iter()
+            .any(|pin| pin.map == row.name && pin.kind == Kind::Atomic)
+        {
+            assert_eq!(row.class, Class::Counter, "{} in {}", row.name, row.file);
+        }
+    }
     for map in [
         "CALLER_EVIDENCE",
         "USAGE_EVIDENCE",
         "INFO_EVIDENCE",
         "EVIDENCE",
         "COUNTERS",
+        "GETTER_READS",
         "PRODUCED",
         "STATS",
         "RV_COUNTS",
@@ -226,6 +238,11 @@ fn red_plain_rmw_on_every_counter_map() {
             "main.rs",
             "    if let Some(value) = COUNTERS.get_ptr_mut(index) {\n        counter_add(value, 1);",
             "    if let Some(value) = COUNTERS.get_ptr_mut(index) {\n        unsafe { *value += 1 };",
+        ),
+        (
+            "main.rs",
+            "    if let Some(value) = GETTER_READS.get_ptr_mut(key) {\n        counter_add(value, 1);",
+            "    if let Some(value) = GETTER_READS.get_ptr_mut(key) {\n        unsafe { *value += 1 };",
         ),
         (
             "main.rs",

@@ -409,9 +409,9 @@ macro_rules! failed_read {
         {
             use p11scope_ebpf_common::getter_reads::{cell, Site};
             let key = cell($kind, Site::$site) $(+ $ordinal as u32)?;
-            if let Some(value) = GETTER_READS.get_ptr_mut(key) {
-                counter_add(value, 1);
-            }
+            // Keep the lookup and update together in a named function
+            // so the counter contract checks the entire operation.
+            getter_read_failed(key);
         }
     }};
 }
@@ -1093,11 +1093,11 @@ fn classify_direct_interface(
     let mut name_class = DISCOVERY_NAME_NA;
 
     if address == 0 {
-        // The indirect caller already classified its output word.
-        #[cfg(feature = "getter-read-sites")]
-        if record_meta as u8 == DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN {
-            failed_read!(record_meta as u8, NullOutput);
-        }
+        // The list worker requires a nonzero base and checked extent
+        // before it calls us. Only the indirect path can supply zero.
+        // That caller already counted a null result or an unreadable
+        // output word. Keep the public failure disposition here without
+        // attributing the same outcome to a second read.
         name_class = DISCOVERY_NAME_UNREADABLE;
         read_failed = true;
         interface_unreadable = true;
@@ -5606,3 +5606,11 @@ use counter_bank_proof::RV_COUNTS;
 // Appended so disabled proof preparation does not move ordinary BPF lines.
 #[cfg(feature = "image-bank-proof")]
 mod image_bank_proof;
+
+#[cfg(feature = "getter-read-sites")]
+#[inline(always)]
+fn getter_read_failed(key: u32) {
+    if let Some(value) = GETTER_READS.get_ptr_mut(key) {
+        counter_add(value, 1);
+    }
+}

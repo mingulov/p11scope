@@ -255,6 +255,12 @@ class = "counter"
 reason = "per-CPU discovery counters"
 
 [[map]]
+name = "GETTER_READS"
+file = "main.rs"
+class = "counter"
+reason = "shared failure counts per getter, read site and slot in the diagnostic Detailed object"
+
+[[map]]
 name = "PAUSE_PIDS"
 file = "main.rs"
 class = "counter"
@@ -425,6 +431,14 @@ kind = "decl"
 text = '''# [ map ] static COUNTERS : PerCpuArray < u64 > = PerCpuArray :: with_max_entries ( DISCOVERY_COUNTER_CELLS , 0 ) ;'''
 
 [[pin]]
+map = "GETTER_READS"
+file = "main.rs"
+fn = ""
+unit = "item"
+kind = "decl"
+text = '''# [ cfg ( feature = "getter-read-sites" ) ] # [ map ] static GETTER_READS : Array < u64 > = Array :: with_max_entries ( p11scope_ebpf_common :: getter_reads :: CELLS , 0 ) ;'''
+
+[[pin]]
 map = "PAUSE_PIDS"
 file = "main.rs"
 fn = ""
@@ -484,6 +498,13 @@ file = "main.rs"
 fn = "bump_discovery_counter"
 kind = "atomic"
 text = '''if let Some ( value ) = COUNTERS . get_ptr_mut ( index ) { counter_add ( value , 1 ) ; }'''
+
+[[pin]]
+map = "GETTER_READS"
+file = "main.rs"
+fn = "getter_read_failed"
+kind = "atomic"
+text = '''if let Some ( value ) = GETTER_READS . get_ptr_mut ( key ) { counter_add ( value , 1 ) ; }'''
 
 [[pin]]
 map = "PRODUCED"

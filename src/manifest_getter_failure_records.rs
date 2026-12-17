@@ -24,6 +24,10 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "getter-read-sites")]
+#[path = "manifest_getter_read_sites_tests.rs"]
+pub(crate) mod read_sites;
+
 /// The cell artifacts one check judged.
 pub(crate) struct JudgedCell<'a> {
     pub tag: &'a str,
@@ -32,6 +36,18 @@ pub(crate) struct JudgedCell<'a> {
     pub manifest: &'a Path,
     pub log: &'a Path,
     pub keep_dir: &'a Path,
+    /// Omitted for ordinary builds. A failed diagnostic read is unknown
+    /// (null), distinct from a successful all-zero snapshot ([]).
+    pub reads: Option<&'a Result<Vec<ReadFailure>>>,
+}
+
+/// One fixture counter. The only index is a zero-based table ordinal.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct ReadFailure {
+    getter: &'static str,
+    read: &'static str,
+    slot: Option<u32>,
+    count: u64,
 }
 
 /// One comparison failure: the typed want/got plus the human line.
@@ -77,7 +93,7 @@ pub(crate) fn keep_dir_from(tag: &str, lookup: impl Fn(&str) -> Option<OsString>
 /// slices it judged. Total over malformed reports (missing slices
 /// read null) so a malformed failure still keeps its raw input.
 pub(crate) fn failure_record(cell: &JudgedCell, mismatch: &Mismatch) -> Value {
-    json!({
+    let mut record = json!({
         "cell": "manifest_getter",
         "tag": cell.tag,
         "check": mismatch.check,
@@ -89,7 +105,11 @@ pub(crate) fn failure_record(cell: &JudgedCell, mismatch: &Mismatch) -> Value {
             "functions": cell.report.get("functions").cloned().unwrap_or(Value::Null),
             "evidence": cell.report.get("evidence").cloned().unwrap_or(Value::Null),
         },
-    })
+    });
+    if let Some(reads) = cell.reads {
+        record["discovery_reads"] = json!(reads.as_ref().ok());
+    }
+    record
 }
 
 /// The stdout block for a failure: the check, what landed, and the
@@ -562,12 +582,29 @@ fn check_evidence_inner(
             message: format!("named skips are not exactly {want_skips:?}, got {skips:?}"),
         }));
     }
+    // Check the ordinary evidence first. A diagnostic error must not
+    // mask a real loss, or quietly turn an unavailable read into zero.
+    if let Some(reads) = cell.reads
+        && !matches!(reads, Ok(rows) if rows.is_empty())
+    {
+        return Err(Box::new(Mismatch {
+            check: "discovery-read-sites",
+            want: json!([]),
+            got: json!(reads.as_ref().ok()),
+            rules: None,
+            message: "getter read counters were nonzero or unavailable".into(),
+        }));
+    }
     Ok(())
 }
 
 #[cfg(test)]
 #[path = "manifest_getter_failure_records_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "manifest_getter_read_producers_tests.rs"]
+mod read_producers;
 
 #[cfg(test)]
 #[path = "manifest_getter_retire_shape_tests.rs"]

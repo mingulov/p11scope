@@ -54,6 +54,7 @@ impl StagedCell {
             manifest: &self.manifest,
             log: &self.log,
             keep_dir: &self.keep,
+            reads: None,
         }
     }
 

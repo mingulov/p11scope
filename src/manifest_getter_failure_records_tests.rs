@@ -30,6 +30,7 @@ fn judged<'a>(
         manifest,
         log,
         keep_dir,
+        reads: None,
     }
 }
 
@@ -82,6 +83,7 @@ impl StagedCell {
             manifest: &self.manifest,
             log: &self.log,
             keep_dir: &self.keep,
+            reads: None,
         }
     }
 }
@@ -430,6 +432,7 @@ fn check_counts_window_shortfall_passes_and_prefetch_zero_is_exact() {
         manifest: &staged.manifest,
         log: &staged.log,
         keep_dir: &staged.keep,
+        reads: None,
     };
     check_counts(&cell, |_| (true, true)).expect("prefetch getters read zero");
     assert!(!staged.keep.exists(), "a pass keeps nothing");
@@ -862,9 +865,105 @@ fn report_check_failure_is_best_effort_on_an_unwritable_dir() {
         manifest: &blocker,
         log: &blocker,
         keep_dir: &blocker,
+        reads: None,
     };
     let outcome = report_check_failure(&cell, &mismatch("counts", Value::Null, Value::Null));
     assert!(outcome.files.is_empty(), "nothing landed");
     assert!(outcome.error.is_some(), "the failure names the keep error");
     let _ = std::fs::remove_dir_all(&scratch);
+}
+
+#[test]
+fn strict_loss_keeps_read_sites_outside_the_unchanged_profile() {
+    let staged = StagedCell::stage(
+        "read-sites",
+        "default",
+        json!({
+            "functions": [],
+            "evidence": {
+                "gap_classes": {"observation": {"causes": [
+                    "unprotected_live_windows", "discovery_read_failures", "skipped"
+                ]}},
+                "discovery_read_failures": 2,
+                "unprotected_live_windows": 1,
+                "skipped": [{"name": "discovery subject", "reason": "discovery unavailable"}]
+            }
+        }),
+        "DONE C_GetFunctionList=1 C_GetInterface=1 C_GetInterfaceList=0",
+    );
+    let reads = Ok(vec![
+        ReadFailure {
+            getter: "C_GetInterface",
+            read: "request_name",
+            slot: None,
+            count: 1,
+        },
+        ReadFailure {
+            getter: "C_GetFunctionList",
+            read: "table_slot",
+            slot: Some(67),
+            count: 1,
+        },
+    ]);
+    let cell = JudgedCell {
+        reads: Some(&reads),
+        ..staged.judged()
+    };
+    check_evidence(&cell, &[], &[]).expect_err("a discovery loss must still fail");
+    let kept = |kind| {
+        let path = staged.keep.join(format!("getter-default-{kind}.json"));
+        serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap()
+    };
+    let record = kept("failure");
+    assert_eq!(record["check"], "evidence-observation-causes");
+    assert_eq!(kept("profile"), staged.report);
+    assert_eq!(
+        record["discovery_reads"],
+        json!([
+            {"getter": "C_GetInterface", "read": "request_name", "slot": null, "count": 1},
+            {"getter": "C_GetFunctionList", "read": "table_slot", "slot": 67, "count": 1},
+        ])
+    );
+}
+
+#[test]
+fn read_site_map_is_private_to_the_diagnostic_detailed_build() {
+    let detailed = aya_obj::Object::parse(crate::EBPF_OBJECT).unwrap();
+    assert_eq!(
+        std::mem::size_of::<p11scope_ebpf_common::DiscoveryRecord>(),
+        920
+    );
+    assert_eq!(detailed.maps["COUNTERS"].max_entries(), 5);
+    let map = detailed.maps.get("GETTER_READS");
+    assert_eq!(map.is_some(), cfg!(feature = "getter-read-sites"));
+    if let Some(map) = map {
+        assert_eq!(
+            (
+                map.map_type(),
+                map.key_size(),
+                map.value_size(),
+                map.max_entries(),
+                map.map_flags()
+            ),
+            (2, 4, 8, 369, 0)
+        );
+    }
+    for object in [
+        crate::EBPF_INVENTORY_OBJECT,
+        crate::EBPF_INVENTORY_CALLERS_OBJECT,
+        crate::EBPF_JOURNAL_OBJECT,
+        crate::EBPF_COUNTER_COUNTS_OBJECT,
+        crate::EBPF_COUNTER_LATENCY_OBJECT,
+        crate::EBPF_COUNTER_TIMESTAMPS_OBJECT,
+    ]
+    .into_iter()
+    .filter(|object| !object.is_empty())
+    {
+        assert!(
+            !aya_obj::Object::parse(object)
+                .unwrap()
+                .maps
+                .contains_key("GETTER_READS")
+        );
+    }
 }

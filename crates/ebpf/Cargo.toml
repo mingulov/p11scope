@@ -9,6 +9,7 @@ license = "GPL-2.0-only"
 publish = false
 
 [features]
+getter-read-sites = ["p11scope-ebpf-common/getter-read-sites"]
 wide-detailed-2112 = ["p11scope-ebpf-common/wide-detailed-2112"]
 stub-object-attributes = ["p11scope-ebpf-common/stub-object-attributes"]
 # Private fixed-capacity artifacts, never selected by the observer yet.

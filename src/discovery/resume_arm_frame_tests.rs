@@ -546,7 +546,12 @@ fn stride_getter_maps_refusal_with_additions_open_is_requested_and_retried() {
 
     // The retry the request drives: the refresh re-runs the view's
     // export attach, whose getter pass now reads the maps, hooks the
-    // mapped getter site and settles.
+    // mapped getter site and settles. This half calls the attach
+    // directly. In a live tick the refresh the request drives can be
+    // serviced in the same tick as the stride and re-arm the view (the
+    // exec-refresh re-arm): correct and bounded (one request per view,
+    // idempotent per pid), only extra work, so this pins the outcome,
+    // not the arm count.
     // SAFETY: a private read-execute mapping of the held fixture file,
     // unmapped below before the fixture drops.
     let mapping = unsafe {
@@ -655,6 +660,94 @@ fn startup_getter_maps_refusal_is_requested_open_and_closed() {
     }
 }
 
+/// One sleep under a cgroup scope, inventoried once, with a getter
+/// manifest accepted on its executable and the getter maps read forced
+/// refused: returns its view and pid with the queue and records empty.
+fn refused_getter_scope(
+    sleeps: &[SystemScopeChildGuard],
+) -> (Engine, tempfile::TempDir, ProcessViewId, u32) {
+    let pids: Vec<u32> = sleeps.iter().map(|sleep| sleep.pid()).collect();
+    let (mut engine, scope) = engine_over_cgroup_naming(&pids);
+    engine.scheduler.set_tick_quantum_ns_for_test(u64::MAX);
+    refresh_inventory_once(&mut engine);
+    let (view, pid) = (engine.views[0].id(), engine.views[0].pid());
+    engine.refresh_queue.clear_for_test();
+    // A getter manifest on the sleep's own executable mapping, pinned
+    // and with its source ordinal, so the tick's candidate merges it.
+    let (path, offset) = executable_file_mapping(pid);
+    let (manifest, pins) = manifest_and_pins_for(&path);
+    let mut manifest = with_getters(manifest, &[("C_GetFunctionList", 0, offset + 0x10)]);
+    manifest.surfaces.clear();
+    let _ = engine.pinned.absorb(pins);
+    engine.manifests = vec![manifest];
+    engine.manifest_ordinals = vec![0];
+    assert!(engine.getter_pass_owed.is_empty());
+    assert!(!engine.getter_sites_settled.contains(&view));
+    let _ = skipped_export_requests();
+    crate::discovery::engine::resume_arm::REFUSE_GETTER_MAPS_READ_FOR_TEST
+        .with(|flag| flag.set(true));
+    (engine, scope, view, pid)
+}
+
+/// Tick export loop twin of the stride retry: a refreshed view whose
+/// getter maps read is refused with additions open is requested by the
+/// attach itself (`AttachOpen`), so the request outlives the tick's
+/// completion of the serviced one. The tail requests nothing on an
+/// open, undeferred tick, so without the attach's request the view
+/// would never be revisited.
+#[test]
+fn tick_export_getter_maps_refusal_with_additions_open_stays_requested() {
+    let sleeps = e06_spawn_sleeps(1);
+    let (mut engine, _scope, view, pid) = refused_getter_scope(&sleeps);
+    assert!(engine.request_refresh(pid, None));
+    refresh_inventory_once(&mut engine);
+    assert!(
+        !crate::discovery::engine::resume_arm::REFUSE_GETTER_MAPS_READ_FOR_TEST
+            .with(std::cell::Cell::get),
+        "the tick's export attach read the maps"
+    );
+    assert_eq!(engine.views[0].id(), view, "the refresh kept the view");
+    assert!(!engine.getter_sites_settled.contains(&view));
+    assert_eq!(
+        skipped_export_requests(),
+        vec![(view, SkipOrigin::AttachOpen)]
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&pid),
+        "still queued after the tick completed its serviced request"
+    );
+}
+
+/// Owed getter pass twin: the head-of-tick pass books a refused maps
+/// read through the same helper, so the attach requests the view with
+/// additions open, ahead of the pass's own request of its incomplete
+/// set. The record pins both, in that order.
+#[test]
+fn owed_getter_pass_maps_refusal_with_additions_open_is_requested() {
+    let sleeps = e06_spawn_sleeps(1);
+    let (mut engine, _scope, view, pid) = refused_getter_scope(&sleeps);
+    engine.getter_pass_owed.insert(view);
+    refresh_inventory_once(&mut engine);
+    assert!(engine.getter_pass_owed.is_empty(), "the debt was paid");
+    assert!(
+        !crate::discovery::engine::resume_arm::REFUSE_GETTER_MAPS_READ_FOR_TEST
+            .with(std::cell::Cell::get),
+        "the owed pass read the maps"
+    );
+    // The same tick then services the request; its export loop books
+    // its own outcome after these two, so only the pass's pair is pinned.
+    let records = skipped_export_requests();
+    assert_eq!(
+        records[..2],
+        [
+            (view, SkipOrigin::AttachOpen),
+            (view, SkipOrigin::OwedGetterPass)
+        ],
+        "{records:?}"
+    );
+    assert!(engine.refresh_queue.contains_key(&pid));
+}
+
 /// Mechanical guard for the skipped-export site table
 /// (`getter/skipped_exports.rs`): every export attach outcome is booked
 /// through `book_export_attach`, the one helper holding the open half of
@@ -670,7 +763,8 @@ fn export_attach_outcomes_book_through_one_helper() {
                 sites(&path, needle, out);
             } else if path.extension().is_some_and(|ext| ext == "rs")
                 // Production sources only: test files quote these names.
-                && !path.to_string_lossy().contains("test")
+                && !path.to_string_lossy().ends_with("_tests.rs")
+                && !path.to_string_lossy().contains("/tests/")
             {
                 let n = std::fs::read_to_string(&path)
                     .unwrap()
@@ -724,6 +818,17 @@ fn export_attach_outcomes_book_through_one_helper() {
         table("attach_manifest_getters"),
         owned(&[("src/discovery/engine/getter.rs", 2)]),
         "the refreshed-export wrapper and the owed getter pass"
+    );
+    // The two halves under `attach_refreshed_exports` and
+    // `attach_manifest_getters`: no attach books around the helper
+    // through them.
+    assert_eq!(
+        table("attach_refreshed_module_exports"),
+        owned(&[("src/discovery/engine/getter.rs", 1)]),
+    );
+    assert_eq!(
+        table("attach_manifest_getters_unsettled"),
+        owned(&[("src/discovery/engine/getter.rs", 1)]),
     );
     // The inner attach: the two wrappers above, plus the loader-record
     // scan, whose skip arises only with additions closed and is filed as

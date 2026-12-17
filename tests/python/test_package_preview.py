@@ -1223,5 +1223,94 @@ else:
         selected = sorted(path.name for path in fixture.glob(patterns[0]))
         self.assertEqual(selected, [observer])
 
+CAPTURE_STEP = "Prove the installed DEB bytes with a real capture"
+SAVED_RC = re.compile(r"\|\| (\w*rc)=\$\?$")
+
+
+def chown_handbacks(document):
+    """(job, step, waits, chown index, run lines) per output hand-back.
+
+    ``waits`` are the step's ``wait`` lines before the ``chown``: the
+    background commands whose failure would otherwise abort the step
+    under ``set -e`` before the hand-back.
+    """
+    sites = []
+    for job_name, job in document["jobs"].items():
+        for item in job.get("steps", []):
+            lines = [line.strip() for line in item.get("run", "").splitlines()]
+            for index, line in enumerate(lines):
+                if "chown" not in line:
+                    continue
+                waits = [text for text in lines[:index] if text.startswith("wait ")]
+                sites.append((job_name, item.get("name", ""), waits, index, lines))
+    return sites
+
+
+class CaptureHandbackTests(unittest.TestCase):
+    """The DEB capture cell saves each exit code before its hand-back.
+
+    Before, ``wait "$opid"`` under ``set -e`` aborted the step on a
+    failing observer before its ``chown``, as the privileged cells did
+    (``test_privileged_tests_workflow.CellOutputHandbackTests``).
+    """
+
+    def test_every_hand_back_follows_saved_exit_codes(self):
+        sites = chown_handbacks(workflow())
+        self.assertEqual([(job, name) for job, name, *_ in sites],
+                         [("install-test", CAPTURE_STEP)])
+        for job, name, waits, index, lines in sites:
+            self.assertTrue(waits, (job, name))
+            for wait in waits:
+                match = SAVED_RC.search(wait)
+                self.assertIsNotNone(match, (job, name, wait))
+                rc = match.group(1)
+                self.assertIn(f"{rc}=0", lines[:index], (job, name, rc))
+                self.assertIn(f'if [ "${rc}" -ne 0 ]; then exit "${rc}"; fi',
+                              lines[index + 1:], (job, name, rc))
+
+    def run_handback(self, observer_rc, harness_rc, observed=True):
+        _, _, _, index, lines = chown_handbacks(workflow())[0]
+        start = lines.index("cell_rc=0")
+        end = max(i for i, text in enumerate(lines) if text.startswith("if [ ") and "exit" in text)
+        with tempfile.TemporaryDirectory(prefix="p11scope-handback-") as temporary:
+            work = Path(temporary)
+            if observed:
+                (work / "observed.json").write_text("{}")
+            log = work / "sudo.log"
+            script = "\n".join([
+                "set -euo pipefail",
+                f'work="{work}"',
+                f'sudo() {{ printf "%s\\n" "$*" >>"{log}"; }}',
+                f"(exit {observer_rc}) & opid=$!",
+                f"(exit {harness_rc}) & hpid=$!",
+                *lines[start:end + 1],
+            ])
+            result = subprocess.run(["bash", "-c", script], check=False)
+            handed = log.read_text() if log.exists() else ""
+        return result.returncode, handed
+
+    def test_a_failing_observer_still_hands_its_output_back(self):
+        code, handed = self.run_handback(7, 0)
+        self.assertEqual(code, 7)
+        self.assertIn("-n chown", handed)
+
+    def test_a_failing_harness_still_hands_the_output_back(self):
+        code, handed = self.run_handback(0, 5)
+        self.assertEqual(code, 5)
+        self.assertIn("-n chown", handed)
+
+    def test_the_observer_code_wins_over_the_harness_code(self):
+        self.assertEqual(self.run_handback(7, 5)[0], 7)
+
+    def test_a_clean_cell_hands_back_and_passes(self):
+        code, handed = self.run_handback(0, 0)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(handed.splitlines()), 1)
+        self.assertRegex(handed, r"^-n chown \d+:\d+ \S+/observed\.json\n$")
+
+    def test_a_missing_output_keeps_the_observer_code(self):
+        self.assertEqual(self.run_handback(7, 0, observed=False), (7, ""))
+
+
 if __name__ == "__main__":
     unittest.main()

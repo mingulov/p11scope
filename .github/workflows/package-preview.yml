@@ -326,10 +326,16 @@ jobs:
           wait_for_capture_ready "$work/observer.log" aggregate-only metrics
           SPID=
           touch "$work/go"
-          wait "$opid"
+          # Save each exit code before the hand-back, as the privileged
+          # cells do: a failing observer still hands its output back.
+          cell_rc=0
+          wait "$opid" || cell_rc=$?
           touch "$work/fin"
-          wait "$hpid"
-          sudo -n chown "$(id -u):$(id -g)" "$work/observed.json"
+          harness_rc=0
+          wait "$hpid" || harness_rc=$?
+          if [ -e "$work/observed.json" ]; then sudo -n chown "$(id -u):$(id -g)" "$work/observed.json"; fi
+          if [ "$cell_rc" -ne 0 ]; then exit "$cell_rc"; fi
+          if [ "$harness_rc" -ne 0 ]; then exit "$harness_rc"; fi
           python3 -I "$GITHUB_WORKSPACE/scripts/matrix/check-count-multiset.py" "$work/observed.json" "$GITHUB_WORKSPACE/spike/expected.txt" | tee "$work/count-oracle.log"
           python3 -I "$GITHUB_WORKSPACE/scripts/check-capture-evidence.py" clean-metrics "$work/observed.json" "$GITHUB_WORKSPACE/spike/expected.txt" | tee "$work/evidence-oracle.log"
           sudo apt-get remove -y p11scope

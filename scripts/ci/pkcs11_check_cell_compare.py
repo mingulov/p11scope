@@ -521,8 +521,11 @@ def derived_unprotected_window(records, coverage):
 
     The producer derives that cause from the same event: it is set
     when a loader hit was not benign and the pause was not a full
-    SIGSTOP (``src/run/seal.rs``, ``unprotected_live_windows``). So a
-    partial pause during a real load always carries it. Accepted
+    SIGSTOP, or when a manifest getter is active
+    (``|| engine.getter_manifest_active()``; ``src/run/seal.rs``,
+    ``unprotected_live_windows``). So a partial pause during a real
+    load always carries it; the getter half alone is not accepted
+    here, since a non-benign hit is still required below. Accepted
     only from typed records: the counter is positive (cause iff
     counter), the loader-discovery counters prove a non-benign hit,
     and the leg's coverage is exact -- call and pair recall 1.0 and

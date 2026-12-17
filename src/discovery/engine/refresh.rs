@@ -2130,15 +2130,15 @@ impl Engine {
                 failed_refresh_pids.insert(pid);
                 self.request_refresh(pid, crate::attach::monotonic_ns());
             }
-            // The unarmed filter above cannot see an armed view whose export
-            // work the closed tick skipped. Request it too, with the helper
-            // shared with startup attach.
+            // The unarmed filter cannot see an armed view whose export work
+            // the closed tick skipped: request it too (helper shared with startup).
             self.request_skipped_export_views(SkipOrigin::TailClosed, export_incomplete);
         }
         if *additions_allowed && self.frame_deferred {
-            // Intent-covered views ride the stride's arm+export retry,
-            // not the refresh flow: excluding them keeps their serviced
-            // requests completed instead of retained.
+            // Intent-covered views ride the stride's arm+export retry, not
+            // the refresh flow: their queued intent re-runs the attach on a
+            // later stride, which books a skip through the same helper, so
+            // excluding them keeps their serviced requests completed.
             let export_retry: BTreeSet<ProcessViewId> = export_incomplete
                 .iter()
                 .filter(|view| !self.resume_arms.queue.contains_key(view))

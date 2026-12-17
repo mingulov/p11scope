@@ -194,10 +194,11 @@ impl Engine {
         !self.resume_arms.queue.is_empty() || !self.getter_pass_owed.is_empty()
     }
 
-    /// Runs before every early return after the stride. Those returns
-    /// never reach the tail's closed-tick retry, so a view whose export
-    /// work the stride skipped after additions closed (a failed detach)
-    /// is requested here, as the tail would; idempotent with it.
+    /// Called only by `refresh_inventory`, once per tick, after the
+    /// inner tick returns (Ok or Err) without reaching the tail's
+    /// closed-tick retry: a view whose export work the stride skipped
+    /// after additions closed (a failed detach) is requested here, as
+    /// the tail would. A settled tail skips it, so no exit requests twice.
     pub(super) fn request_stride_skipped_exports(
         &mut self,
         additions_allowed: bool,

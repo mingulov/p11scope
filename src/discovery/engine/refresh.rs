@@ -504,6 +504,8 @@ impl Engine {
             Some((self.handle_table.len(), self.views.len()))
         };
         self.in_refresh_tick = true;
+        let mut export_incomplete = BTreeSet::new();
+        let mut tail_settled = false;
         let result = self.refresh_inventory_inner(
             session,
             additions_allowed,
@@ -513,7 +515,13 @@ impl Engine {
             closure,
             &mut new_views,
             tick_now,
+            &mut export_incomplete,
+            &mut tail_settled,
         );
+        // The sole stride export retry, once per exit the tail did not settle.
+        if !tail_settled {
+            self.request_stride_skipped_exports(*additions_allowed, &export_incomplete);
+        }
         self.in_refresh_tick = false;
         self.release_unadmitted_views(new_views);
         // Fix7: a release observed while a retry pends owes
@@ -544,6 +552,8 @@ impl Engine {
         closure: &mut PauseClosure,
         new_views: &mut Vec<InventoryNewView>,
         tick_now: &mut TickClock<'_>,
+        export_incomplete: &mut BTreeSet<ProcessViewId>,
+        tail_settled: &mut bool,
     ) -> Result<bool> {
         self.inventory_tick_serial = self.inventory_tick_serial.wrapping_add(1);
         if !self.owned_incomplete_scans.is_empty() || !self.owned_table_gap_scans.is_empty() {
@@ -558,21 +568,16 @@ impl Engine {
             closure.fail();
             return Ok(false);
         }
-        // Views whose export work this pass skipped, booked by the helper
-        // shared with startup attach. Declared ahead of the stride: the
-        // stride's own export outcomes land here too.
-        let mut export_incomplete = BTreeSet::new();
         // Option 2: one bounded resume-arm stride first, so arming gets
         // its share of every pass — including passes that bail below
         // (named-pid with no request) — and the remainder resumes next
-        // pass. Every early return past here propagates stride_changed and
-        // requests the stride's skipped exports (the tail never runs).
+        // pass. Its skipped exports retry in `refresh_inventory`.
         let stride_changed = self.serve_resume_arm_stride(
             session,
             additions_allowed,
             pending_views,
             closure,
-            &mut export_incomplete,
+            export_incomplete,
         )?;
         // An owed getter pass needs no rescan, so it must not wait for one:
         // a quiet tick (no request, nothing new or removed) returns before
@@ -648,7 +653,6 @@ impl Engine {
             if self.views.is_empty()
                 && (self.expected_target_exit || self.expected_target_exit_pending.is_some())
             {
-                self.request_stride_skipped_exports(*additions_allowed, &export_incomplete);
                 return Ok(stride_changed);
             }
             if !stale.is_empty() {
@@ -685,7 +689,6 @@ impl Engine {
                     // pass made its progress; the "no longer retained" bail
                     // below stays reserved for views that vanished without
                     // any retirement settling here.
-                    self.request_stride_skipped_exports(*additions_allowed, &export_incomplete);
                     return Ok(stride_changed);
                 }
             }
@@ -693,7 +696,6 @@ impl Engine {
                 bail!("the named process generation is no longer retained");
             }
             if self.refresh_queue.is_empty() {
-                self.request_stride_skipped_exports(*additions_allowed, &export_incomplete);
                 return Ok(stride_changed);
             }
         }
@@ -1202,7 +1204,6 @@ impl Engine {
                     self.note_dropped_tick(&error, &serviced_requests, &failed_refresh_pids);
                     *additions_allowed = false;
                     closure.fail();
-                    self.request_stride_skipped_exports(*additions_allowed, &export_incomplete);
                     return Ok(stride_changed);
                 }
             },
@@ -2091,7 +2092,7 @@ impl Engine {
                         outcome,
                         pending_views,
                         closure,
-                        &mut export_incomplete,
+                        export_incomplete,
                     );
                 }
                 self.run_owed_getter_passes(
@@ -2099,7 +2100,7 @@ impl Engine {
                     additions_allowed,
                     pending_views,
                     closure,
-                    &mut export_incomplete,
+                    export_incomplete,
                 );
                 None
             }
@@ -2112,6 +2113,7 @@ impl Engine {
         // Without that intent its loader would never be armed and its
         // dynamic exports never attached (U-07): once it owns modules polling
         // never rescans it. The next open tick rescans and arms it.
+        *tail_settled = true;
         if !*additions_allowed {
             let unarmed: Vec<_> = self
                 .views
@@ -2131,7 +2133,7 @@ impl Engine {
             // The unarmed filter above cannot see an armed view whose export
             // work the closed tick skipped. Request it too, with the helper
             // shared with startup attach.
-            self.request_skipped_export_views(&export_incomplete);
+            self.request_skipped_export_views(export_incomplete);
         }
         if *additions_allowed && self.frame_deferred {
             // Intent-covered views ride the stride's arm+export retry,

@@ -12,8 +12,8 @@ emits every site that names a mirrored old method (`MIRRORS.toml`) or one
 of the four moved fields, one `path:line:tag:item` row, sorted; `D` marks
 declarations, `U` marks uses. A row is a (line, item) site: the sort
 key covers the full row, so two different items on one line yield two
-rows. `src/discovery/view_ids/callers.tsv` (571 rows over 14 files,
-base line numbers plus the lane's own harness) must equal that output
+rows. `src/discovery/view_ids/callers.tsv` (580 rows over 31 files,
+current tree line numbers) must equal that output
 byte for byte
 (`view_ids::tests::caller_inventory_is_exact`). Regenerate with
 `src/discovery/view_ids/callers.sh > src/discovery/view_ids/callers.tsv`
@@ -76,16 +76,33 @@ switch lane still sees every site the regroup rewrites.
 |---|---|
 | `src/discovery/async_global_tests.rs` | 8 |
 | `src/discovery/carried_fix3_tests.rs` | 82 |
-| `src/discovery/engine.rs` | 81 |
-| `src/discovery/engine_tests.rs` | 328 |
-| `src/discovery/identity.rs` | 2 |
+| `src/discovery/engine.rs` | 13 |
+| `src/discovery/engine/getter.rs` | 1 |
+| `src/discovery/engine/initial.rs` | 5 |
+| `src/discovery/engine/initial_plan.rs` | 5 |
+| `src/discovery/engine/owned_watch.rs` | 4 |
+| `src/discovery/engine/records.rs` | 1 |
+| `src/discovery/engine/records_dispatch.rs` | 2 |
+| `src/discovery/engine/refresh.rs` | 9 |
+| `src/discovery/engine/scan_orch.rs` | 3 |
+| `src/discovery/engine/selection.rs` | 2 |
+| `src/discovery/engine/telemetry.rs` | 1 |
+| `src/discovery/engine/tick.rs` | 2 |
+| `src/discovery/engine/views.rs` | 33 |
+| `src/discovery/engine_tests.rs` | 330 |
+| `src/discovery/identity/pins_resolve.rs` | 1 |
+| `src/discovery/identity/pins_retire.rs` | 1 |
 | `src/discovery/inventory.rs` | 6 |
 | `src/discovery/inventory_claims_tests.rs` | 10 |
 | `src/discovery/inventory_coordinator.rs` | 3 |
 | `src/discovery/inventory_owner_tests.rs` | 8 |
 | `src/discovery/loader_ack.rs` | 1 |
-| `src/discovery/pressure_native_tests.rs` | 29 |
+| `src/discovery/o2c_deferral_tests.rs` | 1 |
+| `src/discovery/pressure_native_tests.rs` | 28 |
+| `src/discovery/pressure_suffix_tests.rs` | 1 |
 | `src/discovery/publication_tests.rs` | 2 |
+| `src/discovery/resume_arm_frame_tests.rs` | 5 |
+| `src/discovery/resume_arm_tests.rs` | 1 |
 | `src/discovery/trace_system_seed_tests.rs` | 1 |
 | `src/discovery/view_ids/differential.rs` | 10 |
 

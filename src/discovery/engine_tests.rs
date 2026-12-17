@@ -113980,10 +113980,8 @@ fn member_stop_refresh_recovery_clears_first_build_rejection() {
     // the pass reaches the first build; the crafted views ride along.
     let mut tick: fn() -> Option<u64> = || None;
     let mut collect = Engine::collect_discovery_records;
-    let mut additions = true;
-    let mut records = Vec::new();
-    let mut pending_views = PendingViewRetirements::new();
-    let mut closure = PauseClosure::new(true);
+    let (mut additions, mut records) = (true, Vec::new());
+    let (mut pending_views, mut closure) = (PendingViewRetirements::new(), PauseClosure::new(true));
     let calls_before = engine.inventory_candidate_calls_for_test;
     let outcome = engine.refresh_inventory_inner(
         &mut session,
@@ -113994,6 +113992,8 @@ fn member_stop_refresh_recovery_clears_first_build_rejection() {
         &mut closure,
         &mut new_views,
         &mut tick,
+        &mut BTreeSet::new(),
+        &mut false,
     );
     engine.fail_candidate_with_pid_after_bind_for_test = None;
     assert!(outcome.is_ok(), "recovery returns Ok: {outcome:?}");

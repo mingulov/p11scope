@@ -68,7 +68,9 @@ and baseline test counts are acceptance criteria.
 Round 1 provided the [eight ordinary oracles](../../../src/discovery/scan/tests/data_windows.rs)
 and a private getter diagnostic. Round 2 proposed this design.
 The round 3 and 4 design reviews change no code. The numbers 3–9 below are
-implementation milestones, beginning only after review and CK. The existing
+implementation milestones. The controller authorized 3.0 through 3.1a
+beside the released v0.8.1 tree. Recheck the comparison at CK. No
+production activation moves forward. The existing
 crate-step lane IDs below retain their original numbers. Their first
 integration checkpoint belongs to v0.8.2.
 
@@ -181,10 +183,25 @@ Run `scan_batch` at each coherent boundary and recheck
 
 ### 3.0 — Repair the diagnostic contract first, then strengthen controls
 
+**Gate N before diagnostic acceptance.** The third residual review found
+that a missing watch can pass a clean report. At the reviewed baseline,
+`src/manifest_getter_privileged_tests.rs:570–575,623–634,654–686`
+passes an optional snapshot. `src/manifest_getter_failure_records.rs:585–598`
+accepts absence and the positive at `src/manifest_getter_read_sites_tests.rs:251–289`
+overwrites it. Carry the requirement independently of the snapshot from
+selection through the actual judgment. In
+`required_watch_survives_the_judgment_handoff` use the real handoff
+with controlled reads. Require a distinct missing-watch mismatch,
+an unavailable result, an exact counted loss and a clean success.
+Default, prefetched, ungated and dynamic controls need no watch.
+Drop only the caller's result and require failure. Include the eight-way
+selection test in the enabled roster.
+
 **Files** — `tests/bpf_counter_pins.toml`,
 `tests/bpf_atomic_scrub_contracts/{counter_pins_red,counter_pins_scan}.rs`
 (scanner as an unchanged control), `crates/ebpf/src/main.rs`,
 `src/manifest_getter_{read_producers_tests,read_sites_tests,failure_records_tests}.rs`,
+`src/manifest_getter_{privileged_tests,failure_records}.rs`,
 `.github/workflows/ci.yml` and its roster tests. Use
 `S/tests.rs`, `S/tests/data_windows.rs` and a sibling
 `S/tests/scope_controls.rs` for the fixture helpers. Keep T4 splits,
@@ -253,6 +270,8 @@ scan_unit p11scope "$getter::read_producers::each_bounded_read_failure_has_its_o
     read_producers::detailed_getter_producers_reference_the_private_map \
     read_producers::list_direct_address_requires_nonzero_checked_base \
     read_producers::getter_lookup_increments_its_own_cell \
+    read_sites::tests::only_a_gated_static_app_before_publication_uses_the_counters \
+    read_sites::tests::required_watch_survives_the_judgment_handoff \
     read_sites::tests::requires_exactly_one_matching_fresh_map \
     read_sites::tests::exact_typed_reads_cover_the_whole_map_and_propagate_failures \
     read_sites::tests::a_missing_snapshot_or_private_loss_cannot_pass_a_clean_public_report
@@ -377,6 +396,27 @@ engine, collector, inspect and scratch domains separate.
 
 ### 3.2 — Charge the held-file input before any header
 
+**Gate I before starting 3.2.** The 3.1a transfer seam alone cannot
+qualify a collector. `src/inspect_system/assemble.rs:436–452` and
+`inventory_cgroup.rs:1153–1159,1237–1245` rely on dropping a per-pass
+table. Repeating the additive hold at `D/handle_table.rs:394–410`
+can strand every seat. Subtracting saturated totals can lose another
+phase's protection (`D/inventory_coordinator.rs:2728–2776`). The
+facts transfer in `D/inventory_coordinator/window.rs:665–745` and
+`S/budget.rs:910–950` can accept the same owner after job invalidation
+(`src/inspect_system/inventory_cgroup.rs:82–117,379–417`).
+Replace the demand of each phase once, clamp only available space and
+require both the issuing owner and the still-current job for leases.
+Design the real worker handoff at entry. In
+`collector_returns_only_current_leases` drive three real take/return
+cycles, constant then zero and oversized demand, overlapping holds on
+a shared pin, waits, cancellation, dropped pins and a distinct follower.
+Assert exact rows, holds, debits and closes. Invalidate between issue and
+return with the same root. Refuse before lending or promoting, report loss
+and close once. Swap equal local numbers across owners and exhaust the
+last generation. Repeated reservation, subtraction after saturation,
+owner-only validation, wrap or panic must each fail.
+
 **Files** — B3 successors of `E/{elf,elf_tables,elf_snapshot,elf_rawscan,ranged,ranged_walk,io_capped}.rs`,
 the B4 held-read and EOF owners, `S/{cache,budget,cache/proof_charge}.rs`,
 `D/scan_pass.rs`, `src/process/metered_io.rs`, the 3.1a pin-input
@@ -487,6 +527,17 @@ vocabulary in the manifest adapter.
 ## Round 4 — Bind ranges, project occurrences and bound reads
 
 ### 4.1 — Return evidence for the selected original
+
+**Gate L before activating binding.** Each adapter starts a new counter
+at `S/acquire.rs:1377–1387,1581–1592`. Construction at `D/scan.rs:1029`
+and `S/bracket.rs:654,687–694` can renew the eight attempts allowed by
+`D/overlay_witness.rs:35–43,691–696`. Own spending on the deep request
+across groups and resumes. In `binding_attempts_survive_adapter_recreation`
+spend seven, then the eighth (success and failure), cut and reconstruct
+through the production constructor at 6.3. The next eligible query, also
+in a second group, must report exhaustion with zero dispatch and no stale
+grant. Keep the zero-query collection veto and a fresh-request success.
+Reset only on resume to kill the guard.
 
 **Files** — `D/{identity,overlay_witness,kernel_identity,sweep_attribution}.rs`,
 `D/identity/{file_proofs_identity,file_proofs_keys}.rs`, `S/{acquire,witness,bracket,cache}.rs`.
@@ -837,6 +888,21 @@ system calls, counting every real owner after the moves.
 
 ### 6.3 — Close every decisive dependency under the right image
 
+**Gate K before starting 6.3.** Pinning follows scanning at
+`D/engine/initial_plan.rs:1650–1665,1791–1813`. The final file stamp
+at `D/identity/scanned_bind_modules.rs:878–919` cannot validate an earlier
+mapping decision. Finish resumable pin work before the last paid close.
+`last_hash_yield_precedes_final_close` must trace that order, cut the
+multi-window digest, change just one mapping or revoke the image with
+unchanged bytes and stamp, and require the precise loss, no stale grant,
+no free prefix and one release. An unchanged twin publishes once.
+At 3.2 separate partial digest ownership by open and purpose. The file
+key at `S/cache.rs:158–163` and `D/scan_pass.rs:2037–2077` is shared by
+`D/identity/{manifest_pin_read.rs:59–155,scanned_bind_modules.rs:852–897}`.
+`scan_partial_cannot_advance_manifest` interleaves both opens of one
+file and cancels one. Require independent offsets and reuse only of a
+fully checked inspection. Recheck L here through a new adapter.
+
 **Files** — Add `P/{validation,validation_tests}.rs`. Use
 `S/{bracket,cache,decode}.rs` at the adapter and the existing
 `S/tests/{resume_matrix,proof_meter}.rs` as controls. Connect the existing inputs at
@@ -1114,6 +1180,43 @@ Convert into the existing public vocabulary only after decisions.
   route end to end before connecting production.
 
 ### 7.3 — Switch all producers and consumers together
+
+**Gate H before starting 7.3.** Deliver adverse evidence to the current
+owner synchronously before discarding a candidate. Retain cleanup or
+stop if withdrawal cannot complete. Refresh (`D/engine/scan_orch.rs:743–793`),
+loader (`D/engine/loader_arm.rs:2088–2156`), inventory
+(`D/inventory.rs:1018–1059`) and early apply exits
+(`D/engine/records.rs:499–540`) can all bypass detach. In 7.1–7.2 add
+`discarded_candidate_still_withdraws`. Lose A's sole basis, then make
+B wait at pin, fail inventory postcheck or hit each early exit. Require
+zero candidate commits, normal gap and retry, retained cleanup and no
+new or queued acceptance for A. Keep queued-only and independent positives.
+Moving withdrawal into successful apply must fail.
+
+**Gate J before starting 7.3.** Equal indices can skip replacement at
+`src/plan/plan_extend.rs:199–230,257–278`, while reproduced commits can
+skip projection at `D/engine/records.rs:1970–2017,2090–2133`. Loader
+equality (`D/engine/loader.rs:617–652`) conveys no new authority.
+Rebind support at the owner on successful recheck even on an empty
+physical delta. In 7.1–7.2 add `empty_delta_rebinds_installed_support`.
+Keep descriptor, slot, open and request equal, with and without deferred
+publication. Require zero changes to registrations, generation B installed,
+late A refused and loss of B withdrawing the last basis. Repeat with
+set-only support, one rotated contributor, an independent link and
+wrong phase and purpose. Skip only the empty-delta update to kill it.
+
+**Gate M before performance acceptance.** Reaping on misses and the
+equal-key walk at `D/handle_table.rs:50–59,275–298,357–381,465–584`
+can visit 499,500 predecessors at 1,000 residents. Equal FD keys need
+not permit lending in the maps domain
+(`D/identity/file_proofs_identity.rs:29–49,122–127,202–204`). Index
+only possible lenders by full and routing keys, reject static mismatches
+before stat, recheck and charge candidates, and amortize stale cleanup.
+`nonlenders_do_not_multiply_probes` varies Btrfs nonlenders independently
+of mappings and bytes. Require no sharing and bounded visits, metadata
+calls and reaps. Include a real lender, death after refusal, repeated
+full misses and a small follower. Restore the equal-key walk and
+per-miss pruning separately. Each must break the visit bound.
 
 **Files** — `D/{scan,scan_pass}.rs`, `S/{bracket,acquire,budget,cache,decode,witness,provider_access}.rs`,
 `D/{identity,sweep_attribution}.rs`, new `S/tests/provider_coverage.rs`

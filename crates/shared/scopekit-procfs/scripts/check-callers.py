@@ -1462,6 +1462,7 @@ UNTABLED_READERS = {
     ("src/discovery/engine/resume_arm.rs", "record_resume_arm"): "delegate",
     ("src/discovery/engine/resume_arm.rs", "serve_resume_arm_stride"): "domain",
     ("src/discovery/engine/resume_arm.rs", "serve_resume_arm_up_to"): "delegate",
+    ("src/discovery/engine/resume_arm.rs", "request_stride_skipped_exports"): "delegate",
     ("src/discovery/engine/scan_orch.rs", "scan_and_pin_with"): "delegate",
     ("src/discovery/engine/initial_plan.rs", "scan_and_pin_with_proof"): "delegate",
     ("src/discovery/engine/scan_orch.rs", "scan_inventory_views"): "domain",

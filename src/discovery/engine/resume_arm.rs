@@ -126,6 +126,15 @@ fn live_exe_identity(pid: u32) -> Option<FileIdentity> {
         .map(|metadata| FileIdentity::of(&metadata))
 }
 
+// Forces the resume stride's next export attach on this thread to report
+// the outcome of a failed detach once: additions close and the view's
+// export work is skipped. Consumed on read.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SKIP_STRIDE_EXPORTS_FOR_TEST: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 impl Engine {
     /// Structured identity snapshot of one view's retained modules, in
     /// sorted order, for resume validation. Provider-free views hold no
@@ -177,20 +186,18 @@ impl Engine {
         );
     }
 
-    /// The pass result for an early return after the stride. Those
-    /// returns never reach the tail's closed-tick retry, so a view whose
-    /// export work the stride skipped after additions closed (a failed
-    /// detach) is requested here, as the tail would; idempotent with it.
-    pub(super) fn stride_early_return(
+    /// Runs before every early return after the stride. Those returns
+    /// never reach the tail's closed-tick retry, so a view whose export
+    /// work the stride skipped after additions closed (a failed detach)
+    /// is requested here, as the tail would; idempotent with it.
+    pub(super) fn request_stride_skipped_exports(
         &mut self,
-        stride_changed: bool,
         additions_allowed: bool,
         export_incomplete: &BTreeSet<ProcessViewId>,
-    ) -> bool {
+    ) {
         if !additions_allowed {
             self.request_skipped_export_views(export_incomplete);
         }
-        stride_changed
     }
 
     /// Option 2: serve one bounded resume stride before scans continue,
@@ -413,12 +420,13 @@ impl Engine {
                         let outcome =
                             self.attach_refreshed_exports(view, session, additions_allowed);
                         #[cfg(test)]
-                        let outcome = if std::mem::take(&mut self.skip_stride_exports_for_test) {
-                            *additions_allowed = false;
-                            (false, false, true, false)
-                        } else {
-                            outcome
-                        };
+                        let outcome =
+                            if SKIP_STRIDE_EXPORTS_FOR_TEST.with(|flag| flag.replace(false)) {
+                                *additions_allowed = false;
+                                (false, false, true, false)
+                            } else {
+                                outcome
+                            };
                         self.getter_pass_owed.remove(&view);
                         self.note_export_attach_outcome(
                             view,

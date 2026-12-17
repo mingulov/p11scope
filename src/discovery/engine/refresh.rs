@@ -566,8 +566,7 @@ impl Engine {
         // its share of every pass — including passes that bail below
         // (named-pid with no request) — and the remainder resumes next
         // pass. Every early return past here propagates stride_changed and
-        // requests the views whose export work the stride skipped
-        // (`stride_early_return`): none of them reaches the tail's retry.
+        // requests the stride's skipped exports (the tail never runs).
         let stride_changed = self.serve_resume_arm_stride(
             session,
             additions_allowed,
@@ -649,11 +648,8 @@ impl Engine {
             if self.views.is_empty()
                 && (self.expected_target_exit || self.expected_target_exit_pending.is_some())
             {
-                return Ok(self.stride_early_return(
-                    stride_changed,
-                    *additions_allowed,
-                    &export_incomplete,
-                ));
+                self.request_stride_skipped_exports(*additions_allowed, &export_incomplete);
+                return Ok(stride_changed);
             }
             if !stale.is_empty() {
                 self.queue_stale_views(&stale, pending_views);
@@ -689,22 +685,16 @@ impl Engine {
                     // pass made its progress; the "no longer retained" bail
                     // below stays reserved for views that vanished without
                     // any retirement settling here.
-                    return Ok(self.stride_early_return(
-                        stride_changed,
-                        *additions_allowed,
-                        &export_incomplete,
-                    ));
+                    self.request_stride_skipped_exports(*additions_allowed, &export_incomplete);
+                    return Ok(stride_changed);
                 }
             }
             if self.views.is_empty() {
                 bail!("the named process generation is no longer retained");
             }
             if self.refresh_queue.is_empty() {
-                return Ok(self.stride_early_return(
-                    stride_changed,
-                    *additions_allowed,
-                    &export_incomplete,
-                ));
+                self.request_stride_skipped_exports(*additions_allowed, &export_incomplete);
+                return Ok(stride_changed);
             }
         }
         let enumerate_start = crate::attach::monotonic_ns();
@@ -1212,11 +1202,8 @@ impl Engine {
                     self.note_dropped_tick(&error, &serviced_requests, &failed_refresh_pids);
                     *additions_allowed = false;
                     closure.fail();
-                    return Ok(self.stride_early_return(
-                        stride_changed,
-                        *additions_allowed,
-                        &export_incomplete,
-                    ));
+                    self.request_stride_skipped_exports(*additions_allowed, &export_incomplete);
+                    return Ok(stride_changed);
                 }
             },
         };

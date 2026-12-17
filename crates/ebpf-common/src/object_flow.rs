@@ -21,8 +21,8 @@
 
 use crate::event_type;
 use crate::evidence_table::{
-    evidence_position, length_buffer_base, LENGTH_CAPACITY_MAX, LENGTH_KIND_SCELL,
-    LENGTH_KIND_VSCALAR,
+    evidence_position, length_buffer_base, length_relay_kind_for_descriptor, LENGTH_CAPACITY_MAX,
+    LENGTH_KIND_SCELL, LENGTH_KIND_VSCALAR,
 };
 use crate::instance;
 use crate::object_capture::{
@@ -757,7 +757,9 @@ pub struct EvidenceStart {
     pub ev_kind: u8,
     /// `OBJECT_LAYOUT_LP64` or `OBJECT_LAYOUT_ILP32`.
     pub ev_layout: u8,
-    /// Reserved flags, always zero.
+    /// Zero on an ordinary endpoint's row. A relay outer's row is
+    /// [`EV_FLAG_RELAY_PENDING`] (opened, no kind) until a nested
+    /// same-provider inner fills it, then [`EV_FLAG_RELAYED`].
     pub ev_flags: u16,
     /// Reserved, always zero.
     pub reserved: [u8; 12],
@@ -771,6 +773,73 @@ const _: () = assert!(core::mem::offset_of!(EvidenceStart, ev_kind) == 16);
 const _: () = assert!(core::mem::offset_of!(EvidenceStart, ev_layout) == 17);
 const _: () = assert!(core::mem::offset_of!(EvidenceStart, ev_flags) == 18);
 const _: () = assert!(core::mem::offset_of!(EvidenceStart, reserved) == 20);
+
+/// [`EvidenceStart::ev_flags`]: a relay outer's open row, kind 0 and
+/// no value, waiting for the nested same-provider inner's V-scalar.
+pub const EV_FLAG_RELAY_PENDING: u16 = 1;
+/// [`EvidenceStart::ev_flags`]: a relay outer's row filled by the
+/// first accepted nested inner fill (kind V-scalar, the inner's
+/// snapshot); a refused fill leaves the row pending.
+pub const EV_FLAG_RELAYED: u16 = 2;
+
+/// Open a relay outer's pending row at its length entry (see
+/// [`crate::evidence_table::length_relay_kind_for_descriptor`]): no
+/// argument fetch and no read, only the START stamp and the layout
+/// binding the outer's own return. Refuses (zeroed `out`) for every
+/// descriptor that is not a relay outer.
+#[inline(always)]
+pub fn relay_pending_row(
+    out: &mut EvidenceStart,
+    descriptor: u32,
+    layout: LinuxLayout,
+    start_ts_ns: u64,
+) -> bool {
+    *out = EvidenceStart::default();
+    if descriptor >= MAX_DESCRIPTORS || length_relay_kind_for_descriptor(descriptor).is_none() {
+        return false;
+    }
+    out.ev_ts_ns = start_ts_ns;
+    out.ev_layout = match layout {
+        LinuxLayout::Lp64 => OBJECT_LAYOUT_LP64,
+        LinuxLayout::Ilp32 => OBJECT_LAYOUT_ILP32,
+    };
+    out.ev_flags = EV_FLAG_RELAY_PENDING;
+    true
+}
+
+/// Fill a pending relay row from one suppressed nested inner's entry
+/// evidence (the inner's own [`adapter_length_entry`] result, bound
+/// to the outer's START stamp). Only a pending row takes a fill, so
+/// the first accepted fill wins and an ordinary endpoint's row is
+/// never touched; only an ordinary V-scalar with the row's layout
+/// and stamp fills it. A refused fill leaves the row pending for a
+/// later relay source. Returns whether the row changed.
+#[inline(always)]
+pub fn relay_fill(row: &mut EvidenceStart, inner: &EvidenceStart) -> bool {
+    if row.ev_flags != EV_FLAG_RELAY_PENDING || row.ev_kind != 0 {
+        return false;
+    }
+    if inner.ev_kind != LENGTH_KIND_VSCALAR
+        || inner.ev_flags != 0
+        || inner.ev_layout != row.ev_layout
+        || inner.ev_ts_ns != row.ev_ts_ns
+    {
+        return false;
+    }
+    row.ev_cell = inner.ev_cell;
+    row.ev_kind = LENGTH_KIND_VSCALAR;
+    row.ev_flags = EV_FLAG_RELAYED;
+    true
+}
+
+/// Whether a relay outer's return emits the END+length form: only a
+/// row an inner filled. A still-pending row (no nested inner, or the
+/// inner carried no evidence) completes in the base form, exactly
+/// like a non-nested call at a kindless endpoint.
+#[inline(always)]
+pub fn relay_row_relayed(row: &EvidenceStart) -> bool {
+    row.ev_flags == EV_FLAG_RELAYED && row.ev_kind == LENGTH_KIND_VSCALAR
+}
 
 /// Length-evidence return verdicts: a captured length word, an
 /// unavailable shape (trailer status 0, zero value), or a stash
@@ -4330,6 +4399,235 @@ mod tests {
                     "{name} {layout:?}: V snapshots read nothing"
                 );
             }
+        }
+    }
+
+    /// Length relay, end to end on the pure seam: a relay outer
+    /// (`C_VerifySignature`, `C_VerifySignatureFinal`) opens a pending
+    /// row with no fetch and no read; the suppressed nested inner's
+    /// own V-snapshot (`C_Verify` arg 4, `C_VerifyFinal` arg 2) fills
+    /// it once; the outer's return resolves the relayed value on
+    /// CKR_OK through the ordinary return adapter. A pending row
+    /// stays base-form and resolves unavailable if ever adapted.
+    #[test]
+    fn length_relay_opens_fills_once_and_resolves() {
+        let pairs = [
+            ("C_VerifySignature", "C_Verify", 4u8),
+            ("C_VerifySignatureFinal", "C_VerifyFinal", 2u8),
+        ];
+        for layout in [LinuxLayout::Lp64, LinuxLayout::Ilp32] {
+            for (outer, inner, scalar_arg) in pairs {
+                let context = alloc::format!("{outer}<-{inner} {layout:?}");
+                let mut row = EvidenceStart::default();
+                assert!(
+                    relay_pending_row(&mut row, length_descriptor(outer), layout, 0x5150),
+                    "{context}: pending row opens"
+                );
+                assert_eq!(row.ev_cell, 0, "{context}: no value yet");
+                assert_eq!(row.ev_kind, 0, "{context}: no kind yet");
+                assert_eq!(row.ev_ts_ns, 0x5150, "{context}: START stamp");
+                assert_eq!(row.ev_layout, layout_code(layout), "{context}: layout");
+                assert_eq!(row.ev_flags, EV_FLAG_RELAY_PENDING, "{context}: pending");
+                assert_eq!(row.reserved, [0; 12], "{context}: reserved");
+                assert!(!relay_row_relayed(&row), "{context}: pending is base form");
+                assert_eq!(
+                    adapter_length_return(
+                        &row,
+                        Some(0x5150),
+                        CKR_OK,
+                        layout,
+                        true,
+                        crate::FnReader(|_: u64, _: LinuxLayout| -> Result<u64, ()> {
+                            panic!("no read")
+                        })
+                    ),
+                    LengthReturnVerdict::Unavailable,
+                    "{context}: a pending row never yields a value"
+                );
+                // The inner's own entry evidence, bound to the
+                // outer's stamp (the relay passes the row's stamp).
+                let mut spy = LengthSpy::new(length_args(&[(scalar_arg, Some(256))]), Err(()));
+                let mut first = EvidenceStart::default();
+                assert!(spy.run_entry(&mut first, length_descriptor(inner), layout, row.ev_ts_ns));
+                assert!(relay_fill(&mut row, &first), "{context}: first inner fills");
+                assert!(relay_row_relayed(&row), "{context}: relayed is length form");
+                assert_eq!(row.ev_cell, 256, "{context}: relayed value");
+                assert_eq!(row.ev_kind, LENGTH_KIND_VSCALAR, "{context}: V kind");
+                assert_eq!(row.ev_flags, EV_FLAG_RELAYED, "{context}: relayed");
+                // First inner wins: a second nested inner never
+                // overwrites the relayed value.
+                let mut second = first;
+                second.ev_cell = 512;
+                assert!(
+                    !relay_fill(&mut row, &second),
+                    "{context}: second inner refused"
+                );
+                assert_eq!(row.ev_cell, 256, "{context}: first value kept");
+                assert!(spy.reads.is_empty(), "{context}: no target read");
+                let mut reader_spy = LengthSpy::new(length_args(&[]), Err(()));
+                assert_eq!(
+                    reader_spy.run_return(&row, Some(0x5150), CKR_OK, layout, true),
+                    LengthReturnVerdict::Value(256),
+                    "{context}: OK return resolves the relayed value"
+                );
+                assert_eq!(
+                    reader_spy.run_return(
+                        &row,
+                        Some(0x5150),
+                        crate::object_flow::CKR_SIGNATURE_INVALID,
+                        layout,
+                        true
+                    ),
+                    LengthReturnVerdict::Unavailable,
+                    "{context}: a failed verify carries no length"
+                );
+                assert_eq!(
+                    reader_spy.run_return(&row, Some(0x5151), CKR_OK, layout, true),
+                    LengthReturnVerdict::StashMismatch,
+                    "{context}: another START's stamp mismatches"
+                );
+                assert!(
+                    reader_spy.reads.is_empty(),
+                    "{context}: V resolves without reads"
+                );
+            }
+        }
+    }
+
+    /// Relay refusals, one per guard: only relay outers open a pending
+    /// row; only a pending, kindless row takes a fill; only an
+    /// ordinary V-snapshot with the row's layout and stamp fills it.
+    #[test]
+    fn length_relay_refuses_every_other_shape() {
+        let layout = LinuxLayout::Lp64;
+        for name in [
+            "C_Verify",
+            "C_VerifyFinal",
+            "C_Sign",
+            "C_VerifySignatureInit",
+            "C_VerifySignatureUpdate",
+            "C_VerifyRecover",
+            "C_VerifyMessage",
+            "C_Initialize",
+        ] {
+            let mut row = EvidenceStart {
+                ev_cell: 7,
+                ..EvidenceStart::default()
+            };
+            assert!(
+                !relay_pending_row(&mut row, length_descriptor(name), layout, 1),
+                "{name}: not a relay outer"
+            );
+            assert_evidence_zeroed(&row, name);
+        }
+        for descriptor in [0, crate::MAX_DESCRIPTORS, u32::MAX] {
+            let mut row = EvidenceStart::default();
+            assert!(!relay_pending_row(&mut row, descriptor, layout, 1));
+            assert_evidence_zeroed(&row, "out of range");
+        }
+        let mut pending = EvidenceStart::default();
+        assert!(relay_pending_row(
+            &mut pending,
+            length_descriptor("C_VerifySignature"),
+            layout,
+            0x77
+        ));
+        let inner = EvidenceStart {
+            ev_cell: 256,
+            ev_ts_ns: 0x77,
+            ev_kind: LENGTH_KIND_VSCALAR,
+            ev_layout: OBJECT_LAYOUT_LP64,
+            ev_flags: 0,
+            reserved: [0; 12],
+        };
+        // Row-side guards: an ordinary endpoint's row (flags 0), a
+        // relayed row, and a pending row that somehow holds a kind.
+        let ordinary = EvidenceStart {
+            ev_flags: 0,
+            ..pending
+        };
+        let relayed = EvidenceStart {
+            ev_flags: EV_FLAG_RELAYED,
+            ev_kind: LENGTH_KIND_VSCALAR,
+            ev_cell: 64,
+            ..pending
+        };
+        let kinded = EvidenceStart {
+            ev_kind: LENGTH_KIND_SCELL,
+            ..pending
+        };
+        for (name, row) in [
+            ("ordinary", ordinary),
+            ("relayed", relayed),
+            ("kinded", kinded),
+        ] {
+            let mut target = row;
+            assert!(
+                !relay_fill(&mut target, &inner),
+                "{name} row refuses a fill"
+            );
+            assert!(target == row, "{name} row unchanged");
+        }
+        // Inner-side guards.
+        for (name, bad) in [
+            (
+                "S-cell inner",
+                EvidenceStart {
+                    ev_kind: LENGTH_KIND_SCELL,
+                    ..inner
+                },
+            ),
+            (
+                "kindless inner",
+                EvidenceStart {
+                    ev_kind: 0,
+                    ..inner
+                },
+            ),
+            (
+                "flagged inner",
+                EvidenceStart {
+                    ev_flags: EV_FLAG_RELAYED,
+                    ..inner
+                },
+            ),
+            (
+                "other layout",
+                EvidenceStart {
+                    ev_layout: OBJECT_LAYOUT_ILP32,
+                    ..inner
+                },
+            ),
+            (
+                "other stamp",
+                EvidenceStart {
+                    ev_ts_ns: 0x78,
+                    ..inner
+                },
+            ),
+        ] {
+            let mut target = pending;
+            assert!(!relay_fill(&mut target, &bad), "{name} refused");
+            assert!(target == pending, "{name}: row unchanged");
+        }
+        let mut target = pending;
+        assert!(relay_fill(&mut target, &inner), "the control fills");
+        // Only a relayed V row takes the length form.
+        for (name, row, want) in [
+            ("pending", pending, false),
+            ("ordinary", ordinary, false),
+            ("kinded", kinded, false),
+            ("relayed", target, true),
+            (
+                "relayed flag, S kind",
+                EvidenceStart {
+                    ev_kind: LENGTH_KIND_SCELL,
+                    ..target
+                },
+                false,
+            ),
+        ] {
+            assert_eq!(relay_row_relayed(&row), want, "{name}");
         }
     }
 

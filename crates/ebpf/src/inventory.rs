@@ -73,6 +73,12 @@ pub(super) fn usage_entry(ctx: ProbeContext, declared_layout: LinuxLayout) -> Op
         bump_usage_evidence(USAGE_EVIDENCE_INVALID_COOKIE);
         return None;
     };
+    // No v081 nesting suppression here: usage probes are entry-only,
+    // so call extents never pair — a pushed frame would stick and
+    // suppress every later same-object call on the thread, strictly
+    // worse than the legacy double observation. Caller-attributed
+    // entry counts keep the legacy shape; return-paired lanes
+    // (Detailed, counter) suppress.
     #[cfg(not(feature = "inventory-callers"))]
     if !mark_usage(endpoint) {
         bump_usage_evidence(USAGE_EVIDENCE_INVALID_STATE);

@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 [package]
 name = "p11scope"
-version = "0.8.0"
+version = "0.8.1"
 authors = ["Denis Mingulov <denis@mingulov.com>"]
 edition = "2024"
 rust-version = "1.99"
@@ -50,7 +50,7 @@ unicode-width = { version = "=0.2.2", default-features = false }
 
 [dev-dependencies]
 jsonschema = { version = "0.60", default-features = false }
-p11scope-discover = { version = "0.8.0", path = "crates/discover" }
+p11scope-discover = { version = "0.8.1", path = "crates/discover" }
 # Test-only parse facts for the v0.7.3 caller inventory (records lane):
 # real Rust parses replace the textual scans. No product dependency.
 # proc-macro2 names syn's spans (`span-locations` for line data).

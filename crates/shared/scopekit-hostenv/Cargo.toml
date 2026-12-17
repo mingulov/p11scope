@@ -21,4 +21,4 @@ libc = "0.2"
 [dev-dependencies]
 # Test-only: differential tests call the CURRENT in-tree `pub` functions.
 # Temporary until the switch-over lane deletes the in-tree originals.
-p11scope = { version = "0.8.0", path = "../../.." }
+p11scope = { version = "0.8.1", path = "../../.." }

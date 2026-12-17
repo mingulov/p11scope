@@ -5567,6 +5567,34 @@
       "schema": "observed-profile-v3.schema.json"
     },
     {
+      "id": "observed-profile-v3.schema.json::/properties/evidence::require:nest_suppressed",
+      "killers": [
+        "tests/fixtures/upgrade/v071-observed-metrics.json",
+        "tests/fixtures/upgrade/v071-observed-profile-signer.json",
+        "tests/fixtures/upgrade/v071-observed-profile.json",
+        "tests/fixtures/upgrade/v072-observed-metrics.json",
+        "tests/fixtures/upgrade/v072-observed-profile.json"
+      ],
+      "op": "require:nest_suppressed",
+      "outcome": "kill",
+      "pointer": "/properties/evidence",
+      "schema": "observed-profile-v3.schema.json"
+    },
+    {
+      "id": "observed-profile-v3.schema.json::/properties/evidence::require:nest_untracked",
+      "killers": [
+        "tests/fixtures/upgrade/v071-observed-metrics.json",
+        "tests/fixtures/upgrade/v071-observed-profile-signer.json",
+        "tests/fixtures/upgrade/v071-observed-profile.json",
+        "tests/fixtures/upgrade/v072-observed-metrics.json",
+        "tests/fixtures/upgrade/v072-observed-profile.json"
+      ],
+      "op": "require:nest_untracked",
+      "outcome": "kill",
+      "pointer": "/properties/evidence",
+      "schema": "observed-profile-v3.schema.json"
+    },
+    {
       "id": "observed-profile-v3.schema.json::/properties/evidence::require:excluded_modules",
       "killers": [
         "metrics-k0-latency.json",
@@ -6850,6 +6878,27 @@
         "tests/fixtures/upgrade/v072-observed-profile.json"
       ],
       "op": "require:unnamed_reasons",
+      "outcome": "kill",
+      "pointer": "/properties/functions/items",
+      "schema": "observed-profile-v3.schema.json"
+    },
+    {
+      "id": "observed-profile-v3.schema.json::/properties/functions/items::require:internal_calls",
+      "killers": [
+        "metrics-k0-latency.json",
+        "metrics-k0-refused.json",
+        "metrics-none.json",
+        "metrics-some.json",
+        "metrics-stale.json",
+        "profile-none.json",
+        "profile-some.json",
+        "tests/fixtures/upgrade/v071-observed-metrics.json",
+        "tests/fixtures/upgrade/v071-observed-profile-signer.json",
+        "tests/fixtures/upgrade/v071-observed-profile.json",
+        "tests/fixtures/upgrade/v072-observed-metrics.json",
+        "tests/fixtures/upgrade/v072-observed-profile.json"
+      ],
+      "op": "require:internal_calls",
       "outcome": "kill",
       "pointer": "/properties/functions/items",
       "schema": "observed-profile-v3.schema.json"

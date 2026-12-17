@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/discovery/scan.rs
 
+mod data_windows;
 mod mountinfo_interrupt;
 mod proof_meter;
 mod resume_matrix;
@@ -13,8 +14,7 @@ use super::super::scan_pass::{
 use super::*;
 use p11scope_manifest::elf::{ProofMeter, read_export_facts};
 
-/// Synthetic export facts for cache-accounting fixtures: no getter, no
-/// witness fault, no definitions beyond what the caller lists.
+/// Cache fixtures have no getter, witness fault or extra definitions.
 fn elf_export_facts(abi: ElfAbi, exports: Vec<(String, u64)>) -> ElfExportFacts {
     ElfExportFacts {
         abi,

@@ -1,8 +1,8 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Prose line-cite suite: every `file.rs:line` cite in CALLERS.md,
-//! ORACLE.md and the differential harness names a live line. See
-//! `scripts/check_cites.py`.
+//! ORACLE.md and the differential harness names its exact line: the
+//! line holding its needle from `cites.tsv`. See `scripts/check_cites.py`.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -43,8 +43,9 @@ fn run_checker(args: &[&str]) -> String {
 /// Pinned prose-cite census: update the numbers together when a doc
 /// edit intentionally adds or removes cites (the checker prints them).
 const EXPECTED_CITES: usize = 425;
-const EXPECTED_PAIRS: usize = 143;
+const EXPECTED_PAIRS: usize = 141;
 const EXPECTED_ALLOWED: usize = 0;
+const EXPECTED_NEEDLES: usize = 493;
 
 #[test]
 fn prose_cites_name_live_lines() {
@@ -58,7 +59,7 @@ fn prose_cites_name_live_lines() {
         tally,
         format!(
             "cites OK cites={EXPECTED_CITES} pairs={EXPECTED_PAIRS} \
-             allowed={EXPECTED_ALLOWED}"
+             allowed={EXPECTED_ALLOWED} needles={EXPECTED_NEEDLES}"
         ),
         "the cite census only changes with the prose:\n{stdout}"
     );
@@ -70,7 +71,7 @@ fn cite_misanchors_are_caught() {
     assert!(
         stdout
             .lines()
-            .any(|line| line.starts_with("cites self-test OK ")),
+            .any(|line| line == "cites self-test OK kills=30 passes=12"),
         "self-test reports its tally:\n{stdout}"
     );
 }

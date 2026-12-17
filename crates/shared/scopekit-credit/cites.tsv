@@ -1,0 +1,500 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Cite needles: one row per cited number in CALLERS.md, ORACLE.md and
+# tests/support/harness.rs. The needle (the named item's declaration
+# or exact use) must sit on the cited line; check_cites.py --fix
+# re-keys moved doc lines and re-anchors drifted numbers.
+# doc	line	span	occ	part	needle
+CALLERS.md	34	src/semantics_objects/journal/reservations.rs:246	1	0	LeafBudget
+CALLERS.md	34	:252	1	0	budget
+CALLERS.md	34	:262	2	0	try_charge
+CALLERS.md	34	:279	3	0	try_charge_n
+CALLERS.md	34	:288-294	4	0	fn spent
+CALLERS.md	35	src/semantics_objects/credit.rs:46	1	0	budget
+CALLERS.md	35	:68	1	0	Option
+CALLERS.md	36	src/semantics_objects/journal/taint.rs:1160	1	0	drain_taint_overflow_slice
+CALLERS.md	36	src/semantics_objects/journal/settle.rs:1868	1	0	recover_scoped_slice
+CALLERS.md	36	journal/ingest.rs:727	1	0	SCOPED_RECOVERY_SLICE
+CALLERS.md	37	src/discovery/caller_registry/instance_input/staged_disposal.rs:310	1	0	poll_staged_disposal
+CALLERS.md	37	:325	1	0	budget
+CALLERS.md	37	:327-331	2	0	gate.remaining() == 0
+CALLERS.md	37	:335	3	0	try_charge
+CALLERS.md	37	:397	4	0	try_charge
+CALLERS.md	37	inventory_coordinator.rs:3961	1	0	poll_staged_disposal
+CALLERS.md	38	src/semantics_edge.rs:2500	1	0	poll_invalidation_step
+CALLERS.md	38	:2792	1	0	fn poll_retire_step
+CALLERS.md	38	:3507	2	0	fn poll_pending_admission_step
+CALLERS.md	38	:2513	3	0	try_charge_n
+CALLERS.md	38	:2872	4	0	try_charge_n
+CALLERS.md	38	:3699	5	0	try_charge_n
+CALLERS.md	38	:3748	6	0	try_charge_n
+CALLERS.md	38	:2549	7	0	remaining
+CALLERS.md	38	:1097	8	0	EdgeInvalidationCursor
+CALLERS.md	38	:1176	9	0	EdgeRetireCursor
+CALLERS.md	38	:1261	10	0	PendingAdmissionCursor
+CALLERS.md	39	src/semantics_objects/journal/ledger.rs:873	1	0	COMMIT_LINK_LEAVES
+CALLERS.md	39	ledger.rs:38	1	0	COMMIT_LINK_LEAVES
+CALLERS.md	39	src/semantics_key_use.rs:5818	1	0	HEAD_OBSERVE_RESERVE
+CALLERS.md	39	semantics_key_use.rs:5515-5519	1	0	HEAD_WORST
+CALLERS.md	40	src/attach/inventory/capture.rs:2067	1	0	InfoRetryBudget
+CALLERS.md	40	:2074	1	0	new
+CALLERS.md	40	:2084	2	0	poll
+CALLERS.md	40	:2090	3	0	charge
+CALLERS.md	40	:2096	4	0	visit
+CALLERS.md	40	:2110	5	0	window_open
+CALLERS.md	40	:2115	6	0	spent
+CALLERS.md	40	:2128	7	0	retry_info_returns
+CALLERS.md	41	src/attach/inventory/activation.rs:628	1	0	ScrubBudget
+CALLERS.md	41	:636	1	0	per_poll
+CALLERS.md	41	:644	2	0	expired
+CALLERS.md	41	:743-835	3	0	budget.ops_remaining == 0
+CALLERS.md	41	:611	4	0	INFO_SCRUB_BATCH
+CALLERS.md	42	src/process/leader_exit.rs:22	1	0	LeaderExitReadBudget
+CALLERS.md	42	:45	1	0	spend
+CALLERS.md	42	:28	2	0	for_commit
+CALLERS.md	42	:34	3	0	for_final_exit_proof
+CALLERS.md	42	:54	4	0	for_test
+CALLERS.md	42	:87	5	0	observe_with
+CALLERS.md	42	inventory_coordinator/notes.rs:1251	1	0	note_leader_exits
+CALLERS.md	42	engine/retire.rs:827/873/1066/1112	1	0	for_final_exit_proof
+CALLERS.md	42	engine/retire.rs:827/873/1066/1112	1	1	for_final_exit_proof
+CALLERS.md	42	engine/retire.rs:827/873/1066/1112	1	2	for_final_exit_proof
+CALLERS.md	42	engine/retire.rs:827/873/1066/1112	1	3	for_final_exit_proof
+CALLERS.md	42	engine/views.rs:1623	1	0	for_final_exit_proof
+CALLERS.md	43	src/discovery/inventory_count_eligibility.rs:141	1	0	RecoveryWorkBudget
+CALLERS.md	43	:154	1	0	remaining
+CALLERS.md	43	:157-170	2	0	visit
+CALLERS.md	43	:171	3	0	limit_visits
+CALLERS.md	43	:174	4	0	query
+CALLERS.md	43	:1010-1252	5	0	visited
+CALLERS.md	44	src/inventory/provider_info.rs:637	1	0	fold_step
+CALLERS.md	44	provider_info.rs:31/2339-2601	1	0	INFO_FOLD_ROWS_PER_CALL
+CALLERS.md	44	provider_info.rs:31/2339-2601	1	1	INFO_FOLD_ROWS_PER_CALL
+CALLERS.md	44	inventory_coordinator/fold.rs:949	1	0	INFO_FOLD_ROWS_PER_CALL
+CALLERS.md	44	src/inventory/provider_info.rs:539	2	0	InfoFoldCursor
+CALLERS.md	45	src/semantic_capture.rs:2893-3437	1	0	budget: &mut usize
+CALLERS.md	45	:2979	1	0	service_deadline
+CALLERS.md	45	:2991-3401	2	0	budget
+CALLERS.md	45	:3437	3	0	budget
+CALLERS.md	45	:3428-3432	4	0	units.div_ceil(REFRESH_STRIDE)
+CALLERS.md	46	src/inventory/semantics.rs:2969	1	0	service_take_refresh_sweep
+CALLERS.md	46	:2978	1	0	budget
+CALLERS.md	46	machine.rs:5218-5222	1	0	budget
+CALLERS.md	47	src/inventory/diff/input.rs:623	1	0	ParseBudget
+CALLERS.md	47	:628	1	0	node
+CALLERS.md	47	:635	2	0	string
+CALLERS.md	48	src/discovery/scan_pass.rs:2314	1	0	ChargeOutcome
+CALLERS.md	48	:66	1	0	ChargeOutcome
+CALLERS.md	48	:2391	2	0	charge
+CALLERS.md	48	:2396	3	0	spend
+CALLERS.md	48	scan/budget.rs:33	1	0	DEFAULT_WORK_CEILING
+CALLERS.md	48	scan/budget.rs:506	2	0	spend
+CALLERS.md	48	scan/budget.rs:1501	3	0	work_units
+CALLERS.md	48	:1445	4	0	BudgetConsumption
+CALLERS.md	48	scan/budget.rs:1466	4	0	shard_shadow
+CALLERS.md	48	scan/budget.rs:1466	5	0	shard_shadow
+CALLERS.md	49	src/scope/inventory_cgroup.rs:234	1	0	charge_work
+CALLERS.md	49	:371	1	0	checkpoint
+CALLERS.md	49	:330	2	0	charge
+CALLERS.md	49	:344	3	0	CgroupIncomplete
+CALLERS.md	49	:150-179	4	0	CgroupWalkLimits
+CALLERS.md	50	src/inspect_system/inventory_cgroup.rs:195	1	0	try_charge
+CALLERS.md	50	inventory_coordinator/exec_stash.rs:243-279	1	0	try_charge
+CALLERS.md	51	src/discovery/inventory_coordinator.rs:1783	1	0	HolderScanBudget
+CALLERS.md	51	native_binding.rs:651-658	1	0	RESIGHT_VISITS_PER_PASS
+CALLERS.md	51	src/discovery/inventory_coordinator.rs:1831	2	0	try_charge
+CALLERS.md	51	src/discovery/inventory_coordinator.rs:1838	3	0	try_charge_front
+CALLERS.md	51	src/discovery/inventory_coordinator.rs:1863-1871	4	0	fn note_deferral
+CALLERS.md	51	src/discovery/inventory_coordinator.rs:2194	5	0	try_charge
+CALLERS.md	51	notes.rs:326-337	1	0	holder_pool.reset()
+CALLERS.md	51	notes.rs:1220-1244	2	0	fn note_leader_exit_witness
+CALLERS.md	52	plan/conservative_drain.rs:44	1	0	work
+CALLERS.md	52	identity/conservative_copy/cursor_reclaim.rs:262	1	0	fn reclaim
+CALLERS.md	52	identity/conservative_copy/scanned_rebind/rebind_reclaim.rs:10/94	1	0	fn reclaim
+CALLERS.md	52	identity/conservative_copy/scanned_rebind/rebind_reclaim.rs:10/94	1	1	fn reclaim_installed
+CALLERS.md	52	inventory_coordinator.rs:3045/3202	1	0	GRAPH_STRIDE
+CALLERS.md	52	inventory_coordinator.rs:3045/3202	1	1	GRAPH_STRIDE
+CALLERS.md	52	src/inventory/semantics.rs:4652	1	0	service_linked_live_discovery
+CALLERS.md	52	semantic_capture.rs:2496/2508	1	0	work
+CALLERS.md	52	semantic_capture.rs:2496/2508	1	1	work
+CALLERS.md	52	semantic_capture.rs:2516	2	0	work
+CALLERS.md	52	process.rs:193	1	0	budget
+CALLERS.md	52	history.rs:632	1	0	retire_exits_due
+CALLERS.md	52	src/discovery/inventory_coordinator.rs:3959	1	0	poll_staged_disposal
+CALLERS.md	53	inventory_coordinator/semantics/joint.rs:247/272/298	1	0	remaining
+CALLERS.md	53	inventory_coordinator/semantics/joint.rs:247/272/298	1	1	remaining
+CALLERS.md	53	inventory_coordinator/semantics/joint.rs:247/272/298	1	2	remaining
+CALLERS.md	53	machine.rs:4937/4944/5220	1	0	remaining_actions
+CALLERS.md	53	machine.rs:4937/4944/5220	1	1	remaining_actions
+CALLERS.md	53	machine.rs:4937/4944/5220	1	2	remaining_actions
+CALLERS.md	53	inventory_coordinator/semantics/joint.rs:463-499	2	0	remaining
+CALLERS.md	53	instance_input.rs:179	1	0	remaining: &mut usize
+CALLERS.md	53	instance_input/joint_delivery.rs:35	1	0	apply_failure_batch
+CALLERS.md	53	semantics_key_use.rs:1813	1	0	remaining
+CALLERS.md	53	:1825-2065	1	0	remaining
+CALLERS.md	57	src/attach/retire.rs:1039/1098/1157/1201/1222	1	0	prepare_collected_static_retirement
+CALLERS.md	57	src/attach/retire.rs:1039/1098/1157/1201/1222	1	1	begin_collected_static_retirement
+CALLERS.md	57	src/attach/retire.rs:1039/1098/1157/1201/1222	1	2	poll_collected_static_retirement
+CALLERS.md	57	src/attach/retire.rs:1039/1098/1157/1201/1222	1	3	cancel_collected_static_retirement
+CALLERS.md	57	src/attach/retire.rs:1039/1098/1157/1201/1222	1	4	defer_collected_partial_groups
+CALLERS.md	58	src/attach/native_retirement.rs:1210/1382/1517/1696/1898	1	0	fn prepare_collected_with
+CALLERS.md	58	src/attach/native_retirement.rs:1210/1382/1517/1696/1898	1	1	fn cancel_collected_with
+CALLERS.md	58	src/attach/native_retirement.rs:1210/1382/1517/1696/1898	1	2	fn begin_collected_with
+CALLERS.md	58	src/attach/native_retirement.rs:1210/1382/1517/1696/1898	1	3	fn poll_collected_with
+CALLERS.md	58	src/attach/native_retirement.rs:1210/1382/1517/1696/1898	1	4	fn defer_collected_with
+CALLERS.md	59	src/attach/native_retirement_fixture.rs:193/228/269/325/351/463/536/560/592/735	1	0	fn collected_prepare
+CALLERS.md	59	src/attach/native_retirement_fixture.rs:193/228/269/325/351/463/536/560/592/735	1	1	fn collected_defer
+CALLERS.md	59	src/attach/native_retirement_fixture.rs:193/228/269/325/351/463/536/560/592/735	1	2	fn collected_begin
+CALLERS.md	59	src/attach/native_retirement_fixture.rs:193/228/269/325/351/463/536/560/592/735	1	3	fn collected_poll
+CALLERS.md	59	src/attach/native_retirement_fixture.rs:193/228/269/325/351/463/536/560/592/735	1	4	fn collected_cancel
+CALLERS.md	59	src/attach/native_retirement_fixture.rs:193/228/269/325/351/463/536/560/592/735	1	5	fn defer
+CALLERS.md	59	src/attach/native_retirement_fixture.rs:193/228/269/325/351/463/536/560/592/735	1	6	fn prepare
+CALLERS.md	59	src/attach/native_retirement_fixture.rs:193/228/269/325/351/463/536/560/592/735	1	7	fn begin
+CALLERS.md	59	src/attach/native_retirement_fixture.rs:193/228/269/325/351/463/536/560/592/735	1	8	fn poll
+CALLERS.md	59	src/attach/native_retirement_fixture.rs:193/228/269/325/351/463/536/560/592/735	1	9	fn cancel
+CALLERS.md	60	src/discovery/engine/retire.rs:2226/2237/2247/2257/2266	1	0	prepare_collected_static_retirement
+CALLERS.md	60	src/discovery/engine/retire.rs:2226/2237/2247/2257/2266	1	1	begin_collected_static_retirement
+CALLERS.md	60	src/discovery/engine/retire.rs:2226/2237/2247/2257/2266	1	2	poll_collected_static_retirement
+CALLERS.md	60	src/discovery/engine/retire.rs:2226/2237/2247/2257/2266	1	3	cancel_collected_static_retirement
+CALLERS.md	60	src/discovery/engine/retire.rs:2226/2237/2247/2257/2266	1	4	defer_collected_partial_groups
+CALLERS.md	60	src/discovery/engine/graph.rs:84	1	0	service_collected_finish_records
+CALLERS.md	60	:380	1	0	service_collected_finish_records_with
+CALLERS.md	61	src/discovery/engine.rs:5866/5883/5899/5912/5924	1	0	fn prepare_collected_static_retirement
+CALLERS.md	61	src/discovery/engine.rs:5866/5883/5899/5912/5924	1	1	fn begin_collected_static_retirement
+CALLERS.md	61	src/discovery/engine.rs:5866/5883/5899/5912/5924	1	2	fn poll_collected_static_retirement
+CALLERS.md	61	src/discovery/engine.rs:5866/5883/5899/5912/5924	1	3	fn cancel_collected_static_retirement
+CALLERS.md	61	src/discovery/engine.rs:5866/5883/5899/5912/5924	1	4	fn defer_collected_partial_groups
+CALLERS.md	62	src/discovery/identity/conservative_copy/cursor_reclaim.rs:262/327	1	0	reclaim
+CALLERS.md	62	src/discovery/identity/conservative_copy/cursor_reclaim.rs:262/327	1	1	reclaim_installed
+CALLERS.md	62	src/discovery/identity/conservative_copy/retire.rs:106	1	0	poll_conservative_copy
+CALLERS.md	62	src/discovery/identity/conservative_copy/scanned_rebind/rebind_drains.rs:12	1	0	poll_scanned_rebind
+CALLERS.md	62	src/discovery/identity/conservative_copy/scanned_rebind/rebind_reclaim.rs:10	1	0	reclaim
+CALLERS.md	62	:94	1	0	reclaim_installed
+CALLERS.md	63	src/discovery/inventory_coordinator.rs:3013	1	0	service_collected_finish_discovery
+CALLERS.md	63	:3171	1	0	fn service_collected_finish_session
+CALLERS.md	64	src/discovery/inventory_coordinator/semantics/joint.rs:240/267/291	1	0	fn commit_joint_batch
+CALLERS.md	64	src/discovery/inventory_coordinator/semantics/joint.rs:240/267/291	1	1	fn commit_joint_batch_with_io
+CALLERS.md	64	src/discovery/inventory_coordinator/semantics/joint.rs:240/267/291	1	2	fn commit_joint_finish_batch_with_io
+CALLERS.md	65	src/discovery/caller_registry/instance_input.rs:173	1	0	deliver_joint_seal
+CALLERS.md	65	src/discovery/caller_registry/instance_input/joint_delivery.rs:12	1	0	deliver_joint_failure
+CALLERS.md	65	src/discovery/caller_registry/instance_input/staged_disposal.rs:310	1	0	poll_staged_disposal
+CALLERS.md	65	src/discovery/inventory_coordinator.rs:3959	1	0	poll_staged_disposal
+CALLERS.md	66	src/inventory/semantics.rs:2969	1	0	service_take_refresh_sweep
+CALLERS.md	66	:4652	1	0	fn service_linked_live_discovery
+CALLERS.md	68	src/plan/plan_conservative.rs:12	1	0	poll_conservative_rebuild
+CALLERS.md	68	src/plan/conservative_drain.rs:44	1	0	reclaim
+CALLERS.md	69	src/process.rs:189	1	0	retire_exits_due
+CALLERS.md	69	src/history.rs:632	1	0	retire_exits_due
+CALLERS.md	70	src/semantic_capture.rs:2493	1	0	service_live_discovery_until
+CALLERS.md	70	:2506	1	0	fn service_live_discovery_until_with
+CALLERS.md	70	:2890	2	0	fn sweep_take_refresh
+CALLERS.md	70	:2940	3	0	fn sweep_take_refresh_with
+CALLERS.md	70	:3153	4	0	fn refresh_stage
+CALLERS.md	71	src/semantics_key_use.rs:1803	1	0	apply_seal_batch
+CALLERS.md	72	src/inventory/semantics/joint/machine.rs:1949	1	0	park_for_test
+CALLERS.md	73	src/semantic_capture.rs:2516	1	0	work <= crate::discovery::engine::LIVE_DISCOVERY_DRAIN_QUANTUM
+CALLERS.md	79	src/inventory/semantics/joint/machine.rs:347	1	0	JointWorkBudget
+CALLERS.md	79	:352	1	0	available
+CALLERS.md	79	:355	2	0	spend
+CALLERS.md	79	:2543-5285	3	0	budget
+CALLERS.md	79	:3023/3069/3956/4026/4211	4	0	remaining_actions
+CALLERS.md	79	:3023/3069/3956/4026/4211	4	1	remaining_actions
+CALLERS.md	79	:3023/3069/3956/4026/4211	4	2	remaining_actions
+CALLERS.md	79	:3023/3069/3956/4026/4211	4	3	remaining_actions
+CALLERS.md	79	:3023/3069/3956/4026/4211	4	4	remaining_actions
+CALLERS.md	79	:3020/3068	5	0	remaining_actions
+CALLERS.md	79	:3020/3068	5	1	remaining_actions
+CALLERS.md	79	:4920-4954	6	0	remaining_actions
+CALLERS.md	79	:4937/4944/5220	7	0	remaining_actions
+CALLERS.md	79	:4937/4944/5220	7	1	remaining_actions
+CALLERS.md	79	:4937/4944/5220	7	2	remaining_actions
+CALLERS.md	79	inventory/driver.rs:1388/1984/2259	1	0	remaining_actions: 1024
+CALLERS.md	79	inventory/driver.rs:1388/1984/2259	1	1	remaining_actions: 1024
+CALLERS.md	79	inventory/driver.rs:1388/1984/2259	1	2	remaining_actions: 1024
+CALLERS.md	79	inventory/setup.rs:20-21	1	0	RUNNING_HOOK_ACTIONS
+CALLERS.md	79	inventory/pass.rs:718-719	1	0	RUNNING_HOOK_ACTIONS
+CALLERS.md	80	src/inventory/capture.rs:3634	1	0	RetainedWorkBudget
+CALLERS.md	80	:4053	1	0	poll_retained_classic
+CALLERS.md	80	:4068-4073	2	0	remaining_actions
+CALLERS.md	80	inventory/terminal.rs:1324	1	0	remaining_actions
+CALLERS.md	81	src/inventory/terminal.rs:1384-1400	1	0	deadline
+CALLERS.md	81	:1361	1	0	service_linked_joint_hook
+CALLERS.md	82	src/run/account_tick.rs:668	1	0	ReadyBudget
+CALLERS.md	82	:692	1	0	exhausted
+CALLERS.md	82	:675	2	0	tick
+CALLERS.md	82	run/account_display.rs:450-452	1	0	DRAIN_TICK_MAX_RECORDS
+CALLERS.md	82	src/run/account_tick.rs:702	2	0	poll_ready
+CALLERS.md	83	src/attach/inventory/capture.rs:2090	1	0	charge
+CALLERS.md	92	src/discovery/engine.rs:3015	1	0	GRAPH_STRIDE
+CALLERS.md	92	:701-2448	1	0	saturating_add
+CALLERS.md	92	:1437-1839	2	0	GRAPH_STRIDE
+CALLERS.md	92	engine/learn.rs:365	1	0	GRAPH_STRIDE
+CALLERS.md	92	src/discovery/engine/tick.rs:2840	1	0	GRAPH_STRIDE
+CALLERS.md	92	src/discovery/engine/tick.rs:2927-3139	2	0	GRAPH_STRIDE
+CALLERS.md	93	src/discovery/inventory_coordinator.rs:2360	1	0	FoldStride
+CALLERS.md	93	:2372	1	0	spend_within
+CALLERS.md	93	:2382	2	0	stop
+CALLERS.md	93	:2355	3	0	FOLD_PLAN_STRIDE
+CALLERS.md	93	window.rs:841	1	0	drain_close_queue
+CALLERS.md	93	fold.rs:970	1	0	retire_inner
+CALLERS.md	94	src/inventory/dashboard_run.rs:605	1	0	cert_unit
+CALLERS.md	94	:608	1	0	test_visit_hook::fire
+CALLERS.md	95	src/discovery/scan/acquire.rs:21	1	0	MOUNTINFO_STRIDE
+CALLERS.md	95	:28	1	0	MOUNTINFO_BYTE_STRIDE
+CALLERS.md	95	:317	2	0	MOUNTINFO_STRIDE
+CALLERS.md	95	:333	3	0	spend
+CALLERS.md	95	identity/file_proofs_mounts.rs:123/133	1	0	MOUNTINFO_STRIDE
+CALLERS.md	95	identity/file_proofs_mounts.rs:123/133	1	1	MOUNTINFO_BYTE_STRIDE
+CALLERS.md	96	src/attach/inventory/activation.rs:611	1	0	INFO_SCRUB_BATCH
+CALLERS.md	96	:783	1	0	INFO_SCRUB_BATCH
+CALLERS.md	96	:620	2	0	INFO_SCRUB_OPS_PER_POLL
+CALLERS.md	97	src/inventory/provider_info.rs:31	1	0	INFO_FOLD_ROWS_PER_CALL
+CALLERS.md	98	src/discovery/member_stop.rs:74	1	0	MEMBER_STOP_INTAKE_PER_PASS
+CALLERS.md	98	:76	1	0	MEMBER_STOP_PASS_BUDGET
+CALLERS.md	98	:763-789	2	0	let mut pending
+CALLERS.md	98	:768-781	3	0	#[cfg(test)]
+CALLERS.md	98	:763-767	4	0	let mut pending
+CALLERS.md	98	ebpf-common/src/lib.rs:955	1	0	MEMBER_STOP_ENTRIES
+CALLERS.md	98	src/discovery/member_stop.rs:1607-1614	2	0	fn resolve_member_holds
+CALLERS.md	99	src/semantic_capture.rs:1628	1	0	REFRESH_STRIDE
+CALLERS.md	99	:1634	1	0	REFRESH_ACCEPT_CREDITS
+CALLERS.md	99	:3428	2	0	REFRESH_STRIDE
+CALLERS.md	100	src/attach/inventory/capture.rs:2055	1	0	INFO_RETURN_RETRY_PER_EXTEND
+CALLERS.md	101	src/semantics_objects/journal/ingest.rs:727	1	0	SCOPED_RECOVERY_SLICE
+CALLERS.md	102	src/discovery/scan_pass.rs:80	1	0	HASH_RESUME_CAP
+CALLERS.md	103	src/discovery/native_binding.rs:658	1	0	HOLDER_SCAN_UNITS_PER_VISIT
+CALLERS.md	104	src/process/metered_io.rs:306	1	0	is_multiple_of
+CALLERS.md	105	inventory_coordinator.rs:2399	1	0	test_visit_hook
+CALLERS.md	105	:2385	1	0	test_visit_hook
+CALLERS.md	105	inventory/dashboard_run.rs:608	1	0	test_visit_hook
+CALLERS.md	105	src/discovery/inventory_coordinator.rs:20877/20979	1	0	test_visit_hook
+CALLERS.md	105	src/discovery/inventory_coordinator.rs:20877/20979	1	1	test_visit_hook
+CALLERS.md	105	edge_stream_tests.rs:2202	1	0	test_visit_hook
+CALLERS.md	111	:175/196	1	0	FnMut
+CALLERS.md	111	:175/196	1	1	directory
+CALLERS.md	111	:218	2	0	getdents
+CALLERS.md	111	:236	3	0	read
+CALLERS.md	111	:274	4	0	find_line
+CALLERS.md	111	:336	5	0	read_record
+CALLERS.md	111	:374	6	0	readlink_once
+CALLERS.md	111	:402	7	0	poll_ready_once
+CALLERS.md	111	:429	8	0	fstat
+CALLERS.md	111	:450	9	0	pread_once
+CALLERS.md	111	:474	10	0	fstatfs
+CALLERS.md	111	:494	11	0	stat_path
+CALLERS.md	111	:555	12	0	statx_path
+CALLERS.md	111	:613	13	0	pid_absent
+CALLERS.md	111	scan/tests.rs:17330	1	0	resume_io_sites_admit_every_syscall
+CALLERS.md	112	identity/file_proofs_identity.rs:111	1	0	fstatfs
+CALLERS.md	112	:159	1	0	fstat
+CALLERS.md	112	:191	2	0	find_line
+CALLERS.md	112	inventory_coordinator/exec_stash.rs:276-279	1	0	metered_pid_generation
+CALLERS.md	112	scan/cache.rs:1457	1	0	fstat
+CALLERS.md	112	scan/acquire.rs:1132	1	0	pread_once
+CALLERS.md	112	:1236	3	0	readlink_once
+CALLERS.md	112	scan/tests.rs:779	1	0	readlink_once
+CALLERS.md	112	scan_pass.rs:1374	1	0	admit_resume_syscall
+CALLERS.md	112	fanotify.rs:1924	1	0	MeteredFile
+CALLERS.md	112	process.rs:1148	1	0	stat_path
+CALLERS.md	112	:1377	4	0	read_record
+CALLERS.md	112	:1393-1401	5	0	metered_pid_generation
+CALLERS.md	112	:2087	6	0	poll_ready_once
+CALLERS.md	113	src/discovery/scan_pass.rs:1351	1	0	admit_resume_syscall
+CALLERS.md	115	crates/manifest/src/identity.rs:1203	1	0	ProbeBudget
+CALLERS.md	115	:1219	1	0	UnboundedProbeBudget
+CALLERS.md	115	identity/file_proofs_identity.rs:318	1	0	BudgetAdapter
+CALLERS.md	115	crates/manifest/src/identity/tests.rs:298	1	0	CountingBudget
+CALLERS.md	115	crates/manifest/src/identity/tests.rs:322	2	0	RefusingBudget
+CALLERS.md	115	crates/manifest/src/identity.rs:1197-1236	2	0	The accounting surface the probe's
+CALLERS.md	125	caller_registry.rs:278-287	1	0	struct CallerRegistry
+CALLERS.md	125	instance_input/instance_state.rs:161	1	0	StagedDisposalCursor
+CALLERS.md	125	caller_registry.rs:513-518	2	0	joint_keyuse
+CALLERS.md	126	provider_info.rs:515-522	1	0	fold_queue
+CALLERS.md	126	src/discovery/inventory_coordinator/window.rs:841	1	0	drain_close_queue
+CALLERS.md	127	engine/views.rs:126	1	0	rposition(|id| !self.held_view_ids.contains(id))
+CALLERS.md	128	reservations.rs:382	1	0	ReservationTable
+CALLERS.md	128	journal/ledger.rs:76	1	0	StagingLedger
+CALLERS.md	129	provider_info.rs:503-509	1	0	InfoJoin
+CALLERS.md	129	:539	1	0	InfoFoldCursor
+CALLERS.md	130	src/discovery/scan.rs:408-443	1	0	inspected_files
+CALLERS.md	130	scan/cache.rs:928-932	1	0	CAPTURE_INSPECTION_CACHE_ENTRIES
+CALLERS.md	131	src/scope/inventory_cgroup.rs:209-210	1	0	file_reads
+CALLERS.md	134	exit_rescan.rs:200-213	1	0	ExitRescanLedger
+CALLERS.md	134	:229	1	0	records
+CALLERS.md	134	:275/290	2	0	records
+CALLERS.md	134	:275/290	2	1	records
+CALLERS.md	134	:305	3	0	records
+CALLERS.md	134	:367	4	0	records
+CALLERS.md	134	:385	5	0	records
+CALLERS.md	134	:392	6	0	records
+CALLERS.md	134	:402	7	0	records
+CALLERS.md	134	:415	8	0	fn latches
+CALLERS.md	134	:426-431	9	0	owed
+CALLERS.md	134	:335	10	0	sort_unstable
+CALLERS.md	147	src/events.rs:134	1	0	LIVE_POLL_QUANTUM
+CALLERS.md	147	:145	1	0	TERMINAL_DRAIN_BOUND
+CALLERS.md	147	:151	2	0	poll_quantum
+CALLERS.md	148	src/discovery/engine.rs:4800	1	0	LIVE_DISCOVERY_DRAIN_QUANTUM
+CALLERS.md	148	src/discovery/engine/tick.rs:3796	1	0	LIVE_DISCOVERY_FRAME_QUANTA
+CALLERS.md	148	src/discovery/engine.rs:4809	2	0	DISCOVERY_HELD_CAP
+CALLERS.md	148	src/inventory/semantics.rs:5645	1	0	TERMINAL_DRAIN_QUANTUM
+CALLERS.md	148	src/semantic_capture.rs:1965	1	0	LIVE_DISCOVERY_QUANTUM
+CALLERS.md	148	src/discovery/identity/conservative_copy/selection.rs:7	1	0	TEXT_QUANTUM
+CALLERS.md	149	src/attach/identity_iter/records.rs:40	1	0	ANCHOR_STRIDE
+CALLERS.md	149	src/discovery/scan/acquire.rs:28	1	0	MOUNTINFO_BYTE_STRIDE
+CALLERS.md	150	src/discovery/scan.rs:159	1	0	ScanLimits
+CALLERS.md	150	:165-166	1	0	InventoryWindowLimits
+CALLERS.md	150	scan/budget.rs:14	1	0	PROOF_PER_OPERATION_IO_BYTES
+CALLERS.md	150	scan/cache.rs:928-932	1	0	CAPTURE_INSPECTION_CACHE_ENTRIES
+CALLERS.md	150	scan/acquire.rs:13-15	1	0	MAX_MOUNTINFO_BYTES
+CALLERS.md	150	:9	2	0	MAX_MAPS_BYTES
+CALLERS.md	150	:11	3	0	MAX_MAP_ENTRIES
+CALLERS.md	150	scan_pass.rs:99	1	0	MAX_DECODE_CURSORS
+CALLERS.md	150	scan/decode.rs:26	1	0	MAX_DECODED_TABLE_ENTRIES
+CALLERS.md	150	src/inventory/capture.rs:4039	1	0	ReadWindow
+CALLERS.md	150	inventory/event_identity.rs:201	1	0	EncodedBudget
+CALLERS.md	150	diff/input.rs:635	1	0	string
+CALLERS.md	151	src/discovery/scan_pass.rs:2505	1	0	admit_table_decode
+CALLERS.md	151	:2535	1	0	admit_interface_decode
+CALLERS.md	151	:240	2	0	DecodeCursor
+CALLERS.md	151	:685	3	0	DecodeCursorStore
+CALLERS.md	151	scan/decode.rs:28	1	0	MAX_INTERFACE_RECORDS
+CALLERS.md	152	:222	1	0	CounterBudget
+CALLERS.md	152	:284	2	0	InventoryBudget
+CALLERS.md	152	:349	3	0	CallerBudget
+CALLERS.md	152	:632	4	0	DetailedBudget
+CALLERS.md	152	:2160	5	0	RamBudget
+CALLERS.md	152	:2208	6	0	HistoryBudget
+CALLERS.md	152	:2256	7	0	DiskBudget
+CALLERS.md	153	src/caller_metadata/runtime.rs:65	1	0	MemoryBudget
+CALLERS.md	154	crates/discover/src/discover.rs:204	1	0	IdentifyBudget
+CALLERS.md	154	:25	1	0	MAX_TOTAL_OBJECT_BYTES
+CALLERS.md	154	:778-788	2	0	MAX_TOTAL_OBJECT_BYTES
+CALLERS.md	155	src/discovery/engine.rs:3926	1	0	TeardownDeferralBudget
+CALLERS.md	155	:3931	1	0	const TEARDOWN_DEFERRAL_BUDGET
+CALLERS.md	155	:3949	2	0	fn consume(&mut self, elapsed
+CALLERS.md	156	src/inventory/semantics.rs:1173	1	0	JOINT_FINISH_NO_PROGRESS_LIMIT
+CALLERS.md	156	machine.rs:313-324	1	0	JOINT_FINISH_NO_PROGRESS_TIMEOUT
+CALLERS.md	157	src/discovery/scan/budget.rs:105	1	0	CollectionWork
+CALLERS.md	157	scan_pass.rs:2103	1	0	collection_checkpoint
+CALLERS.md	158	src/discovery/scan/acquire.rs:988	1	0	MapsReadBudget
+CALLERS.md	158	:1025	1	0	MapsShadowBudget
+CALLERS.md	158	src/discovery/scan/budget.rs:1499	1	0	ConfirmMark
+CALLERS.md	158	src/discovery/scan.rs:990	1	0	MapsSweepBudgetState
+CALLERS.md	158	src/discovery/confirm_shards.rs:414	1	0	BudgetJournal
+CALLERS.md	159	attach/counter_banks/budgets.rs:355	1	0	CounterBudgets
+CALLERS.md	159	key_operation_projection.rs:886	1	0	ObsBudgets
+CALLERS.md	159	inventory/present/snapshot.rs:505	1	0	BudgetView
+CALLERS.md	159	scan/budget.rs:1445	1	0	BudgetConsumption
+CALLERS.md	159	src/discovery/scan.rs:524	1	0	BudgetRetainedCounts
+CALLERS.md	159	caller_registry/gaps_retirement.rs:56	1	0	BudgetRefusal
+CALLERS.md	159	machine.rs:898	1	0	CollectedBudgets
+CALLERS.md	159	semantic_capture.rs:1725	1	0	TakeRefreshCounts
+CALLERS.md	159	attach/cleanup_worker.rs:123	1	0	CleanupProgress
+CALLERS.md	159	inventory/dashboard_run.rs:618	1	0	CertificationReport
+CALLERS.md	159	history.rs:106/442-466	1	0	ExitCallTally
+CALLERS.md	159	history.rs:106/442-466	1	1	note_unadmitted_call
+CALLERS.md	160	inventory/dashboard.rs:1128	1	0	BlockBudget
+CALLERS.md	160	inventory/dashboard.rs:1316/1824/1930/2027	2	0	budget
+CALLERS.md	160	inventory/dashboard.rs:1316/1824/1930/2027	2	1	budget
+CALLERS.md	160	inventory/dashboard.rs:1316/1824/1930/2027	2	2	budget
+CALLERS.md	160	inventory/dashboard.rs:1316/1824/1930/2027	2	3	budget
+CALLERS.md	160	inventory/present/render_index.rs:183	1	0	remaining
+CALLERS.md	161	src/events.rs:854-1050	1	0	OwnedRootTail
+CALLERS.md	161	run/handoff_seal.rs:911-926	1	0	OriginalRootDrain
+CALLERS.md	162	src/plan/refusal_admission.rs:119	1	0	GroupBudget
+CALLERS.md	163	src/discovery/identity.rs:345	1	0	RecordingProbeBudget
+CALLERS.md	163	crates/manifest/src/identity/tests.rs:298/322	1	0	CountingBudget
+CALLERS.md	163	crates/manifest/src/identity/tests.rs:298/322	1	1	RefusingBudget
+CALLERS.md	163	src/output.rs:3172	1	0	WriteBudgetGuard
+CALLERS.md	163	machine.rs:1949	1	0	fn park_for_test
+CALLERS.md	163	src/discovery/engine.rs:1497	1	0	stamp_stride_for_test
+CALLERS.md	164	fanotify.rs:23	1	0	LEARNED_FILES_PER_CAPTURE_CAP
+CALLERS.md	164	instances.rs:83	1	0	MAX_PENDING
+CALLERS.md	164	machine.rs:3956/4212	1	0	MAX_PENDING
+CALLERS.md	164	machine.rs:3956/4212	1	1	MAX_PENDING
+CALLERS.md	164	exit_rescan.rs:45	1	0	EXIT_RESCAN_LIMIT
+CALLERS.md	164	:49	1	0	LOADER_WITNESS_LIMIT
+CALLERS.md	164	:54	2	0	EXIT_TALLY_LIMIT
+CALLERS.md	164	history.rs:115	1	0	UNADMITTED_CALL_PIDS_LIMIT
+CALLERS.md	165	scan_pass.rs:66	1	0	ChargeOutcome
+CALLERS.md	165	src/scope/inventory_cgroup.rs:344	1	0	CgroupIncomplete
+CALLERS.md	165	identity/conservative_copy/selection.rs:12-19	1	0	GraphStep
+CALLERS.md	165	reservations.rs:324	1	0	FreePopOutcome
+CALLERS.md	165	activation.rs:703	1	0	InfoScrubOutcome
+CALLERS.md	175	src/discovery/engine/retire.rs:1931/1939/1947/1955/1964	1	0	_work
+CALLERS.md	175	src/discovery/engine/retire.rs:1931/1939/1947/1955/1964	1	1	_work
+CALLERS.md	175	src/discovery/engine/retire.rs:1931/1939/1947/1955/1964	1	2	_work
+CALLERS.md	175	src/discovery/engine/retire.rs:1931/1939/1947/1955/1964	1	3	_work
+CALLERS.md	175	src/discovery/engine/retire.rs:1931/1939/1947/1955/1964	1	4	_work
+CALLERS.md	176	src/inventory/semantics.rs:1049	1	0	service_take_refresh_sweep
+CALLERS.md	177	src/inventory/semantics/joint/machine.rs:388/423/434/444	1	0	_work
+CALLERS.md	177	src/inventory/semantics/joint/machine.rs:388/423/434/444	1	1	_work
+CALLERS.md	177	src/inventory/semantics/joint/machine.rs:388/423/434/444	1	2	_work
+CALLERS.md	177	src/inventory/semantics/joint/machine.rs:388/423/434/444	1	3	_work
+CALLERS.md	178	src/discovery/engine/views.rs:126	1	0	held_view_ids
+CALLERS.md	179	src/discovery/member_stop.rs:763-767	1	0	let mut pending
+CALLERS.md	180	src/discovery/member_stop.rs:1607-1614	1	0	fn resolve_member_holds
+CALLERS.md	181	engine/learn.rs:1352	1	0	service_learned_files_inner
+CALLERS.md	181	inventory_coordinator/window.rs:1275	1	0	drain_deferred_hooks
+CALLERS.md	225	src/process/leader_exit.rs:45	1	0	fn spend
+CALLERS.md	226	src/attach/inventory/capture.rs:2084	1	0	fn poll
+CALLERS.md	235	terminal.rs:1396/1400	1	0	budget.remaining_actions -= work
+CALLERS.md	235	terminal.rs:1396/1400	1	1	budget.remaining_actions -= work
+CALLERS.md	239	src/discovery/inventory_count_eligibility.rs:160-170	1	0	fn spend
+CALLERS.md	255	scan/budget.rs:1466	1	0	fn shard_shadow
+ORACLE.md	65	activation.rs:743	1	0	budget.ops_remaining == 0
+ORACLE.md	79	src/inventory/capture.rs:4068-4073	1	0	while budget.remaining_actions > 0
+ORACLE.md	80	semantic_capture.rs:3433-3437	1	0	cost
+ORACLE.md	81	src/discovery/member_stop.rs:784-789	1	0	take
+ORACLE.md	82	plan/conservative_drain.rs:44	1	0	work
+ORACLE.md	82	src/discovery/inventory_coordinator.rs:3045	1	0	work
+ORACLE.md	82	semantic_capture.rs:2516	1	0	work
+tests/support/harness.rs	17	reservations.rs:246-295	1	0	struct LeafBudget
+tests/support/harness.rs	19	src/semantics_objects/journal/reservations.rs:251-295	1	0	LeafBudget
+tests/support/harness.rs	61	src/semantics_objects/credit.rs:32-80	1	0	struct Credit
+tests/support/harness.rs	63	src/semantics_objects/credit.rs:44-80	1	0	Credit
+tests/support/harness.rs	101	src/attach/inventory/capture.rs:2067-2118	1	0	struct InfoRetryBudget
+tests/support/harness.rs	105	src/attach/inventory/capture.rs:2073-2118	1	0	impl<'a> InfoRetryBudget
+tests/support/harness.rs	160	activation.rs:628-647	1	0	struct ScrubBudget
+tests/support/harness.rs	162	:743-835	1	0	budget.ops_remaining == 0
+tests/support/harness.rs	164	src/attach/inventory/activation.rs:644-646	1	0	fn expired
+tests/support/harness.rs	165	:620	1	0	INFO_SCRUB_OPS_PER_POLL
+tests/support/harness.rs	200	src/process/leader_exit.rs:22-57	1	0	struct LeaderExitReadBudget
+tests/support/harness.rs	203	src/process/leader_exit.rs:38-51	1	0	fn new(remaining: u32
+tests/support/harness.rs	232	inventory_count_eligibility.rs:141-181	1	0	struct RecoveryWorkBudget
+tests/support/harness.rs	234	:146-181	1	0	RecoveryWorkBudget
+tests/support/harness.rs	284	inventory_coordinator.rs:1783-1908	1	0	struct HolderScanBudget
+tests/support/harness.rs	286	:1831-1879	1	0	fn try_charge(
+tests/support/harness.rs	289	src/discovery/native_binding.rs:651-658	1	0	RESIGHT_VISITS_PER_PASS
+tests/support/harness.rs	344	src/discovery/inventory_coordinator.rs:2360-2388	1	0	struct FoldStride
+tests/support/harness.rs	345	src/inventory/dashboard_run.rs:605-611	1	0	cert_unit
+tests/support/harness.rs	347	src/discovery/inventory_coordinator.rs:2355	1	0	FOLD_PLAN_STRIDE
+tests/support/harness.rs	379	machine.rs:347-358	1	0	struct JointWorkBudget
+tests/support/harness.rs	382	src/inventory/semantics/joint/machine.rs:351-358	1	0	impl JointWorkBudget
+tests/support/harness.rs	417	src/inventory/capture.rs:4068-4073	1	0	while budget.remaining_actions > 0
+tests/support/harness.rs	419	src/semantics_key_use.rs:1825-2065	1	0	remaining
+tests/support/harness.rs	420	src/semantic_capture.rs:2979-2991	1	0	if *budget == 0 || io.now() >= service_deadline
+tests/support/harness.rs	447	src/scope/inventory_cgroup.rs:330-341	1	0	fn charge(
+tests/support/harness.rs	449	src/scope/inventory_cgroup.rs:330-341	1	0	charge
+tests/support/harness.rs	458	semantic_capture.rs:3433-3437	1	0	*budget < cost
+tests/support/harness.rs	461	:3218	1	0	attachment_readback_stride(next, len, service_deadline)
+tests/support/harness.rs	470	scan_pass.rs:2359-2382	1	0	if self.work_ceiling == 0
+tests/support/harness.rs	472	:2251-2260	1	0	set_scan_stop
+tests/support/harness.rs	511	provider_info.rs:637-736	1	0	fn fold_step
+tests/support/harness.rs	584	metered_io.rs:274-329	1	0	fn find_line
+tests/support/harness.rs	590	:305-308	1	0	rows
+tests/support/harness.rs	636	crates/manifest/src/identity.rs:1219-1236	1	0	pub struct UnboundedProbeBudget
+tests/support/harness.rs	650	diff/input.rs:623-634	1	0	struct ParseBudget
+tests/support/harness.rs	652	src/inventory/diff/input.rs:627-634	1	0	impl ParseBudget
+tests/support/harness.rs	673	account_tick.rs:675-694	1	0	fn tick()
+tests/support/harness.rs	675	src/run/account_tick.rs:675-694	1	0	fn tick()
+tests/support/harness.rs	676	src/run/account_display.rs:450/452	1	0	DRAIN_TICK_MAX_RECORDS
+tests/support/harness.rs	676	src/run/account_display.rs:450/452	1	1	DRAIN_TICK_WALL
+tests/support/harness.rs	696	src/discovery/member_stop.rs:763-789	1	0	let mut pending
+tests/support/harness.rs	714	src/plan/conservative_drain.rs:44-59	1	0	work
+tests/support/harness.rs	715	src/discovery/identity/conservative_copy/cursor_reclaim.rs:262-295	1	0	fn reclaim
+tests/support/harness.rs	726	inventory_coordinator.rs:3045/3072	1	0	quantum
+tests/support/harness.rs	726	inventory_coordinator.rs:3045/3072	1	1	quantum
+tests/support/harness.rs	726	machine.rs:3023/...	1	0	quantum
+tests/support/harness.rs	732	semantic_capture.rs:2516	1	0	work

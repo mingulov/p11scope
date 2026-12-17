@@ -95,12 +95,33 @@ committed). Exact edits and outputs in "Executed edits (replayable)".
 | M-C2b: pairing failure → `pass` | `check_cites.py` pairing | cite self-test red set | KILLED (exit 1; loses `BAD.md:7`, `:9`) |
 | M-C3b: orphan-cont failure → `pass` | `check_cites.py` cont anchor | cite self-test red set | KILLED (exit 1; loses `BAD.md:11`, `bad.rs:3`) |
 | M-C4: short resolve takes first match | `check_cites.py` `resolve` | cite self-test red set | KILLED (exit 1; loses `BAD.md:4`) |
-| M-C5: pairing window 40 → 400000 | `check_cites.py` `NEARBY_RADIUS` | cite self-test red set | KILLED (exit 1; loses `BAD.md:9`) |
+| M-C5: pairing window 40 → 400000 | `check_cites.py` `NEARBY_RADIUS` | cite self-test red set | KILLED (exit 1; loses `BAD.md:9`); the window was later removed (exact pairing, X-C8) |
 | M-C6: continuation branch skipped | `check_cites.py` span loop | cite self-test + census | KILLED (exit 1; loses `:10`, `:11`, `bad.rs:3`; census 255/83 vs 408/143) |
 | M-A1: missing-row loop `if False` | `check_anchors.py` `check_coverage` | `anchors::fixture_row_delete_is_red` | KILLED (checker exits 0 `4/5 hold`; test asserts red) |
 | M-A2b: unknown-ref → `continue` | `check_anchors.py` `check_coverage` | `anchors::fixture_invented_row_is_red` | KILLED (checker exits 0 `5/5 hold`; test asserts red) |
 | M-A3: empty-table trip `if False` | `check_anchors.py` `run_check` | `anchors::fixture_empty_table_is_red` | KILLED (5-line `missing-row` flood vs the single `empty-table` line; exact match fails) |
 | M-A4: tally denominator `len(rows)` | `check_anchors.py` `run_check` | `anchors::fixture_*` tally assertions | KILLED (`4/4` vs `4/5` on the delete plant) |
+
+### Checker mutants (exact cites: needle inventory)
+
+The cite checker no longer accepts a number near its item: a prose
+pair must name the cited line itself, and every cited number must hold
+its needle from `cites.tsv` on that line. Each mutant below was applied
+to a scratch copy of `scripts/check_cites.py`, run with `--self-test`,
+observed to exit 1 with the named red-set change, and discarded.
+
+| Mutant | Site | Killing test(s) | Result |
+|---|---|---|---|
+| X-C1: needle boundaries ignored | `needle_on` | cite self-test needle red set | KILLED (loses `NEEDLE.md:5`, the `Near` superstring) |
+| X-C2: needle accepted within ±1 line | `needle_failures` | cite self-test needle red set | KILLED (loses `NEEDLE.md:2`, the shifted cite) |
+| X-C3: continuations unchecked | `needle_failures` | cite self-test needle red set | KILLED (loses `NEEDLE.md:4`, the continuation at its base number) |
+| X-C4: range checked at its end | `needle_failures` | cite self-test needle red set | KILLED (loses `NEEDLE.md:7`, gains `NEEDLE.md:6`) |
+| X-C5: missing row passes | `needle_failures` | cite self-test needle red set | KILLED (loses `NEEDLE.md:8`) |
+| X-C6: stale row passes | `needle_failures` | cite self-test needle red set | KILLED (loses `NEEDLE.md:99`) |
+| X-C7: duplicate row passes | `needle_failures` | cite self-test needle red set | KILLED (loses `NEEDLE.md:9`) |
+| X-C8: pairing window widened by one line | pairing block | cite self-test red set | KILLED (loses `BAD.md:20`, the name one line off) |
+| X-C9: `--fix` tie takes the first hit | `relocate` | cite self-test `--fix` doc | KILLED (`FIX.md:4` moves to 25 instead of refusing) |
+| X-C10: re-key ignores a respelled file | `rekey` | cite self-test re-key | KILLED (re-key accepts `src/other.rs`) |
 
 ### Checker mutants (fix round 2: fail-closed cites, shape, layout, refusal)
 
@@ -389,7 +410,7 @@ Executed mutants for these classes live in the batches above.
 |---|---|---|---|
 | anchor identity (410) | `anchors.tsv`: one row per site (kind, ref, file, item path + kind) | `check_anchors.py --check`: file + item-path + kind resolved through the syn item index; text needles boundary-matched in the enclosing body | `caller_anchors_name_files_holding_their_items` (410/410); `fixture_same_name_swap_is_red`, `fixture_superstring_match_is_red`, `fixture_drifted_tree_is_red`; self-test swap/twin/superstring/family/verbatim batches |
 | anchor coverage (410 expected refs) | generated spec: CALLERS.md `Sites:` footers + §1.19 bullets + §7 footers + oracle README `Items` (`parse_spec`); the table must equal it exactly | `check_coverage` (unknown/dup/mismatch/missing all fail) + spec-size tally + `empty-table` trip | `caller_anchors_name_files_holding_their_items` (tally = spec = table); `fixture_row_delete_is_red`, `fixture_invented_row_is_red`, `fixture_empty_table_is_red`; coverage batch (drop/invent/dup/twin plants); `real_table_keeps_the_reclaim_row` |
-| cite bounds (425 cites, 143 pairs) | `python3 -I scripts/check_cites.py --dump-cites ROOT`: one TSV row per resolved cite (doc:line, span, file, lines) | `--check`: unique scope resolution + bounds + ident pairing + fail-closed sweep (bare/paren/`.rs`-less red unless allowlisted) | `cites::prose_cites_name_live_lines` (census 425/143/0); `cites::cite_misanchors_are_caught` (self-test, 19 kills) |
+| cite exactness (425 cites, 141 pairs, 493 cited numbers) | `cites.tsv`: one row per cited number (doc, doc line, file part, occurrence, part, needle); `--dump-cites ROOT` lists every resolved cite | `--check`: unique scope resolution + bounds + exact ident pairing (the cited lines themselves) + needle on each cited start line, inventory closed both ways + fail-closed sweep (bare/paren/`.rs`-less red unless allowlisted); `--fix` re-keys and re-anchors | `cites::prose_cites_name_live_lines` (census 425/141/0/493); `cites::cite_misanchors_are_caught` (self-test, 30 kills, 12 passes) |
 | oracle layout (15 shims × 3 legs) | ORACLE.md shim paragraph (`Shim files (all scratch-only): …`) + README `File` column + `oracle/src/**/*.rs` (rule: `find oracle/src -name '*.rs'`) | `check_oracle_layout` inside `--check` (single `oracle` failure key) | anchor self-test oracle batch (missing/extra/list-stale/readme-stale/fileless-fixture/real-without-list/wiring/clean = 9) |
 | table shape (7 CALLERS blocks + 1 README block; exemption: row 4.2) | contiguous `|`-leading line blocks (rule: raw pipe split, uniform width per block) | `validate_table_shape` inside `parse_spec` (reviewed `SHAPE_EXEMPTIONS`, stale exemptions fail) | anchor self-test shape batch (CALLERS garble, README garble, stale exemption = 3) |
 | split-tool prerequisite (singleton) | discovery layouts: `P11SCOPE_SPLIT_TOOL_BIN`, `$CARGO_TARGET_DIR`, `target/` plain + `build-dir` (root and script checkout) | `find_tool_binary`; typed `split-tool-missing` refusal, never nested Cargo | `anchors::tool_discovery_finds_build_dir_layout` (fixture tree); `anchors::tool_absence_refuses_typed` (refusal wiring) |

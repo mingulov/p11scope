@@ -8,8 +8,9 @@
 //! exact checks, check order and arithmetic of its cited source lines —
 //! same types, same saturation, same short-circuits — and the corpus
 //! records its outputs. Re-verify every transcription against its cited
-//! lines before trusting a green differential; the line numbers are for
-//! base `656260c35`.
+//! lines before trusting a green differential; the cited line numbers
+//! are the current tree's (exact, `cites.tsv`), the transcribed logic
+//! is base `656260c35`'s.
 
 #![allow(dead_code)]
 
@@ -156,12 +157,12 @@ impl RetryT {
     }
 }
 
-// --- D4: ScrubBudget gate (`activation.rs:623-642` + call pattern) --------------
+// --- D4: ScrubBudget gate (`activation.rs:628-647` + call pattern) --------------
 ///
-/// The call pattern at `:738-932` (`if ops == 0 || expired() { yield }
+/// The call pattern at `:743-835` (`if ops == 0 || expired() { yield }
 /// ops -= 1`) transcribed as one gate; `expired()` is
-/// `src/attach/inventory/activation.rs:639-641`, the allowance
-/// `INFO_SCRUB_OPS_PER_POLL = 257` (`:615`).
+/// `src/attach/inventory/activation.rs:644-646`, the allowance
+/// `INFO_SCRUB_OPS_PER_POLL = 257` (`:620`).
 #[derive(Debug, Clone, Copy)]
 pub struct ScrubT {
     pub ops: u64,
@@ -280,9 +281,9 @@ impl RecoveryT {
     }
 }
 
-// --- D7: HolderScanBudget (`inventory_coordinator.rs:1659-1784`) ----------------
+// --- D7: HolderScanBudget (`inventory_coordinator.rs:1783-1908`) ----------------
 ///
-/// Transcribed from `HolderScanBudget::{try_charge, try_charge_front, charge_against, note_deferral, note_reserved_hold}` (`:1707-1755`)
+/// Transcribed from `HolderScanBudget::{try_charge, try_charge_front, charge_against, note_deferral, note_reserved_hold}` (`:1831-1879`)
 /// with limit `RESIGHT_VISITS_PER_PASS(1024) *
 /// HOLDER_SCAN_UNITS_PER_VISIT(64) = 65536`
 /// (`src/discovery/native_binding.rs:651-658`). `Cell`s become plain
@@ -340,10 +341,10 @@ impl HolderT {
 // --- D8/D9: FoldStride + cert_unit -------------------------------------------
 ///
 /// `FoldStride::{new, spend_within, unit}`
-/// (`src/discovery/inventory_coordinator.rs:2274-2296`) and `cert_unit`
-/// (`src/inventory/dashboard_run.rs:603-609`), minus the test-hook fire (the
+/// (`src/discovery/inventory_coordinator.rs:2360-2388`) and `cert_unit`
+/// (`src/inventory/dashboard_run.rs:605-611`), minus the test-hook fire (the
 /// hook has its own tests; the stride tests run without the
-/// `test-hook` feature). `FOLD_PLAN_STRIDE = 64` (`src/discovery/inventory_coordinator.rs:2264`).
+/// `test-hook` feature). `FOLD_PLAN_STRIDE = 64` (`src/discovery/inventory_coordinator.rs:2355`).
 #[derive(Debug, Clone, Copy)]
 pub struct FoldT {
     pub used: u64,
@@ -375,10 +376,10 @@ pub fn cert_unit_t(units: &mut u64, stop: &dyn Fn() -> bool) -> bool {
     units.is_multiple_of(64) && stop()
 }
 
-// --- D10: JointWorkBudget (`machine.rs:334-345`) --------------------------------
+// --- D10: JointWorkBudget (`machine.rs:347-358`) --------------------------------
 ///
 /// Transcribed from `JointWorkBudget::{available, spend}`
-/// (`src/inventory/semantics/joint/machine.rs:338-345`).
+/// (`src/inventory/semantics/joint/machine.rs:351-358`).
 #[derive(Debug, Clone, Copy)]
 pub struct JointT {
     pub remaining: usize,
@@ -413,10 +414,10 @@ impl JointT {
 // --- D11: retained/seal/cadence pre-debit loops -------------------------------
 /// The `while remaining > 0 { if now >= deadline { break };
 /// remaining -= 1; ... }` shape of `poll_retained_classic`
-/// (`src/inventory/capture.rs:3633-3638`), the seal-batch
+/// (`src/inventory/capture.rs:4068-4073`), the seal-batch
 /// `if *remaining == 0 ... *remaining -= 1`
-/// (`src/semantics_key_use.rs:1636-1876`), and the cadence stage gate
-/// (`src/semantic_capture.rs:2733-2745`). Runs `rounds` iterations
+/// (`src/semantics_key_use.rs:1825-2065`), and the cadence stage gate
+/// (`src/semantic_capture.rs:2979-2991`). Runs `rounds` iterations
 /// with `advance_ms` added to the clock before each deadline check;
 /// returns (iterations run, samples).
 pub fn retained_loop_t(
@@ -443,9 +444,9 @@ pub fn retained_loop_t(
     ran
 }
 
-// --- D12: cgroup charge (`src/scope/inventory_cgroup.rs:282-293`) --------------------------
+// --- D12: cgroup charge (`src/scope/inventory_cgroup.rs:330-341`) --------------------------
 /// Transcribed from `charge()`
-/// (`src/scope/inventory_cgroup.rs:282-293`).
+/// (`src/scope/inventory_cgroup.rs:330-341`).
 pub fn cgroup_charge_t(used: &mut usize, amount: usize, limit: usize) -> bool {
     if amount > limit.saturating_sub(*used) {
         return false;
@@ -454,10 +455,10 @@ pub fn cgroup_charge_t(used: &mut usize, amount: usize, limit: usize) -> bool {
     true
 }
 
-// --- D13: cadence accept debit (`semantic_capture.rs:3185-3189`) -----------------
+// --- D13: cadence accept debit (`semantic_capture.rs:3433-3437`) -----------------
 /// Transcribed from the join-cost debit: `if *budget < cost { Yield }
 /// *budget -= cost`. No deadline here: the scan deadline was enforced
-/// upstream (`:3161`) and stays there.
+/// upstream (`:3218`) and stays there.
 pub fn accept_debit_t(budget: &mut usize, cost: usize) -> bool {
     if *budget < cost {
         return false;
@@ -466,9 +467,9 @@ pub fn accept_debit_t(budget: &mut usize, cost: usize) -> bool {
     true
 }
 
-// --- D14: ScanPassOwner Detailed counter core (`scan_pass.rs:2315-2338`) --------
+// --- D14: ScanPassOwner Detailed counter core (`scan_pass.rs:2359-2382`) --------
 /// The `DetailedLegacy` arm of `charge_work` plus the sticky stop
-/// latch (`set_scan_stop`, `:2207-2216`), minus windows, collection
+/// latch (`set_scan_stop`, `:2251-2260`), minus windows, collection
 /// checkpoint and deadlines (policy that stays in the owner).
 #[derive(Debug, Clone, Copy)]
 pub struct ScanT {
@@ -507,7 +508,7 @@ impl ScanT {
     }
 }
 
-// --- D15: fold_step control skeleton (`provider_info.rs:632-731`) ----------------
+// --- D15: fold_step control skeleton (`provider_info.rs:637-736`) ----------------
 /// The control flow of `InfoJoin::fold_step`: queue pop, per-phase
 /// `take(quota)` slices with `remaining -= took.max(1)`, phase advance
 /// on short takes, and the
@@ -632,7 +633,7 @@ pub fn rows_admit_t(budget: &mut usize, total: u64) -> (bool, u64, u64) {
     (true, examined, admitted)
 }
 
-// --- D17: UnboundedProbeBudget (manifest `crates/manifest/src/identity.rs:465-482`) ------------------
+// --- D17: UnboundedProbeBudget (manifest `crates/manifest/src/identity.rs:1219-1236`) ------------------
 /// Transcribed verdicts: never expires, always spends.
 pub struct UnboundedT;
 
@@ -692,7 +693,7 @@ impl ReadyT {
     }
 }
 
-// --- D26: member-stop intake (`src/discovery/member_stop.rs:764-790`) --------------------------
+// --- D26: member-stop intake (`src/discovery/member_stop.rs:763-789`) --------------------------
 /// Bounded intake: at most 64 oldest-first, breaking at the pass
 /// deadline. `advance_ms` is added to the clock before each item's
 /// deadline check; returns staged count.
@@ -722,13 +723,13 @@ pub fn reclaim_t(work: usize) -> Option<usize> {
 }
 
 /// `quantum = work.min(STRIDE)` slicing
-/// (`inventory_coordinator.rs:2947/2974`, `machine.rs:3010/...`).
+/// (`inventory_coordinator.rs:3045/3072`, `machine.rs:3023/...`).
 pub fn quantum_t(work: usize, stride: usize) -> usize {
     work.min(stride)
 }
 
 /// `ensure!(work <= QUANTUM)` pre-sized quanta
-/// (`semantic_capture.rs:2311`).
+/// (`semantic_capture.rs:2516`).
 pub fn quantum_admit_t(work: usize, quantum: usize) -> bool {
     work <= quantum
 }

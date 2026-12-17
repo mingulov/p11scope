@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Prose line-cite bounds: every `file.rs:line` cite names a live line.
+"""Prose line cites: every `file.rs:line` cite names its exact line.
 
 CALLERS.md, ORACLE.md and the differential harness cite in-tree line
 numbers as prose pointers (`ScanLimits` (`src/discovery/scan.rs:153`)).
@@ -21,9 +21,18 @@ reviewed:
   Markdown, the contiguous comment block in Rust. No anchor in scope
   is red, so cross-item continuations must be qualified by hand;
 * a cite paired with an identifier (`` `Name` (`file.rs:line`) `` or
-  `` `file.rs:line` `name` ``) additionally requires that token within
-  40 lines of the cited line, so an in-bounds-but-elsewhere number
-  still fails while a cite into the paired item's own body passes;
+  `` `file.rs:line` `name` ``) additionally requires that token on the
+  cited line itself (a range: on one of its lines), so a number one
+  line off its item fails;
+* every cited number is exact against the needle inventory
+  (`cites.tsv`): one row per cited number, keyed by (doc, doc line,
+  the cite's file part, its occurrence on the line, part index) -- the
+  number itself is not key, so a hand-edited number is judged by its
+  needle -- holding the needle: the named item's declaration or exact
+  use, which must sit on the cited line (a range: on its first line).
+  Every cite has exactly one row and every row a cite. `--fix` re-keys rows
+  after a prose edit and moves each drifted number to the nearest line
+  that holds its needle, refusing a tie or a vanished needle;
 * every prose cite is a single-line backticked span. A cite-shaped
   string outside backticks, a bare continuation, a parenthesised
   `name:line` shorthand, and a backticked `.rs`-less `name:line` are
@@ -43,8 +52,19 @@ import os
 import re
 import sys
 
-NEARBY_RADIUS = 40
 DOCS = ("CALLERS.md", "ORACLE.md", "tests/support/harness.rs")
+NEEDLES = "cites.tsv"
+NEEDLE_HEADER = "\n".join(
+    [
+        "# SPDX-License-Identifier: GPL-3.0-or-later",
+        "# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>",
+        "# Cite needles: one row per cited number in CALLERS.md, ORACLE.md and",
+        "# tests/support/harness.rs. The needle (the named item's declaration",
+        "# or exact use) must sit on the cited line; check_cites.py --fix",
+        "# re-keys moved doc lines and re-anchors drifted numbers.",
+        "# doc\tline\tspan\tocc\tpart\tneedle",
+    ]
+)
 
 # Reviewed cite exemptions: exact cite-shaped string -> reason. Covers
 # strings that look like cites but are not (samples, notation); an
@@ -179,7 +199,12 @@ def check_doc(
                     fail(no, span, f"cite-out-of-bounds lines={total}")
                 return None
         if sink is not None and not silent:
-            sink.append((rel, no, span, resolved, ranges))
+            head = span.rpartition(":")[0]
+            occ = 1 + sum(
+                1 for row in sink
+                if row[:2] == (rel, no) and row[2].rpartition(":")[0] == head
+            )
+            sink.append((rel, no, span, resolved, ranges, occ))
         return resolved, ranges
 
     def sweep(no: int, line: str, covered: list[tuple[int, int]]) -> None:
@@ -290,9 +315,11 @@ def check_doc(
                 continue  # Already reported by the cite check.
             pairs += 1
             resolved, ranges = target
-            lo = min(a for a, _ in ranges) - NEARBY_RADIUS
-            hi = max(b for _, b in ranges) + NEARBY_RADIUS
-            window = lines_of(resolved)[max(0, lo - 1) : min(len(lines_of(resolved)), hi)]
+            window = [
+                lines_of(resolved)[number - 1]
+                for lo, hi in ranges
+                for number in range(lo, hi + 1)
+            ]
             tokens = [IDENT.fullmatch(tok) for tok in ident.split(".")]
             needles = [
                 tok for tok, ok in zip(ident.split("."), tokens) if ok
@@ -303,7 +330,7 @@ def check_doc(
                 for text in window
             )
             if not found:
-                fail(no, f"{ident} @ {cite_span}", "cite-ident-not-nearby")
+                fail(no, f"{ident} @ {cite_span}", "cite-ident-not-on-line")
     return failures, cites, pairs, allowed
 
 
@@ -318,6 +345,219 @@ def stale_allowlist_failures(
     ]
 
 
+# --------------------------------------------------------------------------
+# Needle inventory: every cited number is exact against its named item.
+# --------------------------------------------------------------------------
+
+WORD = re.compile(r"\w")
+
+
+def needle_on(text: str, needle: str) -> bool:
+    """True when `needle` occurs in `text` with identifier boundaries.
+
+    A needle that starts (ends) with a word character must not extend
+    a longer identifier on that side: `Near` never matches `NearIdent`.
+    """
+    start = 0
+    while True:
+        at = text.find(needle, start)
+        if at < 0:
+            return False
+        end = at + len(needle)
+        left_ok = not (WORD.match(needle[0]) and at > 0 and WORD.match(text[at - 1]))
+        right_ok = not (
+            WORD.match(needle[-1]) and end < len(text) and WORD.match(text[end])
+        )
+        if left_ok and right_ok:
+            return True
+        start = at + 1
+
+
+def sink_parts(sink: list, crate: str) -> list[tuple]:
+    """One key per cited number: (doc, line, head, occ, part) + target.
+
+    `doc` is crate-relative (`CALLERS.md`), as in the inventory; `head`
+    is the cite's file part (`src/a.rs`, or empty for a continuation),
+    `occ` its occurrence among same-head cites on the line. Each entry
+    also carries the cite's current span for display and rewriting.
+    """
+    parts = []
+    for rel, no, span, resolved, ranges, occ in sink:
+        doc = os.path.relpath(rel, crate)
+        head = span.rpartition(":")[0]
+        for part, (lo, hi) in enumerate(ranges):
+            parts.append(((doc, no, head, occ, part), resolved, lo, hi, span))
+    return parts
+
+
+def load_needles(path: str) -> tuple[list[tuple], list[str]]:
+    """Parse `cites.tsv`: ([(key, needle)], failures)."""
+    rows: list[tuple] = []
+    failures: list[str] = []
+    if not os.path.isfile(path):
+        return rows, [f"cite-fail\t{path}\t-\tcite-needles-missing-file"]
+    with open(path, encoding="utf-8") as handle:
+        for number, line in enumerate(handle.read().splitlines(), 1):
+            if not line or line.startswith("#"):
+                continue
+            cells = line.split("\t")
+            if (
+                len(cells) != 6
+                or not cells[1].isdigit()
+                or not cells[3].isdigit()
+                or not cells[4].isdigit()
+            ):
+                failures.append(
+                    f"cite-fail\t{path}:{number}\t-\tcite-needle-malformed"
+                )
+                continue
+            doc, no, span, occ, part, needle = cells
+            key = (doc, int(no), span.rpartition(":")[0], int(occ), int(part))
+            if not needle.strip():
+                failures.append(
+                    f"cite-fail\t{doc}:{no}\t`{span}`\tcite-needle-empty"
+                )
+                continue
+            rows.append((key, needle))
+    return rows, failures
+
+
+def needle_failures(
+    parts: list[tuple], rows: list[tuple], lens: dict[str, list[str]], root: str
+) -> list[str]:
+    """Closure both ways, then the needle on each cited start line."""
+    failures: list[str] = []
+    table: dict[tuple, str] = {}
+    for key, needle in rows:
+        if key in table:
+            failures.append(
+                f"cite-fail\t{key[0]}:{key[1]}\t`{key[2]}`\tcite-needle-duplicate"
+            )
+        table[key] = needle
+    seen: set[tuple] = set()
+    for key, resolved, lo, _, span in parts:
+        seen.add(key)
+        needle = table.get(key)
+        if needle is None:
+            failures.append(
+                f"cite-fail\t{key[0]}:{key[1]}\t`{span}`\tcite-needle-missing"
+                f" part={key[4]}"
+            )
+            continue
+        if resolved not in lens:
+            with open(os.path.join(root, resolved), encoding="utf-8") as handle:
+                lens[resolved] = handle.read().splitlines()
+        if not needle_on(lens[resolved][lo - 1], needle):
+            failures.append(
+                f"cite-fail\t{key[0]}:{key[1]}\t`{span}`\tcite-needle-off-line"
+                f" part={key[4]} line={lo} needle={needle!r}"
+            )
+    for key in table:
+        if key not in seen:
+            failures.append(
+                f"cite-fail\t{key[0]}:{key[1]}\t`{key[2]}`\tcite-needle-stale"
+                f" part={key[4]}"
+            )
+    return failures
+
+
+def write_needles(path: str, parts: list[tuple], rows: list[tuple]) -> None:
+    """Write the inventory in doc order with the docs' current spans."""
+    keyed = dict(rows)
+    lines = [NEEDLE_HEADER]
+    for (doc, no, _, occ, part), *_, span in parts:
+        lines.append(f"{doc}\t{no}\t{span}\t{occ}\t{part}\t{keyed[(doc, no, span.rpartition(':')[0], occ, part)]}")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+
+
+def rekey(parts: list[tuple], rows: list[tuple]) -> list[tuple] | None:
+    """Re-key rows to the docs' current lines when only lines moved.
+
+    Per doc, the ordered (head, occ, part) sequences must be equal; a
+    changed file part or an added/removed cite is not a re-key (None).
+    """
+    if [k[:1] + k[2:] for k, *_ in parts] != [k[:1] + k[2:] for k, _ in rows]:
+        return None
+    return [(key, needle) for (key, *_), (_, needle) in zip(parts, rows)]
+
+
+def relocate(lines: list[str], needle: str, lo: int) -> int | None:
+    """Nearest line holding `needle` to `lo`; None on a tie or none."""
+    hits = [n for n, text in enumerate(lines, 1) if needle_on(text, needle)]
+    if not hits:
+        return None
+    best = min(abs(n - lo) for n in hits)
+    nearest = [n for n in hits if abs(n - lo) == best]
+    return nearest[0] if len(nearest) == 1 else None
+
+
+def respell(spec: str, moves: dict[int, tuple[int, int]]) -> str:
+    """Rewrite moved parts of `N`, `N-M`, `N/M/...` keeping the shape."""
+    out = []
+    index = 0
+    for part in spec.split("/"):
+        if part == "...":
+            out.append(part)
+            continue
+        if index in moves:
+            lo, hi = moves[index]
+            part = f"{lo}-{hi}" if "-" in part else f"{lo}"
+        out.append(part)
+        index += 1
+    return "/".join(out)
+
+
+def fix_docs(root: str, crate: str, sink: list, rows: list[tuple],
+             lens: dict[str, list[str]]) -> tuple[list[tuple], list[str]]:
+    """Move drifted numbers to their needles; returns (rows, report)."""
+    report: list[str] = []
+    parts = sink_parts(sink, crate)
+    keyed = {key: needle for key, needle in rows}
+    moves: dict[tuple, dict[int, tuple[int, int]]] = {}
+    spans: dict[tuple, str] = {}
+    for key, resolved, lo, hi, span in parts:
+        spans[key[:4]] = span
+        needle = keyed.get(key)
+        if needle is None:
+            continue
+        if resolved not in lens:
+            with open(os.path.join(root, resolved), encoding="utf-8") as handle:
+                lens[resolved] = handle.read().splitlines()
+        lines = lens[resolved]
+        if needle_on(lines[lo - 1], needle):
+            continue
+        target = relocate(lines, needle, lo)
+        if target is None:
+            report.append(f"fix-refused\t{key[0]}:{key[1]}\t`{span}`\tpart={key[4]} needle={needle!r}")
+            continue
+        new_hi = min(len(lines), hi + target - lo)
+        moves.setdefault(key[:4], {})[key[4]] = (target, new_hi)
+        report.append(f"fix-moved\t{key[0]}:{key[1]}\t`{span}`\tpart={key[4]} {lo}->{target}")
+    for (doc, no, head, occ), part_moves in moves.items():
+        path = os.path.join(root, crate, doc)
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read().split("\n")
+        line = text[no - 1]
+        span = spans[(doc, no, head, occ)]
+        new_span = f"{head}:{respell(span.rpartition(':')[2], part_moves)}"
+        seen = 0
+        for match in SPAN.finditer(line):
+            inner = match.group(1)
+            if (CITE.fullmatch(inner) or CONT.fullmatch(inner)) and inner.rpartition(":")[0] == head:
+                seen += 1
+                if seen == occ:
+                    assert inner == span, (doc, no, inner, span)
+                    line = line[: match.start(1)] + new_span + line[match.end(1):]
+                    break
+        else:
+            raise AssertionError((doc, no, head, occ))
+        text[no - 1] = line
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(text))
+    return rows, report
+
+
 def run_check(root: str, crate: str) -> int:
     """Check the crate docs; print failures; return the exit status."""
     scope = production_scope(root)
@@ -326,24 +566,67 @@ def run_check(root: str, crate: str) -> int:
     failures: list[str] = []
     cites = pairs = allowed = 0
     used: set[str] = set()
+    sink: list = []
     for doc in DOCS:
         rel = os.path.join(crate, doc)
-        doc_out = check_doc(root, rel, scope, tree, lens, CITE_ALLOWLIST, used)
+        doc_out = check_doc(root, rel, scope, tree, lens, CITE_ALLOWLIST, used, sink)
         failures += doc_out[0]
         cites += doc_out[1]
         pairs += doc_out[2]
         allowed += doc_out[3]
     failures += stale_allowlist_failures(CITE_ALLOWLIST, used)
+    rows, bad_rows = load_needles(os.path.join(root, crate, NEEDLES))
+    failures += bad_rows
+    parts = sink_parts(sink, crate)
+    failures += needle_failures(parts, rows, lens, root)
     for failure in failures:
         print(failure)
     if failures:
         print(
             f"cites FAIL cites={cites} pairs={pairs} "
-            f"allowed={allowed} failures={len(failures)}"
+            f"allowed={allowed} needles={len(parts)} failures={len(failures)}"
         )
         return 1
-    print(f"cites OK cites={cites} pairs={pairs} allowed={allowed}")
+    print(
+        f"cites OK cites={cites} pairs={pairs} allowed={allowed} "
+        f"needles={len(parts)}"
+    )
     return 0
+
+
+def run_fix(root: str, crate: str) -> int:
+    """Re-key moved rows, move drifted numbers, then re-check."""
+    scope = production_scope(root)
+    tree = tree_files(root)
+    lens: dict[str, list[str]] = {}
+    used: set[str] = set()
+    sink: list = []
+    for doc in DOCS:
+        check_doc(root, os.path.join(crate, doc), scope, tree, lens,
+                  CITE_ALLOWLIST, used, sink)
+    path = os.path.join(root, crate, NEEDLES)
+    rows, bad_rows = load_needles(path)
+    if bad_rows:
+        print("\n".join(bad_rows))
+        return 1
+    parts = sink_parts(sink, crate)
+    if {key for key, *_ in parts} != {key for key, _ in rows}:
+        keyed = rekey(parts, rows)
+        if keyed is None:
+            print("fix-refused\tinventory\t-\tcites were added, removed or "
+                  "respelled: edit cites.tsv by hand")
+            return 1
+        rows = keyed
+        print("fix-rekeyed\tinventory\t-\tdoc lines moved")
+    rows, report = fix_docs(root, crate, sink, rows, lens)
+    sink = []
+    for doc in DOCS:
+        check_doc(root, os.path.join(crate, doc), scope, tree, {},
+                  CITE_ALLOWLIST, set(), sink)
+    write_needles(path, sink_parts(sink, crate), rows)
+    for line in report:
+        print(line)
+    return run_check(root, crate)
 
 
 def run_self_test() -> int:
@@ -359,6 +642,9 @@ def run_self_test() -> int:
         os.makedirs(os.path.join(src, "test_support"))
         alpha = ["// filler"] * 60
         alpha[4] = "pub struct NearIdent {}"
+        alpha[19] = "fn helper() {}"
+        alpha[24] = "// twinline"
+        alpha[34] = "// twinline"
         with open(os.path.join(src, "alpha.rs"), "w", encoding="utf-8") as handle:
             handle.write("\n".join(alpha) + "\n")
         for twin in ("twin", "other"):
@@ -420,6 +706,7 @@ def run_self_test() -> int:
                 "see :99 for more",  # 17: bare continuation
                 "`oos.rs:2`",  # 18: short cite outside the scope
                 "`dup/x.rs:2`",  # 19: ambiguous full-path suffix
+                "`NearIdent` (`src/alpha.rs:6`)",  # 20: ident one line off
                 "",
             ]
         )
@@ -461,9 +748,9 @@ def run_self_test() -> int:
             "BAD.md:3": "cite-unresolved",
             "BAD.md:4": "cite-ambiguous",
             "BAD.md:5": "cite-unresolved",
-            "BAD.md:7": "cite-ident-not-nearby",
+            "BAD.md:7": "cite-ident-not-on-line",
             "BAD.md:8": "cite-malformed",
-            "BAD.md:9": "cite-ident-not-nearby",
+            "BAD.md:9": "cite-ident-not-on-line",
             "BAD.md:10": "cite-out-of-bounds",
             "BAD.md:11": "cite-continuation-without-anchor",
             "BAD.md:12": "cite-unbackticked",
@@ -473,6 +760,7 @@ def run_self_test() -> int:
             "BAD.md:17": "cite-bare-continuation",
             "BAD.md:18": "cite-out-of-scope",
             "BAD.md:19": "cite-ambiguous",
+            "BAD.md:20": "cite-ident-not-on-line",
             "bad.rs:3": "cite-continuation-without-anchor",
             "allowlist:stale-entry.rs:1": "cite-stale-allowlist",
         }
@@ -490,11 +778,132 @@ def run_self_test() -> int:
                 f"self-test: red set mismatch:\n got={sorted(seen.items())}\n"
                 f" want={sorted(expected.items())}"
             )
+        failures += needle_self_test(root, scope, tree, lens)
     if failures:
         print("\n".join(failures))
         return 1
-    print("cites self-test OK kills=19 passes=5")
+    # Kills: 20 cite red-set rows, 7 needle red-set rows, 2 --fix
+    # refusals and the respelled-rekey refusal. Passes: 5 cite controls,
+    # 3 green needle lines, 3 --fix moves and the moved-lines rekey.
+    print("cites self-test OK kills=30 passes=12")
     return 0
+
+
+def needle_self_test(root: str, scope: list[str], tree: list[str],
+                     lens: dict[str, list[str]]) -> list[str]:
+    """Kill every needle rule and every `--fix` outcome on `src/alpha.rs`.
+
+    alpha.rs holds `NearIdent` on 5, `helper` on 20, `twinline` on 25
+    and 35. Lines 1, 3 and 6 are correct and must stay green.
+    """
+    failures: list[str] = []
+    crate = "kit"
+    os.makedirs(os.path.join(root, crate), exist_ok=True)
+    doc = "\n".join(
+        [
+            "`src/alpha.rs:5`",  # 1: correct
+            "`src/alpha.rs:6`",  # 2: shifted one line
+            "`alpha.rs:5` and `:20`",  # 3: correct continuation
+            "`alpha.rs:5` and `:25`",  # 4: continuation left at base
+            "`src/alpha.rs:5`",  # 5: superstring needle `Near`
+            "`src/alpha.rs:20-22`",  # 6: range, needle on its start
+            "`src/alpha.rs:19-20`",  # 7: range start off the needle
+            "`src/alpha.rs:5`",  # 8: no inventory row
+            "`src/alpha.rs:20`",  # 9: duplicated inventory row
+            "",
+        ]
+    )
+    with open(os.path.join(root, crate, "NEEDLE.md"), "w", encoding="utf-8") as handle:
+        handle.write(doc)
+    sink: list = []
+    check_doc(root, os.path.join(crate, "NEEDLE.md"), scope, tree, lens, {}, set(), sink)
+    parts = sink_parts(sink, crate)
+    needles = {":20": "helper", ":25": "helper", "src/alpha.rs:20-22": "helper",
+               "src/alpha.rs:19-20": "helper", "src/alpha.rs:20": "helper"}
+    rows = [
+        (key, "Near" if key[1] == 5 else needles.get(span, "NearIdent"))
+        for key, *_, span in parts
+        if key[1] != 8
+    ]
+    rows.append((("NEEDLE.md", 9, "src/alpha.rs", 1, 0), "helper"))
+    rows.append((("NEEDLE.md", 99, "src/alpha.rs", 1, 0), "NearIdent"))
+    seen: dict[str, str] = {}
+    for line in needle_failures(parts, rows, lens, root):
+        cells = line.split("\t")
+        seen[cells[1]] = cells[3].split(" ")[0]
+    expected = {
+        "NEEDLE.md:2": "cite-needle-off-line",
+        "NEEDLE.md:4": "cite-needle-off-line",
+        "NEEDLE.md:5": "cite-needle-off-line",
+        "NEEDLE.md:7": "cite-needle-off-line",
+        "NEEDLE.md:8": "cite-needle-missing",
+        "NEEDLE.md:9": "cite-needle-duplicate",
+        "NEEDLE.md:99": "cite-needle-stale",
+    }
+    if seen != expected:
+        failures.append(
+            f"self-test: needle red set mismatch:\n got={sorted(seen.items())}\n"
+            f" want={sorted(expected.items())}"
+        )
+    # Re-key: moved lines re-key; a respelled cite refuses.
+    moved = [(k, n) for k, n in rows if k[1] <= 3]
+    shifted = [((k[0], k[1] + 1) + k[2:], n) for k, n in moved]
+    if rekey([p for p in parts if p[0][1] <= 3], shifted) != moved:
+        failures.append("self-test: rekey did not restore moved lines")
+    respelled = [((k[0], k[1], "src/other.rs") + k[3:], n) for k, n in rows[:1]]
+    if rekey(parts[:1], respelled) is not None:
+        failures.append("self-test: rekey accepted a respelled cite")
+    # --fix: three moves (single, continuation, range), two refusals.
+    fix = "\n".join(
+        [
+            "`src/alpha.rs:6`",
+            "`alpha.rs:5` and `:25`",
+            "`src/alpha.rs:7-9`",
+            "`src/alpha.rs:30`",
+            "`src/alpha.rs:5`",
+            "",
+        ]
+    )
+    with open(os.path.join(root, crate, "FIX.md"), "w", encoding="utf-8") as handle:
+        handle.write(fix)
+    sink = []
+    check_doc(root, os.path.join(crate, "FIX.md"), scope, tree, lens, {}, set(), sink)
+    names = {":25": "helper", "src/alpha.rs:30": "twinline"}
+    rows = [
+        (key, "Vanished" if key[1] == 5 else names.get(span, "NearIdent"))
+        for key, *_, span in sink_parts(sink, crate)
+    ]
+    _, report = fix_docs(root, crate, sink, rows, lens)
+    with open(os.path.join(root, crate, "FIX.md"), encoding="utf-8") as handle:
+        got = handle.read()
+    want = "\n".join(
+        [
+            "`src/alpha.rs:5`",
+            "`alpha.rs:5` and `:20`",
+            "`src/alpha.rs:5-7`",
+            "`src/alpha.rs:30`",
+            "`src/alpha.rs:5`",
+            "",
+        ]
+    )
+    if got != want:
+        failures.append(f"self-test: --fix rewrote {got!r}, want {want!r}")
+    verdicts = sorted((line.split("\t")[0], line.split("\t")[1]) for line in report)
+    if verdicts != [
+        ("fix-moved", "FIX.md:1"), ("fix-moved", "FIX.md:2"), ("fix-moved", "FIX.md:3"),
+        ("fix-refused", "FIX.md:4"), ("fix-refused", "FIX.md:5"),
+    ]:
+        failures.append(f"self-test: --fix verdicts {verdicts}")
+    # The fixed doc re-checks green except the two refusals.
+    sink = []
+    check_doc(root, os.path.join(crate, "FIX.md"), scope, tree, {}, {}, set(), sink)
+    left = sorted(
+        line.split("\t")[1]
+        for line in needle_failures(sink_parts(sink, crate), rows, {}, root)
+    )
+    if left != ["FIX.md:4", "FIX.md:5"]:
+        failures.append(f"self-test: after --fix the reds are {left}")
+    return failures
 
 
 def run_dump(root: str, crate: str) -> int:
@@ -509,7 +918,7 @@ def run_dump(root: str, crate: str) -> int:
         rel = os.path.join(crate, doc)
         doc_out = check_doc(root, rel, scope, tree, lens, CITE_ALLOWLIST, used, sink)
         failures += doc_out[0]
-    for rel, no, span, resolved, ranges in sorted(sink):
+    for rel, no, span, resolved, ranges, _ in sorted(sink):
         cells = "/".join(f"{a}-{b}" if a != b else f"{a}" for a, b in ranges)
         print(f"{rel}:{no}\t`{span}`\t{resolved}\t{cells}")
     print(f"cites dump rows={len(sink)}")
@@ -520,11 +929,15 @@ def run_dump(root: str, crate: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Entry point: `--check`, `--dump-cites` or `--self-test`."""
+    """Entry point: `--check`, `--fix`, `--dump-cites` or `--self-test`."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", metavar="ROOT", help="check the crate docs")
     parser.add_argument(
         "--dump-cites", metavar="ROOT", help="dump every resolved cite as TSV"
+    )
+    parser.add_argument(
+        "--fix", metavar="ROOT",
+        help="move drifted cite numbers to their needles, then check",
     )
     parser.add_argument(
         "crate",
@@ -542,6 +955,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_check(args.check, args.crate)
     if args.dump_cites:
         return run_dump(args.dump_cites, args.crate)
+    if args.fix:
+        return run_fix(args.fix, args.crate)
     parser.print_usage()
     return 2
 

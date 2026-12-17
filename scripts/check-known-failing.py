@@ -19,8 +19,9 @@ a textual pattern.
 
 Known-issue authority is the typed `p11scope/known-issues/v1` block in the
 `## Known limitations in 0.7.2` section of docs/known-limitations.md; it
-also registers the KI entries of the `## Known limitations in the next
-release (unreleased)` section, so a new KI cannot ship unregistered. Until
+also registers the KI entries of every later release section (`## Known
+limitations in 0.7.3`, `## Known limitations in 0.8.1`), so a new KI
+cannot ship unregistered. Until
 that section lands, only an empty list is valid; once
 docs/releases/v0.7.2.md exists the typed registry must exist, and rule 2
 exact equality governs (zero `test: true` issues means zero rows is valid).
@@ -102,6 +103,8 @@ ISSUE_HEADING = "## Known limitations in 0.7.2"
 # KI entries added after 0.7.2 live here until their release renames it;
 # the registry block above must register them too.
 ISSUE_NEXT_HEADING = "## Known limitations in 0.7.3"
+# Every later release section registers its KI entries in the same block.
+ISSUE_LATER_HEADINGS = (ISSUE_NEXT_HEADING, "## Known limitations in 0.8.1")
 ISSUE_MARKER = "<!-- p11scope-known-issues-v1"
 TARGETS = {"0.7.3", "0.8.0", "0.9.0"}
 MODES = {"always", "intermittent"}
@@ -511,9 +514,12 @@ def load_issue_registry(root):
             problems.append(f"known-issue registry: duplicate issue {raw['id']}")
             continue
         registry[raw["id"]] = raw["test"]
-    next_section = issue_section(text, ISSUE_NEXT_HEADING) or ""
-    if ISSUE_MARKER in next_section:
-        problems.append(f"known-issue registry: {ISSUE_NEXT_HEADING} must not carry its own {ISSUE_MARKER} block")
+    next_section = ""
+    for heading in ISSUE_LATER_HEADINGS:
+        later_section = issue_section(text, heading) or ""
+        if ISSUE_MARKER in later_section:
+            problems.append(f"known-issue registry: {heading} must not carry its own {ISSUE_MARKER} block")
+        next_section += "\n" + later_section
     heading_ids = {
         match.group(1)
         for match in re.finditer(r"(?m)^###\s+(KI-[0-9]{2})(?=\s|:|$)", section + "\n" + next_section)

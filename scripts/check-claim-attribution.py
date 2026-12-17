@@ -81,6 +81,11 @@ NEXT_KI_HEADINGS = (
     "## Known limitations in the next release (unreleased)",
     "## Known limitations in 0.7.3",
 )
+# KI sections of releases after 0.7.3: their entries are units of
+# neither table, never 0.7.2 ones.
+LATER_KI_HEADINGS = (
+    "## Known limitations in 0.8.1",
+)
 CLAIM_FILES = frozenset({
     "CHANGELOG.md",
     "docs/releases/v0.7.2.md",
@@ -265,6 +270,19 @@ def split_next_ki_section(kilimits):
     return ("", kilimits)
 
 
+def strip_later_ki_sections(kilimits):
+    """The text without the KI sections of releases after 0.7.3.
+
+    Each section runs from its heading to the next `## ` heading."""
+    for heading in LATER_KI_HEADINGS:
+        m = re.search(rf"(?m)^{re.escape(heading)}[ \t]*$", kilimits)
+        if m:
+            end = re.search(r"(?m)^## ", kilimits[m.end():])
+            stop = m.end() + end.start() if end else len(kilimits)
+            kilimits = kilimits[:m.start()] + kilimits[stop:]
+    return kilimits
+
+
 def extract_units_from_texts(changelog, notes, kilimits):
     """Derive {unit_key: where} from doc texts (pure, unit-testable).
 
@@ -301,7 +319,7 @@ def extract_units_from_texts(changelog, notes, kilimits):
         for pos, _ in enumerate(kept):
             units[f"{key}:{pos}"] = f"docs/releases/v0.7.2.md {marker} bullet {pos}"
     found_ki = False
-    _, kilimits72 = split_next_ki_section(kilimits)
+    _, kilimits72 = split_next_ki_section(strip_later_ki_sections(kilimits))
     for ki in re.findall(r"(?m)^### (KI-\d+):", kilimits72):
         found_ki = True
         units[ki] = f"docs/known-limitations.md {ki}"

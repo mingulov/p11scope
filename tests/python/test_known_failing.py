@@ -2406,6 +2406,43 @@ class RegistryReadStateTests(unittest.TestCase):
             "known-issue registry: ## Known limitations in 0.7.3 "
             "must not carry its own <!-- p11scope-known-issues-v1 block"])
 
+    def test_later_release_ki_must_be_registered(self):
+        # A KI in a release section newer than 0.7.3 registers in the
+        # same 0.7.2 block: unregistered it fails, registered it passes,
+        # and the section may not carry a block of its own.
+        checker = self.load_checker("issue_later_release")
+        def registry_problems(ids, later_block=""):
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "docs").mkdir()
+                issues = ",".join('{"id":"%s","test":false}' % ki for ki in ids)
+                (root / "docs/known-limitations.md").write_text(
+                    "# Known limitations\n\n"
+                    "## Known limitations in 0.8.1\n\n"
+                    + later_block +
+                    "### KI-50: newer limit\nplain explanation\n\n"
+                    "## Known limitations in 0.7.3\n\n"
+                    "### KI-48: late provider\nplain explanation\n\n"
+                    "## Known limitations in 0.7.2\n\n"
+                    "<!-- p11scope-known-issues-v1\n"
+                    '{"schema":"p11scope/known-issues/v1","issues":[' + issues + ']}\n'
+                    "-->\n### KI-01: old\nplain explanation\n",
+                    encoding="utf-8")
+                present, registry, problems = checker.load_issue_registry(root)
+                self.assertTrue(present)
+                return registry, problems
+        registry, problems = registry_problems(["KI-01", "KI-48", "KI-50"])
+        self.assertEqual(problems, [])
+        self.assertEqual(registry, {"KI-01": False, "KI-48": False, "KI-50": False})
+        _, problems = registry_problems(["KI-01", "KI-48"])
+        self.assertEqual(problems, ["KI sections missing from the typed registry: KI-50"])
+        _, problems = registry_problems(
+            ["KI-01", "KI-48", "KI-50"],
+            '<!-- p11scope-known-issues-v1\n{"schema":"p11scope/known-issues/v1","issues":[]}\n-->\n')
+        self.assertEqual(problems, [
+            "known-issue registry: ## Known limitations in 0.8.1 "
+            "must not carry its own <!-- p11scope-known-issues-v1 block"])
+
     def test_trailing_malformed_site_refuses_registry(self):
         checker = self.load_checker("ignored_trailing")
         with tempfile.TemporaryDirectory() as temporary:

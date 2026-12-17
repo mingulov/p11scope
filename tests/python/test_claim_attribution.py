@@ -94,8 +94,14 @@ def _derived_unit_sites(changelog, notes, kilimits):
         nxt = re.search(rf"(?ms)^{re.escape(heading)}\n.*?(?=^## )", kilimits)
         if nxt:
             break
+    # KI sections of releases after 0.7.3 hold no 0.7.2 units.
+    later = [found for found in (
+        re.search(rf"(?ms)^{re.escape(heading)}\n.*?(?=^## )", kilimits)
+        for heading in ("## Known limitations in 0.8.1",)) if found]
     for found in re.finditer(r"(?m)^### (KI-\d+):", kilimits):
         if nxt and nxt.start() <= found.start() < nxt.end():
+            continue
+        if any(sect.start() <= found.start() < sect.end() for sect in later):
             continue
         sites[found.group(1)] = "docs/known-limitations.md:%d" % (
             kilimits.count("\n", 0, found.start()) + 1)
@@ -500,6 +506,31 @@ class ClaimAttributionV073(unittest.TestCase):
                     self.assertTrue(site.startswith("docs/releases/v0.7.3.md:"), msg=unit)
             table = {u: s for u, s in table.items() if not u.startswith("notes:")}
         self.assertEqual(derived, table)
+
+    def test_later_release_ki_is_no_072_or_073_unit(self):
+        # A KI in a release section after 0.7.3 belongs to neither
+        # table: the 0.7.2 rules skip it like the 0.7.3 section, and
+        # the 0.7.3 rules read only their own section.
+        checker = load_checker()
+        changelog, _, kilimits = self._texts()
+        notes72 = (ROOT / "docs" / "releases" / "v0.7.2.md").read_text(encoding="utf-8")
+        self.assertEqual(kilimits.count("## Known limitations in 0.8.1\n"), 1)
+        probe = kilimits.replace(
+            "## Known limitations in 0.8.1\n",
+            "## Known limitations in 0.8.1\n\n### KI-97: synthetic later limit\n\n"
+            "plain explanation\n", 1)
+        self.assertIn("### KI-97:", probe)
+        units72, errs72 = checker["extract_units_from_texts"](changelog, notes72, probe)
+        self.assertEqual(errs72, [])
+        self.assertNotIn("KI-97", units72)
+        units73, errs73 = checker["extract_units_v073_from_texts"](changelog, None, probe)
+        self.assertEqual(errs73, [])
+        self.assertNotIn("KI-97", units73)
+        self.assertNotIn("KI-97", _derived_unit_sites(changelog, notes72, probe))
+        # Control: the same entry under an unlisted heading is a 0.7.2 unit.
+        control = probe.replace("## Known limitations in 0.8.1\n", "## Elsewhere\n", 1)
+        units_control, _ = checker["extract_units_from_texts"](changelog, notes72, control)
+        self.assertIn("KI-97", units_control)
 
     def test_extraction_is_scoped_and_fail_closed(self):
         checker = load_checker()

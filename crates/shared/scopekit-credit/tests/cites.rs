@@ -71,7 +71,7 @@ fn cite_misanchors_are_caught() {
     assert!(
         stdout
             .lines()
-            .any(|line| line == "cites self-test OK kills=30 passes=12"),
+            .any(|line| line == "cites self-test OK kills=31 passes=14"),
         "self-test reports its tally:\n{stdout}"
     );
 }

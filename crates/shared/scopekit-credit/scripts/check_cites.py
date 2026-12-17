@@ -71,6 +71,11 @@ NEEDLE_HEADER = "\n".join(
 # entry that matches nothing is stale and fails.
 CITE_ALLOWLIST: dict[str, str] = {}
 
+# A bare identifier needle shorter than this matches too many lines
+# (`new`, `work`): it must carry its declaration or use shape instead.
+WEAK_NEEDLE = 6
+BARE_NEEDLE = re.compile(r"\w+")
+
 SPAN = re.compile(r"`([^`]*)`")
 CITE = re.compile(r"([A-Za-z_][\w./-]*\.rs):(.+)")
 BARE = re.compile(r"[A-Za-z_][\w./-]*\.rs")
@@ -416,6 +421,12 @@ def load_needles(path: str) -> tuple[list[tuple], list[str]]:
             if not needle.strip():
                 failures.append(
                     f"cite-fail\t{doc}:{no}\t`{span}`\tcite-needle-empty"
+                )
+                continue
+            if BARE_NEEDLE.fullmatch(needle) and len(needle) < WEAK_NEEDLE:
+                failures.append(
+                    f"cite-fail\t{doc}:{no}\t`{span}`\tcite-needle-weak"
+                    f" needle={needle!r}"
                 )
                 continue
             rows.append((key, needle))
@@ -783,9 +794,10 @@ def run_self_test() -> int:
         print("\n".join(failures))
         return 1
     # Kills: 20 cite red-set rows, 7 needle red-set rows, 2 --fix
-    # refusals and the respelled-rekey refusal. Passes: 5 cite controls,
-    # 3 green needle lines, 3 --fix moves and the moved-lines rekey.
-    print("cites self-test OK kills=30 passes=12")
+    # refusals, the respelled-rekey refusal and the weak needle. Passes:
+    # 5 cite controls, 3 green needle lines, 3 --fix moves, the
+    # moved-lines rekey, the short qualified and the six-character needle.
+    print("cites self-test OK kills=31 passes=14")
     return 0
 
 
@@ -903,6 +915,19 @@ def needle_self_test(root: str, scope: list[str], tree: list[str],
     )
     if left != ["FIX.md:4", "FIX.md:5"]:
         failures.append(f"self-test: after --fix the reds are {left}")
+    # A bare five-character needle (`_work`) is refused at load; a
+    # qualified one as short (`fn w(`) and a bare six-character one load.
+    tsv = os.path.join(root, crate, "weak.tsv")
+    with open(tsv, "w", encoding="utf-8") as handle:
+        handle.write("NEEDLE.md\t1\tsrc/alpha.rs:20\t1\t0\t_work\n"
+                     "NEEDLE.md\t2\tsrc/alpha.rs:20\t1\t0\tfn w(\n"
+                     "NEEDLE.md\t3\tsrc/alpha.rs:20\t1\t0\thelper\n")
+    loaded, bad = load_needles(tsv)
+    weak = [["NEEDLE.md:1", "cite-needle-weak needle='_work'"]]
+    if [line.split("\t")[1:4:2] for line in bad] != weak:
+        failures.append(f"self-test: weak needle verdicts {bad}")
+    if [needle for _, needle in loaded] != ["fn w(", "helper"]:
+        failures.append(f"self-test: qualified needle did not load: {loaded}")
     return failures
 
 

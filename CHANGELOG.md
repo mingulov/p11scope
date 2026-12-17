@@ -172,11 +172,13 @@ versioned separately and are opaque, exact dispatch keys.
   0.8.2.
 - A provider first loaded after per-key tracking starts still gets
   no per-key rows in that run. See
-  [KI-48](docs/known-limitations.md#ki-48). Still applies in 0.8.1.
+  [KI-48](docs/known-limitations.md#ki-48), listed under 0.7.3.
+  Still applies in 0.8.1.
 - Chromium client-certificate signing captures still report
   `discovery_truncated` and read PARTIAL; some heavily loaded Firefox
   runs do too. Counts stay exact. See
-  [KI-49](docs/known-limitations.md#ki-49). Planned fix: 0.9.0.
+  [KI-49](docs/known-limitations.md#ki-49), listed under 0.7.3.
+  Planned fix: 0.9.0.
 - The [v0.7.2 limits](docs/known-limitations.md#known-limitations-in-072)
   not fixed above still apply.
 

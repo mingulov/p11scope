@@ -255,6 +255,8 @@ sudo install -m 0755 target/x86_64-unknown-linux-musl/release/p11scope /usr/loca
 the provider with `dlopen`, so it is dynamically linked and must match the
 provider's C library: build it on (or in a container of) a glibc system for
 glibc providers, and on a musl system such as Alpine for musl providers.
+The musl build needs `libgcc_s.so.1` at run time; on Alpine install it
+with `apk add libgcc`.
 
 ```sh
 ./scripts/cargo.sh +1.99.1 build --locked --release -p p11scope-discover

@@ -1738,8 +1738,8 @@ unobserved_windows?}`:
   with `reason` exactly `pre_attach`, `late_discovery`,
   `mapped_unattached`, `health_loss`, or `scope_uncertain`; absent
   means undisclosed (never-mapped pre-arm, unattached modules), and
-  an explicitly empty list reads as exact only with an R2-D1-6 proof
-  behind it. Key presence never proves exactness. Inventory emits
+  an explicitly empty list reads as exact only with a witness-ordering
+  or pause-gate proof behind it. Key presence never proves exactness. Inventory emits
   only `pre_attach` and `mapped_unattached` window reasons;
   `late_discovery` is Detailed-only, and `health_loss`/`scope_uncertain`
   appear as `ended_by`, never as window reasons, on this lane.
@@ -1750,7 +1750,7 @@ ends at the run's end (`scope_end` or `stop`) with no arm instant and
 no attach instant; on the
 native lane the declared set attaches and arms without any mapping
 (`mapped` false, `armed`, `since`/`attached_at` set). Attached modules
-without an R2-D1-6 proof always disclose their
+without a witness-ordering or pause-gate proof always disclose their
 `[scope_start_ns, attached_at_ns]` window with reason `pre_attach`;
 inventory has no exactness producer, so a quiet pre-armed interval is
 a stated watch interval, not proven-exact coverage. Refusals and

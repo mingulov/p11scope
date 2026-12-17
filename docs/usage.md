@@ -878,7 +878,7 @@ rather than the file's proved exports, and every unlisted provider
 stay outside the capture and read as unknown, never as zero calls.
 Per-module records keep the literal `uncorroborated` label (no scan
 ran). A listed module counts toward `discovery_uncorroborated`
-exactly when its pre-attach coverage is unproven — no R2-D1-6
+exactly when its pre-attach coverage is unproven — no
 witness-ordering proof (`profile`/`trace`) and no pause-gate proof
 (`run`) — and then also files a named `modules_skipped` gap, so the
 capture reads `PARTIAL` with both causes named. A never-mapped watch

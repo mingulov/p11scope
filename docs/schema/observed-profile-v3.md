@@ -784,7 +784,8 @@ endpoint attached. `unobserved_windows` is a list of
 `{start_ns, end_ns, reason}` with `reason` exactly `pre_attach`,
 `late_discovery`, `mapped_unattached`, `health_loss`, `scope_uncertain`,
 or `coverage_retired`; absent means undisclosed, and an explicitly empty
-list reads as exact only with an R2-D1-6 proof behind it. Key presence
+list reads as exact only with a witness-ordering or pause-gate proof
+behind it. Key presence
 never proves exactness. A `coverage_retired` window opens on each
 retired module when a mid-capture global retirement detaches live
 attached counting probes with no same-apply reattach, unless the
@@ -872,8 +873,8 @@ getter rather than the file's proved exports, and every unlisted
 provider are outside the capture and stay unknown, not zero. Listed
 modules keep the literal `uncorroborated` corroboration label (no scan
 ran). The `discovery_uncorroborated` count carries a listed module
-exactly when it has no real attach proof — an R2-D1-6 witness
-ordering proof (`profile`/`trace`) or a pause-gate proof (`run`),
+exactly when it has no real attach proof — a witness-ordering
+proof (`profile`/`trace`) or a pause-gate proof (`run`),
 each published as the explicitly empty `unobserved_windows` list —
 and such a module also files one named `modules_skipped` gap at
 capture end, so unproven pre-attach coverage reads `PARTIAL` under

@@ -30,6 +30,8 @@ stub-object-attributes = []
 skip-attribution = []
 # Internal, bounded stderr metadata for one PID/Singles exec diagnostic.
 h6-reexec-diagnostic = []
+# Private paired builds for the static getter cells. No CLI output changes.
+getter-read-sites = ["p11scope-ebpf-common/getter-read-sites"]
 
 [dependencies]
 anyhow = "1"

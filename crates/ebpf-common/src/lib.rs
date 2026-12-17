@@ -2242,6 +2242,9 @@ unsafe impl aya::Pod for Event {}
 #[cfg(feature = "user")]
 unsafe impl aya::Pod for FunctionNameKey {}
 
+#[cfg(any(test, feature = "getter-read-sites"))]
+pub mod getter_reads;
+
 #[cfg(test)]
 mod tests {
     use super::*;

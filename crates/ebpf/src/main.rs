@@ -396,6 +396,26 @@ static DISCOVERY_STATE: HashMap<StateKey, StartState> = HashMap::with_max_entrie
 #[map]
 static COUNTERS: PerCpuArray<u64> = PerCpuArray::with_max_entries(DISCOVERY_COUNTER_CELLS, 0);
 
+// Only the opt-in Detailed test object owns these finite counts. Keep
+// COUNTERS, the discovery ring and every provider read unchanged.
+#[cfg(feature = "getter-read-sites")]
+#[map]
+static GETTER_READS: Array<u64> =
+    Array::with_max_entries(p11scope_ebpf_common::getter_reads::CELLS, 0);
+
+macro_rules! failed_read {
+    ($kind:expr, $site:ident $(, $ordinal:expr)?) => {{
+        #[cfg(feature = "getter-read-sites")]
+        {
+            use p11scope_ebpf_common::getter_reads::{cell, Site};
+            let key = cell($kind, Site::$site) $(+ $ordinal as u32)?;
+            if let Some(value) = GETTER_READS.get_ptr_mut(key) {
+                counter_add(value, 1);
+            }
+        }
+    }};
+}
+
 #[cfg(not(feature = "inventory-only"))]
 #[map]
 static PAUSE_PIDS: HashMap<PauseKey, u64> = HashMap::with_max_entries(1, 0);
@@ -1062,6 +1082,7 @@ fn classify_direct_interface(
     selection: &SelectionTransport,
 ) {
     let Some(layout) = selection_layout(selection) else {
+        failed_read!(record_meta as u8, DirectLayout);
         bump_discovery_counter(DISCOVERY_COUNTER_EXPORT_BOUNDED_READ_FAILURES);
         return;
     };
@@ -1072,6 +1093,11 @@ fn classify_direct_interface(
     let mut name_class = DISCOVERY_NAME_NA;
 
     if address == 0 {
+        // The indirect caller already classified its output word.
+        #[cfg(feature = "getter-read-sites")]
+        if record_meta as u8 == DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN {
+            failed_read!(record_meta as u8, NullOutput);
+        }
         name_class = DISCOVERY_NAME_UNREADABLE;
         read_failed = true;
         interface_unreadable = true;
@@ -1094,6 +1120,7 @@ fn classify_direct_interface(
                         )
                     };
                     if read < 0 {
+                        failed_read!(record_meta as u8, ReturnedName);
                         name_class = DISCOVERY_NAME_UNREADABLE;
                         read_failed = true;
                     } else if read == 8 && bytes[..8] == *b"PKCS 11\0" {
@@ -1104,6 +1131,7 @@ fn classify_direct_interface(
                 }
             }
             Err(_) => {
+                failed_read!(record_meta as u8, Interface);
                 name_class = DISCOVERY_NAME_UNREADABLE;
                 read_failed = true;
                 interface_unreadable = true;
@@ -1136,16 +1164,27 @@ fn classify_indirect_interface(
     selection: &SelectionTransport,
 ) {
     let Some(layout) = selection_layout(selection) else {
+        failed_read!(record_meta as u8, IndirectLayout);
         bump_discovery_counter(DISCOVERY_COUNTER_EXPORT_BOUNDED_READ_FAILURES);
         return;
     };
     let interface_address = if pp_interface == 0 {
+        failed_read!(record_meta as u8, NullOutput);
         0
     } else {
         let address = pp_interface;
         match read_word(address, layout) {
-            Ok(pointer) => pointer,
-            Err(_) => 0,
+            Ok(pointer) => {
+                #[cfg(feature = "getter-read-sites")]
+                if pointer == 0 {
+                    failed_read!(record_meta as u8, NullOutput);
+                }
+                pointer
+            }
+            Err(_) => {
+                failed_read!(record_meta as u8, OutputWord);
+                0
+            }
         }
     };
     classify_direct_interface(
@@ -1160,6 +1199,7 @@ fn classify_indirect_interface(
 #[inline(never)]
 fn emit_export(payload: &ExportPayload, scope: &ScopeAuth) {
     let Some(layout) = selection_layout(&payload.selection) else {
+        failed_read!(payload.record_meta as u8, ExportLayout);
         bump_discovery_counter(DISCOVERY_COUNTER_EXPORT_BOUNDED_READ_FAILURES);
         return;
     };
@@ -1188,6 +1228,7 @@ fn emit_export(payload: &ExportPayload, scope: &ScopeAuth) {
         if interface_unreadable {
             selection_version_class = DISCOVERY_VERSION_UNREADABLE;
         } else if payload.table_ptr == 0 {
+            failed_read!(kind, NullTable);
             read_failed = true;
         } else {
             read_version = true;
@@ -1215,6 +1256,7 @@ fn emit_export(payload: &ExportPayload, scope: &ScopeAuth) {
                 }
             }
             Err(_) => {
+                failed_read!(kind, TableHeader);
                 if selection.binding_id != 0 {
                     selection_version_class = DISCOVERY_VERSION_UNREADABLE;
                 }
@@ -1238,6 +1280,7 @@ fn emit_export(payload: &ExportPayload, scope: &ScopeAuth) {
             .checked_add(layout.word_bytes() as u64)
             .and_then(|base| base.checked_add(slot_index as u64 * layout.word_bytes() as u64))
         else {
+            failed_read!(kind, SlotAddress);
             read_failed = true;
             break;
         };
@@ -1247,6 +1290,7 @@ fn emit_export(payload: &ExportPayload, scope: &ScopeAuth) {
                 // make LLVM reload the spilled index in Inventory.
                 let slot_index = core::hint::black_box(slot_index);
                 if slot_index >= 104 {
+                    failed_read!(kind, SlotBounds);
                     read_failed = true;
                     break;
                 }
@@ -1265,6 +1309,7 @@ fn emit_export(payload: &ExportPayload, scope: &ScopeAuth) {
                 completed += 1;
             }
             Err(_) => {
+                failed_read!(kind, TableSlot, slot_index);
                 read_failed = true;
                 break;
             }
@@ -1352,7 +1397,13 @@ fn classify_export(args: &ExportArgs, scope: &ScopeAuth, layout: LinuxLayout) {
     let mut read_failed = false;
     let table_ptr = match read_word(args.address, layout) {
         Ok(pointer) if pointer != 0 => pointer,
-        _ => {
+        _failed => {
+            #[cfg(feature = "getter-read-sites")]
+            if _failed.is_err() {
+                failed_read!(args.kind, OutputWord);
+            } else {
+                failed_read!(args.kind, NullOutput);
+            }
             read_failed = true;
             0
         }
@@ -1452,6 +1503,7 @@ fn classify_selection_name(pointer: u64) -> u8 {
         )
     };
     if read < 0 {
+        failed_read!(DISCOVERY_KIND_INTERFACE_RETURN, RequestName);
         bump_discovery_counter(DISCOVERY_COUNTER_EXPORT_BOUNDED_READ_FAILURES);
         DISCOVERY_NAME_UNREADABLE
     } else if read == 8 && bytes[..8] == *b"PKCS 11\0" {
@@ -1468,6 +1520,7 @@ fn classify_selection_version(pointer: u64) -> u8 {
     match unsafe { helpers::bpf_probe_read_user(pointer as *const [u8; 2]) } {
         Ok([major, minor]) => discovery_version_class(major, minor),
         Err(_) => {
+            failed_read!(DISCOVERY_KIND_INTERFACE_RETURN, RequestVersion);
             bump_discovery_counter(DISCOVERY_COUNTER_EXPORT_BOUNDED_READ_FAILURES);
             DISCOVERY_VERSION_UNREADABLE
         }
@@ -1533,6 +1586,7 @@ fn function_list_entry_impl(ctx: ProbeContext) -> u32 {
             discard_export_state(&key);
         }
         bump_discovery_counter(DISCOVERY_COUNTER_EXPORT_BOUNDED_READ_FAILURES);
+        failed_read!(DISCOVERY_KIND_FUNCTION_LIST_RETURN, Argument0);
         return 0;
     };
     insert_export_state(
@@ -1621,11 +1675,21 @@ fn interface_list_entry_impl(ctx: ProbeContext) -> u32 {
         bump_evidence(EVIDENCE_ABI_REFUSALS);
         return 0;
     };
-    let (Ok(arg0), Ok(arg1)) = (arg_u64(&ctx, 0, layout), arg_u64(&ctx, 1, layout)) else {
+    let args = (arg_u64(&ctx, 0, layout), arg_u64(&ctx, 1, layout));
+    let (Ok(arg0), Ok(arg1)) = args else {
         if let Some(key) = export_state_key(&ctx) {
             discard_export_state(&key);
         }
         bump_discovery_counter(DISCOVERY_COUNTER_EXPORT_BOUNDED_READ_FAILURES);
+        #[cfg(feature = "getter-read-sites")]
+        {
+            if args.0.is_err() {
+                failed_read!(DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN, Argument0);
+            }
+            if args.1.is_err() {
+                failed_read!(DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN, Argument1);
+            }
+        }
         return 0;
     };
     insert_export_state(
@@ -1678,6 +1742,7 @@ fn interface_list_return_impl(ctx: RetProbeContext) -> u32 {
         return 0;
     }
     let Ok(count) = read_word(state.arg1, layout) else {
+        failed_read!(DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN, ListCount);
         bump_discovery_counter(DISCOVERY_COUNTER_EXPORT_BOUNDED_READ_FAILURES);
         return 0;
     };
@@ -1697,6 +1762,7 @@ fn interface_list_return_impl(ctx: RetProbeContext) -> u32 {
         .and_then(|address| target_word_end(address, layout))
         .is_none()
     {
+        failed_read!(DISCOVERY_KIND_INTERFACE_LIST_ELEMENT_RETURN, ListExtent);
         bump_discovery_counter(DISCOVERY_COUNTER_EXPORT_BOUNDED_READ_FAILURES);
         return 0;
     }
@@ -1862,16 +1928,32 @@ fn interface_entry_impl(ctx: ProbeContext) -> u32 {
     if scope.flags & FLAG_POLICY_AGGREGATE != 0 {
         return 0;
     }
-    let (Ok(name), Ok(version), Ok(pp_interface), Ok(flags)) = (
+    let args = (
         arg_u64(&ctx, 0, layout),
         arg_u64(&ctx, 1, layout),
         arg_u64(&ctx, 2, layout),
         arg_u64(&ctx, 3, layout),
-    ) else {
+    );
+    let (Ok(name), Ok(version), Ok(pp_interface), Ok(flags)) = args else {
         if let Some(key) = selection_state_key(&ctx) {
             discard_export_state(&key);
         }
         bump_discovery_counter(DISCOVERY_COUNTER_EXPORT_BOUNDED_READ_FAILURES);
+        #[cfg(feature = "getter-read-sites")]
+        {
+            if args.0.is_err() {
+                failed_read!(DISCOVERY_KIND_INTERFACE_RETURN, Argument0);
+            }
+            if args.1.is_err() {
+                failed_read!(DISCOVERY_KIND_INTERFACE_RETURN, Argument1);
+            }
+            if args.2.is_err() {
+                failed_read!(DISCOVERY_KIND_INTERFACE_RETURN, Argument2);
+            }
+            if args.3.is_err() {
+                failed_read!(DISCOVERY_KIND_INTERFACE_RETURN, Argument3);
+            }
+        }
         return 0;
     };
     let request_name_class = classify_selection_name(name);

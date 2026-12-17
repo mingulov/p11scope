@@ -1,34 +1,18 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! Live cells for getter-only manifests: a statically linked program
-//! (`tests/fixtures/manifest-getter/static_getter_app.c`) embeds a
-//! provider and exports no PKCS#11 symbol. `scripts/getter-manifest.py`
-//! writes a manifest naming only the getters, by file offset from the
-//! program's own symbol table. `p11scope profile --pid --manifest` then
-//! hooks the getters, reads the tables they return at run time, and must
-//! count every table call exactly, under standard-layout names (marked
-//! not proven), with each call reached through
-//! either table counted once. A third cell lets the calls follow the
-//! getter's return at once: they race the table attach, and the report
-//! must name that window (`unprotected_live_windows`) rather than read
-//! exact. A dynamically linked build of the same program (it embeds the
-//! provider and still exports nothing) runs under `--cgroup`: the scope
-//! leaves a provider-free process unarmed, so the getter waits for its
-//! loader to arm on the next scan and attaches under it. One cell takes
-//! the helper's default output (all three getters). One cell lets the
-//! program fetch its tables before the capture: the memory scan of the
-//! manifest's program object must find them and count every call. One
-//! cell builds the provider as a shared object exporting no PKCS#11
-//! symbol, which a `p11scope run` child dlopens after the capture began.
+//! Live tests of getter-only manifests. The static_getter_app.c fixture
+//! embeds a provider with no PKCS#11 exports. scripts/getter-manifest.py
+//! supplies getter offsets from the program's symbol table. Profile must
+//! count each gated call once across both tables, with layout unproven.
+//! The ungated case requires an explicit unprotected_live_windows gap.
+//! Variants cover the default three getters, tables fetched before capture
+//! (memory scan), dynamic cgroup loader arming and late dlopen under a
+//! named PID or an owned child.
 //!
-//! Sync: the program prints the addresses its tables hand out, and the
-//! cell waits until each of them reads back as a breakpoint byte through
-//! `/proc/<pid>/mem` (the kernel's uprobe) before it releases the calls.
-//! The one sleep keeps the program alive after its calls so the
-//! observer drains the getter's return before the exit (see `settle`). Root BPF lane, run serially through
-//! `scripts/run-privileged-lib-tests.sh`; spawns the real observer
-//! (`P11SCOPE_E2E_OBSERVER`, else the `p11scope` sibling of the test
-//! binary). Prints GETTER_CELL lines.
+//! The fixture waits for breakpoints on the published targets before
+//! releasing gated calls and stays alive through return drain (settle).
+//! Run serially via scripts/run-privileged-lib-tests.sh with the real
+//! observer (P11SCOPE_E2E_OBSERVER or the p11scope sibling).
 
 use crate::fixture_guard::DieWithParent as _;
 use crate::manifest_getter_failure_records::{
@@ -475,12 +459,9 @@ fn run_cell(tag: &str, getters: &[&str], mode: &str, gated: bool, scope: CellSco
     run_cell_with(tag, getters, mode, gated, scope, false, &[], &[])
 }
 
-/// `prefetch`: the program calls its getters and fetches its tables
-/// before the capture starts, so no getter returns while it runs; the
-/// memory scan of the manifest's program object must find the tables
-/// and count every table call exactly, with no unreturned-getter cause.
-/// `extra_causes`/`extra_skips` name what the cell's shape honestly
-/// adds to the attach window.
+/// With `prefetch`, the memory scan must find both pre-capture tables
+/// and count every call without an unreturned-getter cause. The extra
+/// causes and skips are the cell-specific additions to the attach window.
 #[allow(clippy::too_many_arguments)]
 fn run_cell_with(
     tag: &str,
@@ -566,12 +547,12 @@ fn run_cell_with(
         .stdout(log_file.try_clone()?)
         .stderr(log_file)
         .die_with_parent();
-    // The hook-attach receipts print only under the explicit opt-in
-    // switch (never under `-v`): every getter cell sets it, the cgroup
-    // cell gates on the per-offset lines.
+    // The cgroup cell gates on per-offset receipts, enabled only by this opt-in.
     command.env("P11SCOPE_CAPTURE_DIAGNOSTICS", "1");
     let mut child = command.spawn().context("spawning the observer")?;
-    let result = (|| -> Result<(serde_json::Value, String)> {
+    #[cfg(feature = "getter-read-sites")]
+    let mut watch = None;
+    let result = (|| -> Result<_> {
         wait_for_text(&log, "p11scope: capturing:", &mut child)?;
         // Every hooked getter is probed before the program calls one: a
         // cgroup capture attaches them only after its loader armed.
@@ -587,6 +568,11 @@ fn run_cell_with(
             }
         }
         wait_for_getter_hooks(&mut child, &app_path, &getter_offsets, &log)?;
+        #[cfg(feature = "getter-read-sites")]
+        {
+            use crate::manifest_getter_failure_records::read_sites;
+            watch = read_sites::for_cell(scope == CellScope::StaticPid, gated, prefetch, &child)?;
+        }
         let published = match &prefetched {
             Some(published) => published.clone(),
             None => {
@@ -634,6 +620,10 @@ fn run_cell_with(
         println!("GETTER_CELL {tag} observer {status}");
         ensure!(status.success(), "profile exited {status}: {}", tail(&log));
         let report: serde_json::Value = serde_json::from_slice(&std::fs::read(&report)?)?;
+        #[cfg(feature = "getter-read-sites")]
+        let reads = watch.take().map(|w| w.finish());
+        #[cfg(not(feature = "getter-read-sites"))]
+        let reads = None;
         let judged = JudgedCell {
             tag,
             report: &report,
@@ -641,6 +631,7 @@ fn run_cell_with(
             manifest: &manifest,
             log: &log,
             keep_dir: &keep,
+            reads: reads.as_ref(),
         };
         check_counts(&judged, |name| {
             // The getters are probed from the start; only table calls can
@@ -649,14 +640,18 @@ fn run_cell_with(
             let getter = hooked.contains(&name);
             (gated || getter, prefetch && getter)
         })?;
-        Ok((report, done))
+        Ok((report, done, reads))
     })();
     if result.is_err() {
         let _ = child.kill();
         let _ = child.wait();
+        #[cfg(feature = "getter-read-sites")]
+        if let Some(watch) = watch {
+            watch.keep_interrupted(&keep, tag);
+        }
         println!("GETTER_CELL {tag} observer log:\n{}", tail(&log));
     }
-    let (report, done) = result?;
+    let (report, done, reads) = result?;
     drop(app);
     drop(cgroup);
     let judged = JudgedCell {
@@ -666,6 +661,7 @@ fn run_cell_with(
         manifest: &manifest,
         log: &log,
         keep_dir: &keep,
+        reads: reads.as_ref(),
     };
     // Only the cgroup cell rebuilds mid-capture (its program exits
     // while observed), so only it can take the characterized vacuous
@@ -957,6 +953,7 @@ fn privileged_getter_manifest_counts_a_later_dlopen_under_a_named_pid() -> Resul
             manifest: &manifest,
             log: &log,
             keep_dir: &keep,
+            reads: None,
         };
         check_counts(&judged, |_| (true, false))?;
         Ok((report, done))
@@ -980,6 +977,7 @@ fn privileged_getter_manifest_counts_a_later_dlopen_under_a_named_pid() -> Resul
         manifest: &manifest,
         log: &log,
         keep_dir: &keep,
+        reads: None,
     };
     check_evidence(&judged, &["loader_discovery"], &[])
 }
@@ -1094,6 +1092,7 @@ fn privileged_getter_manifest_counts_a_later_dlopen_in_a_run_child() -> Result<(
             manifest: &manifest,
             log: &log,
             keep_dir: &keep,
+            reads: None,
         };
         check_counts(&judged, |_| (true, false))?;
         Ok((report, done))
@@ -1111,6 +1110,7 @@ fn privileged_getter_manifest_counts_a_later_dlopen_in_a_run_child() -> Result<(
         manifest: &manifest,
         log: &log,
         keep_dir: &keep,
+        reads: None,
     };
     check_evidence(&judged, &[], &[])
 }

@@ -944,13 +944,13 @@ fn build_variant_with_proof(
             _ => unreachable!("bank proof builds only counter flavors"),
         });
     }
-    // P0-only ship vehicle: the Detailed object alone carries attribute
-    // adapters, so only it takes the stub feature for those. Inventory
-    // flavors compile the adapters out and are unaffected either way —
-    // except that P0 inventory flavors take the stub feature to omit
-    // the keymeta Task 7 info pair (exact 12-program list, spec
-    // §17.4). Counter flavors never take the stub feature, so bank
-    // bytes stay identical.
+    if cfg!(feature = "getter-read-sites")
+        && matches!(flavor, BpfFlavor::Detailed)
+        && bank_proof == BankProof::None
+    {
+        features.push("getter-read-sites");
+    }
+    // P0 stubs Detailed attributes and omits the Inventory info pair (§17.4).
     if stub_object_attributes
         && !flavor.counters()
         && matches!(
@@ -969,9 +969,7 @@ fn build_variant_with_proof(
     if small_discovery_ring {
         features.push("small-discovery-ring");
     }
-    // Coverage instrumentation is host-only: strip it before forwarding to
-    // the freestanding BPF target, which has no profiler runtime (SYSPLAN
-    // residual F-40). A no-op for ordinary builds, which carry no such flags.
+    // Freestanding BPF has no profiler runtime. Keep coverage host-only.
     let mut flags = strip_coverage_flags(&env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default());
     let mut append_flag = |flag: &str| {
         if !flags.is_empty() {

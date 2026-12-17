@@ -6,7 +6,24 @@ All notable changes to p11scope are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/). Report schema identifiers are
 versioned separately and are opaque, exact dispatch keys.
 
-## [Unreleased]
+## [0.8.1] - UNRELEASED
+
+### Added
+
+- `--module-only <provider.so>` (repeatable; `profile`, `trace` and
+  `run`) observes exactly the listed provider files and does no
+  process scanning. Any process in the capture's scope that maps a
+  listed file is observed, including processes started after the
+  capture began, with `--system`, `--pid` or `--cgroup`. Under `run`
+  the listed files are attached before the started command is
+  released. A provider that is not listed is not observed and reads
+  unknown, never zero; a copy of a listed file at another path or on
+  another mount is not covered. The startup line names the mode and
+  the report carries `discovery_mode: "module-only"`. It cannot be
+  combined with `--module`, `--prearm-module`, `--manifest`,
+  `--max-scan-pids` or `--track-short-lived`, and is not available
+  on `inventory`, `inspect` or `doctor`. See the
+  [operator's guide](docs/usage.md#observing-only-listed-providers-with---module-only).
 
 ### Changed
 
@@ -19,16 +36,97 @@ versioned separately and are opaque, exact dispatch keys.
   tick's remaining views were deferred to the next tick` and `tick
   admission window exhausted; pending new processes were deferred to
   the next tick`.
+- Six internal library crates (process files, work budgets, cgroups,
+  held files, kernel probe attachment and file identity) are added
+  to the source tree beside the observer, each tested against the
+  observer's own code. The shipped binaries do not use them yet, so
+  they change no behaviour. CI now compares p11scope with
+  pkcs11-check 0.3.5 and requires equal per-function call counts in
+  one run; other CI and test fixes ride along invisibly.
 
 ### Fixed
 
-- A setup call observed exactly once with weak timing evidence (the
-  possible setup seed) is now excluded from inventory counts instead
-  of counted: each exclusion discloses through a counted
-  `unproven setup seed excluded` gap naming the module (or the
-  candidate count when no single module resolved). An edged count
-  covers only proven calls; when the caller wins no edge the commit
-  fold still subsumes the call and the gap discloses the decision.
+- A stuck file read no longer hangs `inventory`. Before, a read that
+  never returned (for example on a hung filesystem) kept the run
+  waiting with no report until it was killed. Work that stops making
+  progress past the deadline is now abandoned after a short grace;
+  the run ends with the passes it finished and the gap
+  `collection abandoned (wedged worker)`. Slow work that is still
+  making progress is not cut off.
+- `inventory --system --key-operations` no longer stops attributing
+  key operations for the rest of a run. With Firefox client-certificate
+  signing and many tabs opening and closing, attribution could get
+  stuck and later signs were lost without a gap. It now always
+  resumes, or ends the affected window with a counted, named loss.
+- `--cgroup` captures with several cgroups no longer pause
+  identity sampling of a process for 60 seconds when the cgroups
+  share one read budget; the sample continues on the next pass.
+- On a busy host, a provider in a process whose first look-up timed
+  out could be missed for the whole run with no gap. The process is
+  now looked at again on the next pass, and any process that is
+  never looked at gets a per-process `maps attribution` gap.
+- Calls completed just before stop on a very busy host are no longer
+  left out without a gap: the final sweep at stop reports exact only
+  when it finishes completely, and otherwise names the missing part
+  as a gap with lossy counts. This fixes
+  [KI-21](docs/known-limitations.md#ki-21).
+- `--provider-info` no longer drops provider, token or mechanism
+  facts that could not be read without saying so: each one counts the
+  new named gap `info_fact_unavailable`. This fixes
+  [KI-23](docs/known-limitations.md#ki-23).
+- A short-lived process that started using a provider while
+  p11scope was attaching could be counted one call too high: its
+  first setup call, which p11scope never counts, was counted. When
+  the timing cannot prove whether that single call came before the
+  attach, the call is now left out and the counted gap
+  `unproven setup seed excluded` names the module (or the number of
+  candidate modules when no single one is known). A process that made
+  more than one call in that moment is still counted in full and can
+  still read one too high; see
+  [System-wide captures stay PARTIAL under process churn](docs/known-limitations.md#system-wide-captures-stay-partial-under-process-churn).
+- In key-operation tracking, one brief kernel time-limit hit while
+  checking a provider's loaded files no longer switches off
+  key-operation coverage for the rest of the run: it now counts as a
+  gap for that one item and is retried on the next pass. An empty or
+  unreadable process memory listing is no longer read as "provider
+  not loaded".
+- When key-operation coverage is switched off for a run, a stderr
+  line `p11scope: semantic coverage failed: <cause>` now names which
+  read failed.
+- In `--counter-mode` captures, one lost call no longer freezes the
+  whole counter view with the wrong cause `bank_routing`: each lost
+  call is counted under its own named cause and the counters keep
+  updating. A counter-mode capture on a host with very many possible
+  CPUs (about 233 or more) no longer fails to start while it is
+  within the memory cap.
+- Kernel-side evidence counters no longer miss increments when calls
+  run at the same time on several CPUs. A thread that exits in the
+  middle of a provider call no longer leaves kernel table rows
+  behind (in long runs these could fill up and make later calls
+  lose detail); provider-info calls still open at thread exit are
+  counted as a gap.
+- A provider that is detached and later attached again under a new
+  slot no longer leaves its detach-window summary open for the rest
+  of the run with too few episodes and a frozen longest gap.
+- Providers whose function table is found through a getter call no
+  longer read PARTIAL with `discovery unavailable` because the
+  memory page holding the table had not been read in yet; p11scope
+  now reads those pages in before attaching.
+- Six silent wrong outputs:
+  - `inspect --system --json` reports the admission scope that was
+    actually used instead of always `shared`;
+  - `inspect` no longer shows the other overlay layer's digest for a
+    file that exists on one side of an overlay copy-up only (it reads
+    unknown instead);
+  - a context-specific `C_Login` (the re-entered PIN before a
+    signature) no longer clears the slot's login state;
+  - unreadable `C_FindObjects` results are named as a gap instead of
+    dropped, and an asynchronous completion that matches more than
+    one pending operation is refused instead of given to the first;
+  - aggregated per-function rows no longer merge rows that differ in
+    authorization or in the module they belong to;
+  - when a stale `--manifest` entry falls back to a scan, its function
+    selection no longer points at the wrong functions.
 - `p11scope inventory cbom` keeps a v3 profile's declared capture
   scope in the exported CBOM: the JSON `metadata.properties` carry
   `p11scope:scope`, and the concise, verbose and quiet heads name
@@ -37,6 +135,56 @@ versioned separately and are opaque, exact dispatch keys.
   field, and older or reduced inputs without a scope, still
   export as unknown, so a forged scope can no longer pass as
   provenance.
+- Reading provider files is bounded everywhere. Before, opening a
+  very large file (for example a sparse one) on the host during a
+  `--system` capture made p11scope reserve memory for the whole
+  file, so any local user could get the observer killed for lack of
+  memory. No file is skipped for its size: large files are checked
+  from a bounded prefix, and a file that cannot be checked that way
+  is reported under one of five new `learned provider file` skip
+  reasons and counted in the new evidence field `learned_proof_gaps`.
+
+### Known limitations
+
+- `p11scope run` on a heavily overloaded machine (in our test, a
+  4-CPU virtual machine with 8 CPU-burning processes) attaches to the
+  processes of a large, fast-growing process tree too slowly to reach
+  all of them in time. The deferred work is named in the report. See
+  [KI-50](docs/known-limitations.md#ki-50). Planned fix: 0.8.2.
+- When two loads of a provider race on different CPUs, p11scope's
+  early catch of the later load can rarely be lost (about 0.2% of
+  runs in a stress test). It is counted as a refusal in the report,
+  never silent. See [KI-51](docs/known-limitations.md#ki-51).
+  Planned fix: 0.8.2.
+- On a busy host, the calls of one very short-lived child process
+  are occasionally counted for the provider but not attributed to
+  that process: the report shows them as unbound use with the reason
+  that the caller exited. Seen intermittently in a stress test; also
+  in 0.8.0. See [KI-52](docs/known-limitations.md#ki-52).
+- Providers that call their own PKCS#11 functions internally are
+  counted as extra application calls (NSS FIPS mode counts about
+  twice). See [KI-53](docs/known-limitations.md#ki-53).
+  Planned fix: 0.8.2.
+- Rarely, a provider's function table or interface that sits across
+  two adjacent readable memory mappings is missed with no gap naming
+  it; also in 0.8.0. See [KI-54](docs/known-limitations.md#ki-54).
+  Planned fix: 0.8.2.
+- A provider first loaded after per-key tracking starts still gets
+  no per-key rows in that run. See
+  [KI-48](docs/known-limitations.md#ki-48). Still applies in 0.8.1.
+- Chromium client-certificate signing captures still report
+  `discovery_truncated` and read PARTIAL; some heavily loaded Firefox
+  runs do too. Counts stay exact. See
+  [KI-49](docs/known-limitations.md#ki-49). Planned fix: 0.9.0.
+- The [v0.7.2 limits](docs/known-limitations.md#known-limitations-in-072)
+  not fixed above still apply.
+
+### Qualification of this release
+
+The tag identity, hosted CI runs on the tagged commit, toolchain
+versions, artifact hashes and the container digest are recorded here
+after the tag is published; the release notes carry the draft
+[verification record](docs/releases/v0.8.1.md#verification-record).
 
 ## [0.8.0] - 2026-12-14
 

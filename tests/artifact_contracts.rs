@@ -15777,7 +15777,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "v0.7.3, a fix release over v0.7.2, starts per-key tracking on `--system` without `--module`. The list below is current for this release; v0.7.2 added inferred families, creation-template metadata and the `departed_use` fold. Prior entries retain their context.",
+            "v0.8.1, a fix release over v0.8.0, fixes KI-21 and KI-23 and lists its known limits in the 0.8.1 section below. The 0.7.3 and older sections still apply wherever an entry is not marked fixed. v0.8.0 added no new limitation.",
         ],
         evidence: "KL lede",
     },
@@ -15792,7 +15792,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 2,
         parts: &[
-            "v0.8.0 adds no new limitation; the 0.7.3 section below is the newest and applies to 0.8.0.",
+            "v0.7.3, a fix release over v0.7.2, started per-key tracking on `--system` without `--module`; v0.7.2 added inferred families, creation-template metadata and the `departed_use` fold. Prior entries retain their context.",
         ],
         evidence: "KL lede",
     },
@@ -15820,7 +15820,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "<!-- p11scope-known-issues-v1 {\"schema\":\"p11scope/known-issues/v1\",\"issues\":[{\"id\":\"KI-01\",\"test\":true},{\"id\":\"KI-02\",\"test\":true},{\"id\":\"KI-03\",\"test\":true},{\"id\":\"KI-04\",\"test\":true},{\"id\":\"KI-05\",\"test\":false},{\"id\":\"KI-06\",\"test\":true},{\"id\":\"KI-07\",\"test\":false},{\"id\":\"KI-08\",\"test\":true},{\"id\":\"KI-09\",\"test\":false},{\"id\":\"KI-11\",\"test\":false},{\"id\":\"KI-12\",\"test\":false},{\"id\":\"KI-13\",\"test\":false},{\"id\":\"KI-14\",\"test\":false},{\"id\":\"KI-15\",\"test\":false},{\"id\":\"KI-16\",\"test\":false},{\"id\":\"KI-17\",\"test\":false},{\"id\":\"KI-18\",\"test\":false},{\"id\":\"KI-19\",\"test\":false},{\"id\":\"KI-20\",\"test\":false},{\"id\":\"KI-21\",\"test\":false},{\"id\":\"KI-22\",\"test\":false},{\"id\":\"KI-23\",\"test\":false},{\"id\":\"KI-24\",\"test\":false},{\"id\":\"KI-25\",\"test\":true},{\"id\":\"KI-26\",\"test\":false},{\"id\":\"KI-27\",\"test\":false},{\"id\":\"KI-28\",\"test\":true},{\"id\":\"KI-30\",\"test\":false},{\"id\":\"KI-31\",\"test\":false},{\"id\":\"KI-32\",\"test\":false},{\"id\":\"KI-33\",\"test\":false},{\"id\":\"KI-34\",\"test\":false},{\"id\":\"KI-35\",\"test\":false},{\"id\":\"KI-36\",\"test\":false},{\"id\":\"KI-37\",\"test\":false},{\"id\":\"KI-38\",\"test\":false},{\"id\":\"KI-39\",\"test\":false},{\"id\":\"KI-40\",\"test\":false},{\"id\":\"KI-41\",\"test\":false},{\"id\":\"KI-42\",\"test\":false},{\"id\":\"KI-43\",\"test\":false},{\"id\":\"KI-44\",\"test\":false},{\"id\":\"KI-45\",\"test\":false},{\"id\":\"KI-46\",\"test\":true},{\"id\":\"KI-47\",\"test\":true},{\"id\":\"KI-48\",\"test\":false},{\"id\":\"KI-49\",\"test\":false}]} -->",
+            "<!-- p11scope-known-issues-v1 {\"schema\":\"p11scope/known-issues/v1\",\"issues\":[{\"id\":\"KI-01\",\"test\":true},{\"id\":\"KI-02\",\"test\":true},{\"id\":\"KI-03\",\"test\":true},{\"id\":\"KI-04\",\"test\":true},{\"id\":\"KI-05\",\"test\":false},{\"id\":\"KI-06\",\"test\":true},{\"id\":\"KI-07\",\"test\":false},{\"id\":\"KI-08\",\"test\":true},{\"id\":\"KI-09\",\"test\":false},{\"id\":\"KI-11\",\"test\":false},{\"id\":\"KI-12\",\"test\":false},{\"id\":\"KI-13\",\"test\":false},{\"id\":\"KI-14\",\"test\":false},{\"id\":\"KI-15\",\"test\":false},{\"id\":\"KI-16\",\"test\":false},{\"id\":\"KI-17\",\"test\":false},{\"id\":\"KI-18\",\"test\":false},{\"id\":\"KI-19\",\"test\":false},{\"id\":\"KI-20\",\"test\":false},{\"id\":\"KI-21\",\"test\":false},{\"id\":\"KI-22\",\"test\":false},{\"id\":\"KI-23\",\"test\":false},{\"id\":\"KI-24\",\"test\":false},{\"id\":\"KI-25\",\"test\":true},{\"id\":\"KI-26\",\"test\":false},{\"id\":\"KI-27\",\"test\":false},{\"id\":\"KI-28\",\"test\":true},{\"id\":\"KI-30\",\"test\":false},{\"id\":\"KI-31\",\"test\":false},{\"id\":\"KI-32\",\"test\":false},{\"id\":\"KI-33\",\"test\":false},{\"id\":\"KI-34\",\"test\":false},{\"id\":\"KI-35\",\"test\":false},{\"id\":\"KI-36\",\"test\":false},{\"id\":\"KI-37\",\"test\":false},{\"id\":\"KI-38\",\"test\":false},{\"id\":\"KI-39\",\"test\":false},{\"id\":\"KI-40\",\"test\":false},{\"id\":\"KI-41\",\"test\":false},{\"id\":\"KI-42\",\"test\":false},{\"id\":\"KI-43\",\"test\":false},{\"id\":\"KI-44\",\"test\":false},{\"id\":\"KI-45\",\"test\":false},{\"id\":\"KI-46\",\"test\":true},{\"id\":\"KI-47\",\"test\":true},{\"id\":\"KI-48\",\"test\":false},{\"id\":\"KI-49\",\"test\":false},{\"id\":\"KI-50\",\"test\":false},{\"id\":\"KI-51\",\"test\":false},{\"id\":\"KI-52\",\"test\":false},{\"id\":\"KI-53\",\"test\":false},{\"id\":\"KI-54\",\"test\":false}]} -->",
         ],
         evidence: "KI registry block",
     },

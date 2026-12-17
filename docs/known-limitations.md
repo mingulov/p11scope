@@ -2,17 +2,17 @@
 <!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
 # Known limitations
 
-v0.7.3, a fix release over v0.7.2, starts per-key tracking on
-`--system` without `--module`. The list below is current for this
-release; v0.7.2 added inferred families, creation-template metadata
-and the `departed_use` fold. Prior entries retain their context.
+v0.8.1, a fix release over v0.8.0, fixes KI-21 and KI-23 and lists
+its known limits in the 0.8.1 section below. The 0.7.3 and older
+sections still apply wherever an entry is not marked fixed. v0.8.0
+added no new limitation.
 
-v0.8.0 adds no new limitation; the 0.7.3 section below is the newest and applies to 0.8.0.
+v0.7.3, a fix release over v0.7.2, started per-key tracking on `--system` without `--module`; v0.7.2 added inferred families, creation-template metadata and the `departed_use` fold. Prior entries retain their context.
 
 New to p11scope? Start here:
 
 - [Quickstart](usage.md#quickstart) — a throwaway SoftHSM token and your first observed workload, in a few minutes.
-- [Current release limits](#known-limitations-in-073) — the limits in force for this release.
+- [Current release limits](#known-limitations-in-081) — the limits in force for this release.
 - [Troubleshooting](troubleshooting.md) — what a refusal or an empty capture means, and the fix.
 
 Live capture requires a Linux x86-64 host with usable `uprobe_multi` load and
@@ -31,6 +31,69 @@ Strict scale and speed limits apply to captures actually using Multi. Eligible
 scoped Singles stays correct, finite and disclosed in `observation.attach` and
 `evidence.attach_backend`; it does not establish Multi performance coverage.
 Readiness bounds are disclosed harness parameters, never a cold-start SLA.
+
+## Known limitations in 0.8.1
+
+These limits are known in 0.8.1. The fixes in this release are listed
+under 0.8.1 in the [changelog](../CHANGELOG.md); the older sections
+below still apply wherever an entry is not marked fixed.
+
+<a id="ki-50"></a>
+### KI-50: `run` on a heavily overloaded machine reaches a fast-growing process tree too slowly
+
+On a heavily overloaded machine, `p11scope run` attaches to the
+processes of a large, fast-growing process tree too slowly to reach
+every one of them in time. In our test this was a 4-CPU virtual
+machine with 8 CPU-burning processes. The deferred work is named in
+the report, so the miss is never silent.
+
+Since: earlier releases fail the same test; 0.8.1 makes `run` faster
+here, but not fast enough under this load. Planned fix: 0.8.2.
+
+<a id="ki-51"></a>
+### KI-51: Two provider loads racing on different CPUs can lose the early catch of the later load
+
+When two loads of a provider race on different CPUs, p11scope's early
+catch of the later load can rarely be lost (about 0.2% of runs in a
+stress test). The report counts the lost catch as a refusal, so it
+is never silent.
+
+Since: earlier releases behave the same. Planned fix: 0.8.2.
+
+<a id="ki-52"></a>
+### KI-52: A very short-lived child process on a busy host can be left unattributed
+
+On a busy host, the calls of one very short-lived child process are
+occasionally counted for the provider but not attributed to that
+process. The report shows them as unbound use with the reason that
+the caller exited. This was seen intermittently in a stress test.
+
+Since: v0.8.0 behaves the same. Planned fix: a later release.
+
+<a id="ki-53"></a>
+### KI-53: A provider's internal calls to its own functions are counted as application calls
+
+Providers that call their own PKCS#11 functions internally are counted
+as if the application had made those calls. NSS in FIPS mode counts
+about twice the real number; plain NSS single-shot signs also count
+the inner update and final calls; kryoptic's `C_GetInterface` and
+`C_GetFunctionList` count twice. Compare counts between runs of the
+same provider, not with the application's own call count.
+
+Since: earlier releases behave the same. Planned fix: 0.8.2.
+
+<a id="ki-54"></a>
+### KI-54: A function table split across two memory mappings can be missed without a gap
+
+Rarely, a provider's function table or interface sits across the
+boundary between two adjacent readable memory mappings. p11scope then
+reports no function table for that provider, or finds the table but
+leaves the interface out, and in both cases files no gap or skip that
+names the miss. Calls through the missed table or interface are not
+counted. A provider's data rarely crosses a mapping boundary, so this
+is rare in practice.
+
+Since: v0.8.0 behaves the same. Planned fix: 0.8.2.
 
 ## Known limitations in 0.7.3
 
@@ -90,7 +153,7 @@ Since: v0.7.1 behaves the same. Planned fix: 0.9.0.
 ## Known limitations in 0.7.2
 
 <!-- p11scope-known-issues-v1
-{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false},{"id":"KI-43","test":false},{"id":"KI-44","test":false},{"id":"KI-45","test":false},{"id":"KI-46","test":true},{"id":"KI-47","test":true},{"id":"KI-48","test":false},{"id":"KI-49","test":false}]}
+{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false},{"id":"KI-43","test":false},{"id":"KI-44","test":false},{"id":"KI-45","test":false},{"id":"KI-46","test":true},{"id":"KI-47","test":true},{"id":"KI-48","test":false},{"id":"KI-49","test":false},{"id":"KI-50","test":false},{"id":"KI-51","test":false},{"id":"KI-52","test":false},{"id":"KI-53","test":false},{"id":"KI-54","test":false}]}
 -->
 
 The following limits are current for v0.7.2. Each entry says what you
@@ -724,7 +787,7 @@ Since v0.7.2 an on-time newcomer's first recorded entry through a
 plan-proven function-table-hook endpoint — with the caller spawned
 after the initial attach and the endpoint already live then — bases
 past exactly that setup seed call, which real clients always make
-first and which is never counted. Since v0.8.1 (ruling 12-16) a
+first and which is never counted. Since v0.8.1 a
 setup-member first sight with weaker evidence (same-tick births;
 unknown start times; a missing attach cutover; endpoints attached
 after the spawn; delayed attach receipts) but exactly one observed

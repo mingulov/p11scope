@@ -592,9 +592,8 @@ impl Engine {
                 closure,
                 &mut getter_incomplete,
             );
-            // A skipped pass (a refused maps read, a closed cycle) is
-            // requested like the tick's skipped export work.
-            self.request_skipped_export_views(&getter_incomplete);
+            // A skipped pass (refused maps read, closed cycle) is requested too.
+            self.request_skipped_export_views(SkipOrigin::OwedGetterPass, &getter_incomplete);
             if !pending_views.is_empty() {
                 let _ = self.process_discovery_records(
                     session,
@@ -2087,9 +2086,10 @@ impl Engine {
                     }
                     let outcome = self.attach_refreshed_exports(view, session, additions_allowed);
                     self.getter_pass_owed.remove(&view);
-                    self.note_export_attach_outcome(
+                    self.book_export_attach(
                         view,
                         outcome,
+                        *additions_allowed,
                         pending_views,
                         closure,
                         export_incomplete,
@@ -2133,7 +2133,7 @@ impl Engine {
             // The unarmed filter above cannot see an armed view whose export
             // work the closed tick skipped. Request it too, with the helper
             // shared with startup attach.
-            self.request_skipped_export_views(export_incomplete);
+            self.request_skipped_export_views(SkipOrigin::TailClosed, export_incomplete);
         }
         if *additions_allowed && self.frame_deferred {
             // Intent-covered views ride the stride's arm+export retry,
@@ -2144,7 +2144,7 @@ impl Engine {
                 .filter(|view| !self.resume_arms.queue.contains_key(view))
                 .copied()
                 .collect();
-            self.request_skipped_export_views(&export_retry);
+            self.request_skipped_export_views(SkipOrigin::TailFrameDeferred, &export_retry);
         }
         failed_refresh_pids.extend(self.views.iter().filter_map(|view| {
             (export_incomplete.contains(&view.id())

@@ -487,6 +487,7 @@ GLOB_ALLOWLIST = {
     "src/discovery/engine/finish.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
     "src/discovery/engine/getter.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
     "src/discovery/engine/getter/prefault.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
+    "src/discovery/engine/getter/skipped_exports.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
     "src/discovery/engine/graph.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
     "src/discovery/engine/initial.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
     "src/discovery/engine/initial/formatting.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),

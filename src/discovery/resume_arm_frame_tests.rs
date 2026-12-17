@@ -3,7 +3,8 @@
 //! Deferred-arm resume across frames: a queued intent keeps a quiet
 //! multi-process frame awake, a stride export skipped after additions
 //! closed is requested on the tick's early returns, and one skipped
-//! while they stay open is requested by the stride itself.
+//! while they stay open is requested by the attach itself, on the
+//! stride and at startup (`getter/skipped_exports.rs`).
 
 use super::*;
 
@@ -156,7 +157,19 @@ fn stride_export_skipped_by_closed_additions_is_requested_on_an_early_return() {
         engine.refresh_queue.contains_key(&pid),
         "the skipped bound view is requested for the next open tick"
     );
+    // The closed half of the rule: the exit requests it, the attach does
+    // not (its open-additions request is gated off once additions close).
+    assert_eq!(
+        skipped_export_requests(),
+        vec![(view, SkipOrigin::StrideExitClosed)]
+    );
     child.close();
+}
+
+/// Drains this thread's typed skipped-export request records.
+fn skipped_export_requests() -> Vec<(ProcessViewId, SkipOrigin)> {
+    use crate::discovery::engine::getter::skipped_exports::SKIPPED_EXPORT_REQUESTS_FOR_TEST;
+    SKIPPED_EXPORT_REQUESTS_FOR_TEST.with(|log| std::mem::take(&mut *log.borrow_mut()))
 }
 
 /// Dropped-tick early return: the tick's candidate build fails with no
@@ -520,10 +533,15 @@ fn stride_getter_maps_refusal_with_additions_open_is_requested_and_retried() {
         "the stride requests the skipped view"
     );
     assert_eq!(engine.refresh_queue.len(), 1);
+    assert_eq!(
+        skipped_export_requests(),
+        vec![(id, SkipOrigin::AttachOpen)],
+        "the open half of the rule requested it, at the attach"
+    );
     // No double request: the post-tick retry and the tail act only on
     // closed additions (still open here), and a repeat request of the
     // same view is idempotent.
-    engine.request_skipped_export_views(&incomplete);
+    engine.request_skipped_export_views(SkipOrigin::TailClosed, &incomplete);
     assert_eq!(engine.refresh_queue.len(), 1, "still one request");
 
     // The retry the request drives: the refresh re-runs the view's
@@ -557,4 +575,164 @@ fn stride_getter_maps_refusal_with_additions_open_is_requested_and_retried() {
         .collect();
     assert_eq!(hooked, vec![(loader, 0x80)], "the getter site is hooked");
     assert!(engine.getter_sites_settled.contains(&id), "and settles");
+}
+
+/// Startup twin of the stride retry: a manifest getter maps read refused
+/// during `attach_initial_exports` with additions still open used to be
+/// booked into a local set that only a closed attach requested, so the
+/// getter hooks stayed unattached for the whole capture. The attach now
+/// requests it (`AttachOpen`); with additions closed from the start the
+/// same view is requested once, by the closed startup batch, and never
+/// by the attach, so the gate holds in both directions.
+#[test]
+fn startup_getter_maps_refusal_is_requested_open_and_closed() {
+    use crate::discovery::engine::resume_arm::REFUSE_GETTER_MAPS_READ_FOR_TEST;
+    use p11scope_manifest::elf::SymbolFact;
+
+    for additions_open in [true, false] {
+        let fixture = ScanManifestFixture::new();
+        let (view, modules, pins, mut input) = same_object_scan_and_manifest(&fixture, 0x40);
+        input.manifest = with_getters(input.manifest, &[("C_GetFunctionList", 0, 0x80)]);
+        let (id, pid) = (view.id(), view.pid());
+        let mut engine = discovered_from_inputs(vec![view], modules, pins, vec![input]);
+        let loader = engine.modules[0].object;
+        let prepared = engine
+            .loader_registry
+            .preflight(LoaderContextSpec {
+                view: id,
+                loader,
+                mapping: None,
+                hook: SymbolFact {
+                    virtual_address: 0x70,
+                    file_offset: 0x70,
+                },
+                state_address: None,
+            })
+            .expect("preflight a test context");
+        let context = engine.loader_registry.prepare(prepared).expect("prepare");
+        engine
+            .loader_registry
+            .mark_attached(context)
+            .expect("mark attached");
+        // The arm phase presented it: no deferred-arm stamp.
+        engine.startup_arms_attempted.insert(id);
+        REFUSE_GETTER_MAPS_READ_FOR_TEST.with(|flag| flag.set(true));
+        let _ = skipped_export_requests();
+        assert!(engine.refresh_queue.is_empty());
+
+        let mut session = ScriptedSession::default();
+        let mut additions = additions_open;
+        engine.attach_initial_exports(
+            &mut session,
+            &mut additions,
+            &mut PendingViewRetirements::new(),
+            &mut PauseClosure::new(true),
+        );
+        assert!(!REFUSE_GETTER_MAPS_READ_FOR_TEST.with(std::cell::Cell::get));
+        assert_eq!(
+            additions, additions_open,
+            "the attach leaves additions as they were"
+        );
+        assert!(
+            !engine.getter_sites_settled.contains(&id),
+            "the getter sites stay unsettled (additions_open={additions_open})"
+        );
+        let origin = if additions_open {
+            SkipOrigin::AttachOpen
+        } else {
+            SkipOrigin::StartupClosed
+        };
+        assert_eq!(
+            skipped_export_requests(),
+            vec![(id, origin)],
+            "additions_open={additions_open}"
+        );
+        assert!(
+            engine.refresh_queue.contains_key(&pid),
+            "the skipped view is requested (additions_open={additions_open})"
+        );
+        assert_eq!(engine.refresh_queue.len(), 1);
+    }
+}
+
+/// Mechanical guard for the skipped-export site table
+/// (`getter/skipped_exports.rs`): every export attach outcome is booked
+/// through `book_export_attach`, the one helper holding the open half of
+/// the rule, and the attach entry points keep exactly the call sites the
+/// table names. A new attach site, or one booking around the helper,
+/// fails here until the table and its test cover it.
+#[test]
+fn export_attach_outcomes_book_through_one_helper() {
+    fn sites(dir: &std::path::Path, needle: &str, out: &mut Vec<(String, usize)>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sites(&path, needle, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs")
+                // Production sources only: test files quote these names.
+                && !path.to_string_lossy().contains("test")
+            {
+                let n = std::fs::read_to_string(&path)
+                    .unwrap()
+                    .matches(needle)
+                    .count();
+                if n > 0 {
+                    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+                    let rel = path.strip_prefix(root).unwrap().display().to_string();
+                    out.push((rel, n));
+                }
+            }
+        }
+    }
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let table = |name: &str| {
+        // Built at run time so this guard does not count itself.
+        let mut out = Vec::new();
+        sites(&src, &format!("self.{name}("), &mut out);
+        out.sort();
+        out
+    };
+    let owned = |rows: &[(&str, usize)]| -> Vec<(String, usize)> {
+        rows.iter()
+            .map(|(path, n)| (path.to_string(), *n))
+            .collect()
+    };
+    assert_eq!(
+        table("note_export_attach_outcome"),
+        owned(&[("src/discovery/engine/getter/skipped_exports.rs", 1)]),
+        "outcomes are booked only inside the helper"
+    );
+    assert_eq!(
+        table("book_export_attach"),
+        owned(&[
+            ("src/discovery/engine/getter.rs", 2),
+            ("src/discovery/engine/refresh.rs", 1),
+            ("src/discovery/engine/resume_arm.rs", 1),
+        ]),
+        "startup, owed getter pass, tick loop, stride"
+    );
+    assert_eq!(
+        table("attach_refreshed_exports"),
+        owned(&[
+            ("src/discovery/engine/getter.rs", 1),
+            ("src/discovery/engine/refresh.rs", 1),
+            ("src/discovery/engine/resume_arm.rs", 1),
+        ]),
+        "startup, tick loop, stride"
+    );
+    assert_eq!(
+        table("attach_manifest_getters"),
+        owned(&[("src/discovery/engine/getter.rs", 2)]),
+        "the refreshed-export wrapper and the owed getter pass"
+    );
+    // The inner attach: the two wrappers above, plus the loader-record
+    // scan, whose skip arises only with additions closed and is filed as
+    // a closure failure with the module's timing lost (no request).
+    assert_eq!(
+        table("attach_export_work"),
+        owned(&[
+            ("src/discovery/engine/getter.rs", 2),
+            ("src/discovery/engine/loader_arm.rs", 1),
+        ]),
+    );
 }

@@ -3,6 +3,8 @@
 //! split-from: src/discovery/engine.rs
 use super::*;
 pub(crate) mod prefault;
+pub(crate) mod skipped_exports;
+pub(crate) use skipped_exports::SkipOrigin;
 impl Engine {
     /// Classifies the exact live-loader context this view owns after an arming
     /// attempt. Re-arming the same context in one load kind updates its entry
@@ -1010,31 +1012,6 @@ impl Engine {
         )
     }
 
-    /// Requests every still-current armed view whose export work the attach
-    /// skipped, shared by startup and tick attach. The next tick rescans
-    /// and re-attaches its exports, retiring its loader context before
-    /// arming again — no double-arm, no lost generation (C2). A view whose
-    /// manifest getter sites are not settled is requested too, armed or
-    /// not: a static program's getter owner is view-owned, so it has no
-    /// loader context, and nothing else would revisit it.
-    pub(super) fn request_skipped_export_views(&mut self, incomplete: &BTreeSet<ProcessViewId>) {
-        let getters_pending = self.getter_manifest_active();
-        let pids: Vec<_> = self
-            .views
-            .iter()
-            .filter(|view| {
-                incomplete.contains(&view.id())
-                    && view.still_the_same()
-                    && (!self.loader_registry.ids_for_view(view.id()).is_empty()
-                        || (getters_pending && !self.getter_sites_settled.contains(&view.id())))
-            })
-            .map(ProcessView::pid)
-            .collect();
-        for pid in pids {
-            self.request_refresh(pid, crate::attach::monotonic_ns());
-        }
-    }
-
     /// Runs the getter pass a loader record scan owed each retained view
     /// (see `getter_pass_owed`), in view order. A spent frame keeps the
     /// rest owed for the next tick.
@@ -1057,9 +1034,10 @@ impl Engine {
                 continue;
             }
             let outcome = self.attach_manifest_getters(view, session, additions_allowed);
-            self.note_export_attach_outcome(
+            self.book_export_attach(
                 view,
                 outcome,
+                *additions_allowed,
                 pending_views,
                 closure,
                 export_incomplete,
@@ -1117,9 +1095,10 @@ impl Engine {
             }
             let outcome = self.attach_refreshed_exports(view, session, additions_allowed);
             attached_any |= outcome.3;
-            self.note_export_attach_outcome(
+            self.book_export_attach(
                 view,
                 outcome,
+                *additions_allowed,
                 pending_views,
                 closure,
                 &mut export_incomplete,
@@ -1128,9 +1107,10 @@ impl Engine {
         // A generation lost mid-attach closes additions and skips every
         // later view's exports, leaving it armed with hooks absent and its
         // startup attach spent. Request it like the tick path does, so the
-        // next tick attaches its exports.
+        // next tick attaches its exports. Open-additions skips were
+        // requested by `book_export_attach` as they happened.
         if !*additions_allowed {
-            self.request_skipped_export_views(&export_incomplete);
+            self.request_skipped_export_views(SkipOrigin::StartupClosed, &export_incomplete);
         }
         attached_any
     }

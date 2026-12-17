@@ -41026,14 +41026,14 @@ fn skipped_manifest_getter_views_are_requested_without_a_loader_context() {
     let incomplete = BTreeSet::from([view]);
     engine.refresh_queue.remove_for_test(&pid);
     // No getter manifest: nothing to redo for an unarmed view.
-    engine.request_skipped_export_views(&incomplete);
+    engine.request_skipped_export_views(SkipOrigin::TailClosed, &incomplete);
     assert!(!engine.refresh_queue.contains_key(&pid));
     accept_a_manifest_getter(&mut engine);
     engine.getter_sites_settled.insert(view);
-    engine.request_skipped_export_views(&incomplete);
+    engine.request_skipped_export_views(SkipOrigin::TailClosed, &incomplete);
     assert!(!engine.refresh_queue.contains_key(&pid), "settled");
     engine.getter_sites_settled.remove(&view);
-    engine.request_skipped_export_views(&incomplete);
+    engine.request_skipped_export_views(SkipOrigin::TailClosed, &incomplete);
     assert!(engine.refresh_queue.contains_key(&pid));
 }
 

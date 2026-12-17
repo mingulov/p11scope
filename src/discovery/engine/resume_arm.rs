@@ -224,7 +224,7 @@ impl Engine {
         export_incomplete: &BTreeSet<ProcessViewId>,
     ) {
         if !additions_allowed {
-            self.request_skipped_export_views(export_incomplete);
+            self.request_skipped_export_views(SkipOrigin::StrideExitClosed, export_incomplete);
         }
     }
 
@@ -456,24 +456,19 @@ impl Engine {
                                 outcome
                             };
                         self.getter_pass_owed.remove(&view);
-                        self.note_export_attach_outcome(
+                        // Skipped with additions still open (a getter's
+                        // refused maps read) is requested by the booking
+                        // itself: a stride-served view holds no request to
+                        // keep. Closed-additions skips stay for the exit's
+                        // request in `refresh_inventory`.
+                        self.book_export_attach(
                             view,
                             outcome,
+                            *additions_allowed,
                             pending_views,
                             closure,
                             incomplete,
                         );
-                        // Skipped with additions still open (a getter's
-                        // refused maps read): the post-tick retry and the
-                        // tail request only closed or frame-deferred
-                        // ticks, and a stride-served view holds no request
-                        // to keep, so the stride requests it here, as the
-                        // owed getter pass does. Disjoint from both (open
-                        // additions) and idempotent.
-                        let (_, complete, skipped, _) = outcome;
-                        if !complete && skipped && *additions_allowed {
-                            self.request_skipped_export_views(&BTreeSet::from([view]));
-                        }
                     }
                 }
             }

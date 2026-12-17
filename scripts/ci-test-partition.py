@@ -59,6 +59,7 @@ instrumented executables between runners for one merged
 
 Usage:
   python3 -I scripts/ci-test-partition.py --self-test
+  python3 -I scripts/ci-test-partition.py getter-read-sites -- CARGO_TEST_COMMAND...
   python3 -I scripts/ci-test-partition.py run --partition PART -- CARGO_COMMAND...
   python3 -I scripts/ci-test-partition.py plan --shards N (--list-file FILE | -- CARGO_COMMAND...)
   python3 -I scripts/ci-test-partition.py weights LIBTEST_JSON... > scripts/ci-test-weights.json
@@ -80,6 +81,7 @@ import sys
 import tarfile
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 WEIGHTS = ROOT / "scripts" / "ci-test-weights.json"
@@ -631,6 +633,62 @@ def run_capture(command, env=None, capture_stderr=False):
             sys.stdout.flush()
             captured.append(line)
         return process.wait(), "".join(captured)
+
+
+class GetterRun(NamedTuple):
+    status: int
+    started: int
+    passed: tuple[str, ...]
+    ok: bool
+    counts: tuple[int, ...]
+
+
+def run_getters(command, runner=run_capture):
+    """The ordinary partition cannot exercise the private getter counters."""
+    prefix = "manifest_getter_failure_records::"
+    private_map = "tests::read_site_map_is_private_to_the_diagnostic_detailed_build"
+    default = [
+        private_map,
+        "read_producers::each_bounded_read_failure_has_its_own_getter_and_site",
+        "tests::unwatched_publication_uses_the_public_verdict",
+    ]
+    enabled = [
+        private_map,
+        "tests::strict_loss_keeps_read_sites_outside_the_unchanged_profile",
+        "read_producers::detailed_getter_producers_reference_the_private_map",
+        "read_producers::list_direct_address_requires_nonzero_checked_base",
+        "read_producers::getter_lookup_increments_its_own_cell",
+        "read_sites::tests::only_a_gated_static_app_before_publication_uses_the_counters",
+        "read_sites::tests::required_watch_survives_the_judgment_handoff",
+        "read_sites::tests::requires_exactly_one_matching_fresh_map",
+        "read_sites::tests::exact_typed_reads_cover_the_whole_map_and_propagate_failures",
+        "read_sites::tests::a_missing_snapshot_or_private_loss_cannot_pass_a_clean_public_report",
+    ]
+    common = ["getter_reads::tests::read_site_cells_cover_each_getter_and_slot_exactly_once"]
+    feature = ["--features", "getter-read-sites", "--target-dir", "target/getter-read-sites"]
+    for package, flags, names in [
+        ("p11scope", [], [prefix + name for name in default]),
+        ("p11scope-ebpf-common", feature, common),
+        ("p11scope", feature, [prefix + name for name in enabled]),
+    ]:
+        status, output = runner(command + ["--lib", "-p", package] + flags + [
+            "--", "--exact", "--test-threads=1", "--color", "never", "--format", "pretty",
+        ] + names)
+        # Consume the complete stable libtest protocol on stdout. Cargo
+        # diagnostics go to stderr. Extra rows must invalidate the run
+        # even if all requested names and a passing summary are present.
+        lines = [line for line in output.splitlines() if line]
+        start = lines and RUNNING.fullmatch(lines[0])
+        end = lines and re.fullmatch(RESULT.pattern + r" finished in \d+\.\d+s", lines[-1])
+        rows = [re.fullmatch(r"test (\S+) \.\.\. ok", line) for line in lines[1:-1]]
+        if not start or not end or not all(rows):
+            raise PartitionError(f"getter diagnostics: malformed {package} run")
+        observed = GetterRun(status, int(start[1]), tuple(sorted(row[1] for row in rows)),
+                             end.string.startswith("test result: ok."), tuple(map(int, end.groups()[:4])))
+        expected = GetterRun(0, len(names), tuple(sorted(names)), True, (len(names), 0, 0, 0))
+        if observed != expected:
+            raise PartitionError(f"getter diagnostics: incomplete {package} run: {observed=}, {expected=}")
+    return 0
 
 
 def cargo_metadata(command):
@@ -2071,6 +2129,8 @@ def main(argv):
             options[word] = rest.pop(0)
         else:
             positional.append(word)
+    if command == "getter-read-sites" and not options and not positional and cargo:
+        return run_getters(cargo)
     if command == "run" and set(options) == {"--partition"} and not positional and cargo:
         return run_partition(options["--partition"], cargo)
     if command == "plan" and "--shards" in options and not positional:

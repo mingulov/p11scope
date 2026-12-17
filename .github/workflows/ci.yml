@@ -517,6 +517,8 @@ jobs:
           cargo +"$(cat .release-rust-version)" fetch --config 'patch.crates-io.aya-obj.path="third-party/src/aya-obj-0.3.0-p2"' --manifest-path third-party/src/aya-0.14.0-p2/Cargo.toml
           cp -p "$RUNNER_TEMP/aya-0.14.0-p2.Cargo.lock" third-party/src/aya-0.14.0-p2/Cargo.lock
       - run: cargo +"$(cat .release-rust-version)" fetch --locked --manifest-path third-party/src/aya-obj-0.3.0-p2/Cargo.toml
+      # Keep the instrumented getter fixture in its own target directory.
+      - run: python3 -I scripts/ci-test-partition.py getter-read-sites -- cargo +"$(cat .release-rust-version)" test --locked --offline
       # The workspace gate, every target but artifact_contracts: the script
       # rewrites --all-targets into --lib --bins --examples --benches plus one
       # --test per integration target from cargo metadata.

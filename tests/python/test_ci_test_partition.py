@@ -25,7 +25,10 @@ import runpy
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
+
+import yaml
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -364,6 +367,109 @@ class VerifySummaryOracleTests(unittest.TestCase):
         with self.assertRaises(PART["PartitionError"]) as raised:
             self.verify("cargo chatter\nno summary here\n", 1, 4)
         self.assertIn("no libtest summary", str(raised.exception))
+
+
+class GetterReadSiteTests(unittest.TestCase):
+    # Pin the complete commands independently of the runner's roster. A
+    # selected name can still disappear when the feature flag is lost.
+    prefix = "manifest_getter_failure_records::"
+    negative = (
+        "tests::read_site_map_is_private_to_the_diagnostic_detailed_build",
+        "read_producers::each_bounded_read_failure_has_its_own_getter_and_site",
+        "tests::unwatched_publication_uses_the_public_verdict",
+    )
+    positive = (
+        "tests::read_site_map_is_private_to_the_diagnostic_detailed_build",
+        "tests::strict_loss_keeps_read_sites_outside_the_unchanged_profile",
+        "read_producers::detailed_getter_producers_reference_the_private_map",
+        "read_producers::list_direct_address_requires_nonzero_checked_base",
+        "read_producers::getter_lookup_increments_its_own_cell",
+        "read_sites::tests::only_a_gated_static_app_before_publication_uses_the_counters",
+        "read_sites::tests::required_watch_survives_the_judgment_handoff",
+        "read_sites::tests::requires_exactly_one_matching_fresh_map",
+        "read_sites::tests::exact_typed_reads_cover_the_whole_map_and_propagate_failures",
+        "read_sites::tests::a_missing_snapshot_or_private_loss_cannot_pass_a_clean_public_report",
+    )
+
+    def test_strict_getter_roster_runs_in_tests_job(self):
+        ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+        steps = ci["jobs"]["tests"]["steps"]
+        invocation = 'python3 -I scripts/ci-test-partition.py getter-read-sites -- cargo +"$(cat .release-rust-version)" test --locked --offline'
+        self.assertEqual([s for s in steps if "getter-read-sites" in s.get("run", "")],
+                         [{"run": invocation}])
+        prefix = ["cargo", "+1.99.1", "test", "--locked", "--offline"]
+        exact = ["--", "--exact", "--test-threads=1", "--color", "never", "--format", "pretty"]
+        feature = ["--features", "getter-read-sites", "--target-dir", "target/getter-read-sites"]
+        observer = prefix + ["--lib", "-p", "p11scope"]
+        common = prefix + ["--lib", "-p", "p11scope-ebpf-common"]
+        want = [
+            observer + exact + [self.prefix + n for n in self.negative],
+            common + feature + exact + ["getter_reads::tests::read_site_cells_cover_each_getter_and_slot_exactly_once"],
+            observer + feature + exact + [self.prefix + n for n in self.positive],
+        ]
+        calls = []
+
+        def fake(command):
+            calls.append(command)
+            return 0, self.output(command[command.index("pretty") + 1:])
+
+        main = PART["main"]
+        with mock.patch.dict(main.__globals__, run_getters=lambda cli: PART["run_getters"](cli, fake)):
+            self.assertEqual(main(["getter-read-sites", "--", *prefix]), 0)
+        self.assertEqual(calls, want)
+
+    @staticmethod
+    def output(names):
+        n = len(names)
+        return (f"running {n} test{'s' if n != 1 else ''}\n" +
+                "".join(f"test {name} ... ok\n" for name in sorted(names)) +
+                f"test result: ok. {n} passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s\n")
+
+    def test_exact_execution_required_for_every_getter_build(self):
+        for batch in range(3):
+            for change in ("zero", "wrong", "lost", "duplicate", "ignored", "failed",
+                           "empty", "no count", "no summary", "wrong count", "two runs",
+                           "wrong verdict", "passed", "failed count", "measured",
+                           "extra failure", "extra ignored", "unknown", "bad end",
+                           "trailing", "reordered", "ignored row", "failed row"):
+                with self.subTest(batch=batch, change=change):
+                    seen = []
+
+                    def run(command):
+                        names = command[command.index("pretty") + 1:]
+                        out = self.output(names)
+                        seen.append(command)
+                        if len(seen) != batch + 1:
+                            return 0, out
+                        return {
+                            "zero": (0, self.output([])),
+                            "wrong": (0, self.output(["other"] + names[1:])),
+                            "lost": (0, self.output(names[1:])),
+                            "duplicate": (0, self.output(names + names[:1])),
+                            "ignored": (0, out.replace("0 ignored", "1 ignored")),
+                            "failed": (101, out),
+                            "empty": (0, ""),
+                            "no count": (0, out.partition("\n")[2]),
+                            "no summary": (0, out.partition("test result")[0]),
+                            "wrong count": (0, out.replace("running ", "running 9")),
+                            "two runs": (0, out + out),
+                            "wrong verdict": (0, out.replace("result: ok.", "result: FAILED.")),
+                            "passed": (0, out.replace(f"{len(names)} passed", "0 passed")),
+                            "failed count": (0, out.replace("0 failed", "1 failed")),
+                            "measured": (0, out.replace("0 measured", "1 measured")),
+                            "extra failure": (0, out.replace("test result:", f"test {names[0]} ... FAILED\ntest result:")),
+                            "extra ignored": (0, out.replace("test result:", "test other ... ignored\ntest result:")),
+                            "unknown": (0, out.replace("test result:", "unrecognized\ntest result:")),
+                            "bad end": (0, out.replace("0.00s", "0.00s FAIL")),
+                            "trailing": (0, out + "test result: aborted\n"),
+                            "ignored row": (0, out.replace(" ... ok", " ... ignored", 1)),
+                            "failed row": (0, out.replace(" ... ok", " ... FAILED", 1)),
+                            "reordered": (0, "\n".join(reversed(out.splitlines()))),
+                        }[change]
+
+                    with self.assertRaises(PART["PartitionError"]):
+                        PART["run_getters"](["cargo", "+1.99.1", "test", "--locked", "--offline"], run)
+                    self.assertEqual(len(seen), batch + 1)
 
 
 if __name__ == "__main__":

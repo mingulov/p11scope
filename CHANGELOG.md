@@ -8,6 +8,18 @@ versioned separately and are opaque, exact dispatch keys.
 
 ## [Unreleased]
 
+### Changed
+
+- Busy machines start watching new processes sooner. When one
+  update interval runs out of time while setting up processes, the
+  rest now continue on the next interval in bounded batches,
+  without being scanned again first. Reports name this kind of
+  delay with two new skip reasons in place of the earlier
+  `discovery unavailable`: `tick deep-scan quantum exhausted; the
+  tick's remaining views were deferred to the next tick` and `tick
+  admission window exhausted; pending new processes were deferred to
+  the next tick`.
+
 ### Fixed
 
 - A setup call observed exactly once with weak timing evidence (the

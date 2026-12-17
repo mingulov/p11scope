@@ -129,6 +129,7 @@ observations + outstanding causes -> inventory and coverage
 
 | Proposed operation | Contract |
 | --- | --- |
+| `begin_pending(filing, request, candidate) -> Lease` | The observer alone reserves custody. `resume` borrows a matching live lease. `promote` consumes it once with proof. The structural API sees only opaque checked subjects. |
 | `FileBuild::advance(input, work) -> FileStep` | The ELF owner starts **before** the first header probe. A request for screening, then regions on the chosen open, drives one stepped parser. Return a paid continuation, bounded facts or a typed refusal. |
 | `bind_ranges(group, winner, view, grant) -> Bindings` | Observer identity owner returns a key-wide proof with scope, or an ordered verdict for **each** range against the chosen held file. Include unresolved occurrences. |
 | `Scan::begin(subject, facts, target, request, checkpoint)` | Check key and provenance. Borrow the complete view index, range verdicts, validated geometry, exports and file facts. A checkpoint is opaque outside the scanner. Planning itself is stepped. |
@@ -147,6 +148,135 @@ Use concrete PKCS#11 records. No shared crate needs a provider trait.
 Manifest-only parsing stays available without `identify`. The adapter
 retains the grant and its permits. The manifest needs no new direct
 credit dependency.
+
+### One lifetime rule for the observer
+
+**Use evidence only while its owner still holds the exact generation
+that issued it, for the decision that it supports.** History can explain
+an observation after that point. It cannot authorize a read, a layout
+claim or a semantic consumer. Keep the generation private to userspace.
+It expresses observed continuity only. It cannot detect an unsampled
+exec, unmap or change to writable data.
+
+Use one observer check, including on resumption, merge, index moves
+and installation. Store a non-reused local generation in the owning
+entry and use an opaque reference scoped to that owner. Compare owner
+identity, generation, phase, exact subject and purpose. No equality
+by number across owners, pointer reuse, narrowing, wrap or digest alone.
+Retire on exhaustion.
+Index by existing keys for speed and compare the full identity on a hit.
+A copied reference can request a check. Only the owner can advance or
+invalidate the entry. No new registry, global scan counter or per-event
+lookup. Independent occurrences can advance independently.
+
+A history match answers where to record an observation. Within a view
+use the proven file and layer, address, placement and row equality.
+A fresh request can update that same row without adding a copy per
+request. The authority check additionally requires the producing
+request and the current decision generation. Even **within** one
+request, a recheck that replaces a decision retires its previous
+generation and all dependent permissions. Check the generation of
+each contributing row when checking a link or set. Invalidate dependent
+proofs before replacing a row. Consumers check the resulting reference, so
+lowering a hundred slots does not walk the whole set a hundred times.
+Reject late completions from an earlier attempt. No consumer may
+reconstruct these references from history.
+
+| Lifetime of one decision | Owner and permitted use |
+| --- | --- |
+| Candidate | The handle table holds the exact open and its charge. A continuation also names the request, process/view domain, candidate and opening stamp. No assumed winner, sharing, layout, link or policy authority. |
+| Selected | Selection fixes the original, layer and mapping evidence. Use the same held file through the last required check. The scanner borrows the resulting subject. A cut retains work only. |
+| Checked | The observer accepts a completed closing decision for the request, view and image, winning open, stamp, target, occurrence (address and placement), derivation and decisive inputs. A layout, association or set must name that decision and its exact supporting rows. A new examination issues fresh evidence even for equal bytes. |
+| Installed | The session ties the actual registration and slot incarnation to the accepted support and current pin. Keep independent bases separate. Each must still belong to its own checked subject. Only the existing policy can combine their effects. |
+| Withdrawn | Fence affected uses first. Finish or cancel pending work, retire superseded proofs and settle actual link ownership. An old callback, replay, shell or reused slot has no way to revive a grant. |
+
+A continuing parser keeps its generation. A different winning open or
+request starts fresh work. Merely queuing it says nothing about the
+installed registration. Once new evidence affects the old decision,
+apply withdrawal even if the new candidate cannot be committed.
+Closing, promotion and installation move custody under a checked
+handoff. Recheck on both sides of any call that can lose ownership.
+A stop in deep revalidation withdraws the unresolved basis. Keep an
+independently checked link on unrelated loss. When fresh proof confirms
+the same support, rebind the basis under the same policy checks even
+when the descriptor bytes need no change. Preserve a previous basis
+without reproof only under the explicit metadata restore below. Keep the work
+frontier separate from all permission to use a result.
+
+### Admit the open before it can outlive a call
+
+Extend the [lane's handle table](../../../src/discovery/handle_table.rs)
+at 3–7, 213–299 and 443–475 with a private **pending** state. Keep one
+filing path and one limit. Today selection can consume the
+[lower file](../../../src/discovery/scan/bracket.rs) at 1413–1500 and
+leave only its identity and candidate before the closing read at
+2461–2506. Pinning can then [open by path](../../../src/discovery/identity/scanned_bind_modules.rs)
+at 766–799. Neither a cursor key nor a later open preserves that file.
+
+1. Thread the lane's filing, reserve sample and cancellation guard
+   through the scan callback, starting before file input. Keep existing
+   short synchronous probes temporary. For a potentially retained open
+   apply [the per-open check](../../../src/fd_budget.rs) at 316–333
+   **before opening**, including earlier debits, still local opens,
+   mount parking and the next open. Repeat for an additional lower
+   candidate. Preserve the existing treatment of a missing sample and
+   the unreadable-snapshot report where applicable. Never manufacture
+   headroom. Reserve scan space before retaining any open, even just
+   across groups until the second maps read. A temporary must have
+   passed the same checks to move into that space.
+2. Count pending plus proven rows against the same table. Scan admission
+   uses `cap - reserved` with existing additive trusted protections,
+   prune and retry once. The existing limit is 1,000 library handles
+   with a separate 128-FD reserve. The 8,192
+   [cursor limit](../../../src/discovery/scan_pass.rs) at 92–99 buys
+   no file handles. A pending row has one movable owner. Keep it out
+   of all share, lookup and lender indexes. A full table may still
+   serve an already proven resident under the existing synchronous
+   duplicate proof. If proof needs a cut, it needs its own paid row
+   or refuses. No temporary file survives a yield outside the table.
+3. Store the file once in the observer. A scoped borrow supplies input.
+   The cursor names its continuation, never an FD, file or second pin.
+   On a lower win, move the actual lower file into custody, invalidate
+   the upper generation and re-screen the lower with its own stamp and
+   meter. Transfer the row only as the loser closes, charging the
+   additional open. If both must survive a cut, reserve both or refuse.
+   Charge each new persistent open once to the tick, including a swap.
+   Do not also debit it on budget reconciliation, resume or promotion.
+   A later sample already includes surviving descriptors.
+4. The engine retains its table. Where the
+   [collector](../../../src/inspect_system/inventory_cgroup.rs) at
+   803–807 and 1155–1181 currently recreates one, move the same lane
+   owner alongside the [retained budget](../../../src/discovery/scan/budget.rs)
+   at 910–950. Transfer unfinished leases and their exact cursors
+   together, once. Reconcile live rows and trusted holds before fresh
+   admissions. Keep pass statistics by delta. Do not copy the table
+   into a cache or lend across lanes. Protect the next pass's known
+   trusted demand before parking. If changed inputs invalidate that
+   reservation, cancel the affected continuation with explicit loss.
+   No ordinary pressure eviction of unfinished work. One-shot and
+   probationary scratch paths return no continuation holding a file.
+5. Keep the winner through close. At filing, consume its lease once,
+   supplying the held input to the existing proof worker. Preserve
+   scope, namespace, change vetoes, two device domains, mapping, digest,
+   dependency, final stamp and uniqueness checks. No reacquisition by
+   name. Prove against that open before any share. Convert its row
+   in place or coalesce under the full
+   [lender checks](../../../src/discovery/handle_table.rs) at 516–565.
+   On coalescence rebind to the proven resident under those checks and
+   release the duplicate. No replay against a substitute file. Start
+   a new checked decision if open-specific evidence cannot transfer.
+6. Release on refusal, cancellation, stale view, change, retirement,
+   eligible cache eviction, dropped handoff and teardown. Release a
+   promoted reference only after its last owner, including a retiring
+   registration, is done. Close an unparkable open immediately. File
+   a pre-pin `ReserveStop` or `BudgetStop` with the existing
+   [pin detail and wait policy](../../../src/discovery/identity/scanned_bind.rs)
+   at 185–247 and 334–346, terminal on a one-shot lane. Preserve the
+   failed subject and unattempted suffix. A failure during proof or
+   promotion carries the actual failed step. Retry when admissible, let
+   independent work proceed, never claim paid parser progress for
+   opening, closing and reopening a prefix. A completed receipt does
+   not reserve a pending file indefinitely.
 
 ## Eligibility and copy accounting
 
@@ -167,6 +297,27 @@ A retention ceiling or a proof-hash meter cannot enforce the I/O window.
   allowance clips every data call. Settle moved bytes at return, before
   interpretation, including on partial or later failed operations.
   Keep the existing interruption bound. No unlimited reader parameter.
+* The native boundary is one attempt, including `EINTR`. Model it
+  on [pread_once](../../../src/process/metered_io.rs) at 448–468.
+  Observe native attempts below all adapters. A reader that internally
+  retries ([table reader](../../../crates/manifest/src/elf_tables.rs)
+  at 548–551) hides charges. Enforce this for every parser, probe,
+  fallback and hash input used to prove the scan.
+* Remove the scanner's early `eof_at` call. The
+  [manifest](../../../crates/manifest/src/identity.rs) at 1035–1045
+  and [B4 helper](../../../crates/shared/scopekit-heldfile/src/read.rs)
+  at 97–108 deliberately read one byte outside the allowance. Preserve
+  their separate contracts. For a held regular provider with reliable
+  length, pay for opening metadata and a final independent stamp and
+  length on that same file. At zero remaining data bytes issue **no**
+  data call. For a sequential whole read, only a fully settled prefix
+  ending exactly at the unchanged length can finish at EOF. Stable
+  longer input keeps the real limit. Growth, shrink or stamp mismatch
+  invalidates the parse even if the last offset matched. A hole in the
+  supplied bytes, unexpected zero before length, unreliable length or
+  denied metadata cannot prove EOF. Use the actual shortfall, fault,
+  change or unconfirmed step. Never infer a complete ranged parse from
+  file length. A stamp comparison has its own credit and can yield.
 * Track physical bytes, logical table work and hash work separately.
   Preserve header and span gates. A reservation for a parse is neither
   a physical read nor a refund for one. Keep one proof meter for the
@@ -183,6 +334,20 @@ A retention ceiling or a proof-hash meter cannot enforce the I/O window.
   If that state cannot be kept or proved, report the specific refusal.
   Never retain a borrow, restart a paid prefix at each yield, or combine
   stamps. File change discards the partial parse.
+* For scan pinning, [the current hash reader](../../../src/discovery/identity/manifest_pin_read.rs)
+  at 51–108 can physically reread the paid prefix without a new debit.
+  An offset alone cannot authorize that read. Give the held scan input
+  a bounded continuation for its digest and any file bytes still
+  required by [inspection](../../../crates/manifest/src/identity.rs)
+  at 363–401. Continue at the first unsupplied offset on that open.
+  Keep the parser and digest on the same settled byte sequence and
+  check the final stamp. Count retained bytes against existing limits
+  before parking. If a reader needs contiguous bytes that cannot be
+  retained, use an equivalent bounded path only where it preserves
+  every check, otherwise refuse explicitly. Never repeatedly hash from
+  zero, charge a physical reread as free, or transfer an offset between
+  opens. Preserve the separate manifest batch contract and the
+  existing distinction between scan operation and pin hash budgets.
 * Screen hints, hooks and getter eligibility with the existing evidence.
   Resolve copy-up and **re-screen the winning file** before building
   regions and the ordinal index. Reuse its accepted parse. The normal
@@ -302,6 +467,31 @@ four steps.
    No pathname reopen of an already held object. Retain the scoped
    overlay module with its `original_file_unproven` gap. Scheduling can
    finish with no unfinished cursor while verification remains false.
+
+Retain each range answer before the
+[aggregate verdict](../../../src/discovery/overlay_witness.rs) at
+930–954 discards it. Keep the existing aggregate refusal for its
+callers. For a single authorized executable batch, selection can also
+prove opening **only** for the same winning file, bracket and complete
+range list. Otherwise pay for the missing proofs. A direct win needs
+one selection query and a lower win in the one-candidate case needs
+two. Each needs a fresh winner query at close. Replaying under retained
+custody needs a fresh opening and closing pair. In this example the
+totals through replay are four and five respectively. A new selection,
+additional candidates or retries spend separately. Use the same
+[eight-attempt counter](../../../src/discovery/scan/acquire.rs) at
+1581–1592 across all phases of one deep scan, including any continuation
+of it. Carry spent credit only. An unavailable attempt still spends when
+admitted. No ninth call or reset at a phase boundary. Preserve the
+collection veto at [the witness owner](../../../src/discovery/overlay_witness.rs)
+at 691–696 and the selection-only controls.
+
+An executable join can be sound while an adjacent non-X original is
+uncertain. Preserve the module, mark that occurrence `Unproved` with
+the identity cause, record incomplete coverage and `PARTIAL`, and issue
+zero reads against it. An independently proved link in eligible
+executable data still needs all its own checks. No aggregate success,
+benign absence text or zero unfinished cursors erases the loss.
 
 ### Project into one admitted view
 
@@ -519,24 +709,31 @@ until winners and indices are fixed.**
    Match to final table starts, re-reading owed triples on the same
    bounded pieces. Link and deduplicate in source order. Rejected targets
    cost zero name reads. Retire each paid start once.
-2. Combine overlapping or adjacent windows within an eligible piece.
-   Coalesce a small intervening gap when processing its extra bytes costs
-   no more than a saved request. Compare sparse and streaming work for
-   the remaining range using the same cost model below. On a tie choose
-   fewer calls. When streaming wins or hint storage fills, keep the
-   earliest unresolved start, drop only hints covered by that suffix,
-   and stream the interface pass once from there after tables settle.
-   Persist the choice and next unpaid start. Never return to sparse mode
-   within that suffix. Skip all deferred I/O if there are no surviving
-   tables and the set is settled.
-3. For the estimate use checked counts of clipped calls, bytes, examined
-   words and lookups. Price calls at the admission unit, converted bytes
-   at the existing per-call `ceil(n/32)` and swept words at their work
-   units. Compare physical bytes separately against available credit.
-   The estimate selects a traversal only. A refusal still parks the
-   owed start. Settle actual calls at the adapter. Keep sparse and
-   streaming **deferred** reads in the same charge class. A read spanning
-   pieces still requires one bounded call per piece or shorter supply.
+2. Use **one ordered interval walk**. While hints fit, request just
+   their three-word spans. Combine overlapping or touching intervals
+   within each eligible piece, split only at the existing buffer,
+   allowance, binding or actual supply boundary and preserve shared
+   words across fills. Match each hinted start once. Never fetch the
+   gap between disjoint spans to save a call.
+3. On the first hint-storage denial keep a scalar frontier at the
+   earliest unresolved source. Discard only the hints covered by that
+   suffix. From there the interval is the eligible suffix and every
+   possible start is owed. Finish it once after ranking. Persist that
+   mode and the first unpaid start, including across pieces. If the
+   frontier itself cannot be kept, file the retention loss. A credit
+   cut alone never changes traversal. Skip deferred I/O if the settled
+   set has no tables.
+
+This minimizes required bytes first and calls for those bytes second.
+Within a piece, a continuous traversal reads at least the union of the
+hint spans. If that union is contiguous the same bounded fills suffice.
+If it has holes a full traversal adds bytes. There is no separate price
+selector, estimate pass or density threshold. The trade-off is an extra
+call per disjoint interval in a fragmented case. Charge that cost even
+for alternating hints. For `h` ordered hints the union takes `O(h)`
+visits plus piece cuts. A storage fallback can read another full bulk
+pass. Both modes use the deferred charge class. A short read or stopped
+hook settles actual bytes and preserves the owed start.
 
 Keep the [name limit](../../../src/discovery/scan/decode.rs) at 1382–1415
 and 1634–1674. Only a selected triple can request a name. Use an admitted
@@ -768,10 +965,40 @@ stop and finished clear.
 | Inconclusive replay, stale mapping, changed target, lost generation or failed closing maps | `ReplayUnproven`, `MappingChanged`, `TargetChanged`, `GenerationChanged` or `ClosingUnavailable` respectively. Invalidate proved stale state. Preserve inconclusive work only for reproof. Withhold unvalidated absence. |
 | Proved interface with split name, null name or unmatched triple | Preserve the bounded name class on a linked row. An unmatched triple after a complete lookup is a negative candidate. A lost read of the triple itself is a coverage gap. |
 | No common placement for a plausible crossing, or unknown required exclusion | `PlacementUnproven` or `ExclusionUnproven`. Stop that proof, withhold completion, retain independent pieces and mark the loss. |
+| Cannot retain, renew or promote the selected file | File the actual descriptor reserve or handle-budget wait, or the specific failed identity/pin cause. Retain no unauthorized continuation. One-shot loss is terminal. |
 | Missing held proof, skipped required binding, mixed originals | Preserve the appropriate identity or `original_file_unproven` refusal. Unresolved copies cannot contribute. An unavailable identity is never an empty inventory. |
 | Failed permitted name read | `NameReadFailed(Zero or Io)`, observed unreadable name, no exact authority, truncating loss. An allowance cut keeps its own reason and pending step. A proved bounded end has no such debt. |
 | Uncheckable negative, missing cross-pass image proof or unstoreable continuation | `DependencyUnconfirmed`, `ImageUnconfirmed` or the specific key, history or resource refusal. Withhold affected conclusions. End a non-resumable obligation explicitly. |
 | Revoked static basis or failed replacement | Count-only or retire as appropriate. Never treat a pending or failed installation as a successful downgrade. Use the existing attachment failure and fail-closed session path. |
+
+### Separate the current layout from history
+
+The [replay check](../../../src/discovery/scan/cache.rs) at 1173–1182
+can clear `extension_impossible`. [Equality](../../../src/discovery/scan.rs)
+at 586–617 ignores it and [union](../../../src/discovery/engine/carried.rs)
+at 239–263 can OR it back. Preserve that historical observation for the
+same row. Keep it inaccessible to the current layout predicate.
+
+A checked row carries the actual version, width, walk, extent, ordered
+derivation and **current** layout verdict. A 3.x 68-slot exception needs
+full readable extent and a still-refuting first structural failure in
+68–91. Its supporting resolution belongs to this decision. An executable
+anonymous target at 68 can leave all 68 slots unchanged and remove
+that proof. A freshly verified association to this row still identifies
+the table. It supplies no missing layout proof. Unknown or invalidated
+support never inherits a positive verdict, even at the same address.
+
+Use one current-row accessor for the shared layout core, all admission
+legs, [legacy prefix promotion](../../../src/discovery/scan/witness.rs)
+at 178–204 and [published walk](../../../src/discovery/scan/decode.rs)
+at 327–342, including plan entries and initial inventory. A getter-free
+unlinked corroborated prefix stays `known_prefix` after refutation is
+lost. Keep an independent live or manifest source within its own
+contract. At [carrier coverage](../../../src/discovery/engine/views.rs)
+at 3159–3181 compare retained history as history and independently
+require valid equivalent support for each still-current claim being
+replaced. An old bit cannot justify dropping the only current support.
+Moving an index or copying a table shell must preserve this separation.
 
 ### From observation to installed policy
 
@@ -785,6 +1012,7 @@ identity, ownership, ambiguity, walk, export and forwarding rules.
 
 | Evidence | Allowed use |
 | --- | --- |
+| `CheckedRow(subject, occurrence, decision)` | Source of the current walk, core shape and tail proof. Needed by every scan-based layout decision, including use of a link. No association or set claim by itself. |
 | `CheckedSet(subject, request, rows)` | Needed for sole-complete and static getter-export legs. Includes exclusions of rivals and competing interface claims, every occurrence, applicable confirmation and a successful close. No completion based on a hypothetical finished scan. |
 | `CheckedLink(subject, row, triple, name, target)` | Only the actual verified association may enter the interface leg. Require the exact name, flags, final table and its own complete supporting closure. Unrelated loss stays visible and need not defeat this proof. A rival that can displace the row or alter the publication claim is related. A stale retained association or a never-closed bracket grants nothing. |
 | `MetadataCarry(previous_basis, slot)` | A permission to preserve an existing descriptor **only** on an identified metadata-only restoration of that basis, without new adverse evidence. No fresh grant. Require current custody, same source and table evidence, target, owner, raw rebuilt slot names before restoration, unambiguous eligibility and the existing per-slot checks. No value on first sight, deep interruption, stale fallback, changed dependency, adverse copy debt, replacement or retirement. |
@@ -795,15 +1023,22 @@ or partially populated record cannot imply it by omission. Never set
 finished to true to ask what a scan *would* have proved. Factor structural
 eligibility from the proof required to exercise it.
 
-* A row key includes subject and occurrence address. Matching file
-  offset, layout and contents alone cannot rewrite the address of a
-  surviving copy. Prefer an exact match. Keep two simultaneous copies,
-  their own links and tail decisions. Only an observed retirement of the
-  previous occurrence permits remap reconciliation. On remap invalidate
-  old links and extension proof, then use the new evidence. If retirement
-  is unknown, keep both observations distinct and deny affected grants.
-  This changes the input needed by [carried merge](../../../src/discovery/engine/carried.rs)
-  at 208–263, 326–346 and 831–840.
+* Match exact surviving occurrences by the history rule above before
+  reconciling changes. Attach only current checked evidence. Require
+  a checked disappearance or lifecycle retirement of the old occurrence
+  before treating another address as a remap. A full closed comparison
+  may prove the old mapping gone. Order, omission on a partial pass,
+  equal file offsets, bytes or row count cannot. Keep both simultaneous copies, each with its own
+  associations and layout. Unknown retirement keeps distinct observations
+  with affected grants withheld. Revoke a retired row, coalesce its
+  unlinked history and admit only current evidence at the new address.
+  Use this rule in [carried merge](../../../src/discovery/engine/carried.rs)
+  at 207–263, 326–346 and 831–840, inventory refresh and committed
+  lowering. Reindex links by their actual referent after final order.
+  Linkage of A provides no basis for B. A common physical target can
+  still have a valid contribution from A under the existing name and
+  ownership rules. Track the contributor and remove that basis when
+  A retires. Do not copy it to B or count the target twice.
 * Within one view keep checked evidence together through live additions,
   metadata shells, broad-pool amendments, truncation and retirement.
   Across views compare normalized claims under the existing ASLR and
@@ -824,10 +1059,38 @@ eligibility from the proof required to exercise it.
   target. Preserve the existing count-only manifest optimization only
   for two genuinely count-only forms. Keep policy freeze on later
   rebuilds. Restoration needs fresh proof and a policy-permitted
-  installation. Verify the [actual replacement](../../../src/discovery/engine/records.rs)
-  at 1357–1487 including failure, alongside the plan delta and the active
-  descriptor map. If revocation cannot be installed, stop the affected
-  semantic route and surface the loss before accepting more evidence.
+  installation.
+
+### Settle the original registration before reuse
+
+A plan delta is intent. The observer closes admission for an invalid
+basis **before** mutation or any early return. Serialize that decision
+with the session's acceptance of evidence. Compare the actual owner,
+pin, slot incarnation, entry and return registrations, descriptor and
+proof generation through [apply](../../../src/discovery/engine/records.rs)
+at 805–919, 956–1032, 1036–1084 and 1357–1517. Keep retired ownership
+separate from any proposed replacement. Resolve partial batches per
+registration, including links left by a failed new entry.
+
+| Outcome | Admission and ownership |
+| --- | --- |
+| Original detached and consumers synchronized | Confirm both link states and retire the original. Require an inactive slot until checked installation. A successful count-only replacement has descriptor zero and no standard basis. Finalize only after the generation postcheck. |
+| Pending original, failed or uncertain detach, or refusal before safe removal | Retain the original ticket, pins and cleanup responsibility. An inactive plan bit or an error return cannot certify physical removal. If deactivation and synchronization cannot be established immediately, fail the capture closed, report the existing detach/coverage loss and invoke session shutdown. No further acceptance, reattach, recycling or implicit recovery while unresolved. |
+| Early refusal at [replacement](../../../src/attach/links.rs) 555–563, failed switch clear, attach error, partial pair or generation loss before/after mutation | Prove absence of the old and any stray new links, synchronize and leave the refused slot inactive with the corresponding loss. If uncertain, take the same stop. Never fall back to the original descriptor. |
+
+Keep already attributable history. During withdrawal block new semantic
+consumption, including buffered and in-flight evidence that cannot be
+separated from the retiring registration. Account for ambiguity as
+loss. Where the existing wire or consumer cannot isolate generations,
+stop the session and refuse ambiguous output. A userspace fence does
+not disable a kernel link. Require actual quiescence or a terminal
+stop with resource cleanup. This stop rule concerns lost semantic
+support. Ordinary pending retirement with no lost permission keeps
+its own protocol. A requested count-only change, timeout or deferred
+ticket cannot prove quiescence. After a confirmed clean
+withdrawal, recovery needs current proof, current pins, a fresh checked
+installation and the existing freeze rules. A stopped session stays
+stopped.
 
 ### From proof to the operator
 
@@ -883,6 +1146,17 @@ selected groups per pass. These are output-sensitive costs.
 | Project | Merge file coverage with a sorted mapping sweep. In address order seek the first matching interval per mapping, then iterate overlaps lazily. `O(m log(m+1) + S + m log(S+1) + K + U log(H+2))` including whole-span tests. A disjoint mapping costs a lookup. Real duplicates can make `K` large. Never allocate a Cartesian product. |
 | Decode | Index anchors by sorted offsets in `O(E log(E+1))` time and `O(E)` space. Stream both sweeps with `O(N + V log(E+2) + (N+V+Q) log(M+2) + (N+Q) log(T+2))` work. Count actual anchor hits, slot probes, dependencies and overlap visits in `Q`, even failed matches. Charge path comparisons and copying separately. No export-by-mapping expansion or table-by-word walk. |
 | Retain | One active read buffer, file facts, mapping/anchor indexes, cursor positions, charged rows, hints and dependencies. No per-byte ledger or full image per copy. Count these fields in file-fact and cursor size before insertion, including retained paths and private names. Budget temporary indexes and teardown too. |
+
+Account for live, pending and retiring handles at the same owner.
+For `R` occupied rows, indexed reserve, generation and ownership
+lookups cost `O(log(R+2))` each plus key comparison. Charge actual
+prune visits too. A full table can cost an `O(R)` pass. Share a
+completed reap across refusals until liveness changes or stop that
+admission batch at its named bound. Never run a full-table scan per
+mapping. Charge continuation state, proof references, reverse support
+indexes and revocation work to existing storage and work owners.
+Invalidate by owner before deferred cleanup. A cleanup stop cannot
+delay the fence. No additional event-path lookup or retained payload.
 
 For scheduling, replace [group scans of the cursor store](../../../src/discovery/scan_pass.rs)
 at 1831–1874 with a single charged reduction to the oldest unfinished
@@ -1111,6 +1385,24 @@ neither native loader behavior nor privileged attachment.
 | `unreadable_copy_keeps_the_good_view_and_marks_the_scan_incomplete` | 4 red | Good table and interface, finished false, stopped true, one subject-truncating skip. |
 | `readable_controls_and_bounded_names`, `complete_tables_at_either_edge`, `no_join_across_a_hole_nonreadable_page_or_another_provider` | 10 + 32 + 32 green | No false packed-read gap, no widened name, no lost edge row, no fabricated cross-gap row. |
 
+Start by pinning the private diagnostic counter map and the exact
+atomic operation in the [counter contract](../../../tests/bpf_counter_pins.toml).
+Require the diagnostic object to add one on a successful map lookup,
+and the default object to omit the map. Remove only the unreachable
+direct-list null marker. The indirect null path remains diagnostic.
+Keep compiled positive and unavailable-snapshot controls in a registered
+feature build. This changes neither provider reads nor public fields.
+
+Add two controls outside the eight-leaf roster. Use scripted x86
+machine and 4 KiB geometry for both widths, including on an ARM host.
+Place independently valid extra records in proved code and trusted
+padding, clear of ELF headers and the good row. Assert **both** no
+source reads there and no extra row. Reclassify the same span as data
+with valid matching section coverage and require its exact additional
+row and link. Pair every no-join case with the otherwise identical
+readable split. The inherited scanner must lose the positive.
+A rejection alone cannot distinguish correct isolation from no join.
+
 Add independent expected rows, read ranges and charges, alongside
 partition equivalence. A roomy run alone can be wrong too.
 
@@ -1121,6 +1413,8 @@ partition equivalence. A roomy run alone can be wrong too.
 | Copies | Equal offsets at two or more addresses, contained and partial aliases, reordered permissions, only one relocated, two differently relocated valid tables, unreadable alias before/after, code-only alias and unresolved extra LOAD. Verify exact reads per occurrence, row deduplication separately, and no sole-table authority from a sibling. |
 | Time | Exhaust each charge just before, at and after its limit, including zero runs, sorting, rereads, two-row reproof, link fallback, cache insertion and closing. Test repeated small grants, terminal zero and one small provider behind many mappings. Compare split and roomy rows, final indexes and committed progress. |
 | Evidence | Change only flags, name, table contents, dependency or one permission under the same file key. Test changed negative resolutions, same-path exec, unknown-major replay, a three-way overlap, unchanged maps plus an added table on explicit rescan, late targets and stale link removal. Cover held, first empty, stopped, unattempted, suppressed, merged, replaced and retired rows in both orders. Assert typed causes, installed descriptors and exact public projection. |
+| Custody | Cut before header proof and after lower selection, exact and over-budget EOF, per-range selection, closing and replay under one query budget, trusted reservation and FD reserve independently, transfer, promotion, cancellation and release. |
+| Policy | Keep the historical OR during same-address loss of refutation. Check link and no-link paths, public walk, carrier, two simultaneous addresses and true retirement on all three merge routes. Verify pending, failed, refused and generation-lost mutations at the actual session boundary. |
 | Native | Cross the structural matrix with accepted ABI inputs and rejected foreign twins. Run the unchanged x86-64 and ia32 gates and native ARM CI, verifier, privacy, getter, lifecycle, identity, default-link provider and real known-call cells. Check both builds against the fetch matrix, every reservation writer, detach, measurement prerequisites and exact membership. A skip proves no positive. |
 
 Leave local names, interval container choice and measured inlining to the

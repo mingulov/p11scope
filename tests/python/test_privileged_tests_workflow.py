@@ -4346,5 +4346,140 @@ write_dynamic_selection
         print(f"privileged shell mutation sweep: {killed}/{total} killed")
 
 
+
+CHOWN_OUT = 'sudo -n chown -R "$(id -un):$(id -gn)" "$out"'
+CAPTURED_RC = re.compile(r"\|\| (\w*rc)=\$\?$")
+
+
+def privileged_handback_sites(document):
+    """(job, step, command, rc name or None, run lines after the chown).
+
+    One row per hand-back of a step's output (`chown "$out"`) that
+    follows a root-run command (`sudo -n ...`, continuation lines
+    joined): the command whose failure would otherwise abort the step
+    before the hand-back and leave the upload unreadable.
+    """
+    sites = []
+    for job_name, job in document["jobs"].items():
+        for step in job.get("steps", []):
+            lines = step.get("run", "").splitlines()
+            for index, line in enumerate(lines):
+                if line.strip() != CHOWN_OUT:
+                    continue
+                end = index - 1
+                start = end
+                while start > 0 and lines[start - 1].rstrip().endswith("\\"):
+                    start -= 1
+                command = " ".join(part.strip().rstrip("\\").strip()
+                                   for part in lines[start:end + 1])
+                if not command.startswith("sudo -n "):
+                    continue
+                match = CAPTURED_RC.search(command)
+                sites.append((job_name, step.get("name", ""), command,
+                              match.group(1) if match else None,
+                              lines[index + 1:]))
+    return sites
+
+
+class CellOutputHandbackTests(unittest.TestCase):
+    """A failing root-run cell still hands its output back for upload.
+
+    Before, a cell script that failed under `set -e` aborted the step
+    before its `chown`, so the upload hit EACCES on root-owned files
+    and the failure's evidence was lost (legacy32-shape, run
+    50054264891). Every site now captures the rc, hands back, then
+    exits with that same rc: the verdict is unchanged.
+    """
+
+    def setUp(self):
+        self.document = yaml.safe_load(PRIV_YML.read_text(encoding="utf-8"))
+
+    def test_every_root_cell_captures_its_rc_and_judges_it_after_the_handback(self):
+        sites = privileged_handback_sites(self.document)
+        self.assertGreaterEqual(len(sites), 13, sites)
+        jobs = {job for job, *_ in sites}
+        for job in ("legacy32-shape", "public-cli-ia32", "root-integration",
+                    "pkcs11-check-providers"):
+            self.assertIn(job, jobs)
+        for job, step, command, rc_name, after in sites:
+            with self.subTest(job=job, step=step):
+                self.assertIsNotNone(
+                    rc_name, f"{command!r} can abort before the hand-back")
+                judged = [line for line in after
+                          if re.search(r'"?\$\{?' + rc_name + r'\b', line)]
+                self.assertTrue(
+                    judged, f"{rc_name} is captured but never judged")
+
+    def run_legacy32_step(self, rc, rows):
+        """Run the real legacy32 step with a fake cell script and root."""
+        job = self.document["jobs"]["legacy32-shape"]
+        script = next(step["run"] for step in job["steps"]
+                      if step.get("name") == "Run the legacy32 shape cells")
+        self.assertNotIn("${{", script)
+        temp = Path(tempfile.mkdtemp(prefix="legacy32-step-"))
+        self.addCleanup(shutil.rmtree, temp, True)
+        root = temp / "root"
+        cell = root / "scripts" / "ci" / "legacy32-shape.sh"
+        cell.parent.mkdir(parents=True)
+        cell.write_text(
+            "#!/bin/sh\n"
+            'mkdir -p "$2"\n'
+            f"printf '%s\\n' {' '.join(shlex.quote(json.dumps(row)) for row in rows)}"
+            ' >"$2/results.jsonl"\n'
+            f"exit {rc}\n", encoding="utf-8")
+        cell.chmod(0o755)
+        fakebin = temp / "bin"
+        fakebin.mkdir()
+        sentinel = temp / "chown-args"
+        write_chown_handoff_fake(fakebin, sentinel)
+        for name, body in (("sudo", '[ "$1" = -n ] && shift\nexec "$@"\n'),
+                           ("dpkg-query", "echo 2.6.1-3\n")):
+            fake = fakebin / name
+            fake.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+            fake.chmod(0o755)
+        inputs = temp / "runner" / "release-inputs"
+        inputs.mkdir(parents=True)
+        for name in ("p11scope", "p11scope-discover"):
+            (inputs / name).write_text("binary\n", encoding="utf-8")
+        subprocess.run("sha256sum p11scope p11scope-discover >SHA256SUMS",
+                       shell=True, cwd=inputs, check=True)
+        workspace = temp / "ws"
+        workspace.mkdir()
+        env = dict(os.environ)
+        env.update({"PATH": str(fakebin) + os.pathsep + env.get("PATH", ""),
+                    "RUNNER_TEMP": str(temp / "runner"),
+                    "GITHUB_WORKSPACE": str(workspace)})
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
+            cwd=root, env=env, capture_output=True, text=True, timeout=60)
+        calls = (sentinel.read_text(encoding="utf-8").splitlines()
+                 if sentinel.exists() else [])
+        return result, calls, str(workspace / "legacy32-out")
+
+    @staticmethod
+    def legacy32_rows(failing=None):
+        return [{"cell": cell, "pass": cell != failing, "detail": "stub",
+                 "qualification": "failed" if cell == failing else "qualified"}
+                for cell in ("legacy32-pid", "legacy32-system",
+                             "stock-pid", "stock-system")]
+
+    def test_legacy32_pass_hands_back_and_judges(self):
+        result, calls, out = self.run_legacy32_step(0, self.legacy32_rows())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(out, calls)
+        self.assertIn("PASS legacy32-system qualified", result.stdout)
+
+    def test_legacy32_failure_still_hands_back_with_its_rc(self):
+        for rc in (1, 2):
+            with self.subTest(rc=rc):
+                result, calls, out = self.run_legacy32_step(
+                    rc, self.legacy32_rows(failing="legacy32-system"))
+                self.assertEqual(result.returncode, rc,
+                                 result.stdout + result.stderr)
+                self.assertIn(out, calls, "the evidence is handed back")
+                self.assertNotIn("PASS legacy32-pid", result.stdout,
+                                 "the verdict still stops at the cell rc")
+
+
 if __name__ == "__main__":
     unittest.main()

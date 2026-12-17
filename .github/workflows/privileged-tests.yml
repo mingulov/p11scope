@@ -1578,8 +1578,10 @@ jobs:
           (cd "$in" && sha256sum --check SHA256SUMS)
           chmod +x "$in/p11scope" "$in/p11scope-discover"
           out="$GITHUB_WORKSPACE/cli-ia32-out"
-          sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11SCOPE_PUBLIC_CLI_ONLY_IA32=1 scripts/qualify-public-cli.sh "$in/p11scope" "$out/cells"
+          cell_rc=0
+          sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11SCOPE_PUBLIC_CLI_ONLY_IA32=1 scripts/qualify-public-cli.sh "$in/p11scope" "$out/cells" || cell_rc=$?
           sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+          if [ "$cell_rc" -ne 0 ]; then exit "$cell_rc"; fi
           # The shared closed-set gate (as the host leg): the ia32 cells
           # route through judge and pass with owned-provider-counts.
           python3 -I scripts/ci/check-cell-results.py "$out/cells/results.jsonl" \
@@ -1636,8 +1638,10 @@ jobs:
           out="$GITHUB_WORKSPACE/legacy32-out"
           # Ruling CI-GAP-1, as in the public-cli host leg: the system
           # cells disclose shared-runner descendant exits as runner noise.
-          sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11SCOPE_ALLOW_PID_DESCENDANT_GAPS=1 scripts/ci/legacy32-shape.sh "$in/p11scope" "$out"
+          cell_rc=0
+          sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11SCOPE_ALLOW_PID_DESCENDANT_GAPS=1 scripts/ci/legacy32-shape.sh "$in/p11scope" "$out" || cell_rc=$?
           sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+          if [ "$cell_rc" -ne 0 ]; then exit "$cell_rc"; fi
           python3 -I - "$out/results.jsonl" <<'PY'
           import json
           import sys
@@ -1751,8 +1755,10 @@ jobs:
           (cd "$in" && sha256sum --check SHA256SUMS)
           chmod +x "$in/p11scope" "$in/p11scope-discover"
           out="$GITHUB_WORKSPACE/root-integration-out"
-          sudo -n scripts/ci/run-root-integration.sh "$in/p11scope" "$out" "$GITHUB_WORKSPACE/root-test-bins"
+          cell_rc=0
+          sudo -n scripts/ci/run-root-integration.sh "$in/p11scope" "$out" "$GITHUB_WORKSPACE/root-test-bins" || cell_rc=$?
           sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+          if [ "$cell_rc" -ne 0 ]; then exit "$cell_rc"; fi
           # Inline exact-set check (the WP-1 checker takes this over
           # with --require when that lane ports; same 20 cells).
           python3 -I - "$out/results.jsonl" <<'PY'
@@ -1914,8 +1920,10 @@ jobs:
           if [ "${{ matrix.kernel }}" != host ]; then kf_host=vng; fi
           if [ "${{ matrix.kernel }}" = host ]; then
             uname -a
-            sudo -n scripts/ci/run-witness-cli.sh "$WITNESS_TESTBIN" "$out/cells"
+            cell_rc=0
+            sudo -n scripts/ci/run-witness-cli.sh "$WITNESS_TESTBIN" "$out/cells" || cell_rc=$?
             sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+            if [ "$cell_rc" -ne 0 ]; then exit "$cell_rc"; fi
           else
             scripts/ci/witness-cli-vng.sh "$WITNESS_TESTBIN" "$out" "${{ matrix.kernel }}"
           fi
@@ -2056,8 +2064,10 @@ jobs:
           if [ "${{ matrix.kernel }}" != host ]; then kf_host=vng; fi
           if [ "${{ matrix.kernel }}" = host ]; then
             uname -a
-            sudo -n scripts/ci/run-module-only-cli.sh "$MODULE_ONLY_TESTBIN" "$out/cells"
+            cell_rc=0
+            sudo -n scripts/ci/run-module-only-cli.sh "$MODULE_ONLY_TESTBIN" "$out/cells" || cell_rc=$?
             sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+            if [ "$cell_rc" -ne 0 ]; then exit "$cell_rc"; fi
           else
             scripts/ci/module-only-cli-vng.sh "$MODULE_ONLY_TESTBIN" "$out" "${{ matrix.kernel }}"
           fi
@@ -2191,8 +2201,10 @@ jobs:
           if [ "${{ matrix.kernel }}" != host ]; then kf_host=vng; fi
           if [ "${{ matrix.kernel }}" = host ]; then
             uname -a
-            sudo -n scripts/ci/run-run-tree.sh "$RUNTREE_TESTBIN" "$out/cells"
+            cell_rc=0
+            sudo -n scripts/ci/run-run-tree.sh "$RUNTREE_TESTBIN" "$out/cells" || cell_rc=$?
             sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+            if [ "$cell_rc" -ne 0 ]; then exit "$cell_rc"; fi
           else
             scripts/ci/run-tree-vng.sh "$RUNTREE_TESTBIN" "$out" "${{ matrix.kernel }}"
           fi
@@ -2632,6 +2644,7 @@ jobs:
             allow_extra=(--allow-nonqualifying "${{ matrix.provider }}-identical-results")
           fi
           # Throwaway token PINs (same values as qualify-public-cli.sh).
+          cell_rc=0
           sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11TEST_PIN=1234 P11TEST_SO_PIN=5678 \
             PROVIDER="${{ matrix.provider }}" TASK_DIR="$RUNNER_TEMP/prov" \
             P11CHECK_MODE=smoke P11CHECK_BIN="$RUNNER_TEMP/p11check/bin/pkcs11-check" \
@@ -2646,8 +2659,9 @@ jobs:
             --require "${{ matrix.discover_row }}" \
             --known-failing-results "$out/cells/known-failing-results.json" \
             --known-failing-runner cell:scripts/ci/provider-matrix-cell.sh \
-            --known-failing-host github
+            --known-failing-host github || cell_rc=$?
           sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+          if [ "$cell_rc" -ne 0 ]; then exit "$cell_rc"; fi
       - name: Upload the provider results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -2708,6 +2722,7 @@ jobs:
           chmod +x "$in/p11scope" "$in/p11scope-discover"
           out="$GITHUB_WORKSPACE/pkcs11-check-providers-full-${{ matrix.provider }}-out"
           # Throwaway token PINs (same values as qualify-public-cli.sh).
+          cell_rc=0
           sudo -n env RUNUID="$(id -u)" RUNGID="$(id -g)" P11TEST_PIN=1234 P11TEST_SO_PIN=5678 \
             PROVIDER="${{ matrix.provider }}" TASK_DIR="$RUNNER_TEMP/prov" \
             P11CHECK_MODE=full P11CHECK_BIN="$RUNNER_TEMP/p11check/bin/pkcs11-check" \
@@ -2721,8 +2736,9 @@ jobs:
             --require "${{ matrix.discover_row }}" \
             --known-failing-results "$out/cells/known-failing-results.json" \
             --known-failing-runner cell:scripts/ci/provider-matrix-cell.sh \
-            --known-failing-host github
+            --known-failing-host github || cell_rc=$?
           sudo -n chown -R "$(id -un):$(id -gn)" "$out"
+          if [ "$cell_rc" -ne 0 ]; then exit "$cell_rc"; fi
       - name: Upload the provider results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

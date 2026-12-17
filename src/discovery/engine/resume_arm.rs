@@ -170,6 +170,22 @@ impl Engine {
         );
     }
 
+    /// The pass result for an early return after the stride. Those
+    /// returns never reach the tail's closed-tick retry, so a view whose
+    /// export work the stride skipped after additions closed (a failed
+    /// detach) is requested here, as the tail would; idempotent with it.
+    pub(super) fn stride_early_return(
+        &mut self,
+        stride_changed: bool,
+        additions_allowed: bool,
+        export_incomplete: &BTreeSet<ProcessViewId>,
+    ) -> bool {
+        if !additions_allowed {
+            self.request_skipped_export_views(export_incomplete);
+        }
+        stride_changed
+    }
+
     /// Option 2: serve one bounded resume stride before scans continue,
     /// so arming gets its share of every pass. Production always bounds
     /// the stride by `GRAPH_STRIDE` — no constant added, none raised.
@@ -389,6 +405,13 @@ impl Engine {
                     } else {
                         let outcome =
                             self.attach_refreshed_exports(view, session, additions_allowed);
+                        #[cfg(test)]
+                        let outcome = if std::mem::take(&mut self.skip_stride_exports_for_test) {
+                            *additions_allowed = false;
+                            (false, false, true, false)
+                        } else {
+                            outcome
+                        };
                         self.getter_pass_owed.remove(&view);
                         self.note_export_attach_outcome(
                             view,

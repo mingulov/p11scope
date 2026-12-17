@@ -1024,3 +1024,79 @@ fn queued_intent_keeps_a_quiet_scope_frame_awake_and_the_stride_arms_it() {
     );
 }
 
+/// A stride export skipped because additions closed (a failed detach)
+/// is requested even when the pass takes an early return: a named-pid
+/// pass with no request returns before the tail's closed-tick retry.
+/// Without the request the bound view is never revisited and its
+/// remaining dynamic exports stay unattached.
+#[test]
+fn stride_export_skipped_by_closed_additions_is_requested_on_an_early_return() {
+    use p11scope_manifest::elf::SymbolFact;
+
+    let child = ParkedSleep::spawn_unparked(std::process::Command::new("sleep").arg("600"));
+    wait_sleep_child_settled(child.pid());
+    let pid = child.pid();
+    let mut engine = Engine::empty();
+    engine.scope = Scope::Pid(pid);
+    let view = ProcessViewId(0);
+    engine
+        .views
+        .push(ProcessView::open(view, pid).expect("sleeper view opens"));
+    engine.next_view_id = 1;
+    let prepared = engine
+        .loader_registry
+        .preflight(LoaderContextSpec {
+            view,
+            loader: PinnedObjectId(10),
+            mapping: None,
+            hook: SymbolFact {
+                virtual_address: 0x70,
+                file_offset: 0x70,
+            },
+            state_address: None,
+        })
+        .expect("preflight a test context");
+    let id = engine
+        .loader_registry
+        .prepare(prepared)
+        .expect("prepare it");
+    engine
+        .loader_registry
+        .mark_attached(id)
+        .expect("mark attached");
+    engine.record_resume_arm(view);
+    engine.skip_stride_exports_for_test = true;
+    assert!(engine.refresh_queue.is_empty());
+
+    let mut session = ScriptedSession::with_records([], 0);
+    let mut collect: Box<DiscoveryCollector<'_>> = Box::new(Engine::collect_discovery_records);
+    let mut tick_now = crate::attach::monotonic_ns;
+    let mut additions = true;
+    let arms_before = engine.loader_arms();
+    engine
+        .refresh_inventory(
+            &mut session,
+            &mut additions,
+            &mut Vec::new(),
+            &mut PendingViewRetirements::new(),
+            &mut *collect,
+            &mut PauseClosure::new(true),
+            &mut tick_now,
+        )
+        .unwrap();
+    assert_eq!(
+        engine.loader_arms(),
+        arms_before + 1,
+        "the stride attempted it"
+    );
+    assert!(
+        !engine.skip_stride_exports_for_test,
+        "injection hook consumed"
+    );
+    assert!(!additions, "the skipped export closed additions");
+    assert!(
+        engine.refresh_queue.contains_key(&pid),
+        "the skipped bound view is requested for the next open tick"
+    );
+    child.close();
+}

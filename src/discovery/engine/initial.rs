@@ -431,6 +431,8 @@ impl Engine {
             #[cfg(test)]
             fail_stride_arm_for_test: false,
             #[cfg(test)]
+            skip_stride_exports_for_test: false,
+            #[cfg(test)]
             collected_graphs_created: 0,
             #[cfg(test)]
             collected_intake_intents: 0,

@@ -1652,6 +1652,11 @@ pub struct Engine {
     /// propagates. Consumed on read.
     #[cfg(test)]
     pub(crate) fail_stride_arm_for_test: bool,
+    /// Forces the resume stride's next export attach to report the
+    /// outcome of a failed detach once: additions close and the view's
+    /// export work is skipped. Consumed on read.
+    #[cfg(test)]
+    pub(crate) skip_stride_exports_for_test: bool,
     /// Graphs created by the barrier (test count, G12/G20/G22/G23).
     #[cfg(test)]
     collected_graphs_created: u32,

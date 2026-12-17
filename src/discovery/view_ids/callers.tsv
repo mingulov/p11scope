@@ -125,9 +125,9 @@ src/discovery/engine/refresh.rs:338:D:Engine::refresh_held_view_ids
 src/discovery/engine/refresh.rs:344:U:Engine::held_view_ids
 src/discovery/engine/refresh.rs:345:U:Engine::retired_view_ids
 src/discovery/engine/refresh.rs:350:U:Engine::named_view_ids
-src/discovery/engine/refresh.rs:1384:U:Engine::release_view_id
-src/discovery/engine/refresh.rs:1764:U:Engine::release_view_id
-src/discovery/engine/refresh.rs:1945:U:Engine::release_view_id
+src/discovery/engine/refresh.rs:1389:U:Engine::release_view_id
+src/discovery/engine/refresh.rs:1769:U:Engine::release_view_id
+src/discovery/engine/refresh.rs:1950:U:Engine::release_view_id
 src/discovery/engine/scan_orch.rs:1155:U:Engine::release_view_id
 src/discovery/engine/scan_orch.rs:1256:U:Engine::held_view_id_count
 src/discovery/engine/scan_orch.rs:1287:U:Engine::held_view_id_count
@@ -561,6 +561,8 @@ src/discovery/pressure_native_tests.rs:5609:U:Engine::next_view_id
 src/discovery/pressure_suffix_tests.rs:54:U:Engine::next_view_id
 src/discovery/publication_tests.rs:949:U:Engine::allocate_view_id
 src/discovery/publication_tests.rs:951:U:Engine::retain_view_id
+src/discovery/resume_arm_frame_tests.rs:24:U:Engine::next_view_id
+src/discovery/resume_arm_frame_tests.rs:101:U:Engine::next_view_id
 src/discovery/resume_arm_tests.rs:360:U:Engine::next_view_id
 src/discovery/trace_system_seed_tests.rs:904:U:Engine::release_view_id
 src/discovery/view_ids/differential.rs:95:U:Engine::next_view_id

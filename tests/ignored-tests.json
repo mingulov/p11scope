@@ -2526,6 +2526,12 @@
       "cell": "privileged"
     },
     {
+      "file": "src/attach/tests/nest_slot_object_cells.rs",
+      "path": "attach::tests::nest_slot_object_cells::retire_clears_the_slot_object_cell_on_a_live_session",
+      "reason": "privileged: real Detailed Session nesting-cell lifecycle",
+      "cell": "privileged"
+    },
+    {
       "file": "src/attach/tests.rs",
       "path": "attach::tests::downgrade_in_place_tight_loop_keeps_exact_counts_lp64",
       "reason": "privileged: in-place count-only downgrade tight loop",

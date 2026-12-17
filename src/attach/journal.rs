@@ -64,14 +64,14 @@ const JOURNAL_MAPS: [(&str, ExactMapMetadata); 4] = [
 ];
 
 /// Whether one canonical descriptor names a length endpoint: a nonzero
-/// in-range descriptor whose function carries an S-cell or V-scalar
-/// position in `EVIDENCE_POSITIONS`. Count-only zero, out-of-range,
+/// in-range descriptor with an S-cell or V-scalar position, or a relay
+/// outer (`length_endpoint_kind`). Count-only zero, out-of-range,
 /// unlisted and info descriptors take the base pair.
 pub(crate) fn is_length_endpoint(descriptor: u32) -> bool {
     if descriptor == 0 || descriptor >= MAX_DESCRIPTORS {
         return false;
     }
-    p11scope_ebpf_common::evidence_table::length_kind_for_descriptor(descriptor).is_some()
+    p11scope_ebpf_common::evidence_table::length_endpoint_kind(descriptor).is_some()
 }
 
 /// Whether one slot links the length pair: its canonical descriptor
@@ -834,10 +834,9 @@ mod tests {
     }
 
     /// Length entry selection: with the flag on, the 11 length
-    /// endpoints link the length entry; every other endpoint (base
-    /// functions, info endpoints, count-only zero, out-of-range) links
-    /// the base entry in both modes. Each single-name slot carries
-    /// its own descriptor beside its name.
+    /// endpoints and the 2 relay outers link the length entry; every
+    /// other endpoint links the base entry in both modes. Each
+    /// single-name slot carries its own descriptor beside its name.
     #[test]
     fn journal_length_entry_program_selects_pair_per_endpoint() {
         use super::{
@@ -859,6 +858,8 @@ mod tests {
             "C_UnwrapKey",
             "C_EncapsulateKey",
             "C_DecapsulateKey",
+            "C_VerifySignature",
+            "C_VerifySignatureFinal",
         ];
         for name in length {
             let descriptor = crate::kinds::function_id(name).unwrap() + 1;
@@ -915,11 +916,9 @@ mod tests {
 
     /// Length entry selection across aliased names: a slot links the
     /// length entry only when its canonical descriptor names a length
-    /// endpoint AND every name at the slot agrees on the canonical
-    /// row's length shape. A `C_Verify`/`C_VerifyFinal` slot keeps
-    /// the base entry with the flag on (conflicting scalar args 4
-    /// vs 2); each single name keeps its own length entry; a
-    /// descriptor/names skew keeps the base entry fail-closed.
+    /// endpoint AND every name agrees on the canonical row's shape. A
+    /// `C_Verify`/`C_VerifyFinal` slot keeps the base entry (scalar
+    /// args 4 vs 2); a skew (relay outers included) fails closed.
     #[test]
     fn journal_length_entry_program_requires_name_agreement() {
         use super::{
@@ -931,8 +930,7 @@ mod tests {
         fn names(list: &[&str]) -> Vec<String> {
             list.iter().map(ToString::to_string).collect()
         }
-        // The conflicting alias: canonical C_Verify descriptor, two
-        // names, two scalar shapes — base in both modes.
+        // The conflicting alias (two scalar shapes): base in both modes.
         let pair = names(&["C_Verify", "C_VerifyFinal"]);
         assert!(!slot_takes_length_pair(descriptor("C_Verify"), &pair));
         for key_sizes in [false, true] {
@@ -957,8 +955,7 @@ mod tests {
                 "{name} links the base entry without the flag"
             );
         }
-        // Identical shapes agree: C_Sign/C_SignRecover share cell 4
-        // with base 3, so the alias links the length entry.
+        // Identical shapes agree (C_Sign/C_SignRecover: cell 4, base 3).
         let signs = names(&["C_Sign", "C_SignRecover"]);
         assert!(slot_takes_length_pair(descriptor("C_Sign"), &signs));
         assert_eq!(
@@ -975,6 +972,8 @@ mod tests {
             (descriptor("C_Sign"), names(&["C_Verify"])),
             (descriptor("C_Verify"), names(&["C_Sign"])),
             (0, names(&["C_Sign"])),
+            (descriptor("C_VerifySignature"), names(&["C_Verify"])),
+            (descriptor("C_Verify"), names(&["C_VerifySignature"])),
         ] {
             assert!(
                 !slot_takes_length_pair(candidate, &slot_names),

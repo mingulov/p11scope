@@ -6,6 +6,37 @@ All notable changes to p11scope are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/). Report schema identifiers are
 versioned separately and are opaque, exact dispatch keys.
 
+## [Unreleased]
+
+### Fixed
+
+- In NSS FIPS mode each application call counts once: a provider table
+  entry that calls another probed entry of the same provider object
+  (the FC_* wrapper calling its C_* implementation) no longer counts
+  twice under one canonical name. A nested same-provider call on the
+  same thread attributes to the outermost entry the application
+  called; calls through different tables or providers still count
+  separately, and proxy-to-backend forwarding still splits at render.
+  The fold is unconditional: a nested same-provider call still
+  counts once, at the outermost entry the application called. A
+  nested length endpoint under a kindless outer (a
+  `C_VerifySignature*` over a sized `C_Verify` inner) now relays
+  the inner's approved length scalar to the outer's key row, so
+  it completes sized exactly once (the first nested relay source
+  whose approved snapshot is accepted fills the row; later fills
+  are refused); without a nested inner, or on a relay gap, the
+  outer stays unsized, as before.
+- `profile` and `run` grow `--count-internal-calls`: provider-internal
+  calls (nested same-provider entries, tail-jump continuations) count
+  additionally as a separate, labelled per-function count in text
+  (`INTERNAL` column) and JSON (per-row `internal_calls`,
+  `layer_totals.internal`), never inside application totals. Without
+  the option one coverage line names the excluded internal calls.
+  Tail-jump wrappers (kryoptic's exported bootstrap symbols, one call
+  firing two entry probes with one return) count once as the
+  application-called wrapper. The option is refused for `trace` and
+  the `inventory` family, which cannot split internal calls.
+
 ## [0.8.1] - 2026-12-18
 
 ### Added

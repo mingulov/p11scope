@@ -3,6 +3,8 @@
 //! split-from: src/run.rs
 
 use super::*;
+mod duration_notices;
+pub(super) use duration_notices::{no_duration_notice, no_profile_duration_notice};
 
 /// `profile` and `trace` against an external target: install the stop
 /// flag first, then decide the policy, run the preflights, discover
@@ -221,6 +223,7 @@ pub(super) fn capture_with_host(
         resource_start,
         a.select_endpoint.as_deref(),
         None,
+        a.count_internal_calls,
     )?;
     // A non-child's exit and explicit risk acceptance are observable facts.
     // Neither establishes its seccomp state, an affected kernel, or causation.
@@ -282,23 +285,7 @@ pub(super) fn refuse_if_interrupted_at_stage(
         | StartupStage::Discovery => refuse_if_interrupted_before_attach(stop),
     }
 }
-/// The no-duration notice (SYSPLAN residual F-17): "until interrupted" is
-/// only half the story — the event cap still applies, so the notice names
-/// the effective default rather than promising unbounded streaming.
-pub(super) fn no_duration_notice() -> String {
-    format!(
-        "p11scope: no --duration given; trace streams until interrupted (Ctrl-C) or the \
-         process exits (event cap still applies: default {DEFAULT_TRACE_MAX_EVENTS} events, \
-         --max-events to change)"
-    )
-}
-/// The profile counterpart: no event cap applies to an aggregate
-/// capture, so the notice only names the interrupt that ends it.
-pub(super) fn no_profile_duration_notice() -> String {
-    "p11scope: no --duration given; profile captures until interrupted (Ctrl-C) or the \
-     process exits"
-        .to_string()
-}
+
 /// 7.10b widening: whether `--track-short-lived` actually arms the
 /// kernel exe-identity read for this capture. The read is granted on
 /// every Detailed (non-counter) lane and scope that publishes a hint:
@@ -419,6 +406,7 @@ pub(super) fn run_loop(
     resource_start: crate::timing::ResourceSample,
     select_endpoint: Option<&str>,
     owned_command: Option<&str>,
+    count_internal_calls: bool,
 ) -> Result<render::Evidence> {
     report_attach_failures(session);
     // Authoritative attach stamp (T2, G-14): the session is fully attached
@@ -451,6 +439,7 @@ pub(super) fn run_loop(
                 resource_start,
                 counter_inputs,
                 select_endpoint,
+                count_internal_calls,
             )
         }
         Kind::Trace => {
@@ -519,6 +508,7 @@ pub(crate) fn run_profile_loop_for_test(
         resource_start,
         select_endpoint,
         None,
+        false,
     )
 }
 
@@ -764,6 +754,7 @@ pub(super) fn run_owned_inner_with_host(
         track_short_lived: args.track_short_lived,
         verbose: false,
         quiet: false,
+        count_internal_calls: args.count_internal_calls,
         kind: args.kind,
         modules: args.modules.clone(),
         exclude_modules: args.exclude_modules.clone(),
@@ -942,6 +933,7 @@ pub(super) fn run_owned_inner_with_host(
                     Some(&owned_command),
                     resource_start,
                     wall_start,
+                    args.count_internal_calls,
                 ));
             }
             let always = error.required();
@@ -964,6 +956,7 @@ pub(super) fn run_owned_inner_with_host(
                     Some(&owned_command),
                     resource_start,
                     wall_start,
+                    args.count_internal_calls,
                 )
             })?;
             if always {
@@ -1015,6 +1008,7 @@ pub(super) fn run_owned_inner_with_host(
             Some(&owned_command),
             resource_start,
             wall_start,
+            args.count_internal_calls,
         ));
     }
     owned.prearm_release_ns = owned.child.as_ref().and_then(|child| child.release_ns());
@@ -1046,6 +1040,7 @@ pub(super) fn run_owned_inner_with_host(
                 Some(&owned_command),
                 resource_start,
                 wall_start,
+                args.count_internal_calls,
             ));
         }
     }
@@ -1067,6 +1062,7 @@ pub(super) fn run_owned_inner_with_host(
         resource_start,
         args.select_endpoint.as_deref(),
         Some(&owned_command),
+        args.count_internal_calls,
     )
     .map_err(|error| combine_handoff_failure(error, abort_pending_and_name(&mut owned)))?;
     if let Err(error) = commit_staged_duration_handoff(

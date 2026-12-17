@@ -9,6 +9,7 @@ use crate::semantics_edge::resources::{
     ResourceLease, SEMANTIC_TRANSITION_SCRATCH, SemanticResourcePool,
 };
 use std::collections::{BTreeMap, BTreeSet};
+mod shape_causes;
 
 #[path = "tests/envelope_tests.rs"]
 mod envelope_tests;
@@ -416,23 +417,6 @@ fn growth_reservation() -> BankReservation {
         metadata_bytes: 64 * 1024,
         file_descriptors: 128,
     }
-}
-
-#[test]
-fn bank_shape_causes_are_distinct_and_complete() {
-    let mut seen = Vec::with_capacity(BankShapeCause::ALL.len());
-    for cause in BankShapeCause::ALL {
-        assert!(
-            !seen.contains(&cause),
-            "duplicate bank shape cause: {cause:?}"
-        );
-        seen.push(cause);
-    }
-    assert_eq!(
-        BankShapeCause::ALL.len(),
-        58,
-        "every new cause variant must join ALL"
-    );
 }
 
 #[test]
@@ -2062,7 +2046,8 @@ fn scaled_charge_refusal_precedes_every_native_operation() {
     // At1024 possible CPUs a whole bank needs12,582,912 payload bytes.
     // The one-cell amount is only24,576: metadata and FD headroom are
     // deliberately ample, so forgetting the other511 cells is causal.
-    // The fixed kernel maps alone (~555 MiB at P=1024) exceed the 256 MiB
+    // The fixed kernel maps alone (623,282,176 bytes at P=1024, RV plus
+    // START plus STATS plus the three nesting maps) exceed the 256 MiB
     // cap, so even the funded envelope refuses the memory cap here.
     let geometry = BankGeometry::checked(CounterMode::Counts, 16, 512).unwrap();
     assert_eq!(geometry.bank_payload_bytes(1024), Ok(12_582_912));
@@ -2088,7 +2073,8 @@ fn scaled_charge_refusal_precedes_every_native_operation() {
                 result,
                 BankPublication::Refused(BankRefusal::BudgetExhausted {
                     resource: "counter-memory-limit",
-                    needed: 568_068_096,
+                    // fixed 623,282,176 plus one Counts bank 12,582,912.
+                    needed: 635_865_088,
                     available: 268_435_456,
                 }),
                 "funded P=1024 refuses the kernel map cap: {result:?}"
@@ -3843,7 +3829,14 @@ fn counter_fixed_map_bytes_match_configured_payload() {
         let object = aya_obj::Object::parse(embedded).unwrap();
         for cpus in [1usize, 12, 256] {
             let mut fixed = 0usize;
-            for name in ["RV_COUNTS", "START", "STATS"] {
+            for name in [
+                "RV_COUNTS",
+                "START",
+                "STATS",
+                "SLOT_OBJECT",
+                "NEST",
+                "INTERNAL",
+            ] {
                 let map = object.maps.get(name).unwrap();
                 fixed = fixed
                     .checked_add(super::configured_payload(map, cpus).unwrap())
@@ -5219,7 +5212,8 @@ fn bank_payload_charges_mode_bytes_times_possible_cpus() {
         publication,
         BankPublication::Refused(BankRefusal::BudgetExhausted {
             resource: "counter-memory-limit",
-            needed: 764_151_808,
+            // fixed 160,860,160 plus 16 latency banks at 38,797,312 each.
+            needed: 781_617_152,
             available: 268_435_456,
         }),
         "funded latency 16 banks refuse the kernel map cap: {publication:?}"
@@ -5876,9 +5870,10 @@ fn counter_preparation_memory_preflight_precedes_pool_reserves() {
     }
     let object = super::counter_object_for_mode(CounterMode::Counts);
     assert!(!object.is_empty());
-    // P=1024 through the CPU-count seam: the fixed maps alone (~555 MiB)
-    // exceed the 256 MiB cap, so the affordable ceiling is zero. No host
-    // reaches this count; the seam is the only way to stage it.
+    // P=1024 through the CPU-count seam: the fixed maps alone
+    // (623,282,176 bytes) exceed the 256 MiB cap, so the affordable
+    // ceiling is zero. No host reaches this count; the seam is the only
+    // way to stage it.
     assert_eq!(
         super::counter_affordable_endpoints(CounterMode::Counts, 1024).unwrap(),
         0

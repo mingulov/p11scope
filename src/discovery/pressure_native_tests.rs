@@ -94,6 +94,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+#[path = "pressure_native_tests_toolchain.rs"]
+mod toolchain;
+use toolchain::gcc_available;
 
 #[path = "pressure_suffix_tests.rs"]
 mod suffix_head;
@@ -115,15 +118,6 @@ const SETTLE_DEADLINE: Duration = Duration::from_secs(120);
 
 fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-fn gcc_available() -> bool {
-    Command::new("gcc")
-        .arg("--version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
 }
 
 /// Compiled pressure-live fixtures plus their work directory. The
@@ -863,6 +857,7 @@ fn system_args(hints: Vec<PathBuf>) -> CaptureArgs {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     }
 }
 
@@ -6712,6 +6707,7 @@ fn cgroup_args(hints: Vec<PathBuf>, path: PathBuf) -> CaptureArgs {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     }
 }
 

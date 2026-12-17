@@ -108,7 +108,7 @@ fn counter_native_health_loss_matrix_keeps_rows_through_acquire() {
                 set_evidence(&mut maps, cell, 1);
             }
             let pool = test_pool();
-            let source = NativeSource::new(|name| maps.get(name), CounterMode::Counts).unwrap();
+            let source = NativeSource::new(|name| maps.get(name), CounterMode::Counts, 0).unwrap();
             let read = acquire(
                 &source,
                 NonZeroU64::new(7).unwrap(),

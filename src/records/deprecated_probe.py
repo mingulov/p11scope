@@ -1278,13 +1278,22 @@ MSG_RE = re.compile(r"use of deprecated (\S+(?: \S+)?) `([^`]+)`")
 # Both are pinned.
 VARIANT_KINDS = ("variant", "unit variant", "tuple variant", "struct variant")
 
+# rustc qualifies an inherent method whose impl block lives outside
+# its type's module with the impl path: `mod::<impl Type>::method`
+# (observed after the render split moved `impl Evidence` beside its
+# declaration file). The self type may itself carry `::`; the method
+# name never does.
+IMPL_METHOD_RE = re.compile(r"^(.*)::<impl ([^<>]+)>::([^:]+)$")
+
 
 def attribute_message(text, items, bare):
     """Mirrored item for a deprecated message, or None for fields.
 
     Methods attribute by their `Scope::method` path, variants by
-    their enum, everything else by bare name. Refuses when the
-    message names nothing mirrored (a new shape or a leak).
+    their enum, everything else by bare name. An impl-qualified
+    method (`mod::<impl Type>::method`) attributes by its self
+    type and method name; trait-impl methods refuse. Refuses when
+    the message names nothing mirrored (a new shape or a leak).
     """
     match = MSG_RE.match(text)
     if not match:
@@ -1294,7 +1303,14 @@ def attribute_message(text, items, bare):
         return None
     segments = path.split("::")
     if kind == "method":
-        candidate = "::".join(segments[-2:])
+        impl = IMPL_METHOD_RE.match(path)
+        if impl is None:
+            candidate = "::".join(segments[-2:])
+        elif " as " in impl.group(2):
+            raise Refusal("probe-message-unattributed", f"{kind} {path}"[:100])
+        else:
+            self_ty = impl.group(2).split("::")[-1]
+            candidate = f"{self_ty}::{impl.group(3)}"
         if candidate in items:
             return candidate
     elif kind in VARIANT_KINDS:

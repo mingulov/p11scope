@@ -68,7 +68,7 @@ fn document(bytes: &[u8]) -> Value {
 }
 
 /// Real v0.7.1 documents validate against their own schema and
-/// against the current schema (the four newer evidence fields are
+/// against the current schema (the six newer evidence fields are
 /// optional there).
 #[test]
 fn v071_documents_validate_against_both_schemas() {
@@ -186,16 +186,19 @@ fn v072_documents_fail_the_old_schema() {
     }
 }
 
-/// The version-tolerant fields are all-or-none in the profile
-/// lane: v0.7.1 documents carry none, current documents carry all
-/// four, and any partial set is malformed.
+/// The version-tolerant fields layer in the profile lane: v0.7.1
+/// documents carry none, v0.7.2 documents carry the four older
+/// fields, current documents carry all six, and any other partial
+/// set is malformed.
 #[test]
 fn profile_version_tolerant_fields_are_all_or_none() {
-    const FIELDS: [&str; 4] = [
+    const FIELDS: [&str; 6] = [
         "coverage_retired_slots",
         "member_stop_attached",
         "member_stop_unattached",
         "pid_descendant_gaps_admitted",
+        "nest_suppressed",
+        "nest_untracked",
     ];
     let new = schema_head();
     for held in 0..FIELDS.len() {
@@ -224,7 +227,14 @@ fn profile_version_tolerant_fields_are_all_or_none() {
     }
     assert!(
         valid(&new, &full),
-        "all four fields validate (the v0.7.2 shape)"
+        "all six fields validate (the current shape)"
+    );
+    let mut nest_only = document(&PROFILE071);
+    nest_only["evidence"]["nest_suppressed"] = json!(0);
+    nest_only["evidence"]["nest_untracked"] = json!(0);
+    assert!(
+        !valid(&new, &nest_only),
+        "the nesting pair without the v0.7.2 four is malformed"
     );
 }
 

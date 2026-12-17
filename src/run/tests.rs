@@ -12,6 +12,8 @@ use std::os::fd::{AsFd as _, BorrowedFd};
 use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+mod stderr_gating;
+
 static ACTUAL_SIGNAL_TEST: Mutex<()> = Mutex::new(());
 
 /// Class guard: whoever installs stop handlers (or dances
@@ -428,22 +430,7 @@ fn enclosing_fn(code: &[String], line: usize) -> Option<(String, usize)> {
     }
     None
 }
-/// CLI text: an all-clear newcomer-queue line stays off default
-/// stderr (statistics print under `-v` or
-/// `P11SCOPE_CAPTURE_DIAGNOSTICS=1`, per the documented stderr
-/// contract); the stop-race oracle runs with that variable set.
-/// A newcomer line reporting drops is a real warning and stays.
-#[test]
-fn timing_summaries_gate_all_clear_newcomer_by_default() {
-    let summaries = vec![
-            "p11scope: timing: stages: scan 6ms".to_string(),
-            "p11scope: timing: newcomer queue: admitted 1 (max/mean age 2ms/1ms), pending 0 (oldest -), dropped 0 (max age -)".to_string(),
-        ];
-    assert_eq!(
-        timing_summaries_to_emit(&summaries, false, 0, false),
-        Vec::<&String>::new(),
-    );
-}
+
 /// CLI text: a newcomer-queue line reporting drops is a real
 /// warning, so it stays on default stderr; diagnostics emit every
 /// timing line.
@@ -561,6 +548,7 @@ fn run_quiet_frame_keeps_header_totals_coverage_only() {
         max_ns: 0,
         buckets: [0; LATENCY_BUCKETS],
         rv_counts: Default::default(),
+        internal_calls: 0,
     };
     let mut ev = evidence();
     ev.event_loss = 12;
@@ -9928,6 +9916,7 @@ fn prearm_test_report(
         target_object: None,
         ordinals: Vec::new(),
         unnamed_reasons: Vec::new(),
+        internal_calls: 0,
     }
 }
 
@@ -10063,6 +10052,7 @@ fn prearm_terminal_freezes_watches_at_stop_not_publication() {
             unsafe_requested: false,
             allow_confined_uretprobe: false,
             attach_backend: BackendSelection::default(),
+            count_internal_calls: false,
         };
         let view = ProcessView::open(ProcessViewId(0), pid).expect("retain the self view");
         let mut engine =
@@ -10288,6 +10278,7 @@ fn prearm_terminal_pause_hold_empties_windows() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let view = ProcessView::open(ProcessViewId(0), pid).expect("retain the self view");
     let mut engine =
@@ -10389,6 +10380,7 @@ fn prearm_terminal_pause_hold_post_release_stamp_withholds_proof() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let view = ProcessView::open(ProcessViewId(0), pid).expect("retain the self view");
     let mut engine =
@@ -10483,6 +10475,7 @@ fn prearm_terminal_pause_hold_missing_release_withholds_proof() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let view = ProcessView::open(ProcessViewId(0), pid).expect("retain the self view");
     let mut engine =
@@ -10572,6 +10565,7 @@ fn run_args(pause: cli::PausePolicy, command: &[&str]) -> RunArgs {
         kill_on_timeout: false,
         user: None,
         command: command.iter().map(OsString::from).collect(),
+        count_internal_calls: false,
     }
 }
 
@@ -10629,6 +10623,7 @@ fn capture_args(scope: ScopeArg) -> CaptureArgs {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     }
 }
 
@@ -15386,6 +15381,7 @@ fn terminal_trace_count_evidence_counts_before_limit_and_excludes_process_creati
         max_ns: 0,
         buckets: [0; p11scope_ebpf_common::LATENCY_BUCKETS],
         rv_counts: std::collections::BTreeMap::new(),
+        internal_calls: 0,
     }];
     let mut remaining = Some(1);
     let mut stdout = Vec::new();
@@ -15468,6 +15464,7 @@ fn task_8d_terminal_trace_emission_orders_exact_count_before_evidence() {
         max_ns: 0,
         buckets: [0; p11scope_ebpf_common::LATENCY_BUCKETS],
         rv_counts: std::collections::BTreeMap::new(),
+        internal_calls: 0,
     }];
     let mut stdout = Vec::new();
     let mut stdout_open = true;
@@ -18943,7 +18940,7 @@ fn evidence_for_metrics_excludes_hidden_selection_at_the_call_boundary() {
         ring_bytes: p11scope_ebpf_common::RING_BYTES,
         drain_interval_ms: 1000,
     };
-    let document = render::json(&[], &truncated_metrics, &capture);
+    let document = render::json(&[], &truncated_metrics, &capture, false);
     // v0.7.2 metrics disclosure (controller ruling, option B):
     // only selection state stays profile-only; the gap and
     // learned counts ride the metrics evidence too.
@@ -19054,7 +19051,7 @@ fn evidence_for_files_metrics_short_lived_scope_row() {
         ring_bytes: p11scope_ebpf_common::RING_BYTES,
         drain_interval_ms: 1000,
     };
-    let document = render::json(&[], &metrics, &capture);
+    let document = render::json(&[], &metrics, &capture, false);
     assert_eq!(document["evidence"]["pid_descendant_gaps"], 3);
     assert_eq!(document["evidence"]["pid_descendant_gaps_admitted"], 1);
     assert_eq!(document["evidence"]["learned_staged_files"], 0);
@@ -19209,6 +19206,7 @@ fn evidence_for_projects_finite_pause_and_child_disposition_across_renderers() {
                     ring_bytes: p11scope_ebpf_common::RING_BYTES,
                     drain_interval_ms: 1000,
                 },
+                false,
             )["evidence"]
                 .clone();
             let terminal: serde_json::Value = serde_json::from_str(
@@ -19372,7 +19370,7 @@ fn evidence_for_keeps_distinct_discovery_losses_across_all_renderers() {
         drain_interval_ms: 1000,
     };
     let profile = render::versioned_evidence(&evidence);
-    let metrics = render::json(&[], &evidence, &capture)["evidence"].clone();
+    let metrics = render::json(&[], &evidence, &capture, false)["evidence"].clone();
     let terminal: serde_json::Value = serde_json::from_str(
         trace::evidence_line(&evidence, CapturePolicy::Allowlisted)
             .strip_prefix("EVIDENCE ")
@@ -19472,7 +19470,7 @@ fn evidence_for_reports_each_rings_cross_check_across_all_renderers() {
         drain_interval_ms: 1000,
     };
     let profile = render::versioned_evidence(&evidence);
-    let metrics = render::json(&[], &evidence, &capture)["evidence"].clone();
+    let metrics = render::json(&[], &evidence, &capture, false)["evidence"].clone();
     let terminal: serde_json::Value = serde_json::from_str(
         trace::evidence_line(&evidence, CapturePolicy::Allowlisted)
             .strip_prefix("EVIDENCE ")

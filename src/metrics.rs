@@ -5,6 +5,14 @@
 //! (the lower bound of the containing bucket), which every renderer must
 //! state.
 
+mod kernel_control;
+pub use kernel_control::{
+    ImageTransitions, KernelControl, KernelControlEvidence, LoaderTransitions, kernel_control,
+};
+#[cfg(test)]
+use kernel_control::{OWNER_POISON_NAMES, identity_notice_line};
+use kernel_control::{control_cell, notice_kernel_control};
+
 // Staged private collector; Session acquisition and admission charging follow
 // separately. Existing readers and their public report layout stay unchanged.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -33,6 +41,9 @@ pub(crate) mod selected_detail_driver;
 #[cfg(test)]
 mod k0_live_cells;
 
+#[cfg(test)]
+mod nest_evidence_tests;
+
 pub(crate) use counter_projection::{CaptureCollection, CaptureSnapshot, CounterCaptureInputs};
 
 #[cfg(test)]
@@ -41,23 +52,24 @@ pub(crate) use counter_projection::tests::{ConsumerFault, ConsumerFixture};
 use crate::attach::Session;
 use crate::plan::{AttachPlan, ModuleId};
 use anyhow::{Context as _, Result};
-use aya::maps::{Array, PerCpuArray, PerCpuHashMap};
+use aya::maps::{PerCpuArray, PerCpuHashMap};
 use p11scope_ebpf_common::{
-    CounterMode, EVIDENCE_ABI_REFUSALS, EVIDENCE_CGROUP_SCOPE_FAILURES, EVIDENCE_RING_LOSS,
-    EVIDENCE_RV_UPDATE_FAILURES, EVIDENCE_SEMANTIC_CAPTURE_FAILURES,
-    EVIDENCE_START_INSERT_FAILURES, EVIDENCE_TEMPLATE_TAIL_FAILURES, EVIDENCE_UNMATCHED_RETURNS,
-    EVIDENCE_UNREGISTERED_MECHANISMS, IMAGE_IDENTITY_TICKET_LIMIT, ImageBankSelect,
-    ImageIdentityControl, LATENCY_BUCKETS, LOADER_GATE_SLOTS, LoaderGateControl, OWNER_BAD_CONTROL,
+    CounterMode, EVIDENCE_ABI_REFUSALS, EVIDENCE_CGROUP_SCOPE_FAILURES, EVIDENCE_NEST_SUPPRESSED,
+    EVIDENCE_NEST_UNTRACKED, EVIDENCE_RING_LOSS, EVIDENCE_RV_UPDATE_FAILURES,
+    EVIDENCE_SEMANTIC_CAPTURE_FAILURES, EVIDENCE_START_INSERT_FAILURES,
+    EVIDENCE_TEMPLATE_TAIL_FAILURES, EVIDENCE_UNMATCHED_RETURNS, EVIDENCE_UNREGISTERED_MECHANISMS,
+    ImageIdentityControl, LATENCY_BUCKETS, RootAffiliationControl, RvKey, SlotStats,
+    ThreadOwnerControl,
+};
+#[cfg(test)]
+use p11scope_ebpf_common::{
+    IMAGE_IDENTITY_TICKET_LIMIT, ImageBankSelect, LoaderGateControl, OWNER_BAD_CONTROL,
     OWNER_BAD_RECORD, OWNER_BOOKKEEPING_FAILED, OWNER_CLASSIFIER_FAILED, OWNER_DELETE_FAILED,
     OWNER_DIRECTORY_MISMATCH, OWNER_LOOKUP_UNKNOWN, OWNER_REFUND_FAILED,
     OWNER_START_COUNT_MISMATCH, OWNER_START_KEY_MISMATCH, OWNER_START_ROW_MISSING,
-    OWNER_STATE_DELETE_FAILED, ROOT_BAD_CELL, ROOT_BAD_CONTROL, ROOT_CAPACITY, ROOT_CREATE_FAILED,
-    ROOT_EXISTING_CHILD, ROOT_EXIT_CLASSIFIER, ROOT_EXIT_DELETE, ROOT_REFUND_FAILED,
-    ROOT_RESERVE_CAS, RootAffiliationControl, RvKey, SlotStats, ThreadOwnerControl,
+    OWNER_STATE_DELETE_FAILED, ROOT_BAD_CELL, ROOT_CAPACITY, ROOT_RESERVE_CAS,
 };
-use serde::Serialize;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlotReport {
@@ -96,6 +108,10 @@ pub struct SlotReport {
     /// Why the row's names stayed unknown, as stable schema tokens,
     /// sorted. Nonempty exactly when `names` is `["unknown"]`.
     pub unnamed_reasons: Vec<String>,
+    /// Suppressed same-provider firings at this slot (nested internal
+    /// calls and tail-jump continuations). Rendered only with
+    /// `--count-internal-calls`; never added into `calls`.
+    pub internal_calls: u64,
 }
 
 pub(crate) fn slot_report(
@@ -103,6 +119,7 @@ pub(crate) fn slot_report(
     slot: &crate::plan::Slot,
     acc: SlotStats,
     rv_counts: BTreeMap<u64, u64>,
+    internal_calls: u64,
 ) -> SlotReport {
     let module = plan.module_of_slot(slot.index);
     let module_ambiguous = plan.slot_is_module_ambiguous(slot.index);
@@ -132,16 +149,24 @@ pub(crate) fn slot_report(
             .into_iter()
             .map(str::to_string)
             .collect(),
+        internal_calls,
     }
 }
 
 /// Gaps from a legacy aggregate read: slots whose STATS cell could not be
-/// read (zero counts are unknown, not exact) and whether the RV table read
-/// failed (per-slot RV breakdowns may be incomplete).
+/// read (zero counts are unknown, not exact), whether the RV table read
+/// failed (per-slot RV breakdowns may be incomplete), and slots whose
+/// INTERNAL cell could not be read (per-slot `internal_calls` zero as
+/// unknown, never as exact). `internal_absent` names a missing INTERNAL
+/// map: exact zero only while the kernel `nest_suppressed` cell is
+/// also zero (promoted to `unread_internal` by
+/// [`LegacyReadGaps::note_internal_absence`] when it is not).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct LegacySlotGaps {
     pub unread_stats: u64,
     pub rv_failed: bool,
+    pub unread_internal: u64,
+    pub internal_absent: bool,
 }
 
 /// Unknown kernel-evidence cells: one bit per EVIDENCE index and control
@@ -158,6 +183,8 @@ pub(crate) const LEGACY_UNKNOWN_ABI_REFUSALS: u64 = 1 << 8;
 pub(crate) const LEGACY_UNKNOWN_OWNER: u64 = 1 << 9;
 pub(crate) const LEGACY_UNKNOWN_COOKIE: u64 = 1 << 10;
 pub(crate) const LEGACY_UNKNOWN_ROOT: u64 = 1 << 11;
+pub(crate) const LEGACY_UNKNOWN_NEST_SUPPRESSED: u64 = 1 << 12;
+pub(crate) const LEGACY_UNKNOWN_NEST_UNTRACKED: u64 = 1 << 13;
 
 /// Every unknown bit set: a kernel-evidence read that never landed.
 pub(crate) const LEGACY_UNKNOWN_ALL: u64 = LEGACY_UNKNOWN_RING_LOSS
@@ -171,7 +198,9 @@ pub(crate) const LEGACY_UNKNOWN_ALL: u64 = LEGACY_UNKNOWN_RING_LOSS
     | LEGACY_UNKNOWN_ABI_REFUSALS
     | LEGACY_UNKNOWN_OWNER
     | LEGACY_UNKNOWN_COOKIE
-    | LEGACY_UNKNOWN_ROOT;
+    | LEGACY_UNKNOWN_ROOT
+    | LEGACY_UNKNOWN_NEST_SUPPRESSED
+    | LEGACY_UNKNOWN_NEST_UNTRACKED;
 
 /// Finite cell names for the unknown bitmask, in bit order.
 pub(crate) const LEGACY_UNKNOWN_CELLS: &[(&str, u64)] = &[
@@ -190,6 +219,8 @@ pub(crate) const LEGACY_UNKNOWN_CELLS: &[(&str, u64)] = &[
     ("owner", LEGACY_UNKNOWN_OWNER),
     ("cookie", LEGACY_UNKNOWN_COOKIE),
     ("root", LEGACY_UNKNOWN_ROOT),
+    ("nest_suppressed", LEGACY_UNKNOWN_NEST_SUPPRESSED),
+    ("nest_untracked", LEGACY_UNKNOWN_NEST_UNTRACKED),
 ];
 
 fn collect_legacy_rvs(
@@ -217,6 +248,7 @@ fn collect_legacy_reports(
     plan: &AttachPlan,
     get_stats: impl Fn(u32) -> Result<Vec<SlotStats>, ()>,
     rvs: Vec<(RvKey, u64)>,
+    get_internal: impl Fn(u32) -> Result<u64, ()>,
 ) -> (Vec<SlotReport>, LegacySlotGaps) {
     let mut rv_by_slot: BTreeMap<u32, BTreeMap<u64, u64>> = BTreeMap::new();
     for (key, total) in rvs {
@@ -231,7 +263,15 @@ fn collect_legacy_reports(
     }
     let mut out = Vec::with_capacity(plan.slots.len());
     let mut unread_stats = 0u64;
+    let mut unread_internal = 0u64;
     for slot in &plan.slots {
+        let internal_calls = match get_internal(slot.index) {
+            Ok(value) => value,
+            Err(()) => {
+                unread_internal = unread_internal.saturating_add(1);
+                0
+            }
+        };
         match get_stats(slot.index) {
             Ok(per_cpu) => {
                 let mut acc = SlotStats::ZERO;
@@ -250,12 +290,19 @@ fn collect_legacy_reports(
                     slot,
                     acc,
                     rv_by_slot.remove(&slot.index).unwrap_or_default(),
+                    internal_calls,
                 ));
             }
             Err(()) => {
                 unread_stats = unread_stats.saturating_add(1);
                 rv_by_slot.remove(&slot.index);
-                out.push(slot_report(plan, slot, SlotStats::ZERO, BTreeMap::new()));
+                out.push(slot_report(
+                    plan,
+                    slot,
+                    SlotStats::ZERO,
+                    BTreeMap::new(),
+                    internal_calls,
+                ));
             }
         }
     }
@@ -264,8 +311,18 @@ fn collect_legacy_reports(
         LegacySlotGaps {
             unread_stats,
             rv_failed: false,
+            unread_internal,
+            internal_absent: false,
         },
     )
+}
+
+/// Published `nest_untracked`: kernel cell total (BPF-written only)
+/// plus userspace-retained publication failures, saturating. A pure
+/// sum over the total read at this seam: no userspace write exists
+/// that could erase a kernel bump.
+pub(crate) fn derive_nest_untracked(kernel_total: u64, publication_failures: u64) -> u64 {
+    kernel_total.saturating_add(publication_failures)
 }
 
 fn read_legacy_evidence_cell(value: Result<u64, ()>, bit: u64) -> (u64, u64) {
@@ -277,12 +334,17 @@ fn read_legacy_evidence_cell(value: Result<u64, ()>, bit: u64) -> (u64, u64) {
 
 /// Compose one legacy aggregate read from scripted inputs: RV entries fold
 /// first, then per-slot STATS, and the RV failure flag rides the returned
-/// gaps together with the unread-STATS count. `read_with_gaps` is this
-/// composition over live maps; tests drive it directly.
+/// gaps together with the unread-STATS count. Internal counts ride the
+/// fallible `get_internal`: a failed per-slot read reports zero as
+/// unknown with an `unread_internal` gap, never as exact (a missing map
+/// reads zero through an `Ok` from the caller, which records absence
+/// separately). `read_with_gaps` is this composition over live maps;
+/// tests drive it directly.
 fn compose_legacy_read(
     plan: &AttachPlan,
     get_stats: impl Fn(u32) -> Result<Vec<SlotStats>, ()>,
     entries: Vec<Result<(RvKey, u64), ()>>,
+    get_internal: impl Fn(u32) -> Result<u64, ()>,
 ) -> (Vec<SlotReport>, LegacySlotGaps) {
     let (rv_map, rv_failed) = collect_legacy_rvs(entries);
     let flat: Vec<(RvKey, u64)> = rv_map
@@ -300,7 +362,7 @@ fn compose_legacy_read(
             })
         })
         .collect();
-    let (reports, mut gaps) = collect_legacy_reports(plan, get_stats, flat);
+    let (reports, mut gaps) = collect_legacy_reports(plan, get_stats, flat, get_internal);
     gaps.rv_failed = rv_failed;
     (reports, gaps)
 }
@@ -340,11 +402,27 @@ fn compose_legacy_controls(
     (KernelControl::from_cells(owner, cookie, root), unknown)
 }
 
+/// One slot's INTERNAL total for the strict read: absent map or
+/// failed get is a typed refusal, never an exact zero.
+fn strict_internal_calls(
+    get_internal: Option<impl Fn(u32) -> Result<u64>>,
+    slot: u32,
+) -> Result<u64> {
+    let Some(get) = get_internal else {
+        anyhow::bail!("INTERNAL map absent for strict read");
+    };
+    get(slot).context("INTERNAL slot")
+}
+
 pub fn read(session: &Session, plan: &AttachPlan) -> Result<Vec<SlotReport>> {
     let stats: PerCpuArray<_, SlotStats> =
         PerCpuArray::try_from(session.ebpf.map("STATS").context("STATS map")?)?;
     let rvs: PerCpuHashMap<_, RvKey, u64> =
         PerCpuHashMap::try_from(session.ebpf.map("RV_COUNTS").context("RV_COUNTS map")?)?;
+    let internal: Option<PerCpuArray<_, u64>> = session
+        .ebpf
+        .map("INTERNAL")
+        .and_then(|map| PerCpuArray::try_from(map).ok());
 
     let mut rv_by_slot: BTreeMap<u32, BTreeMap<u64, u64>> = BTreeMap::new();
     for entry in rvs.iter() {
@@ -374,11 +452,22 @@ pub fn read(session: &Session, plan: &AttachPlan) -> Result<Vec<SlotReport>> {
                 acc.buckets[i] = acc.buckets[i].saturating_add(*b);
             }
         }
+        // Suppressed firings ride the INTERNAL map (same-release
+        // objects always carry it). The strict read fails whole on
+        // an absent map or a failed slot read: zero would be a
+        // silent unknown, not an exact count.
+        let get_internal = internal.as_ref().map(|map| {
+            |index: u32| -> Result<u64> {
+                Ok(saturating_total(map.get(&index, 0)?.iter().copied()))
+            }
+        });
+        let internal_calls = strict_internal_calls(get_internal, slot.index)?;
         out.push(slot_report(
             plan,
             slot,
             acc,
             rv_by_slot.remove(&slot.index).unwrap_or_default(),
+            internal_calls,
         ));
     }
     Ok(merge_slot_reports(out))
@@ -439,6 +528,7 @@ pub fn merge_slot_reports(reports: Vec<SlotReport>) -> Vec<SlotReport> {
         row.calls = row.calls.saturating_add(report.calls);
         row.errors = row.errors.saturating_add(report.errors);
         row.in_flight = row.in_flight.saturating_add(report.in_flight);
+        row.internal_calls = row.internal_calls.saturating_add(report.internal_calls);
         row.total_ns = row.total_ns.saturating_add(report.total_ns);
         row.max_ns = row.max_ns.max(report.max_ns);
         for (slot, extra) in row.buckets.iter_mut().zip(report.buckets.iter()) {
@@ -496,298 +586,21 @@ pub struct KernelEvidence {
     pub template_tail_failures: u64,
     pub unregistered_mechanisms: u64,
     pub abi_refusals: u64,
+    /// Same-object nested entries suppressed as internal (v081):
+    /// counted once at their outer call, never in app totals.
+    pub nest_suppressed: u64,
+    /// Entries counted without nesting checks (v081): the thread
+    /// stack was full or the NEST insert failed; same-provider
+    /// nesting among them may still be double-counted. Mixed unit:
+    /// also carries userspace-retained `SLOT_OBJECT` publication
+    /// failures (see `derive_nest_untracked`); the kernel cell part
+    /// is written only by BPF.
+    pub nest_untracked: u64,
     /// Native control cells, read with every snapshot (see [`KernelControl`]).
     pub control: KernelControl,
     /// Bitmask of cells that read 0 as unknown, not exact (see
     /// [`LEGACY_UNKNOWN_CELLS`]). Zero when every cell read cleanly.
     pub unknown_cells: u64,
-}
-
-/// Native kernel control state: OWNER_CTL (call-ownership accounting),
-/// COOKIE_CTL (lifetime identity tickets) and ROOT_CTL (owned-root
-/// affiliation). Read at every evidence snapshot and at terminal, because
-/// a poisoned owner makes every program refuse at its scope gate: without
-/// this read a halted capture would look like a quiet one.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct KernelControl {
-    /// `OWNER_CTL.poison` sticky reason bits; nonzero halts all capture.
-    pub owner_poison: u64,
-    pub owner_admission_failures: u64,
-    /// `COOKIE_CTL.unavailable`: identity allocations/reads refused,
-    /// including every fork record dropped once the budget is spent.
-    pub identity_unavailable: u64,
-    pub identity_budget_exhausted: bool,
-    /// `ROOT_CTL.failure_flags` sticky reason bits.
-    pub root_failures: u64,
-}
-
-const OWNER_POISON_NAMES: [(u64, &str); 12] = [
-    (OWNER_BAD_CONTROL, "bad_control"),
-    (OWNER_LOOKUP_UNKNOWN, "lookup_unknown"),
-    (OWNER_BAD_RECORD, "bad_record"),
-    (OWNER_DELETE_FAILED, "delete_failed"),
-    (OWNER_BOOKKEEPING_FAILED, "bookkeeping_failed"),
-    (OWNER_REFUND_FAILED, "refund_failed"),
-    (OWNER_CLASSIFIER_FAILED, "classifier_failed"),
-    (OWNER_STATE_DELETE_FAILED, "state_delete_failed"),
-    (OWNER_START_KEY_MISMATCH, "start_key_mismatch"),
-    (OWNER_START_COUNT_MISMATCH, "start_count_mismatch"),
-    (OWNER_START_ROW_MISSING, "start_row_missing"),
-    (OWNER_DIRECTORY_MISMATCH, "directory_mismatch"),
-];
-
-const ROOT_FAILURE_NAMES: [(u64, &str); 9] = [
-    (ROOT_BAD_CONTROL, "bad_control"),
-    (ROOT_CAPACITY, "capacity"),
-    (ROOT_RESERVE_CAS, "reserve_contention"),
-    (ROOT_CREATE_FAILED, "create_failed"),
-    (ROOT_EXISTING_CHILD, "existing_child"),
-    (ROOT_BAD_CELL, "bad_cell"),
-    (ROOT_EXIT_CLASSIFIER, "exit_classifier"),
-    (ROOT_EXIT_DELETE, "exit_delete"),
-    (ROOT_REFUND_FAILED, "refund_failed"),
-];
-
-/// Finite, sorted, duplicate-free reason names for a sticky bitmask. Bits
-/// outside the known set become the single name `unknown`: the raw mask is
-/// never published.
-fn reason_names(bits: u64, names: &[(u64, &'static str)]) -> Vec<&'static str> {
-    let known = names.iter().fold(0, |mask, (bit, _)| mask | bit);
-    let mut out: Vec<&'static str> = names
-        .iter()
-        .filter(|(bit, _)| bits & bit != 0)
-        .map(|(_, name)| *name)
-        .collect();
-    if bits & !known != 0 {
-        out.push("unknown");
-    }
-    out.sort_unstable();
-    out.dedup();
-    out
-}
-
-impl KernelControl {
-    /// Decode the three control cells. A cell the object does not carry
-    /// (an Inventory flavor) contributes nothing.
-    pub fn from_cells(
-        owner: Option<ThreadOwnerControl>,
-        cookie: Option<ImageIdentityControl>,
-        root: Option<RootAffiliationControl>,
-    ) -> Self {
-        Self {
-            owner_poison: owner.map_or(0, |owner| owner.poison),
-            owner_admission_failures: owner.map_or(0, |owner| owner.admission_failures),
-            identity_unavailable: cookie.map_or(0, |cookie| cookie.unavailable),
-            identity_budget_exhausted: cookie
-                .is_some_and(|cookie| cookie.next_ticket >= cookie.limit.max(1)),
-            root_failures: root.map_or(0, |root| root.failure_flags),
-        }
-    }
-
-    pub fn halted(&self) -> bool {
-        self.owner_poison != 0
-    }
-
-    /// The published, finite form: reason names and counts only.
-    pub fn evidence(&self) -> KernelControlEvidence {
-        KernelControlEvidence {
-            capture_halted: self.halted(),
-            owner_poison: reason_names(self.owner_poison, &OWNER_POISON_NAMES),
-            owner_admission_failures: self.owner_admission_failures,
-            identity_unavailable: self.identity_unavailable,
-            identity_budget_exhausted: self.identity_budget_exhausted,
-            root_affiliation_failures: reason_names(self.root_failures, &ROOT_FAILURE_NAMES),
-        }
-    }
-}
-
-/// `evidence.kernel_control` (observed-profile-v3): finite names and counts.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
-pub struct KernelControlEvidence {
-    /// True exactly when `owner_poison` is non-empty: every probe has refused
-    /// capture since the poison, so nothing after it was counted.
-    pub capture_halted: bool,
-    pub owner_poison: Vec<&'static str>,
-    pub owner_admission_failures: u64,
-    pub identity_unavailable: u64,
-    /// Informational on its own; the refusals it causes are counted in
-    /// `identity_unavailable`.
-    pub identity_budget_exhausted: bool,
-    pub root_affiliation_failures: Vec<&'static str>,
-}
-
-impl KernelControlEvidence {
-    /// No halt, refusal or failure: the kernel side lost nothing.
-    pub fn complete(&self) -> bool {
-        !self.capture_halted
-            && self.owner_poison.is_empty()
-            && self.owner_admission_failures == 0
-            && self.identity_unavailable == 0
-            && self.root_affiliation_failures.is_empty()
-    }
-}
-
-/// L4b loader transitions: capture-wide saturating u64 totals read from
-/// the session's single native loader-gate control cell. RED stub: the
-/// shapes below encode the approved counter contract; the mapping lands
-/// with the snapshot linkage.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
-pub struct LoaderTransitions {
-    /// Successful gate admissions.
-    pub arms: u64,
-    /// Acknowledged row reclaims.
-    pub reclaims: u64,
-    /// Peak simultaneous retained rows.
-    pub retained_peak: u64,
-    /// Post-cutover counted refusals.
-    pub refusals: u64,
-    /// Accounting update losses (bounds, not exact facts, when nonzero).
-    pub update_losses: u64,
-}
-
-impl LoaderTransitions {
-    /// Map the gate control cell to published totals. `None` (map absent
-    /// or control malformed) stays `None`: a refused field never links,
-    /// and absence is never published as zero. Only the five approved
-    /// F1 totals leave this function; `limit`, `cutover`, `retired`
-    /// and `retained` stay private.
-    pub fn from_control(control: Option<LoaderGateControl>) -> Option<Self> {
-        let control = control?;
-        if control.limit != u64::from(LOADER_GATE_SLOTS) {
-            return None;
-        }
-        Some(Self {
-            arms: control.admitted,
-            reclaims: control.reclaims,
-            retained_peak: control.retained_peak,
-            refusals: control.refusals,
-            update_losses: control.update_losses,
-        })
-    }
-}
-
-/// L4b image transitions: capture-wide saturating u64 totals derived
-/// from the native image-bank selection cell plus the live per-bank
-/// watermarks, without spending a ticket. RED stub: the shapes below
-/// encode the approved counter contract; the derivation lands with the
-/// snapshot linkage.
-#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
-pub struct ImageTransitions {
-    /// Allocated ticket-number watermark (folded plus live).
-    pub tickets_issued: u64,
-    /// Completed bank cuts.
-    pub bank_cuts: u64,
-    /// Bank quota refusals.
-    pub bank_refusals: u64,
-    /// Accounting update losses (bounds, not exact facts, when nonzero).
-    pub update_losses: u64,
-}
-
-impl ImageTransitions {
-    /// Derive the published totals. `None` unless the bank producer
-    /// (SELECT) and both bank controls are present and valid: a refused
-    /// field never links, and absence is never published as zero. The
-    /// issuance watermark adds the folded total to the live per-bank
-    /// watermarks without spending a ticket; a folded bank contributes
-    /// through the folded total only, never twice. Only the four
-    /// approved F2 totals leave this function.
-    pub fn from_cells(
-        select: Option<ImageBankSelect>,
-        bank_a: Option<ImageIdentityControl>,
-        bank_b: Option<ImageIdentityControl>,
-    ) -> Option<Self> {
-        let select = select?;
-        let bank_a = bank_a?;
-        let bank_b = bank_b?;
-        for bank in [&bank_a, &bank_b] {
-            if bank.limit != IMAGE_IDENTITY_TICKET_LIMIT || bank.next_ticket > bank.limit {
-                return None;
-            }
-        }
-        let live = |folded: u64, next_ticket: u64| {
-            if folded == 0 { next_ticket } else { 0 }
-        };
-        let tickets_issued = select
-            .folded_issued
-            .saturating_add(live(select.folded[0], bank_a.next_ticket));
-        let tickets_issued =
-            tickets_issued.saturating_add(live(select.folded[1], bank_b.next_ticket));
-        Some(Self {
-            tickets_issued,
-            bank_cuts: select.cuts,
-            bank_refusals: select.refusals,
-            update_losses: select.update_losses,
-        })
-    }
-}
-
-/// One `Array` control cell, when the loaded object carries it.
-fn control_cell<T: aya::Pod>(session: &Session, name: &str) -> Result<Option<T>> {
-    let Some(map) = session.ebpf.map(name) else {
-        return Ok(None);
-    };
-    let cell: Array<_, T> = Array::try_from(map).with_context(|| format!("{name} control map"))?;
-    Ok(Some(
-        cell.get(&0, 0)
-            .with_context(|| format!("{name} control cell"))?,
-    ))
-}
-
-static HALT_NOTICE: AtomicBool = AtomicBool::new(false);
-static IDENTITY_NOTICE: AtomicBool = AtomicBool::new(false);
-
-/// One stderr line the first time a halt or an identity refusal is seen, so
-/// the operator learns when capture stopped, not only from the final report.
-fn notice_kernel_control(control: &KernelControl) {
-    if control.halted() && !HALT_NOTICE.swap(true, Ordering::Relaxed) {
-        eprintln!(
-            "p11scope: kernel capture halted: in-kernel call ownership accounting \
-             stopped all capture ({}); nothing after this point is counted and \
-             the report is PARTIAL",
-            reason_names(control.owner_poison, &OWNER_POISON_NAMES).join(", ")
-        );
-    }
-    if let Some(line) = identity_notice_line(control)
-        && !IDENTITY_NOTICE.swap(true, Ordering::Relaxed)
-    {
-        eprintln!("{line}");
-    }
-}
-
-/// The one stderr line for the first sighted identity refusal, so the
-/// operator learns when capture thinned, not only from the final
-/// report. `None` while nothing was refused. Pure, so tests pin the
-/// wording without capturing stderr; the caller prints it once.
-fn identity_notice_line(control: &KernelControl) -> Option<String> {
-    if control.identity_unavailable == 0 {
-        return None;
-    }
-    let spent = if control.identity_budget_exhausted {
-        format!("; lifetime budget of {IMAGE_IDENTITY_TICKET_LIMIT} identities spent")
-    } else {
-        String::new()
-    };
-    Some(format!(
-        "p11scope: kernel could not give a process an identity ({} refused so far{}); \
-         its calls and fork records are not captured and the report is PARTIAL",
-        control.identity_unavailable, spent,
-    ))
-}
-
-/// Kernel control state alone (OWNER_CTL/COOKIE_CTL/ROOT_CTL),
-/// without touching EVIDENCE: the long-run identity-health sync must
-/// survive unrelated evidence-cell failures that fail
-/// [`kernel_evidence`] and would otherwise discard a readable spent
-/// COOKIE_CTL. Missing control maps (Inventory flavors) still read as
-/// default, like the combined read.
-pub fn kernel_control(session: &Session) -> Result<KernelControl> {
-    let control = KernelControl::from_cells(
-        control_cell::<ThreadOwnerControl>(session, "OWNER_CTL")?,
-        control_cell::<ImageIdentityControl>(session, "COOKIE_CTL")?,
-        control_cell::<RootAffiliationControl>(session, "ROOT_CTL")?,
-    );
-    notice_kernel_control(&control);
-    Ok(control)
 }
 
 /// Strict exact read: every EVIDENCE and control cell must read, or the
@@ -810,6 +623,11 @@ pub fn kernel_evidence(session: &Session) -> Result<KernelEvidence> {
         template_tail_failures: read(EVIDENCE_TEMPLATE_TAIL_FAILURES)?,
         unregistered_mechanisms: read(EVIDENCE_UNREGISTERED_MECHANISMS)?,
         abi_refusals: read(EVIDENCE_ABI_REFUSALS)?,
+        nest_suppressed: read(EVIDENCE_NEST_SUPPRESSED)?,
+        nest_untracked: derive_nest_untracked(
+            read(EVIDENCE_NEST_UNTRACKED)?,
+            session.slot_object_failures(),
+        ),
         control,
         unknown_cells: 0,
     })
@@ -826,7 +644,20 @@ pub(crate) struct LegacyReadGaps {
 
 impl LegacyReadGaps {
     pub(crate) fn is_clean(&self) -> bool {
-        self.slots.unread_stats == 0 && !self.slots.rv_failed && self.unknown_evidence == 0
+        self.slots.unread_stats == 0
+            && !self.slots.rv_failed
+            && self.slots.unread_internal == 0
+            && self.unknown_evidence == 0
+    }
+
+    /// Promote a missing INTERNAL map to a typed gap when the kernel
+    /// evidence proves suppressions (nonzero cell, or cell unread):
+    /// per-slot zeros are then unknown, never exact.
+    pub(crate) fn note_internal_absence(&mut self, kernel: &KernelEvidence, slot_count: u64) {
+        let unknown = kernel.unknown_cells & LEGACY_UNKNOWN_NEST_SUPPRESSED != 0;
+        if self.slots.internal_absent && (kernel.nest_suppressed > 0 || unknown) {
+            self.slots.unread_internal = self.slots.unread_internal.max(slot_count);
+        }
     }
 
     pub(crate) fn unknown_names(&self) -> Vec<&'static str> {
@@ -850,6 +681,10 @@ pub(crate) fn read_with_gaps(
         PerCpuArray::try_from(session.ebpf.map("STATS").context("STATS map")?)?;
     let rvs: PerCpuHashMap<_, RvKey, u64> =
         PerCpuHashMap::try_from(session.ebpf.map("RV_COUNTS").context("RV_COUNTS map")?)?;
+    let internal: Option<PerCpuArray<_, u64>> = session
+        .ebpf
+        .map("INTERNAL")
+        .and_then(|map| PerCpuArray::try_from(map).ok());
     let mut entries = Vec::new();
     for entry in rvs.iter() {
         match entry {
@@ -861,7 +696,7 @@ pub(crate) fn read_with_gaps(
             }
         }
     }
-    let (reports, gaps) = compose_legacy_read(
+    let (reports, mut gaps) = compose_legacy_read(
         plan,
         |index| {
             stats
@@ -870,7 +705,15 @@ pub(crate) fn read_with_gaps(
                 .map_err(|_| ())
         },
         entries,
+        |index| match internal.as_ref() {
+            None => Ok(0),
+            Some(map) => map
+                .get(&index, 0)
+                .map(|per_cpu| saturating_total(per_cpu.iter().copied()))
+                .map_err(|_| ()),
+        },
     );
+    gaps.internal_absent = internal.is_none();
     Ok((reports, gaps))
 }
 
@@ -927,6 +770,11 @@ pub(crate) fn kernel_evidence_with_gaps(session: &Session) -> Result<KernelEvide
     unknown |= bit;
     let (abi_refusals, bit) = read(EVIDENCE_ABI_REFUSALS, LEGACY_UNKNOWN_ABI_REFUSALS);
     unknown |= bit;
+    let (nest_suppressed, bit) = read(EVIDENCE_NEST_SUPPRESSED, LEGACY_UNKNOWN_NEST_SUPPRESSED);
+    unknown |= bit;
+    let (kernel_untracked, bit) = read(EVIDENCE_NEST_UNTRACKED, LEGACY_UNKNOWN_NEST_UNTRACKED);
+    unknown |= bit;
+    let nest_untracked = derive_nest_untracked(kernel_untracked, session.slot_object_failures());
     Ok(KernelEvidence {
         ring_loss,
         start_insert_failures,
@@ -937,6 +785,8 @@ pub(crate) fn kernel_evidence_with_gaps(session: &Session) -> Result<KernelEvide
         template_tail_failures,
         unregistered_mechanisms,
         abi_refusals,
+        nest_suppressed,
+        nest_untracked,
         control,
         unknown_cells: unknown,
     })
@@ -1205,14 +1055,12 @@ mod tests {
     // reddens this test.
     #[test]
     fn kernel_control_read_ignores_evidence_cells() {
-        let source = include_str!("metrics.rs");
-        let body = source
+        let body =
+            crate::test_support::split_sources::item_body("src/metrics.rs", "fn kernel_control");
+        let body = body
             .split_once("pub fn kernel_control(session: &Session) -> Result<KernelControl> {")
             .expect("the independent control read")
-            .1
-            .split_once("\n}\n")
-            .expect("the control read end")
-            .0;
+            .1;
         for cell in ["OWNER_CTL", "COOKIE_CTL", "ROOT_CTL"] {
             assert!(body.contains(cell), "the control read maps {cell}");
         }
@@ -1428,6 +1276,7 @@ mod tests {
                         ..SlotStats::ZERO
                     },
                     BTreeMap::new(),
+                    0,
                 )
             })
             .collect();
@@ -1446,6 +1295,7 @@ mod tests {
                 ring_bytes: p11scope_ebpf_common::RING_BYTES,
                 drain_interval_ms: 1000,
             },
+            false,
         );
         let functions = document["functions"].as_array().unwrap();
         let row = |offset: u64| {
@@ -1528,6 +1378,7 @@ mod tests {
                 ..SlotStats::ZERO
             },
             BTreeMap::new(),
+            0,
         );
 
         assert_eq!(report.names, ["C_Sign"]);
@@ -1553,6 +1404,7 @@ mod tests {
                 ..SlotStats::ZERO
             },
             BTreeMap::new(),
+            0,
         );
 
         assert!(!plan.is_active(0));
@@ -1570,6 +1422,7 @@ mod tests {
             &shared_plan.slots[0],
             SlotStats::ZERO,
             BTreeMap::new(),
+            0,
         );
         assert_eq!(shared_report.module, None);
         assert!(shared_report.module_ambiguous);
@@ -1587,6 +1440,7 @@ mod tests {
             &unowned_plan.slots[0],
             SlotStats::ZERO,
             BTreeMap::new(),
+            0,
         );
         assert_eq!(unowned_report.module, None);
         assert!(!unowned_report.module_ambiguous);
@@ -1630,6 +1484,7 @@ mod tests {
             }),
             ordinals: vec![],
             unnamed_reasons: vec![],
+            internal_calls: 0,
         }
     }
 
@@ -1672,6 +1527,20 @@ mod tests {
         assert_eq!(row.buckets[1], 60);
         assert_eq!(row.rv_counts.get(&0), Some(&7119));
         assert_eq!(row.file_offset, 0x1234);
+    }
+
+    /// Merged rows sum internal counts alongside app counts, never
+    /// into them.
+    #[test]
+    fn merge_slot_reports_sums_internal_calls_separately() {
+        let mut first = merge_fixture("C_Sign", 0x10, 42, 5, 0, buckets_with(0, 0));
+        first.internal_calls = 5;
+        let mut second = merge_fixture("C_Sign", 0x10, 42, 7, 0, buckets_with(0, 0));
+        second.internal_calls = 7;
+        let merged = merge_slot_reports(vec![first, second]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].calls, 12);
+        assert_eq!(merged[0].internal_calls, 12);
     }
 
     /// Sharing a name never merges two modules: the same function in
@@ -1859,6 +1728,7 @@ mod tests {
                 ..SlotStats::ZERO
             },
             BTreeMap::new(),
+            0,
         );
 
         assert_eq!(plan.slots[0].module_ids, [ModuleId(1)]);
@@ -1899,6 +1769,7 @@ mod tests {
                 ..SlotStats::ZERO
             },
             BTreeMap::new(),
+            0,
         );
 
         assert_eq!(plan.slots[0].descriptor_index, descriptor);
@@ -2269,6 +2140,7 @@ mod tests {
                 },
                 5,
             )],
+            |_| Ok(0),
         );
         assert_eq!(reports.len(), 2);
         assert_eq!((reports[0].calls, reports[0].errors), (0, 0));
@@ -2329,10 +2201,12 @@ mod tests {
                     )
                 })
                 .collect(),
+            |_| Ok(0),
         );
         assert_eq!(reports[0].calls, 5);
         // The RV gap rides the composed collection gaps, not the STATS path.
-        let (composed, composed_gaps) = compose_legacy_read(&plan, |_| Ok(vec![stats]), entries);
+        let (composed, composed_gaps) =
+            compose_legacy_read(&plan, |_| Ok(vec![stats]), entries, |_| Ok(0));
         assert_eq!(composed[0].calls, 5);
         assert_eq!(composed[0].rv_counts.get(&0), Some(&3));
         assert_eq!(composed[0].rv_counts.get(&1), Some(&2));
@@ -2346,6 +2220,8 @@ mod tests {
             LegacySlotGaps {
                 unread_stats: 0,
                 rv_failed: false,
+                unread_internal: 0,
+                internal_absent: false,
             }
         );
     }
@@ -2379,6 +2255,7 @@ mod tests {
                 if index == 0 { Ok(vec![stats]) } else { Err(()) }
             },
             entries,
+            |_| Ok(0),
         );
         assert_eq!(reports.len(), 2);
         assert_eq!((reports[0].calls, reports[0].errors), (5, 1));
@@ -2508,19 +2385,53 @@ mod tests {
                     5,
                 ),
             ],
+            |index| Ok(u64::from(index) + 1),
         );
         assert_eq!(reports.len(), 2);
         for report in &reports {
             assert_eq!((report.calls, report.errors), (5, 1));
             assert_eq!(report.rv_counts.get(&0), Some(&5));
         }
+        assert_eq!(reports[0].internal_calls, 1);
+        assert_eq!(reports[1].internal_calls, 2);
         assert_eq!(
             gaps,
             LegacySlotGaps {
                 unread_stats: 0,
                 rv_failed: false,
+                unread_internal: 0,
+                internal_absent: false,
             }
         );
+    }
+
+    /// A failed per-slot INTERNAL read reports zero as unknown with a
+    /// typed gap, never as an exact zero: the readable slot stays
+    /// exact while the failed slot's row still carries its STATS.
+    #[test]
+    fn legacy_internal_failure_reports_zero_with_gap_and_rest_exact() {
+        let plan = exact_plan(vec![slot(0, "C_Sign"), slot(1, "C_Verify")]);
+        let stats = SlotStats {
+            entered: 3,
+            returned: 5,
+            errors: 1,
+            ..SlotStats::ZERO
+        };
+        let (reports, gaps) = collect_legacy_reports(
+            &plan,
+            |_| Ok(vec![stats]),
+            Vec::new(),
+            |index| {
+                if index == 0 { Ok(7) } else { Err(()) }
+            },
+        );
+        assert_eq!(reports.len(), 2);
+        assert_eq!(reports[0].internal_calls, 7, "readable slot stays exact");
+        assert_eq!(reports[0].calls, 5);
+        assert_eq!(reports[1].internal_calls, 0, "unknown reads zero");
+        assert_eq!(reports[1].calls, 5, "STATS row still carried");
+        assert_eq!(gaps.unread_internal, 1);
+        assert_eq!(gaps.unread_stats, 0);
     }
 
     #[test]

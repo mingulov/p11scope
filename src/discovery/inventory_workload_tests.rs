@@ -20,6 +20,8 @@ use crate::fixture_guard::DieWithParent as _;
 use p11scope_ebpf_common::ImageIdentity;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+#[path = "inventory_workload_tests_oracle.rs"]
+mod oracle;
 
 fn harness() -> Harness {
     Harness::new(RegistryLimits::default_limits()).unwrap()
@@ -270,16 +272,6 @@ fn workload_fd_worker() {
         _ => panic!("unknown workload worker mode: {mode}"),
     }
     println!("WORKLOAD_FD_DONE {mode} {nonce} {}", std::process::id());
-}
-
-#[test]
-fn workload_fd_oracle_rejects_compensating_foreign_close() {
-    let outcome = run_workload_worker("oracle-compensated", std::time::Duration::from_secs(10));
-    assert_workload_worker_reaped(outcome.pid);
-    let error = outcome
-        .result
-        .expect_err("retention must not cancel baseline loss");
-    assert!(error.contains("baseline FD"), "{error}");
 }
 
 #[test]
@@ -1084,6 +1076,7 @@ fn system_sweep_releases_its_pins() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: crate::attach::BackendSelection::default(),
+        count_internal_calls: false,
     };
     let engine =
         crate::discovery::engine::Engine::discover(&args, &crate::attach::Scope::System, None)

@@ -1942,8 +1942,7 @@ impl Session {
                 }
                 Ok(())
             });
-        // No producer has been attached yet. A selected attempt takes custody
-        // of this complete owner before attaching its first lifecycle link.
+        // No producer attached yet; a selected attempt takes custody first.
         preparation?;
         let events_domain = prepared_domain.expect("preparation established the events domain");
         let discovery_domain =
@@ -1973,6 +1972,7 @@ impl Session {
                 discovery_staged: DiscoveryStage::default(),
                 root_seed,
                 attach_failures: vec![],
+                slot_object_failures: 0,
                 attach_exhausted: BTreeSet::new(),
                 detach_failures: vec![],
                 detach_quarantine: BTreeSet::new(),

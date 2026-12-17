@@ -34,7 +34,12 @@ pub(crate) mod refusal;
 pub(crate) mod skip;
 
 #[cfg(test)]
+#[path = "tests/mirrors.rs"]
+mod mirrors;
+
+#[cfg(test)]
 mod tests {
+    use super::mirrors::read_mirror_sets;
     use std::process::Command;
 
     /// Every lane file carries its SPDX identity: comment-capable files
@@ -90,51 +95,6 @@ mod tests {
             checked >= 10,
             "lane file coverage went backwards: {checked}"
         );
-    }
-
-    /// Live (bare, method-full-path) mirrors from a MIRRORS.toml
-    /// (strict mini-parse: anything unexpected fails loudly).
-    fn read_mirror_sets(path: &std::path::Path) -> (Vec<String>, Vec<String>) {
-        let toml = std::fs::read_to_string(path).expect("read mirrors");
-        let mut bare = Vec::new();
-        let mut methods = Vec::new();
-        let mut item: Option<String> = None;
-        let mut live = false;
-        let mut flush = |item: &mut Option<String>, live: &mut bool| {
-            if std::mem::replace(live, false) {
-                if let Some(name) = item.take() {
-                    if name.contains("::") {
-                        methods.push(name);
-                    } else {
-                        bare.push(name);
-                    }
-                }
-            } else {
-                item.take();
-            }
-        };
-        for line in toml.lines() {
-            let line = line.trim();
-            if line == "[[mirrors]]" {
-                flush(&mut item, &mut live);
-            } else if let Some(value) = line.strip_prefix("item = ") {
-                item = Some(value.trim().trim_matches('"').to_string());
-            } else if let Some(value) = line.strip_prefix("live = ") {
-                live = value.trim() == "true";
-            } else if line.is_empty()
-                || line.starts_with('#')
-                || line.starts_with("old")
-                || line.starts_with("state")
-                || line.starts_with("schema")
-                || line.starts_with("crate")
-            {
-                continue;
-            } else {
-                panic!("unexpected mirrors line: {line:?}");
-            }
-        }
-        flush(&mut item, &mut live);
-        (bare, methods)
     }
 
     /// The caller counts are exact: the probe script's per-item use
@@ -363,6 +323,7 @@ mod tests {
                  \n ('use of deprecated struct `a::Skipped`: n', 'Skipped'),\
                  \n ('use of deprecated enum `a::b::UnknownReason`: n', 'UnknownReason'),\
                  \n ('use of deprecated method `a::UnknownReason::code`: n', 'UnknownReason::code'),\
+                 \n ('use of deprecated method `render::evidence_impl::<impl render::Evidence>::gap_classes`: n', 'Evidence::gap_classes'),\
                  \n ('use of deprecated unit variant `a::UnknownReason::ScanOnly`: n', 'UnknownReason'),\
                  \n ('use of deprecated tuple variant `a::ScanStopKind::X`: n', 'ScanStopKind'),\
                  \n ('use of deprecated struct variant `a::UseCoverage::Counted`: n', 'UseCoverage'),\
@@ -372,6 +333,8 @@ mod tests {
                  \nfor text, want in cases:\n got = d.attribute_message(text, items, bare)\n assert got == want, (text, got)\
                  \nfor text, reason in [\
                  \n ('use of deprecated function `a::Nope`: n', 'probe-message-unattributed'),\
+                 \n ('use of deprecated method `render::evidence_impl::<impl render::Other as render::Evidence>::gap_classes`: n', 'probe-message-unattributed'),\
+                 \n ('use of deprecated method `render::other::<impl render::Evidence>::unrelated`: n', 'probe-message-unattributed'),\
                  \n ('total garbage', 'probe-message-shape'),\
                  \n]:\
                  \n try:\n  d.attribute_message(text, items, bare)\n except d.Refusal as refusal:\n  assert refusal.reason == reason, (text, refusal.reason)\

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://p11scope/observed-profile/v3.schema.json",
   "title": "p11scope observed-profile v3 document",
-  "description": "Consumer aid for live v3 profile and v3-metrics documents (SYSPLAN residual F-50). The evidence object is closed per lane; the release oracle (scripts/check-capture-evidence.py) is the enforcement behind this file, and tests/python/test_schema_json.py keeps the two in agreement. Four fields the product always emits stay optional here so v0.7.1 documents validate: coverage_retired_slots, member_stop_attached, member_stop_unattached and pid_descendant_gaps_admitted. Terminal trace EVIDENCE objects are not documents and are out of scope, as are historical v2 shapes.",
+  "description": "Consumer aid for live v3 profile and v3-metrics documents (SYSPLAN residual F-50). The evidence object is closed per lane; the release oracle (scripts/check-capture-evidence.py) is the enforcement behind this file, and tests/python/test_schema_json.py keeps the two in agreement. Six fields the product always emits stay optional here so v0.7.1 documents validate: coverage_retired_slots, member_stop_attached, member_stop_unattached, pid_descendant_gaps_admitted, nest_suppressed and nest_untracked. The profile branch keeps the v0.7.2 four all-or-none; each nesting field requires the other nesting field and the v0.7.2 four, so v0.7.2 documents (four, no nesting pair) still validate. Terminal trace EVIDENCE objects are not documents and are out of scope, as are historical v2 shapes.",
   "type": "object",
   "required": ["schema", "lane", "capture", "evidence", "functions"],
   "properties": {
@@ -54,7 +54,8 @@
         "kernel_control",
         "loader_discovery", "malformed_records", "manifest_object_fallbacks",
         "mechanism_id_overflow",
-        "module_ambiguous", "module_unresolved_slots", "modules_skipped", "object_capture",
+        "module_ambiguous", "module_unresolved_slots", "modules_skipped",
+        "object_capture",
         "operation_state_imports",
         "orphan_ops", "p11scope_env", "pause", "pause_attempts", "pid_namespace",
         "pause_confirmed", "pause_engine_incomplete_retirements", "pause_partial",
@@ -327,10 +328,11 @@
           "description": "Optional legacy gap disclosure, present only when the legacy aggregate read was partial.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["unread_stats", "rv_failed", "unknown_evidence"],
+          "required": ["unread_stats", "rv_failed", "unread_internal", "unknown_evidence"],
           "properties": {
             "unread_stats": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
             "rv_failed": {"type": "boolean"},
+            "unread_internal": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
             "unknown_evidence": {
               "type": "array",
               "uniqueItems": true,
@@ -339,7 +341,8 @@
                 "rv_update_failures", "cgroup_scope_failures",
                 "semantic_capture_failures", "template_tail_failures",
                 "unregistered_mechanisms", "abi_refusals",
-                "owner", "cookie", "root"
+                "owner", "cookie", "root",
+                "nest_suppressed", "nest_untracked"
               ]}
             }
           },
@@ -347,6 +350,7 @@
             "properties": {
               "unread_stats": {"const": 0},
               "rv_failed": {"const": false},
+              "unread_internal": {"const": 0},
               "unknown_evidence": {"maxItems": 0}
             }
           }
@@ -381,6 +385,8 @@
             }
           }
         },
+        "nest_suppressed": {"type": "integer", "minimum": 0},
+        "nest_untracked": {"type": "integer", "minimum": 0},
         "excluded_modules": {
           "type": "array",
           "items": {
@@ -1250,6 +1256,11 @@
             "type": "array",
             "minItems": 1,
             "items": {"enum": ["heuristic_table", "selection_without_standard_proof"]}
+          },
+          "internal_calls": {
+            "description": "V3-additive suppressed same-provider firings at this target (nested internal calls and tail-jump continuations). Present exactly when --count-internal-calls is on (zero included); absent otherwise, and never added into calls.",
+            "type": "integer",
+            "minimum": 0
           }
         }
       }
@@ -1267,7 +1278,9 @@
               "coverage_retired_slots": ["member_stop_attached", "member_stop_unattached", "pid_descendant_gaps_admitted"],
               "member_stop_attached": ["coverage_retired_slots", "member_stop_unattached", "pid_descendant_gaps_admitted"],
               "member_stop_unattached": ["coverage_retired_slots", "member_stop_attached", "pid_descendant_gaps_admitted"],
-              "pid_descendant_gaps_admitted": ["coverage_retired_slots", "member_stop_attached", "member_stop_unattached"]
+              "pid_descendant_gaps_admitted": ["coverage_retired_slots", "member_stop_attached", "member_stop_unattached"],
+              "nest_suppressed": ["coverage_retired_slots", "member_stop_attached", "member_stop_unattached", "pid_descendant_gaps_admitted", "nest_untracked"],
+              "nest_untracked": ["coverage_retired_slots", "member_stop_attached", "member_stop_unattached", "pid_descendant_gaps_admitted", "nest_suppressed"]
             }
           }
         },

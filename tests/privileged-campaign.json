@@ -1,6 +1,6 @@
 {
   "schema": "p11scope/privileged-campaign/v1",
-  "default_floor": 311,
+  "default_floor": 312,
   "default_cells": [
     "attach::async_value_flags_tests::privileged_async_getid_null_output_sets_value_unreadable_ia32",
     "attach::async_value_flags_tests::privileged_async_getid_null_output_sets_value_unreadable_lp64",
@@ -129,6 +129,7 @@
     "attach::tests::revival_probe_clears_a_live_detached_slot_lp64",
     "attach::tests::revival_probe_never_clears_a_singles_slot_lp64",
     "attach::tests::revival_probe_skips_a_quarantined_slot_after_a_failed_detach_lp64",
+    "attach::tests::nest_slot_object_cells::retire_clears_the_slot_object_cell_on_a_live_session",
     "attach::tests::downgrade_in_place_tight_loop_keeps_exact_counts_lp64",
     "attach::instance_tests::privileged_downgrade_in_place_object_straddle_keeps_exact_rows_lp64",
     "attach::instance_tests::privileged_reattach_mid_object_call_faults_instead_of_straddling_lp64",

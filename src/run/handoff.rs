@@ -3,6 +3,8 @@
 //! split-from: src/run.rs
 
 use super::*;
+mod watch_close;
+pub(super) use watch_close::prearm_stop_ns;
 
 pub(super) const EXEC_HANDOFF_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -105,25 +107,6 @@ pub(super) fn prearm_report_owners(
         }
     }
     owners
-}
-
-/// The terminal watch-close boundary (packet 6.13 round-2, F3): the first
-/// effective STOP when the gate recorded one, else the loop-end stamp. The
-/// minimum wins, so a later publication sample never extends the published
-/// interval past the earliest stop. A stop requested at an unknown instant
-/// stays unknown (round-3 re-audit finding 2): the blind tail is never
-/// backfilled with a later request or the loop-end sample.
-pub(super) fn prearm_stop_ns(
-    first_stop: crate::attach::FirstStop,
-    loop_end_ns: Option<u64>,
-) -> Option<u64> {
-    use crate::attach::FirstStop;
-    match (first_stop, loop_end_ns) {
-        (FirstStop::Known(first), Some(loop_end)) => Some(first.min(loop_end)),
-        (FirstStop::Known(first), None) => Some(first),
-        (FirstStop::NotRequested, loop_end) => loop_end,
-        (FirstStop::Unknown, _) => None,
-    }
 }
 
 /// Terminal kernel health for pre-arm watch close (packet 6.13): sampled
@@ -1014,6 +997,7 @@ pub(super) struct HandoffReportContext<'a> {
     pub(super) resource_start: crate::timing::ResourceSample,
     pub(super) wall_start: SystemTime,
     pub(super) step: &'static str,
+    pub(super) count_internal_calls: bool,
 }
 
 /// Settles an owned-handoff failure and seals its partial report: the
@@ -1042,6 +1026,7 @@ pub(super) fn finish_owned_handoff_error(
     owned_command: Option<&str>,
     resource_start: crate::timing::ResourceSample,
     wall_start: SystemTime,
+    count_internal_calls: bool,
 ) -> anyhow::Error {
     let mut context = HandoffReportContext {
         engine,
@@ -1060,6 +1045,7 @@ pub(super) fn finish_owned_handoff_error(
         resource_start,
         wall_start,
         step,
+        count_internal_calls,
     };
     let error = finish_handoff_error_with(
         error,

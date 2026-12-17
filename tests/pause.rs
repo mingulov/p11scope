@@ -62,6 +62,7 @@ fn paused_run(pause: PausePolicy, marker: &Path) -> RunArgs {
             "-c".into(),
             format!("printf ran > {}", marker.display()).into(),
         ],
+        count_internal_calls: false,
     }
 }
 

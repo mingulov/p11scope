@@ -8,6 +8,8 @@ use crate::attach::counter_banks::{BankExtent, BankPublication, BankRefusal};
 use crate::attach::{BackendSelection, CapturePolicy};
 use crate::discovery::identity::PinnedObjectId;
 use crate::test_support::split_sources;
+#[path = "engine_counter_tests_routing.rs"]
+mod routing;
 use p11scope_ebpf_common::CounterMode;
 
 fn counter_slot(index: u32, object: PinnedObjectId) -> plan::Slot {
@@ -91,58 +93,19 @@ fn detailed_semantic_plan() -> plan::AttachPlan {
 }
 
 #[test]
-fn counter_spec_for_startup_routes_policy() {
-    let engine = Engine::empty_for_test();
-    let baseline = engine.counter_pool.snapshot().charged_bytes;
-    for policy in [
-        CapturePolicy::AggregateOnly,
-        CapturePolicy::Allowlisted,
-        CapturePolicy::UnsafeUnvalidatedMetadata,
-    ] {
-        assert!(
-            Engine::counter_spec_for_startup(policy, 8, engine.counter_reserver())
-                .unwrap()
-                .is_none(),
-            "{policy:?} builds no counter spec"
-        );
-    }
-    assert_eq!(
-        engine.counter_pool.snapshot().charged_bytes,
-        baseline,
-        "routing charges nothing"
-    );
-    for mode in [
-        CounterMode::Counts,
-        CounterMode::Timestamps,
-        CounterMode::Latency,
-    ] {
-        let spec = Engine::counter_spec_for_startup(
-            CapturePolicy::Counter(mode),
-            8,
-            engine.counter_reserver(),
-        )
-        .unwrap()
-        .expect("counter policy builds a spec");
-        assert_eq!(spec.mode(), mode);
-    }
-    assert_eq!(
-        engine.counter_pool.snapshot().charged_bytes,
-        baseline,
-        "sizing charges nothing"
-    );
-}
-
-#[test]
 fn counter_start_budget_follows_the_affordable_ceiling_per_mode() {
     // The start budget is the preparation's affordable ceiling, never a
-    // hand-written constant: latency drops below 8192 past 88 CPUs while
+    // hand-written constant: latency drops below 8192 past 86 CPUs while
     // counts holds the full ceiling, and an unaffordable geometry refuses.
+    // The cliff sits where fixed(P) + 16*151552*P crosses the 256 MiB cap:
+    // at P=86 the 16-bank total is 266,905,600 (fits), at P=87 it is
+    // 269,932,544 (refuses) while 15 banks total 256,747,520 (fits).
     for (mode, cpus, ceiling) in [
         (CounterMode::Counts, 12, 8192u64),
         (CounterMode::Timestamps, 12, 8192),
         (CounterMode::Latency, 12, 8192),
-        (CounterMode::Latency, 88, 8192),
-        (CounterMode::Latency, 89, 7680),
+        (CounterMode::Latency, 86, 8192),
+        (CounterMode::Latency, 87, 7680),
     ] {
         let budget = Engine::counter_start_budget(mode, cpus).unwrap();
         assert_eq!(budget.endpoint_limit(), ceiling, "{mode:?} at P={cpus}");

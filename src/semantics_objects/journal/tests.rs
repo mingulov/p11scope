@@ -1658,7 +1658,7 @@ pub(crate) fn ordinary_for(begin: &[u8; 224], rv: u64) -> Event {
 /// manifest: every modeled function journal tests stage needs an
 /// admittable plan slot, since each staged call converts only
 /// under its own H3 admission claim.
-const ADMITTABLE_FUNCTIONS: [&str; 33] = [
+const ADMITTABLE_FUNCTIONS: [&str; 35] = [
     "C_CreateObject",
     "C_GetAttributeValue",
     "C_SignInit",
@@ -1696,28 +1696,26 @@ const ADMITTABLE_FUNCTIONS: [&str; 33] = [
     // joint scene, appended for the same reason.
     "C_GenerateKey",
     // Fix round 4: the keypair private-half twin drives a full
-    // pair call through the joint scene, appended for the same
-    // reason.
+    // pair call through the joint scene, appended likewise.
     "C_GenerateKeyPair",
-    // Fix round 5: the unwrap twin drives a full unwrap call
-    // through the joint scene, appended for the same reason.
+    // Fix round 5: the unwrap twin's full joint-scene call.
     "C_UnwrapKey",
-    // Fix round 7: effect-free-read disposal twins (pure-read
-    // Access) and operation-mutating doom guards
-    // (OperationImport, operation-feeding Access), appended
-    // for the same reason.
+    // Fix round 7: pure-read Access disposal twins and doom guards
+    // (OperationImport, operation-feeding Access), appended likewise.
     "C_GetObjectSize",
     "C_SetOperationState",
     "C_DigestKey",
-    // Quarantine-end: the session/logout twin drives a logout
-    // through the joint scene, appended for the same reason.
+    // Quarantine-end: the session/logout twin, appended likewise.
     "C_Logout",
+    // The nested-verify relay outer (3.2 verify-signature), likewise.
+    "C_VerifySignatureInit",
+    "C_VerifySignature",
 ];
 
 /// v3-only functions, resolved on the 3.0 interface surface
 /// (they ride no legacy table) at `start + 64 + stride`, clear of
 /// the legacy `start + index` band.
-const V3_ONLY_FUNCTIONS: [&str; 6] = [
+const V3_ONLY_FUNCTIONS: [&str; 8] = [
     "C_SignMessage",
     "C_MessageSignInit",
     "C_MessageSignFinal",
@@ -1726,6 +1724,8 @@ const V3_ONLY_FUNCTIONS: [&str; 6] = [
     // strides (and their offsets) never shift.
     "C_EncapsulateKey",
     "C_DecapsulateKey",
+    "C_VerifySignatureInit",
+    "C_VerifySignature",
 ];
 
 /// Genuine-bind identity answers: the cookie queries the bind

@@ -709,6 +709,8 @@ pub(crate) fn evidence_for(
         unmatched_returns: kernel_evidence.unmatched_returns,
         rv_update_failures: kernel_evidence.rv_update_failures,
         abi_refusals: kernel_evidence.abi_refusals,
+        nest_suppressed: kernel_evidence.nest_suppressed,
+        nest_untracked: kernel_evidence.nest_untracked,
         cgroup_scope_failures: kernel_evidence.cgroup_scope_failures,
         semantic_capture_failures: kernel_evidence.semantic_capture_failures
             + semantic.semantic_capture_failures,
@@ -930,10 +932,11 @@ pub(crate) fn physical_gap_public_evidence_for_test(engine: &Engine) -> [serde_j
         render::VersionedEvidence::wrap(&evidence),
         &state,
         &capture,
+        false,
     )["evidence"]
         .clone();
     capture.policy = CapturePolicy::AggregateOnly;
-    let metrics = render::json(&[], &evidence, &capture)["evidence"].clone();
+    let metrics = render::json(&[], &evidence, &capture, false)["evidence"].clone();
     let trace = serde_json::from_str(
         trace::evidence_line(&evidence, CapturePolicy::Allowlisted)
             .strip_prefix("EVIDENCE ")

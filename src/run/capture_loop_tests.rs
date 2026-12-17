@@ -4,6 +4,8 @@ use super::*;
 use crate::events::{EventDrain, LIVE_POLL_QUANTUM, ScriptedRecords};
 use crate::observer_fatal::ObserverFatal;
 use p11scope_ebpf_common::{Event, capture, event_type};
+#[path = "capture_loop_tests_terminal_seal.rs"]
+mod terminal_seal;
 
 #[path = "capture_loop_tests/loss_tests.rs"]
 mod loss_tests;
@@ -2743,6 +2745,7 @@ fn canary_reports() -> Vec<crate::metrics::SlotReport> {
         target_object: None,
         ordinals: Vec::new(),
         unnamed_reasons: Vec::new(),
+        internal_calls: 0,
     }]
 }
 
@@ -3018,12 +3021,13 @@ fn render_all_surfaces() -> RenderedSurfaces {
         crate::render::VersionedEvidence::wrap(&evidence),
         &profile.state,
         &capture,
+        false,
     );
     push(
         "profile json",
         serde_json::to_string(&profile_doc).unwrap().into_bytes(),
     );
-    let metrics_doc = crate::render::json(&reports, &evidence, &capture);
+    let metrics_doc = crate::render::json(&reports, &evidence, &capture, false);
     push(
         "metrics json",
         serde_json::to_string(&metrics_doc).unwrap().into_bytes(),
@@ -4322,41 +4326,6 @@ fn snapshot_fallback_seals_with_gap_and_partial() {
     .expect("a synthetic default fallback always seals");
     assert_eq!(kernel.ring_loss, 0);
     assert!(kernel_error.is_some());
-}
-
-/// v070r2: a terminal pinned-object revalidation still seals whether the
-/// pins are unchanged or changed: the bool stays discarded (the sticky
-/// `provider_changed` flag carries the evidence), only an I/O failure
-/// becomes a stored error (and a latched gap) for the caller.
-#[test]
-fn terminal_pinned_check_still_seals_across_unchanged_and_changed_pins() {
-    use crate::discovery::identity::test_fixture::real_scan_pin;
-    let degraded = |pins: &crate::discovery::identity::PinnedObjects| {
-        let noted = std::cell::Cell::new(false);
-        let result = terminal_identity_or_gap(|| noted.set(true), pins.check_unchanged());
-        assert_eq!(
-            result.is_err(),
-            noted.get(),
-            "a gap is filed exactly on failure"
-        );
-        result.err()
-    };
-    let empty = crate::discovery::identity::PinnedObjects::empty();
-    assert!(degraded(&empty).is_none());
-    assert!(!empty.provider_changed());
-
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("provider.so");
-    std::fs::write(&path, b"original bytes").unwrap();
-    let pins = real_scan_pin(&path, None, 1, &"ab".repeat(32));
-    assert!(degraded(&pins).is_none());
-    assert!(!pins.provider_changed());
-
-    // A changed provider still seals (None): the report keeps the sealed
-    // snapshot with a gap, and the sticky flag names the change.
-    std::fs::write(&path, b"original bytes plus a mutation").unwrap();
-    assert!(degraded(&pins).is_none());
-    assert!(pins.provider_changed());
 }
 
 /// v070r2: terminal errors combine keeping every layer: nothing when all

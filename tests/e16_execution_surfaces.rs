@@ -457,6 +457,7 @@ fn args_for(pid: u32, hint: &Path) -> CaptureArgs {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     }
 }
 

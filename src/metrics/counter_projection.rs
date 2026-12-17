@@ -15,6 +15,8 @@ use crate::semantics_edge::resources::{
 use p11scope_ebpf_common::CounterMode;
 use std::mem::size_of;
 use std::num::NonZeroU64;
+mod legacy_read;
+use legacy_read::{LegacyReadStep, all_unknown_kernel_evidence};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -303,6 +305,8 @@ impl CaptureSnapshot {
                     slots: super::LegacySlotGaps {
                         unread_stats: 0,
                         rv_failed: true,
+                        unread_internal: 0,
+                        internal_absent: false,
                     },
                     unknown_evidence: super::LEGACY_UNKNOWN_ALL,
                 },
@@ -370,14 +374,13 @@ impl CaptureSnapshot {
         Some(serde_json::json!({
             "unread_stats": gaps.slots.unread_stats,
             "rv_failed": gaps.slots.rv_failed,
+            "unread_internal": gaps.slots.unread_internal,
             "unknown_evidence": gaps.unknown_names(),
         }))
     }
 
-    /// Metadata can only be obtained from this accepted protected snapshot.
-    /// A failed new attempt never substitutes its mode/generation/window.
-    /// Per-bank gaps appear only when the acquisition was partial; exact
-    /// reads omit `bank_gaps` so the full-coverage shape is unchanged.
+    /// Metadata from this accepted protected snapshot only; per-bank
+    /// gaps appear only when acquisition was partial.
     /// The `rv_lower_bound` flag likewise appears only when the RV table
     /// exhausted: per-RV counts are then a lower bound while endpoint
     /// counts stay exact.
@@ -501,28 +504,28 @@ impl CaptureCollection {
         // A new scoped, opaque binding comes only from actual preparation.
         let binding = session.counter_reader_binding();
         let legacy = || -> anyhow::Result<(Vec<SlotReport>, KernelEvidence, LegacyReadGaps)> {
-            // Preserve the existing order of ordinary live/terminal reads.
-            // Each step tags its failure for the zero-snapshot terminal
-            // report; the messages stay the read errors'.
+            // Existing live/terminal read order; failures tagged per step.
             if terminal {
                 let (reports, slots) =
                     super::read_with_gaps(session, plan).map_err(LegacyReadFailure::slots)?;
                 let kernel =
                     super::kernel_evidence_with_gaps(session).map_err(LegacyReadFailure::kernel)?;
-                let gaps = LegacyReadGaps {
+                let mut gaps = LegacyReadGaps {
                     slots,
                     unknown_evidence: kernel.unknown_cells,
                 };
+                gaps.note_internal_absence(&kernel, plan.slots.len() as u64);
                 Ok((reports, kernel, gaps))
             } else {
                 let kernel =
                     super::kernel_evidence_with_gaps(session).map_err(LegacyReadFailure::kernel)?;
                 let (reports, slots) =
                     super::read_with_gaps(session, plan).map_err(LegacyReadFailure::slots)?;
-                let gaps = LegacyReadGaps {
+                let mut gaps = LegacyReadGaps {
                     slots,
                     unknown_evidence: kernel.unknown_cells,
                 };
+                gaps.note_internal_absence(&kernel, plan.slots.len() as u64);
                 Ok((reports, kernel, gaps))
             }
         };
@@ -1011,25 +1014,10 @@ fn stage_projection(
                 .into_iter()
                 .map(str::to_string)
                 .collect(),
+            internal_calls: row.internal,
         });
     }
     Ok((crate::metrics::merge_slot_reports(reports), storage))
-}
-
-/// Kernel evidence for a read that never landed: every cell unknown.
-fn all_unknown_kernel_evidence() -> KernelEvidence {
-    KernelEvidence {
-        unknown_cells: super::LEGACY_UNKNOWN_ALL,
-        ..Default::default()
-    }
-}
-
-/// Which legacy aggregate read failed, for the zero-snapshot terminal
-/// report's finite name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LegacyReadStep {
-    Slots,
-    Kernel,
 }
 
 /// Tags a legacy aggregate-read failure with the step that failed.
@@ -1237,6 +1225,7 @@ pub(super) mod tests {
                 })],
                 rvs,
                 LIMITS,
+                0,
             ),
             CounterMode::Timestamps => CounterRow::fold(
                 slot,
@@ -1250,6 +1239,7 @@ pub(super) mod tests {
                 })],
                 rvs,
                 LIMITS,
+                0,
             ),
             CounterMode::Latency => {
                 let mut buckets = [0; LATENCY_BUCKETS];
@@ -1267,6 +1257,7 @@ pub(super) mod tests {
                     })],
                     rvs,
                     LIMITS,
+                    0,
                 )
             }
         }
@@ -1584,6 +1575,7 @@ pub(super) mod tests {
                     returned,
                 )],
                 LIMITS,
+                0,
             )
             .unwrap()
         };
@@ -1724,6 +1716,8 @@ pub(super) mod tests {
                             slots: crate::metrics::LegacySlotGaps {
                                 unread_stats: 2,
                                 rv_failed: true,
+                                unread_internal: 3,
+                                internal_absent: false,
                             },
                             unknown_evidence: LEGACY_UNKNOWN_RING_LOSS | LEGACY_UNKNOWN_OWNER,
                         },
@@ -1739,6 +1733,7 @@ pub(super) mod tests {
         let gaps = snapshot.legacy_collection().unwrap();
         assert_eq!(gaps["unread_stats"], 2);
         assert_eq!(gaps["rv_failed"], true);
+        assert_eq!(gaps["unread_internal"], 3, "produced collection carries it");
         assert_eq!(
             gaps["unknown_evidence"],
             serde_json::json!(["ring_loss", "owner"])
@@ -1760,6 +1755,8 @@ pub(super) mod tests {
         let document =
             crate::render::with_legacy_snapshot(serde_json::json!({"evidence": {}}), &snapshot);
         assert_eq!(document["evidence"]["legacy_collection"], gaps);
+        let collection = &document["evidence"]["legacy_collection"];
+        assert_eq!(collection["unread_internal"], 3);
     }
 
     #[test]
@@ -2239,6 +2236,7 @@ pub(super) mod tests {
                             returned,
                         )],
                         LIMITS,
+                        0,
                     )
                     .unwrap(),
                 );
@@ -2760,6 +2758,8 @@ pub(super) mod tests {
                     slots: crate::metrics::LegacySlotGaps {
                         unread_stats: 0,
                         rv_failed: false,
+                        unread_internal: 0,
+                        internal_absent: false,
                     },
                     unknown_evidence: 0,
                 },

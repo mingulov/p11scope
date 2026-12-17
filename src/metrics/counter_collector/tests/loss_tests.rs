@@ -112,6 +112,7 @@ fn counter_health_and_fold_overflow_never_claim_exact_deltas() {
                 ],
                 [],
                 LIMITS,
+                0,
             ),
         ),
         (
@@ -139,6 +140,7 @@ fn counter_health_and_fold_overflow_never_claim_exact_deltas() {
                     ),
                 ],
                 LIMITS,
+                0,
             ),
         ),
         (
@@ -158,6 +160,7 @@ fn counter_health_and_fold_overflow_never_claim_exact_deltas() {
                 ],
                 [],
                 LIMITS,
+                0,
             ),
         ),
     ];

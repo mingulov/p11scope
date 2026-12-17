@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 mod causes;
 mod discovery;
+mod evidence_impl;
 mod json;
 mod live;
 mod verdict;
@@ -113,6 +114,18 @@ pub struct Evidence {
     /// Scoped probe hits whose exact x86 execution-mode selector was neither
     /// conventional LP64 nor ia32. No ABI-dependent read was attempted.
     pub abi_refusals: u64,
+    /// Same-object nested entries suppressed as internal, folded from the
+    /// kernel evidence cell: counted once at their outer call, never in
+    /// app totals. Informational (never a gap cause): the per-slot
+    /// internal counts behind `--count-internal-calls` are the same
+    /// firings broken down by slot.
+    pub nest_suppressed: u64,
+    /// Mixed nesting-gap unit: entries counted without nesting
+    /// checks (tracker full or breaker tripped) plus userspace
+    /// slot-publication failures. Same-provider nesting among the
+    /// untracked entries may still be double-counted. Nonzero
+    /// forces PARTIAL via the `nest_untracked` observation cause.
+    pub nest_untracked: u64,
     pub semantic_capture_failures: u64,
     pub unregistered_mechanisms: u64,
     /// Approved mechanism ids the `MECH_SHAPE` publication could not fit
@@ -733,386 +746,7 @@ fn metrics_scope_row_projects_to_a_schema_reason() {
         );
     }
 }
-impl Evidence {
-    /// COMPLETE only when nothing was lost: every planned probe attached,
-    /// nothing was skipped, no aliasing ambiguity, no call left in flight,
-    /// every surface was fully walked with a successful acquisition, no
-    /// vendor interfaces were left undecoded, (profile mode) the ring
-    /// buffer neither dropped nor emitted a malformed record, no template
-    /// was truncated, no mechanism's parameter decode failed on every
-    /// single observed call, and no pinned provider object changed.
-    ///
-    /// Discovery gates it too, and three of those conditions are the ones a
-    /// gap-counting verdict gets wrong on its own: a capture that discovered no
-    /// module, one that discovered a module but planned no slot in it (every
-    /// ptrace-refused capture: `ScanOutcome::Unavailable` still names the
-    /// objects, with no tables), and one whose scan could not read a target at
-    /// all. Each has nothing to fail — no attach was attempted, no entry was
-    /// skipped — and would otherwise report COMPLETE having observed nothing.
-    /// `scan_unavailable` is only transitively covered by `slots` for `--pid`;
-    /// a cgroup with one readable and one unreadable process needs its own.
-    pub fn verdict(&mut self) {
-        self.verdict_with_selection(true);
-    }
-    pub(crate) fn verdict_with_selection(&mut self, include_selection: bool) {
-        let classes = self.gap_classes(include_selection);
-        let clean = classes.observation.causes.is_empty()
-            && classes.attribution.causes.is_empty()
-            && classes.semantics.causes.is_empty();
-        self.completeness = if clean { "COMPLETE" } else { "PARTIAL" };
-        self.verdict_detail =
-            if !classes.observation.causes.is_empty() || !classes.semantics.causes.is_empty() {
-                VERDICT_CONCRETE_GAP
-            } else if !classes.attribution.causes.is_empty() {
-                VERDICT_ATTRIBUTION_ONLY
-            } else if self.drain_proven {
-                VERDICT_CLEAN_PROVEN
-            } else {
-                VERDICT_CLEAN_BUT_UNPROVEN
-            };
-        self.gap_classes = classes;
-    }
-    /// Every verdict gate, each in exactly one class (review answer (a)).
-    /// `completeness` is `COMPLETE` only when all three cause lists are
-    /// empty, so the gate stays exactly as strict as the single conjunction
-    /// it replaces — except that a NULL-pointer skip is no longer a gate (a
-    /// NULL entry cannot be called, so nothing is missed through it) and
-    /// slow-sink drops gate only when stdout carried the data.
-    ///
-    /// Classes are sticky exactly like their counters: the pipeline never
-    /// resets one, so a later clean tick cannot subtract a loss.
-    /// Loader completeness with the proven module-only carve: when
-    /// every module is a proven pure-prearm module (its own record
-    /// carries the assembled empty `unobserved_windows` proof, no
-    /// other source), the scan-dependent parts — loader hits and
-    /// initial-set timing/capture — gate nothing: listed files
-    /// attached before any hit could call them, and unlisted loads
-    /// are outside the mode by operator choice. Proof is the
-    /// positive on-record fact the gap filing consumes, never the
-    /// absence of a gap row matched by path and reason text.
-    /// Non-scan loader evidence failures (`dlopen_return`, unavailable
-    /// strategies, `state_read_failures`) always gate.
-    fn loader_discovery_complete(&self) -> bool {
-        if self.loader_discovery.complete() {
-            return true;
-        }
-        let loader = &self.loader_discovery;
-        if loader.strategies.dlopen_return != 0
-            || loader.strategies.unavailable != 0
-            || loader.state_read_failures != 0
-        {
-            return false;
-        }
-        if self.discovery.discovery_mode.as_deref() != Some("module-only") {
-            return false;
-        }
-        let mut proven_pure_prearm = false;
-        for module in &self.discovery.modules {
-            if module.sources != ["prearm"] {
-                return false;
-            }
-            if !module
-                .unobserved_windows
-                .as_ref()
-                .is_some_and(Vec::is_empty)
-            {
-                return false;
-            }
-            proven_pure_prearm = true;
-        }
-        proven_pure_prearm
-    }
-    pub(crate) fn gap_classes(&self, include_selection: bool) -> GapClasses {
-        fn cause(causes: &mut Vec<&'static str>, name: &'static str, hit: bool) {
-            if hit {
-                causes.push(name);
-            }
-        }
-        let mut observation = Vec::new();
-        let o = &mut observation;
-        cause(o, "discovery", self.discovery.modules.is_empty());
-        cause(o, "slots", self.slots == 0);
-        cause(
-            o,
-            "scan_unavailable",
-            self.discovery.scan_unavailable.is_some(),
-        );
-        cause(
-            o,
-            "modules_skipped",
-            !self.discovery.modules_skipped.is_empty(),
-        );
-        cause(o, "attach_failures", !self.attach_failures.is_empty());
-        cause(
-            o,
-            "skipped",
-            self.skipped
-                .iter()
-                .any(|skip| skip.reason != NULL_POINTER_REASON),
-        );
-        // F-9: an entry without its return cannot yet be told apart from a
-        // lost return, so open calls stay an observation gap for now.
-        cause(o, "in_flight_at_end", self.in_flight_at_end > 0);
-        cause(
-            o,
-            "surfaces",
-            self.surfaces
-                .iter()
-                .any(|s| s.walk != "full" || s.acquisition != "ok"),
-        );
-        cause(o, "vendor_interfaces", self.vendor_interfaces > 0);
-        cause(
-            o,
-            "interface_list",
-            self.interface_list.starts_with("error:"),
-        );
-        cause(o, "event_loss", self.event_loss > 0);
-        cause(o, "coverage_retired_slots", self.coverage_retired_slots > 0);
-        cause(o, "start_insert_failures", self.start_insert_failures > 0);
-        cause(o, "unmatched_returns", self.unmatched_returns > 0);
-        cause(o, "rv_update_failures", self.rv_update_failures > 0);
-        cause(o, "cgroup_scope_failures", self.cgroup_scope_failures > 0);
-        cause(o, "abi_refusals", self.abi_refusals > 0);
-        cause(o, "malformed_records", self.malformed_records > 0);
-        cause(o, "provider_changed", self.provider_changed);
-        // D1: a poisoned owner or refused identity/root accounting halts or
-        // thins capture in the kernel; it is loss, never attribution.
-        cause(o, "kernel_control", !self.kernel_control.complete());
-        // DR-K8S-1/2: outside the initial PID namespace the kernel's PIDs
-        // cannot be resolved through this observer's /proc, so every live
-        // discovery keyed on them is unproven.
-        cause(
-            o,
-            "pid_namespace",
-            !self.pid_namespace.observer_is_initial(),
-        );
-        // M1: an initial observer reading another namespace's /proc
-        // (`nsenter -m` without `-p`) resolves kernel PIDs no better.
-        cause(
-            o,
-            "proc_namespace_mismatch",
-            !self.pid_namespace.proc_is_own(),
-        );
-        // Live discovery (design §5.7, §9.1, §9.2).
-        cause(
-            o,
-            "unprotected_live_windows",
-            self.unprotected_live_windows > 0,
-        );
-        cause(o, "discovery_ring_loss", self.discovery_ring_loss > 0);
-        cause(
-            o,
-            "discovery_ring_unexplained",
-            ring_unexplained(&self.ring_accounting.discovery) > 0,
-        );
-        cause(
-            o,
-            "events_ring_unexplained",
-            ring_unexplained(&self.ring_accounting.events) > 0,
-        );
-        cause(
-            o,
-            "discovery_state_failures",
-            self.discovery_state_failures > 0,
-        );
-        cause(
-            o,
-            "discovery_read_failures",
-            self.discovery_read_failures > 0,
-        );
-        cause(o, "discovery_truncated", self.discovery_truncated > 0);
-        cause(
-            o,
-            "task_uprobe_link_losses",
-            self.task_uprobe_link_losses > 0,
-        );
-        cause(o, "pause_partial", self.pause_partial > 0);
-        cause(o, "pause_unavailable", self.pause_unavailable > 0);
-        cause(o, "loader_discovery", !self.loader_discovery_complete());
-        cause(
-            o,
-            "scheduling.terminal_drain_truncated",
-            self.scheduling.terminal_drain_truncated,
-        );
-        cause(
-            o,
-            "scheduling.sink_dropped_bytes",
-            self.stdout_data_sink && self.scheduling.sink_dropped_bytes > 0,
-        );
-        cause(o, "trace_truncated", self.trace_truncated);
-        // v0.7.2 metrics disclosure: short-lived descendant gaps gate
-        // every lane, metrics included — a run that lost short-lived
-        // processes must not read as COMPLETE there either. Only
-        // selection state (and rebuild gaps beside it) stays
-        // selection-gated below.
-        cause(o, "pid_descendant_gaps", self.pid_descendant_gaps > 0);
-        if include_selection {
-            cause(
-                o,
-                "interface_selection",
-                !self
-                    .interface_selection
-                    .observation_complete_for(&self.discovery),
-            );
-            cause(o, "multi_rebuild_gaps", self.multi_rebuild_gaps > 0);
-        }
-        let mut attribution = Vec::new();
-        let a = &mut attribution;
-        cause(
-            a,
-            "semantic_unverified_slots",
-            self.semantic_unverified_slots > 0,
-        );
-        cause(a, "aliased", !self.aliased.is_empty());
-        cause(a, "module_ambiguous", self.discovery.module_ambiguous > 0);
-        cause(
-            a,
-            "module_unresolved_slots",
-            self.module_unresolved_slots > 0,
-        );
-        cause(
-            a,
-            "unregistered_mechanisms",
-            self.unregistered_mechanisms > 0,
-        );
-        cause(a, "unpublished_mechanisms", self.unpublished_mechanisms > 0);
-        cause(a, "discovery_conflicts", self.discovery.conflicts > 0);
-        cause(
-            a,
-            "discovery_uncorroborated",
-            self.discovery.uncorroborated > 0,
-        );
-        if include_selection {
-            cause(
-                a,
-                "interface_selection.selection_count_only",
-                self.interface_selection.has_count_only_authority(),
-            );
-        }
-        let mut semantics = Vec::new();
-        let s = &mut semantics;
-        cause(
-            s,
-            "semantic_capture_failures",
-            self.semantic_capture_failures > 0,
-        );
-        cause(s, "template_tail_failures", self.template_tail_failures > 0);
-        cause(
-            s,
-            "process_tracking_failures",
-            self.process_tracking_failures > 0,
-        );
-        cause(
-            s,
-            "process_tracking_evictions",
-            self.process_tracking_evictions > 0,
-        );
-        cause(s, "state_reconciliations", self.state_reconciliations > 0);
-        cause(
-            s,
-            "session_cancel_ambiguities",
-            self.session_cancel_ambiguities > 0,
-        );
-        cause(
-            s,
-            "session_cancel_unknown_flags",
-            self.session_cancel_unknown_flags > 0,
-        );
-        cause(
-            s,
-            "operation_state_imports",
-            self.operation_state_imports > 0,
-        );
-        cause(s, "auth_state_ambiguities", self.auth_state_ambiguities > 0);
-        cause(s, "async_target_failures", self.async_target_failures > 0);
-        cause(s, "async_orphans", self.async_orphans > 0);
-        cause(s, "async_duplicates", self.async_duplicates > 0);
-        cause(s, "async_evictions", self.async_evictions > 0);
-        cause(s, "fork_state_ambiguities", self.fork_state_ambiguities > 0);
-        cause(s, "semantic_state_drops", self.semantic_state_drops > 0);
-        cause(s, "mechanism_id_overflow", self.mechanism_id_overflow > 0);
-        cause(s, "semantic_history_drops", self.semantic_history_drops > 0);
-        cause(s, "pending_at_end", self.pending_at_end > 0);
-        cause(s, "templates_truncated", self.templates_truncated);
-        cause(
-            s,
-            "shape_decode_total_failures",
-            self.shape_decode_total_failures > 0,
-        );
-        let semantics_status = if !semantics.is_empty() {
-            "degraded"
-        } else if self.slots == 0 || self.semantic_unverified_slots >= self.slots {
-            "not_applicable"
-        } else {
-            "complete"
-        };
-        GapClasses {
-            observation: GapClass {
-                status: if observation.is_empty() {
-                    "exact"
-                } else {
-                    "lossy"
-                },
-                causes: observation,
-            },
-            attribution: GapClass {
-                status: if attribution.is_empty() {
-                    "attested"
-                } else {
-                    "withheld"
-                },
-                causes: attribution,
-            },
-            semantics: GapClass {
-                status: semantics_status,
-                causes: semantics,
-            },
-            open_calls: self.in_flight_at_end,
-            settlement: if self.drain_proven {
-                "proven"
-            } else {
-                "unproven"
-            },
-            stdout_data_sink: self.stdout_data_sink,
-        }
-    }
-    /// Terminal settlement after the last accounting has landed (F-4):
-    /// recompute from every final counter, then seal. Callers run it after
-    /// the final scheduling snapshot, never before.
-    pub(crate) fn settle_terminal(&mut self, include_selection: bool) {
-        self.verdict_with_selection(include_selection);
-        self.mark_terminal_drain_unproven();
-    }
-    /// Records the terminal stop gate's outcome and derives the
-    /// `drain_proven` latch from it — the latch's only setter. Run before
-    /// the terminal seal: a post-Q flag or an unproven Q leaves the latch
-    /// false, so the seal keeps PARTIAL.
-    pub(crate) fn apply_stop_quiescence(&mut self, stop: StopQuiescence) {
-        self.stop_quiescence = stop;
-        self.drain_proven = stop.proves_drain();
-    }
 
-    /// A detached perf link stops new invocations but does not wait for BPF
-    /// callbacks already executing on another CPU. Only the stop gate's
-    /// proven quiescence closes that window, and that proof reaches the
-    /// verdict as the `drain_proven` latch, never as this function's
-    /// unconditional assignment: [`Evidence::apply_stop_quiescence`] sets
-    /// the latch, and only then may a terminal COMPLETE survive the seal.
-    /// Without it every terminal document stays PARTIAL, and clean-but-
-    /// unproven and concrete-gap runs say which they are (SYSPLAN residual
-    /// F-02). PARTIAL is split, never deleted.
-    pub fn mark_terminal_drain_unproven(&mut self) {
-        if self.drain_proven {
-            return;
-        }
-        // A gap already names its story (`concrete_gap` or
-        // `attribution_only`); only a clean run needs the unproven one.
-        if self.completeness == "COMPLETE" {
-            self.verdict_detail = VERDICT_CLEAN_BUT_UNPROVEN;
-        }
-        self.completeness = "PARTIAL";
-    }
-}
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1123,6 +757,91 @@ pub(crate) mod tests {
 
     /// A report on a layout-unproven slot: the scan never proved the
     /// table behind it, so mechanism arguments stay unread there.
+    fn internal_report(name: &str, calls: u64, internal_calls: u64) -> SlotReport {
+        let mut out = report(name, calls, 0, false);
+        out.internal_calls = internal_calls;
+        out
+    }
+
+    #[test]
+    fn internal_calls_profile_json_labels_rows_and_never_enters_totals() {
+        let reports = vec![internal_report("C_Sign", 3, 2)];
+        let ev = evidence();
+        let capture = capture_fixture();
+        let state = state_fixture();
+        let default = profile_json(
+            &reports,
+            VersionedEvidence::wrap(&ev),
+            &state,
+            &capture,
+            false,
+        );
+        assert_eq!(default["functions"][0]["calls"], 3);
+        assert!(default["functions"][0].get("internal_calls").is_none());
+        assert!(default["layer_totals"].get("internal").is_none());
+        assert_eq!(default["layer_totals"]["logical"]["calls"], 3);
+        let armed = profile_json(
+            &reports,
+            VersionedEvidence::wrap(&ev),
+            &state,
+            &capture,
+            true,
+        );
+        assert_eq!(armed["functions"][0]["calls"], 3);
+        assert_eq!(armed["functions"][0]["internal_calls"], 2);
+        assert_eq!(armed["layer_totals"]["logical"]["calls"], 3);
+        assert_eq!(armed["layer_totals"]["internal"]["calls"], 2);
+    }
+
+    #[test]
+    fn internal_calls_metrics_json_matches_profile_split() {
+        let reports = vec![internal_report("C_Sign", 3, 2)];
+        let ev = evidence();
+        let capture = capture_fixture();
+        let default = json(&reports, &ev, &capture, false);
+        assert_eq!(default["functions"][0]["calls"], 3);
+        assert!(default["functions"][0].get("internal_calls").is_none());
+        assert!(default["layer_totals"].get("internal").is_none());
+        let armed = json(&reports, &ev, &capture, true);
+        assert_eq!(armed["functions"][0]["calls"], 3);
+        assert_eq!(armed["functions"][0]["internal_calls"], 2);
+        assert_eq!(armed["layer_totals"]["internal"]["calls"], 2);
+    }
+
+    #[test]
+    fn internal_calls_text_names_exclusion_or_labels_column() {
+        let reports = vec![internal_report("C_Sign", 3, 2)];
+        let ev = evidence();
+        let frame = |count_internal: bool| {
+            live_scoped_with_internal(
+                &reports,
+                &ev,
+                Duration::ZERO,
+                "owned",
+                "profile",
+                CapturePolicy::Allowlisted,
+                "pid",
+                &BTreeMap::new(),
+                crate::cli::TextVerbosity::Concise,
+                &crate::semantics::SessionStats::default(),
+                &BTreeMap::new(),
+                count_internal,
+            )
+        };
+        let default = frame(false);
+        assert!(
+            default.contains("2 internal calls excluded from totals (see --count-internal-calls)"),
+            "{default}"
+        );
+        assert!(!default.contains("INTERNAL"), "{default}");
+        let armed = frame(true);
+        assert!(
+            armed.contains("2 internal calls counted separately (never in totals)"),
+            "{armed}"
+        );
+        assert!(armed.contains("INTERNAL"), "{armed}");
+    }
+
     fn unverified_report(name: &str, calls: u64) -> SlotReport {
         let mut out = report(name, calls, 0, false);
         out.semantic_authorized = false;
@@ -1148,6 +867,7 @@ pub(crate) mod tests {
             max_ns: 0,
             buckets: [0; LATENCY_BUCKETS],
             rv_counts: Default::default(),
+            internal_calls: 0,
         }
     }
     #[test]
@@ -1182,7 +902,7 @@ pub(crate) mod tests {
             row.buckets[bucket_of(100) as usize] = 25;
             row.rv_counts.insert(0, 22);
             row.rv_counts.insert(5, 3);
-            let output = json(&[row], &evidence(), &capture);
+            let output = json(&[row], &evidence(), &capture, false);
             let functions = output["functions"].as_array().unwrap();
             assert_eq!(functions.len(), 1);
             assert_eq!(functions[0]["latency_ns"], latency, "{mode:?}");
@@ -1208,13 +928,14 @@ pub(crate) mod tests {
         row.max_ns = u64::MAX;
         row.buckets[bucket_of(100) as usize] = 25;
         assert!(
-            json(&[row.clone()], &evidence(), &capture)["functions"][0]["latency_ns"].is_null()
+            json(&[row.clone()], &evidence(), &capture, false)["functions"][0]["latency_ns"]
+                .is_null()
         );
         row.mode = CounterMode::Timestamps;
         row.total_ns = 0;
         row.max_ns = 0;
         assert_eq!(
-            json(&[row.clone()], &evidence(), &capture)["functions"][0]["latency_ns"],
+            json(&[row.clone()], &evidence(), &capture, false)["functions"][0]["latency_ns"],
             serde_json::json!({
                 "approximate": false, "p50": null, "p95": null, "p99": null,
                 "total": 0, "max": 0,
@@ -1224,7 +945,7 @@ pub(crate) mod tests {
         row.buckets = [0; LATENCY_BUCKETS];
         row.buckets[0] = 25;
         assert_eq!(
-            json(&[row], &evidence(), &capture)["functions"][0]["latency_ns"],
+            json(&[row], &evidence(), &capture, false)["functions"][0]["latency_ns"],
             serde_json::json!({
                 "approximate": true, "p50": 0, "p95": 0, "p99": 0,
                 "total": 0, "max": 0,
@@ -1282,9 +1003,10 @@ pub(crate) mod tests {
                     VersionedEvidence::wrap(&ev),
                     &state_fixture(),
                     &capture,
+                    false,
                 )
             } else {
-                json(snapshot.reports(), &ev, &capture)
+                json(snapshot.reports(), &ev, &capture, false)
             };
             assert_eq!(with_counter_snapshot(document.clone(), &snapshot), document);
             assert_eq!(
@@ -1299,7 +1021,8 @@ pub(crate) mod tests {
                     &BTreeMap::new(),
                     None,
                     &crate::semantics::SessionStats::default(),
-                    &BTreeMap::new()
+                    &BTreeMap::new(),
+                    false,
                 ),
                 live_scoped(
                     snapshot.reports(),
@@ -1348,9 +1071,10 @@ pub(crate) mod tests {
                         VersionedEvidence::wrap(&ev),
                         &detail,
                         &capture,
+                        false,
                     )
                 } else {
-                    json(snapshot.reports(), &ev, &capture)
+                    json(snapshot.reports(), &ev, &capture, false)
                 };
                 let document = with_counter_snapshot(document, &snapshot);
                 assert_eq!(
@@ -1423,11 +1147,14 @@ pub(crate) mod tests {
                 None,
                 &crate::semantics::SessionStats::default(),
                 &BTreeMap::new(),
+                false,
             );
             assert!(frame.contains("last read stale"), "{frame}");
             assert!(frame.contains("coverage: partial"), "{frame}");
-            let document =
-                with_counter_snapshot(json(stale.reports(), &ev, &capture_fixture()), &stale);
+            let document = with_counter_snapshot(
+                json(stale.reports(), &ev, &capture_fixture(), false),
+                &stale,
+            );
             assert!(document["evidence"]["counter_collection"]["health"].is_null());
             assert_eq!(document["functions"][0]["calls"], 5);
         }
@@ -1473,6 +1200,8 @@ pub(crate) mod tests {
             rv_update_failures: 0,
             cgroup_scope_failures: 0,
             abi_refusals: 0,
+            nest_suppressed: 0,
+            nest_untracked: 0,
             semantic_capture_failures: 0,
             unregistered_mechanisms: 0,
             unpublished_mechanisms: 0,
@@ -1657,6 +1386,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&quiet),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         for key in [
             "exit_rescan_processes",
@@ -1672,8 +1402,9 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
-        let metrics = json(&reports_fixture(), &ev, &capture_fixture());
+        let metrics = json(&reports_fixture(), &ev, &capture_fixture(), false);
         for document in [&profile, &metrics] {
             let evidence = &document["evidence"];
             assert_eq!(evidence["exit_rescan_processes"], 3);
@@ -1706,7 +1437,7 @@ pub(crate) mod tests {
             assert!(!without_list.to_string().contains("4001"), "{without_list}");
         }
         let unknown = with_exit_rescans(exit_rescan_evidence(16, 2));
-        let metrics = json(&reports_fixture(), &unknown, &capture_fixture());
+        let metrics = json(&reports_fixture(), &unknown, &capture_fixture(), false);
         assert_eq!(
             metrics["evidence"]["exit_rescan_calls"],
             serde_json::Value::Null
@@ -1789,6 +1520,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert_eq!(profile["schema"], "p11scope/observed-profile/v3");
         assert_eq!(
@@ -1813,7 +1545,7 @@ pub(crate) mod tests {
         assert_eq!(profile["evidence"]["multi_rebuild_gaps"], 0);
         // Disarmed: the split key is absent, never null.
         assert!(profile["evidence"].get("gap_exe_hints").is_none());
-        let metrics = json(&reports_fixture(), &ev, &capture_fixture());
+        let metrics = json(&reports_fixture(), &ev, &capture_fixture(), false);
         assert_eq!(metrics["schema"], "p11scope/observed-profile/v3-metrics");
         assert_eq!(
             metrics["evidence"]["attach_backend"],
@@ -1853,6 +1585,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert_eq!(
             profile["evidence"]["gap_exe_hints"],
@@ -1867,7 +1600,7 @@ pub(crate) mod tests {
         );
         // 7.10b: the metrics lane hoists the armed split with the
         // same closed shape the profile lane publishes.
-        let metrics = json(&reports_fixture(), &ev, &capture_fixture());
+        let metrics = json(&reports_fixture(), &ev, &capture_fixture(), false);
         assert_eq!(
             metrics["evidence"]["gap_exe_hints"],
             profile["evidence"]["gap_exe_hints"]
@@ -1920,12 +1653,14 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&plain_ev),
             &observed_state(),
             &capture_fixture(),
+            false,
         );
         let mut armed = profile_json(
             &reports(),
             VersionedEvidence::wrap(&armed_ev),
             &observed_state(),
             &capture_fixture(),
+            false,
         );
         // Both controls really carry calls and attribution, and only
         // the armed side carries a nonzero hint split.
@@ -1978,6 +1713,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert_eq!(
             profile["evidence"]["gap_exit_mappings"],
@@ -1985,7 +1721,7 @@ pub(crate) mod tests {
         );
         // 7.10b: the metrics lane hoists the armed split with the
         // same closed shape the profile lane publishes.
-        let metrics = json(&reports_fixture(), &ev, &capture_fixture());
+        let metrics = json(&reports_fixture(), &ev, &capture_fixture(), false);
         assert_eq!(
             metrics["evidence"]["gap_exit_mappings"],
             profile["evidence"]["gap_exit_mappings"]
@@ -1999,6 +1735,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert!(profile["evidence"].get("gap_exit_mappings").is_none());
     }
@@ -2069,12 +1806,14 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&plain_ev),
             &observed_state(),
             &capture_fixture(),
+            false,
         );
         let mut armed = profile_json(
             &reports(),
             VersionedEvidence::wrap(&armed_ev),
             &observed_state(),
             &capture_fixture(),
+            false,
         );
         let total_calls: u64 = plain["functions"]
             .as_array()
@@ -2123,7 +1862,7 @@ pub(crate) mod tests {
             mapped: 5,
             unknown: 6,
         });
-        let metrics = json(&reports_fixture(), &ev, &capture_fixture());
+        let metrics = json(&reports_fixture(), &ev, &capture_fixture(), false);
         assert_eq!(
             metrics["evidence"]["gap_exe_hints"],
             serde_json::json!({
@@ -2140,7 +1879,7 @@ pub(crate) mod tests {
             serde_json::json!({"mapped": 5, "unknown": 6})
         );
         // Disarmed: both keys absent, never null.
-        let plain = json(&reports_fixture(), &evidence(), &capture_fixture());
+        let plain = json(&reports_fixture(), &evidence(), &capture_fixture(), false);
         assert!(plain["evidence"].get("gap_exe_hints").is_none());
         assert!(plain["evidence"].get("gap_exit_mappings").is_none());
     }
@@ -2160,6 +1899,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert_eq!(
             profile["evidence"]["target_exec_hints"],
@@ -2182,6 +1922,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&evidence()),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert!(plain["evidence"].get("target_exec_hints").is_none());
     }
@@ -2196,7 +1937,7 @@ pub(crate) mod tests {
             no_static_link_within_scope: 0,
             unknown: 2,
         });
-        let metrics = json(&reports_fixture(), &ev, &capture_fixture());
+        let metrics = json(&reports_fixture(), &ev, &capture_fixture(), false);
         assert_eq!(
             metrics["evidence"]["target_exec_hints"],
             serde_json::json!({
@@ -2208,7 +1949,7 @@ pub(crate) mod tests {
                 "unknown": 2,
             })
         );
-        let plain = json(&reports_fixture(), &evidence(), &capture_fixture());
+        let plain = json(&reports_fixture(), &evidence(), &capture_fixture(), false);
         assert!(plain["evidence"].get("target_exec_hints").is_none());
     }
     // 7.10b: the trace lane renders through the shared
@@ -2274,8 +2015,8 @@ pub(crate) mod tests {
             mapped: 1,
             unknown: 1,
         });
-        let plain = json(&reports(), &plain_ev, &capture_fixture());
-        let mut armed = json(&reports(), &armed_ev, &capture_fixture());
+        let plain = json(&reports(), &plain_ev, &capture_fixture(), false);
+        let mut armed = json(&reports(), &armed_ev, &capture_fixture(), false);
         // Both controls carry calls, and only the armed side carries
         // the splits.
         assert_eq!(plain["functions"][0]["calls"], 25);
@@ -2339,12 +2080,14 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&plain_ev),
             &observed_state(),
             &capture_fixture(),
+            false,
         );
         let mut armed = profile_json(
             &reports(),
             VersionedEvidence::wrap(&armed_ev),
             &observed_state(),
             &capture_fixture(),
+            false,
         );
         assert_eq!(plain["functions"][0]["calls"], 25);
         assert_eq!(armed["evidence"]["target_exec_hints"]["links_provider"], 1);
@@ -2392,6 +2135,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert_eq!(
             profile["evidence"]["instance_reload_not_excluded"],
@@ -2403,7 +2147,7 @@ pub(crate) mod tests {
         );
         assert_eq!(profile["evidence"]["completeness"], "COMPLETE");
         assert_eq!(profile["evidence"]["verdict_detail"], "clean_proven");
-        let metrics = json(&reports_fixture(), &ev, &capture_fixture());
+        let metrics = json(&reports_fixture(), &ev, &capture_fixture(), false);
         assert!(
             metrics["evidence"]
                 .get("instance_reload_not_excluded")
@@ -2444,6 +2188,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert_eq!(
             profile["evidence"]["pin_omission_notes"],
@@ -2468,7 +2213,7 @@ pub(crate) mod tests {
             }])
         );
         assert_eq!(profile["evidence"]["completeness"], "COMPLETE");
-        let metrics = json(&reports_fixture(), &ev, &capture_fixture());
+        let metrics = json(&reports_fixture(), &ev, &capture_fixture(), false);
         assert_eq!(
             metrics["evidence"]["pin_omission_notes"][0]["kind"], "transient_pin_omission",
             "metrics carries the settled note too"
@@ -2480,6 +2225,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&clean),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert!(
             clean_profile["evidence"]
@@ -2498,6 +2244,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert!(
             profile["evidence"]
@@ -2563,7 +2310,7 @@ pub(crate) mod tests {
                 caller: None,
                 ..capture_fixture()
             };
-            let document = json(&reports_fixture(), &ev, &capture);
+            let document = json(&reports_fixture(), &ev, &capture, false);
             assert_eq!(document["evidence"]["attach_backend"], expected);
         }
     }
@@ -2590,7 +2337,7 @@ pub(crate) mod tests {
         for stubbed in [false, true] {
             let mut ev = evidence();
             ev.object_capture = ObjectCaptureEvidence::for_build(stubbed);
-            let document = json(&reports_fixture(), &ev, &capture_fixture());
+            let document = json(&reports_fixture(), &ev, &capture_fixture(), false);
             let expected = if stubbed {
                 serde_json::json!({"available": false, "reason": "not_enabled"})
             } else {
@@ -2737,6 +2484,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         let selection = &profile["evidence"]["interface_selection"];
         fn keys(value: &serde_json::Value) -> BTreeSet<&str> {
@@ -2885,7 +2633,7 @@ pub(crate) mod tests {
         let mut baseline = evidence();
         baseline.verdict_with_selection(false);
         let expected = baseline.completeness;
-        let expected_json = json(&reports_fixture(), &baseline, &capture_fixture());
+        let expected_json = json(&reports_fixture(), &baseline, &capture_fixture(), false);
         baseline.interface_selection.selection_truncated = true;
         baseline
             .interface_selection
@@ -2897,12 +2645,12 @@ pub(crate) mod tests {
         baseline.verdict_with_selection(false);
         assert_eq!(baseline.completeness, expected);
         assert_eq!(
-            json(&reports_fixture(), &baseline, &capture_fixture()),
+            json(&reports_fixture(), &baseline, &capture_fixture(), false),
             expected_json,
             "selection-only state must not change metrics output or verdict"
         );
         assert!(
-            json(&reports_fixture(), &baseline, &capture_fixture())["evidence"]
+            json(&reports_fixture(), &baseline, &capture_fixture(), false)["evidence"]
                 .get("interface_selection")
                 .is_none()
         );
@@ -3192,7 +2940,12 @@ pub(crate) mod tests {
         c.path = "/opt/c.so".into();
         let mut report = report("C_Sign", 1, 0, false);
         report.module = Some(crate::plan::ModuleId(1));
-        let out = functions_out(&[report], &[b, c], &std::collections::BTreeSet::new());
+        let out = functions_out(
+            &[report],
+            &[b, c],
+            &std::collections::BTreeSet::new(),
+            false,
+        );
         assert_eq!(out[0].module.as_ref().unwrap().ino, 22);
     }
     /// WU-15 round 2: an Initialize row whose completed calls all returned
@@ -3208,6 +2961,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state,
             &capture_fixture(),
+            false,
         );
         assert_eq!(
             profile["functions"][0]["initialization"],
@@ -3228,6 +2982,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state,
             &capture_fixture(),
+            false,
         );
         assert_eq!(
             profile["functions"][0]["initialization"],
@@ -3256,6 +3011,7 @@ pub(crate) mod tests {
                 VersionedEvidence::wrap(&ev),
                 &state,
                 &capture_fixture(),
+                false,
             );
             assert_eq!(
                 profile["functions"][0]["initialization"],
@@ -3287,6 +3043,7 @@ pub(crate) mod tests {
                 VersionedEvidence::wrap(&ev),
                 &state,
                 &capture_fixture(),
+                false,
             );
             assert_eq!(
                 profile["functions"][0]["initialization"],
@@ -3308,6 +3065,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state,
             &capture_fixture(),
+            false,
         );
         assert!(
             profile["functions"][0].get("initialization").is_none(),
@@ -3316,14 +3074,19 @@ pub(crate) mod tests {
         );
         let mut zeroed = report("C_Initialize", 0, 0, false);
         zeroed.rv_counts.insert(pkcs11_types::CkRv::OK.0, 0);
-        let metrics = json(std::slice::from_ref(&zeroed), &ev, &capture_fixture());
+        let metrics = json(
+            std::slice::from_ref(&zeroed),
+            &ev,
+            &capture_fixture(),
+            false,
+        );
         assert!(
             metrics["functions"][0].get("initialization").is_none(),
             "zero-count RVs assert nothing observed: {}",
             metrics["functions"][0]
         );
         let lost = report("C_Initialize", 3, 0, false);
-        let metrics = json(std::slice::from_ref(&lost), &ev, &capture_fixture());
+        let metrics = json(std::slice::from_ref(&lost), &ev, &capture_fixture(), false);
         assert!(
             metrics["functions"][0].get("initialization").is_none(),
             "calls without RV detail stay unknown: {}",
@@ -3344,6 +3107,7 @@ pub(crate) mod tests {
                 VersionedEvidence::wrap(&ev),
                 &state,
                 &capture_fixture(),
+                false,
             );
             assert!(
                 profile["functions"][0].get("initialization").is_none(),
@@ -3368,7 +3132,7 @@ pub(crate) mod tests {
             row.mode = mode;
             row.rv_counts.insert(pkcs11_types::CkRv::OK.0, 2);
             let wanted = serde_json::json!({"outcome": "ok", "potential_provider": true});
-            let metrics = json(std::slice::from_ref(&row), &ev, &capture_fixture());
+            let metrics = json(std::slice::from_ref(&row), &ev, &capture_fixture(), false);
             assert_eq!(
                 metrics["functions"][0]["initialization"], wanted,
                 "{mode:?}"
@@ -3378,6 +3142,7 @@ pub(crate) mod tests {
                 VersionedEvidence::wrap(&ev),
                 &state,
                 &capture_fixture(),
+                false,
             );
             assert_eq!(
                 profile["functions"][0]["initialization"], wanted,
@@ -3400,6 +3165,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state,
             &capture_fixture(),
+            false,
         );
         assert_eq!(
             profile["functions"][0]["initialization"],
@@ -3532,8 +3298,9 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
-        let metrics = json(&reports_fixture(), &ev, &capture_fixture());
+        let metrics = json(&reports_fixture(), &ev, &capture_fixture(), false);
         let expected = [
             ("discovery subject", "discovery unavailable"),
             ("discovery subject", "discovery unavailable"),
@@ -4143,6 +3910,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state,
             &capture_fixture(),
+            false,
         );
         assert_eq!(profile["evidence"]["completeness"], "PARTIAL");
         assert_eq!(
@@ -4433,6 +4201,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert_eq!(profile["evidence"]["completeness"], "PARTIAL");
         assert_eq!(
@@ -4476,8 +4245,9 @@ pub(crate) mod tests {
                 VersionedEvidence::wrap(&ev),
                 &state_fixture(),
                 &capture_fixture(),
+                false,
             ),
-            json(&reports_fixture(), &ev, &capture_fixture()),
+            json(&reports_fixture(), &ev, &capture_fixture(), false),
         ] {
             assert_eq!(document["evidence"]["completeness"], "PARTIAL");
             assert_eq!(
@@ -4521,6 +4291,7 @@ pub(crate) mod tests {
                 VersionedEvidence::wrap(&ev),
                 &state_fixture(),
                 &capture_fixture(),
+                false,
             );
             assert_eq!(profile["evidence"]["completeness"], "PARTIAL");
             assert_eq!(
@@ -4540,6 +4311,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&evidence()),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert_eq!(v["schema"], "p11scope/observed-profile/v3");
         assert_eq!(v["capture"]["modules"][0]["path"], "/opt/p11.so");
@@ -4575,6 +4347,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert_eq!(v["functions"][0]["module"], serde_json::Value::Null);
         assert_eq!(v["functions"][0]["module_ambiguous"], true);
@@ -4594,6 +4367,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&evidence()),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert_eq!(
             v["functions"][0]["unnamed_reasons"],
@@ -4712,6 +4486,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&evidence()),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert_eq!(
             v["functions"][0]["unnamed_reasons"],
@@ -4764,6 +4539,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         let text = serde_json::to_string(&v).unwrap();
         assert!(
@@ -5480,6 +5256,12 @@ pub(crate) mod tests {
                 "2 unexpected probe hits refused",
             ),
             (
+                |ev| ev.nest_untracked = 1,
+                |ev| ev.nest_untracked = 2,
+                "1 untracked nesting gap",
+                "2 untracked nesting gaps",
+            ),
+            (
                 |ev| ev.malformed_records = 1,
                 |ev| ev.malformed_records = 2,
                 "1 unreadable kernel record",
@@ -5654,6 +5436,36 @@ pub(crate) mod tests {
             let out = summary(two);
             assert!(out.contains(plural), "missing {plural:?}: {out}");
         }
+    }
+
+    /// F2: untracked nesting is an observation gap and forces PARTIAL
+    /// with the named cause, while suppressed nesting is informational
+    /// and never gaps on its own.
+    #[test]
+    fn untracked_nesting_gaps_but_suppressed_never_does() {
+        let mut ev = evidence();
+        ev.nest_suppressed = 7;
+        ev.verdict();
+        assert_eq!(ev.completeness, "COMPLETE", "suppressed never gaps");
+        assert!(
+            !ev.gap_classes
+                .observation
+                .causes
+                .contains(&"nest_untracked"),
+            "no cause without untracked entries"
+        );
+        ev.nest_untracked = 1;
+        ev.verdict();
+        assert_eq!(ev.completeness, "PARTIAL", "untracked forces PARTIAL");
+        assert_eq!(ev.verdict_detail, VERDICT_CONCRETE_GAP);
+        assert!(
+            ev.gap_classes
+                .observation
+                .causes
+                .contains(&"nest_untracked"),
+            "the cause is named: {:?}",
+            ev.gap_classes.observation.causes
+        );
     }
 
     /// CLI text: discovery-subject skips are unavailable discovery
@@ -6184,6 +5996,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         let evidence = &document["evidence"];
         assert_eq!(evidence["pid_descendant_gaps_admitted"], 5);
@@ -6511,7 +6324,7 @@ pub(crate) mod tests {
             out.contains("aggregate snapshot unavailable (read_rvs): function counts unknown"),
             "{out}"
         );
-        let document = json(&reports_fixture(), &ev, &capture_fixture());
+        let document = json(&reports_fixture(), &ev, &capture_fixture(), false);
         assert_eq!(document["evidence"]["snapshot_failure"], "read_rvs");
         let causes = document["evidence"]["gap_classes"]["observation"]["causes"]
             .as_array()
@@ -6809,7 +6622,13 @@ pub(crate) mod tests {
             ring_bytes: p11scope_ebpf_common::RING_BYTES,
             drain_interval_ms: 1000,
         };
-        let profile = profile_json(&[row], VersionedEvidence::wrap(&ev), &state, &capture);
+        let profile = profile_json(
+            &[row],
+            VersionedEvidence::wrap(&ev),
+            &state,
+            &capture,
+            false,
+        );
         let function = &profile["functions"][0];
         assert_eq!(
             function["rv_counts"],
@@ -6852,6 +6671,7 @@ pub(crate) mod tests {
                 ring_bytes: p11scope_ebpf_common::RING_BYTES,
                 drain_interval_ms: 1000,
             },
+            false,
         );
         assert_eq!(
             document["functions"][0]["rv_names"],
@@ -7036,6 +6856,7 @@ pub(crate) mod tests {
             None,
             &crate::semantics::SessionStats::default(),
             &BTreeMap::new(),
+            false,
         );
         let hint = crate::cli::VERBOSE_HINT;
         assert!(frame.contains("Counter collection:"), "{frame}");
@@ -7711,7 +7532,7 @@ pub(crate) mod tests {
                 .into(),
         });
         ev.verdict();
-        let document = json(&[outer, inner], &ev, &capture_fixture());
+        let document = json(&[outer, inner], &ev, &capture_fixture(), false);
         let functions = document["functions"].as_array().unwrap();
         assert_eq!(functions.len(), 2, "both layers stay present");
         let outer_json = functions
@@ -7781,7 +7602,7 @@ pub(crate) mod tests {
             text.contains("forwarding-layer calls"),
             "unattributed forwarding activity stays visible per layer: {text}"
         );
-        let document = json(&[outer, inner], &ev, &capture_fixture());
+        let document = json(&[outer, inner], &ev, &capture_fixture(), false);
         let functions = document["functions"].as_array().unwrap();
         let outer_json = functions
             .iter()
@@ -7802,7 +7623,7 @@ pub(crate) mod tests {
         });
         let mut direct = report("C_Sign", 744, 0, false);
         direct.module = Some(ModuleId(8));
-        let control = json(&[elsewhere, direct], &ev, &capture_fixture());
+        let control = json(&[elsewhere, direct], &ev, &capture_fixture(), false);
         assert_eq!(control["layer_totals"]["logical"]["calls"], 1244);
         assert_eq!(control["layer_totals"]["forwarding"]["calls"], 0);
     }
@@ -7845,7 +7666,7 @@ pub(crate) mod tests {
                 && text.contains("forwarding"),
             "forwarding layer shown separately: {text}"
         );
-        let document = json(&[outer, inner], &ev, &capture_fixture());
+        let document = json(&[outer, inner], &ev, &capture_fixture(), false);
         let functions = document["functions"].as_array().unwrap();
         let outer_json = functions
             .iter()
@@ -7891,7 +7712,7 @@ pub(crate) mod tests {
             ),
         });
         ev.verdict();
-        let document = json(&[outer, inner], &ev, &capture_fixture());
+        let document = json(&[outer, inner], &ev, &capture_fixture(), false);
         assert_eq!(document["layer_totals"]["logical"]["calls"], 744);
         assert_eq!(document["layer_totals"]["forwarding"]["calls"], 500);
         let functions = document["functions"].as_array().unwrap();
@@ -7990,7 +7811,7 @@ pub(crate) mod tests {
             !out.contains("(forwarding layer)"),
             "a lone layer carries no live marker: {out}"
         );
-        let document = json(&[row.clone()], &ev, &capture_fixture());
+        let document = json(&[row.clone()], &ev, &capture_fixture(), false);
         assert_eq!(document["layer_totals"]["logical"]["calls"], 22);
         assert_eq!(document["layer_totals"]["forwarding"]["calls"], 0);
         let functions = document["functions"].as_array().unwrap();
@@ -8001,6 +7822,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert_eq!(profile["layer_totals"]["logical"]["calls"], 22);
         assert_eq!(profile["layer_totals"]["forwarding"]["calls"], 0);
@@ -8039,7 +7861,7 @@ pub(crate) mod tests {
             !text.contains("Forwarding layers counted separately"),
             "no forwarding line without an active provider: {text}"
         );
-        let document = json(&[outer, quiet], &ev, &capture_fixture());
+        let document = json(&[outer, quiet], &ev, &capture_fixture(), false);
         assert_eq!(document["layer_totals"]["logical"]["calls"], 695);
         assert_eq!(document["layer_totals"]["forwarding"]["calls"], 0);
     }
@@ -8076,7 +7898,7 @@ pub(crate) mod tests {
             text.contains("Forwarding layers counted separately"),
             "an erroring provider keeps the split: {text}"
         );
-        let document = json(&[outer, errored], &ev, &capture_fixture());
+        let document = json(&[outer, errored], &ev, &capture_fixture(), false);
         assert_eq!(document["layer_totals"]["logical"]["calls"], 0);
         assert_eq!(document["layer_totals"]["logical"]["errors"], 3);
         assert_eq!(document["layer_totals"]["forwarding"]["calls"], 500);
@@ -8115,7 +7937,7 @@ pub(crate) mod tests {
             text.contains("Forwarding layers counted separately"),
             "an in-flight-only provider keeps the split: {text}"
         );
-        let document = json(&[outer, open], &ev, &capture_fixture());
+        let document = json(&[outer, open], &ev, &capture_fixture(), false);
         assert_eq!(document["layer_totals"]["logical"]["calls"], 0);
         assert_eq!(document["layer_totals"]["logical"]["in_flight"], 2);
         assert_eq!(document["layer_totals"]["forwarding"]["calls"], 500);
@@ -8166,7 +7988,7 @@ pub(crate) mod tests {
             text.contains("/opt/libbackend.so: not attached - "),
             "the refused backend is still named as a gap: {text}"
         );
-        let document = json(&[outer, other], &ev, &capture_fixture());
+        let document = json(&[outer, other], &ev, &capture_fixture(), false);
         assert_eq!(document["layer_totals"]["logical"]["calls"], 697);
         assert_eq!(document["layer_totals"]["forwarding"]["calls"], 0);
         let functions = document["functions"].as_array().unwrap();
@@ -8228,7 +8050,7 @@ pub(crate) mod tests {
             verbose_text.contains("\n500 completed calls have unresolved module ownership.\n"),
             "the ownership gap names the unattributed share: {verbose_text}"
         );
-        let document = json(&[outer, stray], &ev, &capture_fixture());
+        let document = json(&[outer, stray], &ev, &capture_fixture(), false);
         assert_eq!(document["layer_totals"]["logical"]["calls"], 1000);
         assert_eq!(document["layer_totals"]["forwarding"]["calls"], 0);
     }
@@ -8271,7 +8093,7 @@ pub(crate) mod tests {
             !text.contains("Forwarding layers counted separately"),
             "no forwarding line without an active provider: {text}"
         );
-        let document = json(&[named, stub], &ev, &capture_fixture());
+        let document = json(&[named, stub], &ev, &capture_fixture(), false);
         assert_eq!(document["layer_totals"]["logical"]["calls"], 44);
         assert_eq!(document["layer_totals"]["forwarding"]["calls"], 0);
         let functions = document["functions"].as_array().unwrap();
@@ -8320,7 +8142,7 @@ pub(crate) mod tests {
             text.contains("/opt/libshim.so") && text.contains("500") && text.contains("forwarding"),
             "declared layer shown separately: {text}"
         );
-        let document = json(&[outer, inner], &ev, &capture_fixture());
+        let document = json(&[outer, inner], &ev, &capture_fixture(), false);
         let functions = document["functions"].as_array().unwrap();
         let outer_json = functions
             .iter()
@@ -8364,7 +8186,7 @@ pub(crate) mod tests {
             text.contains("1244 completed calls;"),
             "undeclared layers stay logical: {text}"
         );
-        let document = json(&[outer, inner], &ev, &capture_fixture());
+        let document = json(&[outer, inner], &ev, &capture_fixture(), false);
         let functions = document["functions"].as_array().unwrap();
         assert!(
             functions.iter().all(|row| row["forwarding_layer"] == false),
@@ -8412,7 +8234,7 @@ pub(crate) mod tests {
             !text.contains("Forwarding layers counted separately"),
             "no forwarding line when the backend is refused: {text}"
         );
-        let document = json(&[outer, inner], &ev, &capture_fixture());
+        let document = json(&[outer, inner], &ev, &capture_fixture(), false);
         assert_eq!(document["layer_totals"]["logical"]["calls"], 1244);
         assert_eq!(document["layer_totals"]["forwarding"]["calls"], 0);
     }
@@ -8442,7 +8264,7 @@ pub(crate) mod tests {
             !text.contains("Forwarding layers counted separately"),
             "no forwarding line without an active provider: {text}"
         );
-        let document = json(&[named], &ev, &capture_fixture());
+        let document = json(&[named], &ev, &capture_fixture(), false);
         assert_eq!(document["layer_totals"]["logical"]["calls"], 44);
         assert_eq!(document["layer_totals"]["forwarding"]["calls"], 0);
     }
@@ -9679,7 +9501,7 @@ pub(crate) mod tests {
             ring_bytes: p11scope_ebpf_common::RING_BYTES,
             drain_interval_ms: 1000,
         };
-        let value = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
+        let value = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false);
         assert_eq!(value["evidence"]["semantic_history_drops"], 1);
         assert_eq!(value["evidence"]["completeness"], "PARTIAL");
         assert!(
@@ -11506,7 +11328,7 @@ pub(crate) mod tests {
             ring_bytes: p11scope_ebpf_common::RING_BYTES,
             drain_interval_ms: 1000,
         };
-        let v = json(&[r], &ev, &capture);
+        let v = json(&[r], &ev, &capture, false);
         assert_eq!(v["schema"], "p11scope/observed-profile/v3-metrics");
         assert_eq!(v["capture"]["privacy_mode"], "aggregate-only");
         assert_eq!(v["functions"][0]["latency_ns"]["approximate"], true);
@@ -11634,7 +11456,7 @@ pub(crate) mod tests {
             crate::attach::CapturePolicy::Allowlisted,
         );
         let capture = capture_fixture();
-        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
+        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false);
         assert_eq!(v["schema"], "p11scope/observed-profile/v3");
         assert_eq!(v["capture"]["privacy_mode"], "allowlisted");
         for section in [
@@ -11683,7 +11505,7 @@ pub(crate) mod tests {
             ring_bytes: 4096,
             drain_interval_ms: 1000,
         };
-        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
+        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false);
         assert_eq!(v["capture"]["ring_bytes"], 4096);
         assert_eq!(v["capture"]["drain_interval_ms"], 1000);
     }
@@ -11707,9 +11529,9 @@ pub(crate) mod tests {
                 ring_bytes: 4096,
                 drain_interval_ms: 1000,
             };
-            let profile = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
+            let profile = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false);
             assert_eq!(profile["capture"]["scope"], scope);
-            let metrics = json(&[], &ev, &capture);
+            let metrics = json(&[], &ev, &capture, false);
             assert_eq!(metrics["capture"]["scope"], scope);
         }
     }
@@ -11728,8 +11550,8 @@ pub(crate) mod tests {
         let capture = capture_fixture();
         assert_eq!(capture.scope, "pid");
         for document in [
-            profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture),
-            json(&[], &ev, &capture),
+            profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false),
+            json(&[], &ev, &capture, false),
         ] {
             let caller = &document["capture"]["caller"];
             let named = caller
@@ -11855,8 +11677,8 @@ pub(crate) mod tests {
                 ..capture_fixture()
             };
             for document in [
-                profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture),
-                json(&[], &ev, &capture),
+                profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false),
+                json(&[], &ev, &capture, false),
             ] {
                 assert!(
                     document["capture"].get("caller").is_none(),
@@ -11887,8 +11709,8 @@ pub(crate) mod tests {
             ..capture_fixture()
         };
         for document in [
-            profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture),
-            json(&[], &ev, &capture),
+            profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false),
+            json(&[], &ev, &capture, false),
         ] {
             let caller = &document["capture"]["caller"];
             assert!(caller["exe"].is_null(), "{caller}");
@@ -12137,8 +11959,8 @@ pub(crate) mod tests {
         };
         assert_eq!(capture.scope, "pid");
         for document in [
-            profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture),
-            json(&[], &ev, &capture),
+            profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false),
+            json(&[], &ev, &capture, false),
         ] {
             let caller = &document["capture"]["caller"];
             assert_eq!(
@@ -12175,8 +11997,8 @@ pub(crate) mod tests {
         };
         assert_eq!(capture.scope, "pid");
         for document in [
-            profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture),
-            json(&[], &ev, &capture),
+            profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false),
+            json(&[], &ev, &capture, false),
         ] {
             let caller = &document["capture"]["caller"];
             assert_eq!(
@@ -12336,8 +12158,8 @@ pub(crate) mod tests {
         };
         assert_eq!(capture.scope, "pid");
         for document in [
-            profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture),
-            json(&[], &ev, &capture),
+            profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false),
+            json(&[], &ev, &capture, false),
         ] {
             let caller = &document["capture"]["caller"];
             assert_eq!(
@@ -12415,8 +12237,8 @@ pub(crate) mod tests {
         };
         assert_eq!(capture.scope, "pid");
         for document in [
-            profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture),
-            json(&[], &ev, &capture),
+            profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false),
+            json(&[], &ev, &capture, false),
         ] {
             assert!(
                 document["capture"].get("caller").is_none(),
@@ -12448,6 +12270,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert_eq!(profile["evidence"]["completeness"], "PARTIAL");
         assert_eq!(profile["evidence"]["skipped"][0], expected);
@@ -12464,7 +12287,7 @@ pub(crate) mod tests {
                 .any(|byte| byte.is_ascii_digit()),
             "counts ride separately, never in the reason"
         );
-        let metrics = json(&[], &ev, &capture_fixture());
+        let metrics = json(&[], &ev, &capture_fixture(), false);
         assert_eq!(metrics["evidence"]["completeness"], "PARTIAL");
         assert_eq!(metrics["evidence"]["skipped"][0], expected);
     }
@@ -12483,7 +12306,7 @@ pub(crate) mod tests {
             ring_bytes: 262_144,
             drain_interval_ms: 200,
         };
-        let v = json(&[], &ev, &capture);
+        let v = json(&[], &ev, &capture, false);
         assert_eq!(v["capture"]["ring_bytes"], 262_144);
         assert_eq!(v["capture"]["drain_interval_ms"], 200);
     }
@@ -12504,7 +12327,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.verdict();
         let capture = capture_fixture();
-        let value = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
+        let value = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false);
         assert_eq!(value["mechanisms"][0]["mechanism"], u64::MAX);
         assert_eq!(
             value["mechanisms"][0]["mechanism_hex"],
@@ -12533,7 +12356,8 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.verdict();
         let capture = capture_fixture();
-        profile_json(&[], VersionedEvidence::wrap(&ev), state, &capture)["mechanisms"].clone()
+        profile_json(&[], VersionedEvidence::wrap(&ev), state, &capture, false)["mechanisms"]
+            .clone()
     }
 
     #[test]
@@ -12781,7 +12605,7 @@ pub(crate) mod tests {
         ev.discovery.modules = vec![discovered_fixture(), mod1];
         ev.verdict();
         let capture = capture_fixture();
-        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
+        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false);
 
         assert_eq!(v["mechanisms"].as_array().unwrap().len(), 1);
         let row = &v["mechanisms"][0];
@@ -12823,7 +12647,7 @@ pub(crate) mod tests {
         ev.discovery.modules = vec![discovered_fixture()];
         ev.verdict();
         let capture = capture_fixture();
-        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
+        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false);
 
         let row = &v["mechanisms"][0];
         assert_eq!(row["calls"], 2);
@@ -12928,7 +12752,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.verdict();
         let capture = capture_fixture();
-        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
+        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false);
 
         let mech = &v["mechanisms"][0];
         assert_eq!(mech["mechanism"], vendor_id);
@@ -13017,7 +12841,7 @@ pub(crate) mod tests {
             ring_bytes: p11scope_ebpf_common::RING_BYTES,
             drain_interval_ms: 1000,
         };
-        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
+        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false);
 
         assert_eq!(v["capture"]["privacy_mode"], "unsafe-unvalidated-metadata");
         let params = &v["mechanisms"][0]["params"];
@@ -13064,7 +12888,7 @@ pub(crate) mod tests {
             ring_bytes: p11scope_ebpf_common::RING_BYTES,
             drain_interval_ms: 1000,
         };
-        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
+        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false);
 
         let combos = v["mechanisms"][0]["params"].as_array().unwrap();
         assert_eq!(combos.len(), 2, "two distinct layouts, not merged");
@@ -13113,7 +12937,7 @@ pub(crate) mod tests {
             ring_bytes: p11scope_ebpf_common::RING_BYTES,
             drain_interval_ms: 1000,
         };
-        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
+        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false);
 
         assert_eq!(
             v["mechanisms"][0]["params"].as_array().unwrap().len(),
@@ -13143,7 +12967,7 @@ pub(crate) mod tests {
             ring_bytes: p11scope_ebpf_common::RING_BYTES,
             drain_interval_ms: 1000,
         };
-        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
+        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false);
 
         assert_eq!(v["mechanisms"][0]["params"], serde_json::Value::Null);
         assert_eq!(v["mechanisms"][0]["params_omitted"], "no_shape");
@@ -13183,7 +13007,7 @@ pub(crate) mod tests {
             ring_bytes: p11scope_ebpf_common::RING_BYTES,
             drain_interval_ms: 1000,
         };
-        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
+        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false);
         assert_eq!(v["mechanisms"][0]["params"], serde_json::Value::Null);
         assert_eq!(v["mechanisms"][0]["params_omitted"], "decode_failed");
         let note = v["mechanisms"][0]["note"].as_str().unwrap();
@@ -13229,7 +13053,7 @@ pub(crate) mod tests {
             ring_bytes: p11scope_ebpf_common::RING_BYTES,
             drain_interval_ms: 1000,
         };
-        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
+        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false);
         assert_eq!(v["mechanisms"][0]["params"], serde_json::Value::Null);
         assert_eq!(
             v["mechanisms"][0]["note"],
@@ -13319,7 +13143,7 @@ pub(crate) mod tests {
             ring_bytes: p11scope_ebpf_common::RING_BYTES,
             drain_interval_ms: 1000,
         };
-        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
+        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false);
 
         let op = &v["templates"]["operations"][0];
         assert_eq!(op["names"], serde_json::json!(["C_FindObjectsInit"]));
@@ -13388,7 +13212,7 @@ pub(crate) mod tests {
             ring_bytes: p11scope_ebpf_common::RING_BYTES,
             drain_interval_ms: 1000,
         };
-        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
+        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false);
         assert_eq!(v["templates"]["operations"][0]["truncated"], true);
         assert_eq!(v["evidence"]["templates_truncated"], true);
         assert_eq!(v["evidence"]["completeness"], "PARTIAL");
@@ -13411,7 +13235,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.verdict();
         let capture = capture_fixture();
-        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
+        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false);
 
         let cgroups = v["cgroups"].as_array().unwrap();
         assert_eq!(cgroups.len(), 2, "two distinct cgroup ids, two entries");
@@ -13459,7 +13283,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.verdict();
         let capture = capture_fixture();
-        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
+        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false);
         let cg111 = v["cgroups"]
             .as_array()
             .unwrap()
@@ -13495,7 +13319,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.verdict();
         let capture = capture_fixture();
-        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
+        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false);
 
         let cgroups = v["cgroups"].as_array().unwrap();
         assert_eq!(cgroups.len(), 1);
@@ -13531,7 +13355,7 @@ pub(crate) mod tests {
         let mut ev = evidence();
         ev.verdict();
         let capture = capture_fixture();
-        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture);
+        let v = profile_json(&[], VersionedEvidence::wrap(&ev), &state, &capture, false);
         assert_eq!(v["mechanisms"][0]["attribution_basis"], "manifest");
         let rows = v["cgroups"][0]["mechanisms"].as_array().unwrap();
         assert_eq!(rows.len(), 1);
@@ -13758,8 +13582,9 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
-        let metrics = json(&reports_fixture(), &ev, &capture_fixture());
+        let metrics = json(&reports_fixture(), &ev, &capture_fixture(), false);
         for document in [
             &profile["evidence"],
             &metrics["evidence"],
@@ -13788,7 +13613,7 @@ pub(crate) mod tests {
         // The run-only fields appear exactly when the observer owned the child.
         ev.child_still_running = Some(true);
         ev.run_tree_handed_back = Some(2);
-        let owned = json(&reports_fixture(), &ev, &capture_fixture());
+        let owned = json(&reports_fixture(), &ev, &capture_fixture(), false);
         assert_eq!(owned["evidence"]["child_still_running"], true);
         assert_eq!(owned["evidence"]["run_tree_handed_back"], 2);
     }
@@ -13806,8 +13631,9 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
-        let metrics = json(&reports_fixture(), &ev, &capture_fixture());
+        let metrics = json(&reports_fixture(), &ev, &capture_fixture(), false);
         for document in [
             &profile["evidence"],
             &metrics["evidence"],
@@ -13822,8 +13648,9 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&clean),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
-        let metrics = json(&reports_fixture(), &clean, &capture_fixture());
+        let metrics = json(&reports_fixture(), &clean, &capture_fixture(), false);
         for document in [
             &profile["evidence"],
             &metrics["evidence"],
@@ -13840,7 +13667,7 @@ pub(crate) mod tests {
     fn every_loader_discovery_key_is_always_present_and_an_unsigned_count() {
         let mut ev = evidence();
         ev.verdict();
-        let document = json(&reports_fixture(), &ev, &capture_fixture());
+        let document = json(&reports_fixture(), &ev, &capture_fixture(), false);
         let aggregate = &document["evidence"]["loader_discovery"];
         for (group, keys) in [
             (
@@ -13945,6 +13772,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         let rows = out["functions"].as_array().unwrap();
         assert!(!rows[0]["module"].is_null());
@@ -14337,8 +14165,9 @@ pub(crate) mod tests {
                 VersionedEvidence::wrap(&ev),
                 &state_fixture(),
                 &capture_fixture(),
+                false,
             ),
-            json(&reports_fixture(), &ev, &capture_fixture()),
+            json(&reports_fixture(), &ev, &capture_fixture(), false),
         ] {
             assert_eq!(document["evidence"]["completeness"], "PARTIAL");
             assert_eq!(
@@ -14445,6 +14274,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert_eq!(
             document["evidence"]["skipped"],
@@ -14507,6 +14337,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert_eq!(
             document["evidence"]["skipped"],
@@ -14568,6 +14399,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         let rendered = document.to_string();
         assert!(!rendered.contains("PRIVATE_"), "{rendered}");
@@ -14633,8 +14465,9 @@ pub(crate) mod tests {
                 VersionedEvidence::wrap(&ev),
                 &state_fixture(),
                 &capture_fixture(),
+                false,
             ),
-            json(&reports_fixture(), &ev, &capture_fixture()),
+            json(&reports_fixture(), &ev, &capture_fixture(), false),
         ] {
             let rendered = document.to_string();
             assert!(!rendered.contains("PRIVATE_"), "{rendered}");
@@ -14722,6 +14555,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         let rendered = document.to_string();
         assert!(!rendered.contains("PRIVATE_"), "{rendered}");
@@ -14793,6 +14627,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert_eq!(document["evidence"]["skipped"].as_array().unwrap().len(), 6);
         let text = scope_summary("pid", &reports_fixture(), &ev);
@@ -14864,6 +14699,7 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         let rendered = document.to_string();
         assert!(!rendered.contains("PRIVATE_"), "{rendered}");
@@ -15091,8 +14927,9 @@ pub(crate) mod tests {
                 VersionedEvidence::wrap(&ev),
                 &state_fixture(),
                 &capture_fixture(),
+                false,
             ),
-            json(&reports_fixture(), &ev, &capture_fixture()),
+            json(&reports_fixture(), &ev, &capture_fixture(), false),
         ] {
             assert_eq!(document["evidence"]["completeness"], "PARTIAL");
             assert_eq!(
@@ -15135,8 +14972,9 @@ pub(crate) mod tests {
                 VersionedEvidence::wrap(&ev),
                 &state_fixture(),
                 &capture_fixture(),
+                false,
             ),
-            json(&reports_fixture(), &ev, &capture_fixture()),
+            json(&reports_fixture(), &ev, &capture_fixture(), false),
         ] {
             assert!(document["evidence"].get("deep_scan_selection").is_none());
             assert_eq!(document["evidence"]["completeness"], "COMPLETE");
@@ -15637,8 +15475,9 @@ pub(crate) mod tests {
                 VersionedEvidence::wrap(&ev),
                 &state_fixture(),
                 &capture_fixture(),
+                false,
             );
-            let metrics = json(&reports, &ev, &capture_fixture());
+            let metrics = json(&reports, &ev, &capture_fixture(), false);
             let terminal = trace_evidence_object(&ev);
             for document in [&profile["evidence"], &metrics["evidence"], &terminal] {
                 assert_eq!(document[field], 7, "{field}");
@@ -15756,8 +15595,9 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&ev),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
-        let metrics = json(&reports, &ev, &capture_fixture());
+        let metrics = json(&reports, &ev, &capture_fixture(), false);
         let trace = trace_evidence_object(&ev);
         for document in [&profile["evidence"], &metrics["evidence"], &trace] {
             // History: the modules, the exact table entries, the surfaces and
@@ -15799,7 +15639,7 @@ pub(crate) mod tests {
         ev.in_flight_at_end = 1;
         ev.verdict();
 
-        let metrics = json(&[late.clone()], &ev, &capture_fixture());
+        let metrics = json(&[late.clone()], &ev, &capture_fixture(), false);
         assert_eq!(metrics["functions"][0]["names"][0], "C_Encrypt");
         assert_eq!(metrics["functions"][0]["calls"], 5);
         assert_eq!(metrics["functions"][0]["module"]["ino"], 11);
@@ -16187,9 +16027,10 @@ pub(crate) mod tests {
             VersionedEvidence::wrap(&evidence()),
             &state_fixture(),
             &capture_fixture(),
+            false,
         );
         assert_eq!(profile["lane"], "profile");
-        let metrics = json(&reports_fixture(), &evidence(), &capture_fixture());
+        let metrics = json(&reports_fixture(), &evidence(), &capture_fixture(), false);
         assert_eq!(metrics["lane"], "metrics");
     }
 
@@ -16463,7 +16304,7 @@ pub(crate) mod tests {
                 let base = VersionedEvidence::wrap(ev).into_value();
                 let envelope = super::evidence_envelope(base, snapshot_opt, ledger_opt);
                 let streamed = super::StreamedProfileReport::new(
-                    reports, ev, &envelope, state, &capture, None, false,
+                    reports, ev, &envelope, state, &capture, None, false, false,
                 );
                 let materialized =
                     serde_json::to_value(&streamed).expect("the profile streamer materializes");
@@ -16519,7 +16360,7 @@ pub(crate) mod tests {
                     ledger_opt,
                 );
                 let streamed = super::StreamedMetricsReport::new(
-                    reports, ev, &envelope, &capture, None, false,
+                    reports, ev, &envelope, &capture, None, false, false,
                 );
                 let materialized =
                     serde_json::to_value(&streamed).expect("the metrics streamer materializes");
@@ -16561,6 +16402,7 @@ pub(crate) mod tests {
                 &large_state,
                 &capture,
                 Some(delivery.clone()),
+                false,
                 false,
             );
             let materialized =
@@ -16611,6 +16453,7 @@ pub(crate) mod tests {
                 &envelope,
                 &capture,
                 Some(delivery.clone()),
+                false,
                 false,
             );
             let materialized =
@@ -16712,7 +16555,7 @@ pub(crate) mod tests {
             let envelope =
                 super::evidence_envelope(VersionedEvidence::wrap(&ev).into_value(), None, None);
             let streamed = super::StreamedProfileReport::new(
-                &reports, &ev, &envelope, &state, &capture, None, measure,
+                &reports, &ev, &envelope, &state, &capture, None, measure, false,
             );
             let bytes = serde_json::to_vec(&streamed).expect("the profile streamer serializes");
             assert!(!bytes.is_empty(), "measure={measure}: must serialize");
@@ -16733,7 +16576,7 @@ pub(crate) mod tests {
             let envelope =
                 super::evidence_envelope(super::metrics_evidence_base_value(&ev), None, None);
             let streamed = super::StreamedMetricsReport::new(
-                &reports, &ev, &envelope, &capture, None, measure,
+                &reports, &ev, &envelope, &capture, None, measure, false,
             );
             let bytes = serde_json::to_vec(&streamed).expect("the metrics streamer serializes");
             assert!(!bytes.is_empty(), "measure={measure}: must serialize");
@@ -16847,6 +16690,7 @@ pub(crate) mod tests {
                         &state,
                         &capture,
                         &forwarding,
+                        false,
                     );
                     let mut writer = CountingWriter { bytes: 0 };
                     serde_json::to_writer(&mut writer, &value).unwrap();
@@ -16873,8 +16717,13 @@ pub(crate) mod tests {
                 .saturating_add(largest_section_peak)
                 .saturating_add(SMALL);
             let (tree_bytes, tree_peak) = crate::test_alloc::requested_peak_during(|| {
-                let mut tree =
-                    profile_json(&reports, VersionedEvidence::wrap(&ev), &state, &capture);
+                let mut tree = profile_json(
+                    &reports,
+                    VersionedEvidence::wrap(&ev),
+                    &state,
+                    &capture,
+                    false,
+                );
                 tree = with_counter_snapshot(tree, &snapshot);
                 tree = with_legacy_snapshot(tree, &snapshot);
                 tree = crate::metrics::selected_detail_driver::with_selected_detail(tree, &ledger);
@@ -16908,7 +16757,7 @@ pub(crate) mod tests {
                     Some(&ledger),
                 );
                 let streamed = super::StreamedProfileReport::new(
-                    &reports, &ev, &envelope, &state, &capture, None, false,
+                    &reports, &ev, &envelope, &state, &capture, None, false, false,
                 );
                 let mut writer = CountingWriter { bytes: 0 };
                 serde_json::to_writer_pretty(&mut writer, &streamed).unwrap();
@@ -16981,6 +16830,7 @@ pub(crate) mod tests {
                         &ev,
                         &capture,
                         &forwarding,
+                        false,
                     );
                     let mut writer = CountingWriter { bytes: 0 };
                     serde_json::to_writer(&mut writer, &value).unwrap();
@@ -17007,7 +16857,7 @@ pub(crate) mod tests {
                 .saturating_add(largest_section_peak)
                 .saturating_add(SMALL);
             let (tree_bytes, tree_peak) = crate::test_alloc::requested_peak_during(|| {
-                let mut tree = json(&reports, &ev, &capture);
+                let mut tree = json(&reports, &ev, &capture, false);
                 tree = with_counter_snapshot(tree, &snapshot);
                 tree = with_legacy_snapshot(tree, &snapshot);
                 tree = crate::metrics::selected_detail_driver::with_selected_detail(tree, &ledger);
@@ -17041,7 +16891,7 @@ pub(crate) mod tests {
                     Some(&ledger),
                 );
                 let streamed = super::StreamedMetricsReport::new(
-                    &reports, &ev, &envelope, &capture, None, false,
+                    &reports, &ev, &envelope, &capture, None, false, false,
                 );
                 let mut writer = CountingWriter { bytes: 0 };
                 serde_json::to_writer_pretty(&mut writer, &streamed).unwrap();
@@ -17095,6 +16945,7 @@ pub(crate) mod tests {
                 VersionedEvidence::wrap(&big_ev),
                 &big_state,
                 &capture,
+                false,
             );
             tree = with_counter_snapshot(tree, &snapshot);
             tree = with_legacy_snapshot(tree, &snapshot);
@@ -17113,6 +16964,7 @@ pub(crate) mod tests {
                 &capture,
                 None,
                 true,
+                false,
             );
             let mut writer = CountingWriter { bytes: 0 };
             serde_json::to_writer_pretty(&mut writer, &streamer).unwrap();
@@ -17133,7 +16985,7 @@ pub(crate) mod tests {
         {
             let big_reports = large_reports(500);
             let big_ev = large_evidence_many_modules(500, 200);
-            let mut tree = json(&big_reports, &big_ev, &capture);
+            let mut tree = json(&big_reports, &big_ev, &capture, false);
             tree = with_counter_snapshot(tree, &snapshot);
             tree = with_legacy_snapshot(tree, &snapshot);
             tree = crate::metrics::selected_detail_driver::with_selected_detail(tree, &ledger);
@@ -17150,6 +17002,7 @@ pub(crate) mod tests {
                 &capture,
                 None,
                 true,
+                false,
             );
             let mut writer = CountingWriter { bytes: 0 };
             serde_json::to_writer_pretty(&mut writer, &streamer).unwrap();
@@ -17302,7 +17155,7 @@ pub(crate) mod tests {
         let base = versioned.evidence();
         let envelope = super::evidence_envelope(versioned.into_value(), snapshot_opt, ledger_opt);
         let streamer = super::StreamedProfileReport::new(
-            reports, base, &envelope, state, capture, None, false,
+            reports, base, &envelope, state, capture, None, false, false,
         );
         serde_json::to_value(&streamer).expect("the profile streamer serializes to a value")
     }
@@ -17320,7 +17173,7 @@ pub(crate) mod tests {
             ledger_opt,
         );
         let streamer =
-            super::StreamedMetricsReport::new(reports, ev, &envelope, capture, None, false);
+            super::StreamedMetricsReport::new(reports, ev, &envelope, capture, None, false, false);
         serde_json::to_value(&streamer).expect("the metrics streamer serializes to a value")
     }
 

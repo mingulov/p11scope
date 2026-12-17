@@ -86,7 +86,8 @@ When a legacy (non-counter) aggregate read cannot read one slot's counters
 or one kernel-evidence cell, its evidence also contains an optional additive
 `legacy_collection` object. Exact legacy reads omit it. Its keys are
 `unread_stats` (how many slots read zero as unknown), `rv_failed` (whether
-the return-value table read failed), and `unknown_evidence` (finite names of
+the return-value table read failed), `unread_internal` (how many slots'
+`internal_calls` read zero as unknown), and `unknown_evidence` (finite names of
 the unread evidence cells). Zeros in the rows are unknown, not exact,
 whenever this object is present. Like `counter_collection`, it adds
 `legacy_collection` to the observation gap causes and requires `PARTIAL`
@@ -704,6 +705,50 @@ an uncompleted call, with no fabricated return value. The field is always
 present in v3 profile, metrics and terminal trace evidence; nonzero forces
 `PARTIAL`.
 
+`nest_suppressed` is a u64 count of same-object nested entries the kernel
+folded once at their outer call: counted in no app total, never in a gap.
+The fold is unconditional: a nested same-object call still counts
+once, at the outermost entry the application called. A nested length
+endpoint under a kindless same-object outer now relays the inner's
+approved signature-length scalar to the outer's pending key row, so
+the outer's row completes sized exactly once (the first nested relay
+source whose approved snapshot is accepted fills the row; later fills
+are refused); the relay adds no call count, no START and no END for
+the inner. The relay stays fail-closed and the outer stays unsized, as
+before, when a same-slot recursive outer returns before the inner
+relays, when a tail cascade names a slot other than the outer's,
+for SCELL-kind inners (only the V-scalar `C_Verify`/`C_VerifyFinal`
+sources relay), when either slot links the base pair instead of the
+length pair, for a count-only inner or outer, and when the outer
+has no nested inner at all.
+The per-slot `internal_calls` counts behind `--count-internal-calls` are the
+same firings broken down by slot. `nest_untracked` is a u64 count of entries
+the kernel counted without nesting checks (tracker full or breaker tripped;
+an untracked tail-jump wrapper, which never returns, is counted but opens no
+call record), plus slots whose provider object could not be published
+at attach (their entries count legacy for want of suppression): a mixed
+nesting-gap unit,
+never a pure entry count. Same-provider nesting among the affected
+calls may still be double-counted. Both fields are
+always present in v3 profile, metrics and terminal trace evidence; nonzero
+`nest_untracked` forces `PARTIAL` through the `nest_untracked` observation
+cause, while `nest_suppressed` never does.
+
+Residual: a suppressed frame that never pops (a suppressed inner
+whose return is lost) keeps suppressing later same-object traffic as
+internal without tripping — that shape is online-indistinguishable
+from a live outer with genuine internal calls. Such calls are counted
+only in `nest_suppressed`/`internal_calls` while the verdict stays
+`COMPLETE`, so a large suppressed total against application-side
+counts points here first. Only suppressed entries, which never opened
+a START row, stay evidence-invisible this way: a counted frame whose
+return is lost — including the counted wrapper of an unmarked tail
+jump, whose stuck frame is counted, not suppressed — leaves an open
+call counted in `in_flight_at_end` and the verdict reads `PARTIAL`,
+beside any separate link-loss disclosure (`coverage_retired_slots`).
+Exact tail marking and entry/return pairing are what keep the
+suppressed shape absent.
+
 `scheduling` gains the Phase 2 responsiveness sub-objects, all always
 present with closed keys. `stage_ms` and `stage_invocations` split the
 discovery batch into `scan`, `pin`, `bind`, `plan`, `merge`, `projection`,
@@ -1119,6 +1164,29 @@ read `forwarding` zeros with both layers' rows labelled. Like
 `selected_detail`, this is a v3-additive disclosure that introduces no
 new schema revision: the `functions[]` item shape stays open.
 
+## Internal-call breakdown (`--count-internal-calls`)
+
+With `--count-internal-calls`, every `functions[]` row carries
+`internal_calls` (u64, zero included): the suppressed same-provider
+firings at that target (nested internal calls folded at their outer
+call, plus tail-jump continuations). Without the flag the key is
+absent, never null or zero. `internal_calls` never enters `calls`,
+`errors`, or any total: it breaks down firings the headline counts
+already folded once, at the outermost entry. The per-row values sum
+(saturating) to the same total the evidence key `nest_suppressed`
+reports kernel-side; entry-only inventory lanes refuse the flag
+because unpaired entries cannot nest.
+
+Top-level `layer_totals` gains `internal` (`{"calls": N}`, calls only:
+internal firings carry no error accounting) exactly when the flag is
+on; absent otherwise. `layer_totals.internal.calls` equals the sum of
+the rows' `internal_calls`, and like `forwarding` it is never summed
+into `logical`. The machine schema shapes `functions[].internal_calls`
+beside the other additive row keys; `layer_totals` itself stays
+undescribed there (even `logical`/`forwarding` are prose-only), so
+`internal` joins them in this document. Like the split above, this is
+a v3-additive disclosure that introduces no new schema revision.
+
 ## Per-provider mechanism counts
 
 Every `mechanisms[]` row carries `by_module`: the row's `calls`/`errors`
@@ -1247,7 +1315,7 @@ Any truncation, uncovered provider, export status other than `present`,
 `legacy_absent` or historical `required_absent`, count-only tuple, successful tuple with `none` authority,
 nonzero descendant gap, nonzero rebuild gap, nonzero retired-coverage
 slot count, or nonzero
-`task_uprobe_link_losses` or `abi_refusals` forces
+`task_uprobe_link_losses`, `abi_refusals` or `nest_untracked` forces
 `evidence.completeness` to `PARTIAL`. The ordinary terminal trace
 `EVIDENCE` object carries the same profile-lane fields and rules, plus five
 terminal-only keys: `privacy_mode` (string), `capture_aborted` (always
@@ -1646,7 +1714,8 @@ v2 profiles remain historical. Metrics consumers must dispatch live output on
 `p11scope/observed-profile/v3-metrics`; historical
 `p11scope/observed-profile/v2-metrics` documents remain readable as a
 separate compatibility shape. That shape predates — and therefore lacks —
-`task_uprobe_link_losses`, `abi_refusals`, `semantic_history_drops`,
+`task_uprobe_link_losses`, `abi_refusals`, `nest_untracked`,
+`semantic_history_drops`,
 `scheduling`, `active_slots` (U-14), the six residual fields above
 (`drain_proven`, `verdict_detail`, `uretprobe_override`, `handoff_child_pid`,
 `p11scope_env`, `pid_namespace`), and `stop_quiescence`.

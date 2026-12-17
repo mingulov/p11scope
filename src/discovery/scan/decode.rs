@@ -132,6 +132,24 @@ pub(crate) fn reason_is_rx_gap(reason: &str) -> bool {
     reason.contains(RX_RESIDENT_DATA_MARKER) || reason.contains(RX_UNPROVEN_SEGMENT_MARKER)
 }
 
+/// Stable marker for a decode the scan withheld instead of finishing
+/// (held, re-prove debt, or an unavailable witness): the scan suppresses
+/// its own rows for such a module, so the render backstop must not fill
+/// in verified absence. Deliberately outside the verified-absence
+/// vocabulary above: `scan_skip_truncates` fails closed on it.
+pub(crate) const DECODE_UNPROVEN_MARKER: &str =
+    "the table decode was withheld for a later pass and proved no absence";
+
+/// Skip reason for a module whose decode never finished: no absence may be
+/// claimed, and a later scan re-reads the object from current memory. One
+/// line; `module_path` is the module's own path.
+pub(crate) fn unproven_decode_reason(module_path: &str) -> String {
+    format!(
+        "{}: {DECODE_UNPROVEN_MARKER}; a later scan re-reads it from current memory",
+        shell_quote_module_path(module_path)
+    )
+}
+
 pub(crate) const HINT_NOT_MAPPED_REASON: &str = "not mapped in the target";
 
 pub(crate) const NO_ABSOLUTE_PATHNAME_REASON: &str = "no absolute pathname in /proc/<pid>/maps";
@@ -1782,19 +1800,27 @@ pub(super) struct ScanDependencies<'a> {
 /// Whether every byte of `start..end` lies in a readable mapping of
 /// the validated snapshot: walks mapping by mapping, so a span across
 /// contiguous mappings is readable exactly when the target's address
-/// space is.
-fn span_is_readable(maps: &MapIndex<'_>, start: u64, end: u64) -> bool {
+/// space is. Every walked mapping is charged one work unit, like the
+/// target-address work after it: the walk is bounded by the mapping
+/// count of the span, which a merged RX snapshot can make large.
+fn span_is_readable(
+    maps: &MapIndex<'_>,
+    start: u64,
+    end: u64,
+    budget: &mut CaptureWorkBudget,
+) -> Result<bool, &'static str> {
     let mut at = start;
     while at < end {
+        budget.spend(1)?;
         let Some(mapping) = maps.containing(at) else {
-            return false;
+            return Ok(false);
         };
         if mapping.permissions[0] != b'r' {
-            return false;
+            return Ok(false);
         }
         at = mapping.end;
     }
-    true
+    Ok(true)
 }
 
 impl<'a> ScanDependencies<'a> {
@@ -1821,8 +1847,16 @@ impl<'a> ScanDependencies<'a> {
                 // contiguous mappings: merged RX pieces decode a table
                 // across a VMA split, and the bytes were read from that
                 // contiguous span.
-                if !span_is_readable(maps, table.address, end) {
-                    return None;
+                match span_is_readable(maps, table.address, end, budget) {
+                    Ok(true) => {}
+                    Ok(false) => return None,
+                    Err(reason) => {
+                        // A refused walk charge checked no span: the
+                        // refusal names the stop, like a refused target
+                        // charge.
+                        self.refused.get_or_insert(reason);
+                        return Some(());
+                    }
                 }
                 let addresses = decoded_table_addresses(bytes, layout, table)?;
                 for address in addresses {

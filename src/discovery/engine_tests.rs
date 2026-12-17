@@ -116910,6 +116910,44 @@ fn table_gap_backstop_names_unproven_unstopped_decodes() {
     );
 }
 
+/// Table-gap backstop never fills in verified absence for a decode that
+/// never finished: a held, re-prove-debt or witness-unproven module is
+/// named unproven with a truncating row, not with the no-table
+/// vocabulary. An unexamined RX surface still names the more specific
+/// RX gap.
+#[test]
+fn table_gap_backstop_names_withheld_decodes_unproven() {
+    let (_dir, mut engine) = table_gap_backstop_engine(true, false, true, false, vec![]);
+    engine.modules[0].scanned.tables_scan_finished = false;
+    let rows = engine.table_gap_backstop_skips();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(
+        rows[0]
+            .reason
+            .contains(crate::discovery::scan::DECODE_UNPROVEN_MARKER),
+        "{rows:?}"
+    );
+    assert!(
+        !rows[0]
+            .reason
+            .contains(crate::discovery::scan::NO_TABLE_FOUND_MARKER),
+        "a withheld decode never renders verified absence: {rows:?}"
+    );
+    assert!(
+        crate::discovery::scan::scan_skip_truncates(&rows[0].reason),
+        "the unproven row truncates: {rows:?}"
+    );
+    engine.modules[0].scanned.rx_segment_proof = RxSegmentProof::HoldsData;
+    let rows = engine.table_gap_backstop_skips();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(
+        rows[0]
+            .reason
+            .contains(crate::discovery::scan::RX_RESIDENT_DATA_MARKER),
+        "the unexamined RX surface keeps its specific gap: {rows:?}"
+    );
+}
+
 /// Table-gap backstop consults the carried RX evidence: a suppressed
 /// or never-rescanned module whose executable bytes hold data (or
 /// could not be proven code-only) renders the not-scanned gap, never
@@ -117265,6 +117303,10 @@ fn metadata_only_replacement_keeps_the_table_gap_backstop_row() {
         assert_eq!(
             found[0].tables_decode_stopped, stopped,
             "stopped={stopped}: the restored shell keeps the retained stop verdict"
+        );
+        assert!(
+            found[0].tables_scan_finished,
+            "stopped={stopped}: the restored shell keeps the retained finished verdict"
         );
         // The tool exits before the deferred memory scan runs: capture
         // end owes the backstop row for the run-time-built table unless

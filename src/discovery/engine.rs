@@ -55,7 +55,7 @@ use crate::discovery::scan::{
     read_maps_or_refuse, read_maps_or_refuse_with_buffers, reason_is_rx_gap, rx_gap_reason,
     scan_process_view, scan_process_view_examined, scan_process_view_without_memory,
     scan_skip_truncates, table_evidence_score, table_has_only_opaque_interfaces, table_linkage,
-    target_layout,
+    target_layout, unproven_decode_reason,
 };
 use crate::discovery::scheduler::{
     DiscoveryScheduler, InventoryCadence, MAX_NEWCOMER_ADMISSIONS_PER_TICK, MAX_PENDING_REFRESH,

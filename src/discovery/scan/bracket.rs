@@ -452,22 +452,19 @@ pub(super) fn module_refused_undecoded(
 pub(super) const RX_COVERAGE_POLL_VISITS: u64 = 64;
 
 /// One readable executable piece of a described RX file range: the
-/// memory and file interval it covers. Fixed-size and heap-free
-/// (`Copy`): an admitted overlap costs one charged visit and this
-/// record, never an owned mapping clone (no pathname copy, no `Vec`).
+/// memory interval it covers. Fixed-size and heap-free (`Copy`): an
+/// admitted overlap costs one charged visit and this record, never an
+/// owned mapping clone (no pathname copy, no `Vec`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct RxPiece {
     pub(super) mem_start: u64,
     pub(super) mem_end: u64,
-    pub(super) file_start: u64,
-    pub(super) file_end: u64,
 }
 
 /// Described RX file ranges resolved to readable executable mapping
-/// pieces: `pieces` holds the canonical cover of every range (one
-/// record per merged snapshot, see [`rx_range_coverage`]);
-/// `complete` holds only when one piece covers every byte of every
-/// range.
+/// pieces: `pieces` holds the canonical memory cover (one record per
+/// merged snapshot, see [`rx_range_coverage`]); `complete` holds only
+/// when the readable pieces cover every byte of every range.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct RxCoverage {
     pub(super) pieces: Vec<RxPiece>,
@@ -482,17 +479,18 @@ pub(super) struct RxCoverage {
 /// sweeps (a stopped scan refuses at the first visit: the charge
 /// reports the latched stop).
 ///
-/// The overlaps become a canonical cover in file order: exact repeats
-/// and file-contained pieces collapse, and pieces adjacent in BOTH
-/// file and memory merge into one logical snapshot, so a table
-/// straddling a contiguous mapping split is decoded whole. Any other
-/// junction keeps separate pieces, and a range is `complete` only when
-/// ONE piece covers it end to end: the union of unrelated pieces is
-/// not examination, because a table could straddle the junction. An
-/// unmapped remainder anywhere in a range (start, middle, end), or an
-/// empty or inverted range, leaves `complete` false too — the caller
-/// files the named gap. `None` means the budget stopped the walk (its
-/// stop row is pushed once).
+/// The result is a cover in the MEMORY domain, because a table is a
+/// memory object: each overlap contributes its memory interval, and
+/// pieces merge exactly when their memory runs touch or overlap,
+/// whatever their backing file offsets or described ranges. File-offset
+/// contiguity never decides a merge, and no piece is collapsed by file
+/// interval: two mappings of the same file bytes at different addresses
+/// are two memory copies, and every copy is read. A range is
+/// `complete` only when the union of its readable overlaps covers it:
+/// a byte no readable mapping backs (start, middle or end) keeps the
+/// named gap. An empty or inverted range leaves `complete` false too.
+/// `None` means the budget stopped the walk (its stop row is pushed
+/// once).
 pub(super) fn rx_range_coverage(
     rx_data_ranges: &[(u64, u64)],
     group: &[&MapEntry],
@@ -514,11 +512,10 @@ pub(super) fn rx_range_coverage(
             complete = false;
             continue;
         }
-        // (file start, file end, mapping index): compact, and the visit
-        // charge above is the only admission, so the list never holds
-        // more records than charged visits.
-        let mut overlaps: Vec<(u64, u64, usize)> = Vec::new();
-        for (index, entry) in group.iter().enumerate() {
+        // File intervals this range's readable overlaps back: the range
+        // is proven only when their union covers it.
+        let mut covered: Vec<(u64, u64)> = Vec::new();
+        for entry in group {
             if visits.is_multiple_of(RX_COVERAGE_POLL_VISITS)
                 && budget.has_deadline()
                 && budget.check_deadline(now()).is_some()
@@ -541,48 +538,47 @@ pub(super) fn rx_range_coverage(
             if overlap_start >= overlap_end {
                 continue;
             }
-            overlaps.push((overlap_start, overlap_end, index));
-        }
-        overlaps.sort_unstable();
-        // Canonical cover, file order: exact repeats and file-contained
-        // pieces collapse, and pieces adjacent in both file and memory
-        // merge into one snapshot. Only a merge keeps the memory run
-        // honest: a piece is dropped only when the retained read already
-        // covers its file bytes.
-        let mut merged: Vec<RxPiece> = Vec::new();
-        for (file_start, file_end, index) in overlaps {
-            let entry = group[index];
-            // In bounds: `file_end - file_offset` never exceeds the
+            covered.push((overlap_start, overlap_end));
+            // In bounds: `overlap_end - file_offset` never exceeds the
             // mapping length, so the piece ends at or before
             // `entry.end` (saturation never engages).
-            let mem_start = entry.start.saturating_add(file_start - entry.file_offset);
-            let mem_end = entry.start.saturating_add(file_end - entry.file_offset);
-            let piece = RxPiece {
-                mem_start,
-                mem_end,
-                file_start,
-                file_end,
-            };
-            match merged.last_mut() {
-                Some(last)
-                    if piece.file_start == last.file_end && piece.mem_start == last.mem_end =>
-                {
-                    last.file_end = piece.file_end;
-                    last.mem_end = piece.mem_end;
-                }
-                Some(last) if piece.file_end <= last.file_end => {}
-                _ => merged.push(piece),
-            }
+            pieces.push(RxPiece {
+                mem_start: entry
+                    .start
+                    .saturating_add(overlap_start - entry.file_offset),
+                mem_end: entry.start.saturating_add(overlap_end - entry.file_offset),
+            });
         }
-        if !merged
-            .iter()
-            .any(|piece| piece.file_start <= start && piece.file_end >= end)
-        {
+        covered.sort_unstable();
+        let mut reach = start;
+        for (file_start, file_end) in covered {
+            if file_start > reach {
+                break;
+            }
+            reach = reach.max(file_end);
+        }
+        if reach < end {
             complete = false;
         }
-        pieces.extend(merged);
     }
-    Some(RxCoverage { pieces, complete })
+    // Memory order: one snapshot per memory-contiguous run. The merged
+    // record is exactly the union of its pieces, so reading it reads
+    // every retained byte once, and only a memory hole splits two
+    // snapshots.
+    pieces.sort_unstable();
+    let mut merged: Vec<RxPiece> = Vec::new();
+    for piece in pieces {
+        match merged.last_mut() {
+            Some(last) if piece.mem_start <= last.mem_end => {
+                last.mem_end = last.mem_end.max(piece.mem_end);
+            }
+            _ => merged.push(piece),
+        }
+    }
+    Some(RxCoverage {
+        pieces: merged,
+        complete,
+    })
 }
 
 /// Bytes to skip at the front of a snapshot read at `base` so its
@@ -603,11 +599,11 @@ pub(super) struct RxExamination {
 }
 
 /// Examine described RX data ranges with the mapping reader, table
-/// phase: for a `HoldsData` module, resolve each file range to its
-/// covering executable mappings per byte range
-/// ([`rx_range_coverage`]), read each merged piece with the same
-/// bounded reader as other data mappings (`read_address_range`), and decode
-/// tables from the bytes with the same sweep on the same absolute
+/// phase: for a `HoldsData` module, resolve the ranges to their
+/// readable executable mappings in the memory domain
+/// ([`rx_range_coverage`]), read each merged memory snapshot with the
+/// same bounded reader as other data mappings (`read_address_range`), and
+/// decode tables from the bytes with the same sweep on the same absolute
 /// word lattice. Runs after the data table sweep (so RX bytes never
 /// starve it) and before every interface sweep, so the data and RX
 /// interface sweeps both see the final table set: a triple on either
@@ -640,116 +636,108 @@ fn examine_rx_tables<'a>(
     let mut fully_examined = true;
     let mut snapshots = Vec::new();
     let width = layout.word_bytes();
-    // One range at a time: the cover of a range is dropped after its
-    // pieces are read, so retained pieces never outgrow one range's
-    // mapping count (each piece already paid for by its visit charge).
-    'ranges: for &range in rx_data_ranges {
-        let Some(coverage) = rx_range_coverage(
-            std::slice::from_ref(&range),
-            group,
-            budget,
-            skipped,
-            module_path,
-            crate::attach::monotonic_ns,
-        ) else {
-            return RxExamination {
-                snapshots,
-                fully_examined: false,
-            };
+    // One memory-domain cover over every described range: pieces merge by
+    // memory contiguity only, so a snapshot may span several described
+    // ranges (or one range split across mappings) and each memory copy is
+    // read exactly once.
+    let Some(coverage) = rx_range_coverage(
+        rx_data_ranges,
+        group,
+        budget,
+        skipped,
+        module_path,
+        crate::attach::monotonic_ns,
+    ) else {
+        return RxExamination {
+            snapshots,
+            fully_examined: false,
         };
-        if !coverage.complete {
+    };
+    if !coverage.complete {
+        fully_examined = false;
+    }
+    for piece in &coverage.pieces {
+        let rows_before = skipped.len();
+        let (mut bytes, short, exhausted) = read_address_range(
+            mem,
+            piece.mem_start,
+            piece.mem_end,
+            0,
+            budget,
+            operation_bytes,
+        );
+        let short = match short {
+            Some(reason)
+                if !exhausted && reason.contains(ZERO_READ_CAUSE) && zero_read_names_exit(view) =>
+            {
+                Some(reason.replace(ZERO_READ_CAUSE, ZERO_READ_EXIT_CAUSE))
+            }
+            short => short,
+        };
+        if let Some(reason) = short {
+            skipped.push(scan_skip(module_path, reason));
+        }
+        let want = (piece.mem_end - piece.mem_start) as usize;
+        if bytes.len() != want {
+            // A length mismatch without a row would present a
+            // partial decode as examined: fail closed.
             fully_examined = false;
         }
-        for piece in &coverage.pieces {
-            debug_assert_eq!(
-                piece.mem_end - piece.mem_start,
-                piece.file_end - piece.file_start,
-                "a piece reads exactly its file interval"
-            );
-            let rows_before = skipped.len();
-            let (mut bytes, short, exhausted) = read_address_range(
-                mem,
-                piece.mem_start,
-                piece.mem_end,
-                0,
+        // The absolute lattice: drop the unaligned head (it cannot
+        // start an aligned word), sweep from the first aligned word.
+        let pad = rx_lattice_pad(piece.mem_start, width).min(bytes.len());
+        bytes.drain(..pad);
+        let base = piece.mem_start.saturating_add(pad as u64);
+        if !bytes.is_empty() {
+            // Foreign resume state belongs to data snapshots, not
+            // to this range: drain it so the RX sweep starts at
+            // word zero, and drain the RX progress after so none
+            // leaks into cursor frontiers or the next object.
+            let _ = budget.take_table_resume();
+            let (found, decode_rows) = detect_tables_with_clock(
+                layout,
+                &bytes,
+                base,
+                map_index,
                 budget,
-                operation_bytes,
+                Some(evidence),
+                excluded_anchor_ranges,
+                crate::attach::monotonic_ns,
             );
-            let short = match short {
-                Some(reason)
-                    if !exhausted
-                        && reason.contains(ZERO_READ_CAUSE)
-                        && zero_read_names_exit(view) =>
-                {
-                    Some(reason.replace(ZERO_READ_CAUSE, ZERO_READ_EXIT_CAUSE))
-                }
-                short => short,
-            };
-            if let Some(reason) = short {
-                skipped.push(scan_skip(module_path, reason));
-            }
-            let want = (piece.mem_end - piece.mem_start) as usize;
-            if bytes.len() != want {
-                // A length mismatch without a row would present a
-                // partial decode as examined: fail closed.
+            // The sweep's own completion record: a stop (even one whose
+            // row an earlier site already filed) or an early refusal
+            // leaves it unfinished, which withholds.
+            let (_, table_sweep_finished) = budget.take_table_swept();
+            if !table_sweep_finished {
                 fully_examined = false;
             }
-            // The absolute lattice: drop the unaligned head (it cannot
-            // start an aligned word), sweep from the first aligned word.
-            let pad = rx_lattice_pad(piece.mem_start, width).min(bytes.len());
-            bytes.drain(..pad);
-            let base = piece.mem_start.saturating_add(pad as u64);
-            if !bytes.is_empty() {
-                // Foreign resume state belongs to data snapshots, not
-                // to this range: drain it so the RX sweep starts at
-                // word zero, and drain the RX progress after so none
-                // leaks into cursor frontiers or the next object.
-                let _ = budget.take_table_resume();
-                let (found, decode_rows) = detect_tables_with_clock(
-                    layout,
-                    &bytes,
-                    base,
-                    map_index,
-                    budget,
-                    Some(evidence),
-                    excluded_anchor_ranges,
-                    crate::attach::monotonic_ns,
-                );
-                // The sweep's own completion record: a stop (even one whose
-                // row an earlier site already filed) or an early refusal
-                // leaves it unfinished, which withholds.
-                let (_, table_sweep_finished) = budget.take_table_swept();
-                if !table_sweep_finished {
-                    fully_examined = false;
+            let _ = budget.take_table_anchors_out();
+            dependency.retain_tables(&found, &bytes, base, layout, map_index, budget);
+            for table in found {
+                if !tables.contains(&table) {
+                    tables.push(table);
                 }
-                let _ = budget.take_table_anchors_out();
-                dependency.retain_tables(&found, &bytes, base, layout, map_index, budget);
-                for table in found {
-                    if !tables.contains(&table) {
-                        tables.push(table);
-                    }
-                }
-                skipped.extend(
-                    decode_rows
-                        .into_iter()
-                        .map(|reason| scan_skip(module_path, reason)),
-                );
-                snapshots.push((base, bytes));
             }
-            if skipped.len() != rows_before {
-                // Any new row — a short read or a decode stop —
-                // withholds: the range was not fully examined.
-                fully_examined = false;
-            }
-            if exhausted {
-                // The read stopped short: later pieces would only be read
-                // to be decoded against a stopped budget (the data sweep
-                // breaks on the same signal). The row above already names
-                // the shortfall; the range stays unexamined.
-                *io_exhausted = true;
-                fully_examined = false;
-                break 'ranges;
-            }
+            skipped.extend(
+                decode_rows
+                    .into_iter()
+                    .map(|reason| scan_skip(module_path, reason)),
+            );
+            snapshots.push((base, bytes));
+        }
+        if skipped.len() != rows_before {
+            // Any new row — a short read or a decode stop —
+            // withholds: the range was not fully examined.
+            fully_examined = false;
+        }
+        if exhausted {
+            // The read stopped short: later pieces would only be read
+            // to be decoded against a stopped budget (the data sweep
+            // breaks on the same signal). The row above already names
+            // the shortfall; the range stays unexamined.
+            *io_exhausted = true;
+            fully_examined = false;
+            break;
         }
     }
     RxExamination {
@@ -2242,6 +2230,12 @@ pub(super) fn scan_view_examined_mode(
             // memory-backed decode (only sweep-entered passes complete),
             // so the re-emit carries the attempt it replays.
             module.table_decode_attempted = true;
+            // The staged examination verdict rides the re-emitted module
+            // exactly as the scan staged it: the rows below already use
+            // the cursor's bit, and the render backstop reads the
+            // module's, so a replay that left the construction default
+            // would erase a proven examination (the merge ANDs it in).
+            module.rx_examined = cursor.rx_examined;
             module.tables = cursor.cached_tables.clone();
             module.interfaces = cursor.cached_interfaces.clone();
             for (index, interface) in module.interfaces.iter_mut().enumerate() {

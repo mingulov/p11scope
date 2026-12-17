@@ -9,16 +9,18 @@ impl Engine {
     /// reconciled module whose scan attempted a table decode but decoded
     /// zero tables from an object that exports hook entry points, and
     /// which carries no verified-absence row, is owed the scan's own
-    /// no-table row at render — or the not-scanned RX gap row when the
-    /// carried file evidence says executable bytes went unexamined (a
-    /// suppressed or never-rescanned RX decode must never render the
-    /// benign row). A module that was never decoded (initial exports,
-    /// loader synthesis, projections) is owed nothing: a gap for it
-    /// would be a wrong result. The scan's own exclusions apply: a
-    /// module whose decode stopped, exhausted its I/O, read short or
-    /// met a refusal keeps its stop row only — a stop proves no
-    /// absence. Pure function of live state (no mutation), so repeated
-    /// evidence builds cannot duplicate it.
+    /// no-table row at render when its decode finished, or a named
+    /// unproven-decode row when it did not (held, re-prove debt or an
+    /// unavailable witness prove no absence) — or the not-scanned RX gap
+    /// row when the carried file evidence says executable bytes went
+    /// unexamined (a suppressed or never-rescanned RX decode must never
+    /// render the benign row). A module that was never decoded (initial
+    /// exports, loader synthesis, projections) is owed nothing: a gap for
+    /// it would be a wrong result. The scan's own exclusions apply: a
+    /// module whose decode stopped, exhausted its I/O, read short or met
+    /// a refusal keeps its stop row only — a stop proves no absence.
+    /// Pure function of live state (no mutation), so repeated evidence
+    /// builds cannot duplicate it.
     pub(crate) fn table_gap_backstop_skips(&self) -> Vec<Skipped> {
         self.modules
             .iter()
@@ -38,9 +40,11 @@ impl Engine {
             .map(|module| {
                 let hinted = module.scanned.module_hint.is_some();
                 // An examined RX surface is not owed a "not scanned" row:
-                // the RX gap names a cause the scan already closed, so the
-                // ordinary no-table row renders instead (exactly the row a
-                // held code-only module gets).
+                // the RX gap names a cause the scan already closed. But a
+                // decode that never finished (held, re-prove debt, or an
+                // unavailable witness) proves no absence either: the scan
+                // suppressed its own row, and the backstop must not fill
+                // in the verified-absence vocabulary for it.
                 let reason = if module.scanned.rx_segment_proof.needs_rx_gap()
                     && !module.scanned.rx_examined
                 {
@@ -49,6 +53,8 @@ impl Engine {
                         &module.scanned.path,
                         hinted,
                     )
+                } else if !module.scanned.tables_scan_finished {
+                    unproven_decode_reason(&module.scanned.path)
                 } else {
                     no_table_found_reason(&module.scanned.path, hinted)
                 };
@@ -417,6 +423,7 @@ impl Engine {
             module.tables = current.scanned.tables.clone();
             module.interfaces = current.scanned.interfaces.clone();
             module.table_decode_attempted = current.scanned.table_decode_attempted;
+            module.tables_scan_finished = current.scanned.tables_scan_finished;
             module.tables_decode_stopped = current.scanned.tables_decode_stopped;
             module.rx_segment_proof = current.scanned.rx_segment_proof;
             module.rx_examined = current.scanned.rx_examined;

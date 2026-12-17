@@ -4520,6 +4520,48 @@ class PinOmissionNotesCanaryTests(unittest.TestCase):
         canary.assert_owned_aggregate_metrics(copy.deepcopy(document))
 
 
+class DiscoveryModeCanaryTests(unittest.TestCase):
+    """`discovery_mode` (the --module-only disclosure) through the
+    canary lane: the producer's single value passes, and any other
+    string is refused (the schema const at the evidence boundary,
+    then `exact_discovery_mode`)."""
+
+    def test_module_only_value_passes_canary_checks(self):
+        capture, document = owned_metrics_document(TARGET_BITS)
+        document["evidence"]["discovery_mode"] = "module-only"
+        capture.validate_canary("owned-default-metrics", document, TARGET_BITS)
+
+    def test_other_value_is_refused_by_the_canary_lane(self):
+        for value in ("system", ""):
+            with self.subTest(value=value):
+                capture, document = owned_metrics_document(TARGET_BITS)
+                document["evidence"]["discovery_mode"] = value
+                with self.assertRaisesRegex(
+                        AssertionError, r"discovery_mode\b.*module-only"):
+                    capture.validate_canary(
+                        "owned-default-metrics", document, TARGET_BITS)
+
+    def test_checker_guard_refuses_behind_the_schema_const(self):
+        # The schema const refuses first in every lane; the checker's
+        # own guard is the second line, so pin it directly.
+        capture, document = owned_metrics_document(TARGET_BITS)
+        capture.exact_discovery_mode("module-only")
+        evidence = document["evidence"]
+        evidence["discovery_mode"] = "module-only"
+        capture.exact_evidence_keys(
+            copy.deepcopy(evidence), profile=False, child=True)
+        for value in ("system", "", None):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(
+                        AssertionError, "discovery_mode must be 'module-only'"):
+                    capture.exact_discovery_mode(value)
+                bad = copy.deepcopy(evidence)
+                bad["discovery_mode"] = value
+                with self.assertRaisesRegex(
+                        AssertionError, "discovery_mode must be 'module-only'"):
+                    capture.exact_evidence_keys(bad, profile=False, child=True)
+
+
 class EventLayoutTests(unittest.TestCase):
     def test_exact_event368_decodes_unknown_and_positive_root_affiliation(self):
         subject = load_subject(TARGET_BITS)

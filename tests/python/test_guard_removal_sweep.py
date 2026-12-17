@@ -139,6 +139,7 @@ CANARY_TEST_CLASSES = (
     "VersionCanaryPrefixTests",
     "OwnedMetricsOracleTests",
     "PinOmissionNotesCanaryTests",
+    "DiscoveryModeCanaryTests",
 )
 
 # TestCase classes in test_canary_evidence.py that never touch the

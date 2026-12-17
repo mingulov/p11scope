@@ -5339,6 +5339,29 @@
       "schema": "observed-profile-v3.schema.json"
     },
     {
+      "id": "observed-profile-v3.schema.json::/properties/evidence::require:discovery_mode",
+      "killers": [
+        "metrics-k0-latency.json",
+        "metrics-k0-refused.json",
+        "metrics-legacy.json",
+        "metrics-none.json",
+        "metrics-some.json",
+        "metrics-stale.json",
+        "profile-legacy.json",
+        "profile-none.json",
+        "profile-some.json",
+        "tests/fixtures/upgrade/v071-observed-metrics.json",
+        "tests/fixtures/upgrade/v071-observed-profile-signer.json",
+        "tests/fixtures/upgrade/v071-observed-profile.json",
+        "tests/fixtures/upgrade/v072-observed-metrics.json",
+        "tests/fixtures/upgrade/v072-observed-profile.json"
+      ],
+      "op": "require:discovery_mode",
+      "outcome": "kill",
+      "pointer": "/properties/evidence",
+      "schema": "observed-profile-v3.schema.json"
+    },
+    {
       "id": "observed-profile-v3.schema.json::/properties/evidence::require:deep_scan_selection",
       "killers": [
         "metrics-k0-latency.json",

@@ -561,11 +561,11 @@ src/discovery/pressure_native_tests.rs:5609:U:Engine::next_view_id
 src/discovery/pressure_suffix_tests.rs:54:U:Engine::next_view_id
 src/discovery/publication_tests.rs:949:U:Engine::allocate_view_id
 src/discovery/publication_tests.rs:951:U:Engine::retain_view_id
-src/discovery/resume_arm_frame_tests.rs:24:U:Engine::next_view_id
-src/discovery/resume_arm_frame_tests.rs:101:U:Engine::next_view_id
-src/discovery/resume_arm_frame_tests.rs:182:U:Engine::next_view_id
-src/discovery/resume_arm_frame_tests.rs:329:U:Engine::next_view_id
-src/discovery/resume_arm_frame_tests.rs:374:U:Engine::next_view_id
+src/discovery/resume_arm_frame_tests.rs:25:U:Engine::next_view_id
+src/discovery/resume_arm_frame_tests.rs:102:U:Engine::next_view_id
+src/discovery/resume_arm_frame_tests.rs:183:U:Engine::next_view_id
+src/discovery/resume_arm_frame_tests.rs:330:U:Engine::next_view_id
+src/discovery/resume_arm_frame_tests.rs:375:U:Engine::next_view_id
 src/discovery/resume_arm_tests.rs:360:U:Engine::next_view_id
 src/discovery/trace_system_seed_tests.rs:904:U:Engine::release_view_id
 src/discovery/view_ids/differential.rs:95:U:Engine::next_view_id

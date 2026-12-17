@@ -133,6 +133,25 @@ fn live_exe_identity(pid: u32) -> Option<FileIdentity> {
 thread_local! {
     pub(crate) static SKIP_STRIDE_EXPORTS_FOR_TEST: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
+    // Forces this thread's next manifest getter maps read to refuse once,
+    // as a transient budget or read refusal does. Consumed on read.
+    pub(crate) static REFUSE_GETTER_MAPS_READ_FOR_TEST: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// The getter pass's maps-read result, passed through unchanged; tests
+/// can force one refusal (`REFUSE_GETTER_MAPS_READ_FOR_TEST`).
+#[cfg(not(test))]
+pub(super) fn getter_maps_read<T>(read: anyhow::Result<T>) -> anyhow::Result<T> {
+    read
+}
+
+#[cfg(test)]
+pub(super) fn getter_maps_read<T>(read: anyhow::Result<T>) -> anyhow::Result<T> {
+    if REFUSE_GETTER_MAPS_READ_FOR_TEST.with(|flag| flag.replace(false)) {
+        anyhow::bail!("maps read refused (test-forced)");
+    }
+    read
 }
 
 impl Engine {
@@ -444,6 +463,17 @@ impl Engine {
                             closure,
                             incomplete,
                         );
+                        // Skipped with additions still open (a getter's
+                        // refused maps read): the post-tick retry and the
+                        // tail request only closed or frame-deferred
+                        // ticks, and a stride-served view holds no request
+                        // to keep, so the stride requests it here, as the
+                        // owed getter pass does. Disjoint from both (open
+                        // additions) and idempotent.
+                        let (_, complete, skipped, _) = outcome;
+                        if !complete && skipped && *additions_allowed {
+                            self.request_skipped_export_views(&BTreeSet::from([view]));
+                        }
                     }
                 }
             }

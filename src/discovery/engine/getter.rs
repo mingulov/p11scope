@@ -816,7 +816,7 @@ impl Engine {
         session: &mut dyn EngineSession,
         additions_allowed: &mut bool,
     ) -> (bool, bool, bool, bool) {
-        let sites = match self.manifest_getter_sites(view) {
+        let sites = match super::resume_arm::getter_maps_read(self.manifest_getter_sites(view)) {
             Ok(sites) => sites,
             // A maps read can fail on a transient budget or read refusal:
             // named, and skipped so the view is requested again.

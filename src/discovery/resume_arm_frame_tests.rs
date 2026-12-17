@@ -1,8 +1,9 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Deferred-arm resume across frames: a queued intent keeps a quiet
-//! multi-process frame awake, and a stride export skipped after
-//! additions closed is requested on the tick's early returns.
+//! multi-process frame awake, a stride export skipped after additions
+//! closed is requested on the tick's early returns, and one skipped
+//! while they stay open is requested by the stride itself.
 
 use super::*;
 
@@ -443,4 +444,117 @@ fn stride_export_retry_has_one_caller_gated_on_the_tail() {
     assert_eq!(inner.matches("*tail_settled = true;").count(), 1);
     assert!(inner.contains("*tail_settled = true;\n        if !*additions_allowed {\n"));
     assert!(!inner.contains("request_stride_skipped_exports"));
+}
+
+/// A stride export skipped while additions stay open — a manifest
+/// getter's maps read refused — is requested by the stride itself: the
+/// post-tick retry and the tail act only on closed or frame-deferred
+/// ticks, and a stride-served view holds no request to keep. Without it
+/// the getter hooks stay unattached for the whole capture. Exactly one
+/// request; the retry it drives finds the getter site and settles.
+#[test]
+fn stride_getter_maps_refusal_with_additions_open_is_requested_and_retried() {
+    use crate::discovery::engine::resume_arm::REFUSE_GETTER_MAPS_READ_FOR_TEST;
+    use p11scope_manifest::elf::SymbolFact;
+    use std::os::fd::AsRawFd as _;
+
+    let fixture = ScanManifestFixture::new();
+    let (view, modules, pins, mut input) = same_object_scan_and_manifest(&fixture, 0x40);
+    input.manifest = with_getters(input.manifest, &[("C_GetFunctionList", 0, 0x80)]);
+    let (id, pid) = (view.id(), view.pid());
+    let mut engine = discovered_from_inputs(vec![view], modules, pins, vec![input]);
+    let loader = engine.modules[0].object;
+    let prepared = engine
+        .loader_registry
+        .preflight(LoaderContextSpec {
+            view: id,
+            loader,
+            mapping: None,
+            hook: SymbolFact {
+                virtual_address: 0x70,
+                file_offset: 0x70,
+            },
+            state_address: None,
+        })
+        .expect("preflight a test context");
+    let context = engine.loader_registry.prepare(prepared).expect("prepare");
+    engine
+        .loader_registry
+        .mark_attached(context)
+        .expect("mark attached");
+    engine.record_resume_arm(id);
+    REFUSE_GETTER_MAPS_READ_FOR_TEST.with(|flag| flag.set(true));
+    assert!(engine.refresh_queue.is_empty());
+
+    let mut session = ScriptedSession::default();
+    let mut additions = true;
+    let mut incomplete = BTreeSet::new();
+    let arms_before = engine.loader_arms();
+    engine
+        .serve_resume_arm_stride(
+            &mut session,
+            &mut additions,
+            &mut PendingViewRetirements::new(),
+            &mut PauseClosure::new(true),
+            &mut incomplete,
+        )
+        .expect("the stride serves the intent");
+    assert_eq!(engine.loader_arms(), arms_before + 1, "the stride armed");
+    assert!(!REFUSE_GETTER_MAPS_READ_FOR_TEST.with(std::cell::Cell::get));
+    assert!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live manifest getter hook"
+                && skip.reason == "maps read refused (test-forced)"),
+        "the getter maps read was refused: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(additions, "a refused maps read leaves additions open");
+    assert!(incomplete.contains(&id), "booked incomplete");
+    assert!(!engine.getter_sites_settled.contains(&id));
+    assert!(engine.resume_arms.queue.is_empty(), "intent served");
+    assert!(
+        engine.refresh_queue.contains_key(&pid),
+        "the stride requests the skipped view"
+    );
+    assert_eq!(engine.refresh_queue.len(), 1);
+    // No double request: the post-tick retry and the tail act only on
+    // closed additions (still open here), and a repeat request of the
+    // same view is idempotent.
+    engine.request_skipped_export_views(&incomplete);
+    assert_eq!(engine.refresh_queue.len(), 1, "still one request");
+
+    // The retry the request drives: the refresh re-runs the view's
+    // export attach, whose getter pass now reads the maps, hooks the
+    // mapped getter site and settles.
+    // SAFETY: a private read-execute mapping of the held fixture file,
+    // unmapped below before the fixture drops.
+    let mapping = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            fixture.length,
+            libc::PROT_READ | libc::PROT_EXEC,
+            libc::MAP_PRIVATE,
+            fixture.file.as_raw_fd(),
+            0,
+        )
+    };
+    assert_ne!(mapping, libc::MAP_FAILED);
+    assert!(
+        session.dynamic_attach_calls.is_empty(),
+        "nothing hooked yet"
+    );
+    let outcome = engine.attach_refreshed_exports(id, &mut session, &mut additions);
+    // SAFETY: the successful mapping above, released once.
+    assert_eq!(unsafe { libc::munmap(mapping, fixture.length) }, 0);
+    assert_eq!(outcome, (false, true, false, false), "the retry completes");
+    let hooked: Vec<_> = session
+        .dynamic_attach_calls
+        .iter()
+        .map(|call| (call.object, call.file_offset))
+        .collect();
+    assert_eq!(hooked, vec![(loader, 0x80)], "the getter site is hooked");
+    assert!(engine.getter_sites_settled.contains(&id), "and settles");
 }

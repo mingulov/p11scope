@@ -2569,3 +2569,10 @@ decisions; no target content publishes from them.
 | Field | Source, authority and validation | Retention and public output | Failure and required evidence |
 | --- | --- | --- | --- |
 | Status fields, own label, mem probe | `/proc/<pid>/status` `Seccomp:`/`Seccomp_filters:` (target) and the observer's own `/proc/self` and `/proc/thread-self` status for the uretprobe hazard verdict; `NSpid:` parsed for namespace-aware pid mapping; `Tgid:` from `/proc/<pid>/status` for the fallback pin; the observer's own AppArmor label (`/proc/self/attr/apparmor/current`, else `/proc/self/attr/current`); `/proc/<pid>/mem` opened, never read, as an access probe. | Verdicts, mappings and pins stay internal. The observer's own label appears in the confinement gap reason and the same one-time stderr warning on confined hosts; counts ride gap reasons. | Unreadable inputs fail open to unknown with a named gap. |
+
+## Getter-site page-in reads (v0.8.1)
+
+**Status: documented in v0.8.1.** Before a manifest getter's return is
+read, p11scope reads the target's file-backed provider mappings that
+hold the getter's data only to page them in, discards the bytes unread,
+and nothing from these reads reaches any output.

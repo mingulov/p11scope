@@ -391,9 +391,11 @@ Since: v0.7.1 behaves the same. Fixed in: 0.8.1.
 
 Found in code review, not reproduced live. Calls made between the moment
 a probe is attached and the moment its counter table is committed are not
-counted and not named. The window is short.
+counted as calls. The window is short. Since 0.8.1 each such call is
+counted as a lost call start under its named cause, so the miss is no
+longer silent.
 
-Since: v0.7.1 behaves the same. Planned fix: 0.9.0.
+Since: v0.7.1 behaves the same; named since 0.8.1. Planned fix: 0.9.0.
 
 <a id="ki-23"></a>
 ### KI-23: `--provider-info` can drop unreadable facts without naming them (fixed in 0.8.1)

@@ -6,7 +6,7 @@ All notable changes to p11scope are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/). Report schema identifiers are
 versioned separately and are opaque, exact dispatch keys.
 
-## [0.8.1] - UNRELEASED
+## [0.8.1] - 2026-12-18
 
 ### Added
 
@@ -32,10 +32,10 @@ versioned separately and are opaque, exact dispatch keys.
   rest now continue on the next interval in bounded batches,
   without being scanned again first. Reports name this kind of
   delay with two new skip reasons in place of the earlier
-  `discovery unavailable`: `tick deep-scan quantum exhausted; the
-  tick's remaining views were deferred to the next tick` and `tick
-  admission window exhausted; pending new processes were deferred to
-  the next tick`.
+  `discovery unavailable`:
+  `tick deep-scan quantum exhausted; the tick's remaining views were deferred to the next tick`
+  and
+  `tick admission window exhausted; pending new processes were deferred to the next tick`.
 - Six internal library crates (process files, work budgets, cgroups,
   held files, kernel probe attachment and file identity) are added
   to the source tree beside the observer, each tested against the
@@ -91,7 +91,7 @@ versioned separately and are opaque, exact dispatch keys.
   unreadable process memory listing is no longer read as "provider
   not loaded".
 - When key-operation coverage is switched off for a run, a stderr
-  line `p11scope: semantic coverage failed: <cause>` now names which
+  line `p11scope: semantic coverage failed: domain=<domain> <cause>` now names which
   read failed.
 - In `--counter-mode` captures, one lost call no longer freezes the
   whole counter view with the wrong cause `bank_routing`: each lost

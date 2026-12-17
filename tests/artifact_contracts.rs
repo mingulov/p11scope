@@ -11468,24 +11468,11 @@ fn release_docs_describe_the_built_version() {
             }
         }
         let released = &named[0][current.len()..];
-        if !(released.is_empty()
-            || released == " - UNRELEASED"
-            || (released.starts_with(" - ")
-                && released.len() == 13
-                && released[3..].chars().enumerate().all(|(at, c)| {
-                    if at == 4 || at == 7 {
-                        c == '-'
-                    } else {
-                        c.is_ascii_digit()
-                    }
-                })))
-        {
+        if !release_heading_dated(released) {
             keyops_fail(
                 Some("qual-release-format"),
                 Some("qual"),
-                format!(
-                    "the release heading is undated or has UNRELEASED/YYYY-MM-DD: {released:?}"
-                ),
+                format!("the built version's heading must read ` - YYYY-MM-DD`: {released:?}"),
             );
         }
         let current_heading = named[0];
@@ -27141,6 +27128,32 @@ fn keyops_check_forbidden_lenient() {
             }
         }
     }
+}
+
+/// The built version's CHANGELOG heading tail: ` - YYYY-MM-DD` only.
+/// Undated and ` - UNRELEASED` are refused, so a release cannot ship
+/// undated; a genuine `## [Unreleased]` section is a heading of its own.
+fn release_heading_dated(tail: &str) -> bool {
+    let date = tail.strip_prefix(" - ").unwrap_or("");
+    date.len() == 10
+        && date.chars().enumerate().all(|(at, c)| match at {
+            4 | 7 => c == '-',
+            _ => c.is_ascii_digit(),
+        })
+}
+
+#[test]
+fn release_heading_refuses_undated_and_unreleased() {
+    for tail in [
+        "",
+        " - UNRELEASED",
+        " - 2026-12-1",
+        " - 2026/12/18",
+        "2026-12-18",
+    ] {
+        assert!(!release_heading_dated(tail), "{tail:?}");
+    }
+    assert!(release_heading_dated(" - 2026-12-18"));
 }
 
 fn keyops_080_contains(haystack: &str, needle: &str) -> bool {

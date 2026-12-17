@@ -638,7 +638,7 @@ pub(super) fn pin_scanned_object(
     mounts: &mut MountTableCache,
     budget: &mut CaptureWorkBudget,
 ) -> Result<ProvedEntry, PinOutcome> {
-    match pin_scanned_object_inner(
+    let proof = pin_scanned_object_inner(
         view,
         raw,
         scanned,
@@ -646,27 +646,29 @@ pub(super) fn pin_scanned_object(
         pinned_identity,
         mounts,
         budget,
-    ) {
+    );
+    classify_scan_proof(view, budget, proof)
+}
+
+pub(super) fn classify_scan_proof(
+    view: &ProcessView,
+    budget: &CaptureWorkBudget,
+    proof: Result<ProvedEntry, PinOutcome>,
+) -> Result<ProvedEntry, PinOutcome> {
+    match proof {
         Err(outcome @ PinOutcome::Unproven { .. }) => {
             let reason = outcome.reason().to_string();
             if view.original_exited() == Ok(true) {
-                // The view died mid-pin (its per-PID paths vanished): loss,
-                // not forgery evidence. Downgrade to Gone so the key's live
-                // pins survive churn; gaps already count the member. Live
-                // views keep refusing (fail closed where forgery evidence
-                // is possible).
+                // Only an exited view can downgrade this refusal to a
+                // local gap and leave live pins for this key intact.
                 Err(PinOutcome::gone(reason))
             } else if crate::discovery::scan::names_capture_budget_stop(&reason)
                 && !reason.contains(crate::discovery::scan::COLLECTION_STOP_REASON)
             {
-                // Healable budget pressure (a starved tick under a live
-                // cap) is transient resource exhaustion, like handle
-                // exhaustion — never file evidence. Wait for a fresh
-                // budget instead of rejecting the key, so a starved
-                // tick cannot nuke every live view's coverage. A zero
-                // cap can never heal, so it refuses (fail fast,
-                // named); an explicit collection stop is respected,
-                // never retried.
+                // A fresh tick may fix budget pressure. Rejecting the
+                // key here would lose coverage in every live view.
+                // A zero cap can never recover. Respect an explicit
+                // collection stop without retrying.
                 let limits = budget.limits();
                 let futile = limits.total_bytes == 0
                     || limits.per_object_bytes == 0
@@ -674,10 +676,8 @@ pub(super) fn pin_scanned_object(
                 if futile {
                     Err(outcome)
                 } else {
-                    // The reason names a retryable stop but no site
-                    // classified it (sites classify exact stop text;
-                    // composed reasons arrive here): name the first
-                    // contained stop as the wait cause.
+                    // Sites classify exact stops. For a composed reason,
+                    // use the first contained stop as the wait cause.
                     let cause = [
                         (
                             crate::discovery::scan::WORK_CEILING_REASON,
@@ -800,13 +800,27 @@ pub(super) fn pin_scanned_object_inner(
             }
         }
     };
+    prove_scanned_file(file, found, raw, scanned, pinned_identity, budget, None)
+}
+
+/// Both acquisition paths use the same device, witness, cache, digest
+/// and final change checks. A continued read has an earlier stamp too.
+pub(super) fn prove_scanned_file(
+    file: std::fs::File,
+    found: MappingFileKey,
+    raw: RawObjectInstance,
+    scanned: Option<FileIdentity>,
+    pinned_identity: ReadPinnedIdentity<'_>,
+    budget: &mut CaptureWorkBudget,
+    original: Option<Pin>,
+) -> Result<ProvedEntry, PinOutcome> {
     // On pre-6.8 kernels an overlayfs fd and its mappings legitimately carry
     // different keys (overlay vs backing device); the self-mapping probe
     // asks the kernel how it renders this exact fd before refusing. A
     // pre-copy-up file legitimately never matches the maps key (it is the
     // lower file behind the merged mapping); the kernel witness proved the
     // range is this file instead, and the scanned check below binds this
-    // reopened file to that proof.
+    // selected file to that proof.
     if !raw.pre_copy_up
         && !opened_file_matches_maps(
             &file,
@@ -823,6 +837,9 @@ pub(super) fn pin_scanned_object_inner(
         ));
     }
     let before = pin_of(&file).map_err(PinOutcome::for_fstat_error)?;
+    if original.is_some_and(|pin| pin != before) {
+        return Err(PinOutcome::for_changed_mid_read());
+    }
     let mapped = budget
         .retained_mapped_identity(&file)
         .map(Ok)

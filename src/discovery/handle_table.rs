@@ -1,13 +1,14 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! One bounded library-handle table per lane: every retained library
-//! fd files through the single `acquire()`, so `held <= len() <= cap`
-//! holds per table by construction instead of by per-site convention.
-//! Inventory pins each pass through a per-pass collector table; the
-//! coordinator engine table and one-shot inspect tables are separate.
+//! One bounded handle table per lane. Proven and pending files
+//! occupy the same seats. Only proved residents can lend a file.
+
+#[cfg_attr(not(test), expect(dead_code, reason = "staged scan input"))]
+pub(crate) mod pending;
 
 use crate::discovery::identity::{EntryMeta, FileIdentity, MappedFile, Pin, pin_of};
 use p11scope_manifest::maps::ObjectKey;
+use pending::Seat;
 use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::sync::{Arc, Weak};
@@ -116,7 +117,7 @@ impl AsRef<std::fs::File> for TableHandle {
 pub(crate) struct Held {
     pub(crate) handle: TableHandle,
     pub(crate) mapped: Option<MappedFile>,
-    // Read by the Task-1 reserve debit; unit tests until then.
+    // Per-pass debits come from table admissions.
     #[allow(dead_code)]
     pub(crate) inserted: bool,
 }
@@ -210,13 +211,10 @@ pub(crate) enum Filing<'a> {
     Scratch,
 }
 
-/// The capture-owned handle table. Each acquisition opens a temporary
-/// handle (covered by the 128-fd reserve), proves it with the unchanged
-/// worker, then files it here: a proven duplicate shares the resident
-/// `Arc`; a new file inserts while `len < cap`; a full table refuses
-/// with the named deferral gap after one prune-then-retry.
+/// Pending rows are allocated only on first use.
 #[derive(Debug)]
 pub(crate) struct HandleTable {
+    pending: Option<Box<pending::PendingRows>>,
     rows: BTreeMap<(ProvenKey, RowId), Row>,
     /// Live rows per maps key: the pre-open fast path's routing index.
     maps_live: BTreeMap<ObjectKey, usize>,
@@ -238,6 +236,7 @@ pub(crate) struct HandleTable {
 impl HandleTable {
     pub(crate) fn new(cap: usize) -> Self {
         Self {
+            pending: None,
             rows: BTreeMap::new(),
             maps_live: BTreeMap::new(),
             cap,
@@ -251,26 +250,22 @@ impl HandleTable {
         }
     }
 
-    /// The single acquire step: file one worker-proven pin. A proven
-    /// duplicate shares the resident handle; a new file inserts while
-    /// `len < cap`; past the cap the table prunes once, retries once,
-    /// then refuses with the caller's reason. Fstat-only I/O, no reads.
+    /// Share a proven duplicate or pay for a fresh row after one prune.
     pub(crate) fn acquire(
         &mut self,
         file: std::fs::File,
         meta: &EntryMeta,
         reason: DeferredReason,
     ) -> AcquireOutcome {
-        self.file_or_defer(Arc::new(file), meta, reason)
+        self.file_or_defer(Arc::new(file), meta, Seat::Fresh(reason))
     }
 
-    /// Shared filing core: proven-key lookup, then insert — or
-    /// prune-then-retry once and defer with `reason`.
+    /// Both paths try the same proven lenders before insertion.
     fn file_or_defer(
         &mut self,
         file: Arc<std::fs::File>,
         meta: &EntryMeta,
-        reason: DeferredReason,
+        seat: Seat,
     ) -> AcquireOutcome {
         let (key, dedupable) = self.derive_key(meta, &file);
         if dedupable && let Some((id, resident, resident_mapped)) = self.lookup_share(&key, meta) {
@@ -281,22 +276,17 @@ impl HandleTable {
                 inserted: false,
             });
         }
-        // Trusted-class inputs admit into the cap; every other site
-        // admits into the cap minus the trusted reservation.
-        let limit = match reason {
-            DeferredReason::Trusted
-            | DeferredReason::CountManifest
-            | DeferredReason::CountManifestOneShot => self.cap,
-            _ => self.scan_cap(),
-        };
-        if crate::fd_budget::library_handle_budget_exhausted(self.len(), limit) {
-            self.prune(usize::MAX);
-            if crate::fd_budget::library_handle_budget_exhausted(self.len(), limit) {
-                self.defers = self.defers.saturating_add(1);
-                return AcquireOutcome::Deferred(reason);
+        let id = match seat {
+            Seat::Paid(id) => id,
+            Seat::Fresh(reason) => {
+                if !self.make_room(reason) {
+                    return AcquireOutcome::Deferred(reason);
+                }
+                self.admits = self.admits.saturating_add(1);
+                self.alloc_row()
             }
-        }
-        AcquireOutcome::Held(self.insert_row(key, file, meta))
+        };
+        AcquireOutcome::Held(self.insert_row(id, key, file, meta))
     }
 
     /// Test-only filing of an existing handle: dedups by `Arc` pointer,
@@ -381,9 +371,9 @@ impl HandleTable {
         PruneStats { reaped, pending }
     }
 
-    /// Live rows: at least the live fds, at most the cap from Task 6.
+    /// Occupied seats, including pending and unreaped rows.
     pub(crate) fn len(&self) -> usize {
-        self.rows.len()
+        self.rows.len() + self.pending.as_deref().map_or(0, pending::PendingRows::len)
     }
 
     /// The concurrent-handle cap this table enforces.
@@ -428,15 +418,14 @@ impl HandleTable {
         self.cap = cap;
     }
 
-    /// The table's counters: the admission loops debit the fd reserve
-    /// from `admits`; `-v`/timing diagnostics surface the rest (Task 6).
+    /// Admission loops debit the fd reserve from the change in `admits`.
     pub(crate) fn stats(&self) -> TableStats {
         TableStats {
             admits: self.admits,
             shares: self.shares,
             defers: self.defers,
             prunes: self.prunes,
-            len: self.rows.len(),
+            len: self.len(),
         }
     }
 
@@ -565,8 +554,13 @@ impl HandleTable {
     }
 
     /// File one pin on its own new row.
-    fn insert_row(&mut self, key: ProvenKey, file: Arc<std::fs::File>, meta: &EntryMeta) -> Held {
-        let id = self.alloc_row();
+    fn insert_row(
+        &mut self,
+        id: RowId,
+        key: ProvenKey,
+        file: Arc<std::fs::File>,
+        meta: &EntryMeta,
+    ) -> Held {
         self.maps_live
             .entry(key.maps)
             .and_modify(|live| *live = live.saturating_add(1))
@@ -581,7 +575,6 @@ impl HandleTable {
                 collapsed: meta.collapsed,
             },
         );
-        self.admits = self.admits.saturating_add(1);
         Held {
             handle: TableHandle { id, file },
             mapped: meta.mapped,
@@ -590,14 +583,17 @@ impl HandleTable {
     }
 
     fn alloc_row(&mut self) -> RowId {
+        self.try_row().expect("handle-table row id overflow")
+    }
+
+    fn try_row(&mut self) -> Option<RowId> {
         let id = self.next_row;
         // `RowId::MAX` is the untabled marker: no row ever takes it.
         self.next_row = self
             .next_row
             .checked_add(1)
-            .filter(|next| *next != RowId::MAX)
-            .expect("handle-table row id overflow");
-        id
+            .filter(|next| *next != RowId::MAX)?;
+        Some(id)
     }
 
     /// A fresh nonce key for a bare handle (test-only filing): the live
@@ -630,7 +626,7 @@ impl HandleTable {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::discovery::identity::{FileIdentity, MappedFile, ProvedEntry};
     use p11scope_manifest::maps::{Device, ObjectKey};
@@ -654,7 +650,7 @@ mod tests {
         }
     }
 
-    fn mapped_proof_for(key: ObjectKey) -> MappedFile {
+    pub(crate) fn mapped_proof_for(key: ObjectKey) -> MappedFile {
         let device = libc::makedev(key.device.major as u32, key.device.minor as u32);
         MappedFile {
             identity: FileIdentity {

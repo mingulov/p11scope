@@ -845,11 +845,14 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/engine_tests.rs:103512` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
 | `src/discovery/engine_tests.rs:103579` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
 | `src/discovery/engine_tests.rs:103733` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
-| `src/discovery/handle_table.rs:292` | if crate::fd_budget::library_handle_budget_exhausted(self.len(), limit) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
-| `src/discovery/handle_table.rs:294` | if crate::fd_budget::library_handle_budget_exhausted(self.len(), limit) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
-| `src/discovery/handle_table.rs:452` | && crate::fd_budget::library_handle_budget_defers_next_new( | fd-handle-defers,fd-path | prod | SERVED (path swap) |
-| `src/discovery/handle_table.rs:486` | if !crate::fd_budget::library_handle_budget_exhausted(self.len(), self.scan_cap()) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
-| `src/discovery/handle_table.rs:490` | if !crate::fd_budget::library_handle_budget_exhausted(self.len(), self.scan_cap()) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
+| `src/discovery/handle_table.rs:441` | && crate::fd_budget::library_handle_budget_defers_next_new( | fd-handle-defers,fd-path | prod | SERVED (path swap) |
+| `src/discovery/handle_table.rs:475` | if !crate::fd_budget::library_handle_budget_exhausted(self.len(), self.scan_cap()) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
+| `src/discovery/handle_table.rs:479` | if !crate::fd_budget::library_handle_budget_exhausted(self.len(), self.scan_cap()) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
+| `src/discovery/handle_table/pending.rs:39` | if library_handle_budget_exhausted(self.len(), limit) { | fd-handle-exhausted | prod | SERVED (path swap) |
+| `src/discovery/handle_table/pending.rs:41` | if library_handle_budget_exhausted(self.len(), limit) { | fd-handle-exhausted | prod | SERVED (path swap) |
+| `src/discovery/handle_table/pending.rs:244` | sample: Option<&'a FdReserveTick>, | fd-tick | prod | SERVED (type re-point) |
+| `src/discovery/handle_table/pending.rs:254` | sample: Option<&'a FdReserveTick>, | fd-tick | prod | SERVED (type re-point) |
+| `src/discovery/handle_table/pending.rs:293` | if reserve_defers_next_open(self.sample, opens) { | fd-defers-next | prod | SHAPE (pass `FD_RESERVE`, S2) |
 | `src/discovery/identity.rs:1035` | reserve: Option<&crate::fd_budget::FdReserveTick>, | fd-path,fd-tick | test |  |
 | `src/discovery/identity.rs:20528` | current.rlim_max >= 64, | rlimit-max | test |  |
 | `src/discovery/identity.rs:20590` | let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
@@ -1107,6 +1110,20 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/scan/bracket.rs:940` | crate::caps::note_lacking(&crate::caps::TARGET_READ_BITS); | cap-note-lacking,cap-target-bits,caps-path | prod | STAYS (app glue) |
 | `src/discovery/scan/tests.rs:494` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(16, 0, 0), 2); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
 | `src/discovery/scan/tests.rs:14741` | let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(64, 0, 0), 64); | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
+| `src/discovery/scan/tests/file_input.rs:280` | let mut tick = FdReserveTick::from_counts(7, 7 + FD_RESERVE + headroom); | fd-reserve-const,fd-tick,fd-tick-from | test |  |
+| `src/discovery/scan/tests/file_input.rs:281` | tick.note_opened(); | fd-tick-note | test |  |
+| `src/discovery/scan/tests/file_input.rs:307` | tick.note_opened_n(table.stats().admits - at_start); | fd-tick-note-n | test |  |
+| `src/discovery/scan/tests/file_input.rs:308` | assert_eq!(tick.opened_for_test(), headroom - 3); | fd-opened-test | test |  |
+| `src/discovery/scan/tests/file_input.rs:311` | let mut new_tick = FdReserveTick::from_counts(8, 8 + FD_RESERVE); | fd-reserve-const,fd-tick,fd-tick-from | test |  |
+| `src/discovery/scan/tests/file_input.rs:318` | new_tick.note_opened_n(same.stats().admits - count); | fd-tick-note-n | test |  |
+| `src/discovery/scan/tests/file_input.rs:319` | assert_eq!(new_tick.opened_for_test(), 0); | fd-opened-test | test |  |
+| `src/discovery/scan/tests/file_input.rs:340` | Some(FdReserveTick::from_counts(1, FD_RESERVE + 2)), | fd-reserve-const,fd-tick,fd-tick-from | test |  |
+| `src/discovery/scan/tests/file_input.rs:411` | Some(FdReserveTick::from_counts(1, FD_RESERVE + 1)), | fd-reserve-const,fd-tick,fd-tick-from | test |  |
+| `src/discovery/scan/tests/file_input.rs:776` | let sample = FdReserveTick::from_counts(1, FD_RESERVE + 100); | fd-reserve-const,fd-tick,fd-tick-from | test |  |
+| `src/discovery/scan/tests/file_input.rs:844` | let tick = FdReserveTick::from_counts(1, FD_RESERVE + 2); | fd-reserve-const,fd-tick,fd-tick-from | test |  |
+| `src/discovery/scan/tests/file_input/selection.rs:79` | let mut tick = FdReserveTick::from_counts(1, FD_RESERVE + if mode == 0 { 2 } else { 3 }); | fd-reserve-const,fd-tick,fd-tick-from | test |  |
+| `src/discovery/scan/tests/file_input/selection.rs:100` | tick.note_opened_n(table.stats().admits); | fd-tick-note-n | test |  |
+| `src/discovery/scan/tests/file_input/selection.rs:101` | assert_eq!(tick.opened_for_test(), 2); | fd-opened-test | test |  |
 | `src/discovery/scan/witness.rs:885` | crate::caps::note_lacking(&crate::caps::MAP_FILES_BITS); | cap-map-bits,cap-note-lacking,caps-path | prod | STAYS (app glue) |
 | `src/discovery/sweep_attribution.rs:1206` | pub(crate) struct SegmentPolicy { | fd-segment-policy | prod | STAYS (sweep policy) |
 | `src/discovery/sweep_attribution.rs:1213` | const FD_RESERVE: usize = 64; | fd-reserve-const | prod | STAYS (reserve/policy constants and message text; the app maps `LeaseError` to the reason and passes `IMMEDIATE_FDS` into `LeasePolicy`) |

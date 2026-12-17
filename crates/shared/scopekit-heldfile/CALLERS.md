@@ -666,7 +666,7 @@ src/discovery/identity/scanned_bind.rs:198 [comment]
 src/discovery/identity/scanned_bind.rs:523 [port-caller]
 src/discovery/identity/scanned_bind_modules.rs:768 [port-caller]
 src/discovery/identity/scanned_bind_modules.rs:776 [no-change]
-src/discovery/identity/scanned_bind_modules.rs:882 [different-shape]
+src/discovery/identity/scanned_bind_modules.rs:899 [different-shape]
 src/discovery/inventory_coordinator.rs:14586 [test-only]
 src/discovery/inventory_coordinator.rs:14674 [test-only]
 src/discovery/inventory_coordinator.rs:14716 [test-only]
@@ -1405,7 +1405,7 @@ The new functions are public with the identical reader seam
 existing reader closure (the `read_hash_chunk_with_resume` adapters at
 `src/discovery/identity/manifest_pin_read.rs:141/309`,
 `src/discovery/identity/prearm_pin.rs:382`,
-`src/discovery/identity/scanned_bind_modules.rs:882`; the
+`src/discovery/identity/scanned_bind_modules.rs:899`; the
 `batch_byte_allowance` closures, `budgeted_reader_for` in
 `crates/discover/src/discover.rs`, `read_elf_snapshot_with` in
 `src/discovery/scan/cache.rs:26`, the fanotify pass-through) moves
@@ -1513,7 +1513,7 @@ the error type change. Production sites:
 | `src/discovery/identity/manifest_pin_read.rs:141` | `inspect_file_with_reader_exporting` + resume reader | identity, exports, ranges, `function_starts` |
 | `src/discovery/identity/manifest_pin_read.rs:309` | same + batch-allowance reader | same |
 | `src/discovery/identity/prearm_pin.rs:382` | same + batch-allowance reader (phase 2) | same |
-| `src/discovery/identity/scanned_bind_modules.rs:882` | same + resume reader | same |
+| `src/discovery/identity/scanned_bind_modules.rs:899` | same + resume reader | same |
 | `crates/discover/src/discover.rs:817` | `inspect_file_with_reader_exporting(file, reader, &[])` | `.identity` only |
 
 ## Everything else (machine-classified)

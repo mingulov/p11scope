@@ -765,3 +765,54 @@ pub(super) fn record_pin_stop(
         waits.push(cause);
     }
 }
+
+/// The exact winning open, including a lower witness when selected.
+/// A witness index is only meaningful with its identity and this file.
+#[derive(Debug)]
+pub(crate) struct SelectedFile {
+    pub(crate) file: std::fs::File,
+    pub(crate) pin: Pin,
+    pub(crate) lower: Option<(u32, MappedFile)>,
+}
+
+/// The lease checked the closing module against its issuer and winner.
+/// Resolve the file through the same mount domain as the original pin
+/// path, without opening a pathname again. Dependencies retain their
+/// separate ordinary proof through pin_scanned_view_objects_with.
+#[cfg_attr(not(test), expect(dead_code, reason = "called by staged scan input"))]
+pub(crate) fn pin_selected_file(
+    view: &ProcessView,
+    module: &ScannedModule,
+    selected: SelectedFile,
+    pinned_identity: ReadPinnedIdentity<'_>,
+    mounts: &mut MountTableCache,
+    budget: &mut CaptureWorkBudget,
+) -> Result<ProvedEntry, PinOutcome> {
+    let proof = (|| {
+        let SelectedFile { file, pin, lower } = selected;
+        let raw =
+            RawObjectInstance::scanned(module, module.key, &module.path).ok_or_else(|| {
+                PinOutcome::for_scanned_check("target path cannot be normalized".into())
+            })?;
+        let found = if lower.is_some() {
+            identity_of(&file, budget).map_err(PinOutcome::for_mapping_unavailable)?
+        } else {
+            let ((), text) = view
+                .open_then_cached_mountinfo(|_| Ok(()), mounts, budget)
+                .map_err(|error| PinOutcome::for_view_error(view, error))?;
+            let first = identity_of_in_mountinfo(&file, text, budget);
+            identity_in_cached_table(view, &file, first, mounts, budget)
+                .map_err(|error| PinOutcome::for_view_error(view, error))?
+        };
+        prove_scanned_file(
+            file,
+            found,
+            raw,
+            module.mapped_identity,
+            pinned_identity,
+            budget,
+            Some(pin),
+        )
+    })();
+    classify_scan_proof(view, budget, proof)
+}

@@ -3,9 +3,11 @@
 //! split-from: src/discovery/scan.rs
 
 mod data_windows;
+mod file_input;
 mod mountinfo_interrupt;
 mod proof_meter;
 mod resume_matrix;
+mod scope_controls;
 
 use super::super::engine::tests::ParkedSleep;
 use super::super::scan_pass::{
@@ -25,12 +27,10 @@ fn elf_export_facts(abi: ElfAbi, exports: Vec<(String, u64)>) -> ElfExportFacts 
         excluded_anchor_ranges: Vec::new(),
     }
 }
-/// The scheduling latch match is exact membership, never a substring
-/// search: every budget-stop constant matches, while a composed
-/// reason (a pin-wait detail prefixed with a module pathname, a
-/// budget phrase with an action suffix, an unknown refusal) does
-/// not — a pathname containing diagnostic vocabulary can never
-/// classify as a capture-wide budget stop.
+/// The scheduling latch matches a budget-stop constant exactly.
+/// Paths containing a diagnostic phrase, composed pin waits, reasons
+/// with an action suffix and unknown refusals must all leave the
+/// capture-wide budget running.
 #[test]
 fn budget_stop_latch_match_is_exact_membership() {
     for reason in BUDGET_EXHAUSTION_REASONS {
@@ -614,9 +614,8 @@ struct BracketFixture {
     /// Models an exec between passes (same pid and start time, new
     /// image): decode cursors must miss across it.
     exe_override: Option<PathBuf>,
-    /// An unmapped `[start, end)` range: a read that crosses its start
-    /// returns the bytes before it and a read that starts inside it
-    /// fails, like `/proc/<pid>/mem` at a hole.
+    /// A hole shortens a crossing read at its start and fails a read
+    /// starting inside the hole, like a missing range in /proc/pid/mem.
     hole: Option<(u64, u64)>,
     /// Filesystem magic of the scripted held identity: ext4 unless a
     /// twin models an overlay mapping that needs the witness.
@@ -639,6 +638,7 @@ struct BracketMemory {
 
 impl ScanMemory for BracketMemory {
     fn read_memory_at(&self, bytes: &mut [u8], offset: u64) -> std::io::Result<usize> {
+        scope_controls::note_read(offset, bytes.len());
         self.log
             .borrow_mut()
             .push(format!("memory {offset:x} {}", bytes.len()));

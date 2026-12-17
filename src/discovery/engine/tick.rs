@@ -129,14 +129,10 @@ impl Engine {
         }
     }
     /// Whether a frame may skip the inventory sweep: no queued work, no
-    /// refresh request, no resume-arm intent or owed getter pass, no
-    /// staged facts, and a sweep-driven scope. Pid scope never defers —
-    /// its per-tick sweep is the generation authority and already cheap —
-    /// and anything queued forces the full pass. Resume intents and owed
-    /// getter passes are served by the next pass without a refresh
-    /// request, so they must keep the frame awake themselves. The `/proc`
-    /// sweep itself is the only deferred work, bounded by the run loop's
-    /// periodic forced full frame.
+    /// refresh request or request-free arm/getter debt, no staged facts,
+    /// and a sweep-driven scope (pid scope's per-tick sweep is the cheap
+    /// generation authority). The `/proc` sweep itself is the only
+    /// deferred work, bounded by the run loop's periodic forced full frame.
     pub(super) fn discovery_shallow_idle(&self) -> bool {
         !matches!(self.scope, Scope::Pid(_))
             && self.pending_global_retirement.is_none()
@@ -150,8 +146,7 @@ impl Engine {
             && self.expected_target_exit_pending.is_none()
             && self.pending_leader_exit_views.is_empty()
             && self.refresh_queue.is_empty()
-            && self.resume_arms.queue.is_empty()
-            && self.getter_pass_owed.is_empty()
+            && !self.owes_request_free_pass()
             && self.capture_facts.staged.is_none()
             && !self.learned_unapplied
             && self.pending_learned.is_empty()

@@ -186,6 +186,14 @@ impl Engine {
         );
     }
 
+    /// Work the next pass serves with no refresh request behind it: a
+    /// queued resume intent or an owed getter pass. The shallow idle
+    /// check must not skip a frame while either is owed, or it waits
+    /// for the run loop's forced full frame.
+    pub(super) fn owes_request_free_pass(&self) -> bool {
+        !self.resume_arms.queue.is_empty() || !self.getter_pass_owed.is_empty()
+    }
+
     /// Runs before every early return after the stride. Those returns
     /// never reach the tail's closed-tick retry, so a view whose export
     /// work the stride skipped after additions closed (a failed detach)

@@ -607,6 +607,7 @@ GLOB_ALLOWLIST = {
     "src/discovery/quantum_prefault_tests.rs": ("VETTED: plain+self-glob; bare major/minor are struct fields (glob target defines no conversion)", ("use super::*",)),
     "src/discovery/refresh_queue.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
     "src/discovery/reload_witness_tests.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*", "use super::*",)),
+    "src/discovery/resume_arm_frame_tests.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
     "src/discovery/resume_arm_tests.rs": ("VETTED: plain+self-glob; bare tokens are field (no glob target exports a conversion name)", ("use super::*",)),
     "src/discovery/reuse_fence_tests.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
     "src/discovery/scan.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use self::acquire::*", "use self::bracket::*", "use self::budget::*", "use self::cache::*", "use self::decode::*", "use self::witness::*",)),

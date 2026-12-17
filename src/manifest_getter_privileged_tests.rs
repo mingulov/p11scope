@@ -150,7 +150,7 @@ impl Drop for ScratchCgroup {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum CellScope {
+pub(crate) enum CellScope {
     /// `profile --pid` of a static program.
     StaticPid,
     /// `profile --cgroup` of a dynamically linked program.
@@ -551,7 +551,8 @@ fn run_cell_with(
     command.env("P11SCOPE_CAPTURE_DIAGNOSTICS", "1");
     let mut child = command.spawn().context("spawning the observer")?;
     #[cfg(feature = "getter-read-sites")]
-    let mut watch = None;
+    let mut watch =
+        crate::manifest_getter_failure_records::read_sites::Gate::new(scope, gated, prefetch);
     let result = (|| -> Result<_> {
         wait_for_text(&log, "p11scope: capturing:", &mut child)?;
         // Every hooked getter is probed before the program calls one: a
@@ -571,7 +572,7 @@ fn run_cell_with(
         #[cfg(feature = "getter-read-sites")]
         {
             use crate::manifest_getter_failure_records::read_sites;
-            watch = read_sites::for_cell(scope == CellScope::StaticPid, gated, prefetch, &child)?;
+            watch.arm(|| read_sites::arm(&child))?;
         }
         let published = match &prefetched {
             Some(published) => published.clone(),
@@ -621,18 +622,10 @@ fn run_cell_with(
         ensure!(status.success(), "profile exited {status}: {}", tail(&log));
         let report: serde_json::Value = serde_json::from_slice(&std::fs::read(&report)?)?;
         #[cfg(feature = "getter-read-sites")]
-        let reads = watch.take().map(|w| w.finish());
+        let reads = watch.finish(|w| w.finish());
         #[cfg(not(feature = "getter-read-sites"))]
-        let reads = None;
-        let judged = JudgedCell {
-            tag,
-            report: &report,
-            done: &done,
-            manifest: &manifest,
-            log: &log,
-            keep_dir: &keep,
-            reads: reads.as_ref(),
-        };
+        let reads = crate::manifest_getter_failure_records::ReadSnapshot::default();
+        let judged = reads.judged(tag, &report, &done, &manifest, &log, &keep);
         check_counts(&judged, |name| {
             // The getters are probed from the start; only table calls can
             // fall inside the attach window. A prefetching program called
@@ -646,30 +639,20 @@ fn run_cell_with(
         let _ = child.kill();
         let _ = child.wait();
         #[cfg(feature = "getter-read-sites")]
-        if let Some(watch) = watch {
-            watch.keep_interrupted(&keep, tag);
-        }
+        watch.keep_interrupted(&keep, tag);
         println!("GETTER_CELL {tag} observer log:\n{}", tail(&log));
     }
     let (report, done, reads) = result?;
     drop(app);
     drop(cgroup);
-    let judged = JudgedCell {
-        tag,
-        report: &report,
-        done: &done,
-        manifest: &manifest,
-        log: &log,
-        keep_dir: &keep,
-        reads: reads.as_ref(),
-    };
+    let judged = reads.judged(tag, &report, &done, &manifest, &log, &keep);
     // Only the cgroup cell rebuilds mid-capture (its program exits
     // while observed), so only it can take the characterized vacuous
     // retire window; every other cell keeps the pinned oracle.
     if scope == CellScope::DynamicCgroup {
         check_evidence_with_retire(&judged, extra_causes, extra_skips)
     } else {
-        check_evidence(&judged, extra_causes, extra_skips)
+        reads.check(&judged, extra_causes, extra_skips)
     }
 }
 

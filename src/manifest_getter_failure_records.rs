@@ -41,6 +41,65 @@ pub(crate) struct JudgedCell<'a> {
     pub reads: Option<&'a Result<Vec<ReadFailure>>>,
 }
 
+/// Keep the obligation independent of whether the watch was handed back.
+/// Both the count check and the final verdict see the same snapshot.
+#[cfg_attr(not(feature = "getter-read-sites"), derive(Default))]
+pub(crate) struct ReadSnapshot {
+    required: bool,
+    rows: Option<Result<Vec<ReadFailure>>>,
+}
+
+impl ReadSnapshot {
+    pub(crate) fn judged<'a>(
+        &'a self,
+        tag: &'a str,
+        report: &'a Value,
+        done: &'a str,
+        manifest: &'a Path,
+        log: &'a Path,
+        keep_dir: &'a Path,
+    ) -> JudgedCell<'a> {
+        JudgedCell {
+            tag,
+            report,
+            done,
+            manifest,
+            log,
+            keep_dir,
+            reads: self.rows.as_ref(),
+        }
+    }
+
+    fn judge(
+        &self,
+        cell: &JudgedCell,
+        extra_causes: &[&str],
+        extra_skips: &[&str],
+    ) -> Result<(), Box<Mismatch>> {
+        check_evidence_inner(cell, extra_causes, extra_skips)?;
+        if self.required && cell.reads.is_none() {
+            return Err(Box::new(Mismatch {
+                check: "discovery-watch-missing",
+                want: json!([]),
+                got: Value::Null,
+                rules: None,
+                message: "required getter watch did not reach judgment".into(),
+            }));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check(
+        &self,
+        cell: &JudgedCell,
+        extra_causes: &[&str],
+        extra_skips: &[&str],
+    ) -> Result<()> {
+        self.judge(cell, extra_causes, extra_skips)
+            .map_err(|mismatch| with_kept_records(cell, &mismatch))
+    }
+}
+
 /// One fixture counter. The only index is a zero-based table ordinal.
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct ReadFailure {

@@ -5,6 +5,7 @@
 //! acquisition, so there is no background reader and no ring consumer.
 
 use super::ReadFailure;
+use crate::manifest_getter_privileged_tests::CellScope;
 use anyhow::{Context as _, Result, ensure};
 use aya::maps::{Array, Map, MapData, MapType};
 use p11scope_ebpf_common::DISCOVERY_POINTERS;
@@ -38,18 +39,45 @@ fn selected(static_pid: bool, gated: bool, prefetch: bool) -> bool {
     static_pid && gated && !prefetch
 }
 
-pub(crate) fn for_cell(
-    static_pid: bool,
-    gated: bool,
-    prefetch: bool,
-    observer: &Child,
-) -> Result<Option<Watch>> {
-    selected(static_pid, gated, prefetch)
-        .then(|| arm(observer))
-        .transpose()
+/// Selected before publication. An omitted arm leaves the obligation intact.
+pub(crate) struct Gate<W> {
+    required: bool,
+    watch: Option<W>,
 }
 
-fn arm(observer: &Child) -> Result<Watch> {
+impl<W> Gate<W> {
+    pub(crate) fn new(scope: CellScope, gated: bool, prefetch: bool) -> Self {
+        Self {
+            required: selected(scope == CellScope::StaticPid, gated, prefetch),
+            watch: None,
+        }
+    }
+
+    pub(crate) fn arm(&mut self, open: impl FnOnce() -> Result<W>) -> Result<()> {
+        self.watch = self.required.then(open).transpose()?;
+        Ok(())
+    }
+
+    pub(crate) fn finish(
+        &mut self,
+        read: impl FnOnce(W) -> Result<Vec<ReadFailure>>,
+    ) -> super::ReadSnapshot {
+        super::ReadSnapshot {
+            required: self.required,
+            rows: self.watch.take().map(read),
+        }
+    }
+}
+
+impl Gate<Watch> {
+    pub(crate) fn keep_interrupted(self, dir: &Path, tag: &str) {
+        if let Some(watch) = self.watch {
+            watch.keep_interrupted(dir, tag);
+        }
+    }
+}
+
+pub(crate) fn arm(observer: &Child) -> Result<Watch> {
     let mut ids = BTreeSet::new();
     for entry in std::fs::read_dir(format!("/proc/{}/fdinfo", observer.id()))? {
         // An unrelated fd may disappear as the observer prepares.
@@ -245,6 +273,93 @@ mod tests {
         check_initial(&[]).unwrap();
         let stale = collect(|key| Ok(u64::from(key == 368))).unwrap();
         assert!(check_initial(&stale).is_err());
+    }
+
+    #[test]
+    fn required_watch_survives_the_judgment_handoff() {
+        use super::Gate;
+        use crate::manifest_getter_privileged_tests::CellScope::{DynamicCgroup, StaticPid};
+        use serde_json::json;
+        use std::fs;
+
+        let report = json!({"evidence": {
+            "gap_classes": {"observation": {"causes": ["unprotected_live_windows"]}},
+            "skipped": [], "discovery_read_failures": 0, "unprotected_live_windows": 1
+        }});
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input");
+        fs::write(&path, "{}").unwrap();
+        let keep = dir.path().join("keep");
+        let failure = keep.join("getter-default-failure.json");
+        let mut failed = Gate::<()>::new(StaticPid, true, false);
+        assert!(failed.arm(|| anyhow::bail!("no watch")).is_err());
+        assert!(failed.required && failed.watch.is_none());
+        for bits in 0..8 {
+            for input in 0..4 {
+                let scope = if bits & 1 != 0 {
+                    StaticPid
+                } else {
+                    DynamicCgroup
+                };
+                let mut gate = Gate::new(scope, bits & 2 != 0, bits & 4 != 0);
+                let mut arms = 0;
+                if input != 0 {
+                    gate.arm(|| {
+                        arms += 1;
+                        Ok(input)
+                    })
+                    .unwrap();
+                }
+                let mut snapshots = 0;
+                let snapshot = gate.finish(|input| {
+                    snapshots += 1;
+                    match input {
+                        1 => Ok(Vec::new()),
+                        2 => Err(anyhow::anyhow!("snapshot unavailable")),
+                        3 => collect(|key| Ok(u64::from(key == 127))),
+                        _ => unreachable!(),
+                    }
+                });
+                let expected = usize::from(bits == 3 && input != 0);
+                assert_eq!((arms, snapshots), (expected, expected));
+                let mut cell = snapshot.judged("default", &report, "DONE", &path, &path, &keep);
+                assert_eq!(cell.reads.is_some(), expected == 1);
+                if expected == 1 {
+                    let passed = cell.reads.take();
+                    assert_eq!(
+                        snapshot.judge(&cell, &[], &[]).unwrap_err().check,
+                        "discovery-watch-missing"
+                    );
+                    cell.reads = passed;
+                }
+                let verdict = snapshot.check(&cell, &[], &[]);
+                if bits != 3 || input == 1 {
+                    assert!(verdict.is_ok(), "{bits} {input}");
+                    assert!(!failure.exists());
+                } else {
+                    verdict.unwrap_err();
+                    let record: serde_json::Value =
+                        serde_json::from_slice(&fs::read(&failure).unwrap()).unwrap();
+                    fs::remove_file(&failure).unwrap();
+                    let (check, reads) = match input {
+                        0 => ("discovery-watch-missing", None),
+                        2 => ("discovery-read-sites", Some(json!(null))),
+                        3 => (
+                            "discovery-read-sites",
+                            Some(json!([{
+                                "getter":"C_GetInterface", "read":"request_name", "slot":null, "count":1
+                            }])),
+                        ),
+                        _ => unreachable!(),
+                    };
+                    assert_eq!(record["check"], check);
+                    assert_eq!(record["want"], json!([]));
+                    assert_eq!(record["got"], reads.clone().unwrap_or(json!(null)));
+                    assert_eq!(record["judged"]["evidence"], report["evidence"]);
+                    assert_eq!(record.get("discovery_reads"), reads.as_ref());
+                }
+            }
+        }
     }
 
     #[test]

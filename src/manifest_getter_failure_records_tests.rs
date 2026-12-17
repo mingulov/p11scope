@@ -967,3 +967,23 @@ fn read_site_map_is_private_to_the_diagnostic_detailed_build() {
         );
     }
 }
+
+#[cfg(not(feature = "getter-read-sites"))]
+#[test]
+fn unwatched_publication_uses_the_public_verdict() {
+    let report = json!({"evidence": {
+        "gap_classes": {"observation": {"causes": ["unprotected_live_windows"]}},
+        "skipped": [], "discovery_read_failures": 0, "unprotected_live_windows": 1
+    }});
+    let path = Path::new("unused");
+    let snapshot = ReadSnapshot::default();
+    let cell = snapshot.judged("default", &report, "DONE", path, path, path);
+    assert!(cell.reads.is_none());
+    assert!(snapshot.judge(&cell, &[], &[]).is_ok());
+    let bad = json!({});
+    let cell = snapshot.judged("default", &bad, "DONE", path, path, path);
+    assert_eq!(
+        snapshot.judge(&cell, &[], &[]).unwrap_err().check,
+        "evidence-malformed"
+    );
+}

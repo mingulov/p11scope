@@ -2718,9 +2718,13 @@ class WorkflowScanTests(unittest.TestCase):
         checker = load_script(CHECKER, "known_failing_checker_scan_count")
         invocations, problems = checker.workflow_invocations(ROOT)
         self.assertEqual(problems, [])
-        # 15: the 14 known-failing-era invocations plus the package-preview
-        # container-image cell (typed with the verify-container-image runner).
-        self.assertEqual(len(invocations), 15)
+        # 16: the 14 known-failing-era invocations plus the package-preview
+        # container-image cell (typed with the verify-container-image runner)
+        # and the --module-only CLI cell (run-module-only-cli runner).
+        self.assertEqual(len(invocations), 16)
+        self.assertEqual(
+            sum(item["runner"] == "cell:scripts/ci/run-module-only-cli.sh"
+                for item in invocations), 1)
 
     def test_yaml_workflow_scans_like_yml(self):
         checker = load_script(CHECKER, "known_failing_checker_yaml_pair")

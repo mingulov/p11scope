@@ -236,7 +236,7 @@ class SelfPinGuardTests(unittest.TestCase):
         manifest = splitsources.read("crates/manifest/src/identity.rs")
         self.assertNotIn("MAX_OBJECT_BYTES", manifest)
         self.assertIn("no per-object size cap", manifest)
-        self.assertIn("read_object_bytes_with(file, reader)?", manifest)
+        self.assertIn("read_object_bytes_with_digest(file, reader)?", manifest)
         self.assertIn("time/progress\n//! budget with a named gap", manifest)
         discovery_id = splitsources.read("src/discovery/identity.rs")
         self.assertIn("budget.check_deadline_now()", discovery_id)

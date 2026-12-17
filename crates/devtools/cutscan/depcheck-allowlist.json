@@ -82,6 +82,18 @@
     {
       "site": "src/discovery/engine_tests.rs",
       "kind": "include_str",
+      "detail": "../run/seal.rs",
+      "reason": "dual-visible: target module-walked; row authorizes the use"
+    },
+    {
+      "site": "src/discovery/engine_tests.rs",
+      "kind": "include_str",
+      "detail": "engine/module_only.rs",
+      "reason": "dual-visible: target module-walked; row authorizes the use"
+    },
+    {
+      "site": "src/discovery/engine_tests.rs",
+      "kind": "include_str",
       "detail": "engine_tests.rs",
       "reason": "dual-visible: target module-walked; row authorizes the use"
     },

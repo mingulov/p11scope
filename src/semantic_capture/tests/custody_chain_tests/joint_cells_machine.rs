@@ -46,16 +46,16 @@ fn phase_of(scene: &MachineScene) -> &'static str {
     scene.machine.diagnostic_snapshot_for_test().0
 }
 
-/// Hold the pre-grant wall-time bound fixed while a capacity test
-/// fills its quantum: refresh the first-poll stamp whenever the
-/// machine is still collecting, so suite load cannot time the
-/// quantum out from under the capacity bound under test. The
-/// timeout path itself stays covered by its own twin.
+/// Hold the pre-grant wall-time bound off while a capacity test
+/// fills its quantum: stamp the first poll an hour ahead whenever the
+/// machine is still collecting, so no service call, however slow
+/// under suite load, can time the quantum out from under the capacity
+/// bound under test (the elapsed time saturates at zero). The timeout
+/// path itself stays covered by its own twin.
 fn hold_pregrant_wall_time(scene: &mut MachineScene) {
     if phase_of(scene) == "Collecting" {
-        scene
-            .machine
-            .set_pregrant_first_poll_for_test(Some(std::time::Instant::now()));
+        let ahead = std::time::Instant::now() + std::time::Duration::from_secs(3600);
+        scene.machine.set_pregrant_first_poll_for_test(Some(ahead));
     }
 }
 

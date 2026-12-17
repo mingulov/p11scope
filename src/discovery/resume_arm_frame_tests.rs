@@ -157,3 +157,94 @@ fn stride_export_skipped_by_closed_additions_is_requested_on_an_early_return() {
     );
     child.close();
 }
+
+/// Dropped-tick early return: the tick's candidate build fails with no
+/// newcomer to isolate, `note_dropped_tick` closes additions and the
+/// pass returns before the tail's closed-tick retry, so a stride
+/// export skipped this tick is requested only by this site. View A
+/// carries the refresh whose candidate fails; view B is the bound view
+/// whose stride export was skipped. Without the request B is never
+/// revisited (A's own request is the dropped pass's business).
+#[test]
+fn stride_export_skipped_is_requested_when_the_tick_drops() {
+    use p11scope_manifest::elf::SymbolFact;
+
+    let a = SettledChild::spawn();
+    let b = SettledChild::spawn();
+    let (mut engine, _dir) = engine_over_cgroup_naming(&[a.id(), b.id()]);
+    let (view_a, view_b) = (ProcessViewId(0), ProcessViewId(1));
+    engine
+        .views
+        .push(ProcessView::open(view_a, a.id()).unwrap());
+    engine
+        .views
+        .push(ProcessView::open(view_b, b.id()).unwrap());
+    engine.next_view_id = 2;
+    retain_provider_module_for(view_b, &mut engine, "/opt/p.so");
+    let prepared = engine
+        .loader_registry
+        .preflight(LoaderContextSpec {
+            view: view_b,
+            loader: PinnedObjectId(10),
+            mapping: None,
+            hook: SymbolFact {
+                virtual_address: 0x70,
+                file_offset: 0x70,
+            },
+            state_address: None,
+        })
+        .expect("preflight a test context");
+    let id = engine
+        .loader_registry
+        .prepare(prepared)
+        .expect("prepare it");
+    engine
+        .loader_registry
+        .mark_attached(id)
+        .expect("mark attached");
+    engine.record_resume_arm(view_b);
+    crate::discovery::engine::resume_arm::SKIP_STRIDE_EXPORTS_FOR_TEST.with(|flag| flag.set(true));
+    assert!(engine.request_refresh(a.id(), None));
+    engine.fail_inventory_candidate_call_for_test =
+        Some(engine.inventory_candidate_calls_for_test + 1);
+
+    let mut session = ScriptedSession::with_records([], 0);
+    let mut collect: Box<DiscoveryCollector<'_>> = Box::new(Engine::collect_discovery_records);
+    let tick_start = crate::attach::monotonic_ns().expect("monotonic clock");
+    let mut tick_now = || Some(tick_start);
+    let mut additions = true;
+    let arms_before = engine.loader_arms();
+    engine
+        .refresh_inventory(
+            &mut session,
+            &mut additions,
+            &mut Vec::new(),
+            &mut PendingViewRetirements::new(),
+            &mut *collect,
+            &mut PauseClosure::new(true),
+            &mut tick_now,
+        )
+        .expect("a dropped pass still returns Ok");
+    assert_eq!(
+        engine.loader_arms(),
+        arms_before + 1,
+        "the stride attempted B"
+    );
+    assert!(
+        !crate::discovery::engine::resume_arm::SKIP_STRIDE_EXPORTS_FOR_TEST
+            .with(std::cell::Cell::get),
+        "injection hook consumed"
+    );
+    assert!(!additions, "the dropped tick closed additions");
+    assert!(
+        engine.counters.object_skips.iter().any(|skip| {
+            skip.reason.contains("dropped") && skip.reason.contains("test-forced candidate")
+        }),
+        "the pass took the dropped-tick return: {:?}",
+        engine.counters.object_skips
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&b.id()),
+        "the skipped bound view is requested for the next open tick"
+    );
+}

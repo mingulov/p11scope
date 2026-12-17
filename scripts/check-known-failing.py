@@ -21,7 +21,8 @@ Known-issue authority is the typed `p11scope/known-issues/v1` block in the
 `## Known limitations in 0.7.2` section of docs/known-limitations.md; it
 also registers the KI entries of every later release section (`## Known
 limitations in 0.7.3`, `## Known limitations in 0.8.1`), so a new KI
-cannot ship unregistered. Until
+cannot ship unregistered. Any other `## Known limitations in X` section
+fails closed until it is named in the checker. Until
 that section lands, only an empty list is valid; once
 docs/releases/v0.7.2.md exists the typed registry must exist, and rule 2
 exact equality governs (zero `test: true` issues means zero rows is valid).
@@ -105,6 +106,10 @@ ISSUE_HEADING = "## Known limitations in 0.7.2"
 ISSUE_NEXT_HEADING = "## Known limitations in 0.7.3"
 # Every later release section registers its KI entries in the same block.
 ISSUE_LATER_HEADINGS = (ISSUE_NEXT_HEADING, "## Known limitations in 0.8.1")
+# Release sections older than the registry: they carry no KI entries.
+ISSUE_PRE_REGISTRY_HEADINGS = ("## Known limitations in 0.7.0", "## Known limitations in 0.6.0")
+# Any other release section fails closed until it is named above.
+ISSUE_SECTION_RE = re.compile(r"(?m)^## Known limitations in \S.*$")
 ISSUE_MARKER = "<!-- p11scope-known-issues-v1"
 TARGETS = {"0.7.3", "0.8.0", "0.9.0"}
 MODES = {"always", "intermittent"}
@@ -514,6 +519,10 @@ def load_issue_registry(root):
             problems.append(f"known-issue registry: duplicate issue {raw['id']}")
             continue
         registry[raw["id"]] = raw["test"]
+    known = {ISSUE_HEADING, *ISSUE_LATER_HEADINGS, *ISSUE_PRE_REGISTRY_HEADINGS}
+    for match in ISSUE_SECTION_RE.finditer(text):
+        if match.group(0).rstrip() not in known:
+            problems.append(f"known-issue registry: unknown release section {match.group(0).rstrip()}")
     next_section = ""
     for heading in ISSUE_LATER_HEADINGS:
         later_section = issue_section(text, heading) or ""

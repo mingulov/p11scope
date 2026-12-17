@@ -2443,6 +2443,32 @@ class RegistryReadStateTests(unittest.TestCase):
             "known-issue registry: ## Known limitations in 0.8.1 "
             "must not carry its own <!-- p11scope-known-issues-v1 block"])
 
+    def test_unknown_release_section_fails_closed(self):
+        # A release section the checker does not name is refused, even
+        # when its KI is registered: its entries would otherwise go
+        # unchecked.
+        checker = self.load_checker("issue_unknown_release")
+        def registry_problems(heading):
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "docs").mkdir()
+                (root / "docs/known-limitations.md").write_text(
+                    "# Known limitations\n\n"
+                    f"{heading}\n\n"
+                    "### KI-50: newer limit\nplain explanation\n\n"
+                    "## Known limitations in 0.7.2\n\n"
+                    "<!-- p11scope-known-issues-v1\n"
+                    '{"schema":"p11scope/known-issues/v1","issues":['
+                    '{"id":"KI-01","test":false},{"id":"KI-50","test":false}]}\n'
+                    "-->\n### KI-01: old\nplain explanation\n\n"
+                    "## Known limitations in 0.7.0\n\nolder text\n",
+                    encoding="utf-8")
+                return checker.load_issue_registry(root)[2]
+        self.assertEqual(registry_problems("## Known limitations in 0.8.1"), [])
+        self.assertEqual(registry_problems("## Known limitations in 0.8.2"), [
+            "known-issue registry: unknown release section ## Known limitations in 0.8.2",
+            "known-issue registry entries without a KI section: KI-50"])
+
     def test_trailing_malformed_site_refuses_registry(self):
         checker = self.load_checker("ignored_trailing")
         with tempfile.TemporaryDirectory() as temporary:

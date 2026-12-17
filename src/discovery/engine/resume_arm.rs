@@ -44,6 +44,13 @@ pub(crate) struct ArmOutcomeRecord {
     pub(crate) kind: ArmOutcomeKind,
 }
 
+/// One tick's loader-arm/export order, newcomers first (scan-1k guard
+/// priority lane): every view in `new_view_ids` — late arrivals, possibly
+/// carrying a brand-new provider file — before every other view in
+/// `refreshed` (the initial backlog), views order within each tier. Indices
+/// into `view_order`; ids missing from it (retired before the tick) are
+/// skipped. Membership is the unchanged refreshed-or-new set; with no
+/// newcomers the order is the unchanged FIFO.
 pub(crate) fn order_tick_arms_newcomers_first(
     view_order: &[ProcessViewId],
     refreshed: &BTreeSet<ProcessViewId>,

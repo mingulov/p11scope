@@ -2273,13 +2273,6 @@ pub(super) fn inventory_admission_observed(
     )
 }
 
-/// One tick's loader-arm/export order, newcomers first (scan-1k guard
-/// priority lane): every view in `new_view_ids` — late arrivals, possibly
-/// carrying a brand-new provider file — before every other view in
-/// `refreshed` (the initial backlog), views order within each tier. Indices
-/// into `view_order`; ids missing from it (retired before the tick) are
-/// skipped. Membership is the unchanged refreshed-or-new set; with no
-/// newcomers the order is the unchanged FIFO.
 pub(super) const STALE_VIEW_REASON: &str = "accepted process generation changed during attach preparation; its discovery claims were removed";
 
 /// Whether two inventory scan rounds produced identical candidate

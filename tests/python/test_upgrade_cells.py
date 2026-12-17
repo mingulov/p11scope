@@ -900,7 +900,7 @@ def write_gate5_mockbin(mockbin: Path) -> None:
     )
 
 
-def run_gate5_simulation(format_name="deb", old_version="0.7.1", new_version="0.8.0", controls=None):
+def run_gate5_simulation(format_name="deb", old_version="0.7.1", new_version="0.8.1", controls=None):
     """Run gate5's production main flow against a typed fake package root.
 
     The seam is shell-internal sourcing, not a production environment override:
@@ -1771,11 +1771,11 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
                 self.assertIs(result["synthetic"], False)
                 self.assertEqual(result["format"], format_name)
                 self.assertEqual(result["old_version"], "0.7.1")
-                self.assertEqual(result["new_version"], "0.8.0")
+                self.assertEqual(result["new_version"], "0.8.1")
                 self.assertEqual(result["old_package_version"], "0.7.1")
-                self.assertEqual(result["new_package_version"], "0.8.0")
+                self.assertEqual(result["new_package_version"], "0.8.1")
                 self.assertEqual(result["old_installed_package_version"], "0.7.1")
-                self.assertEqual(result["new_installed_package_version"], "0.8.0")
+                self.assertEqual(result["new_installed_package_version"], "0.8.1")
                 self.assertIs(result["doctor_rcs_equal"], True)
                 self.assertEqual(result["capture_old_rc"], 0)
                 self.assertEqual(result["capture_new_rc"], 0)
@@ -1804,7 +1804,7 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
                 self.assertEqual(result["status"], "fail")
                 self.assertEqual(
                     result["fail_reason"],
-                    "new package is version '0.7.1', expected '0.8.0'",
+                    "new package is version '0.7.1', expected '0.8.1'",
                 )
 
     def test_simulated_negative_controls_fail_with_exact_typed_reasons(self):
@@ -1921,7 +1921,7 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
                 "wrong_new_binary_version",
                 {},
                 {"binary-new-version": "0.7.1"},
-                "new version is '0.7.1', expected '0.8.0'",
+                "new version is '0.7.1', expected '0.8.1'",
             ),
             (
                 "new doctor invalid",
@@ -1987,7 +1987,7 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
                 "new package manager mismatch",
                 {},
                 {"query-new-version": "0.7.1"},
-                "package manager version is '0.7.1', expected '0.8.0'",
+                "package manager version is '0.7.1', expected '0.8.1'",
             ),
             (
                 "old uninstall rc",
@@ -6544,6 +6544,10 @@ class UpgradeWorkflowVersionPinTests(unittest.TestCase):
         unbranched = workflow.replace("dev/v0.7.3", "dev/BRANCH")
         seen = set(re.findall(r"0\.7\.\d+", unbranched))
         self.assertEqual(seen, {"0.7.1"})
+        # The new side is on the 0.8 line now: an earlier 0.8 new-side
+        # pin left behind beside the current one fails here too.
+        seen_new_line = set(re.findall(r"0\.8\.\d+", unbranched))
+        self.assertEqual(seen_new_line, {self.tree_version()})
 
 
 class UpgradeWorkflowConcurrencyTests(unittest.TestCase):

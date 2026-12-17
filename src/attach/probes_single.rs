@@ -496,41 +496,6 @@ pub(super) fn attach_targets_observed_with_roots_journal(
     })
 }
 
-/// Dense provider-object id for one slot's `SLOT_OBJECT` cell (v081
-/// nesting suppression): `PinnedObjectId + 1`, so 0 stays unknown.
-/// `PinnedObjectId`s are capture-monotonic and never reused, so two
-/// live objects never share a cell value; `u32::MAX` wraps to
-/// unknown (fail-open legacy for that object) instead of colliding.
-pub(crate) fn slot_object_cell(object: PinnedObjectId) -> u32 {
-    object.0.wrapping_add(1)
-}
-
-/// Record each target's provider object in `SLOT_OBJECT` before its
-/// link goes live, so the first entry already nests correctly.
-/// Sessions whose object carries no such map record nothing and
-/// count exactly legacy. A failed cell warns on stderr and counts
-/// legacy for that slot: a disclosed overcount beats hiding the
-/// provider.
-fn write_slot_objects(ebpf: &mut Ebpf, targets: &[Slot]) {
-    let Some(map) = ebpf.map_mut("SLOT_OBJECT") else {
-        return;
-    };
-    let Ok(mut cells) = Array::<_, u32>::try_from(map) else {
-        return;
-    };
-    for slot in targets {
-        let value = slot_object_cell(slot.object);
-        let written = cells.set(slot.index, value, 0).is_ok()
-            && matches!(cells.get(&slot.index, 0), Ok(read) if read == value);
-        if !written {
-            eprintln!(
-                "p11scope: slot {} nesting untracked: cannot record its provider object; nested same-provider calls through it count legacy",
-                slot.index
-            );
-        }
-    }
-}
-
 /// Clear every replaced slot's count-only cell and read it back:
 /// only an exact cleared state lets the new link go live. Returns
 /// one named refusal per slot that did not clear; those slots must
@@ -869,10 +834,6 @@ impl Session {
         // Ordering I1: watched-file keys and SLOT_FILE before any link.
         self.instance
             .prepare_targets(&mut self.ebpf, targets, objects);
-        // Provider-object publication before any link: the first
-        // entry already nests correctly. Fail-open per slot (a
-        // stderr note); see `write_slot_objects`.
-        write_slot_objects(&mut self.ebpf, targets);
         let scope = self.uprobe_scope;
         let roots = if self.counter_banks.is_some() {
             StaticRoots::CounterBanks

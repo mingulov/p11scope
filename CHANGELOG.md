@@ -22,13 +22,6 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
-- In NSS FIPS mode each application call counts once: a provider table
-  entry that calls another probed entry of the same provider object
-  (the FC_* wrapper calling its C_* implementation) no longer counts
-  twice under one canonical name. A nested same-provider call on the
-  same thread attributes to the outermost entry the application
-  called; calls through different tables or providers still count
-  separately, and proxy-to-backend forwarding still splits at render.
 - A setup call observed exactly once with weak timing evidence (the
   possible setup seed) is now excluded from inventory counts instead
   of counted: each exclusion discloses through a counted

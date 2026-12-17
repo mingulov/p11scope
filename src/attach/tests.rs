@@ -733,60 +733,6 @@ fn capture_loader_resizes_the_count_only_switch_with_stats() {
         "a fixed switch size must not satisfy the STATS parity"
     );
 }
-
-/// Loader parity: the capture loader resizes the nesting
-/// object-id array beside STATS, so a sized Detailed session
-/// and the object publication agree on the slot universe.
-#[test]
-fn capture_loader_resizes_slot_object_with_stats() {
-    fn body(source: &str) -> Option<&str> {
-        source
-            .split_once("fn load_capture_object_bytes_with_images(")
-            .map(|(_, tail)| tail)
-            .and_then(|tail| tail.split_once("\n}\n").map(|(text, _)| text))
-    }
-    fn contract(source: &str) -> bool {
-        let Some(text) = body(source) else {
-            return false;
-        };
-        match (
-            text.find("loader.map_max_entries(\"STATS\", slots);"),
-            text.find("loader.map_max_entries(\"SLOT_OBJECT\", slots);"),
-        ) {
-            (Some(stats), Some(object)) => stats < object,
-            _ => false,
-        }
-    }
-    let source = crate::test_support::split_sources::read("src/attach.rs");
-    assert!(
-        contract(source),
-        "the capture loader must resize SLOT_OBJECT beside STATS"
-    );
-    let start = source
-        .find("fn load_capture_object_bytes_with_images(")
-        .unwrap();
-    let tail = source[start..].replacen(
-        "loader.map_max_entries(\"SLOT_OBJECT\", slots);",
-        "loader.map_max_entries(\"SLOT_OBJECT\", 1);",
-        1,
-    );
-    assert!(
-        !contract(&format!("{}{}", &source[..start], tail)),
-        "a fixed object-array size must not satisfy the STATS parity"
-    );
-}
-
-/// The nesting object-id mapping reserves 0 for unknown: every
-/// pinned id shifts up by one, and `u32::MAX` wraps to unknown
-/// (fail-open legacy) instead of colliding with id 0's cell.
-#[test]
-fn slot_object_cell_shifts_ids_and_wraps_max_to_unknown() {
-    use crate::discovery::identity::PinnedObjectId;
-    assert_eq!(super::slot_object_cell(PinnedObjectId(0)), 1);
-    assert_eq!(super::slot_object_cell(PinnedObjectId(7)), 8);
-    assert_eq!(super::slot_object_cell(PinnedObjectId(u32::MAX)), 0);
-}
-
 use p11scope_ebpf_common::object_wire::{
     OBJECT_ACTION_ACCESS, OBJECT_ACTION_COPY, ObjectDescriptorWire, none_object_wire,
     publish_object_descriptors,

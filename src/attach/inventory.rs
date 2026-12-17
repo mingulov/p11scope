@@ -540,13 +540,7 @@ fn inventory_maps(
         (
             "EVIDENCE",
             K::PerCpuArray,
-            map_metadata(
-                MapType::PerCpuArray,
-                4,
-                8,
-                p11scope_ebpf_common::EVIDENCE_CELLS,
-                0,
-            ),
+            map_metadata(MapType::PerCpuArray, 4, 8, 11, 0),
         ),
         (
             "COUNTERS",

@@ -11,7 +11,6 @@ pub mod inventory_callers;
 pub mod inventory_info;
 #[cfg(test)]
 mod live_drain_model;
-pub mod nest;
 pub mod object_capture;
 pub mod object_flow;
 pub mod object_journal;
@@ -1354,15 +1353,7 @@ pub const EVIDENCE_LENGTH_INSERT_FAILURES: u32 = 9;
 /// layout disagreed with the retained row; deleted and counted, never
 /// a guessed length.
 pub const EVIDENCE_LENGTH_STASH_MISMATCHES: u32 = 10;
-/// Same-object nested entries suppressed as internal (v081): the
-/// wrapper -> inner second probe firing of one application call. The
-/// outer call still counts; this cell counts the suppressed inners.
-pub const EVIDENCE_NEST_SUPPRESSED: u32 = 11;
-/// Entries counted normally because nesting was untracked (v081):
-/// the thread stack was full or the NEST insert failed. A nonzero
-/// cell means some same-object nesting may still be double-counted.
-pub const EVIDENCE_NEST_UNTRACKED: u32 = 12;
-pub const EVIDENCE_CELLS: u32 = 13;
+pub const EVIDENCE_CELLS: u32 = 11;
 
 /// Keymeta Task 7 (spec §17.4): the `INFO_EVIDENCE` cells — insert
 /// failures, unmatched returns, nested overwrites, stash
@@ -2535,8 +2526,6 @@ mod tests {
             EVIDENCE_ABI_REFUSALS,
             EVIDENCE_LENGTH_INSERT_FAILURES,
             EVIDENCE_LENGTH_STASH_MISMATCHES,
-            EVIDENCE_NEST_SUPPRESSED,
-            EVIDENCE_NEST_UNTRACKED,
         ];
         for (position, index) in indices.iter().enumerate() {
             assert_eq!(*index as usize, position);

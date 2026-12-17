@@ -2201,7 +2201,6 @@ pub(super) fn load_capture_object_bytes_with_images(
     if let Some(slots) = stats_slots {
         loader.map_max_entries("STATS", slots);
         loader.map_max_entries("SLOT_COUNT_ONLY", slots);
-        loader.map_max_entries("SLOT_OBJECT", slots);
     }
     // Journal sessions size the length stash by flag (spec §8.2);
     // objects without the map ignore the override.

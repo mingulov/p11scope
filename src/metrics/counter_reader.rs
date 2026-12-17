@@ -13,11 +13,11 @@ use crate::semantics_edge::resources::{OWNED_ALLOCATION_PADDING, SemanticResourc
 use aya::maps::{Array, Map, MapData, MapType, PerCpuArray, PerCpuHashMap};
 use p11scope_ebpf_common::{
     CallStart, CountStats, CounterMode, EVIDENCE_ABI_REFUSALS, EVIDENCE_CELLS,
-    EVIDENCE_CGROUP_SCOPE_FAILURES, EVIDENCE_NEST_SUPPRESSED, EVIDENCE_NEST_UNTRACKED,
-    EVIDENCE_RING_LOSS, EVIDENCE_RV_UPDATE_FAILURES, EVIDENCE_SEMANTIC_CAPTURE_FAILURES,
-    EVIDENCE_START_INSERT_FAILURES, EVIDENCE_TEMPLATE_TAIL_FAILURES, EVIDENCE_UNMATCHED_RETURNS,
-    EVIDENCE_UNREGISTERED_MECHANISMS, IMAGE_IDENTITY_TICKET_LIMIT, ImageIdentityControl,
-    RootAffiliationControl, RvKey, SlotStats, StartKey, ThreadOwnerControl, TimestampStats,
+    EVIDENCE_CGROUP_SCOPE_FAILURES, EVIDENCE_RING_LOSS, EVIDENCE_RV_UPDATE_FAILURES,
+    EVIDENCE_SEMANTIC_CAPTURE_FAILURES, EVIDENCE_START_INSERT_FAILURES,
+    EVIDENCE_TEMPLATE_TAIL_FAILURES, EVIDENCE_UNMATCHED_RETURNS, EVIDENCE_UNREGISTERED_MECHANISMS,
+    IMAGE_IDENTITY_TICKET_LIMIT, ImageIdentityControl, RootAffiliationControl, RvKey, SlotStats,
+    StartKey, ThreadOwnerControl, TimestampStats,
 };
 use std::mem::size_of;
 use std::num::NonZeroU64;
@@ -929,8 +929,6 @@ impl CounterSource for NativeSource<'_> {
             template_tail_failures: read(EVIDENCE_TEMPLATE_TAIL_FAILURES)?,
             unregistered_mechanisms: read(EVIDENCE_UNREGISTERED_MECHANISMS)?,
             abi_refusals: read(EVIDENCE_ABI_REFUSALS)?,
-            nest_suppressed: read(EVIDENCE_NEST_SUPPRESSED)?,
-            nest_untracked: read(EVIDENCE_NEST_UNTRACKED)?,
             control: KernelControl::from_cells(Some(owner), Some(cookie), Some(root)),
             unknown_cells: 0,
         })

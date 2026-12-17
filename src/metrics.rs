@@ -43,13 +43,12 @@ use crate::plan::{AttachPlan, ModuleId};
 use anyhow::{Context as _, Result};
 use aya::maps::{Array, PerCpuArray, PerCpuHashMap};
 use p11scope_ebpf_common::{
-    CounterMode, EVIDENCE_ABI_REFUSALS, EVIDENCE_CGROUP_SCOPE_FAILURES, EVIDENCE_NEST_SUPPRESSED,
-    EVIDENCE_NEST_UNTRACKED, EVIDENCE_RING_LOSS, EVIDENCE_RV_UPDATE_FAILURES,
-    EVIDENCE_SEMANTIC_CAPTURE_FAILURES, EVIDENCE_START_INSERT_FAILURES,
-    EVIDENCE_TEMPLATE_TAIL_FAILURES, EVIDENCE_UNMATCHED_RETURNS, EVIDENCE_UNREGISTERED_MECHANISMS,
-    IMAGE_IDENTITY_TICKET_LIMIT, ImageBankSelect, ImageIdentityControl, LATENCY_BUCKETS,
-    LOADER_GATE_SLOTS, LoaderGateControl, OWNER_BAD_CONTROL, OWNER_BAD_RECORD,
-    OWNER_BOOKKEEPING_FAILED, OWNER_CLASSIFIER_FAILED, OWNER_DELETE_FAILED,
+    CounterMode, EVIDENCE_ABI_REFUSALS, EVIDENCE_CGROUP_SCOPE_FAILURES, EVIDENCE_RING_LOSS,
+    EVIDENCE_RV_UPDATE_FAILURES, EVIDENCE_SEMANTIC_CAPTURE_FAILURES,
+    EVIDENCE_START_INSERT_FAILURES, EVIDENCE_TEMPLATE_TAIL_FAILURES, EVIDENCE_UNMATCHED_RETURNS,
+    EVIDENCE_UNREGISTERED_MECHANISMS, IMAGE_IDENTITY_TICKET_LIMIT, ImageBankSelect,
+    ImageIdentityControl, LATENCY_BUCKETS, LOADER_GATE_SLOTS, LoaderGateControl, OWNER_BAD_CONTROL,
+    OWNER_BAD_RECORD, OWNER_BOOKKEEPING_FAILED, OWNER_CLASSIFIER_FAILED, OWNER_DELETE_FAILED,
     OWNER_DIRECTORY_MISMATCH, OWNER_LOOKUP_UNKNOWN, OWNER_REFUND_FAILED,
     OWNER_START_COUNT_MISMATCH, OWNER_START_KEY_MISMATCH, OWNER_START_ROW_MISSING,
     OWNER_STATE_DELETE_FAILED, ROOT_BAD_CELL, ROOT_BAD_CONTROL, ROOT_CAPACITY, ROOT_CREATE_FAILED,
@@ -159,8 +158,6 @@ pub(crate) const LEGACY_UNKNOWN_ABI_REFUSALS: u64 = 1 << 8;
 pub(crate) const LEGACY_UNKNOWN_OWNER: u64 = 1 << 9;
 pub(crate) const LEGACY_UNKNOWN_COOKIE: u64 = 1 << 10;
 pub(crate) const LEGACY_UNKNOWN_ROOT: u64 = 1 << 11;
-pub(crate) const LEGACY_UNKNOWN_NEST_SUPPRESSED: u64 = 1 << 12;
-pub(crate) const LEGACY_UNKNOWN_NEST_UNTRACKED: u64 = 1 << 13;
 
 /// Every unknown bit set: a kernel-evidence read that never landed.
 pub(crate) const LEGACY_UNKNOWN_ALL: u64 = LEGACY_UNKNOWN_RING_LOSS
@@ -174,9 +171,7 @@ pub(crate) const LEGACY_UNKNOWN_ALL: u64 = LEGACY_UNKNOWN_RING_LOSS
     | LEGACY_UNKNOWN_ABI_REFUSALS
     | LEGACY_UNKNOWN_OWNER
     | LEGACY_UNKNOWN_COOKIE
-    | LEGACY_UNKNOWN_ROOT
-    | LEGACY_UNKNOWN_NEST_SUPPRESSED
-    | LEGACY_UNKNOWN_NEST_UNTRACKED;
+    | LEGACY_UNKNOWN_ROOT;
 
 /// Finite cell names for the unknown bitmask, in bit order.
 pub(crate) const LEGACY_UNKNOWN_CELLS: &[(&str, u64)] = &[
@@ -195,8 +190,6 @@ pub(crate) const LEGACY_UNKNOWN_CELLS: &[(&str, u64)] = &[
     ("owner", LEGACY_UNKNOWN_OWNER),
     ("cookie", LEGACY_UNKNOWN_COOKIE),
     ("root", LEGACY_UNKNOWN_ROOT),
-    ("nest_suppressed", LEGACY_UNKNOWN_NEST_SUPPRESSED),
-    ("nest_untracked", LEGACY_UNKNOWN_NEST_UNTRACKED),
 ];
 
 fn collect_legacy_rvs(
@@ -503,13 +496,6 @@ pub struct KernelEvidence {
     pub template_tail_failures: u64,
     pub unregistered_mechanisms: u64,
     pub abi_refusals: u64,
-    /// Same-object nested entries suppressed as internal (v081):
-    /// counted once at their outer call, never in app totals.
-    pub nest_suppressed: u64,
-    /// Entries counted without nesting checks (v081): the thread
-    /// stack was full or the NEST insert failed; same-provider
-    /// nesting among them may still be double-counted.
-    pub nest_untracked: u64,
     /// Native control cells, read with every snapshot (see [`KernelControl`]).
     pub control: KernelControl,
     /// Bitmask of cells that read 0 as unknown, not exact (see
@@ -824,8 +810,6 @@ pub fn kernel_evidence(session: &Session) -> Result<KernelEvidence> {
         template_tail_failures: read(EVIDENCE_TEMPLATE_TAIL_FAILURES)?,
         unregistered_mechanisms: read(EVIDENCE_UNREGISTERED_MECHANISMS)?,
         abi_refusals: read(EVIDENCE_ABI_REFUSALS)?,
-        nest_suppressed: read(EVIDENCE_NEST_SUPPRESSED)?,
-        nest_untracked: read(EVIDENCE_NEST_UNTRACKED)?,
         control,
         unknown_cells: 0,
     })
@@ -943,10 +927,6 @@ pub(crate) fn kernel_evidence_with_gaps(session: &Session) -> Result<KernelEvide
     unknown |= bit;
     let (abi_refusals, bit) = read(EVIDENCE_ABI_REFUSALS, LEGACY_UNKNOWN_ABI_REFUSALS);
     unknown |= bit;
-    let (nest_suppressed, bit) = read(EVIDENCE_NEST_SUPPRESSED, LEGACY_UNKNOWN_NEST_SUPPRESSED);
-    unknown |= bit;
-    let (nest_untracked, bit) = read(EVIDENCE_NEST_UNTRACKED, LEGACY_UNKNOWN_NEST_UNTRACKED);
-    unknown |= bit;
     Ok(KernelEvidence {
         ring_loss,
         start_insert_failures,
@@ -957,8 +937,6 @@ pub(crate) fn kernel_evidence_with_gaps(session: &Session) -> Result<KernelEvide
         template_tail_failures,
         unregistered_mechanisms,
         abi_refusals,
-        nest_suppressed,
-        nest_untracked,
         control,
         unknown_cells: unknown,
     })

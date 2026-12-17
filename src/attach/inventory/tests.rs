@@ -95,7 +95,7 @@ fn map_fixture(n: u32) -> BTreeMap<String, (InventoryMapKind, ExactMapMetadata)>
             MapType::PerCpuArray,
             4,
             8,
-            p11scope_ebpf_common::EVIDENCE_CELLS,
+            11,
             0,
         ),
         ("COUNTERS", K::PerCpuArray, MapType::PerCpuArray, 4, 8, 5, 0),

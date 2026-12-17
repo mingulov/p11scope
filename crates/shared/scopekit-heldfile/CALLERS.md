@@ -1492,7 +1492,7 @@ the later identity lane may retype it):
 | `is_resolution_errno` (`:596-601`) | `fallback_allowed` (in-crate) |
 | `host_fallback_allowed` (`:547-554`), `fallback_allowed` (`:562-576`) | `open_mapped_fallback` `:1020` (stays in app; calls this predicate at the switchover) |
 | `retry_transient_open` (`:719-736`) | Rooted pin `:1176` (in-crate) |
-| `TRANSIENT_PROBE_RETRIES`, `is_transient_probe_error` (`src/process.rs:2298-2351`) | Rooted retry (in-crate) and the process census pidfd poll (`src/process.rs:2331,2402`; adopts this owner at the switchover) |
+| `TRANSIENT_PROBE_RETRIES`, `is_transient_probe_error` (`src/process.rs:2298-2308`) | Rooted retry (in-crate) and the process census pidfd poll (`src/process.rs:2331,2358`; adopts this owner at the switchover) |
 
 ## `inspect_file*`: different shape (served via composition, not a port)
 

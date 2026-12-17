@@ -18054,7 +18054,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/privacy/allowlist-v3.md",
         after: None,
         start: "## Internal routing reads (v0.7.2)",
-        end: None,
+        end: Some("## Getter-site page-in reads (v0.8.1)"),
         shape_is_table: false,
         index: 0,
         parts: &["## Internal routing reads (v0.7.2)"],
@@ -18067,7 +18067,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/privacy/allowlist-v3.md",
         after: None,
         start: "## Internal routing reads (v0.7.2)",
-        end: None,
+        end: Some("## Getter-site page-in reads (v0.8.1)"),
         shape_is_table: false,
         index: 1,
         parts: &[
@@ -18082,7 +18082,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         file: "docs/privacy/allowlist-v3.md",
         after: None,
         start: "## Internal routing reads (v0.7.2)",
-        end: None,
+        end: Some("## Getter-site page-in reads (v0.8.1)"),
         shape_is_table: false,
         index: 2,
         parts: &[

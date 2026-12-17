@@ -50,24 +50,25 @@ and baseline test counts are acceptance criteria.
 
 ## Review focus
 
-1. An ordinary data LOAD gains X on only the middle page. Its table, a
-   later interface and the independently split name have different rules.
+1. A protection split preserves one placement. Repeated pages from
+   independent copies can present the same addresses without one.
 2. A second alias covers only the middle of a range and cannot be read.
-   A complete primary still owes a gap.
+   A complete primary still owes a gap. Test withdrawal at installation.
 3. An otherwise cheap provider follows a heavily fragmented file. Credit
-   spent rebuilding indexes or replaying overlap must not starve it.
-4. An unchanged mapping gains a second table or loses an exact-standard
-   link. A forced fresh scan must withdraw stale evidence.
-5. A stopped unhinted getter and an unrelated verified absence have
-   similar text. Neither a misleading path nor the other row can erase
-   the stopped scan's loss.
+   spent rebuilding indexes or replaying A before B must not starve it.
+4. A negative target changes, an equal-path exec adds a rival, or an
+   anchor loses its witness. Each must invalidate the right decision.
+5. A result can look correct after an unauthorized early fetch or an
+   untested detach. Require trace, loaded membership and real controls.
 
 ---
 
 ## Order and file ownership
 
 Round 1 provided the [eight ordinary oracles](../../../src/discovery/scan/tests/data_windows.rs)
-and a private getter diagnostic. Round 2 is this design. The existing
+and a private getter diagnostic. Round 2 proposed this design.
+The round 3 design review changes no code. The numbers 3–9 below are
+implementation milestones, beginning only after review and CK. The existing
 crate-step lane IDs below retain their original numbers. Their first
 integration checkpoint belongs to v0.8.2.
 
@@ -115,7 +116,7 @@ umask 022
 export CARGO_BUILD_JOBS=2
 : "${P11_LOCK:?}" "${TMPDIR:?}" "${SCAN_TARGET:?}"
 scan_rust() {
-  test "$(df -BG --output=avail / | tail -1 | tr -dc 0-9)" -ge 16
+  test "$(df -B1 --output=avail / | tail -1)" -ge 16106127360 || return 74
   timeout -k 30 2670 "$P11_LOCK" mise exec -- ./scripts/cargo.sh +1.99.1 "$@"
 }
 scan_unit() {
@@ -125,8 +126,30 @@ scan_unit() {
     -- "$name" --exact --nocapture --test-threads=1
 }
 scan_oracles() {
+  local phase=$1 exit_code=0 result
+  result=$(mktemp "$TMPDIR/scan-cases.XXXXXXXX")
   scan_rust test --locked --target-dir "$SCAN_TARGET" -p p11scope --lib \
-    -- discovery::scan::tests::data_windows:: --nocapture --test-threads=1
+    -- discovery::scan::tests::data_windows:: --format pretty --test-threads=1 \
+    >"$result" 2>&1 || exit_code=$?
+  cat "$result"
+  python3 -I - "$phase" "$exit_code" "$result" <<'PY'
+from pathlib import Path
+import re, sys
+phase, code, path = sys.argv[1:]
+log = Path(path).read_text()
+good = {"readable_controls_and_bounded_names", "complete_tables_at_either_edge",
+        "no_join_across_a_hole_nonreadable_page_or_another_provider"}
+red = {"table_at_every_readable_word_boundary", "interface_at_every_readable_word_boundary",
+       "described_data_in_executable_views", "mixed_permissions_and_distinct_copies",
+       "unreadable_copy_keeps_the_good_view_and_marks_the_scan_incomplete"}
+status, failures = {"baseline": (101, red), "active": (0, set())}[phase]
+expected = {name: "FAILED" if name in failures else "ok" for name in good | red}
+rows = re.findall(r"^test discovery::scan::tests::data_windows::(\w+) \.\.\. (\w+)$", log, re.M)
+summary = re.findall(r"^test result: (\w+)\. (\d+) passed; (\d+) failed; (\d+) ignored;", log, re.M)
+want = ("FAILED", "3", "5", "0") if failures else ("ok", "8", "0", "0")
+if int(code) != status or len(rows) != 8 or dict(rows) != expected or summary != [want]:
+    raise SystemExit(f"unexpected test inventory or exit {code} in {path}")
+PY
 }
 scan_batch() {
   scan_rust fmt --all -- --check
@@ -155,10 +178,15 @@ Run `scan_batch` at each coherent boundary and recheck
 `tests/discovery_scan.rs`, `tests/workspace_contracts.rs` and the existing
 diagnostic. No new behavior in this task.
 
-- [ ] Run `scan_oracles` against the joined baseline with the two
+- [ ] Run `scan_oracles baseline` against the joined baseline with the two
   test commits. Require the precise five failures and three passes in
   the design, covering 1,370 and 74 cases. Save each distinct wrong
   result. A compile error or a different failure needs investigation.
+  The wrapper checks only the harness roster and exit code. Confirm the
+  fixture assertions separately. Expect 1,084 missing rows and 240 false
+  prefixes in the first red leaf, 16 lost links, 6 missing rows, 16 missing
+  rows plus 4 lost links, then 4 false completions. All other commands
+  require ordinary success. Use `scan_oracles active` after the switch.
 - [ ] Run `scan_unit p11scope discovery::scan::tests::resume_matrix::resume_matrix_split_matches_roomy_and_discards_on_identity_change`
   and the `discovery_scan`, `workspace_contracts` and
   `manifest_pinning` targets. Also run `scan_unit p11scope` for the
@@ -176,7 +204,46 @@ diagnostic. No new behavior in this task.
   inputs. Add a separate per-piece oracle for new layouts. Do not edit
   the original assertion if an existing fixture violates it.
 
-### 3.2 — Classify loaded regions in the joined ELF crate
+### 3.2 — Charge the held-file input before any header
+
+**Files** — B3 successors of `E/{elf,elf_tables,elf_snapshot,elf_rawscan,ranged,ranged_walk,io_capped}.rs`,
+the B4 held-read and EOF owners, `S/{cache,budget,cache/proof_charge}.rs`,
+`D/scan_pass.rs` and new `S/tests/file_input.rs`. Keep unrelated consumers
+on their existing adapters.
+
+**Interface** — The observer owns `FileInput` over a held file and
+existing grant. `FileBuild::advance(input, work) -> FileStep` is
+generic in the ELF owner. Save the original proof meter, stamp,
+owned parse state and next range. The screening result can later
+supply the winning region builder without a new header parse.
+
+- [ ] Add `discovery::scan::tests::file_input::every_attempt_settles_once`,
+  `failed_got_name_cannot_authorize_anchor` and
+  `fallback_resumes_without_new_allowance`. Exercise the real observer
+  adapter plus a scripted positioned input. Compare typed sequences of
+  requests, permits, returned bytes, logical charges, hash debit,
+  terminal reason and next-object progress. Start with one byte left.
+- [ ] Drive snapshot, early probe, ranged, scattered, retention,
+  positioned names and fallback through short then error, interrupted
+  retry, EOF, over-retention decline, terminal denial, and genuine fast
+  path decline followed by a paid fallback. Cut inside each, then
+  resume. Compare to the same uninterrupted inputs. Remove the header
+  permit, restore a direct name read, lose a partial count, clear an
+  unknown GOT exclusion and reset the meter separately. Require each
+  test to reach its mutated site. Include a credible anchored table.
+- [ ] Implement the design ledger at the first possible call, keeping
+  logical header gates, physical bytes and hash proof separate. Never
+  precharge estimated table bytes as moved bytes. Limit retries and
+  forbid fallback on a denied call. Wire both raw and snapshot adapters
+  in this task and exercise them end to end. Where a new refusal can
+  affect a live grant, hold that activation for the atomic switch in
+  7.3. Never expose a new loss to a consumer that assumes completion.
+- [ ] Run all three leaves and the proof-meter leaves below. Compare
+  every unchanged success and explain changed charges or refusals.
+  Keep typed failure and source-guard inventories current. Review and
+  commit this boundary before region work.
+
+### 3.3 — Classify loaded regions in the joined ELF crate
 
 **Files** — Add `E/{regions,region_tests}.rs`. Modify `E/lib.rs`, the B3
 owners of `loader_view.rs`, `elf_rawscan.rs`, `elf_tables.rs`,
@@ -184,13 +251,9 @@ owners of `loader_view.rs`, `elf_rawscan.rs`, `elf_tables.rs`,
 `crates/manifest/src/elf.rs` only at the facts adapter. Recheck
 `crates/shared/scopekit-elf/{CALLERS.md,MIRRORS.toml}`.
 
-**Interface** — `RegionBuild::begin(headers: Headers<'_>, file_len: u64,
-page: PageSize) -> Result<RegionBuild, ElfError>`, followed by
-`advance(&mut self, headers: Headers<'_>, work: &mut Credit<C>) -> RegionStep`.
-`Headers` borrows validated section and program entries from either
-reader. `PageSize` is checked host geometry. Begin checks only fixed
-facts. Advance uses the joined credit API with clock `C` and borrows
-headers under the same checked stamp on every call. Return a
+**Interface** — `FileBuild::regions(page: PageSize, work: &mut Credit<C>) -> RegionStep`
+advances the selected open's validated headers under checked geometry.
+Borrow only inside one step. Use the joined credit API with clock `C`. Return a
 yield with an owned position, a typed format failure or complete
 `RegionFacts` with the partition, unresolved ranges and anchor exclusions.
 Keep proof-byte accounting in the original per-open meter. Keep provider
@@ -203,13 +266,15 @@ vocabulary in the manifest adapter.
   claims. Test each data header, zero fill, non-allocated sections,
   conflicting instructions, linker fill and the 4/16/64 KiB geometry
   matrix. Check exact file and virtual clipping, overlapping LOAD file
-  intervals, a stop during ordering and every refusal.
+  intervals with distinct virtual translations retained, a stop during
+  ordering and every refusal.
 - [ ] Run each leaf. Demonstrate that losing only one ranged non-LOAD
   claim changes the expected partition. A missing symbol alone gives no
   behavioral evidence.
 - [ ] Implement the checked endpoint sweep and feed both parsers to it.
   Carry actual file length across retention fallback. Charge successful
-  and failed proof arms once. Return facts only on the accepted bounded
+  and failed proof arms once. Keep sorted lookup of competing LOADs.
+  Return facts only on the accepted bounded
   route. Retain the charged partial index under the file stamp and
   geometry when yielding. Never save borrowed input across passes.
   Keep the existing export, version and anchor decisions.
@@ -224,9 +289,47 @@ vocabulary in the manifest adapter.
   `proof_charge_debits_both_legs_and_latches_a_refusal`. Commit the
   facts and tests.
 
-## Round 4 — Project occurrences and issue bounded reads
+## Round 4 — Bind ranges, project occurrences and bound reads
 
-### 4.1 — Own the ordered plan
+### 4.1 — Return evidence for the selected original
+
+**Files** — `D/{identity,overlay_witness,kernel_identity,sweep_attribution}.rs`,
+`D/identity/{file_proofs_identity,file_proofs_keys}.rs`, `S/{acquire,witness,bracket,cache}.rs`.
+Add `D/identity/range_bindings.rs` and `S/tests/range_bindings.rs`.
+Keep the existing pin, capability and witness owners.
+
+**Interface** — `bind_ranges(group, winner, view, grant) -> Bindings`
+returns an explicitly scoped `WholeKey` or the ordered range verdicts
+in the design. Keep held and mapped device domains separate. Pass only
+the range verdicts to the structural scanner.
+
+- [ ] Add `discovery::scan::tests::range_bindings::winner_must_bind_each_range`
+  and `binding_is_renewed_on_close_and_replay`. Put a skipped middle
+  range under a nonunique key, a missing held proof, two colliding
+  Btrfs maps keys and mixed overlay originals in both orders. Exercise
+  table, triple, own anchor, name and dependency. Prove a second
+  conflicting witness after a successful upper and after lower selection.
+- [ ] Remove one binding or reuse the first answer. Require the exact
+  refused range, no unauthorized read, old stranger refusal or named
+  gap, and independent valid rows. Test an all-ordinary key-wide fast
+  path via `MappedFile::key_is_identity` with matching stamp and zero
+  witness calls, scope refusal and witness exhaustion. Substitute
+  `may_retain` alone on Btrfs and require failure. A missing executable proof cannot approve data.
+- [ ] Implement the strong binding beside the old group screen. Use
+  only existing authorized executable-range queries. Keep unproved
+  data out of the reader. Batch queries, including the winning lower,
+  and rebind on use. Preserve pass-local kernel evidence, the original
+  pin fallback contract and module publication with a named gap.
+- [ ] Run both new leaves and `discovery::scan::tests::` leaves
+  `k1_guard_data_range_needs_no_witness`,
+  `k1_guard_fresh_upper_joins_through_one_witness_query`,
+  `unscoped_scan_with_proven_witness_joins_without_gap`,
+  `cgroup_scoped_scan_publishes_overlay_module_with_unproven_gap` and
+  `cgroup_scoped_unproven_witness_completes_its_decode_cursor`.
+  Assert cursor scheduling ends while coverage remains incomplete in
+  the scoped refusal. Review identity and privacy before wiring reads.
+
+### 4.2 — Own the ordered plan
 
 **Files** — Add `crates/manifest/src/provider_scan.rs`,
 `P/{pieces,copies,pieces_tests}.rs`. Wire `crates/manifest/src/lib.rs`
@@ -235,44 +338,52 @@ under `identify`. The integrator owns any necessary
 `architecture/crates.toml` dependency rows. Check both workspaces.
 Use the accepted ELF and procfs edges. The observer retains credit.
 
-**Interface** — `Scan::begin(subject: Subject<'a>, facts: &'a RegionFacts,
-target: Target, checkpoint: Option<Checkpoint>) -> Result<Scan<'a>, Refusal>`.
-`Subject` borrows proven map entries, the full `MapIndex`, ordinal exports
-and the identity token. Include the request kind and identity so only
-an actual continuation can reuse a frontier. `Target` carries machine, layout and page size.
-`Checkpoint` owns the bounded continuation. `next_piece(&mut self,
-access: &mut impl Access) -> Result<Option<Piece>, Stop>` yields one
-checked mapping slice. `Piece` carries its source translation and extent.
+**Interface** — `Scan::begin(subject, facts, target, request, checkpoint)
+-> Result<Scan<'a>, Refusal>`. `Subject` borrows the complete view index,
+the selected group including unresolved ranges, `Bindings` and export
+facts. `Target` carries validated machine, layout and page size. A private
+`Piece` preserves mapping, actual interval and translation candidates.
+`placement(span, work)` checks the entire support and can yield.
 
 - [ ] Add `provider_scan::pieces_tests::copies_never_pay_for_each_other`,
-  `projection_uses_address_order` and `exec_multiplicity_matches_reference`
-  in the same module. Compare actual addresses and residual extents
-  against an independent tiny interval model. Include middle-only
-  unreadable aliases in both orders, reversed/disjoint file pieces,
-  duplicate claims, pre-copy-up mismatch and touching endpoint ties.
-- [ ] Demonstrate a false completion with the file-union-only mutant and
-  a false join with a different provider using the same displayed path.
-- [ ] Implement the two checks from the design. Keep a cursor over
-  normalized intervals, one file-coverage sweep and an address-ordered
-  iterator. Expose a separate `LoadCount` cursor with
-  `advance(&mut self, group: &[&MapEntry], work: &mut impl Spend)
-  -> CountStep` for the executable multiplicity decision. `Spend` is
-  just the work-admission portion of `Access`. Both the scanner and
-  attribution call this one implementation. Retain paid sort progress.
-  Preserve the minimum of one only on a completed count. Compare with
-  the old count before switching.
-- [ ] Run the three leaves with `scan_unit p11scope-manifest` and
-  `--features identify`. Run `scan_unit p11scope discovery::scan::tests::double_load_detector_fires_only_on_duplicate_executable_coverage`.
-  Run `scan_unit p11scope discovery::scan::tests::same_file_load_count_counts_distinct_executable_instances`.
+  `projection_uses_address_order`, `one_placement_for_the_whole_span` and
+  `ordinary_unreadable_is_still_owed` in `p11scope-manifest`. Use fixed
+  expected intersections and a tiny independent interval model. Test
+  adjacent repeated offsets and the compatible reversed-LOAD twin,
+  three pieces with pairwise-only intersections, two widths, both cuts
+  of the triple, late anchor, partial aliases and disjoint addresses.
+- [ ] Make otherwise identical ordinary sectionless bytes readable,
+  then inaccessible beside a good copy. Repeat for the actual last
+  file-backed zero page. Require `UnreadableCopy` with no reads from
+  that occurrence. Drop the whole described range to get `MissingExtent`.
+  Test a deliberate partial alias and a partial group separately.
+  Require no invented debt on code, trusted fill, actual holes outside
+  claims or the valid no-LOAD executable-only control.
+- [ ] Implement the file-union check and lazy address projection.
+  Mutate each independently. Drop placement, check neighbors only, force
+  consecutive file offsets, and filter unreadable data early. Require
+  false rows, missing rows or incorrect typed coverage respectively.
+  Repeat through actual decoding and replay in rounds 5–7.
+- [ ] Declare `D/load_count.rs` in `D/mod.rs` with a single
+  interruptible sorted sweep over executable file intervals, independent
+  of PKCS#11. Test `discovery::load_count::tests::exec_multiplicity_matches_reference`
+  with duplicate starts, nested intervals, touching endpoints, data-only
+  aliases and exhaustion. Check both consumers against the original
+  count. Only a completed count has a minimum of one.
+- [ ] Run all four pieces leaves with `scan_unit p11scope-manifest`
+  and `--features identify`, then the multiplicity leaf and the two
+  existing `discovery::scan::tests::` leaves
+  `double_load_detector_fires_only_on_duplicate_executable_coverage`
+  and `same_file_load_count_counts_distinct_executable_instances`.
   Run `scan_rust check --locked --target-dir "$SCAN_TARGET" -p p11scope-manifest --no-default-features`
   and `scan_rust check --locked --target-dir "$SCAN_TARGET" -p p11scope-discover`.
-  Check the helper has no observer dependency. Commit the projection.
+  Verify the helper has no observer dependency. Commit the projection.
 
-### 4.2 — Make a read require admission
+### 4.3 — Make a read require admission
 
 **Files** — Add `P/{window,window_tests}.rs`, extend
 `crates/manifest/src/provider_scan.rs`. Keep the scripted reader here.
-The real adapter lands in round 6.
+Round 6 connects target reads to the grant adapter from 3.2.
 
 **Interface** — `Access::read(&mut self, request: ReadRequest<'_>,
 dst: &mut [u8]) -> Result<usize, ReadFault>` consumes one approved
@@ -296,7 +407,7 @@ and a typed interruption. The reusable scratch is at most `READ_CHUNK`.
 - [ ] Implement absolute alignment, a sliding buffer with both
   `104 * word_bytes` margins, and exact ownership of trigger starts.
   Bound read-ahead by paid work. Settle actual bytes even on error.
-  Keep a hard end separate from a renewable interruption.
+  Keep a hard end separate from unresolved placement and a renewable cut.
 - [ ] Rerun all three leaves and the pieces tests. Require 840/420-byte
   maximum table extents, 24/12-byte triples, no duplicate bulk reads
   and no uncharged retry. Commit the bounded reader.
@@ -316,69 +427,95 @@ yields `More`, `Yield(Stop, Pending)` or `Done(Pending)`.
 keeps logical cardinality separate from per-occurrence work. A repeat
 still pays decode and I/O charges.
 
+### 5.1 — Retain and compare the reason for every candidate
+
 - [ ] In `p11scope-manifest` under `provider_scan::decode_tests::` add
   `full_row_beats_boundary_prefix`, `anchor_and_header_have_distinct_owners`,
-  `early_triple_survives_late_table`, `ordinal_index_matches_expansion`
-  and `name_is_not_a_fourth_word`.
-  Pin 67/68/92/104 slots, flags 0 and 1, all-null rejection, strict
-  tail refutation, dependencies in another file, same-base extension,
-  stronger overlap and returned order. Assert the exact flags and link
-  when a non-X LOAD gains X only on the middle page. A split name is
-  unreadable.
-- [ ] Run each leaf with `--features identify`. Show the failures when
-  a header is decided at a chunk edge, an anchor uses the header's file
-  offset or a missing flags word is zero-filled.
-- [ ] Implement the versioned and anchored candidate paths over
-  `Window`. Compare the reverse lookup to the former address expansion
-  for same-offset ordinals, same-name foreign objects, disjoint maps,
-  different relocations, zero words and failed lookups. Keep the
-  file-offset index once per stamp and the map index per view.
-  Use checked slot resolutions, source-piece dependencies and one
-  conflict order for fresh and resumed rows. Keep independent live-return and exact-width checks.
-- [ ] Implement the triple sweep, checked name reads and final index
-  remap. Re-read pending triple addresses under the same plan.
-  Force pending-space denial and prove the charged final sweep recovers
-  the early link without a second logical admission or repeated restart.
-- [ ] Rerun the five leaves, then
+  `ordinal_index_matches_expansion`, `derivation_survives_every_replay`
+  and `only_final_winners_suppress_overlaps`. Check 67/68/92/104 slots,
+  all-null rejection, foreign dependency, strict tail, same-offset
+  ordinals, zero runs and actual addresses under relocation.
+- [ ] Pin `Direct` versus `Anchored`, declared, offered and usable
+  extents and actual supporting pieces. Use an unknown-major anchor at
+  ordinal 103, an independent extension of a valid 2.x prefix and a
+  direct future-minor prefix against a longer weak rival. Change only
+  the anchor, owner, exclusion or support. Test each cut, staged and
+  completed use, with an explicit read ledger that excludes a restart
+  at zero. Remove proof kind and infer it from walk as separate faults.
+- [ ] For A–B–C, with A and C disjoint and C above B above A, require
+  exactly A at index 0 and C at 1. Link A and C, reject B. Permute
+  insertion order and cuts. Show early pruning by B fails. Include
+  same-start ties and distinct simultaneous addresses. Test the
+  aliased-export budget. Charge retention and every conflict visit.
+- [ ] Implement a single decision and ranker. Delay pruning until
+  justified by settled winners. Share the reverse definition index,
+  keep negative resolutions and preserve live and exact-width checks.
+  Rerun all five leaves. Review and commit ranking and provenance.
+
+### 5.2 — Resolve triples and names once
+
+- [ ] In the same module add `early_triple_survives_late_table`,
+  `name_is_not_a_fourth_word`, `name_failure_is_not_a_split` and
+  `deferred_reads_choose_sparse_or_streaming`. Test target before and
+  after, removed winner, both word cuts, both widths and flags 0/1.
+  Require no fabricated final zero. Preserve unknown flag bits at
+  full target width. Check the mixed middle page.
+- [ ] Assert typed classification, requested ranges, remaining debt,
+  retry and exact link authority for null, foreign, bounded split,
+  bounded non-NUL, short progress to NUL, zero, I/O error and exhausted
+  credit. Distinguish an unavailable proof from an ineligible address.
+  Mutate zero to bounded end and read the next mapping independently.
+- [ ] Filter to possible aligned targets. Test sparse, dense-but-fitting,
+  no match, late winner and forced retention denial. Assert ordered
+  sources, actual coalesced requests per piece, fallback from earliest
+  debt, zero name calls or admission before winners and identical final
+  links at a cut inside fallback. Force one positioned call per hint,
+  reset the fallback and admit a loser as separate negative controls.
+- [ ] Implement the chosen traversal, link remap and bounded names.
+  Re-run the four leaves, then
   `scan_rust test --locked --target-dir "$SCAN_TARGET" -p p11scope-manifest --features identify --lib -- provider_scan:: --test-threads=1`.
-  Require all new tests to execute. Compare unchanged ordinary results
-  and refused twins with the baseline. Commit the decoder and tests.
+  Verify exact membership and refused twins. Commit the interface path.
 
 ## Round 6 — Prove progress and closing before activation
 
-### 6.1 — Resume within the existing grants
+### 6.1 — Keep the active cursor working and charge the adapter
 
-**Files** — Add `P/{checkpoint,progress_tests}.rs` and the thin
-`S/provider_access.rs` adapter. Modify `D/scan.rs`,
-`D/scan_pass.rs`, `S/{budget,acquire,cache}.rs`. Move the old cursor
-payload and frontier mechanics out before extending the store. Keep
-the pass owner and history policy in place.
+**Files** — `P/{checkpoint,progress_tests}.rs`, `D/{scan,scan_pass}.rs`,
+`S/{budget,acquire,cache,provider_access}.rs`, new
+`D/scan_pass/ordering.rs` and `S/tests/provider_budget.rs`.
+Keep the existing observer payload and call sites compiling. Extract
+generic indexing and storage over the payload, with the old cursor as
+the production instantiation. Build the new `Checkpoint` instantiation
+in adapter tests until the single switch. No live dual write or permanent
+compatibility decoder. Run checks with and without test configuration.
 
-**Interface** — `Checkpoint::retained_bytes(&self) -> Result<u64, Stop>`,
-`Checkpoint::progress(&self) -> Progress` and
-`Access::reserve(&mut self, bytes: u64) -> Result<(), Stop>`.
-`Progress` names layout, phase, both first unpaid starts, reproof debt
-and the committed substep. `ProviderAccess` borrows the open memory
-reader, `CaptureWorkBudget` and the module operation counter.
+**Interface** — `Checkpoint::{retained_bytes,progress}`, a checked
+`reserve(bytes)` and the step API. `ProviderAccess` borrows the memory
+reader, existing budget and operation counter. Use the same admitted
+call boundary as file input. Preserve the source guards for metered
+system calls, counting every real owner after the moves.
 
-- [ ] Add `provider_scan::progress_tests::every_cut_converges_or_names_the_limit`,
-  `fragmented_first_subject_yields` and `retention_charges_every_field`.
-  Cut before, on and after each allowance, including a stopped sort,
-  an exactly sufficient grant, a fresh grant too small for one decision,
-  a zero run, candidate slot, dependency, name, link, closed receipt and eviction.
-  Include a no-progress grant and a following small subject.
-- [ ] Run those leaves. Show a repeated initial sweep, an uncharged
-  negative lookup and an omitted retained vector each fail independently.
-- [ ] Implement the scanner checkpoint, retained reservation and
-  comparable progress. Keep unfinished-first scheduling, completed-first
-  eviction and the existing retirement paths. Make a probe that could
-  not be admitted leave no claimed progress.
-- [ ] Implement the adapter's work, permit and byte legs. Pre-debit
-  planning and caller work. Check `allowed_io`, deadline and stop at
-  the existing call owners. Settle bulk reads with `record_window_io`
-  and exact replay/name reads with `record_io`. Charge each real call
-  once. A per-object refusal leaves other objects runnable.
-- [ ] Rerun the three leaves, the round 3 resume matrix and the existing
+- [ ] Add `discovery::scan::tests::provider_budget::each_path_pays_actual_calls`.
+  Through the actual adapter, charge bulk, replay, final comparison,
+  deferred sparse, deferred streaming and name calls. Inject a short
+  return then stop, partial error, refused allowance, clock expiry,
+  zero and retry. Compare every typed leg to the design ledger, including
+  the independent collection hook and permit consumption. Force bypass
+  at `S/cache.rs:1354–1388` and a second permit debit separately. A
+  17-byte deferred return and 17-byte ELF snapshot must differ as specified.
+- [ ] Add `oldest_index_visits_each_cursor_once` and
+  `nonproviders_build_no_regions` under the same prefix. Require a
+  constant number of full store passes independent of group count,
+  at most one scheduling visit per stored cursor, one lookup per group,
+  no comparison-time lookup and direct staged lookup. Check multiple
+  views, reused PIDs, completed cursors, ties, update, removal, cut and
+  eviction. Count region and ordinal builds, parse and clone counts
+  under cold/warm nonprovider and rejected upper workloads. Confirm
+  zero cross-view target reuse and no nonunique-key hits.
+- [ ] Implement the grant and pass indexes, including paid construction,
+  staged results, stable sorting and size accounting. Mutate the lookup
+  into the comparator and build regions before screening separately.
+  Run all three leaves, the round 3 resume matrix and the existing
   `discovery::scan::tests::` leaves `resume_io_sites_admit_every_syscall`,
   `replay_read_is_one_metered_pread_per_debit`,
   `inventory_snapshot_read_charges_the_window_not_collection_work` and
@@ -388,11 +525,56 @@ reader, `CaptureWorkBudget` and the module operation counter.
   under the same prefix. Require unchanged accounting on unaffected routes.
   Commit progress and adapter changes.
 
-### 6.2 — Validate every source and dependency
+### 6.2 — Show finite progress under renewal
+
+**Files** — `P/{checkpoint,progress_tests,validation}.rs`,
+`D/scan_pass.rs` and its extracted history owner,
+`S/{provider_access,budget,cache}.rs`, `S/tests/provider_budget.rs` and
+`src/inventory/cgroup_runtime_tests.rs`.
+
+- [ ] Add `provider_scan::progress_tests::every_cut_converges_or_names_the_limit`,
+  `fragmented_first_subject_yields` and `retention_charges_every_field`.
+  Cut before, on and after a sort, zero run, ordinal, slot, dependency,
+  name, fallback, closure and eviction. Include an exactly sufficient
+  grant, an impossible fresh grant and a per-object refusal.
+- [ ] Add `discovery::scan::tests::provider_budget::two_rows_two_links_one_grant`.
+  Run the scanner through the real Inventory adapter, including validated
+  and unvalidated cursors. Give each window room for one table and its
+  entries, one interface and enough work and bytes for the final
+  comparisons. Require the exact three-window validation trace in the
+  design, a cut at closing, nonzero paid comparisons, unchanged final
+  rows and links, and a small follower. Replace only A while B waits.
+  Require withdrawal. Repeat with no room for the indivisible final
+  check and with no file key. Require one precise loss and forward
+  scheduling. A synthetic series of independent admissions cannot pass.
+- [ ] Add `inventory::cgroup_runtime_tests::validation_alone_earns_progress`.
+  Feed committed scanner positions into the real resume history and
+  snapshot decision. Keep sweep positions, retained count and layout
+  constant while validation advances. Check renewal through closing,
+  then no renewal for repeated cut, rollback, alternating layout,
+  completed revisit or history refusal. Cover pre-selection parse and
+  ordering progress too. A separate request ID cannot buy a pass.
+  Restore the old `CoveredFrontier::passed_by` test alone and require
+  the two-row sequence to stall. Run this with the existing
+  `inventory::cgroup_runtime_tests::` leaves
+  `cgroup_snapshot_resume_converges_across_healthy_multi_pass_advance`,
+  `cgroup_snapshot_resume_refuses_recurring_layout_cycles` and
+  `cgroup_snapshot_resume_keeps_evicted_completions_covered`.
+- [ ] Implement separate acquisition, validation and publication.
+  Preserve paid substeps under a pinned episode. Force replay from A,
+  skip a comparison, charge a comparison as a new decode and reuse a
+  first-window approval. Require independent failures. Rerun these
+  leaves and `inventory_decoder_retains_513_candidates_and_charges_repeats_across_windows`.
+  Confirm real repeats still pay. Commit progress separately.
+
+### 6.3 — Close every decisive dependency under the right image
 
 **Files** — Add `P/{validation,validation_tests}.rs`. Use
 `S/{bracket,cache,decode}.rs` at the adapter and the existing
-`S/tests/{resume_matrix,proof_meter}.rs` as controls.
+`S/tests/{resume_matrix,proof_meter}.rs` as controls. Connect the existing inputs at
+`D/{inventory,inventory/image_guard,inventory_coordinator/native_owner,inventory_coordinator/exec_stash}.rs`,
+`src/process.rs` and `D/engine/{scan_orch,refresh,views}.rs`. Carry
+request identity at scheduler entry. No new query outside its scope.
 
 **Interface** — `Scan::close(pending: Pending, closing_view: ClosingView<'_>,
 access: &mut impl Access) -> Validation`. `ClosingView` carries a second
@@ -402,19 +584,43 @@ Only checked results may supply a complete receipt.
 
 - [ ] Add `provider_scan::validation_tests::closing_checks_each_piece`,
   `forced_rescan_rejects_stale_completeness` and
-  `replay_reproves_triple_and_target`. Change one interior mapping, only
-  X, one target, a name or flags. Insert a second table with unchanged
+  `replay_reproves_triple_and_target`. Change only an interior mapping,
+  X, a target, a name or flags. Insert a second table with unchanged
   maps. Keep a clean copy. Cover positive and empty results, simultaneous
   stop and proved change, first held and subsequent unheld scans.
-- [ ] Run each leaf. Demonstrate that checking only the first mapping,
-  comparing just a digest or copying a cached interface fails. Pair
-  the unchanged 68-slot prefix with a genuinely readable extension
-  and a hole. Check requested ranges, returned bytes and row width
-  separately, including refusal immediately before the next request.
-- [ ] Replace the one-mapping `retain_tables` precondition with a
-  paid span walk. Close over every inventory member, including additions,
-  targets and name dependencies. Revalidate exact table extent, cached
-  prefix, link and target before reuse. Honor the round 3 replay ruling.
+- [ ] Add `negative_resolution_changes_the_winner` and
+  `same_path_exec_cancels_the_set` in the same module. Leave all good
+  rows unchanged. Change only a missing or non-X external pointer of
+  a discarded second table, a path/pin result or the 3.x refuting
+  tail. For carried work, change just the decisive source slot under
+  unchanged maps too. Check fresh, staged and completed paths with and
+  without a concurrent stop. Require an unrelated mapping change to pass,
+  including a split negative interval that still gives the same answer.
+- [ ] Check a rival behind the frontier after equal-path exec with equal
+  maps and an unchanged first table. Exercise exact, changed, foreign
+  and unavailable guard results and the route without a guard. A
+  continuation may keep paid work. A new request must sweep. Force
+  PID-only continuity, reuse a cached match, lose the negative index
+  and close only the first range as separate negatives.
+- [ ] Replace the one-mapping `retain_tables` check with paid spans.
+  Rebind the group and dependencies on replay and close. Close over
+  additions even for positive results. Compare a real readable extension
+  with a prefix ending at a hole, checking requested and returned lengths
+  separately. Honor the 3.1 ruling. Test actual scanner paths through
+  `S/tests/provider_budget.rs` under
+  `discovery::scan::tests::provider_budget::image_route_controls_resume`.
+  Assert the authorized guard call count and its revocation behavior.
+- [ ] Keep `discovery::scan::tests::` leaves
+  `p2_bracket_interface_descriptor_and_name_mapping` (one name read),
+  `confirmed_empty_replay_keeps_its_row`,
+  `rival_table_beyond_the_per_object_leg_is_found_on_the_next_pass`
+  and `large_empty_reproof_completion_files_its_row`. Explicitly
+  distinguish a scripted continuous image from a missing production
+  proof. For the 12 MiB fixtures under 8 MiB legs, use a positive
+  scoped check on every required boundary through the real adapter
+  and a missing-proof twin. Preserve the completion assertions.
+  Resolve any fixture evidence conflict before changing inputs.
+  No bypass for a test build.
 - [ ] Exercise the complete/unvalidated branches of
   `discovery::scan::tests::resume_matrix::` using
   `readable_v32_prefix_with_unmapped_extension_replays_the_prefix`,
@@ -424,60 +630,77 @@ Only checked results may supply a complete receipt.
   leaves and `scan_batch`. Review the privacy, proof and budget boundary
   before activating. Commit validation separately.
 
-## Round 7 — Activate on x86 and carry the verdict to every consumer
+## Round 7 — Prove withdrawal, then activate on x86
 
-### 7.1 — Switch all scan paths together
+### 7.1 — Carry proof to the installed policy before the switch
 
-**Files** — `D/{scan,scan_pass}.rs`, `S/{bracket,acquire,budget,cache,decode,witness,provider_access}.rs`,
-`D/{identity,sweep_attribution}.rs`, new `S/tests/provider_coverage.rs`
-and a new `tests/provider_scan_partitions.rs`. Keep the round 1 module
-and existing fixture oracle. Update the split-source inventory and
-corresponding caller tables in the same change.
+**Files** — `D/{scan,engine,identity}.rs`, `D/engine/{carried,views,initial_plan,loader,loader_arm,retire,records}.rs`,
+`D/inventory_coordinator/{semantics,publication}.rs`, `src/plan.rs`,
+`src/plan/{build_lower,build_pieces,build_entries,merge,plan_extend,plan_retire,plan_rebuild,plan_shed,plan_validate}.rs`
+and `src/attach/links.rs`. Add `src/plan/provider_basis_tests.rs` under
+`plan` and `D/engine/provider_scan_tests.rs` under `discovery::engine`.
+Update constructors and all index moves with the assessment.
 
-**Interface** — Consume `Validation` through one observer conversion
-`apply_scan(validation: Validation, module: &mut ScannedModule) -> ScanAssessment`.
-`ScanAssessment` carries the private subject, typed losses, confirmation
-and attempt/stop/finished decisions through reconciliation.
+**Interface** — `apply_scan(validation, module) -> ScanAssessment` keeps
+the providing view, occurrence and basis per row. `merge(incoming,
+relation)` requires an explicit relation, including retirement.
+`CheckedLink` and `CheckedSet` reach lowering. `MetadataCarry` is
+single-purpose permission for a previously installed basis. No
+unspecified provenance gets a grant.
 
-- [ ] Add `discovery::scan::tests::provider_coverage::all_routes_share_the_plan`
-  and `discovery::scan::tests::provider_coverage::occurrence_read_ledger`. Compare direct, held, lower, cached,
-  getter, hint and unhinted routes. Exercise the independent oracle in
-  the `provider_scan_partitions` target against predeclared per-piece
-  expected rows, including the mixed middle page and unreadable alias.
-- [ ] Re-run `scan_oracles` before the switch. Match each baseline
-  failure. Check the new tests observe real decoder inputs on both
-  ordinary and executable data.
-- [ ] Route fresh, partial, replay and negative scans through the new
-  APIs. Replace the old per-mapping loops, duplicate multiplicity walk
-  at `S/bracket.rs:1368` and `D/sweep_attribution.rs:995`, and the
-  repeated data filter. Both multiplicity callers must refuse an
-  inconclusive count. Keep thin compatibility functions only
-  where existing callers or guards require them. Leave a single attempt
-  producer and restore. Delete displaced production rules.
-- [ ] Add `discovery::scan::tests::provider_coverage::map_growth_is_charged_once`.
-  Increase mappings per subject with fixed eligible bytes, then eligible
-  copies with fixed file bytes. Compare typed counts for opening and
-  closing rows, projection work, calls, bytes, examined starts, retained
-  state, scheduling and readiness of a following small provider. Remove
-  one debit and reintroduce the per-export map walk as separate negatives.
-  Require the design's bounds, no increase in caps and identical useful
-  coverage at completion.
-- [ ] Run `scan_oracles`. Require **8 passed, 0 failed, 0 ignored**
-  and all 1,444 fixture cases. Run the three new leaves,
-  `table_decode_attempted_has_a_single_producer` under the existing
-  scan prefix, and the `discovery_scan`, `provider_scan_partitions`
-  and `manifest_pinning` targets. Check no code/padding read and no
-  false clean result. Commit the switch on the feature branch.
+- [ ] Add `plan::provider_basis_tests::adverse_debt_withdraws_after_extend_exact`
+  and `closed_link_is_independent_of_unrelated_loss`. Start with 68
+  verified semantic slots. Keep every name, pin and target unchanged.
+  Add only an unreadable ordinary alias, then separately an unchecked
+  close with a retained exact link. Inspect actual rebuilt and extended
+  slots, indices, standard membership, authorization and exact
+  new/replace/retire sets. Require 68 replacements into count-only for
+  the otherwise sole basis and no other delta. Preserve a genuinely
+  closed link with unrelated loss and a real metadata-only restore.
+- [ ] Add `discovery::engine::provider_scan_tests::copies_need_retirement_before_remap`,
+  `agreeing_tables_do_not_transfer_links` and
+  `replacement_withdraws_the_installed_basis`. In both orders, test
+  simultaneous same-offset copies, true retirement, same-key remap,
+  agreeing tables with different link evidence and later agreement
+  after contradiction. Check pin migration, compaction, index reuse,
+  pure live and independent manifest claims, old link removal, failed
+  replacement and recovery respecting freeze. Verify inactive targets
+  after failure and installed descriptors via the attachment seam.
+- [ ] Force the old assumed-finished permission, link on presence alone,
+  cross-view OR, offset-only rewrite and stale descriptor carry one at
+  a time. Exercise initial plans, exact rebuild, inventory reduction
+  and attachment. Re-run the five new leaves and `plan::tests::`
+  `unfinished_rescan_of_verified_table_keeps_semantics_without_replace`,
+  `unfinished_rescan_with_consistent_rename_replaces_only_renamed_slot`,
+  `unfinished_first_scan_grants_nothing` and `tail_excision_remaps_standard_layout_basis`.
+  Under `discovery::engine::tests::` run
+  `remapped_legacy_prefix_carries_only_the_fresh_extension_proof`,
+  `remap_match_yields_to_the_exact_live_match`,
+  `metadata_restoration_carries_decode_attempt_provenance` and
+  `a_generation_lost_before_replacement_leaves_the_detached_targets_inactive`.
+- [ ] Resolve the inputs of `src/plan/tests.rs:943–986,1170–1262`
+  and `D/engine_tests.rs:45063–45196` before migration. Preserve the
+  68-slot carry, the consistent rename's 67 kept and one replaced, and
+  the single remap with fresh tail proof when retirement is proved.
+  Supply the real metadata restore or retirement event only with the
+  required fixture ruling. Add the no-proof twins. Completion false or
+  an address change alone cannot synthesize either event.
+- [ ] Review the typed consumer path on real producer-shaped inputs
+  before activation. Keep it beside the old path in tests until 7.3
+  when a live producer cannot supply the evidence yet. Commit the
+  preparatory interfaces and tests. Switch producers and consumers
+  atomically. No temporary production default that treats missing
+  proof as verified.
 
-### 7.2 — Close the loss and authorization paths
+### 7.2 — Carry losses to retry and presentation
 
 **Files** — `D/engine/{scan_orch,initial_plan,views,owned_watch,refresh,carried,tick,loader}.rs`,
 `D/inventory_coordinator/semantics.rs`, `src/plan/{build_lower,build_pieces}.rs`,
 `src/inspect_system/{assemble,collect,inventory_cgroup}.rs`,
 `src/run/{seal,launch_exec}.rs`, `src/render/verdict.rs`,
 `src/records/{skip,catalogue}.rs`, `src/records/{CALLERS.md,MIRRORS.toml,caller_counts.tsv}`
-and `architecture/gap-catalogue.json`. Add
-`D/engine/provider_scan_tests.rs` under `D/engine.rs`. Update
+and `architecture/gap-catalogue.json`. Extend
+`D/engine/provider_scan_tests.rs` from 7.1. Update
 `docs/{usage,known-limitations}.md` with the exact observable limits.
 
 **Interface** — `ScanAssessment::merge(&mut self, incoming: &Self,
@@ -495,7 +718,7 @@ Convert into the existing public vocabulary only after decisions.
   the same public redaction and exhausted history remains incomplete.
 - [ ] Run those leaves. Remove one cause, grant from an agreeing sibling
   or reclassify by message text. Require three independent failures.
-- [ ] Wire typed results into the initial, live, inventory, empty-plan,
+- [ ] Prepare typed results into the initial, live, inventory, empty-plan,
   retry, backstop and render decisions. Retain the unchanged authority
   gates and public schema. Reconcile the beside records, caller inventory,
   gap catalogue and source readers. Preserve module-only bypass.
@@ -507,30 +730,142 @@ Convert into the existing public vocabulary only after decisions.
   Run `artifact_contracts` selectors
   `documented_scan_operation_cap_matches_the_code` and
   `release_docs_keep_turnover_pause_scan_and_fold_truth`.
-  Run `scan_batch` and the design's busy-host comparison. Commit
-  the complete evidence route. Require independent x86 review before
-  adopting the result as the port baseline.
+  Run `scan_batch`. Commit the loss handling and review the typed
+  route end to end before connecting production.
+
+### 7.3 — Switch all producers and consumers together
+
+**Files** — `D/{scan,scan_pass}.rs`, `S/{bracket,acquire,budget,cache,decode,witness,provider_access}.rs`,
+`D/{identity,sweep_attribution}.rs`, new `S/tests/provider_coverage.rs`
+and a new `tests/provider_scan_partitions.rs`. Include all required
+consumer wiring from 7.1–7.2. Keep the round 1 module
+and existing fixture oracle. Update the split-source inventory and
+corresponding caller tables in the same change.
+
+**Interface** — Consume `Validation` through one observer conversion
+`apply_scan(validation: Validation, module: &mut ScannedModule) -> ScanAssessment`.
+`ScanAssessment` carries the private subject, typed losses, confirmation
+and attempt/stop/finished decisions through reconciliation.
+
+- [ ] Add `discovery::scan::tests::provider_coverage::all_routes_share_the_plan`
+  and `discovery::scan::tests::provider_coverage::occurrence_read_ledger`.
+  Compare direct, held, lower, cached,
+  getter, hint and unhinted routes. Exercise the independent oracle in
+  the `provider_scan_partitions` target against predeclared per-piece
+  expected rows, including the mixed middle page and unreadable alias.
+  Run `ordinary_and_zero_tail_through_projector` under the same unit
+  prefix on the actual last-page fixture, both readable and unreadable.
+  Include the no-LOAD control and no-read assertions.
+- [ ] Add `discovery::scan::tests::provider_coverage::incompatible_seam_never_publishes`.
+  Repeat the 4.2 placement matrix through actual fresh, continued and
+  completed paths. Assert no joined table, late anchor, trusted short
+  prefix or triple across the bad seam, the exact typed loss and an
+  independently valid sibling. The differently ordered compatible
+  LOADs must still succeed. Bypass placement only at each call site.
+  Also add `failed_name_reaches_retry_without_a_grant` in that module.
+  Keep the table unchanged and verify name class, link basis, bounded
+  request count, typed loss, retry and public verdict after 7.1–7.2.
+  Treat zero and error as clean bounded end in turn to kill each guard.
+- [ ] Add `discovery::scan::tests::provider_coverage::map_growth_is_charged_once`.
+  Increase mappings per subject with fixed eligible bytes, then eligible
+  copies with fixed file bytes. Compare typed counts for opening and
+  closing rows, projection work, calls, bytes, examined starts, retained
+  state, scheduling and readiness of a following small provider. Remove
+  one debit and reintroduce the per-export map walk as separate negatives.
+  Require the design's bounds, no increase in caps and identical useful
+  coverage at completion.
+- [ ] In `tests/provider_scan_partitions.rs` require
+  `native_provider_layouts_match_declared_rows`. Add controlled
+  ordinary and packed provider fixtures to this integration target.
+  Cover normal, read, table, interface, name, RX, mixed, mixed-copy,
+  interface-copy and unreadable-copy modes. Compare observed rows,
+  indices and exact projected loss to fixture declarations. Add a
+  native default-link build separate from explicit linker controls and
+  record its actual LOADs. Run on x86 now and on ARM in 8.6. A synthetic
+  width result cannot replace either.
+- [ ] Re-run `scan_oracles baseline` before the switch. Match each baseline
+  failure. Check the new tests observe real decoder inputs on both
+  ordinary and executable data.
+- [ ] Switch the store payload, any held 3.2 changes and typed
+  consumers together. Route fresh, partial, replay and negative scans
+  through the new APIs. Replace the old per-mapping loops, the duplicate
+  multiplicity walk
+  at `S/bracket.rs:1368` and `D/sweep_attribution.rs:995`, and the
+  repeated data filter. Both multiplicity callers must refuse an
+  inconclusive count. Keep thin compatibility functions only
+  where existing callers or guards require them. Leave a single attempt
+  producer and restore. Delete displaced production rules,
+  old cursor instantiation and test-only transition adapters.
+- [ ] Run `scan_oracles active`. Require **8 passed, 0 failed, 0 ignored**
+  and all 1,444 fixture cases. Run all six new leaves,
+  `table_decode_attempted_has_a_single_producer` under the existing
+  scan prefix, and the `discovery_scan`, `provider_scan_partitions`
+  and `manifest_pinning` targets. Check no code/padding read and no
+  false clean result. Commit the switch on the feature branch.
+- [ ] Rerun 7.1–7.2 through production, including the 68-slot
+  withdrawal at actual publication and the metadata-only control.
+  Run `scan_batch` and the design's busy-host comparison. Require
+  independent x86 review before taking this as the port baseline.
 
 ## Round 8 — Selectively port the native ARM64 boundary
 
-This is the option C port round. Compare the earlier work at
-`5f5649b74` by function and license. Take the useful target leaves,
-fixtures and contracts. Leave its second data sweep, completion flags,
-old ELF reader and architecture-wide test exceptions behind. Use one
-writer for shared build and BPF files. Keep this round on a feature
-branch until all three tasks pass together.
+This is option C. Review the donor `5f5649b74` by function and license.
+Take the useful target leaves, fixtures and contracts. Leave its second
+sweep, completion flags and old ELF reader behind. Keep one writer for
+shared build, BPF and CI files. Prepare the runner and negative controls
+first. Keep ARM builds under review on the feature branch. Only the
+assembled, measured candidate in 8.7 can enable the support claim.
+Keep x86 and ia32 gates throughout. No production bypass or new feature
+switch for tests. Keep each change buildable on the supported x86
+host. Use the model and separately buildable components for early
+ARM checks. If native integration depends on a later component, hold
+the dependent acceptance open and require it in 8.6. A partial build
+never counts as the native proof.
 
-### 8.1 — Target, loader and page geometry
+### 8.1 — Prepare measurement and refusal controls
+
+**Files** — `scripts/{check-bpf-load-kernels.sh,bpf-load-report.py,measure-verifier-headroom.py,record-verifier-budgets.py,check-entry-object.py}`,
+`scripts/native/verifier-stats-probe.c`,
+`scripts/{build-task-storage-reader.sh,build-task-storage-canary.sh,verify-canaries.sh}`,
+`tests/python/{test_bpf_kernels_contract,test_bpf_kernels_omission,test_bpf_load_report,test_task_storage_canary}.py`.
+Use the active suite registration and native syscall ABI on each host.
+
+- [ ] Add `test_native_aya_membership_and_headroom` in
+  `test_bpf_kernels_contract.py`. Match machine, feature profile,
+  observer, native probe, kernel, actual relocated Aya load records,
+  full root identities, auxiliary roles and budgets. Check real doctor
+  and Inventory commands in `check-bpf-load-kernels.sh:423–424` plus
+  the required Detailed and Journal sets. Distinguish objects that load
+  privately. Never infer membership from filenames or a total count.
+- [ ] Make omissions, duplicate or wrong root, misclassified auxiliary,
+  missing BTF or stats, wrong ABI, unrelated binary, failed load,
+  missing role and over-budget mutants fail independently. Test the
+  95%-of-limit ceiling in the headroom tool and the next instruction.
+  Separately enforce the kernel runner's 25% headroom default and
+  each applicable per-program budget in `bpf-load-report.py`. Demand actual
+  processed counts. Keep all existing x86 checks.
+- [ ] Port measurement, workload and canary tooling before relying on
+  verifier output. Verify the native probe and reader target flags,
+  task storage seed, provider and helper machines. Preserve guest command
+  limits and the existing x86 guest matrix. Require the native ARM
+  runner to test its actual kernel. A guest label cannot qualify it.
+- [ ] Run the four Python suites through the registered runner under
+  the lock. Run the measurement self-checks, then the x86 live positive
+  and refusal controls. Review and commit the gate. The ARM load proof
+  follows on the candidate after 8.2–8.5.
+
+### 8.2 — Admit one target throughout the process
 
 **Files** — Add `src/target_abi.rs` with declaration in `src/lib.rs`,
-test sibling `src/target_abi_tests.rs` declared as `target_abi::tests`. Update `build.rs`, the joined
+test sibling `src/target_abi_tests.rs` declared as `target_abi::tests`.
+Update `build.rs`, the joined
 ELF classification and loader-view owners, `crates/manifest/src/elf.rs`,
 `crates/discover/src/isolation.rs`, `src/{process,doctor}.rs`,
-`src/run/launch_exec.rs`, `D/engine/{loader,loader_arm}.rs`,
+`src/run/launch_exec.rs`, `D/engine/{loader,loader_arm,selection}.rs`,
 `D/{pause,elf_needed}.rs` and `S/cache.rs` where they select a target.
 Test native admission and refusal in `crates/manifest/tests/elf.rs`,
 `crates/discover/tests/{cli,fixture_provider}.rs` and
-`tests/launcher_chain.rs`.
+`tests/launcher_chain.rs`. Include `crates/discover/tests/isolation_live.rs`.
 
 **Interface** — `admit_target(host: Machine, image: ImageAbi, page:
 PageSize) -> Result<Target, AbiRefusal>`. The observer policy consumes
@@ -538,118 +873,186 @@ generic ELF facts. Only the validated layout and geometry reach
 `Scan::begin`. A helper validates its own native ABI independently of
 observer launch policy.
 
-- [ ] Add `target_abi::tests::every_route_agrees_on_machine_and_class`
-  and `target_abi::tests::page_is_independent_of_word_size`. Test x86
-  LP64/ia32, ARM LP64, foreign, AArch32, wrong class and endianness.
-  Reject before any target word read or child launch. Check all three native page
-  sizes using a geometry input, including a layout plain only at 4 KiB.
-- [ ] Run both via `scan_unit p11scope`. Prove the host-width-only and
-  literal-4096 mutants fail. Preserve the x86 scripted model on ARM
-  through an explicit fixture target. Exercise actual native ELF in a
-  separate positive. No target override in production.
-- [ ] Port target, process creation and loader register leaves. Route
-  all admitted views to the same scan and pre-fork page query. Keep
-  syscall filtering, helper confinement and refusal before execution.
-- [ ] Re-run the new leaves, `scan_oracles`, `launcher_chain` and
-  `scan_rust test --locked --target-dir "$SCAN_TARGET" -p p11scope-discover --test cli --test fixture_provider -- --test-threads=1`
-  on each native build. Check the original x86 and ia32 gates. Commit
-  the ABI boundary.
+- [ ] Add `target_abi::tests::every_route_agrees_on_machine_and_class`,
+  `exact_acquired_checks_image_before_words`,
+  `launch_sniff_matches_full_admission` and
+  `page_is_independent_of_word_size`. Enumerate little/big endian,
+  ELF32/ELF64, i386, x86-64, ARM32, AArch64 and unknown. Cover both
+  hosts. Exercise the exact acquired route at `D/engine/selection.rs:1708–1715`
+  with native AArch64 success and wrong-class refusal before reading
+  one target word. Include held, cached, lower, loader and helper.
+- [ ] Exercise below, at and above the launch cap and a growing file
+  taking the sniff after stat. Keep script behavior. Force independent
+  class and machine acceptance, restore the x86-only match in selection
+  alone and use host width for compat. Each must fail.
+- [ ] Port target, process creation and loader register leaves. Pass
+  the pre-fork checked page size to layout, pinning and calibration.
+  Test 4/16/64 KiB inputs, failure and a layout plain only at 4 KiB.
+  Keep offline classification separate from live admission. Require
+  helper isolation on native ELF. Preserve x86 model inputs on ARM
+  without an override in production.
+- [ ] Run all four units, `scan_oracles active`, `launcher_chain` and
+  `scan_rust test --locked --target-dir "$SCAN_TARGET" -p p11scope-discover --test cli --test fixture_provider --test isolation_live -- --test-threads=1`
+  on suitable native hosts. Require `isolation_healthy_sparse_lazy_provider_matches_trusted`
+  on a Landlock-enabled kernel. Add `isolation::tests::isolation_unavailable_refuses_before_load`
+  in `isolation.rs` with a controlled unavailable-fence input. Run it
+  with `scan_unit p11scope-discover` and the full selector. Prove refusal
+  without running the provider. Keep a real unavailable-host result
+  separate. Review and commit target admission.
 
-### 8.2 — Protect argument access and iterator identity
+### 8.3 — Preserve named argument access
 
-**Files** — Add `crates/ebpf-common/build.rs` for host target selection.
-Update `build.rs`, `crates/ebpf-common/{Cargo.toml,src/lib.rs,src/object_flow.rs,src/object_wire.rs}`,
-`crates/ebpf/{Cargo.toml,src/main.rs,src/image_bank_proof.rs}`,
-`crates/ebpf/native/{vma_identity.c,vma_identity.h,vma_identity_harness.c}`,
-`src/attach/identity_iter.rs`, `src/attach/identity_iter/{records,probe,loader}.rs`,
-`src/attach/{instance,prearm_witness}.rs` and
-`src/manifest_getter_privileged_tests.rs`. Test in new siblings
-`crates/ebpf-common/src/argument_access_tests.rs` and
-`src/attach/identity_iter/geometry_tests.rs` plus
-`tests/{identity_iter_standalone,object_producer_activation,object_producer_owner_store,bpf_map_contracts}.rs`.
-Keep both BPF crates on edition 2021. Preserve the separate lockfile contract.
+**Files** — `build.rs`, `crates/ebpf-common/{build.rs,Cargo.toml,src/lib.rs,src/object_policy.rs,src/object_flow.rs,src/object_wire.rs}`
+(the common build script is new),
+`crates/ebpf/{Cargo.toml,src/main.rs,src/image_bank_proof.rs,src/inventory.rs,src/journal_roots.rs}`,
+new `crates/ebpf-common/src/argument_access_tests.rs`,
+`src/key_operation_tests.rs` and
+`tests/{object_producer_activation,object_producer_owner_store,bpf_map_contracts}.rs`.
+Keep both BPF crates on edition 2021 and preserve both lockfile contracts.
 
-**Interface** — Fixed per-target readers behind the common entry
-decision. The dedicated index-7 reader is called only inside a permitted
-result branch. `validate_arena_config(&IdentityConfig) -> Result<(),
-ArenaConfigError>` and the reservation constructor must agree on every
-active writer. No change in public map layout.
-
-- [ ] Add `argument_access_tests::fetch_trace_matches_every_action`.
-  Confirm the approved AArch64 argument locations against v3 before
-  enabling any result path. Verify ordered calls and values on release
-  and stub paths.
-  Give each ordinal a distinct source. Require zero index-7 reads for
-  generic, count-only, missing, invalid, query and P0 cases, one for
-  each admitted result case, zero index 8/9 reads. Check stack and
-  register layouts without sharing the production predicate.
-- [ ] Add `attach::identity_iter::geometry_tests::every_writer_requires_its_reservation`.
-  Check zero, short, oversized, unaligned, overflowing, wrong granule,
-  wrong mapping and correct reservations. Keep the approved x86 shape.
-  Verify native entry/return readiness with a missing-link negative and
-  post-detach control for all eight getter selectors.
-- [ ] Run the leaves in `p11scope-ebpf-common` and `p11scope`
-  respectively. Move the read before the query decision and accept
-  an oversized ARM reservation to demonstrate the two failures.
-- [ ] Make the host test build and child BPF build agree on the target.
-  Check the native x86 default, explicit ARM and a mismatched child
-  configuration. Port fixed accessors and exact validated reservations, deriving
-  ARM stride from two runtime pages. Route every config writer and
-  calibration consumer through the same proof. Replace x86-only
-  breakpoint assumptions in readiness and detach checks.
-- [ ] Rerun both leaves, including the first with
-  `--features stub-object-attributes` in a separate target. Run the four
-  listed integration targets and `artifact_contracts` selectors
-  `selection_transport_never_carries_name_bytes` and
+- [ ] Add `argument_access_tests::fetch_trace_matches_every_action`
+  to `p11scope-ebpf-common`. Use independent expected traces by function,
+  exact row shape, ABI, build and query from the design. Give each
+  argument a distinct source. Test unmarked, count-only, disabled,
+  missing, rejected ABI, invalid function, action, guard, input, result,
+  template and find fields. Generic 7 and all 8/9 must have zero reads.
+- [ ] Require one private pair and one unwrap index-7 fetch on their
+  admitted rows **in both builds**. Require both KEM results on positive
+  FULL rows, zero result on an encapsulation query or unavailable output
+  and zero KEM input and result acquisitions in P0. Keep authorized S1
+  accounting and FULL query input separate. Remove only the P0 pair
+  fetch, then unwrap, then allow KEM in P0. Move the FULL fetch before
+  the query or action guard with the same outputs. Each mutation fails.
+- [ ] Require the explicit v3 X7 source decision before enabling those
+  leaves. Put fixed reads behind the last applicable guard. Test native
+  x86 default, ARM and deliberately mismatched host/child configuration.
+  Verify actual compiled paths in Detailed and Journal for FULL and P0.
+  Re-run the unit with and without `--features stub-object-attributes`
+  in separate targets, all three integrations and `artifact_contracts`
+  selectors `selection_transport_never_carries_name_bytes` and
   `live_discovery_bpf_classification_is_exact_and_output_only`.
-  Compare generated x86 sections, relocations and maps under identical
-  features. Check Detailed and Journal in FULL and P0. Review privacy,
-  compiled paths and verifier results before activation. Commit only
-  the proved changes.
+  The observer's P0 feature selects the BPF child. Select the common
+  crate feature explicitly in its own test. Keep the existing
+  `object_flow::tests::` leaves `kem_entry_p0_gate_refuses_before_any_fetch`,
+  `kem_entry_query_shape_retains_no_result_pointer` and
+  `kem_build_flavor_precedes_acquisition`. Verify the actual child
+  build features, including Journal, in both modes.
+  Compare x86 maps, sections and relocations under equivalent features.
+  Review privacy and code generation. No verifier claim yet.
 
-### 8.3 — Native return proof and required CI
+### 8.4 — Bind every iterator writer to the reservation
 
-**Files** — Add `src/native_abi_privileged_tests.rs` with declaration
-in `src/lib.rs`. Add the controlled native fixture
-`tests/fixtures/abi-execution/named-results.c` beside the call ledger.
-Update `src/{uretprobe_hazard,doctor}.rs`, `src/render/verdict.rs`,
-`scripts/{qualify-return-probe-admission.py,build-task-storage-reader.sh,build-task-storage-canary.sh,verify-canaries.sh,measure-verifier-headroom.py,run-privileged-lib-tests.sh,privileged_verdict.py}`,
-`scripts/native/verifier-stats-probe.c`,
-`scripts/matrix/{verify-uretprobe-seccomp.sh,uretprobe-seccomp-harness.c}`,
-`.github/workflows/{ci,privileged-tests,bpf-kernels}.yml`,
-`tests/{ignored-tests,privileged-campaign}.json`,
-`tests/python/{test_privileged_tests_workflow,test_privileged_verdict,test_task_storage_canary,test_bpf_kernels_contract}.py`
-and `docs/{development,usage,known-limitations}.md`.
+**Files** — `crates/ebpf/native/{vma_identity.c,vma_identity.h,vma_identity_harness.c}`,
+`src/attach/identity_iter.rs`, `src/attach/identity_iter/{records,probe,loader,geometry_tests}.rs`,
+`D/{kernel_identity,kernel_identity_tests,overlay_witness}.rs` and
+`tests/identity_iter_standalone.rs`.
 
-**Interface** — Native return mechanism and an observed return count
-feed the hazard verdict. Keep the drain capability separate. CI compares
-the expected target-specific program and cell sets against actual loads
-and results.
+- [ ] Add `attach::identity_iter::geometry_tests::every_writer_requires_its_reservation`
+  and `discovery::kernel_identity::tests::retarget_and_size_use_reserved_slots`.
+  Verify actual capacity versus occupancy at reserve, install, parent
+  before fork, calibration, initial write, member rewrite, reset and
+  maximum record length. Cover 4/16/64 KiB, query failure, zero,
+  disabled, spare page, short, unaligned, overflow, wrong backing,
+  partly populated, last slot and one past. Preserve x86 roomy acceptance.
+- [ ] Implement one checked constructor carrying reservation and used
+  slots separately. Remove independent divisions at `D/kernel_identity.rs`
+  lines 597, 1300, 1914 and 2472. Validate every config update including
+  stale-generation calibration. The kernel checks the same active shape.
+  Failed writes invalidate the binding. Keep map layout unchanged.
+- [ ] Restore a fixed stride in each division separately, swap installed
+  count for capacity, accept an extra ARM page and substitute 4096 on
+  failure. Check both new leaves, the native harness and
+  `identity_iter_standalone`. Review before qualifying the kernel route.
 
-- [ ] Add `uretprobe_hazard::tests::exit_zero_without_a_return_is_unproven`
-  and a mechanism × status × confinement matrix. Test missing hooks,
-  zero and matched returns, override advice and the ARM drain verdict.
-  Plant a missing root, an omitted cell, a self-skip, a wrong-machine
-  binary and a missing positive control in the workflow tests.
-- [ ] Add three curated leaves under `native_abi_privileged_tests::`.
-  `privileged_result_pointer_calls_and_refusals` must produce the four
-  expected named result effects and refuse the query and opt-out twins
-  on the controlled provider fixture. `privileged_native_return_proves_a_join`
-  must pair the known call with the observed return and fail the control
-  that removes the return. `privileged_aya_program_inventory_and_headroom`
-  must check the actual load set and verifier budgets for this build.
-  Use a fixture-owned independent ledger and the real named function
-  signatures. Calling an ordinal in the existing 104-slot count fixture
-  alone does not check the result arguments. Pin FULL effects and P0
-  refusals separately. Apply the corresponding target expectations on
-  both native architectures. Review and curate fixture and runner
-  changes together with the tests.
-- [ ] Demonstrate the exact selector and workflow negatives fail. Port
-  the return proof, canary and verifier collection. Keep the x86
-  syscall experiment specific to its ABI. Require the actual Aya load
-  path, a live KEM positive and the matching negative. Register new
-  privileged cases in the same commit with every affected inventory,
-  floor and shard. Do not copy a blanket architecture exclusion.
+### 8.5 — Verify actual installation, detach and return
+
+**Files** — `src/attach/{instance,instance_tests,prearm_witness}.rs`,
+`src/manifest_getter_privileged_tests.rs`,
+`src/{uretprobe_hazard,doctor,render,render/verdict}.rs`,
+`scripts/qualify-return-probe-admission.py`,
+`scripts/matrix/{verify-uretprobe-seccomp.sh,uretprobe-seccomp-harness.c}`
+and `tests/python/test_return_probe_admission.py`.
+
+- [ ] Add `uretprobe_hazard::tests::exit_zero_without_a_return_is_unproven`.
+  Check mechanism × status × confinement × override, missing hooks,
+  zero and matched returns, doctor advice and terminal drain. Keep raw
+  wait-status classification separate from the final joined verdict.
+  The syscall-specific experiment remains x86-only.
+- [ ] Make one native test helper check original, fully armed and restored
+  instruction states, endpoint ownership and full width. Call it in
+  both getter readiness and
+  `attach::instance_tests::privileged_instance_nonleader_exec_detaches_without_misrouting`.
+  Require the initial joined call at the expected file offset and
+  proof of the new mapping. Leave a controlled link installed at the
+  detach assertion. It must fail there. Omit an installation, shorten
+  the read and restore the old one-byte test as separate negatives.
+- [ ] Run the new unit, the registered return-admission suite, all
+  eight getter cells and the detach selector. Preserve both x86 drain
+  negatives. Require the ARM unproven verdict even on a clean join.
+  Review the return proof separately from native reader approval.
+
+### 8.6 — Measure the candidate before activation
+
+**Files** — New `src/native_abi_privileged_tests.rs` under `src/lib.rs`,
+`D/kernel_identity_tests.rs`,
+`tests/fixtures/abi-execution/named-results.c` alongside the call ledger,
+`scripts/{run-privileged-lib-tests.sh,privileged_verdict.py}`,
+`tests/{ignored-tests,privileged-campaign}.json`, staging in
+`.github/workflows/privileged-tests.yml` and
+`tests/python/{test_privileged_tests_workflow,test_privileged_verdict}.py`.
+Use the collectors accepted in 8.1. Require the candidate to pass
+every pending native check from 8.1–8.5 before activation.
+
+- [ ] Require the 7.3 native layout test against the actual platform
+  linker and the 8.2 enabled helper test and separate refusal. Repeat
+  the ABI matrix through the integrated binaries. A foreign image
+  selected by the exact path must refuse before any target word.
+- [ ] Add and curate three leaves under `native_abi_privileged_tests::`
+  in the same commit, updating every affected floor, shard and
+  membership check. No blanket architecture exception.
+  `privileged_result_pointer_calls_and_refusals` must invoke actual
+  named signatures with an independent fixture ledger. Require pair
+  and unwrap in FULL and P0, KEM positives only in FULL, a query,
+  count-only and opt-out controls. A slot-count fixture alone fails.
+- [ ] `privileged_native_return_proves_a_join` must join the known
+  call and return and fail with only the return removed.
+  `privileged_aya_program_inventory_and_headroom` must exercise actual
+  loads in both profiles against 8.1 and detect a missing root,
+  unavailable stats and over-budget program. Record exact per-root
+  results. Pass the approved, prebuilt native collector and its digest
+  through the curated test runner to this test only. Use test inputs
+  `P11SCOPE_VERIFIER_PROBE` and `P11SCOPE_VERIFIER_PROBE_SHA256`, checked
+  against the staged candidate before invocation. Do not trust an
+  arbitrary path and digest supplied by the same caller. Keep the
+  inputs out of the product. A missing or mismatched input fails
+  the cell. Update every curated caller, including CI staging, with
+  the cell in this task.
+  Review on native x86 and ARM before proceeding.
+- [ ] Reconcile the 47 failures in the historical native run at
+  `a39df7729` by **full selector** against the candidate list. For
+  each require a passing result, a proved architecture-specific
+  replacement and retained original-host positive, or an open failure.
+  Verify both sides of any renaming. No family-wide waiver. Run
+  `discovery::kernel_identity::tests::auto_kernel_custody_holds_anchors_to_cap`
+  alone under quiet conditions and with its batch. Add
+  `discovery::kernel_identity::tests::anchor_cap_positive_reaches_capacity`
+  using the same custody path. Pair a controlled available census with
+  the actual host census. Require a typed held-to-cap outcome in the
+  positive using the real census, in both quiet and batch runs.
+  Check actual branch, cap, next refusal and cleanup. The existing
+  census-refusal twin proves only the refusal. A held count above
+  capacity or missing positive blocks activation.
+
+### 8.7 — Require native CI and activate the reviewed candidate
+
+**Files** — `.github/workflows/{ci,privileged-tests,bpf-kernels}.yml`,
+`docs/{development,usage,known-limitations}.md` and the inventories
+and runner tests from 8.1 and 8.6. Enable only the reviewed target.
+
+- [ ] Plant omitted-cell, skipped positive, zero-selection, wrong
+  architecture, profile and revision cases in the workflow tests.
+  Require a failure for each. Check the full native build and actual
+  jobs on a controller-approved candidate before declaring support.
 - [ ] Require native Linux ARM CI on a runner with verified capacity.
   The [standard GitHub ARM label](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
   `ubuntu-24.04-arm` lists 14 GB of storage. That specification does
@@ -663,20 +1066,22 @@ and results.
   native default-link provider. The privileged job must match that SHA
   and feature profile, cover actual loads, the three new proofs, eight
   getter cases, identity, lifecycle, known calls and SoftHSM continuity.
-  Require the separate P0 load and refusal controls. Compare actual
+  Require the separate P0 load and named-result matrix. Compare actual
   cells to the expected inventory. Keep real deployment-kernel
   qualification separate.
-- [ ] Run the new unit, `python3 -I scripts/run-python-suites.py --check`
+- [ ] Run `python3 -I scripts/run-python-suites.py --check`
   and `python3 -I scripts/run-python-suites.py test_privileged_tests_workflow.py test_privileged_verdict.py test_task_storage_canary.py test_bpf_kernels_contract.py`
-  under the build lock. Require all four suites and the curated inventory
-  check to pass. Commit the native proof and its CI gates together.
+  under the build lock. Include `test_return_probe_admission.py`,
+  `test_bpf_kernels_omission.py` and `test_bpf_load_report.py` in the
+  second command. Require all seven suites and the curated inventory.
+  Commit the activation and CI gates together.
 
 ## Round 9 — Converge on one candidate
 
 **Files** — Verify the assembled tree, the workflow files, qualification
 inventories and operator documentation above. No new feature work.
 
-- [ ] Run `scan_batch`, `scan_oracles`, affected crates and both
+- [ ] Run `scan_batch`, `scan_oracles active`, affected crates and both
   normal and `getter-read-sites` diagnostic tests on the restored
   commit. For the diagnostic use a separate `SCAN_TARGET` and
   `scan_unit p11scope manifest_getter_failure_records::tests::strict_loss_keeps_read_sites_outside_the_unchanged_profile --features getter-read-sites`.
@@ -690,7 +1095,9 @@ inventories and operator documentation above. No new feature work.
   through `plan::build_from_sources_for_policy` with `AdmissionPolicy::Inventory`.
   Compare identical selected processes and linked providers, cold
   and warm, under ordinary, split, duplicate, many-map and stopped
-  conditions. Require charged progress or a precise refusal, bounded
+  conditions. Compare actual cursor visits, discarded-file region builds,
+  hint density, fallback calls, dependency visits and comparison costs.
+  Require charged progress or a precise refusal, bounded
   memory and unchanged success for an unrelated small provider.
 - [ ] Require exact-revision CI for the whole workspace including every
   shared crate, all contracts and shards, curated privileged jobs,

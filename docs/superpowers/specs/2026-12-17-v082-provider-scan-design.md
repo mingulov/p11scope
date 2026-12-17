@@ -33,8 +33,8 @@ crate swaps have their own behavior-equivalence checkpoint.
 
 | Proposed correction | Strongest objection | Decision and observable result |
 | --- | --- | --- |
-| Join split tables | Joining just two buffers still loses a later ordinal anchor, an overlap at a budget cut or a dependency crossing the next mapping. Joining by file offsets can assemble a table that never existed. Re-reading every prefix can spend the whole pass. | **Keep the result, replace the fix.** Give every aligned start one logical window over adjacent eligible addresses of the same subject. A real end can still support a legacy prefix. A buffer end cannot. Full late entries survive. |
-| Join split interfaces | A second stitcher doubles the boundary rules. Zero filling a missing flags word invents a valid flag. The target can appear later, change on replay or be removed by overlap resolution. Reading through to the end of a name widens a different contract. | **Merge with the table rule.** Require three actual target words. Link by the current table address after reconciliation. Recheck deferred triples and preserve the name bound. An early interface can name a late table. |
+| Join split tables | Joining just two buffers still loses a later ordinal anchor, an overlap at a budget cut or a dependency crossing the next mapping. Joining by file offsets can assemble a table that never existed. Re-reading every prefix can spend the whole pass. | **Keep the result, replace the fix.** Give each aligned start a window with one compatible image placement across every contributing byte. A real end can still support a legacy prefix. A buffer end cannot. Full late entries survive. |
+| Join split interfaces | A second stitcher doubles the boundary rules. Zero filling a missing flags word invents a valid flag. The target can appear later, change on replay or be removed by overlap resolution. Reading through to the end of a name widens a different contract. | **Merge with the table rule.** Require three actual target words with one placement. Link by the current table address after reconciliation. Recheck deferred triples and preserve the name bound. An early interface can name a late table. |
 | Search data mapped executable | Treating all executable pages as data admits instructions, padding and metadata lookalikes. Selecting just executable ELF segments misses ordinary data given execute permission. Requiring sections for every ordinary read loses real zero-filled data. A second sweep duplicates I/O and budget state. | **Change eligibility, drop the separate executable sweep.** Classify file regions once, then intersect with each current mapping. Admit described data in either permission direction. Preserve ordinary file-backed data. Unknown executable contents leave a gap. |
 | Track each copy | A union by file offset hides unreadable or differently relocated copies. A table per guessed loader instance is also wrong. Linux gives no instance ID here. Crossing every section with every mapping or keeping a bitmap per byte is too expensive. | **Keep the obligation, change its representation.** Check described extent coverage once and visit every actual address occurrence. Keep bounded progress in address order. One unreadable copy leaves the good rows plus a gap. Another copy cannot pay for it. |
 
@@ -62,9 +62,9 @@ A fix at any one of these sites leaves the class open.
 Each change has a failure mode even when its positive fixture passes.
 
 * Two independent objects placed end to end by the **same** provider
-  can resemble a table. Require every existing version, ordinal,
-  executable-target and overlap check. Keep any result under the
-  original scan authority. Splitting a mapping creates no new trust.
+  can resemble a table. Require one placement and every existing
+  version, ordinal, executable-target and overlap check. Keep any
+  result under the original scan authority. Splitting a mapping creates no new trust.
 * A random word can equal a table address. A compatible triple remains
   a structural candidate. The same-object name rule and final link
   check must run even on cache hits. Delay name I/O until the triple
@@ -104,50 +104,95 @@ no provider scan module. `scopekit-elf` is a prerequisite of this change.
 
 | Owner | Owns | Boundary |
 | --- | --- | --- |
-| `scopekit-elf::{loader_view,regions}` | One checked translation, load ranges, section and program claims, zero fill, code, exclusions and uncertainty. One normalization for all reader forms. | Bounded facts about the held object, independent of paths, process identity, PKCS#11 and current permissions. |
-| `scopekit-procfs::maps`, heldfile and identity owners | Strict map parser/index, metered primitives, held descriptor, mapped identity, change stamp, process and mount proofs in their respective owners. | Use the accepted swap interfaces. Until later identity swaps the existing application proof is authoritative. Never manufacture a proof from a map key. |
+| `scopekit-elf::{loader_view,regions}` | Metered held-file input, one checked translation, load ranges, section and program claims, zero fill, code, exclusions and uncertainty. One normalization for all reader forms. | Bounded facts about the held object, independent of paths, process identity, PKCS#11 and current permissions. |
+| `scopekit-procfs::maps`, heldfile and identity owners | Strict map parser/index, metered primitives, held descriptor, mapped identity, change stamp, process and mount proofs in their respective owners. | Use the accepted swap interfaces. The observer must obtain a stronger range binding where the existing group guard is insufficient. Never manufacture a proof from a map key. |
 | `p11scope_manifest::provider_scan` under `identify` | Select eligible process pieces from those facts, track each copy, own both sweeps, ordinal anchors, candidate precedence, exact extents, dependencies, deferred links, checkpoints and typed results. | Pure decisions over borrowed evidence and a bounded I/O adapter. No file opening, helper invocation, system call, PID lookup, clock or renderer. No serde on private scan state. |
 | `scopekit-credit` | [Credit, permits, stride and metered collections](../../../crates/shared/scopekit-credit/src/lib.rs). | Supplies primitives. The [pass owner](../../../src/discovery/scan_pass.rs) still grants work, byte, retention, time and cardinality allowances and advances passes. |
-| Observer | Select views, prove each admitted range, open and close the bracket, implement charged reads, store the opaque cursor, reconcile and publish. | The old scan module becomes an adapter. No second decoder, eligibility predicate, coverage accumulator or architecture switch there. The offline helper remains a separate consumer. |
+| Observer | Select views, prove each admitted range, open and close the bracket, implement charged reads, store the opaque cursor, reconcile and publish. Keep proof provenance through installed descriptors. | The old scan module becomes an adapter. No second decoder, eligibility predicate, coverage accumulator or architecture switch there. The offline helper remains a separate consumer. |
 
 ### Data flow
 
+Use one rule for an initial decision, a continuation and a replay.
+**Keep the reason for a decision with the observation it supports.**
+The observer can publish a discovered row without gaining permission to
+use its contents for semantics. A changed input cancels every decision
+that needed it, including a decision that no rival exists.
+
 ```text
-held ELF + validated page geometry  ->  RegionFacts
-opening maps + proof for this view  ->  Subject
-RegionFacts + Subject + Target      ->  Scan
-Scan + admitted reads and work      ->  Pending(rows, faults, progress, dependencies)
-closing maps + generation + Pending ->  Checked | Unconfirmed | Changed
-observer policy + checked evidence  ->  retained state, plan, gaps
+metered held file -> screening facts -> selected file -> RegionFacts
+opening view + range bindings + validated Target -> Subject
+Subject + RegionFacts + request -> Scan -> Pending
+Pending + fresh closing evidence -> Checked | Unconfirmed | Changed
+checked row or checked set -> policy -> delta -> installed descriptors
+observations + outstanding causes -> inventory and coverage
 ```
 
 | Proposed operation | Contract |
 | --- | --- |
-| `RegionBuild::begin(headers, file_len, page)`, then `advance(headers, work) -> RegionStep` | Start from bounded parsed headers. Yield before unpaid work. The completed `RegionFacts` has sorted, half-open file intervals, virtual zero-fill information, local uncertainty and the existing anchor exclusions. Hard format/layout failures retain their typed refusal. |
-| `Scan::begin(subject, facts, target, checkpoint) -> Result<Scan, Refusal>` | Borrows one admitted group, its complete map index and exact identity context. A checkpoint is opaque outside the scanner. Begin checks its version and provenance before use. Planning itself is stepped. |
-| `Scan::advance(&mut access) -> Step` | Returns `More`, `Yield(cause, pending)` or `Done(pending)`. Only paid work can return `More`. `Access` exposes stop/admission, one bounded read, table/interface admission and retained-space reservation. Each read takes a scanner-issued range and purpose and a destination slice. The observer adapter checks the range, consumes one permit at the call and returns actual count or typed fault. It cannot broaden the range. |
-| `Scan::close(pending, closing_view, access) -> Validation` | Checks the subject and recorded dependencies using the same plan. Requires the observer's closing generation verdict. Changes discard affected evidence. On a cut return an unconfirmed checkpoint with closing work owed. Only a checked result can mint a finished proof. |
-| `Checkpoint::retained_bytes()`, `Checkpoint::progress()` | Supply charged size and the comparable layout, phase and first unpaid work to the existing store. No raw target window survives a pass. Resume through `begin` only. |
+| `FileBuild::advance(input, work) -> FileStep` | The ELF owner starts **before** the first header probe. A request for screening, then regions on the chosen open, drives one stepped parser. Return a paid continuation, bounded facts or a typed refusal. |
+| `bind_ranges(group, winner, view, grant) -> Bindings` | Observer identity owner returns a key-wide proof with scope, or an ordered verdict for **each** range against the chosen held file. Include unresolved occurrences. |
+| `Scan::begin(subject, facts, target, request, checkpoint)` | Check key and provenance. Borrow the complete view index, range verdicts, validated geometry, exports and file facts. A checkpoint is opaque outside the scanner. Planning itself is stepped. |
+| `Scan::advance(access) -> Step` | Return `More` only for paid progress, `Yield(cause, pending)` or `Done(pending)`. `Access` supplies work, a bounded positioned read, admission and space reservation. A read needs a scanner-issued slice, purpose and destination. The adapter cannot widen it. |
+| `Scan::close(pending, closing_view, access) -> Validation` | Check exactly the supporting observations. A checked link and a checked set have different preconditions. On a cut return an unconfirmed checkpoint. A proved change takes precedence. |
+| `Checkpoint::{retained_bytes,progress}` | Expose charged size and the comparable layout, phase and first unpaid substep to the pass store. Never keep a borrowed slice or a raw target window across a pass. |
+| `apply_scan(validation, module) -> ScanAssessment` | Carry observations, private row and set proofs, typed losses and scheduling state together. Only the observer supplies policy, makes a carry decision and projects public fields. |
 
-Use private constructors for checked pieces and proofs. A subject carries an
-opaque view/generation token from the observer, namespace, held-file stamp,
-mapped key and per-range proof. Validate the token again on closing. Pass
-only the existing identity owner's verdicts across the boundary. Device
-values in the descriptor and maps domains are never interchangeable.
-The adapter supplies the existing export facts once. The shared decoder
-uses `pkcs11-module` layouts and ordinals, returns typed rows and source
-dependencies, and leaves application names, public paths and semantic
-scoring to their current owners. Existing exact/live getter decoders may
-call the common layout primitives. A live return has its own authority and
-never becomes an implicit permission to scan surrounding bytes.
+Use private constructors for checked pieces and proofs. A subject identifies
+the original view, request and image evidence, mount namespace, held file
+and change stamp, mapped key, layer, target and page geometry. Check all
+of them on use. A live return has its own authority. It can reuse
+`pkcs11-module` layouts and ordinals without authorizing any scan around it.
 
-`Access` is the single cold-path seam to the existing memory reader and
-budget. Use a fixed set of concrete PKCS#11 records. No shared crate
-needs a provider trait. A manifest-only build can still parse manifests
-without enabling `identify`. The observer adapter owns the credit and
-its permits, so the manifest needs no new direct credit dependency.
+Use concrete PKCS#11 records. No shared crate needs a provider trait.
+Manifest-only parsing stays available without `identify`. The adapter
+retains the grant and its permits. The manifest needs no new direct
+credit dependency.
 
 ## Eligibility and copy accounting
+
+### Meter the input before parsing
+
+The [snapshot route](../../../src/discovery/scan/cache.rs) at 27–66
+already bounds successive reads. Lines 94–130 of the other route estimate
+table bytes before trusting a bounded parse. The
+[header probe](../../../crates/manifest/src/elf_tables.rs) at 534–566
+can lose a partial count. The [raw reader](../../../crates/manifest/src/elf_rawscan.rs)
+at 33–39, 203–216 and 593–687 includes direct reads outside its adapter.
+A retention ceiling or a proof-hash meter cannot enforce the I/O window.
+
+* Route metadata, EOF checks, header and retention probes, retries,
+  ranged and scattered fetches, section-name windows, contiguous
+  fallback, snapshot and final stamp through one held-file input.
+  Each native attempt has a fresh permit. The remaining object and pass
+  allowance clips every data call. Settle moved bytes at return, before
+  interpretation, including on partial or later failed operations.
+  Keep the existing interruption bound. No unlimited reader parameter.
+* Track physical bytes, logical table work and hash work separately.
+  Preserve header and span gates. A reservation for a parse is neither
+  a physical read nor a refund for one. Keep one proof meter for the
+  open across all legs. Settle every exit. A fallible name lookup
+  yields `Excluded`, `Clear` or `Unknown`. A required unknown GOT or
+  other metadata exclusion cannot license an anchor. Denial, stop,
+  unknown proof and read fault cannot become a fresh fallback.
+  A genuine format-path decline may use the remaining credit only.
+* Resume a cut using owned, charged parser state, file ranges already
+  supplied, next offset and the original meter balance under the same
+  checked open. Keep only the bounded file input required by that parser.
+  Key pre-selection work by the held candidate and view under the same
+  history and retention limits. This grants no authority over a winner.
+  If that state cannot be kept or proved, report the specific refusal.
+  Never retain a borrow, restart a paid prefix at each yield, or combine
+  stamps. File change discards the partial parse.
+* Screen hints, hooks and getter eligibility with the existing evidence.
+  Resolve copy-up and **re-screen the winning file** before building
+  regions and the ordinal index. Reuse its accepted parse. The normal
+  screen must still prove all its existing exports and refusals.
+  Discarded candidates and metadata-only requests incur zero region
+  builds. Share immutable facts by validated unique file stamp, layout,
+  requested export set and geometry, with before/after pin checks.
+  Charge shared storage once and each reference and use. Preserve
+  [nonunique-file restrictions](../../../src/discovery/scan/cache.rs)
+  at 1636–1664, including refusal caching. Never share process words.
 
 ### Normalize once per held-file version
 
@@ -201,13 +246,62 @@ Apply these rules in order.
 
 Use the LOAD's file-to-virtual translation to check allocated claims.
 A virtual overlap alone cannot grant a read. Non-allocated sections
-give file evidence only. Keep file offsets and virtual addresses separate through
-normalization. A shared file page can appear in more than one LOAD.
+give file evidence only. Keep file offsets and virtual addresses separate
+through normalization. A shared file page can appear in more than one LOAD.
 When evidence disagrees at the same actual byte, uncertainty wins.
-Use sorted endpoint counts and interval lookups in each domain, never
-a section-by-LOAD product. Classify header fields only. An ELF layout
-is evidence for the scope of a heuristic, never proof that the contents
-are meaningful pointers.
+Keep sorted indexes in both domains. Preserve LOAD associations by interval
+lookup. Avoid expanding the active set at every endpoint. Classify
+header fields only. An ELF layout limits the scope of a heuristic.
+It cannot prove that the contents are meaningful pointers.
+
+### Bind the original file at every contributing range
+
+The [group guard](../../../src/discovery/scan/witness.rs) at 844–970
+screens candidates. It can accept a missing identity, skip an unavailable
+check or remember a single witness. It cannot issue `Bindings`. Keep
+that cheap screen and the pin fallback's existing contract separate
+from authorization to read. After selection the identity owner takes
+four steps.
+
+1. Verify the held file, mapped key in the **mapped** device domain,
+   stamp, scope, layer and view. A `WholeKey` proof requires positive
+   evidence that the mapped key identifies this one original throughout
+   the group, with no contradictory range. Reuse
+   [`MappedFile::key_is_identity`](../../../src/discovery/identity/file_proofs_keys.rs)
+   at 122–127 and 162–186 on the winner's current self-mapping. This
+   checks the mapped identity **and** the restricted filesystem set.
+   Require the live pin throughout. Neither `may_retain` nor the
+   [FD uniqueness predicate](../../../src/discovery/identity/file_proofs_identity.rs)
+   at 194–215 suffices for a Btrfs maps collision or overlay copy-up.
+   Unknown filesystems, nonunique keys, split device domains
+   and possible mixed originals require the next step.
+2. Otherwise preserve the exact range and result for each occurrence.
+   Compare the existing per-range file identity to the winning descriptor
+   in its own domain. Where equality cannot distinguish originals require
+   the existing authorized original-file proof for that range. Batch the
+   eligible executable ranges per held candidate through the
+   [existing witness](../../../src/discovery/overlay_witness.rs) at
+   683–720 and 930–952. Keep individual answers and the eight-query
+   limit, including lower candidates. A single success cannot cover
+   the rest. No new kernel query for non-executable data or names.
+   [V2](../../privacy/allowlist-v2.md) at 29 limits that kernel evidence
+   to executable joins. If userspace evidence cannot establish a
+   non-executable original, leave it unproved.
+3. Issue `Bound(winner)`, `Other` or `Unproved(cause)`. A proven
+   stranger retains the existing rejection. When the copy-up protocol
+   independently proves different originals, use separate held files,
+   facts and groups only where the existing layer contract supports it.
+   Never combine them. An ambiguous group that cannot be separated
+   refuses. Keep unproved relevant ranges in the inventory as debt,
+   outside readable slices. No placement, name, same-provider anchor or
+   target proof follows from a skipped or missing check. Preserve
+   separately pinned dependency targets and their own identity rules.
+4. Repeat the required bindings against the same winner on replay and
+   close, even for equal map records. Keep executable kernel evidence
+   pass-local. Renew it through the authorized owner when required.
+   No pathname reopen of an already held object. Retain the scoped
+   overlay module with its `original_file_unproven` gap. Scheduling can
+   finish with no unfinished cursor while verification remains false.
 
 ### Project into one admitted view
 
@@ -220,12 +314,20 @@ to the same proven provider in that view before it contributes.
 | File region and observed mapping | Decision |
 | --- | --- |
 | Described data in a file-backed LOAD, including a non-executable LOAD now mapped executable | Every readable occurrence participates, including R, RW, RX and RWX. A present unreadable occurrence is owed and fails closed, even when another address is readable. |
-| Ordinary file-backed readable non-X mapping outside executable LOAD bytes | Preserve the existing data scan, including the zero-filled portion of the final file-backed page and ordinary data without section descriptions. Never replace process words with file bytes or zeros. Positive instructions and conflicts stay excluded. |
-| Current X over an ordinary LOAD | Apply the same structural trust rule as for an executable LOAD. Only described data can add reads. Skip proved code and trusted fill. Undecidable parts keep a gap. Do not extend into rounded pages or infer data from `PF_W`. |
-| Executable LOAD mapped without X | The same executable-load classification applies. Its readable data pays the obligation exactly once. Removing X does not turn its instructions into data. |
-| Unreadable described portion, or an executable LOAD with unresolved claims | Record the affected gap, retain independent proved pieces. Neither a permission override nor a read through a non-readable mapping is allowed. |
-| No relevant LOAD claim | No new X read. Preserve the ordinary mapping-only baseline for a valid header with no LOADs, including its empty-data control. A missing section table **on an executable LOAD** is a different case. |
-| Loader hole, foreign or unproved object, anonymous continuation, instructions or trusted fill | End the run. Never fetch across the break. Exclusions themselves owe no fabricated object. An interrupted required claim or failed identity proof still owes its own gap. |
+| Ordinary non-X file-backed data | Include sectionless ordinary LOAD bytes and the file-backed part of the virtual zero tail on the last page up to `p_memsz`. Read process bytes only. An inaccessible occurrence of the same potential data owes `UnreadableCopy`. Do this before filtering on readability. |
+| Current X over an ordinary LOAD | Apply the executable structural rule. Only described data can add reads. Skip proved code and trusted fill. Undecidable parts keep a gap. Do not extend into rounded pages or infer data from `PF_W`. |
+| Executable LOAD mapped without X | The same executable-load classification applies. Its readable data pays the obligation once. Removing X does not turn its instructions into data. |
+| Present unreadable data including `---` and `--x`, or unresolved layout | Keep the specific debt, even beside a good sibling. Never override permissions. An undecidable executable region has layout debt even without a known data claim. |
+| No LOADs in an otherwise admitted header | Preserve ordinary non-X mapping-local data and the executable-only no-table control. No new X read. Do not assume placement across mappings. A sectionless executable LOAD is a different case. |
+| True hole, unmapped anonymous continuation, foreign or unproved object, instructions or trusted fill | End the run. Do not fetch these bytes. A missing required extent or failed binding still owes its own gap. |
+
+Apply the exclusions first. A present ordinary file-backed intersection
+with potential data has the same obligation when readability disappears.
+A virtual zero tail never creates file bytes. For a mapped final page
+derive its position from the associated LOAD and the actual mapping,
+limit it to the page and the virtual zero interval, and preserve the
+existing anchor exclusions. No scan into anonymous BSS. Proved instruction
+and fill exclusions apply in both permission directions.
 
 Treat mapped file data and coverage as two checks.
 
@@ -260,13 +362,50 @@ loader instance is no evidence of loss. Never infer namespaces or extra
 loads from this bookkeeping. Keep the existing separate
 `duplicate_exec_load_count` and ambiguity rules for calls.
 
-A run joins the next eligible piece **only** at the previous exclusive
-end in the same subject. Preserve the translation of each piece. File
-offsets can jump or reverse. They neither require nor allow a join.
-Reject contradictory overlapping maps at the parser boundary. Overlapping
-*claims* within one valid mapping simply partition its bytes. Stop at
-any ineligible byte. This rule identifies possible objects. It makes no
-claim about a shared relocation history.
+### One placement per candidate
+
+Address adjacency is necessary. It says nothing about which copy
+continues the object. Preserve the underlying LOAD index when normalizing
+file intervals. For a candidate, require consecutive eligible addresses
+in one bound subject **and** at least one common image placement across
+its entire support.
+
+* Split at every change of mapping, eligibility or possible translation.
+  For runtime byte `a` and checked file coordinate `f`, a covering LOAD
+  supplies virtual position `vaddr + (f - offset)` and candidate bias
+  `a - virtual_position`. Use checked widened signed differences,
+  target-address limits and the loader's page congruence. A final-page
+  zero piece continues its own LOAD's virtual position only. Keep the
+  actual per-piece translation. Check the whole interval under the
+  plain-layout rules, including its exclusive end.
+* Starting at the first piece, intersect those feasible biases with
+  every next piece. Equivalently try each distinct initial bias lazily
+  and check the implied virtual intervals against the sorted LOAD index.
+  One common bias suffices if all read and exclusion decisions agree.
+  Divergent eligibility stays unknown. Pairwise matches can be wrong for
+  `{p}, {p,q}, {q}` because the full intersection is empty. Never pick
+  an arbitrary LOAD.
+  For the no-LOAD control use only the original mapping as a local
+  placement. A single span may cross any number of read boundaries.
+* Require this proof for the complete table decision, including history
+  from the header through any late ordinal, extension and refutation,
+  and independently for all three words of a triple. Recheck on replay.
+  An interface may point to a separate table placement in the same
+  proven subject. A function target can be in a dependency.
+  Neither one must share the source bias. Link by actual address only.
+* Equal repeated file pages in one ordinary LOAD have different biases.
+  A backward file jump into a different LOAD can have the **same**
+  bias. Test both. A nonempty span without a common placement cannot
+  supply a joined row or be silently shortened into a trusted prefix.
+  For a plausible crossing whose required support cannot be established
+  keep `PlacementUnproven`, preserve independent rows and deny set proof.
+  A boundary alone, without a candidate or missing evidence, creates
+  no loss. Distinguish a real end from unresolved support or a cut.
+
+Use this check on candidate support, never to merge whole mappings or
+to remove an address occurrence from the scan. A failed candidate leaves
+later starts eligible. Consistency does not prove common loader origin.
+Reject overlapping map records at the parser boundary.
 
 ## One window and two logical sweeps
 
@@ -277,7 +416,7 @@ is a protection or read boundary. Dots mark bytes outside the run.
 eligible memory       ... V a b | c d e f ...
 actual addresses          consecutive
 source offsets            left    right
-table starting at V       use both translations
+table starting at V       check both translations and common bias
 interface at b                b   c d
 hard break at the bar     no cross-boundary candidate
 ```
@@ -295,8 +434,8 @@ hard break at the bar     no cross-boundary candidate
   file offset, then try all distinct matching ordinals in the original
   order. This inverts the [current expansion](../../../src/discovery/scan/decode.rs)
   at 1001–1045. It avoids materializing every export at every alias.
-  Keep header exclusion and anchor-word
-  exclusion independent, including when their file translations differ.
+  Keep header and anchor-word exclusions independent, including when
+  their file translations differ.
 * Use `L = table_bytes(layout, 104)`, at most 840 bytes for LP64 or
   420 for ia32. An anchor can need `104 * word_bytes` of history.
   A header can need the rest of `L` ahead. Reserve both margins inside
@@ -310,114 +449,282 @@ hard break at the bar     no cross-boundary candidate
   Slide only past the lesser of the table and triple frontiers. At a
   real end drain the remaining possible starts. At a hard break clear
   both margins. This works even if a read supplies less than one word.
-* A fragment with no more **eligible** bytes is a true end. A chunk edge,
+* Only a proved end of eligibility is a true end. A chunk edge,
   short supply, time slice or exhausted allowance is a pending decision.
   Distinguish the existing mislabelled 3.x, unknown-version and proven
   short-prefix rules from an unpaid tail. Never downgrade a previously
   full row on a short read. Preserve null slots, strict tail refutation,
   count-only evidence and the exact 67/68/92/104 catalogues.
-* Reconcile candidates across the run, including overlaps straddling a
-  cut. Preserve validated-before-anchor priority, greater usable extent
-  and earlier address for ties. Keep the existing same-base extension
-  behavior and index remap. A provisional prefix cannot eclipse the
-  better full row on resume. Resolve each target using the complete map
-  index. A function may validly point into a dependency. Record every
-  source piece and every target used, including evidence for a tail
-  decision. `file_offset` names the header word alone. It never licenses
-  arithmetic across the seam.
-* For each paid batch process table triggers before interface triggers
-  over the same bytes. Advance two logical frontiers. Link the three
-  actual words by exact table address in this subject, with the established
-  first-duplicate rule. Index provisional links by source address and
-  remap against final tables. An early triple with a possible later
-  target owes a link check even in a single-pass scan. Keep only a
-  bounded ordered set of **source addresses** for deferred checks.
-  Once tables settle, re-read each owed triple through the same pieces,
-  re-resolve and deduplicate, then retire it. A fully checked nonmatch
-  adds no interface. A refused check is still owed.
-* If the pending set cannot reserve retained bytes, save the earliest
-  unresolved interface start and use a charged streaming interface
-  pass from there after tables settle. Drop only the hints covered by
-  that replay. This replaces repeated linear searches and keeps dense
-  input bounded. Mark the phase once, with its own progress, so a full
-  set cannot send the pass back to its beginning again. If even the
-  checkpoint cannot be admitted, report the existing retention failure.
-* Keep the current [name rule](../../../src/discovery/scan/decode.rs)
-  at 1382–1415 and 1634–1674. Only for a linked triple, classify a null pointer
-  or read a bounded name in an eligible readable, same-object, absolute-path
-  mapping. Null costs no read. Stop at that first mapping, NUL or 64
-  bytes, in calls of at most 32 bytes. Keep `unreadable` on a split name.
-  A budget stop has its own effect on completion.
 
-### Replay, closing and retirement
+### Keep the derivation through final ordering
 
-The scanner owns one resumable position per phase, expressed as a mapping
-ordinal, position in its eligibility list and first undecided word or
-substep. Save pending charges and completed decisions separately. A short
-positive read advances by the returned length only. A recoverable cut
-parks the first undecided start. Restore at most the needed history and
-lookahead, re-read and charge it, never count the logical start twice.
-No concatenation of bytes from different passes. Revalidate earlier
-committed candidates before using them. If a candidate cannot fit even
-as one minimum decision in a fresh grant, report the exact exhausted
-resource and let later work proceed. Never spin on an inadequate grant.
+`CandidateProof` is private. Record the start, layout, placement support,
+header version, optional declared extent, offered extent and why it
+ended, usable length, nulls, resolved entries, unpinned facts, and the
+first decisive tail failure with its ordinal. Keep two derivations.
 
-1. Bind progress to pinned process generation including exec, view and
-   mount namespace, held descriptor identity and stamp, mapping identity,
-   target ABI, page geometry, relevant layout and dependency fingerprints.
-   Include X, non-X and unreadable ranges, permissions, offsets and
-   relevant path state. Compare actual records. A digest can accelerate a
-   mismatch or report progress. It cannot prove identity. Retain the
-   existing restrictions on [cursor key creation](../../../src/discovery/scan/cache.rs)
-   at 1442–1460.
-2. On resume, distinguish work staged before validation, validated partial
-   work and completed work. Re-acquire dependencies for unvalidated rows.
-   Recheck cached declared table extents, the actual triples, links and
-   name decisions. Preserve the existing single admitted positioned call
-   per replay read. A changed extent, target, flag or name invalidates the
-   dependent result. Inconclusive reads keep the saved work unconfirmed.
-   Re-read through a real eligible extension when one exists. Limit the
-   physical request at a known hole even for a cached prefix. The
-   [legacy replay test](../../../src/discovery/scan/tests/resume_matrix.rs)
-   at 1035–1045 currently requires a request past that hole. Resolve that
-   specific contract before switching reads.
-3. Completeness belongs to a **scan episode**. It covers the observations
-   made during that bounded traversal. Replaying a receipt for the same
-   episode retains the original scope and rechecks positives. A new
-   requested examination, including a rescan for missing tables or changed
-   evidence, must sweep for additions and previously absent starts even
-   with identical maps. A completed cursor alone cannot prove current
-   absence or uniqueness. Mark a new examination explicitly at its
-   scheduler entry. A budget continuation stays in the same examination.
-   Metadata refresh and repeated rendering do not start a deep scan.
-4. Keep first-empty confirmation, held-view release and
-   `tables_reprove_below` debt. Track the reproof frontier separately
-   so paid progress survives another cut. A changed table set reopens
-   affected interface work. Compare the entire selected group on closing,
-   including additions on **positive** scans, and all dependencies on
-   both ordinary and replay paths. A changed generation, mapping, target
-   or proof defeats a simultaneous stop. Invalidate the affected cursor.
-   A resource-starved closing check may keep only the current explicitly
-   allowed count-only rows with current generation proof. Never use
-   those to infer absence, completeness or semantic authority.
-5. The pass owner retains scheduling, oldest-unfinished fairness,
-   generation retirement and existing cache admission. New layout,
-   removal, replacement, exit and exec retire incompatible state.
-   Keep the completed-first eviction policy. Never overwrite an
-   unfinished cursor, confuse churn with progress or drop an unresolved
-   gap because a cursor could not be stored. Update progress comparison,
-   retained-byte accounting and stop attribution together.
+* `Direct(surface, strict_tail)` for a validated version walk, including
+  a known prefix for a future minor or an observed short legacy prefix.
+* `Anchored(ordinal, limit, definition, header_check, word_check)` for
+  recovery by an own executable definition. Recheck that exact position,
+  source translations, both metadata exclusions and export ownership.
+  Use the catalogue ceiling 68, 92 or 104 selected by the ordinal
+  and the actual available words. A declaration can be absent or
+  shorter than this independent recovery. Ordinal 103 can support 104
+  slots even with an unknown major or a legacy header.
 
-The smallest restartable decoding step is one start with its required
-source window. It needs at most one table extent in either direction
-plus the charge for the next check. Carry a slot index and already
-validated **typed** partial evidence for a dense candidate. Re-establish
-the examined words and their targets under the replay rules before
-continuing. Reserve the next step before optional read-ahead. If the
-grant cannot cover even its necessary re-read, make one insufficient-grant
-decision and yield to the next subject. Distinguish that condition from
-normal exhaustion late in a pass. Never spend the next pass redoing a
-paid sort or a growing prefix of positive rows.
+One decision routine handles new, staged and completed inputs. Replay
+reconstructs the **evidence required by the derivation**, including the
+declared tail when applicable, through the same bounded pieces. A version
+lookup or the string `known_prefix` cannot recover it. The published file
+offset denotes the header only. Re-evaluate the exact witness on changed
+inputs. Retire a divergent row, its exclusions of other candidates and
+dependent links. Loss of a proof never promotes the weaker interpretation.
+
+Settle competitors in total order within the subject. Rank direct before
+anchored, then greater usable byte length, then lower address, then
+canonical trigger and ordinal order. Collapse actual duplicates at one
+start, keeping the strongest proof. Keep independently anchored same-start
+extensions alongside the stronger prefix. In priority order, reject a
+different-start overlap **only against a final survivor**. In the chain
+A overlaps B, B overlaps C, A disjoint from C, C above B above A,
+keep C and A. Return A then C. B supplies no link and never suppresses A.
+Sort survivors by address with priority breaking ties. Rebuild all old
+indices from their original proof identities. A fresh address lookup uses
+the first survivor at that exact address.
+
+Store charged candidates or compact pending anchor references until
+higher-priority outcomes are fixed. An anchor with a proved upper bound
+already covered by a final winner can be skipped. An undecided rival
+cannot justify skipping. Use a paid ordered index of survivors, avoid
+a scan of all prior rows per decision, and apply existing admission and
+retention bounds. A cap cannot change precedence. Keep an unresolved
+competition incomplete and ineligible instead of selecting a convenient
+winner. Test the aliased-export budget as well as the three-row chain.
+
+### Resolve interfaces after tables settle
+
+Visit triple starts alongside the table sweep, in source order. Check
+three real words and the whole placement. Preserve full-width flags
+including values beyond the two fixture cases. Leave flag policy to
+the existing consumer. Filter the target to an aligned possible start
+in eligible data of the same subject. Preserve any failed resolution
+needed to justify exclusion. Neither validity nor
+invalidity of the name is inferred here. Even an earlier target may
+lose to a later table. **Defer name I/O and final interface admission
+until winners and indices are fixed.**
+
+1. Keep ordered, unique source starts only, including forward references,
+   in the charged hint store. A fully checked nonmatch has no interface.
+   Match to final table starts, re-reading owed triples on the same
+   bounded pieces. Link and deduplicate in source order. Rejected targets
+   cost zero name reads. Retire each paid start once.
+2. Combine overlapping or adjacent windows within an eligible piece.
+   Coalesce a small intervening gap when processing its extra bytes costs
+   no more than a saved request. Compare sparse and streaming work for
+   the remaining range using the same cost model below. On a tie choose
+   fewer calls. When streaming wins or hint storage fills, keep the
+   earliest unresolved start, drop only hints covered by that suffix,
+   and stream the interface pass once from there after tables settle.
+   Persist the choice and next unpaid start. Never return to sparse mode
+   within that suffix. Skip all deferred I/O if there are no surviving
+   tables and the set is settled.
+3. For the estimate use checked counts of clipped calls, bytes, examined
+   words and lookups. Price calls at the admission unit, converted bytes
+   at the existing per-call `ceil(n/32)` and swept words at their work
+   units. Compare physical bytes separately against available credit.
+   The estimate selects a traversal only. A refusal still parks the
+   owed start. Settle actual calls at the adapter. Keep sparse and
+   streaming **deferred** reads in the same charge class. A read spanning
+   pieces still requires one bounded call per piece or shorter supply.
+
+Keep the [name limit](../../../src/discovery/scan/decode.rs) at 1382–1415
+and 1634–1674. Only a selected triple can request a name. Use an admitted
+readable same-original mapping with an absolute path. Stop at its first
+boundary, NUL or 64 bytes, in calls of at most 32 bytes. A null name
+costs no read. A disallowed or foreign address gets no read. A completed
+bounded split or lack of NUL yields `unreadable` without read debt.
+A positive short read advances and may still reach NUL. Zero or error
+before the bound leaves an observed triple with a failed classification,
+typed read debt and no exact link. Retry only on the next authorized
+re-examination. A renewable budget cut parks that decision for replay.
+Recheck the range on closing without another name read. A new replay is
+a separate operation. Keep null, foreign, truncated and unreadable
+names distinct from an exact standard name. None can grant exact
+linkage.
+
+## Closing a scan episode
+
+### Record the inputs to both positive and negative decisions
+
+Before discarding a plausible start, ask which fact ruled it out.
+A missing mapping can be the **only** reason a second 2.x table failed.
+A non-executable pointer can justify `extension_impossible`. Neither
+fact occurs in the surviving entries. Retaining those entries alone
+cannot support a claim about the set of tables.
+
+* Keep one ordered interval and gap index per observed view. Save
+  charged dependencies on the complete group, source pieces, target
+  resolution and pin, ordinal ownership, exclusions, lookup failures,
+  tail boundary or refutation, triple, name decision and final ranking.
+  Include unsuccessful checks of candidates that could change the result.
+  For a conjunction one decisive failure suffices while that failure
+  remains valid. An alternative recovery path needs its own decision.
+  Reuse the group comparison for local negatives. For example, a word
+  outside all eligible table starts cannot become a link just because
+  an unrelated mapping changes. Likewise only an own executable
+  definition can trigger an anchor. Avoid an external dependency or
+  saved source position per ordinary rejected word.
+* Record interval IDs with the relevant predicate and bounded source
+  position (start, ordinal or triple field). Distinguish unmapped,
+  non-X, unusable path, unbound, unpinned and refused. Never store
+  arbitrary rejected words. Intern common intervals and gaps. An
+  unchanged interval proves the same resolution for the observation.
+  If a referenced negative interval splits or changes, recheck the
+  decisive input from its permitted **source** and resolve it against
+  the new index, or invalidate the affected decision. An unrelated
+  change that still leaves a hole at the queried point must pass.
+  Never follow a rejected pointer. Failed access or exhausted work
+  is unknown, never negative evidence.
+* Compare the entire selected group for added, changed and removed
+  occurrences even on positive scans. Compare all relevant predicates,
+  held stamps and range bindings on fresh close, staged use and completed
+  replay. Compare actual records. A digest only accelerates rejection.
+  Apply the comparison to all plausible candidates, including the
+  failed ones on which a winner or a sole-table claim depends.
+  A stop does not erase a known change. An uncheckable fact, including
+  lost dependency storage, denies all grants needing it and carries
+  a named gap.
+* A changed rival, lost link, newly viable tail or disagreement
+  invalidates the dependent decision, ordering and link map. Reopen
+  that work or require a new examination. Never recertify from an
+  unchanged good row. Keep unrelated checked rows. No atomic snapshot
+  or detection of every in-place change between samples is claimed.
+
+### Identify the request and its image
+
+The observer distinguishes `Fresh`, `Continue(request)`, explicit
+`Confirm` and `Replay(request)`. A fresh deep scan, including a retry
+for absent tables, sweeps for additions even with identical maps.
+A first empty still needs the independent unheld confirmation where
+required. Presentation alone does no scan. A metadata refresh never
+starts one. An old receipt describes its observation interval only.
+
+| Route | Sufficient continuity and action |
+| --- | --- |
+| Scoped Inventory with an already bound native image | Require an independent expected `BoundImage` and fresh `ImageCheck::Exact` on the retained pin in the same live domain at opening, every resumption and publication. Use the [existing guard](../../../src/discovery/inventory/image_guard.rs) at 47–101. Query failure, loss of provenance, retirement or domain revocation withholds reuse. A verified transition retires the old state. |
+| Other routes, including PID, Detailed, scan-only, pre-binding, helper-free inspection, and any route without that query | Keep the existing single-bracket observation with original process, view, namespace, held memory source, maps and closing generation checks. It is not an exec token. Use no new kernel reads. Across a cut the cursor can schedule work and recover individually rechecked positives, but absence, exclusion of rivals and uniqueness cannot cross as current evidence. Require one fresh examination within a valid bracket for those claims, otherwise report `ImageUnconfirmed`. |
+| A held view or an executable path sample | Preserve holding and release rules. Neither establishes the native image by itself. A changed executable is a veto. Equal names, PID, start time, pidfd liveness, binder history or maps cannot prove continuity. |
+
+This follows the [image contract](../../../src/discovery/inventory.rs)
+at 70–105. Do not retain a successful guard answer for later use.
+If a same-path exec is unobservable on the second route, a rival behind
+a frontier must still be found on the fresh examination or leave a
+visible unconfirmed set. Rechecking an individual link after a cut
+also needs fresh evidence for competing local starts that could
+displace its table. If those checks cannot close together, keep the
+link observational. No restart loop when that examination cannot fit.
+Invalidate lost or replaced subjects, including all pending links.
+Use the existing explicit lifecycle evidence for retirement.
+
+### Progress, validation and publication
+
+Advance three separate stages. A checkpoint records the immutable
+subject key and request, phase, first unpaid start or ordered index
+position, slot or resolution substep, validation position and outstanding
+causes. Keep first-empty, held release and `tables_reprove_below` debt.
+A change of key or a retry without new paid work is never progress.
+
+Wire the same positions into [the resume history](../../../src/discovery/scan_pass.rs)
+at 184–232, 411–474 and 520–575. The old sweep positions and row count
+cannot distinguish validation of A from validation of B. Give each
+finite stage an ordered position, including file input, projection,
+ranking, deferred work, validation and ready-to-close. Commit only
+completed steps, including any safely retained partial step, against
+the same work identity and layout. The high-water mark cannot retreat.
+Count a stage transition only when its required work has settled.
+Keep the existing first-arrival, eviction, completion and churn rules.
+A new attempt number, a comparison after a cut, an invalidation, an
+alternating layout and a return to a covered prefix cannot earn passes.
+The request ID scopes proof reuse and cannot reset covered ground.
+An explicit scan can use its own scheduling opportunity. If a previously
+completed layout needs several windows again, use ordinary scheduled
+visits within the new request or report it unconfirmed. Never promise
+a further automatic pass on already covered work.
+
+1. **Acquire.** Advance the file parse, indexes, both sweeps and ranking
+   under the existing limits. Before optional read-ahead, reserve what
+   the next step requires. On a cut keep typed partial decisions and
+   the first unpaid input. Restore only needed history/lookahead into
+   the bounded buffer. Check any partial candidate against current
+   input before extending it. No mixed-pass raw word. Charge comparisons
+   and every read. A new decode, even for an already admitted identity,
+   always pays its window decode and entry charges. Only the retained
+   cardinality charge may deduplicate.
+2. **Validate.** On receipt replay or use of unconfirmed work, run the
+   original derivation again with current eligible extent, dependencies,
+   triple and name classification. Pay every actual decode. Commit
+   each completed validation as private typed evidence for this request
+   and image only. A successful check survives the next cut as work
+   done, never as independent permission to publish. Do not start the
+   validation queue again at A when B is first unpaid. Keep completed
+   and unvalidated ranges distinct. A change discards affected decisions.
+3. **Publish.** Close the observation with fresh group, bindings,
+   dependencies, generation and applicable image checks. For a carried
+   positive validated in a **previous** window, first compare the
+   current permitted support against that exact typed decision. Use
+   the same field and resolution rules in comparison mode, including
+   every relevant slot, anchor, exclusion, tail, triple and name.
+   This mode can only confirm equality or refuse. It cannot emit, extend,
+   rerank or decode a new row. For a carried decisive rejection of a
+   plausible rival or a refuted tail also compare the permitted source
+   field and require the same rejection. A new interpretation must go
+   through normal validation. Pay physical reads and comparison work.
+   Any novelty requires normal decode admission. Reuse an observation
+   made in this final bracket, including its single name check. The
+   closing maps comparison itself never rereads a name.
+
+A publication check is indivisible **only for the dependencies of the
+claim being issued**. Before starting it reserve a fresh bound for
+required carried comparisons and the closing work from the
+existing allowances. Include any closing maps, stamps, bindings,
+collection, deadline and image checks. Use actual clipped lengths and
+the existing maps bounds, never a speculative reservation of the entire
+maps cap. Settle the actual work. If the observed view grows beyond
+the reservation, refuse or yield at the real limit. A cut at closing
+preserves the paid validation positions. Retry the final check in a
+fresh bracket. Never carry half a closing verdict forward. A link can
+close independently when only unrelated coverage is unresolved.
+
+For example, with two rows A and B and links L and M, allow one table,
+its entries and one interface per window, with room for comparison and
+closing. Validate A and L, then B and M. Force a cut before closing.
+In the next window compare A, B, L and M, then close. Admission counts
+for these three validation windows are `(1,1), (1,1), (0,0)`. Reads
+and comparison work in the third window are nonzero. A changed A while
+B was pending prevents that publication. No fresh authority follows from
+a stale comparison. Exercise this with exact image continuity and with
+the unconfirmed route separately.
+
+If a fresh allocation cannot fit one necessary step or even a complete
+final comparison for the claim, retain independent observations and
+report the precise limit once for this request. A whole-set proof
+requiring more I/O than one fresh window stays unconfirmed. Treat an
+unkeyable cut ([key admission](../../../src/discovery/scan/cache.rs)
+at 1442–1461), failed mandatory storage and impossible fresh grants
+as distinct outcomes. End that scheduling obligation, keep the loss,
+let the following small subject run and wait for changed inputs or an
+explicit request. Late-window exhaustion alone is renewable. Never infer
+impossibility from an expired deadline or the remainder of a spent pass.
+If the same closing work hits repeated short supplies or deadlines
+without advancing, file that actual stop. Do not earn another automatic
+pass for the same ground. No claim of convergence under endless churn.
+
+Limit even a cached prefix request at a known hole. Recheck a real
+readable extension through its last eligible byte. The
+[existing assertion](../../../src/discovery/scan/tests/resume_matrix.rs)
+at 1035–1045 requires a request beyond the hole. Obtain the specific
+ruling before changing it. Keep every result and refusal twin.
 
 ### Minimal state across passes
 
@@ -453,19 +760,81 @@ stop and finished clear.
 | --- | --- |
 | Out of scope, metadata only, synthesized or module-only | Unattempted. No invented scan or absence. An open, access, unsupported ABI, pin or identity failure keeps its existing separate refusal. |
 | Valid no-claim or code-only scope, or all data examined, no table | After any required confirmation, verified absence within the scan's scope. Use the existing no-table row where applicable. A verified absent hint retains its distinct reason. |
-| Described range missing, unreadable occurrence, unresolved executable evidence or conflicting claim | `MissingExtent`, `UnreadableCopy`, `LayoutUnknown` or `ConflictingClaim`. One subject-truncating gap per distinct loss. Keep independent validated rows. Attempted, stopped, unfinished for a started scan. No absence. |
+| Required described range missing, unreadable potential data, unresolved executable evidence or conflicting claim | `MissingExtent`, `UnreadableCopy`, `LayoutUnknown` or `ConflictingClaim`. One subject-truncating gap per distinct loss. Keep independent validated rows. Attempted, stopped, unfinished for a started scan. No absence. |
 | Actual shortfall after bounded progress, zero, I/O error, arithmetic error | `ShortRead`, `ReadUnavailable` or `RangeInvalid`. File the partial snapshot or range refusal. Never synthesize bytes. Only proven exit changes the zero-read diagnosis. A candidate at a true end still follows the prefix rules. |
 | Work, I/O, deadline, clock, collection, per-object, table, entry, interface or retention limit | Reuse the specific budget, refused-file, progress or history gap. Respect scope of stop. A renewable cut yields. Terminal refusal stays named. No row duplication from both phases. |
 | Bad format, header cap, flooded proof, witness unavailable | Preserve existing distinct refusals. Stable cap/flood refusals remain terminal and cacheable under their own key. They prove no absence. An unavailable witness can withhold finished evidence even when decode work itself has ended. |
 | Held or confirmation owed, no decode stop | Keep the appropriate unfinished state and retry. Preserve the existing one-shot held behavior. Never mislabel a withheld result as an I/O failure. |
 | Inconclusive replay, stale mapping, changed target, lost generation or failed closing maps | `ReplayUnproven`, `MappingChanged`, `TargetChanged`, `GenerationChanged` or `ClosingUnavailable` respectively. Invalidate proved stale state. Preserve inconclusive work only for reproof. Withhold unvalidated absence. |
 | Proved interface with split name, null name or unmatched triple | Preserve the bounded name class on a linked row. An unmatched triple after a complete lookup is a negative candidate. A lost read of the triple itself is a coverage gap. |
+| No common placement for a plausible crossing, or unknown required exclusion | `PlacementUnproven` or `ExclusionUnproven`. Stop that proof, withhold completion, retain independent pieces and mark the loss. |
+| Missing held proof, skipped required binding, mixed originals | Preserve the appropriate identity or `original_file_unproven` refusal. Unresolved copies cannot contribute. An unavailable identity is never an empty inventory. |
+| Failed permitted name read | `NameReadFailed(Zero or Io)`, observed unreadable name, no exact authority, truncating loss. An allowance cut keeps its own reason and pending step. A proved bounded end has no such debt. |
+| Uncheckable negative, missing cross-pass image proof or unstoreable continuation | `DependencyUnconfirmed`, `ImageUnconfirmed` or the specific key, history or resource refusal. Withhold affected conclusions. End a non-resumable obligation explicitly. |
+| Revoked static basis or failed replacement | Count-only or retire as appropriate. Never treat a pending or failed installation as a successful downgrade. Use the existing attachment failure and fail-closed session path. |
+
+### From observation to installed policy
+
+Maintain an internal `ScanAssessment` with per-occurrence observations
+and their origin, independently closed links, optional closed set,
+and unresolved evidence. The exported booleans are **projections**.
+They cannot be inverted into proofs. Use the following inputs to the
+existing [lowering policy](../../../src/plan/build_lower.rs) at 408–449.
+Preserve all other conjuncts, including opt-in, attestation, physical
+identity, ownership, ambiguity, walk, export and forwarding rules.
+
+| Evidence | Allowed use |
+| --- | --- |
+| `CheckedSet(subject, request, rows)` | Needed for sole-complete and static getter-export legs. Includes exclusions of rivals and competing interface claims, every occurrence, applicable confirmation and a successful close. No completion based on a hypothetical finished scan. |
+| `CheckedLink(subject, row, triple, name, target)` | Only the actual verified association may enter the interface leg. Require the exact name, flags, final table and its own complete supporting closure. Unrelated loss stays visible and need not defeat this proof. A rival that can displace the row or alter the publication claim is related. A stale retained association or a never-closed bracket grants nothing. |
+| `MetadataCarry(previous_basis, slot)` | A permission to preserve an existing descriptor **only** on an identified metadata-only restoration of that basis, without new adverse evidence. No fresh grant. Require current custody, same source and table evidence, target, owner, raw rebuilt slot names before restoration, unambiguous eligibility and the existing per-slot checks. No value on first sight, deep interruption, stale fallback, changed dependency, adverse copy debt, replacement or retirement. |
+| `ObservedOnly` | Count or report when otherwise eligible. No static semantics. Manifest and independently verified live-return claims keep their own rules. A scan failure can neither supply nor substitute for them. |
+
+Mint the metadata permission at the actual restore operation. A synthetic
+or partially populated record cannot imply it by omission. Never set
+finished to true to ask what a scan *would* have proved. Factor structural
+eligibility from the proof required to exercise it.
+
+* A row key includes subject and occurrence address. Matching file
+  offset, layout and contents alone cannot rewrite the address of a
+  surviving copy. Prefer an exact match. Keep two simultaneous copies,
+  their own links and tail decisions. Only an observed retirement of the
+  previous occurrence permits remap reconciliation. On remap invalidate
+  old links and extension proof, then use the new evidence. If retirement
+  is unknown, keep both observations distinct and deny affected grants.
+  This changes the input needed by [carried merge](../../../src/discovery/engine/carried.rs)
+  at 208–263, 326–346 and 831–840.
+* Within one view keep checked evidence together through live additions,
+  metadata shells, broad-pool amendments, truncation and retirement.
+  Across views compare normalized claims under the existing ASLR and
+  publication rules. A complete agreeing view may supply its **own**
+  set proof. Never OR its flag onto a different row in
+  [inventory reduction](../../../src/discovery/inventory_coordinator/semantics.rs)
+  at 637–705. Keep link differences by view. Conflicting claims, opaque
+  rivals and adverse debt prevent the affected aggregate proof. A
+  benign agreeing unfinished view supplies no proof of its own.
+  Disagreement stays sticky through later agreement in that reduction.
+* Pass the typed basis through [merge](../../../src/plan/merge.rs) and
+  [exact extension](../../../src/plan/plan_extend.rs), including
+  compaction, pin migration, retirement and index reuse. Intersect
+  carry permissions over all contributing scan claims. Never let a weak
+  claim borrow a stronger one's token. When the last valid basis falls,
+  clear authorization, standard-layout membership and carry. Replace
+  an active semantic descriptor with count-only index zero or retire its
+  target. Preserve the existing count-only manifest optimization only
+  for two genuinely count-only forms. Keep policy freeze on later
+  rebuilds. Restoration needs fresh proof and a policy-permitted
+  installation. Verify the [actual replacement](../../../src/discovery/engine/records.rs)
+  at 1357–1487 including failure, alongside the plan delta and the active
+  descriptor map. If revocation cannot be installed, stop the affected
+  semantic route and surface the loss before accepting more evidence.
 
 ### From proof to the operator
 
-A typed cause owns the decision. Retain the gap's private subject, view
-and class through retry, merge and deduplication. Retire only that
-subject's debt after a matching, checked replacement or retirement.
+Keep one producer and restore of the attempt bit. A typed cause owns
+the decision. Retain the gap's private subject, view and class through
+retry, merge and deduplication. Retire only that subject's debt after
+a matching, checked replacement or retirement.
 An unhinted getter may suppress its benign absence message. It cannot
 suppress a coverage failure or make fresh and replay verdicts differ.
 Keep the [empty-table backstop](../../../src/discovery/engine/scan_orch.rs)
@@ -474,22 +843,6 @@ exports, including held/debt cases. A backstop row describes an unavailable
 table. Its text never grants verified absence. A stopped decode keeps its
 own loss. Preserve separate retry allowances and suppress the old absence
 only when the matching retry is actually owed.
-
-Keep the one producer and restore of the attempt bit. A matching
-metadata shell may carry history but cannot manufacture completion. A
-pure live addition creates no new static proof. New static evidence,
-disagreement, replacement and any unresolved copy withhold the affected
-grant. An agreeing complete view may continue to supply its own inventory
-evidence. It cannot clear a different view's loss or confer its proof on
-that view. In [plan lowering](../../../src/plan/build_lower.rs)
-at 408–425, both sole-table and typed getter-export grants require
-finished evidence. Interface linkage has its own guard. Require the
-actual revalidated link and preserve each leg's existing eligibility,
-physical identity, manifest and attestation rules. Never use an unrelated
-gap to invent or erase that link. Test both merge
-orders, including the [inventory reduction](../../../src/discovery/inventory_coordinator/semantics.rs)
-at 637–705 and [carried state](../../../src/discovery/engine/carried.rs)
-at 146–173 and 326–338.
 
 Map causes once to the current [finite vocabulary](../../schema/observed-profile-v3.schema.json)
 and [projection](../../../src/render/verdict.rs). The unavailable-table
@@ -519,22 +872,45 @@ intersections and `B` eligible readable bytes **counted at each address**.
 Let `N` be aligned words, `V` nonzero potential anchor words, `E`
 the input export facts, `Q` candidate slots, anchor and dependency
 visits, and `T` admitted rows and outstanding link hints. Count path
-and parsed name bytes separately.
+and parsed name bytes separately. Let `U` count actual placement seeds,
+piece checks and competing translations, `C` stored cursors and `G`
+selected groups per pass. These are output-sensitive costs.
 
 | Work | Required bound and charge |
 | --- | --- |
 | Select | Parse and index the opening and closing maps once each per view, `O(M log M)` or better plus path bytes. Use the existing group and target index. No per-section process walk. No target reads for unrelated processes or unselected objects. |
 | Classify | Once per distinct admitted held-file stamp and geometry while cached, `O(H log H)` time, `O(H)` endpoints. Sweep ordered events with active counts. Read no section payload to classify it. Cache hits check stamps and pay for lookup and use. Charge refusals and fallback work too. |
-| Project | Merge file coverage with a sorted mapping sweep. In address order seek the first matching interval per mapping, then iterate overlaps lazily. `O(m log(m+1) + S + m log(S+1) + K)`. A disjoint mapping costs a lookup. Real duplicates can make `K` large. Never allocate a Cartesian product. |
-| Decode | Index anchors by sorted offsets in `O(E log(E+1))` time and `O(E)` space. Stream both sweeps with `O(N + V log(E+2) + (V+Q) log(M+2) + (N+Q) log(T+2))` work. Count actual anchor hits, slot probes, dependencies and overlap visits in `Q`, even failed matches. Charge path comparisons and copying separately. No export-by-mapping expansion or table-by-word walk. |
+| Project | Merge file coverage with a sorted mapping sweep. In address order seek the first matching interval per mapping, then iterate overlaps lazily. `O(m log(m+1) + S + m log(S+1) + K + U log(H+2))` including whole-span tests. A disjoint mapping costs a lookup. Real duplicates can make `K` large. Never allocate a Cartesian product. |
+| Decode | Index anchors by sorted offsets in `O(E log(E+1))` time and `O(E)` space. Stream both sweeps with `O(N + V log(E+2) + (N+V+Q) log(M+2) + (N+Q) log(T+2))` work. Count actual anchor hits, slot probes, dependencies and overlap visits in `Q`, even failed matches. Charge path comparisons and copying separately. No export-by-mapping expansion or table-by-word walk. |
 | Retain | One active read buffer, file facts, mapping/anchor indexes, cursor positions, charged rows, hints and dependencies. No per-byte ledger or full image per copy. Count these fields in file-fact and cursor size before insertion, including retained paths and private names. Budget temporary indexes and teardown too. |
+
+For scheduling, replace [group scans of the cursor store](../../../src/discovery/scan_pass.rs)
+at 1831–1874 with a single charged reduction to the oldest unfinished
+sequence per view and object, including the PID minimum. Snapshot
+ordering once per pass. Key it by the same view/generation and object
+as the actual work. Index pending writes by full subject too. A
+completed cursor is visited at most once in this reduction. Look up
+each group once before stable ordering. Charge construction, updates
+and eviction. If cut, resume ordered construction using the pinned
+store version or maintain the same reduction incrementally on updates.
+Never restart the whole store for every group or sort comparison.
+Budget `O((C+G) log(C+G+2))` work plus charged store changes and `O(C+G)`
+space. No per-pass index may evict unresolved work silently. Keep
+oldest unfinished scheduling and dead-then-oldest-completed reclamation.
+
+For example, 1,000 selected views with 100 groups each and 8,192
+completed cursors can cost 819,200,000 cursor visits before sorting.
+The new model visits at most 8,192 for this reduction plus 100,000
+group lookups. Count scheduling visits separately from matching,
+generation checks and eviction. This is a cost model. Measure both counts.
 
 This bounds the **new scanner**. The pre-existing duplicate-load count in
 `bracket.rs:110–129` includes nested executable-map walks. Do not call it
 per span or cite a linear whole-process bound while it remains. For the
 two callers at `bracket.rs:1368` and
-[attribution](../../../src/discovery/sweep_attribution.rs) at 995, share a
-charged sorted endpoint sweep over executable file intervals, end before
+[attribution](../../../src/discovery/sweep_attribution.rs) at 995, put
+one charged sorted endpoint sweep in `discovery::load_count`. Order
+events over executable file intervals with end before
 start at ties. Track counts per active mapping start and take the peak
 number of distinct starts, with the current minimum of one. Require
 `O(m log(m+1))` work and `O(m)` space. Pin identical multiplicity and
@@ -542,8 +918,8 @@ ambiguity results, including data-only, adjacent, duplicate and nested
 coverage. Keep the count separate from the occurrence index. A stop
 cannot turn an unknown count into one load.
 
-* A full uninterrupted scan reads `B` data bytes with one visit per
-  occurrence. For pieces of lengths `b_i`, healthy bulk calls cost
+* A full uninterrupted bulk pass reads at most `B` data bytes with one
+  visit per occurrence. For pieces of lengths `b_i`, healthy bulk calls cost
   `sum(ceil(b_i / usable_buffer))` plus boundary handling. Record the
   actual bytes and calls for reproof, short reads, interrupted attempts,
   optional interface replay, link and name reads **in addition**. A
@@ -569,15 +945,31 @@ cannot turn an unknown count into one load.
   allocation. The [default Detailed build](../../../Cargo.toml) uses
   2,112 probe slots. Its narrow 512-slot profile and the scan's
   512-candidate limit are separate controls.
-* Before each call check stop, deadline, permit, object remainder,
-  window and piece end. Bound even unsuccessful retries. Preserve the
-  single per-open proof meter and both structural and hash debits on
-  success and error. The pass adapter debits work **once**, then lends
-  that amount as credit. No second allowance. A permit consumes one
-  admitted call. Returned bulk bytes debit `record_window_io` without
-  the collection conversion. Names and replay retain their `record_io`
-  leg. Keep a single operation counter across all pieces, permissions and
-  copies. No charge after refusal, apart from settling actual work.
+
+### One charge ledger
+
+Use the [pass owner](../../../src/discovery/scan_pass.rs) at 2103–2115,
+2314–2355, 2456–2478 and 2746–2768. Account for the following separately.
+
+| Action | Work and collection | I/O and other state |
+| --- | --- | --- |
+| Compute `w` units | One `charge_work(w)` and its collection checkpoint `w`. Any inner stride or credit spends that same allowance. | Includes parse, hashing under its proof meter, planning, comparison and failed attempts. Account only once for a given step. |
+| Check a nonempty data request | Check stop, deadline, purpose, binding and range first. One `allowed_io(op, want)` includes one independent collection unit. Clip by piece, operation and window. | A zero allowance issues no call. Keep its actual stop scope. Do not query the charged allowance again just to size a buffer. |
+| Issue a call | Replay, final comparison and deferred triple calls pay the existing replay work unit via `spend(1)`, including its collection leg. For bulk, snapshot and ordinary names the allowance check supplies call admission. A metadata syscall uses its existing dedicated admission. | Lend one non-reusable call credit from that admission. [Credit::io](../../../crates/shared/scopekit-credit/src/credit.rs) at 184–193 consumes it locally. No second work or collection debit for the permit. Recheck stop at the actual call. A retry is a new attempt. |
+| Settle `n` returned bytes | Bulk and ELF file content use `record_window_io(n)` with a zero-unit collection poll. Names, sparse and streaming deferred reads, exact replay and final comparison use `record_io(n)` with `ceil(n/32)` collection units per return. | Add `n` once to operation, window and capture totals, including a positive short before stop. Preserve the progress callback. Zero or error moves zero bytes. Settle even if a collection stop occurs on return. Do not undo prior charges. |
+| Admit decoded results | Per-window table, entry and interface counts pay on every actual decode. Distinct retained identities consume separate capacity. | A pure typed equality check consumes work, permits and bytes, never a new decode. Refusal cannot leak a new row. |
+
+With no extra computation, a 17-byte short deferred return costs one
+allowance unit, one work unit with its collection unit, one permit spent
+from that work, one moved-byte collection unit and 17 bytes. The three
+collection units include the work unit. A 17-byte snapshot return costs
+one allowance unit, its permit, the zero poll and 17 bytes, with zero
+decoder work. These examples assume a live collection hook and an active
+Inventory window. Test refusal at every boundary, including the hook
+stopping on settlement. A stopped hook may suppress later callbacks,
+never the byte debit. Keep one operation counter across all source pieces
+and copies. Never renew a pass by changing permission, arm or purpose.
+
 * Pre-debit enumeration, comparisons, splitting, zero runs, indexing,
   candidates, rechecks, pending-link walks, cache maintenance and
   retirement. Stop within the shared [64-unit stride](../../../crates/shared/scopekit-credit/src/stride.rs)
@@ -592,7 +984,8 @@ cannot turn an unknown count into one load.
   views with 2,000 mappings each supply four million input rows across
   two complete snapshots, before indexing, proofs or retries. A single
   shared object can save 999 parses on cache hits. Each view still needs
-  its own occurrence checks. Spread work over existing passes. Test progress for a small provider behind
+  its own occurrence checks. Spread work over existing passes.
+  Test progress for a small provider behind
   a large one. Compare CPU, peak retained bytes, actual read bytes and
   calls, per-pass latency, stop latency and time to first useful result
   against the same-build-policy x86 baseline. Require equivalent
@@ -615,9 +1008,10 @@ to the existing admitted objects and purposes, including the precise
 executable-data extension above. No general byte scan, instruction
 search, arbitrary strings, new capture fields or public target addresses.
 Discard transient words and unused bytes. Keep private name handling and
-the existing inspect/offline exception. Scan-only evidence cannot authorize
-semantic capture. No payload, PIN or key-material decoder. Keep helper
-loading isolated. No raw target data in diagnostics or cache keys beyond
+the existing inspect/offline exception. Retain the [v3](../../privacy/allowlist-v3.md)
+publication and sole-table gates at 148–198. Observation alone grants
+no semantic capture. No payload, PIN or key-material decoder. Keep
+helper loading isolated. No raw target data in diagnostics or cache keys beyond
 the existing permitted private evidence.
 
 Port selected, reviewed pieces of the earlier ARM64 work after the common
@@ -629,39 +1023,78 @@ scanner is established. Use one validated target descriptor at admission.
 | AArch64 | Little-endian ELF64 AArch64 | LP64 |
 | Either | Foreign machine/class pair, unsupported compat, unknown byte order or unsupported geometry | Typed refusal before a word read |
 
-Use the same admission result in direct, lower, cached, launch and loader
-routes. Keep helper admission native. Query the running page size before
-fork, validate it and pass it to the common loader layout, pinning and
+Use the same admission result in direct, lower, cached, exact
+acquired, launch (including over-cap and growing files) and loader
+routes. Keep helper admission native. Query the running page size
+before fork, validate it and pass it to the common loader layout, pinning and
 calibration paths. [Linux arm64 configuration](https://raw.githubusercontent.com/torvalds/linux/v6.12/arch/arm64/Kconfig)
 permits 4, 16 and 64 KiB pages. The [current 4096-byte assumption](../../../crates/manifest/src/loader_view.rs)
 at 151–168 must have a single replacement. Distinguish page size, ELF
 alignment and target word width. Native support claims require tests on
 the actual page size.
 
-Keep target-specific register access at fixed leaves in each licensed
-build. Test the order of actual reader calls before values reach helpers.
-Generic indices end at 6. Only the authorized `C_GenerateKeyPair`
-private result, `C_UnwrapKey`, `C_EncapsulateKey` and `C_DecapsulateKey`
-result cases may fetch index 7, after the full guard, including the
-query decision. No fetch for count-only, stub, invalid, query or
-unavailable cases. Never fetch 8 or
-9. No ABI creates permission. The [v3 exception](../../privacy/allowlist-v3.md)
-at 226–240 names x86 stack locations. Under the
-[Arm procedure call standard](https://github.com/ARM-software/abi-aa/blob/2025Q1/aapcs64/aapcs64.rst)
-the eighth integer or pointer argument for these signatures arrives
-in X7. Require explicit review of that source before enabling those four
-results. Preserve the field and operation limits. Require independent compiled
-and native checks in addition to source tests.
+### Named result access
 
-For the ARM iterator every active reservation must prove the exact
-checked length `slots × (2 × page_size)`, alignment, slot bounds, range
-and the actual held mapping before publication. Test zero/disabled
-separately. Preserve the existing x86 acceptance contract. Use an actual
-joined return to test native readiness. The [Linux 6.12 ARM trampoline](https://raw.githubusercontent.com/torvalds/linux/v6.12/arch/arm64/kernel/probes/uprobes.c)
+Keep target-specific register access at fixed leaves in each licensed
+build. Generic indices end at 6. Enforce the function, descriptor,
+action, guard and exact row shape in both publication and entry. Exercise
+Detailed and Journal separately. Numbers below count **argument 7
+source fetches**, including a fetch whose result is later discarded.
+The result cell read on return has its own guards.
+
+| Admitted action and result indices | FULL | P0 (`stub-object-attributes`) |
+| --- | --- | --- |
+| `C_GenerateKeyPair`, public 6 and private 7 | One for the private result | One for the private result |
+| `C_UnwrapKey`, 7 only | One | One |
+| `C_EncapsulateKey`, 7 only, positively non-null output | One | Zero KEM input and result acquisitions |
+| `C_EncapsulateKey` query, null or unknown output | Zero. The admitted KEM input at 2 remains distinct. | Zero KEM input and result acquisitions |
+| `C_DecapsulateKey`, 7 only | One | Zero KEM input and result acquisitions |
+| All other actions, generic 7, unmarked, count-only, disabled, missing custody, invalid descriptor or rejected ABI | Zero | Zero |
+
+No fetch of indices 8 or 9. Preserve separately authorized S1 accounting.
+KEM rows have no template authorization. Validate the exact input,
+result, template and find fields. Keep the dedicated result accessor
+**inside** the final allowed branch. Disallow evaluating a register as
+an eager helper argument. Exercise a non-KEM call such as `C_DestroyObject`,
+each malformed row field and the FULL query with identical final output
+but an early read. Compare ordered reader traces, actual compiled paths
+and native effects. A bad result-cell span discovered *after* acquisition
+prevents an unsafe cell read. It does not erase the source fetch.
+
+This matrix follows [v3](../../privacy/allowlist-v3.md) at 226–240,
+357–361 and 1279–1284 and the [KEM adapter](../../../crates/ebpf-common/src/object_flow.rs)
+at 537–657. Keep the checked LP64 x86 entry SP+16 and ia32 SP+32
+sources. The [Arm procedure call standard](https://github.com/ARM-software/abi-aa/blob/2025Q1/aapcs64/aapcs64.rst)
+places that argument in X7 for these signatures. Obtain the explicit v3
+source ruling before enabling any ARM X7 read. No general index 7 reader.
+
+### Installation, return and qualification
+
+For the ARM iterator derive stride from two validated runtime pages.
+One checked reservation carries base, length, page geometry and slot
+**capacity**. Require exact active length `capacity × stride`, aligned
+base, non-wrapping end, valid slot range and matching held arena.
+Track occupancy separately, including holes. Use capacity for config,
+calibration, initial binding, member retarget and reset, record limits
+and kernel bounds. Verify actual installed slots separately before
+attributing any record. Zero/disabled has its own shape. Failed page
+lookup refuses. Preserve x86 stride and its roomy contract.
+
+Require the actual owned probe installation and a known joined call
+before testing detach. Check the full native instruction against the
+original and armed states for that endpoint. A surviving owned link
+must fail the detach test. A failed, short or ambiguous check is unknown.
+The [Linux 6.12 ARM trampoline](https://raw.githubusercontent.com/torvalds/linux/v6.12/arch/arm64/kernel/probes/uprobes.c)
 and [x86 syscall table](https://raw.githubusercontent.com/torvalds/linux/v6.12/arch/x86/entry/syscalls/syscall_64.tbl)
 require different diagnostics. A successful child exit cannot establish
-a syscall exemption. Leave ARM terminal drain unproven. Neither a scanner
-positive nor a clean return count clears discovery loss.
+a syscall exemption. Leave ARM terminal drain unproven. Neither a
+scanner positive nor a clean return count clears discovery loss.
+
+Prepare target-aware compilation, actual Aya load membership, verifier
+statistics and refusal controls before enabling ARM. Require native
+default-link and separate-code providers, enabled helper success and a
+separate confinement refusal. Qualify only measured page sizes. Keep
+the strict x86 getter failure open pending a decisive paired result.
 
 ## Test plan and acceptance
 
@@ -683,12 +1116,12 @@ partition equivalence. A roomy run alone can be wrong too.
 
 | Family | Additional tests required before activation |
 | --- | --- |
-| Structure | Same headers through every reader form. Multiple executable LOADs with one undescribed, valid plus poisoned neighbor, file/virtual disagreement, non-allocated overlap, data-only headers, empty, absent and extended section tables, partial intersections, GOT/header/anchor negatives, zero-fill on a file page versus anonymous tail, trusted code and padding. |
-| Windows | Three or more pieces, every byte cut in a reader, unaligned outer edges, decreasing offsets, disjoint addresses covering one claim, one-byte gap, unreadable interior, wrong owner with same path, end arithmetic and ia32 wrap. Split the raw anchor from its header and make a stronger overlapping candidate appear after a cut. |
+| Structure | One-byte allowance, short then error, retry, refused fallback, failed GOT name, same headers through every reader form. Multiple executable LOADs with one undescribed, valid plus poisoned neighbor, file/virtual disagreement, non-allocated overlap, data-only headers, empty, absent and extended section tables, partial intersections, GOT/header/anchor negatives, zero-fill on a file page versus anonymous tail, trusted code and padding. |
+| Windows | Three or more pieces, every byte cut in a reader, unaligned outer edges, compatible reversed LOADs and incompatible copies, pairwise-only placement, disjoint addresses covering one claim, one-byte gap, unreadable interior, wrong owner with same path, end arithmetic and ia32 wrap. Split the raw anchor from its header and make a stronger overlapping candidate appear after a cut. |
 | Copies | Equal offsets at two or more addresses, contained and partial aliases, reordered permissions, only one relocated, two differently relocated valid tables, unreadable alias before/after, code-only alias and unresolved extra LOAD. Verify exact reads per occurrence, row deduplication separately, and no sole-table authority from a sibling. |
-| Time | Exhaust each charge just before, at and after its limit, including zero runs, sorting, rereads, reproof, link fallback, cache insertion and closing. Test repeated small grants, terminal zero and one small provider behind many mappings. Compare split and roomy rows, final indexes and committed progress. |
-| Evidence | Change only flags, name, table contents, dependency or one permission under the same file key. Test unchanged maps plus an added table on explicit rescan, late targets and stale link removal. Cover held, first empty, stopped, unattempted, suppressed, merged, replaced and retired rows in both orders. Assert typed causes before checking exact public projection. |
-| Native | Cross the structural matrix with accepted ABI inputs and rejected foreign twins. Run the unchanged x86-64 and ia32 gates and native ARM CI, verifier, privacy, getter, lifecycle, identity, default-link provider and real known-call cells. Check setup and exact membership. A skip proves no positive. |
+| Time | Exhaust each charge just before, at and after its limit, including zero runs, sorting, rereads, two-row reproof, link fallback, cache insertion and closing. Test repeated small grants, terminal zero and one small provider behind many mappings. Compare split and roomy rows, final indexes and committed progress. |
+| Evidence | Change only flags, name, table contents, dependency or one permission under the same file key. Test changed negative resolutions, same-path exec, unknown-major replay, a three-way overlap, unchanged maps plus an added table on explicit rescan, late targets and stale link removal. Cover held, first empty, stopped, unattempted, suppressed, merged, replaced and retired rows in both orders. Assert typed causes, installed descriptors and exact public projection. |
+| Native | Cross the structural matrix with accepted ABI inputs and rejected foreign twins. Run the unchanged x86-64 and ia32 gates and native ARM CI, verifier, privacy, getter, lifecycle, identity, default-link provider and real known-call cells. Check both builds against the fetch matrix, every reservation writer, detach, measurement prerequisites and exact membership. A skip proves no positive. |
 
 Leave local names, interval container choice and measured inlining to the
 implementer within these bounds. Keep independent tests at each owner

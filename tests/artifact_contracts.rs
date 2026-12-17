@@ -15777,7 +15777,7 @@ const KEYOPS_UNITS: &[KeyopsUnitRow] = &[
         shape_is_table: false,
         index: 1,
         parts: &[
-            "v0.8.1, a fix release over v0.8.0, fixes KI-21 and KI-23 and lists its known limits in the 0.8.1 section below. The 0.7.3 and older sections still apply wherever an entry is not marked fixed. v0.8.0 added no new limitation.",
+            "v0.8.1, a fix release over v0.8.0, fixes KI-21 and KI-23 and lists its known limits in the 0.8.1 section below. The 0.7.3 and older sections still apply wherever an entry is not marked fixed. v0.8.0 listed no new limitation.",
         ],
         evidence: "KL lede",
     },
@@ -26472,21 +26472,21 @@ fn keyops_release_span_lines(text: &str, heading: Option<&str>, rel: &str) -> Ve
 /// present (never, in practice). Fails closed with the usual
 /// span-missing panic when no 0.8.0 heading exists, so finalise
 /// (which dates the heading) never silently unpins the span.
-fn keyops_resolve_080_changelog_heading(text: &str, rel: &str) -> String {
-    const UNRELEASED: &str = "## [0.8.0] - UNRELEASED";
-    const PREFIX: &str = "## [0.8.0] - ";
+fn keyops_resolve_changelog_heading(text: &str, rel: &str, version: &str) -> String {
+    let unreleased = format!("## [{version}] - UNRELEASED");
+    let prefix = format!("## [{version}] - ");
     for line in text.lines() {
-        if line.trim() == UNRELEASED {
-            return UNRELEASED.to_string();
+        if line.trim() == unreleased {
+            return unreleased;
         }
     }
     for line in text.lines() {
         let trimmed = line.trim();
-        if trimmed.starts_with(PREFIX) && trimmed.len() > PREFIX.len() {
+        if trimmed.starts_with(&prefix) && trimmed.len() > prefix.len() {
             return trimmed.to_string();
         }
     }
-    panic!("release span missing: {rel} {UNRELEASED}");
+    panic!("release span missing: {rel} {unreleased}");
 }
 
 fn keyops_read_text(path: &std::path::Path, rel: &str) -> String {
@@ -27154,14 +27154,14 @@ fn keyops_080_contains(haystack: &str, needle: &str) -> bool {
 }
 
 /// The absolute compatibility phrases removed from the 0.8.0
-/// release surfaces must not return there: the 0.8.0 notes file,
-/// the 0.8.0 changelog span, the whole README and overview files,
-/// and the live known-limitations surface (head plus the newest
-/// release section). Each phrase is checked twice per surface.
-/// Folded leg first (row-attributed RED for punctuation/markup
-/// variants), on the non-strict stream on all five surfaces. Then
+/// release surfaces must not return there: the 0.8.0 and 0.8.1 notes
+/// files, the 0.8.0 and 0.8.1 changelog spans, the whole README and
+/// overview files, and the live known-limitations surface (head plus
+/// the newest release section). Each phrase is checked twice per
+/// surface. Folded leg first (row-attributed RED for punctuation/markup
+/// variants), on the non-strict stream on all seven surfaces. Then
 /// the exact leg: on the strict stream for the notes and the
-/// changelog span (refusal grammar applies there), on the same
+/// changelog spans (refusal grammar applies there), on the same
 /// non-strict stream for README, overview and known-limitations
 /// (no refusal grammar there: those files legitimately use
 /// emphasis markup). Frozen history (v0.7.x notes, CHANGELOG at or
@@ -27181,78 +27181,54 @@ fn keyops_check_forbidden_080() {
             row.id
         );
     }
-    for file in ["docs/releases/v0.8.0.md", "CHANGELOG.md"] {
+    // The 0.8.0 notes and changelog section, and the 0.8.1 ones after
+    // them: a later release's text must not bring a forbidden claim back.
+    for (file, version) in [
+        ("docs/releases/v0.8.0.md", None),
+        ("CHANGELOG.md", Some("0.8.0")),
+        ("docs/releases/v0.8.1.md", None),
+        ("CHANGELOG.md", Some("0.8.1")),
+    ] {
         let path = std::path::PathBuf::from(file);
-        let resolved;
-        let heading = if file == "CHANGELOG.md" {
-            resolved = keyops_resolve_080_changelog_heading(&keyops_read_text(&path, file), file);
-            Some(resolved.as_str())
-        } else {
-            None
-        };
-        let folded = keyops_normalize_080_text(&keyops_file_stream_nonstrict(&path, file, heading));
-        for row in KEYOPS_FORBIDDEN_080 {
-            assert!(
-                !keyops_080_contains(&folded, &keyops_normalize_080_text(row.text)),
-                "row={} (forbidden 0.8.0 claim matched in folded stream of {file}); evidence: {}",
-                row.id,
-                row.evidence
-            );
-        }
+        let heading = version.map(|version| {
+            keyops_resolve_changelog_heading(&keyops_read_text(&path, file), file, version)
+        });
+        let heading = heading.as_deref();
+        let base = keyops_file_stream_nonstrict(&path, file, heading);
         let stream = keyops_file_stream(&path, file, heading);
-        for row in KEYOPS_FORBIDDEN_080 {
-            assert!(
-                !keyops_080_contains(&stream, row.text),
-                "row={} (forbidden 0.8.0 claim matched in normalized stream of {file}); evidence: {}",
-                row.id,
-                row.evidence
-            );
-        }
+        keyops_assert_no_forbidden_080(&base, &stream, file);
     }
     for file in ["README.md", "docs/overview.md"] {
         let path = std::path::PathBuf::from(file);
         // Non-strict base: whole live files legitimately use
         // emphasis markup, which strict refusal detection rejects.
         let base = keyops_file_stream_nonstrict(&path, file, None);
-        let folded = keyops_normalize_080_text(&base);
-        for row in KEYOPS_FORBIDDEN_080 {
-            assert!(
-                !keyops_080_contains(&folded, &keyops_normalize_080_text(row.text)),
-                "row={} (forbidden 0.8.0 claim matched in folded stream of {file}); evidence: {}",
-                row.id,
-                row.evidence
-            );
-        }
-        for row in KEYOPS_FORBIDDEN_080 {
-            assert!(
-                !keyops_080_contains(&base, row.text),
-                "row={} (forbidden 0.8.0 claim matched in normalized stream of {file}); evidence: {}",
-                row.id,
-                row.evidence
-            );
-        }
+        keyops_assert_no_forbidden_080(&base, &base, file);
     }
-    {
-        let file = "docs/known-limitations.md";
-        let path = std::path::PathBuf::from(file);
-        let base = keyops_file_stream_kl_current(&path, file);
-        let folded = keyops_normalize_080_text(&base);
-        for row in KEYOPS_FORBIDDEN_080 {
-            assert!(
-                !keyops_080_contains(&folded, &keyops_normalize_080_text(row.text)),
-                "row={} (forbidden 0.8.0 claim matched in folded stream of {file}); evidence: {}",
-                row.id,
-                row.evidence
-            );
-        }
-        for row in KEYOPS_FORBIDDEN_080 {
-            assert!(
-                !keyops_080_contains(&base, row.text),
-                "row={} (forbidden 0.8.0 claim matched in normalized stream of {file}); evidence: {}",
-                row.id,
-                row.evidence
-            );
-        }
+    let file = "docs/known-limitations.md";
+    let base = keyops_file_stream_kl_current(&std::path::PathBuf::from(file), file);
+    keyops_assert_no_forbidden_080(&base, &base, file);
+}
+
+/// Both legs for one surface: the folded leg on `base`, then the exact
+/// leg on `stream` (strict where refusal grammar applies, else `base`).
+fn keyops_assert_no_forbidden_080(base: &str, stream: &str, file: &str) {
+    let folded = keyops_normalize_080_text(base);
+    for row in KEYOPS_FORBIDDEN_080 {
+        assert!(
+            !keyops_080_contains(&folded, &keyops_normalize_080_text(row.text)),
+            "row={} (forbidden 0.8.0 claim matched in folded stream of {file}); evidence: {}",
+            row.id,
+            row.evidence
+        );
+    }
+    for row in KEYOPS_FORBIDDEN_080 {
+        assert!(
+            !keyops_080_contains(stream, row.text),
+            "row={} (forbidden 0.8.0 claim matched in normalized stream of {file}); evidence: {}",
+            row.id,
+            row.evidence
+        );
     }
 }
 

@@ -151,24 +151,25 @@ versioned separately and are opaque, exact dispatch keys.
   processes of a large, fast-growing process tree too slowly to reach
   all of them in time. The deferred work is named in the report. See
   [KI-50](docs/known-limitations.md#ki-50). Planned fix: 0.8.2.
-- When two loads of a provider race on different CPUs, p11scope's
-  early catch of the later load can rarely be lost (about 0.2% of
-  runs in a stress test). It is counted as a refusal in the report,
-  never silent. See [KI-51](docs/known-limitations.md#ki-51).
-  Planned fix: 0.8.2.
 - On a busy host, the calls of one very short-lived child process
   are occasionally counted for the provider but not attributed to
   that process: the report shows them as unbound use with the reason
   that the caller exited. Seen intermittently in a stress test; also
-  in 0.8.0. See [KI-52](docs/known-limitations.md#ki-52).
+  in 0.8.0. See [KI-51](docs/known-limitations.md#ki-51).
 - Providers that call their own PKCS#11 functions internally are
   counted as extra application calls (NSS FIPS mode counts about
-  twice). See [KI-53](docs/known-limitations.md#ki-53).
+  twice). See [KI-52](docs/known-limitations.md#ki-52).
   Planned fix: 0.8.2.
 - Rarely, a provider's function table or interface that sits across
   two adjacent readable memory mappings is missed with no gap naming
-  it; also in 0.8.0. See [KI-54](docs/known-limitations.md#ki-54).
+  it; also in 0.8.0. See [KI-53](docs/known-limitations.md#ki-53).
   Planned fix: 0.8.2.
+- Rarely, when a library loads while p11scope is closing its search
+  for new code, some of that library's exported functions stay
+  unhooked until the process loads another library or is rescanned.
+  It is usually reported as a partial pause, but not always; also in
+  0.8.0. See [KI-54](docs/known-limitations.md#ki-54). Planned fix:
+  0.8.2.
 - A provider first loaded after per-key tracking starts still gets
   no per-key rows in that run. See
   [KI-48](docs/known-limitations.md#ki-48). Still applies in 0.8.1.

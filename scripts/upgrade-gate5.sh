@@ -17,11 +17,11 @@
 # Usage (as root):
 #   scripts/upgrade-gate5.sh --format deb \
 #     --old /path/p11scope_0.7.1_amd64.deb \
-#     --new /path/p11scope_0.8.0_amd64.deb \
+#     --new /path/p11scope_0.8.1_amd64.deb \
 #     --workdir /tmp/gate5-deb
 #   scripts/upgrade-gate5.sh --format rpm \
 #     --old /path/p11scope-0.7.1-1.x86_64.rpm \
-#     --new /path/p11scope-0.8.0-1.x86_64.rpm \
+#     --new /path/p11scope-0.8.1-1.x86_64.rpm \
 #     --workdir /tmp/gate5-rpm
 #
 # Exit 0 on pass, 1 on fail. Writes typed JSON to $WORKDIR/gate5-result.json

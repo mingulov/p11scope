@@ -5,7 +5,7 @@
 v0.8.1, a fix release over v0.8.0, fixes KI-21 and KI-23 and lists
 its known limits in the 0.8.1 section below. The 0.7.3 and older
 sections still apply wherever an entry is not marked fixed. v0.8.0
-added no new limitation.
+listed no new limitation.
 
 v0.7.3, a fix release over v0.7.2, started per-key tracking on `--system` without `--module`; v0.7.2 added inferred families, creation-template metadata and the `departed_use` fold. Prior entries retain their context.
 
@@ -51,17 +51,7 @@ Since: earlier releases fail the same test; 0.8.1 makes `run` faster
 here, but not fast enough under this load. Planned fix: 0.8.2.
 
 <a id="ki-51"></a>
-### KI-51: Two provider loads racing on different CPUs can lose the early catch of the later load
-
-When two loads of a provider race on different CPUs, p11scope's early
-catch of the later load can rarely be lost (about 0.2% of runs in a
-stress test). The report counts the lost catch as a refusal, so it
-is never silent.
-
-Since: earlier releases behave the same. Planned fix: 0.8.2.
-
-<a id="ki-52"></a>
-### KI-52: A very short-lived child process on a busy host can be left unattributed
+### KI-51: A very short-lived child process on a busy host can be left unattributed
 
 On a busy host, the calls of one very short-lived child process are
 occasionally counted for the provider but not attributed to that
@@ -70,8 +60,8 @@ the caller exited. This was seen intermittently in a stress test.
 
 Since: v0.8.0 behaves the same. Planned fix: a later release.
 
-<a id="ki-53"></a>
-### KI-53: A provider's internal calls to its own functions are counted as application calls
+<a id="ki-52"></a>
+### KI-52: A provider's internal calls to its own functions are counted as application calls
 
 Providers that call their own PKCS#11 functions internally are counted
 as if the application had made those calls. NSS in FIPS mode counts
@@ -82,8 +72,8 @@ same provider, not with the application's own call count.
 
 Since: earlier releases behave the same. Planned fix: 0.8.2.
 
-<a id="ki-54"></a>
-### KI-54: A function table split across two memory mappings can be missed without a gap
+<a id="ki-53"></a>
+### KI-53: A function table split across two memory mappings can be missed without a gap
 
 Rarely, a provider's function table or interface sits across the
 boundary between two adjacent readable memory mappings. p11scope then
@@ -92,6 +82,18 @@ leaves the interface out, and in both cases files no gap or skip that
 names the miss. Calls through the missed table or interface are not
 counted. A provider's data rarely crosses a mapping boundary, so this
 is rare in practice.
+
+Since: v0.8.0 behaves the same. Planned fix: 0.8.2.
+
+<a id="ki-54"></a>
+### KI-54: A library loaded while p11scope closes its search for new code can stay partly unhooked
+
+Rarely, when a library loads while p11scope is closing its search for
+new code, some of that library's exported functions stay unhooked
+until the process loads another library or is rescanned. A process
+that loads no further library keeps them unhooked for the rest of the
+capture, and calls through them are not counted. This is usually
+reported as a partial pause, but not always.
 
 Since: v0.8.0 behaves the same. Planned fix: 0.8.2.
 
@@ -374,7 +376,7 @@ pruning and carried-row id holding are new in 0.7.2. Planned fix: 0.9.0
 for the attribution half.
 
 <a id="ki-21"></a>
-### KI-21: Calls completed just before stop can be missing on a very busy host
+### KI-21: Calls completed just before stop can be missing on a very busy host (fixed in 0.8.1)
 
 Fixed in 0.8.1: the stop-final pass restarts both the first-sight and
 count-refresh traversals and finishes exact only when both sweeps

@@ -149,6 +149,7 @@ fn scanned_with(
         entry_objects: vec![vec![object; entries.len()]],
         forward_verified: vec![vec![false; entries.len()]],
         scanned: ScannedModule {
+            rx_examined: false,
             rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
@@ -217,6 +218,7 @@ fn sole_complete_module() -> ReconciledModule {
         entry_objects: vec![vec![object; entries.len()]],
         forward_verified: vec![vec![false; entries.len()]],
         scanned: ScannedModule {
+            rx_examined: false,
             rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
@@ -1524,6 +1526,7 @@ fn getter_export_module() -> ReconciledModule {
         entry_objects: vec![vec![object; entries.len()]],
         forward_verified: vec![vec![false; entries.len()]],
         scanned: ScannedModule {
+            rx_examined: false,
             rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,

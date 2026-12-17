@@ -11853,6 +11853,7 @@ impl CollectedSessionCell {
             inode: mapping.inode,
         };
         let module = crate::discovery::scan::ScannedModule {
+            rx_examined: false,
             rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
@@ -12506,6 +12507,7 @@ impl DowngradeTightLoopCell {
             inode: mapping.inode,
         };
         let module = crate::discovery::scan::ScannedModule {
+            rx_examined: false,
             rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,

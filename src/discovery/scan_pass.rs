@@ -133,8 +133,11 @@ impl std::fmt::Debug for DecodeCursorKey {
     }
 }
 
-/// One data mapping's snapshot identity within a cursor fingerprint, in
-/// scan order: mapping bounds, file offset and permissions. Resume
+/// One mapping's snapshot identity within a cursor fingerprint, in
+/// scan order: mapping bounds, file offset and permissions. The
+/// fingerprint holds the data mappings and, for an object whose
+/// described RX data is examined, every executable mapping too (the
+/// examination is proven against that layout only). Resume
 /// re-reads only mappings at or after the frontier and only when the
 /// fingerprint matches exactly; a remap, repermission or layout change
 /// misses and scans fresh. Mapping *contents* are not fingerprinted: a
@@ -224,8 +227,10 @@ impl CommittedCursorProgress {
 /// sweep skips the prologue's charges).
 #[derive(Debug, Clone)]
 pub(crate) struct DecodeCursor {
-    /// Data mappings fingerprinted when progress was recorded, in scan
-    /// order; snapshot indices below count into this list.
+    /// Mappings fingerprinted when progress was recorded, in scan order:
+    /// the data mappings first, then the executable mappings of an
+    /// examined-RX object; snapshot indices below count into the
+    /// data-mapping prefix.
     pub(crate) fingerprint: Vec<MappingFingerprintEntry>,
     /// Table-sweep frontier.
     pub(crate) tables: SweepFrontier,
@@ -263,12 +268,16 @@ pub(crate) struct DecodeCursor {
     /// work on later passes (validation only) until it changes.
     pub(crate) complete: bool,
     /// The staging pass examined every described RX data range with
-    /// the mapping reader (or the file described none): a replay may
-    /// re-emit beside `HoldsData` without refiling the not-scanned
-    /// gap. `false` fails closed to the gap. The cursor key (pid,
-    /// start time, file pin, exec image) plus the mapping fingerprint
-    /// prove the examined bytes unchanged, and RX mappings are not
-    /// writable, so no re-read is owed on replay.
+    /// the mapping reader: a replay may re-emit beside `HoldsData`
+    /// without refiling the not-scanned gap. `false` fails closed to
+    /// the gap, and is the value whenever the file described no range
+    /// (the examination is claimed only when ranges were actually
+    /// read). The cursor key (pid, start time, file pin, exec image)
+    /// plus the mapping fingerprint prove the layout unchanged;
+    /// mapping contents are not fingerprinted, so a writable
+    /// executable mapping keeps the same replay staleness bound as
+    /// writable data mappings (an `r`+`x` mapping is read without
+    /// checking writability).
     pub(crate) rx_examined: bool,
     /// Mappings and dependencies proven by a bracket that ran: rows
     /// staged after a bracket that never ran (budget-starved before

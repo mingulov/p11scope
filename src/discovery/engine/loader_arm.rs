@@ -737,6 +737,7 @@ pub(super) fn validate_loader_record_context<'a>(
 
 pub(super) fn mapped_object(view: &ProcessView, mapping: &MapEntry, path: &Path) -> ScannedModule {
     ScannedModule {
+        rx_examined: false,
         // Never read: no decode opened this file, so no verdict.
         rx_segment_proof: RxSegmentProof::Unevaluated,
         table_decode_attempted: false,
@@ -770,6 +771,7 @@ pub(super) fn preexec_loader_module(
     path: String,
 ) -> ScannedModule {
     ScannedModule {
+        rx_examined: false,
         rx_segment_proof: RxSegmentProof::Unevaluated,
         table_decode_attempted: false,
         key_is_identity: false,

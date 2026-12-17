@@ -2220,6 +2220,7 @@ impl Engine {
             observed.walk = "known_prefix";
             let view = &self.views[position];
             lowered.push(ScannedModule {
+                rx_examined: false,
                 // A kernel-record lowering reads no file bytes.
                 rx_segment_proof: RxSegmentProof::Unevaluated,
                 table_decode_attempted: false,

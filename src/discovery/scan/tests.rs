@@ -6226,6 +6226,7 @@ fn private_capacity_tail_exposes_shared_reserve_without_api_name_proof() {
             getter_present: false,
             witness_fault: false,
             scanned: ScannedModule {
+                rx_examined: false,
                 rx_segment_proof: RxSegmentProof::CodeOnly,
                 table_decode_attempted: false,
                 key_is_identity: false,
@@ -25796,7 +25797,13 @@ fn scan_rx_module(fixture: &mut BracketFixture) -> (ScannedModule, Vec<Skipped>)
     let module = modules
         .into_iter()
         .find(|module| module.path == fixture.path.display().to_string())
-        .expect("the hinted provider is scanned");
+        .unwrap_or_else(|| {
+            panic!(
+                "the hinted provider {} is scanned: {:?}",
+                fixture.path.display(),
+                skipped
+            )
+        });
     (module, skipped)
 }
 
@@ -25895,6 +25902,180 @@ fn rx_partly_mapped_described_range_keeps_the_gap() {
         "the covered split keeps verified absence: {skipped:?}"
     );
     assert!(module.tables_scan_finished, "the covered split finishes");
+}
+
+/// A table straddling two RX mapping pieces that are contiguous in
+/// both memory and file space decodes: the pieces are one logical
+/// snapshot, never unrelated buffers. The split at 0x1700 holds the
+/// table's first 0x100 bytes in the first piece and the rest in the
+/// second; neither piece alone contains the whole table, so a scan
+/// that decodes pieces separately misses it (and, coverage being
+/// complete, would render verified absence).
+#[test]
+fn rx_split_mapping_decodes_a_straddling_table() {
+    let mut fixture = rx_data_fixture(0x500, 0x500);
+    replace_rx_mapping(
+        &mut fixture,
+        &[(0x1000, 0x1700, 0), (0x1700, 0x2000, 0x700)],
+    );
+    // File [0x600, 0x828) / memory [0x1600, 0x1828): spans the split.
+    write_rx_table(&fixture, 0x1600);
+    let (module, skipped) = scan_rx_module(&mut fixture);
+    assert!(
+        module.tables.iter().any(|table| table.address == 0x1600),
+        "the straddling table decodes from the contiguous split: {:?} {skipped:?}",
+        module
+            .tables
+            .iter()
+            .map(|table| table.address)
+            .collect::<Vec<_>>()
+    );
+    assert!(!has_rx_gap(&module, &skipped), "{skipped:?}");
+    assert!(module.tables_scan_finished, "the examined scan finishes");
+}
+
+/// The interface twin: a triple straddling the same contiguous split is
+/// decoded from the merged snapshot and links its RX-resident table.
+#[test]
+fn rx_split_mapping_decodes_a_straddling_interface() {
+    let mut fixture = rx_data_fixture(0x500, 0x500);
+    replace_rx_mapping(
+        &mut fixture,
+        &[(0x1000, 0x1700, 0), (0x1700, 0x2000, 0x700)],
+    );
+    write_rx_table(&fixture, 0x1500);
+    // Words at 0x16f0, 0x16f8, 0x1700: the last one is in the second piece.
+    write_interface_triple(&fixture, 0x16f0, 0x1500);
+    let (module, skipped) = scan_rx_module(&mut fixture);
+    let table = module
+        .tables
+        .iter()
+        .position(|table| table.address == 0x1500)
+        .unwrap_or_else(|| panic!("the RX table decodes: {skipped:?}"));
+    assert_eq!(
+        module
+            .interfaces
+            .iter()
+            .filter(|interface| interface.table == Some(table))
+            .count(),
+        1,
+        "the straddling triple links the RX table: {:?} {skipped:?}",
+        module.interfaces
+    );
+    assert!(!has_rx_gap(&module, &skipped), "{skipped:?}");
+}
+
+/// The examination verdict rides the module (the render backstop reads
+/// it): a fully examined RX surface stages `true`, a split no single
+/// snapshot covers stages `false`.
+#[test]
+fn rx_examination_verdict_is_staged_on_the_module() {
+    let mut examined = rx_data_fixture(0x500, 0x500);
+    let (module, skipped) = scan_rx_module(&mut examined);
+    assert!(
+        module.rx_examined,
+        "a fully examined surface stages true: {skipped:?}"
+    );
+    let mut split = rx_data_fixture(0x500, 0x500);
+    replace_rx_mapping(&mut split, &[(0x1000, 0x1800, 0), (0x1c00, 0x2000, 0x800)]);
+    let (module, skipped) = scan_rx_module(&mut split);
+    assert!(
+        !module.rx_examined,
+        "a non-contiguous split stages false: {skipped:?}"
+    );
+}
+
+/// An I/O allowance exhausted inside one RX piece ends the RX read
+/// loop: later pieces are not read and rowed only to be decoded against
+/// a stopped budget (the data sweep breaks on the same signal). Twin:
+/// one mapping covering the same first piece under the same allowance
+/// files exactly the same rows; without the break the split adds the
+/// second piece's refusal row.
+#[test]
+fn rx_read_loop_stops_after_io_exhaustion() {
+    let path_of = |fixture: &BracketFixture| fixture.path.display().to_string();
+    let normalized = |outcome: &ScanOutcome, path: &str| -> Vec<(String, String)> {
+        outcome
+            .skipped()
+            .iter()
+            .map(|skip| {
+                (
+                    skip.subject.replace(path, "<provider>"),
+                    skip.reason.replace(path, "<provider>"),
+                )
+            })
+            .collect()
+    };
+    let mut cut_cases = 0;
+    for per_object_bytes in (0x1000u64..0x8000).step_by(0x40) {
+        let limits = ScanLimits {
+            per_object_bytes,
+            total_bytes: u64::MAX,
+        };
+        let mut split = rx_data_fixture(0x500, 0x500);
+        replace_rx_mapping(&mut split, &[(0x1000, 0x1800, 0), (0x1c00, 0x2000, 0x800)]);
+        let split_path = path_of(&split);
+        let mut budget = CaptureWorkBudget::new(limits);
+        let Ok(split_outcome) = split.run(&mut budget) else {
+            continue;
+        };
+        // The first RX piece was cut by the allowance (a shorter read
+        // means the remaining allowance was spent exactly).
+        let first_read = split.log.borrow().iter().find_map(|event| {
+            let rest = event.strip_prefix("memory 1500 ")?;
+            rest.parse::<usize>().ok()
+        });
+        if first_read.is_none_or(|len| len >= 0x300) {
+            continue;
+        }
+        let mut single = rx_data_fixture(0x500, 0x500);
+        replace_rx_mapping(&mut single, &[(0x1000, 0x1800, 0)]);
+        let single_path = path_of(&single);
+        let mut budget = CaptureWorkBudget::new(limits);
+        let Ok(single_outcome) = single.run(&mut budget) else {
+            continue;
+        };
+        let split_rows = normalized(&split_outcome, &split_path);
+        assert!(
+            split_rows
+                .iter()
+                .any(|(_, reason)| reason.contains("allowance") || reason.contains("ceiling")),
+            "{per_object_bytes:#x}: the cut files a refusal row: {split_rows:?}"
+        );
+        assert_eq!(
+            split_rows,
+            normalized(&single_outcome, &single_path),
+            "{per_object_bytes:#x}: the stopped read loop files exactly the single piece's rows"
+        );
+        cut_cases += 1;
+    }
+    assert!(cut_cases > 0, "some allowance cuts the first RX piece");
+}
+
+/// Two pieces that cover the described range in file space but are not
+/// contiguous in memory cannot be decoded as one snapshot: a table
+/// could straddle the junction, so the range is never claimed examined.
+/// Coverage alone is not examination.
+#[test]
+fn rx_non_contiguous_split_keeps_the_gap() {
+    let mut fixture = rx_data_fixture(0x500, 0x500);
+    replace_rx_mapping(
+        &mut fixture,
+        &[(0x1000, 0x1800, 0), (0x1c00, 0x2000, 0x800)],
+    );
+    let (module, skipped) = scan_rx_module(&mut fixture);
+    assert!(
+        has_rx_gap(&module, &skipped),
+        "a non-contiguous split keeps the gap: {skipped:?}"
+    );
+    assert!(
+        !has_no_table_row(&module, &skipped),
+        "no verified absence over a split surface: {skipped:?}"
+    );
+    assert!(
+        !module.tables_scan_finished,
+        "the gapped scan never finishes"
+    );
 }
 
 /// A completed decode cursor over examined RX data replays only under
@@ -26125,8 +26306,13 @@ fn coverage_map(start: u64, end: u64, file_offset: u64, permissions: &[u8; 4]) -
     }
 }
 
-fn coverage_piece(start: u64, end: u64, file_offset: u64) -> MapEntry {
-    coverage_map(start, end, file_offset, b"r-xp")
+fn rx_piece(mem_start: u64, mem_end: u64, file_start: u64, file_end: u64) -> RxPiece {
+    RxPiece {
+        mem_start,
+        mem_end,
+        file_start,
+        file_end,
+    }
 }
 
 /// The RX coverage walk proves coverage per byte range: the union of
@@ -26151,7 +26337,7 @@ fn rx_range_coverage_is_proven_per_byte_range() {
     assert_eq!(
         run(&[(0x500, 0x600)], &[&low, &data, &high]),
         RxCoverage {
-            pieces: vec![coverage_piece(0x1500, 0x1600, 0)],
+            pieces: vec![rx_piece(0x1500, 0x1600, 0x500, 0x600)],
             complete: true,
         }
     );
@@ -26160,8 +26346,8 @@ fn rx_range_coverage_is_proven_per_byte_range() {
         run(&[(0x500, 0xa00)], &[&low, &data, &high]),
         RxCoverage {
             pieces: vec![
-                coverage_piece(0x1500, 0x1600, 0),
-                coverage_piece(0x1800, 0x1a00, 0x800),
+                rx_piece(0x1500, 0x1600, 0x500, 0x600),
+                rx_piece(0x1800, 0x1a00, 0x800, 0xa00),
             ],
             complete: false,
         }
@@ -26179,10 +26365,83 @@ fn rx_range_coverage_is_proven_per_byte_range() {
     // Every range must be covered: one covered, one not.
     let two = run(&[(0x500, 0x600), (0x700, 0x780)], &[&low, &high]);
     assert!(!two.complete, "the second range is unmapped");
-    assert_eq!(two.pieces, vec![coverage_piece(0x1500, 0x1600, 0)]);
+    assert_eq!(two.pieces, vec![rx_piece(0x1500, 0x1600, 0x500, 0x600)]);
     // Empty and inverted ranges prove nothing.
     assert!(!run(&[(0x500, 0x500)], &[&low]).complete, "empty range");
     assert!(!run(&[(0x600, 0x500)], &[&low]).complete, "inverted range");
+}
+
+/// The coverage walk keeps one fixed-size heap-free record per merged
+/// snapshot, never an owned mapping clone per overlap: duplicate
+/// mappings of one file interval collapse to one piece, a contiguous
+/// split merges into one, and every visit stays charged.
+#[test]
+fn rx_coverage_pieces_are_compact_and_deduplicated() {
+    assert!(
+        !std::mem::needs_drop::<RxPiece>(),
+        "a piece owns no heap allocation"
+    );
+    assert_eq!(
+        std::mem::size_of::<RxPiece>(),
+        4 * std::mem::size_of::<u64>(),
+        "a piece is four machine words"
+    );
+    // 512 mappings all covering the same file interval at distinct
+    // addresses: one canonical piece, not 512.
+    let duplicates: Vec<MapEntry> = (0..512u64)
+        .map(|index| {
+            coverage_map(
+                0x10000 + index * 0x1000,
+                0x11000 + index * 0x1000,
+                0,
+                b"r-xp",
+            )
+        })
+        .collect();
+    let group: Vec<&MapEntry> = duplicates.iter().collect();
+    let mut budget = CaptureWorkBudget::default();
+    let before = budget.work_units_count();
+    let mut skipped = Vec::new();
+    let coverage = rx_range_coverage(
+        &[(0x500, 0x600)],
+        &group,
+        &mut budget,
+        &mut skipped,
+        "m",
+        || Some(0),
+    )
+    .expect("an unbounded walk completes");
+    assert_eq!(
+        coverage.pieces,
+        vec![rx_piece(0x10500, 0x10600, 0x500, 0x600)],
+        "duplicate mappings of one file interval collapse to one piece"
+    );
+    assert!(coverage.complete, "the retained piece covers the range");
+    assert_eq!(
+        budget.work_units_count() - before,
+        512,
+        "every mapping visit is still charged"
+    );
+    // Two pieces contiguous in file and memory: one merged snapshot.
+    let first = coverage_map(0x1000, 0x1800, 0, b"r-xp");
+    let second = coverage_map(0x1800, 0x2000, 0x800, b"r-xp");
+    let mut budget = CaptureWorkBudget::default();
+    let mut skipped = Vec::new();
+    let coverage = rx_range_coverage(
+        &[(0x700, 0x900)],
+        &[&first, &second],
+        &mut budget,
+        &mut skipped,
+        "m",
+        || Some(0),
+    )
+    .expect("an unbounded walk completes");
+    assert_eq!(
+        coverage.pieces,
+        vec![rx_piece(0x1700, 0x1900, 0x700, 0x900)],
+        "a contiguous split is one snapshot"
+    );
+    assert!(coverage.complete);
 }
 
 /// The coverage walk charges one work unit per range×mapping visit,

@@ -743,6 +743,15 @@ pub struct ScannedModule {
     /// restoration carry it, so no synthesized or metadata shell can
     /// clear retained RX evidence or invent it.
     pub rx_segment_proof: RxSegmentProof,
+    /// Scan evidence: the scan read and decoded every described RX data
+    /// range of this object (see `DecodeCursor::rx_examined`). `false`
+    /// for every synthesized module and whenever any range was not fully
+    /// examined: the table-gap backstop then names the RX gap, while an
+    /// examined module is owed no "not scanned" row. Merges AND it (a
+    /// gap on either side withholds), and the copy and the metadata
+    /// restoration carry it, so no synthesized or metadata shell can
+    /// claim an examination that was never taken.
+    pub rx_examined: bool,
     /// ABI used by the userspace memory decoder. Present only when this module
     /// came from `scan_process_view`; mapping and kernel-record projections do
     /// not manufacture this provenance.

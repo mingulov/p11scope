@@ -131,6 +131,7 @@ impl ProviderFixture {
                 .unwrap();
         ReconciledModule {
             scanned: ScannedModule {
+                rx_examined: false,
                 rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
                 table_decode_attempted: false,
                 key_is_identity: false,
@@ -981,6 +982,7 @@ pub(crate) fn sole_complete_source(fixture: &ProviderFixture) -> ReconciledModul
     );
     ReconciledModule {
         scanned: ScannedModule {
+            rx_examined: false,
             rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,

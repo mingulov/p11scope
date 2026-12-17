@@ -25,6 +25,7 @@ fn module(
 ) -> p11scope::discovery::scan::ScannedModule {
     use p11scope::discovery::scan::{ScannedEntry, ScannedModule, ScannedTable};
     ScannedModule {
+        rx_examined: false,
         table_decode_attempted: false,
         rx_segment_proof: p11scope::discovery::scan::RxSegmentProof::CodeOnly,
         key_is_identity: false,

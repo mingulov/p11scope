@@ -8199,6 +8199,7 @@ mod bind_collection_strict_tests {
             inode: mapping.inode,
         };
         let mut module = ScannedModule {
+            rx_examined: false,
             rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,

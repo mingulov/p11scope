@@ -2133,6 +2133,7 @@ mod tests {
             generations: BTreeMap::new(),
         };
         let scanned = crate::discovery::scan::ScannedModule {
+            rx_examined: false,
             rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             mapped_identity: None,
             key_is_identity: false,

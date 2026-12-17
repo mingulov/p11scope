@@ -1107,6 +1107,7 @@ pub(crate) mod test_fixture {
 
     pub(crate) fn module(key: ObjectKey) -> ScannedModule {
         ScannedModule {
+            rx_examined: false,
             rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
@@ -1317,6 +1318,7 @@ pub(crate) mod test_fixture {
             inode: mapping.inode,
         };
         ScannedModule {
+            rx_examined: false,
             rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
@@ -2508,6 +2510,7 @@ mod tests {
         for view_id in [first, second] {
             let view = ProcessView::open(view_id, std::process::id()).unwrap();
             let module = ScannedModule {
+                rx_examined: false,
                 rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
                 table_decode_attempted: false,
                 key_is_identity: false,
@@ -2585,6 +2588,7 @@ mod tests {
             inode: mapping.inode,
         };
         ScannedModule {
+            rx_examined: false,
             rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
@@ -2633,6 +2637,7 @@ mod tests {
             inode: mapping.inode,
         };
         let module = ScannedModule {
+            rx_examined: false,
             rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
@@ -6293,6 +6298,7 @@ mod tests {
         let mapping = mapping_file_key(&file).unwrap();
         let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
         let module = ScannedModule {
+            rx_examined: false,
             rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
@@ -6421,6 +6427,7 @@ mod tests {
         let mapping = mapping_file_key(&file).unwrap();
         let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
         let module = ScannedModule {
+            rx_examined: false,
             rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
@@ -6503,6 +6510,7 @@ mod tests {
         let mapping = mapping_file_key(&file).unwrap();
         let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
         let module = ScannedModule {
+            rx_examined: false,
             rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
@@ -12367,6 +12375,7 @@ mod tests {
         path: &str,
     ) -> crate::discovery::scan::ScannedModule {
         crate::discovery::scan::ScannedModule {
+            rx_examined: false,
             rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,
@@ -14700,6 +14709,7 @@ mod tests {
         let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
         let read = FileIdentity { dev: 37, ino: 9 };
         let module = |mapped_identity| ScannedModule {
+            rx_examined: false,
             rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,

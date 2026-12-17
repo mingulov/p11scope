@@ -5166,6 +5166,7 @@ mod tests {
             .collect::<Vec<_>>();
         crate::discovery::identity::ReconciledModule {
             scanned: ScannedModule {
+                rx_examined: false,
                 rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
                 table_decode_attempted: false,
                 key_is_identity: false,

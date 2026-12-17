@@ -650,7 +650,29 @@ pub(super) fn read_mapping_from(
     budget: &mut CaptureWorkBudget,
     operation_bytes: &mut u64,
 ) -> (Vec<u8>, Option<String>, bool) {
-    let Some(mapping_len) = entry.end.checked_sub(entry.start).map(|len| len as usize) else {
+    read_address_range(
+        mem,
+        entry.start,
+        entry.end,
+        start_offset,
+        budget,
+        operation_bytes,
+    )
+}
+
+/// `start + start_offset..end` from the target, the mapping reader's
+/// address-range form: a caller holding a resolved snapshot interval
+/// (merged RX pieces) rather than one `MapEntry` reads exactly its
+/// bytes. Byte counts in the short reason stay range-relative.
+pub(super) fn read_address_range(
+    mem: &impl ScanMemory,
+    start: u64,
+    end: u64,
+    start_offset: usize,
+    budget: &mut CaptureWorkBudget,
+    operation_bytes: &mut u64,
+) -> (Vec<u8>, Option<String>, bool) {
+    let Some(mapping_len) = end.checked_sub(start).map(|len| len as usize) else {
         return (Vec::new(), None, false);
     };
     let start_offset = start_offset.min(mapping_len);
@@ -672,8 +694,7 @@ pub(super) fn read_mapping_from(
             exhausted = true;
             break;
         }
-        let Some(at) = entry
-            .start
+        let Some(at) = start
             .checked_add(start_offset as u64)
             .and_then(|base| base.checked_add(done as u64))
         else {

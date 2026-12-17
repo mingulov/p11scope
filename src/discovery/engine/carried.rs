@@ -331,6 +331,10 @@ pub(super) fn merge_scanned_module(
     // code-only; a never-read (`Unevaluated`) side is neutral
     // (identity), so a shell never clears or poisons the verdict.
     existing.rx_segment_proof = existing.rx_segment_proof.combine(incoming.rx_segment_proof);
+    // RX examination ANDs like finished-ness: a range left unexamined on
+    // either side withholds the claim, so a union never renders a gap
+    // examined that one side could not prove.
+    existing.rx_examined &= incoming.rx_examined;
     for mut interface in incoming.interfaces.drain(..) {
         // A dropped table has no merged index: the interface keeps its
         // row with no table link, like an out-of-range incoming index. A

@@ -153,6 +153,7 @@ impl Fixture {
             inode: mapping.inode,
         };
         let module = ScannedModule {
+            rx_examined: false,
             rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,

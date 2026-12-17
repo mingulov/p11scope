@@ -1779,6 +1779,24 @@ pub(super) struct ScanDependencies<'a> {
     pub(super) refused: Option<&'static str>,
 }
 
+/// Whether every byte of `start..end` lies in a readable mapping of
+/// the validated snapshot: walks mapping by mapping, so a span across
+/// contiguous mappings is readable exactly when the target's address
+/// space is.
+fn span_is_readable(maps: &MapIndex<'_>, start: u64, end: u64) -> bool {
+    let mut at = start;
+    while at < end {
+        let Some(mapping) = maps.containing(at) else {
+            return false;
+        };
+        if mapping.permissions[0] != b'r' {
+            return false;
+        }
+        at = mapping.end;
+    }
+    true
+}
+
 impl<'a> ScanDependencies<'a> {
     pub(super) fn retain_tables(
         &mut self,
@@ -1799,8 +1817,11 @@ impl<'a> ScanDependencies<'a> {
                 let len = table_bytes(layout, slots).ok()?;
                 let bytes = bytes.get(..len)?;
                 let end = table.address.checked_add(len as u64)?;
-                let mapping = maps.containing(table.address)?;
-                if mapping.permissions[0] != b'r' || end > mapping.end {
+                // The whole table extent must be readable. It may span
+                // contiguous mappings: merged RX pieces decode a table
+                // across a VMA split, and the bytes were read from that
+                // contiguous span.
+                if !span_is_readable(maps, table.address, end) {
                     return None;
                 }
                 let addresses = decoded_table_addresses(bytes, layout, table)?;

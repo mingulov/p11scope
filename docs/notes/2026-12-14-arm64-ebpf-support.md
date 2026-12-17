@@ -136,7 +136,7 @@ evidence-atomic removals — each shown red against its named test.
 | Seed-table lookup | Four helper copies (`engine_tests.rs:29611, 96895, 97232, 97420`) | Address resolves only through a readable mapping (`permissions[0] == b'r'`), matching production; x86 resolves to the same mapping | `complete_initial_arming_closed_universe_admits_no_foreign_slot` (+2 siblings), `exhausted_selection_authority_keeps_a_readable_opaque_table_count_only` (guard-VMA-first mutant unreadable → 0 slots) |
 | Custody line pins | `sleep_spawns_hold_a_guard_or_exemption` tables (`engine_tests.rs` custody/audit section, 75 pinned rows) | Exact `splits`/`transfer_defs` (file, line, column, token) pins; `SPLIT_GUARDS` rows are window searches (guard within N lines) whose exactness comes from the companion `splits` pin; a row shifted beyond its window fails loudly and blesses nothing | The custody test itself (off-by-one line/column/token mutants killed; `transfer_defs` exact-pin +1 killed, `SPLIT_GUARDS` window kills beyond the window; see fix-round report) |
 | BPF reader admission | Map-definitions checker `inspect` arch allowance (`scripts/check-bpf-map-defs.py`) | `AARCH64_ARG_REGISTER_HELPERS` admitted only when `bpf_target_arch(elf) == "aarch64"`; an x86 object carrying an aarch64 reader is refused | `MapDefsTests.test_aarch64_reader_refused_in_x86_object`, driven by `tests/bpf_map_contracts.rs` (14-case pin); unconditional-admission mutant killed |
-| RX-resident data gap | `rx_segment_proof` and `rx_data_ranges` (`crates/manifest/src/elf.rs`), carried on `ElfExportFacts` (retained bytes charged) and `ScannedModule` through merge/copy/restore; ranges examined by `rx_range_coverage` + `examine_rx_data_ranges`, the result staged as `rx_examined` on the decode cursor (whose fingerprint includes the RX mappings) and consumed at every scan row site, the replay and the render backstop (`src/discovery/scan/bracket.rs`, `src/discovery/scan/cache.rs`, `src/discovery/engine/scan_orch.rs`) | Data section or data header (incl. RELRO) inside executable file bytes is examined per byte range with the mapping reader; any byte not examined (unmapped, short, stopped, poisoned or unevaluated beside it) files the named not-scanned gap (`RX_RESIDENT_DATA_MARKER`) whatever tables decoded; sectionless or unevaluated RX fails closed to a second named gap (`RX_UNPROVEN_SEGMENT_MARKER`); only proven code-only or fully examined RX verifies absent, on any architecture | `executable_segment_holding_rodata_is_detected` (nine layouts incl. RELRO twins and unknown shapes) + `executable_segment_detector_agrees_with_a_toolchain_layout`, `rx_resident_rodata_files_a_coverage_gap_not_verified_absence` + `separate_rodata_keeps_verified_absence` + `rx_resident_rodata_with_decoded_table_still_files_the_gap` + backstop/merge twins; 8-mutant sweep killed (see fix-round report) |
+| RX-resident data gap | `rx_segment_proof` and `rx_data_ranges` (`crates/manifest/src/elf.rs`), carried on `ElfExportFacts` (retained bytes charged) with the proof on `ScannedModule` through merge/copy/restore; ranges examined by `rx_range_coverage` + `examine_rx_tables`/`examine_rx_interfaces`, the result staged as `rx_examined` on the decode cursor (whose fingerprint includes the RX mappings) and on the module, and consumed at every scan row site, the replay and the render backstop (`src/discovery/scan/bracket.rs`, `src/discovery/scan/cache.rs`, `src/discovery/engine/scan_orch.rs`) | Data section or data header (incl. RELRO) inside executable file bytes is examined per byte range with the mapping reader; any byte not examined (unmapped, short, stopped, poisoned or unevaluated beside it) files the named not-scanned gap (`RX_RESIDENT_DATA_MARKER`) whatever tables decoded; sectionless or unevaluated RX fails closed to a second named gap (`RX_UNPROVEN_SEGMENT_MARKER`); only proven code-only or fully examined RX verifies absent, on any architecture | `executable_segment_holding_rodata_is_detected` (nine layouts incl. RELRO twins and unknown shapes) + `executable_segment_detector_agrees_with_a_toolchain_layout`, `rx_resident_rodata_files_a_coverage_gap_not_verified_absence` + `separate_rodata_keeps_verified_absence` + `rx_resident_rodata_with_decoded_table_still_files_the_gap` + backstop/merge twins; 8-mutant sweep killed (see fix-round report) |
 
 x86 parity proof (same-path sequential builds at `66ca0b36a` and
 `9a0e0bb4f`; section comparison excluding debug/BTF/
@@ -171,27 +171,26 @@ sources at different paths legitimately differ there.
   instance/prearm calibration mappings derive the granule instead of
   assuming 4 KiB, and the host harness exercises a simulated 16 KiB
   derived shape; only 4 KiB is live-verified on a real kernel.
-- aarch64 `.rodata`-in-RX sweep coverage (preview limitation): the
-  default aarch64 link places `.rodata` in the executable LOAD
-  segment, and the discovery sweep scans only readable non-executable
-  mappings (`src/discovery/scan/bracket.rs`, sweep filter on
-  `permissions[2] != b'x'`). A provider whose function table is a
-  `const` object in `.rodata` is therefore swept on x86-64 (separate
-  read-only LOAD) and not swept on aarch64. Typical PKCS#11 pointer
-  tables in `.data.rel.ro` (RELRO) are readable and non-executable on
-  both architectures and are swept on aarch64 as on x86-64; the
-  affected shape is specifically a const table merged into the RX
-  LOAD. A second, related visibility difference comes from segment
-  alignment: under the aarch64 64 KiB segment alignment more of a
-  BSS-reserved table's tail can sit in file-backed pages than under
-  x86-64 4 KiB alignment, so some tables are swept on aarch64 that
-  x86-64 leaves in the anonymous tail (a superset, never a wrong
-  attribution). For the `.rodata` subset the scan examines the
-  described data: each section or data-header range inside an
-  executable segment is read at its mapped addresses with the same
-  bounded reader as other data mappings and decoded the same way
-  (`src/discovery/scan/bracket.rs`), so a const table there is found.
-  Only bytes it cannot examine keep the named not-scanned coverage
+- aarch64 `.rodata`-in-RX coverage: the default aarch64 link places
+  `.rodata` in the executable LOAD segment, while the ordinary
+  discovery sweep scans only readable non-executable mappings
+  (`src/discovery/scan/bracket.rs`, sweep filter on
+  `permissions[2] != b'x'`). The described data inside the executable
+  segment is therefore examined separately: each section or
+  data-header range there is read at its mapped addresses with the
+  same bounded reader as other data mappings and decoded the same way
+  (`rx_range_coverage` + `examine_rx_tables`/`examine_rx_interfaces`),
+  so a provider whose function table is a `const` object in `.rodata`
+  is found on aarch64 as on x86-64 (where the separate read-only LOAD
+  puts it in the ordinary sweep). Typical PKCS#11 pointer tables in
+  `.data.rel.ro` (RELRO) are readable and non-executable on both
+  architectures and are swept on aarch64 as on x86-64. A second
+  visibility difference comes from segment alignment: under the
+  aarch64 64 KiB segment alignment more of a BSS-reserved table's tail
+  can sit in file-backed pages than under x86-64 4 KiB alignment, so
+  some tables are swept on aarch64 that x86-64 leaves in the anonymous
+  tail (a superset, never a wrong attribution). Only bytes the scan
+  cannot examine keep the named not-scanned coverage
   gap (`RX_RESIDENT_DATA_MARKER`: "file-backed data inside an
   executable segment was not scanned",
   `src/discovery/scan/decode.rs`), whatever tables decoded, and the

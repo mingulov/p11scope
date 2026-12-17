@@ -37,7 +37,13 @@ impl Engine {
             })
             .map(|module| {
                 let hinted = module.scanned.module_hint.is_some();
-                let reason = if module.scanned.rx_segment_proof.needs_rx_gap() {
+                // An examined RX surface is not owed a "not scanned" row:
+                // the RX gap names a cause the scan already closed, so the
+                // ordinary no-table row renders instead (exactly the row a
+                // held code-only module gets).
+                let reason = if module.scanned.rx_segment_proof.needs_rx_gap()
+                    && !module.scanned.rx_examined
+                {
                     rx_gap_reason(
                         module.scanned.rx_segment_proof,
                         &module.scanned.path,
@@ -413,6 +419,7 @@ impl Engine {
             module.table_decode_attempted = current.scanned.table_decode_attempted;
             module.tables_decode_stopped = current.scanned.tables_decode_stopped;
             module.rx_segment_proof = current.scanned.rx_segment_proof;
+            module.rx_examined = current.scanned.rx_examined;
         }
     }
 

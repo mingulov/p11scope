@@ -3469,6 +3469,9 @@ impl ScannedModuleCopy {
             // Base shell: scalars plus exact-capacity vectors.
             0 => {
                 rows.push(ScannedModule {
+                    // The copy inherits the observation's RX
+                    // examination verdict (same bytes, same result).
+                    rx_examined: source.rx_examined,
                     // The copy is the same observation: attempt-ness
                     // travels with it (unlike finished-ness, which a
                     // partial copy cannot claim).

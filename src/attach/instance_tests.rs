@@ -205,6 +205,7 @@ fn pin_and_plan_for_abi(
         inode: mapping.inode,
     };
     let module = ScannedModule {
+        rx_examined: false,
         rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
         table_decode_attempted: false,
         key_is_identity: false,
@@ -2454,6 +2455,7 @@ fn pin_and_plan_multi(
         };
         keyed.push((key, elf));
         modules.push(ScannedModule {
+            rx_examined: false,
             rx_segment_proof: crate::discovery::scan::RxSegmentProof::CodeOnly,
             table_decode_attempted: false,
             key_is_identity: false,

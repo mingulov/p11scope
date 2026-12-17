@@ -9,19 +9,19 @@ use std::os::unix::fs::FileExt as _;
 // BracketFixture's scripted maps and byte file only. The first page holds
 // the ELF headers and code; four more hold non-instruction data. The file
 // and any second view lack the original view's relocated pointers.
-const BASE: u64 = 0x3000;
-const DATA: u64 = BASE + 0x1000;
-const NAME: u64 = DATA + 0x2000 - 4;
+pub(super) const BASE: u64 = 0x3000;
+pub(super) const DATA: u64 = BASE + 0x1000;
+pub(super) const NAME: u64 = DATA + 0x2000 - 4;
 const COPY: u64 = 0x9000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Load {
+pub(super) enum Load {
     Ordinary,
     Packed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Mode {
+pub(super) enum Mode {
     Normal,
     Read,
     Table,
@@ -99,19 +99,19 @@ fn provider(width: usize, load: Load) -> Vec<u8> {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Case {
-    width: usize,
+pub(super) struct Case {
+    pub(super) width: usize,
     load: Load,
-    mode: Mode,
+    pub(super) mode: Mode,
     version: (u8, u8),
     slots: usize,
-    table: u64,
+    pub(super) table: u64,
     interface: u64,
     flags: u64,
 }
 
 impl Case {
-    fn new(width: usize, load: Load, mode: Mode) -> Self {
+    pub(super) fn new(width: usize, load: Load, mode: Mode) -> Self {
         Self {
             width,
             load,
@@ -124,7 +124,7 @@ impl Case {
         }
     }
 
-    fn fixture(self) -> BracketFixture {
+    pub(super) fn fixture(self) -> BracketFixture {
         let mut f = BracketFixture::new(self.width, false);
         let id = FileIdentity { dev: 37, ino: 9 };
         f.mapped = Some((id, id));
@@ -196,7 +196,10 @@ impl Case {
     }
 
     fn check(self) -> Result<(), String> {
-        let mut f = self.fixture();
+        self.check_fixture(&mut self.fixture())
+    }
+
+    pub(super) fn check_fixture(self, f: &mut BracketFixture) -> Result<(), String> {
         let outcome = f.run(&mut CaptureWorkBudget::default())?;
         let [m] = outcome.modules() else {
             return Err(format!(
@@ -342,15 +345,15 @@ fn table_at_every_readable_word_boundary() {
     table_boundaries(1324, |slots| (1..=slots).collect());
 }
 
-#[test]
-fn no_join_across_a_hole_nonreadable_page_or_another_provider() {
-    #[derive(Debug)]
-    enum Barrier {
-        Hole,
-        Unreadable,
-        OtherProvider,
-        Disjoint,
-    }
+#[derive(Debug)]
+pub(super) enum Barrier {
+    Hole,
+    Unreadable,
+    OtherProvider,
+    Disjoint,
+}
+
+pub(super) fn each_break(mut visit: impl FnMut(Case, Barrier, &mut BracketFixture, String)) {
     use Barrier::{Disjoint, Hole, OtherProvider, Unreadable};
 
     for width in [8, 4] {
@@ -389,23 +392,32 @@ fn no_join_across_a_hole_nonreadable_page_or_another_provider() {
                     maps.push_str(&range);
                     let mut lines: Vec<_> = maps.lines().collect();
                     lines.sort_unstable();
+                    let readable = f.maps_a.clone();
                     f.maps_a = lines.join("\n") + "\n";
                     f.maps_b.clone_from(&f.maps_a);
-                    let outcome = f.run(&mut CaptureWorkBudget::default()).unwrap();
-                    let [m] = outcome.modules() else {
-                        panic!("{case:?}: {:?}", outcome.skipped())
-                    };
-                    assert!(m.table_decode_attempted);
-                    assert_eq!(
-                        m.tables.len(),
-                        usize::from(mode == Interface),
-                        "{case:?} {replacement:?}"
-                    );
-                    assert!(m.interfaces.is_empty(), "{case:?} {replacement:?}");
+                    visit(case, replacement, &mut f, readable);
                 }
             }
         }
     }
+}
+
+#[test]
+fn no_join_across_a_hole_nonreadable_page_or_another_provider() {
+    each_break(|case, replacement, f, _| {
+        let mode = case.mode;
+        let outcome = f.run(&mut CaptureWorkBudget::default()).unwrap();
+        let [m] = outcome.modules() else {
+            panic!("{case:?}: {:?}", outcome.skipped())
+        };
+        assert!(m.table_decode_attempted);
+        assert_eq!(
+            m.tables.len(),
+            usize::from(mode == Interface),
+            "{case:?} {replacement:?}"
+        );
+        assert!(m.interfaces.is_empty(), "{case:?} {replacement:?}");
+    });
 }
 
 #[test]

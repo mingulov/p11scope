@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/process.rs
 //! Test-staged process views (reused, unprovable and start-time-only
 //! pins), split from `src/process.rs`.
 use super::*;

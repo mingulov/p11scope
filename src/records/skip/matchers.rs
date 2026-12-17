@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/records/skip.rs
 //! Projection matchers (ports of private `render.rs` helpers), split
 //! from `src/records/skip.rs`.
 use super::*;

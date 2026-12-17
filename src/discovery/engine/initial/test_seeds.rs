@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/engine/initial.rs
 //! Test-only engine seeding and blank-engine constructors, split from
 //! `src/discovery/engine/initial.rs`.
 use super::*;

@@ -516,7 +516,34 @@ def accepted_single_detail_transient(want_sem, got_sem, counter):
             and counter == 1)
 
 
-def accepted_pause_partial(want_obs, got_obs, records):
+def derived_unprotected_window(records, coverage):
+    """Whether ``unprotected_live_windows`` is the partial pause's twin.
+
+    The producer derives that cause from the same event: it is set
+    when a loader hit was not benign and the pause was not a full
+    SIGSTOP (``src/run/seal.rs``, ``unprotected_live_windows``). So a
+    partial pause during a real load always carries it. Accepted
+    only from typed records: the counter is positive (cause iff
+    counter), the loader-discovery counters prove a non-benign hit,
+    and the leg's coverage is exact -- call and pair recall 1.0 and
+    no overcount (``coverage`` = (call_recall, pair_recall,
+    overcount_rows); None refuses).
+    """
+    windows = records["unprotected_live_windows"]
+    hits = records["loader_hits"]
+    benign = records["loader_benign_hits"]
+    if windows is None or hits is None or benign is None:
+        return False
+    if windows < 1 or hits <= benign:
+        return False
+    if coverage is None:
+        return False
+    call_recall, pair_recall, overcount_rows = coverage
+    return (call_recall == 1.0 and pair_recall == 1.0
+            and overcount_rows == 0)
+
+
+def accepted_pause_partial(want_obs, got_obs, records, coverage=None):
     """Whether the judged observation term is the accepted pause drift.
 
     A partly confirmed pause is honest timing disclosure, not lost
@@ -525,7 +552,9 @@ def accepted_pause_partial(want_obs, got_obs, records):
     typed pause lattice -- state ``partial``, at least one partial
     attempt, and counters that add up
     (attempts == confirmed + partial + unavailable). The gate and
-    the printers share this predicate, like the transient's.
+    the printers share this predicate, like the transient's. The
+    pause may also carry its derived twin ``unprotected_live_windows``
+    (:func:`derived_unprotected_window`); any other extra cause fails.
     """
     if records["malformed"] is not None:
         return False
@@ -543,7 +572,11 @@ def accepted_pause_partial(want_obs, got_obs, records):
             records["pause_confirmed"] + partial
             + records["pause_unavailable"]):
         return False
-    return got_obs == sorted(list(want_obs) + ["pause_partial"])
+    if got_obs == sorted(list(want_obs) + ["pause_partial"]):
+        return True
+    return (got_obs == sorted(list(want_obs)
+                              + ["pause_partial", "unprotected_live_windows"])
+            and derived_unprotected_window(records, coverage))
 
 
 def judged_terminal_records(observed):
@@ -565,6 +598,9 @@ def judged_terminal_records(observed):
         "pause_confirmed": None,
         "pause_partial": None,
         "pause_unavailable": None,
+        "unprotected_live_windows": None,
+        "loader_hits": None,
+        "loader_benign_hits": None,
         "gap_causes": {"observation": None, "attribution": None,
                        "semantics": None},
         "skipped": None,
@@ -608,6 +644,33 @@ def judged_terminal_records(observed):
             return records
         records[name] = value
     records["pause"] = evidence["pause"]
+    # The unprotected-window counter and the loader-discovery hit
+    # counters: optional (older fixtures omit them, and then the
+    # derived-window accept refuses), but a present field must be a
+    # count.
+    if "unprotected_live_windows" in evidence:
+        value = evidence["unprotected_live_windows"]
+        if (not isinstance(value, int) or isinstance(value, bool)
+                or value < 0):
+            records["malformed"] = (
+                "evidence.unprotected_live_windows is not a count")
+            return records
+        records["unprotected_live_windows"] = value
+    if "loader_discovery" in evidence:
+        loader = evidence["loader_discovery"]
+        if not isinstance(loader, dict):
+            records["malformed"] = (
+                "evidence.loader_discovery is not an object")
+            return records
+        for name, key in (("hits", "loader_hits"),
+                          ("benign_hits", "loader_benign_hits")):
+            value = loader.get(name)
+            if (not isinstance(value, int) or isinstance(value, bool)
+                    or value < 0):
+                records["malformed"] = (
+                    f"evidence.loader_discovery.{name} is not a count")
+                return records
+            records[key] = value
     classes = evidence.get("gap_classes")
     if not isinstance(classes, dict):
         records["malformed"] = "gap_classes is not an object"
@@ -677,7 +740,7 @@ def terminal_records(observed, mode, leg, ok, detail):
     }
 
 
-def terminal_verdict_check(observed, mode, leg):
+def terminal_verdict_check(observed, mode, leg, coverage=None):
     """(ok, detail): the leg reads its pinned terminal verdict exactly.
 
     Smoke legs compare completeness, verdict_detail, per-class cause
@@ -694,7 +757,10 @@ def terminal_verdict_check(observed, mode, leg):
     single-detail loss with recall intact; every other semantics
     combination fails) and the partly confirmed pause (pinned
     observation causes plus pause_partial, proven by the typed pause
-    lattice; every other observation combination fails).
+    lattice, optionally with its derived unprotected_live_windows
+    twin when ``coverage`` -- (call_recall, pair_recall,
+    overcount_rows) -- is exact; every other observation combination
+    fails).
 
     The judged shapes come from judged_terminal_records, the same
     extraction the failure records keep, so the gate and the kept
@@ -788,7 +854,7 @@ def terminal_verdict_check(observed, mode, leg):
     pause_accepted = False
     if got_obs == want_obs:
         pass
-    elif accepted_pause_partial(want_obs, got_obs, records):
+    elif accepted_pause_partial(want_obs, got_obs, records, coverage):
         pause_accepted = True
     else:
         return False, (
@@ -836,6 +902,11 @@ def terminal_verdict_check(observed, mode, leg):
             f"confirmed={records['pause_confirmed']} "
             f"partial={records['pause_partial']} "
             f"unavailable={records['pause_unavailable']})")
+        if "unprotected_live_windows" in got_obs:
+            accepts.append(
+                f"accepted derived unprotected_live_windows "
+                f"(loader hits={records['loader_hits']} "
+                f"benign={records['loader_benign_hits']}, coverage exact)")
     if accepts:
         return True, (
             f"terminal {got_complete}/{got_detail} with pinned causes "
@@ -1265,8 +1336,10 @@ def main(argv):
         mismatches_c, recall_c, pair_c, total_c = subset_check(
             oracle_c, capture_c, row_rv_totals(observed_c.get("functions")))
         over_c = overcount_check(capture_c, by_name_c)
+        coverage_c = (None if mismatches_c is None
+                      else (recall_c, pair_c, len(over_c)))
         verdict_c, verdict_detail_c = terminal_verdict_check(
-            observed_c, args.mode, "c")
+            observed_c, args.mode, "c", coverage_c)
         if mismatches_c is None:
             manifest_ok = False
             manifest_detail = "oracle logged 0 calls (vacuous)"
@@ -1299,7 +1372,7 @@ def main(argv):
                 and accepted_pause_partial(
                     sorted(EXPECTED_TERMINAL[(args.mode, "c")][2]["observation"]),
                     records_c["gap_causes"]["observation"],
-                    records_c))
+                    records_c, coverage_c))
             if (not verdict_c or transient_c or pause_c
                     or args.mode in UNVERIFIED_MODES):
                 manifest_detail += f"; terminal: {verdict_detail_c}"
@@ -1313,8 +1386,10 @@ def main(argv):
         mismatches_b, recall_b, pair_b, total_b = subset_check(
             oracle_b, capture_b, row_rv_totals(observed_b.get("functions")))
         over_b = overcount_check(capture_b, by_name_b)
+        coverage_b = (None if mismatches_b is None
+                      else (recall_b, pair_b, len(over_b)))
         verdict_b, verdict_detail_b = terminal_verdict_check(
-            observed_b, args.mode, "b")
+            observed_b, args.mode, "b", coverage_b)
         exhausted = slot_exhaustion_evidence(observed_b)
         zero_probe = zero_probe_blindness(observed_b)
         if mismatches_b is None:
@@ -1351,7 +1426,7 @@ def main(argv):
                     and accepted_pause_partial(
                         sorted(EXPECTED_TERMINAL[(args.mode, "b")][2]["observation"]),
                         records_b["gap_causes"]["observation"],
-                        records_b))
+                        records_b, coverage_b))
                 if (not verdict_b or transient_b or pause_b
                         or args.mode in UNVERIFIED_MODES):
                     coverage_detail += (

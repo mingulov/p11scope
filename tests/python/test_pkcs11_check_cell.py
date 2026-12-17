@@ -1066,6 +1066,9 @@ class JudgedTerminalRecordsTests(unittest.TestCase):
             "pause_confirmed": 6,
             "pause_partial": 0,
             "pause_unavailable": 0,
+            "unprotected_live_windows": None,
+            "loader_hits": None,
+            "loader_benign_hits": None,
             "gap_causes": {
                 "observation": ["loader_discovery", "pid_descendant_gaps",
                                 "skipped"],
@@ -1668,6 +1671,138 @@ class TransientVerdictTests(unittest.TestCase):
             self.assertFalse(_COMPARE.accepted_pause_partial(
                 want_obs, sorted(accept_obs + ["pause_unavailable"]),
                 good))
+
+    @classmethod
+    def derived_window_evidence(cls, leg, hits=60, benign=59, windows=1,
+                                loader=True):
+        """A partial pause with its derived unprotected-window twin.
+
+        The r14e CI shape (run 50037017809, leg b): pause partial
+        18/17/1/0, loader hits 60 with 59 benign, one unprotected
+        live window, both causes named.
+        """
+        evidence = cls.pause_fields(pinned_evidence("smoke", leg))
+        evidence["gap_classes"]["observation"]["causes"] += [
+            "pause_partial", "unprotected_live_windows"]
+        evidence["unprotected_live_windows"] = windows
+        if loader:
+            evidence["loader_discovery"] = {
+                "hits": hits, "benign_hits": benign,
+                "state_read_failures": 0}
+        return evidence
+
+    def test_partial_pause_with_derived_window_is_accepted(self):
+        # Healthy twin: proven pause lattice, a real (non-benign)
+        # loader hit, exact recall and no overcount on the leg.
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        evidence_b = self.derived_window_evidence("b")
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows, rows,
+                                   evidence_b=evidence_b)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 0,
+                             result.stdout + result.stderr)
+            coverage = next(row for row in self.rows(cell)
+                            if row["cell"] ==
+                            "pkcs11-check-default-coverage")
+            self.assertIn("accepted pause_partial", coverage["detail"])
+            self.assertIn("accepted derived unprotected_live_windows",
+                          coverage["detail"])
+
+    def test_derived_window_needs_typed_counters(self):
+        # The pair without the typed records refuses: no loader
+        # counters, no real loader hit, or a zero window counter.
+        rows = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        cases = {
+            "no-loader-counters": self.derived_window_evidence(
+                "b", loader=False),
+            "only-benign-hits": self.derived_window_evidence(
+                "b", hits=59, benign=59),
+            "zero-window-counter": self.derived_window_evidence(
+                "b", windows=0),
+        }
+        for name, evidence_b in cases.items():
+            with self.subTest(case=name), \
+                    tempfile.TemporaryDirectory() as tmp:
+                cell = self.write_cell(tmp, rows, rows,
+                                       evidence_b=evidence_b)
+                result = self.run_compare(cell)
+                self.assertEqual(result.returncode, 1,
+                                 result.stdout + result.stderr)
+                coverage = next(row for row in self.rows(cell)
+                                if row["cell"] ==
+                                "pkcs11-check-default-coverage")
+                self.assertIn("gap_classes.observation.causes",
+                              coverage["detail"])
+
+    def test_derived_window_needs_exact_coverage(self):
+        # The same typed records refuse unless the leg's coverage is
+        # exact: call or pair recall below 1.0, an overcount row, or
+        # no coverage at all (vacuous oracle).
+        evidence = self.derived_window_evidence("b")
+        for name, coverage in {
+                "exact": (1.0, 1.0, 0),
+                "call-recall": (0.99, 1.0, 0),
+                "pair-recall": (1.0, 0.9, 0),
+                "overcount": (1.0, 1.0, 1),
+                "vacuous": None}.items():
+            with self.subTest(case=name):
+                ok, detail = _COMPARE.terminal_verdict_check(
+                    {"evidence": evidence}, "smoke", "b", coverage)
+                self.assertEqual(ok, name == "exact", detail)
+
+    def test_derived_window_with_missed_call_is_refused(self):
+        # End to end: a missed oracle call on leg (b) drops recall
+        # below the floor, and the pair is never excused.
+        rows_b = [function_row(["C_GetSlotList"], 3, {})]
+        rows_c = [function_row(["C_GetSlotList"], 3, {self.RV: 3})]
+        evidence_b = self.derived_window_evidence("b")
+        with tempfile.TemporaryDirectory() as tmp:
+            cell = self.write_cell(tmp, rows_b, rows_c,
+                                   evidence_b=evidence_b)
+            result = self.run_compare(cell)
+            self.assertEqual(result.returncode, 1,
+                             result.stdout + result.stderr)
+
+    def test_derived_window_with_unknown_extra_class_is_refused(self):
+        # Only the derived twin rides along: any other extra cause
+        # fails, even with proven counters and exact coverage.
+        evidence = self.derived_window_evidence("b")
+        evidence["gap_classes"]["observation"]["causes"].append(
+            "discovery_truncated")
+        ok, detail = _COMPARE.terminal_verdict_check(
+            {"evidence": evidence}, "smoke", "b", (1.0, 1.0, 0))
+        self.assertFalse(ok)
+        self.assertIn("gap_classes.observation.causes", detail)
+        alone = self.pause_fields(pinned_evidence("smoke", "b"))
+        alone["gap_classes"]["observation"]["causes"].append(
+            "unprotected_live_windows")
+        alone["unprotected_live_windows"] = 1
+        alone["loader_discovery"] = {"hits": 2, "benign_hits": 1}
+        ok, _ = _COMPARE.terminal_verdict_check(
+            {"evidence": alone}, "smoke", "b", (1.0, 1.0, 0))
+        self.assertFalse(ok, "the window without pause_partial refuses")
+
+    def test_mistyped_window_counters_are_malformed(self):
+        for name, (patch, malformed) in {
+                "window": ({"unprotected_live_windows": "1"},
+                           "evidence.unprotected_live_windows is not "
+                           "a count"),
+                "hits": ({"loader_discovery": {"hits": True,
+                                               "benign_hits": 0}},
+                         "evidence.loader_discovery.hits is not a count"),
+                "loader": ({"loader_discovery": []},
+                           "evidence.loader_discovery is not an "
+                           "object")}.items():
+            with self.subTest(case=name):
+                evidence = self.derived_window_evidence("b")
+                evidence.update(patch)
+                records = _COMPARE.judged_terminal_records(
+                    {"evidence": evidence})
+                self.assertEqual(records["malformed"], malformed)
+                ok, _ = _COMPARE.terminal_verdict_check(
+                    {"evidence": evidence}, "smoke", "b", (1.0, 1.0, 0))
+                self.assertFalse(ok)
 
     def test_coverage_leg_accepts_pause_and_names_it(self):
         # Leg (b) mirror of the leg-(c) accept: its printer shares

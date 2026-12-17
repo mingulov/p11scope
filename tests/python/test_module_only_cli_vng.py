@@ -208,6 +208,42 @@ class ModuleOnlyCliScriptTests(unittest.TestCase):
             with self.subTest(pin=pin):
                 self.assertIn(pin, self.script_text)
 
+    def stub_id(self, body):
+        stub = self.bin / "id"
+        stub.write_text(body)
+        stub.chmod(0o700)
+        self.addCleanup(stub.unlink, missing_ok=True)
+
+    def test_inner_names_the_host_drop_target(self):
+        # The guest has no sudo session, so the wrapper bakes the
+        # invoking ids into inner.sh as the owned run child's drop
+        # target (the run-tree-vng.sh RUNUID/RUNGID precedent). Without
+        # them the run cell refuses with "root observer requires a
+        # valid non-root SUDO_UID" on every vng kernel.
+        self.stub_id("#!/bin/sh\nif [ \"$1\" = -g ]; then echo 1002; else echo 1001; fi\n")
+        result, out = self.run_script("v6.6.157")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        body = (out / "inner.sh").read_text(encoding="utf-8")
+        self.assertIn("export SUDO_UID='1001' SUDO_GID='1002'", body)
+        # The dropped child must traverse the guest workdir: the
+        # root-owned mode-700 tmpfs would refuse it with EACCES. The
+        # chown precedes the runner, so every cell sees it.
+        chown = body.index('chown "$SUDO_UID:$SUDO_GID" "$T"')
+        self.assertLess(body.index("export SUDO_UID="), chown)
+        self.assertLess(chown, body.index('TMPDIR="$T" "$RUNNER"'))
+
+    def test_root_invoker_without_a_drop_target_is_a_harness_error(self):
+        # A root invoker names no non-root account: fail fast in the
+        # harness instead of baking SUDO_UID=0 for the run cell to refuse.
+        for body in ("#!/bin/sh\necho 0\n",
+                     "#!/bin/sh\nif [ \"$1\" = -g ]; then echo 0; else echo 1001; fi\n"):
+            with self.subTest(id_stub=body):
+                self.stub_id(body)
+                result, out = self.run_script("v6.6.157")
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("non-root drop target", result.stderr)
+                self.assertFalse((out / "inner.sh").is_file())
+
     def test_all_pass_writes_five_qualified_rows_and_exits_zero(self):
         result, out = self.run_script("v6.6.157")
         self.assertEqual(result.returncode, 0, result.stderr)

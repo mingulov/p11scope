@@ -86,9 +86,27 @@ q() {
     printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
 
+# The owned `run` cell drops to the harness-declared invoker (the
+# run-tree-vng.sh and qualify-public-cli.sh RUNUID/RUNGID precedent):
+# the guest has no sudo session, so bake the invoking ids into the
+# guest script as SUDO_UID/SUDO_GID. The observer still validates them
+# against the shared passwd database and refuses anything unresolvable.
+# A root invoker names no non-root account: refuse here instead of
+# baking SUDO_UID=0 for the run cell to refuse.
+RUNUID=$(id -u) || exit 2
+RUNGID=$(id -g) || exit 2
+case "$RUNUID:$RUNGID" in
+    0:*|*:0)
+        echo "module-only-cli-vng.sh: run unprivileged so the guest run cell has a non-root drop target (got $RUNUID:$RUNGID)" >&2
+        exit 2
+        ;;
+esac
+
 {
     printf '#!/bin/sh\nset -u\n'
     printf 'OUT=%s\nTESTBIN=%s\nRUNNER=%s\n' "$(q "$OUT")" "$(q "$TESTBIN")" "$(q "$RUNNER")"
+    printf '# The guest has no invoker login session: the harness-baked drop target.\n'
+    printf 'export SUDO_UID=%s SUDO_GID=%s\n' "$(q "$RUNUID")" "$(q "$RUNGID")"
     cat <<'INNER_EOF'
 uname -r > "$OUT/uname.txt"
 [ "$(id -u)" = 0 ] || { echo "guest root required"; exit 2; }
@@ -100,6 +118,10 @@ cp "$OUT/kernel-config" "/boot/config-$(uname -r)" || exit 2
 grep -q CONFIG_LTO "/boot/config-$(uname -r)" || exit 2
 T=/tmp/module-only-work
 mkdir -p "$T" && mount -t tmpfs -o mode=700,size=2G tmpfs "$T" || exit 2
+# The owned run child runs as the baked drop target, not as root: hand
+# it the workdir (the host leg's private TMPDIR is the invoker's too) or
+# it cannot reach the cell's workload, module and token files.
+chown "$SUDO_UID:$SUDO_GID" "$T" || exit 2
 df -T "$T" | tail -n 1
 TMPDIR="$T" "$RUNNER" "$TESTBIN" "$OUT/cells" > "$OUT/run.log" 2>&1
 rc=$?

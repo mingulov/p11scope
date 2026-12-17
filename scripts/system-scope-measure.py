@@ -161,6 +161,7 @@ EMBEDDED_COUNTERS = (
     "rv_update_failures",
     "cgroup_scope_failures",
     "abi_refusals",
+    "nest_untracked",
     "semantic_capture_failures",
     "unregistered_mechanisms",
     "template_tail_failures",

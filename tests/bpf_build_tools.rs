@@ -386,11 +386,33 @@ fn build_script_selects_tools_before_clang_and_declares_cache_inputs() {
         "cargo:rerun-if-env-changed=P11SCOPE_PREPARED_BPF_CARGO",
         "cargo:rerun-if-env-changed=P11SCOPE_PREPARED_BPF_RUSTC",
         "cargo:rerun-if-env-changed=CARGO_FEATURE_STUB_OBJECT_ATTRIBUTES",
+        "cargo:rerun-if-env-changed=CARGO_FEATURE_WIDE_DETAILED_2112",
         "cargo:rerun-if-env-changed=LD_LIBRARY_PATH",
         "cargo:rerun-if-changed=build_support/bpf_tools.rs",
     ] {
         assert!(source.contains(declaration), "missing {declaration}");
     }
+    // A feature the build script reads selects BPF codegen (the wide journal
+    // geometry among them), so each read must also declare a rerun: a flavor
+    // flip then reruns the build script and rebuilds the journal object
+    // instead of embedding the other flavor's stale object.
+    let mut feature_reads = 0;
+    for read in ["env::var_os(\"CARGO_FEATURE_", "env::var(\"CARGO_FEATURE_"] {
+        for (index, _) in source.match_indices(read) {
+            let rest = &source[index + read.len()..];
+            let end = rest.find('"').expect("the feature name is quoted");
+            let declaration = format!("cargo:rerun-if-env-changed=CARGO_FEATURE_{}", &rest[..end]);
+            assert!(
+                source.contains(&declaration),
+                "build.rs reads a feature without declaring {declaration}"
+            );
+            feature_reads += 1;
+        }
+    }
+    assert!(
+        feature_reads >= 3,
+        "the scan sees the wide, stub and unsafe feature reads (saw {feature_reads})"
+    );
     assert!(source.contains("bpf_tools::isolate_bpf_output(&mut cmd, &target_dir);"));
     for flavor_directory in [
         "BpfFlavor::Detailed => \"ebpf-target\"",

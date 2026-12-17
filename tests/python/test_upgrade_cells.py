@@ -1221,6 +1221,15 @@ class UpgradeGate6Harness:
             "member_stop_attached",
             "member_stop_unattached",
         ]
+        nesting = ["nest_suppressed", "nest_untracked"]
+        coupling = {
+            field: [other for other in coupled if other != field]
+            for field in coupled
+        }
+        for field in nesting:
+            coupling[field] = coupled + [
+                other for other in nesting if other != field
+            ]
         new = {
             "properties": {
                 "evidence": {
@@ -1234,13 +1243,7 @@ class UpgradeGate6Harness:
                         "properties": {
                             "evidence": {
                                 "required": ["completeness"],
-                                "dependentRequired": {
-                                    field: [
-                                        other for other in coupled
-                                        if other != field
-                                    ]
-                                    for field in coupled
-                                },
+                                "dependentRequired": coupling,
                             }
                         }
                     }
@@ -5516,7 +5519,9 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
     def test_b3_accepted_optional_coupled_passes(self):
         # Ruling: the optional+dependentRequired profile contract is
         # accepted. Reshape the new double to it (four out of required,
-        # exact 4-way coupling in) and the full gate passes.
+        # exact 6-key coupling in: the four rows plus the nesting pair,
+        # each requiring the four and the other) and the full gate
+        # passes.
         def accept_shape(old, new):
             four = [
                 "coverage_retired_slots",
@@ -5524,6 +5529,7 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
                 "member_stop_attached",
                 "member_stop_unattached",
             ]
+            nesting = ["nest_suppressed", "nest_untracked"]
             for required in (
                 new["properties"]["evidence"]["required"],
                 new["allOf"][0]["then"]["properties"]["evidence"]["required"],
@@ -5531,12 +5537,17 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
                 for field in four:
                     if field in required:
                         required.remove(field)
-            new["allOf"][0]["then"]["properties"]["evidence"][
-                "dependentRequired"
-            ] = {
+            coupling = {
                 field: [other for other in four if other != field]
                 for field in four
             }
+            for field in nesting:
+                coupling[field] = four + [
+                    other for other in nesting if other != field
+                ]
+            new["allOf"][0]["then"]["properties"]["evidence"][
+                "dependentRequired"
+            ] = coupling
             return old, new
 
         code, result = self.harness.execute(
@@ -5572,6 +5583,21 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
         self.assert_gate_failure(
             "b3_then_exact",
             profile_schema_mutator=coupling_dropped)
+
+    def test_b3_pair_rows_missing_fails(self):
+        # The six-key coupling is exact: a candidate schema that keeps
+        # only the old 4-way coupling (nesting pair rows absent) must
+        # fail the then-shape check.
+        def pair_dropped(old, new):
+            coupling = new["allOf"][0]["then"]["properties"]["evidence"][
+                "dependentRequired"]
+            for field in ("nest_suppressed", "nest_untracked"):
+                coupling.pop(field, None)
+            return old, new
+
+        self.assert_gate_failure(
+            "b3_then_exact",
+            profile_schema_mutator=pair_dropped)
 
     def test_b3_coupling_never_fires_fails(self):
         # A coupling rule the fixture never triggers is dead: break the
@@ -5623,6 +5649,16 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
             })
         self.assertTrue(
             set(self.gate6.B3_FIELDS) < set(self.gate6.B3_COUPLED_FIELDS))
+
+    def test_b3_gate_names_the_nesting_pair(self):
+        # The v0.8.0 additive extension names the nesting pair
+        # explicitly, disjoint from the four.
+        self.assertEqual(
+            set(self.gate6.B3_NESTING_FIELDS),
+            {"nest_suppressed", "nest_untracked"})
+        self.assertTrue(
+            set(self.gate6.B3_NESTING_FIELDS).isdisjoint(
+                set(self.gate6.B3_COUPLED_FIELDS)))
 
     def test_lifecycle_accepts_sided_name_from_schema(self):
         # Lifecycle rows with a sided pre_fold limitation pass: the

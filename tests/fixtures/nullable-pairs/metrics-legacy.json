@@ -149,8 +149,11 @@
         "abi_refusals",
         "owner",
         "cookie",
-        "root"
+        "root",
+        "nest_suppressed",
+        "nest_untracked"
       ],
+      "unread_internal": 0,
       "unread_stats": 0
     },
     "loader_discovery": {
@@ -191,6 +194,8 @@
     "module_unresolved_slots": 0,
     "modules_skipped": [],
     "multi_rebuild_gaps": 0,
+    "nest_suppressed": 0,
+    "nest_untracked": 0,
     "object_capture": {
       "available": true,
       "reason": null

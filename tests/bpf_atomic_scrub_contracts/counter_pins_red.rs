@@ -48,6 +48,7 @@ fn counter_map_accesses_are_pinned() {
         "COUNTERS",
         "PRODUCED",
         "STATS",
+        "INTERNAL",
         "RV_COUNTS",
     ] {
         assert!(
@@ -637,6 +638,132 @@ fn red_op_spelling_and_renames() {
 }
 
 #[test]
+fn red_thread_state_is_closed_and_pins_the_whole_item() {
+    let table = load_table();
+    let names = table
+        .maps
+        .iter()
+        .filter(|row| row.class == Class::ThreadState)
+        .map(|row| row.name.as_str())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(names, BTreeSet::from(["EVIDENCE_START", "NEST"]));
+    for (file, before, after) in [
+        (
+            "main.rs",
+            "state.drain_tripped(slot, ret_sp);",
+            "state.drain_tripped(slot, 0);",
+        ),
+        (
+            "journal_roots.rs",
+            "let mut pending = unsafe { *row };",
+            "let mut pending = EvidenceStart::default();",
+        ),
+        (
+            "main.rs",
+            "fn nest_count_suppressed(slot: u32) {",
+            "fn nest_count_suppressed(slot: u32) { let _ = &NEST;",
+        ),
+    ] {
+        let files = mutate(file, before, after);
+        assert_eq!(
+            reasons(&check(&files, &table)),
+            [Reason::UnpinnedUnit],
+            "{before}"
+        );
+    }
+
+    let files = mutate(
+        "main.rs",
+        "static NEST: HashMap",
+        "static NEST: PerCpuHashMap",
+    );
+    let faults = check(&files, &table);
+    assert_eq!(
+        reasons(&faults),
+        [Reason::ClassViolation, Reason::UnpinnedUnit]
+    );
+    let mut stale = table.clone();
+    let row = stale.maps.iter_mut().find(|r| r.name == "NEST").unwrap();
+    row.state_items.push(row.state_items[0].clone());
+    assert_eq!(
+        reasons(&check(&real_sources(), &stale)),
+        [Reason::UnpinnedUnit]
+    );
+}
+
+#[test]
+fn red_thread_state_requires_one_unambiguous_classification() {
+    let table = load_table();
+    let files = real_sources();
+    for name in ["NEST", "EVIDENCE_START"] {
+        let mut duplicate = table.clone();
+        let mut shadow = table
+            .maps
+            .iter()
+            .find(|row| row.name == name)
+            .unwrap()
+            .clone();
+        shadow.state_items.clear();
+        duplicate.maps.insert(0, shadow);
+        assert_eq!(
+            reasons(&check(&files, &duplicate)),
+            [Reason::ClassViolation],
+            "{name}: an unpinned first row cannot hide behind the last row"
+        );
+    }
+
+    let mut stale = table.clone();
+    let row = stale
+        .maps
+        .iter_mut()
+        .find(|r| r.name == "INTERNAL")
+        .unwrap();
+    row.state_items.push("stale".into());
+    assert_eq!(reasons(&check(&files, &stale)), [Reason::StalePin]);
+
+    let mut unrelated = table;
+    let row = unrelated
+        .maps
+        .iter_mut()
+        .find(|r| r.name == "PID_FILTER")
+        .unwrap();
+    row.class = Class::ThreadState;
+    assert_eq!(
+        reasons(&check(&files, &unrelated)),
+        [Reason::ClassViolation, Reason::UnpinnedUnit]
+    );
+}
+
+#[test]
+fn red_internal_requires_both_widths_and_an_atomic_increment() {
+    let table = load_table();
+    for width in ["MAX_SLOTS", "8192"] {
+        let declaration = format!(
+            "static INTERNAL: PerCpuArray<u64> = PerCpuArray::with_max_entries({width}, 0);"
+        );
+        let files = mutate("main.rs", &declaration, &declaration.replace(width, "1"));
+        assert_eq!(
+            reasons(&check(&files, &table)),
+            [Reason::UnpinnedUnit, Reason::StalePin],
+            "{width}"
+        );
+    }
+    let files = mutate(
+        "main.rs",
+        "INTERNAL.get_ptr_mut(slot) {\n        counter_add(cell, 1);",
+        "INTERNAL.get_ptr_mut(slot) {\n        unsafe { *cell += 1; }",
+    );
+    let refusals = check(&files, &repin(&files, &table));
+    assert!(
+        refusals
+            .iter()
+            .any(|r| r.reason == Reason::NoAtomicOp && r.map == "INTERNAL"),
+        "{}",
+        render(&refusals)
+    );
+}
+
+#[test]
 fn red_unknown_map_and_other_class() {
     let files = mutate(
         "inventory.rs",
@@ -651,6 +778,7 @@ fn red_unknown_map_and_other_class() {
         file: "inventory.rs".into(),
         class: Class::Other,
         plain_fields: Vec::new(),
+        state_items: Vec::new(),
     });
     let refusals = check(&files, &table);
     assert_eq!(

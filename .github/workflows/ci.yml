@@ -983,6 +983,7 @@ jobs:
           UNRUN: scripts/capture-stopped-canary.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
           UNRUN: scripts/check-canary-evidence.py (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
           UNRUN: scripts/dump-owned-bpf-maps.py (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
+          UNRUN: scripts/fips-double-count-cell.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
           UNRUN: scripts/k8s-profile-entry.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
           UNRUN: scripts/kubernetes-runtime.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
           UNRUN: scripts/qualify-inventory-c1b.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
@@ -1029,6 +1030,7 @@ jobs:
           UNRUN: scripts/ci/key-operations-linked-control.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
           UNRUN: scripts/ci/key-operations-system.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
           UNRUN: scripts/ci/key-operations-shortlived.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
+          UNRUN: scripts/ci/nest-verify-keysize.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
           UNRUN: scripts/ci/system-scope-cells-step.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
           UNRUN: scripts/verify-receipt-lane16.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
           UNRUN: scripts/verify-spy-forwarding.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
@@ -1248,6 +1250,8 @@ jobs:
       - run: scripts/ci/key-operations-shortlived.sh --self-test
         if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/ci/key-operations-system.sh --self-test
+        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+      - run: scripts/ci/nest-verify-keysize.sh --self-test
         if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
       - run: scripts/ci/run-root-integration.sh --self-test
         if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}

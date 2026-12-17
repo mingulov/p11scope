@@ -2157,7 +2157,14 @@ class ScriptContractTests(unittest.TestCase):
         self.assertIn("v6.1.*", self.text)
 
     def test_default_kernel_list(self):
-        self.assertIn("v6.6.157 v6.12.111 v6.18.58 v7.0.14", self.text)
+        # Operative pin: the exact `set --` line names the decided
+        # local defaults (no -rc: an -rc joins the defaults only
+        # when its final ships). The header comment cannot satisfy
+        # this: dropping or adding a kernel on the operative line
+        # reddens even with the comment intact.
+        lines = [line.strip() for line in self.script.splitlines()
+                 if line.strip().startswith("set -- ")]
+        self.assertEqual(lines, ["set -- v6.6.157 v6.12.111 v6.18.58 v7.3.1"])
 
     def test_writes_one_results_row_per_kernel(self):
         self.assertIn("results.jsonl", self.text)

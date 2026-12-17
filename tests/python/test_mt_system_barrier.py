@@ -44,7 +44,10 @@ VERDICT_COUNTERS = (
     "shape_decode_failures", "shape_decode_total_failures", "discovery_conflicts",
     "discovery_uncorroborated", "module_ambiguous", "semantic_unverified_slots",
     "module_unresolved_slots", "unprotected_live_windows", "pause_partial", "pause_unavailable",
-    "unpublished_mechanisms", "vendor_interfaces")
+    "unpublished_mechanisms", "vendor_interfaces",
+    # Same-object nested entries folded once at their outer call
+    # (informational, not a COUNTER; never forces PARTIAL).
+    "nest_suppressed")
 
 # Same /proc/maps identity derivation as the ShellControls fakes:
 # device/inode of the file behind a private mapping.
@@ -203,7 +206,7 @@ def mt_report_template():
     mod = runpy.run_path(str(ORACLE))
     for key in mod["LOSS_COUNTERS"]:
         report["evidence"].setdefault(key, 0)
-    for key in VERDICT_COUNTERS + ("coverage_retired_slots",):
+    for key in VERDICT_COUNTERS + ("coverage_retired_slots", "nest_untracked"):
         report["evidence"].setdefault(key, 0)
     return report
 

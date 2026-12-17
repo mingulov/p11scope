@@ -1635,11 +1635,11 @@ fn object_journal_marker_calls_and_declarations_share_the_gate() {
     let source = std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read BPF roots");
     let lines: Vec<_> = source.lines().collect();
     // Each return implementation is bounded separately: the head (entry
-    // roots, native shims and declarations), the entry root, the return
-    // dispatch, the ordinary half, the monomorphic ordinary object copy
-    // (one ring-loss gap arm) and the generic object copy (one ring-loss
-    // gap arm). The whole-file total below guards against added sites;
-    // every site is justified in its own region.
+    // roots, native shims, declarations), the entry root (ABI, identity,
+    // START and untracked tail-wrapper drop arms), the return dispatch,
+    // the ordinary half and the ordinary and generic object copies (one
+    // ring-loss gap arm each). The whole-file total below guards against
+    // added sites; every site is justified in its own region.
     let boundaries: &[(&str, &str)] = &[
         ("head", ""),
         ("entry", "fn p11_entry_impl"),
@@ -1735,7 +1735,7 @@ fn object_journal_marker_calls_and_declarations_share_the_gate() {
     }
     for (region, expected) in [
         ("head", 3),
-        ("entry", 6),
+        ("entry", 7),
         ("dispatch", 3),
         ("ordinary", 2),
         ("object_ordinary", 1),
@@ -1747,23 +1747,22 @@ fn object_journal_marker_calls_and_declarations_share_the_gate() {
             "{region} must hold exactly its documented marker calls"
         );
     }
-    assert_eq!(calls, 16);
+    assert_eq!(calls, 17);
     assert_eq!(declarations, 2);
-    assert_eq!(private_gap_calls, 10);
+    assert_eq!(private_gap_calls, 11);
     assert_eq!(combined_birth_calls, 1);
 }
 
 /// H8-D marker drop arms: every silent in-scope drop arm calls the scope
 /// gap at its own site, not just somewhere in its root. The entry ABI
-/// refusals, the entry identity and START failures, the return ABI
-/// refusal and missing START, and the four in-halves lost-call arms
-/// (ordinary identity mismatch, ordinary ring loss, and one object
-/// ring loss with settled removal in each object copy) each name their
-/// arm; deleting any one call fails. Each copy's refused-base
-/// output-loss arm instead runs the shared fault callback before
-/// attempting output, so it already refuses births. The halves keep
-/// their gaps in place. E2/R2 are covered live, and the fault-only
-/// object arms are a different row class.
+/// refusals, identity and START failures and untracked tail wrapper,
+/// the return ABI refusal and missing START, and the four in-halves
+/// lost-call arms (ordinary identity mismatch, ordinary ring loss, and
+/// one object ring loss with settled removal in each object copy) each
+/// name their arm; deleting any one call fails. Each copy's refused-base
+/// output-loss arm instead runs the shared fault callback before output,
+/// so it already refuses births. The halves keep their gaps in place.
+/// E2/R2 are covered live; the fault-only object arms are another class.
 #[test]
 fn object_journal_marker_drop_arms_call_the_gap() {
     const GAP: &str = "p11_instance_scope_gap();";
@@ -1865,6 +1864,7 @@ fn object_journal_marker_drop_arms_call_the_gap() {
             true,
         ),
         (entry, "if start_pointer.is_null() {", 1, false),
+        (entry, "if tail_gap {", 1, false), // counted, no START or capture
         (returned, "bump_evidence(EVIDENCE_ABI_REFUSALS);", 1, true),
         (returned, "if start.is_null() {", 1, false),
         (

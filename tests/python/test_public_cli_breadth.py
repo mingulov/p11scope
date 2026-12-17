@@ -39,7 +39,11 @@ LOSS_COUNTERS = ("start_insert_failures", "unmatched_returns", "rv_update_failur
                  "discovery_truncated", "task_uprobe_link_losses",
                  # Live counting cover retired mid-capture (mirrors
                  # check-capture-evidence.py COUNTERS; forces PARTIAL).
-                 "coverage_retired_slots")
+                 "coverage_retired_slots",
+                 # Same-provider calls counted without nesting checks
+                 # (mirrors check-capture-evidence.py COUNTERS; forces
+                 # PARTIAL).
+                 "nest_untracked")
 VERDICT_COUNTERS = (
     "semantic_capture_failures", "unregistered_mechanisms", "template_tail_failures",
     "process_tracking_fallbacks", "process_tracking_failures", "process_tracking_evictions",
@@ -51,7 +55,10 @@ VERDICT_COUNTERS = (
     "shape_decode_failures", "shape_decode_total_failures", "discovery_conflicts",
     "discovery_uncorroborated", "module_ambiguous", "semantic_unverified_slots",
     "module_unresolved_slots", "unprotected_live_windows", "pause_partial", "pause_unavailable",
-    "unpublished_mechanisms", "vendor_interfaces")
+    "unpublished_mechanisms", "vendor_interfaces",
+    # Same-object nested entries folded once at their outer call
+    # (informational, not a COUNTER; never forces PARTIAL).
+    "nest_suppressed")
 # v0.7.2 metrics disclosure: only selection state stays profile-only;
 # the gap, member-stop, rebuild and learned counts ride both lanes.
 PROFILE_ONLY_FIELDS = ("interface_selection", "attach_mechanisms")

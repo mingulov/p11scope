@@ -3,6 +3,7 @@
 #[allow(dead_code)]
 mod support;
 
+use artifact_contract_exec_stub::write_executable_stub_via_waited_child;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -13,37 +14,10 @@ use support::DieWithParent as _;
 #[path = "support/transport_boundaries.rs"]
 mod transport_boundaries;
 
+mod artifact_contract_exec_stub;
 #[path = "../src/test_support/split_sources.rs"]
 mod split_sources;
 
-/// Write an executable stub that a test will later exec: stage the bytes to
-/// a never-executed sibling, then copy them into place through a waited-for
-/// `cp` child, never in-process. An in-process write holds the destination
-/// open for writing, and a concurrent fork from another test thread inherits
-/// that fd — if the fork-child has not exec'd yet when the test execs the
-/// stub, the exec fails with ETXTBSY. The staging file is never executed and
-/// carries no mode bit; the waited `cp` owns the stub's write fd privately,
-/// so no in-process fork can inherit it, and the wait proves the fd is closed
-/// before any exec of the stub. `chmod` stays in-process: it opens no fd.
-fn write_executable_stub_via_waited_child(path: &std::path::Path, content: &[u8], mode: u32) {
-    let mut staging = path.as_os_str().to_owned();
-    staging.push(".src");
-    let staging = std::path::PathBuf::from(staging);
-    fs::write(&staging, content).expect("write executable-stub staging file");
-    let status = Command::new("cp")
-        .arg(&staging)
-        .arg(path)
-        .status()
-        .expect("copy executable stub through a waited child");
-    assert!(
-        status.success(),
-        "cp {} {}: {status}",
-        staging.display(),
-        path.display()
-    );
-    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("make stub executable");
-    fs::remove_file(&staging).expect("remove executable-stub staging file");
-}
 #[test]
 fn owner_retry_boundaries_are_the_only_owner_exports_requested_by_the_build() {
     // Ordinary flavors keep these two literal owner exports. The private
@@ -2935,8 +2909,14 @@ fn assert_static_descriptor_cookie_contract(
         "fn p11_entry_impl<const TEMPLATE_MODE: u8, const ENTRY_ABI: u8, const JOURNAL: bool>(",
         "#[uretprobe]",
     )?;
+    // Fix6 kind rule: the entry reads the attach cookie once and derives
+    // both words (slot for STATS/START, descriptor for the nesting kind),
+    // instead of one helper call per word. The low-word-slot and canonical
+    // descriptor properties hold; only the call spelling changed.
     for (marker, contract) in [
-        ("let slot = slot_of(&ctx);", "entry low-word slot"),
+        ("let cookie = cookie_of(&ctx);", "entry single cookie read"),
+        ("let slot = cookie_slot(cookie);", "entry low-word slot"),
+        ("cookie_descriptor(cookie),", "entry descriptor word"),
         ("STATS.get_ptr_mut(slot)", "entry STATS slot"),
         (
             "let key = StartKey {\n        pid_tgid: helpers::bpf_get_current_pid_tgid(),\n        slot,\n        _pad: 0,\n    };",
@@ -7572,17 +7552,20 @@ fn frozen_policy_inventory_matches_embedded_object() {
     // comment always said default plus five, the tuple said 48). The
     // in-place downgrade adds the SLOT_COUNT_ONLY switch map to every
     // Detailed/journal object, so every count below is one above its
-    // pre-switch value.
+    // pre-switch value. v081 nesting suppression adds SLOT_OBJECT and
+    // NEST to every Detailed/journal object, so every count below is
+    // two above its pre-nesting value. The internal-counts map adds
+    // INTERNAL on top, one more above the nesting value.
     let (maps, programs) = if gate {
-        (51, 22)
+        (54, 22)
     } else if unsafe_build {
-        (46, 27)
+        (49, 27)
     } else if wide {
-        if marker { (46, 22) } else { (44, 22) }
+        if marker { (49, 22) } else { (47, 22) }
     } else if marker {
-        (46, 22)
+        (49, 22)
     } else {
-        (44, 22)
+        (47, 22)
     };
     let report = run_ok(
         "python3",
@@ -19336,566 +19319,9 @@ struct KeyopsHelpRow {
     expected_stdout: &'static str,
     evidence: &'static str,
 }
-const KEYOPS_HELP: &[KeyopsHelpRow] = &[
-    KeyopsHelpRow { id: "H-top", argv: &["--help"], evidence: "top-level help",
-        expected_stdout: concat!(
-            "p11scope observes PKCS#11 provider use without changing the target.
-",
-            "
-",
-            "Choose a task:
-",
-            "  doctor: check host and target readiness before capture.
-",
-            "  inspect: list mapped providers; mapping is not evidence of calls.
-",
-            "  profile: summarize aggregate completed calls and latency.
-",
-            "  trace: show completed call events.
-",
-            "  run: start and observe your own command after --.
-",
-            "  inventory: separate mapped modules from observed usage entries.
-",
-            "  inventory diff: compare two saved inventory files offline.
-",
-            "  inventory cbom: export a saved file as CycloneDX CBOM offline.
-",
-            "Use p11scope <command> --help for examples and mode-specific guidance.
-",
-            "
-",
-            "usage:
-",
-            "  p11scope --version
-",
-            "  p11scope help [command]
-",
-            "  p11scope profile [--pid <n> | --cgroup <path> | --system] [--mode profile|metrics] [--duration <...>] [-o <out.json>] [-v] [--quiet]
-",
-            "  p11scope trace [--pid <n> | --cgroup <path> | --system] [--duration <...>] [--max-events <n>] [-o <out.file>] [-v] [--quiet]
-",
-            "  p11scope run [--mode profile|metrics | --trace] [--pause never|auto|always] [--user <name|uid>] [-o <out>] [-v] [--quiet] -- CMD [ARGS...]
-",
-            "  p11scope inspect --pid <n> [--json] [-v] [--quiet]
-",
-            "  p11scope inspect --system [--json] [-v] [--quiet]
-",
-            "  p11scope inventory --pid <n> [--capture auto|scan|native] [--manifest <m.json>]... [--duration <...>] [--json] [-v] [--quiet] [-o <out.json>]
-",
-            "  p11scope inventory --cgroup <path> [--capture auto|scan|native] [--manifest <m.json>]... [--duration <...>] [--json] [-v] [--quiet] [-o <out.json>]
-",
-            "  p11scope inventory --system [--capture auto|scan|native] [--manifest <m.json>]... [--duration <...>] [--json] [-v] [--quiet] [-o <out.json>]
-",
-            "  p11scope inventory diff BEFORE.json AFTER.json [--json] [-o DIFF.json] [-v] [--quiet]
-",
-            "  p11scope inventory cbom INPUT.json [--json] [-o OUT.cdx.json] [-v] [--quiet]
-",
-            "  p11scope doctor [--pid <n>] [--cgroup <path>] [--extra-strict] [-v] [--quiet]
-",
-            "  p11scope-discover --module <provider.so> [-o <manifest.json>] [--isolation trusted|isolated]   (offline helper; executes provider code)
-",
-            "
-",
-            "discovery scans the target's mapped memory - no manifest and no helper are required for providers whose function table is in the file.
-",
-            "Live capture needs root; inspect, inventory diff, inventory cbom and inventory --capture scan do not.
-",
-            "Default text output is concise: the main results, one coverage line, and a hint. -v, --verbose shows full detail; --quiet prints only the summary head.
-",
-            "Complete output: --json on inspect/inventory (incl. inventory diff, cbom); -o FILE on profile/run/inventory; trace streams text to -o FILE or -o -; inventory streams --event-log; doctor is text-only.
-",
-            "--help and --version also answer to -h and -V.
-",
-            "Environment (advanced; normally unset): P11SCOPE_BROAD_ADMIT, P11SCOPE_LOADER_ENV_SANITIZED, P11SCOPE_DISABLE_FILE_LEARNING; docs/usage.md documents every P11SCOPE_* input.
-",
-            "
-",
-            "examples:
-",
-            "  sudo p11scope run --pause auto -- pkcs11-tool --module /usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so -L
-",
-            "  sudo p11scope profile --pid 4242 --duration 30s -o profile.json
-",
-            "  sudo p11scope inventory --system --duration 30s
-",
-            "
-",
-            "exit codes: 0 ok; 1 the command failed; 2 wrong arguments. run exits with its command's status (130 when a second Ctrl-C abandoned observer cleanup).
-",
-            "
-",
-        ), },
-    KeyopsHelpRow { id: "H-profile", argv: &["profile", "--help"], evidence: "profile help",
-        expected_stdout: concat!(
-            "usage:
-",
-            "  p11scope profile [--pid <n> | --cgroup <path> | --system] [--module <provider.so>]... [--exclude-module <path-or-name>]... [--manifest <m.json>]... [--prearm-module <provider.so>]... [--forwarding-module <path-or-name>]...
-",
-            "                   [--mode profile|metrics] [--counter-mode counts|timestamps|latency] [--select-endpoint <FUNCTION>] [--duration <30|30s|5m|1h>] [-o <out.json>] [--output-owner <UID[:GID]>]
-",
-            "                   [--hook-symbol <NAME[:functionlist|interfacelist|interface]>]...
-",
-            "                   [--unsafe-unvalidated-metadata]
-",
-            "                   [--allow-uretprobe-on-confined-target]
-",
-            "                   [--track-short-lived]
-",
-            "                   [--ring-bytes <n[K|M]>] [--drain-interval-ms <n>]
-",
-            "                   [--attach-backend auto|multi|singles]
-",
-            "                   [--max-scan-pids <n>]
-",
-            "                   [-v] [--quiet]
-",
-            "
-",
-            "examples (4242 is an example PID, not a detected target):
-",
-            "  p11scope profile --pid 4242 --duration 30s -o profile.json
-",
-            "  p11scope profile --system --mode metrics --duration 30s -o metrics.json
-",
-            "
-",
-            "notes: discovery scans the target's mapped memory - no manifest and no helper are required for providers whose function table is in the file. Providers that build the table at run time need a manifest: run p11scope-discover --module <provider.so> -o <manifest.json> and pass --manifest <manifest.json>.
-",
-            "--module narrows the scan to named providers.
-",
-            "--exclude-module <path-or-name> is repeatable and does the opposite: discovery stays automatic, except excluded files get no probes and use no slots.
-",
-            "--ring-bytes <n[K|M]> sizes the capture's EVENTS ring (default 32M, 4M with --mode metrics, which writes no per-call records; 4K..64M, a power of two; one ring per capture, held as locked kernel memory). If a report counts lost events under very heavy call rates, raise it up to 64M.
-",
-            "--manifest is explicit operator attestation of exact accepted function-name/offset claims; matching a digest is not attestation. Claims are checked against the scan when possible.
-",
-            "--prearm-module <provider.so> is repeatable: it pins the named provider file before any mapping and watches the file from before it loads, using offsets already proven from the file or a manifest. It is not a scan filter (that is --module) and carries no function claims (that is --manifest).
-",
-            "--module-only <provider.so> is repeatable and exclusive: it pins exactly the listed provider files and runs no process scan; new processes that load a listed file are covered, unlisted providers are not observed. Profile/trace/run.
-",
-            "--forwarding-module <path-or-name> is repeatable: it declares named files as forwarding layers (interposing shims such as pkcs11-spy), splitting their calls out of headline totals exactly like a closure-array layer under the same gates. A full path matches by path and inode; a bare name matches by basename. Without the declaration the observer never guesses a forwarding role.
-",
-            "scan-only discovery names functions from the standard table without confirming them; aggregate counts/RVs/latency remain available. Scanning continues for the life of the capture, not just at attach.
-",
-            "Provider identity is pinned by SHA-256 at attach and checked for in-place change during capture.
-",
-            "Aggregate across the selected scope; counts are not per application.
-",
-            "--mode metrics is the lighter maps-only profile mode; metrics is not a subcommand.
-",
-            "--counter-mode counts|timestamps|latency selects the metrics measurement for profile or run with --mode metrics.
-",
-            "counts reports calls and errors without timing; timestamps adds total and max call time; latency adds a latency histogram.
-",
-            "Omit --counter-mode to keep existing metrics behavior. Selections can refuse with a named reason, including on kernels without bpf_loop helper support, on builds without counter objects, past the mode's endpoint ceiling, and where the kernel verifier rejects the counter programs.
-",
-            "--select-endpoint <FUNCTION> with --mode metrics and --counter-mode names one endpoint for full
-",
-            "detail while aggregate counters continue; the name must match exactly one watched function (narrow with --module if it matches several), once at
-",
-            "start (a provider loaded after start needs --prearm-module <provider.so>). The detail is the function's
-",
-            "own counter values between selection and close; an exec of the watched process in between withholds it with a named
-",
-            "reason, a leader exit that is the last lifecycle record ends the window cleanly, and
-",
-            "--cgroup/--system refuse by name.
-",
-            "The selection attempt is recorded in the report; aggregate and detail counts are never summed.
-",
-            "Exactly one of --pid, --cgroup, or --system is required; --cgroup includes descendants.
-",
-            "--track-short-lived also records exec-time detail (extra detail; default off): the kernel records exec-time
-",
-            "executable identity for grouping by linkage.
-",
-            "Refused beside --counter-mode: it arms Detailed captures only.
-",
-            "On --cgroup/--system captures it groups unmatched exits by linkage; on --pid it groups the target's own execs.
-",
-            "--attach-backend auto (default) uses one multi-uprobe link per attach group where one links, else safe per-offset fallback; multi forces multi, singles forces per-offset.
-",
-            "Live capture needs root and usable uprobe_multi host capability (normally Linux 6.6+).
-",
-            "Ctrl-C or SIGTERM ends capture cleanly and writes the final -o report.
-",
-            "--output-owner UID[:GID] trusts -o directories owned by UID and hands the report to UID:GID (GID defaults to UID); root only, for a container bind mount owned by the host user. Needs -o.
-",
-            "Default text output is concise: totals, coverage, and the function and mechanism tables. -v, --verbose adds every gap and reason, Evidence, and timing plus informational stderr notes. --quiet prints only the totals and coverage. Evidence counts probes: one entry and one return probe per watched function, so probes run at twice functions.
-",
-            "exit codes: 0 ok (partial results still exit 0); 1 the capture, its report, or probe detach failed; 2 wrong arguments; 130 a second Ctrl-C abandoned cleanup.
-",
-            "
-",
-        ), },
-    KeyopsHelpRow { id: "H-trace", argv: &["trace", "--help"], evidence: "trace help",
-        expected_stdout: concat!(
-            "usage:
-",
-            "  p11scope trace   [same scope and discovery options] [--duration <...>] [--max-events <n>] [-o <out.file>] [--output-owner <UID[:GID]>]
-",
-            "                   [--ring-bytes <n[K|M]>] [--drain-interval-ms <n>]
-",
-            "                   [--attach-backend auto|multi|singles]
-",
-            "                   [--hook-symbol <NAME[:functionlist|interfacelist|interface]>]...
-",
-            "                   [--unsafe-unvalidated-metadata]
-",
-            "                   [--allow-uretprobe-on-confined-target]
-",
-            "                   [--track-short-lived]
-",
-            "                   [--max-scan-pids <n>]
-",
-            "                   [-v] [--quiet]
-",
-            "
-",
-            "example (4242 is an example PID, not a detected target):
-",
-            "  p11scope trace --pid 4242 --duration 10s --max-events 1000
-",
-            "
-",
-            "notes: discovery scans the target's mapped memory - no manifest and no helper are required for providers whose function table is in the file. Providers that build the table at run time need a manifest: run p11scope-discover --module <provider.so> -o <manifest.json> and pass --manifest <manifest.json>.
-",
-            "--module narrows the scan to named providers.
-",
-            "--exclude-module <path-or-name> is repeatable and does the opposite: discovery stays automatic, except excluded files get no probes and use no slots.
-",
-            "--ring-bytes <n[K|M]> sizes the capture's EVENTS ring (default 32M; 4K..64M, a power of two; one ring per capture, held as locked kernel memory). If a report counts lost events under very heavy call rates, raise it up to 64M.
-",
-            "--manifest is explicit operator attestation of exact accepted function-name/offset claims; matching a digest is not attestation. Claims are checked against the scan when possible.
-",
-            "--prearm-module <provider.so> is repeatable: it pins the named provider file before any mapping and watches the file from before it loads, using offsets already proven from the file or a manifest. It is not a scan filter (that is --module) and carries no function claims (that is --manifest).
-",
-            "--module-only <provider.so> is repeatable and exclusive: it pins exactly the listed provider files and runs no process scan; new processes that load a listed file are covered, unlisted providers are not observed. Profile/trace/run.
-",
-            "--forwarding-module <path-or-name> is repeatable: it declares named files as forwarding layers (interposing shims such as pkcs11-spy), splitting their calls out of headline totals exactly like a closure-array layer under the same gates. A full path matches by path and inode; a bare name matches by basename. Without the declaration the observer never guesses a forwarding role.
-",
-            "scan-only discovery names functions from the standard table without confirming them; aggregate counts/RVs/latency remain available. Scanning continues for the life of the capture, not just at attach.
-",
-            "Provider identity is pinned by SHA-256 at attach and checked for in-place change during capture.
-",
-            "Trace reports completed call events; PID/TID are diagnostic identifiers.
-",
-            "Executable names require verified event-image evidence; missing identity stays unknown.
-",
-            "Exactly one of --pid, --cgroup, or --system is required; --cgroup includes descendants.
-",
-            "--track-short-lived also records exec-time detail (extra detail; default off): the kernel records exec-time
-",
-            "executable identity for grouping by linkage.
-",
-            "On --cgroup/--system captures it groups unmatched exits by linkage; on --pid it groups the target's own execs.
-",
-            "--attach-backend auto (default) uses one multi-uprobe link per attach group where one links, else safe per-offset fallback; multi forces multi, singles forces per-offset.
-",
-            "Live capture needs root and usable uprobe_multi host capability (normally Linux 6.6+).
-",
-            "Without --max-events, trace stops at a 10,000,000-event default cap; TRUNCATED names the effective cap.
-",
-            "-o copies the trace to a file; -o - uses stdout only.
-",
-            "--output-owner UID[:GID] trusts -o directories owned by UID and hands the report to UID:GID (GID defaults to UID); root only, for a container bind mount owned by the host user. Needs -o.
-",
-            "Ctrl-C or SIGTERM ends capture cleanly.
-",
-            "Trace events print the same at every verbosity; -v, --verbose additionally shows informational stderr notes (discovery, timing) and restores the EVIDENCE record on stdout.
-",
-            "exit codes: 0 ok (partial results still exit 0); 1 the capture, its report, or probe detach failed; 2 wrong arguments; 130 a second Ctrl-C abandoned cleanup.
-",
-            "
-",
-        ), },
-    KeyopsHelpRow { id: "H-run", argv: &["run", "--help"], evidence: "run help",
-        expected_stdout: concat!(
-            "usage:
-",
-            "  p11scope run     [same discovery options] [--mode profile|metrics | --trace [--max-events <n>]] [--counter-mode counts|timestamps|latency] [--select-endpoint <FUNCTION>] [--duration <...>]
-",
-            "                   [-o <out>] [--output-owner <UID[:GID]>] [--pause never|auto|always] [--kill-on-timeout] [--user <name|uid>]
-",
-            "                   [--hook-symbol <NAME[:functionlist|interfacelist|interface]>]...
-",
-            "                   [--unsafe-unvalidated-metadata]
-",
-            "                   [--allow-uretprobe-on-confined-target]
-",
-            "                   [--max-scan-pids <n>]
-",
-            "                   [--attach-backend auto|multi|singles]
-",
-            "                   [--track-short-lived]
-",
-            "                   [--ring-bytes <n[K|M]>] [--drain-interval-ms <n>] [-v] [--quiet] -- CMD [ARGS...]
-",
-            "
-",
-            "example:
-",
-            "  sudo p11scope run --pause auto -- pkcs11-tool --module /usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so -L  # Debian/Ubuntu
-",
-            "  sudo p11scope run --pause auto -- pkcs11-tool --module /usr/lib64/pkcs11/libsofthsm2.so -L  # Fedora/RHEL
-",
-            "  sudo p11scope run --pause auto --user alice -- pkcs11-tool --module ... -L
-",
-            "
-",
-            "notes: discovery scans the target's mapped memory - no manifest and no helper are required for providers whose function table is in the file. Providers that build the table at run time need a manifest: run p11scope-discover --module <provider.so> -o <manifest.json> and pass --manifest <manifest.json>.
-",
-            "--module narrows the scan to named providers.
-",
-            "--exclude-module <path-or-name> is repeatable and does the opposite: discovery stays automatic, except excluded files get no probes and use no slots.
-",
-            "--ring-bytes <n[K|M]> sizes the capture's EVENTS ring (default 32M, 4M with --mode metrics, which writes no per-call records; 4K..64M, a power of two; one ring per capture, held as locked kernel memory). If a report counts lost events under very heavy call rates, raise it up to 64M.
-",
-            "--manifest is explicit operator attestation of exact accepted function-name/offset claims; matching a digest is not attestation. Claims are checked against the scan when possible.
-",
-            "--prearm-module <provider.so> is repeatable: it pins the named provider file before any mapping and watches the file from before it loads, using offsets already proven from the file or a manifest. It is not a scan filter (that is --module) and carries no function claims (that is --manifest).
-",
-            "--module-only <provider.so> is repeatable and exclusive: it pins exactly the listed provider files before the command runs and runs no mapping scan; the command is released only after those files attach. Unlisted providers are not observed.
-",
-            "--forwarding-module <path-or-name> is repeatable: it declares named files as forwarding layers (interposing shims such as pkcs11-spy), splitting their calls out of headline totals exactly like a closure-array layer under the same gates. A full path matches by path and inode; a bare name matches by basename. Without the declaration the observer never guesses a forwarding role.
-",
-            "scan-only discovery names functions from the standard table without confirming them; aggregate counts/RVs/latency remain available. Scanning continues for the life of the capture, not just at attach.
-",
-            "Provider identity is pinned by SHA-256 at attach and checked for in-place change during capture.
-",
-            "run starts CMD itself and captures the command with its child processes; it takes no --pid/--cgroup/--system.
-",
-            "Without permission to create its cgroup, run observes only CMD itself and names the gap in the report.
-",
-            "Everything after -- belongs to CMD, including its flags and non-UTF-8 arguments.
-",
-            "CMD inherits the observer's environment unchanged, except SUDO_* and P11SCOPE_* (named on stderr under -v when withheld).
-",
-            "Under sudo the child runs as the invoker with the invoker's groups and HOME/USER/LOGNAME/SHELL from the passwd entry (plus XDG_RUNTIME_DIR when /run/user/<uid> is the invoker's own); -v prints the restored identity.
-",
-            "Profile and metrics counts are aggregate, not per application; --trace selects completed events.
-",
-            "--max-events <n> caps the streamed events with --trace (TRUNCATED names the effective cap); profile and metrics runs refuse it.
-",
-            "--counter-mode counts|timestamps|latency selects the metrics measurement for profile or run with --mode metrics.
-",
-            "counts reports calls and errors without timing; timestamps adds total and max call time; latency adds a latency histogram.
-",
-            "Omit --counter-mode to keep existing metrics behavior. Selections can refuse with a named reason, including on kernels without bpf_loop helper support, on builds without counter objects, past the mode's endpoint ceiling, and where the kernel verifier rejects the counter programs.
-",
-            "--select-endpoint <FUNCTION> with --mode metrics and --counter-mode names one endpoint for full
-",
-            "detail while aggregate counters continue; the name must match exactly one watched function (narrow with --module if it matches several), once at
-",
-            "start (a provider loaded after start needs --prearm-module <provider.so>; with run it is usually
-",
-            "required). The detail is the function's own counter values between selection and close; an exec of the owned child in between withholds it with a named reason
-",
-            "while a leader exit that is the last lifecycle record ends the window cleanly.
-",
-            "The selection attempt is recorded in the report; aggregate and detail counts are never summed.
-",
-            "--pause auto (default) pauses only when the child would load unobserved; never does not pause the child (for runs that must not delay it) though its descendants still stop at their first map of an unseen executable; always pauses on every load.
-",
-            "--kill-on-timeout ends the child when --duration expires instead of leaving it running.
-",
-            "--track-short-lived also records exec-time detail (extra detail; default off): the kernel records exec-time
-",
-            "executable identity and the child's own execs are grouped by linkage.
-",
-            "Refused beside --counter-mode: it arms Detailed captures only.
-",
-            "--attach-backend auto (default) uses one multi-uprobe link per attach group where one links, else safe per-offset fallback; multi forces multi, singles forces per-offset.
-",
-            "Live capture needs root and usable uprobe_multi host capability (normally Linux 6.6+).
-",
-            "Ctrl-C or SIGTERM ends the capture cleanly.
-",
-            "Default text output is concise: totals, coverage, and the function and mechanism tables. -v, --verbose adds every gap and reason, Evidence, and timing plus informational stderr notes. --quiet prints only the totals and coverage. Evidence counts probes: one entry and one return probe per watched function, so probes run at twice functions. Under --trace, events print the same at every level; -v adds stderr notes.
-",
-            "-v/--verbose prints one line naming the run-as identity (running CMD as USER (uid N); the sudo-drop path adds (groups and home restored)).
-",
-            "--user <name|uid> (root only, like strace -u) starts CMD as that account with its groups and home environment; --user root stays root on purpose.
-",
-            "--output-owner UID[:GID] trusts -o directories owned by UID and hands the report to UID:GID (GID defaults to UID); root only, for a container bind mount owned by the host user. Needs -o.
-",
-            "exit codes: the command's exit status; 1 if observing, the report, or probe detach failed; 2 for wrong arguments; 130 a second Ctrl-C abandoned observer cleanup.
-",
-            "
-",
-        ), },
-    KeyopsHelpRow { id: "H-inspect", argv: &["inspect", "--help"], evidence: "inspect help",
-        expected_stdout: concat!(
-            "usage:
-",
-            "  p11scope inspect --pid <n> [--module <provider.so>]... [--exclude-module <path-or-name>]... [--hook-symbol <...>]... [--json]
-",
-            "                   [-v] [--quiet]
-",
-            "  p11scope inspect --system [--module <provider.so>]... [--exclude-module <path-or-name>]... [--hook-symbol <...>]... [--json] [--max-scan-pids <n>]
-",
-            "                   [-v] [--quiet]
-",
-            "
-",
-            "example (4242 is an example PID, not a detected target):
-",
-            "  p11scope inspect --pid 4242 --json
-",
-            "
-",
-            "notes: discovery scans the target's mapped memory - no manifest and no helper are required for providers whose function table is in the file. Providers that build the table at run time need a manifest: run p11scope-discover --module <provider.so> -o <manifest.json> and pass --manifest <manifest.json>.
-",
-            "--module narrows the scan to named providers.
-",
-            "--exclude-module <path-or-name> is repeatable and does the opposite: discovery stays automatic, except excluded files get no probes and use no slots.
-",
-            "Inspect reports mapped providers and discovery evidence; a mapping does not prove a call.
-",
-            "Choose --pid or --system. --json preserves the same discovery facts for scripts.
-",
-            "Unreadable or unexamined identities remain unknown.
-",
-            "Inspect reads mappings without live capture; it loads a short-lived kernel identity check for overlay/9p original-file proofs, and without CAP_BPF/CAP_PERFMON those providers become named gaps.
-",
-            "Default text output is concise: the mapped providers, one coverage line, and a hint. -v, --verbose shows every gap and reason with per-table data. --quiet prints only the summary head.
-",
-            "exit codes: 0 ok (partial results still exit 0); 1 the target could not be read or the report could not be written; 2 wrong arguments.
-",
-            "
-",
-        ), },
-    KeyopsHelpRow { id: "H-inventory", argv: &["inventory", "--help"], evidence: "inventory help incl key-ops lines",
-        expected_stdout: concat!(
-            "usage:
-",
-            "  p11scope inventory --pid <n> [--module <provider.so>]... [--exclude-module <path-or-name>]... [--manifest <m.json>]... [--prearm-module <provider.so>]... [--forwarding-module <path-or-name>]...
-",
-            "                   [--key-operations] [--key-sizes] [--provider-info] [--hook-symbol <...>]... [--duration <...>] [--json] [--quiet] [-v] [-o <out.json>] [--output-owner <UID[:GID]>]
-",
-            "                   [--max-gaps <n>] [--max-endpoints <n>] [--capture auto|scan|native] [--caller-metadata none|cgroup]
-",
-            "                   [--attach-backend auto|multi|singles] [--dashboard]
-",
-            "                   [--event-log <f.jsonl|-> [--event-rotate-bytes <n[K|M]>] [--event-max-files <n>] [--event-interval <dur>]]
-",
-            "                   [--diagnostics <f.jsonl> [--diagnostics-pid <n>]]
-",
-            "  p11scope inventory --cgroup <path> [--module <provider.so>]... [--exclude-module <path-or-name>]... [--manifest <m.json>]... [--prearm-module <provider.so>]... [--forwarding-module <path-or-name>]...
-",
-            "                   [--key-operations] [--key-sizes] [--provider-info] [--hook-symbol <...>]... [--duration <...>] [--json] [--quiet] [-v] [-o <out.json>] [--output-owner <UID[:GID]>]
-",
-            "                   [--max-scan-pids <n>] [--max-gaps <n>] [--max-endpoints <n>] [--capture auto|scan|native] [--caller-metadata none|cgroup]
-",
-            "                   [--attach-backend auto|multi|singles] [--dashboard]
-",
-            "                   [--event-log <f.jsonl|-> [--event-rotate-bytes <n[K|M]>] [--event-max-files <n>] [--event-interval <dur>]]
-",
-            "                   [--diagnostics <f.jsonl> [--diagnostics-pid <n>]]
-",
-            "  p11scope inventory --system [--module <provider.so>]... [--exclude-module <path-or-name>]... [--manifest <m.json>]... [--prearm-module <provider.so>]... [--forwarding-module <path-or-name>]...
-",
-            "                   [--key-operations] [--key-sizes] [--provider-info] [--hook-symbol <...>]... [--duration <...>] [--json] [--quiet] [-v] [-o <out.json>] [--output-owner <UID[:GID]>]
-",
-            "                   [--max-scan-pids <n>] [--max-gaps <n>] [--max-endpoints <n>] [--capture auto|scan|native] [--caller-metadata none|cgroup]
-",
-            "                   [--attach-backend auto|multi|singles] [--identity-backend auto|userspace|kernel] [--dashboard]
-",
-            "                   [--event-log <f.jsonl|-> [--event-rotate-bytes <n[K|M]>] [--event-max-files <n>] [--event-interval <dur>]]
-",
-            "                   [--diagnostics <f.jsonl> [--diagnostics-pid <n>]]
-",
-            "  p11scope inventory diff BEFORE.json AFTER.json [--json] [-o DIFF.json] [--output-owner <UID[:GID]>] [-v] [--quiet]
-",
-            "  p11scope inventory cbom INPUT.json [--json] [-o OUT.cdx.json] [--output-owner <UID[:GID]>] [-v] [--quiet]
-",
-            "
-",
-            "example (4242 is an example PID, not a detected target):
-",
-            "  p11scope inventory --pid 4242 --capture scan --json -o inventory.json
-",
-            "  p11scope inventory --cgroup <path> --capture native --duration 30s --diagnostics inventory-debug.jsonl --diagnostics-pid 4242 -o inventory.json
-",
-            "  sudo p11scope inventory --system --duration 30s
-",
-            "
-",
-            "notes: discovery scans the target's mapped memory - no manifest and no helper are required for providers whose function table is in the file. Providers that build the table at run time need a manifest: run p11scope-discover --module <provider.so> -o <manifest.json> and pass --manifest <manifest.json>.
-",
-            "Choose exactly one of --pid, --cgroup, or --system; --cgroup includes descendants.
-",
-            "Idle cgroup usage remains unknown: endpoint samples do not prove continuous membership.
-",
-            "Cgroup discovery is bounded and cooperative; --max-scan-pids limits deep scans, not the cgroup tree.
-",
-            "--module narrows the scan to named providers.
-",
-            "--exclude-module <path-or-name> is repeatable and does the opposite: discovery stays automatic, except excluded files get no probes and use no slots.
-",
-            "--manifest is repeatable explicit operator attestation for the optional Detailed subset; requires auto or native.
-",
-            "--prearm-module <provider.so> is repeatable: it pins the named provider file before any mapping and watches the file from before it loads through the inventory lane, with one interval row per input; requires auto or native.
-",
-            "--forwarding-module <path-or-name> is repeatable: it declares named files as forwarding layers (interposing shims such as pkcs11-spy), splitting their calls out of headline totals exactly like a closure-array layer under the same gates. A full path matches by path and inode; a bare name matches by basename. Without the declaration the observer never guesses a forwarding role.
-",
-            "--key-operations also tracks which key each operation used (needs --capture auto or native; start the observer before the application for best coverage). Without it you still get per-provider function and mechanism counts.
-",
-            "--key-sizes also infers key sizes from operation lengths (needs --key-operations; off by default - token-reported and creation-template sizes and inferred families are still shown without it).
-",
-            "--provider-info also captures provider, token and mechanism info (needs --capture auto or native; off by default - without it provider_observations stays absent).
-",
-            "Per-key results appear under object_observations in --json and in the key operations: line.
-",
-            "Inventory separates mapped modules from observed usage entries; entries are not completed calls.
-",
-            "--max-endpoints selects capture-lifetime physical endpoint IDs: 1-131072, default 32768; unloading does not refund IDs.
-",
-            "--capture scan disables usage BPF and leaves usage unknown. auto prefers native and falls back to scan with a named gap (needs root for live capture; without root a PID capture still reports its scan). native fails if unavailable.
-",
-            "Inventory rescans in passes; a process that starts after its last pass is reported, not scanned (system and pid scopes).
-",
-            "System inventory selects its identity backend separately; --identity-backend auto may load identity BPF even with --capture scan.
-",
-            "For system inventory that loads no BPF, use: p11scope inventory --system --capture scan --identity-backend userspace
-",
-            "--identity-backend selects the system sweep identity proof backend: auto (default) defers any
-",
-            "identity load until the first nonempty proof plan, userspace never loads identity BPF, kernel
-",
-            "validates numbering/BTF, strict load and functional probe before capture starts. System scope
-",
-            "only; explicit use under --pid/--cgroup is refused.
-",
-            "--quiet prints only the summary head (totals plus application/module edges) and silences scan progress; --json, -o and logs are unchanged.
-",
-            "Default text output is concise: the summary head plus the limits line. -v, --verbose shows full detail (every gap and reason, per-caller/module/edge data, budgets, timing) plus informational stderr notes.
-",
-            "--json and -o contain the same inventory facts; --event-log appends bounded JSONL history with rotation.
-",
-            "--output-owner UID[:GID] trusts output directories owned by UID and hands files to UID:GID (GID defaults to UID); root only, for a container bind mount owned by the host user. Needs -o, --event-log or --diagnostics.
-",
-            "--event-log - streams that history to stdout instead (no rotation; refused beside --json and --dashboard; the text summary moves to stderr). --event-interval <dur> adds periodic totals events to either sink.
-",
-            "--diagnostics writes bounded native count decisions after capture stops; requires auto or native and a separate regular file.
-",
-            "--diagnostics-pid selects that PID's diagnostics without changing capture scope; global health records remain included.
-",
-            "A missing observation or incomplete retained history does not establish zero activity.
-",
-            "Compare saved files offline with inventory diff, and export one saved file as CycloneDX CBOM with inventory cbom; see docs/usage.md.
-",
-            "--attach-backend auto (default) uses one multi-uprobe link per attach group where one links, else safe per-offset fallback; multi forces multi, singles forces per-offset.
-",
-            "Live capture (auto/native) needs root and usable uprobe_multi host capability (normally Linux 6.6+); --capture scan does not.
-",
-            "exit codes: 0 ok (partial results still exit 0); 1 inventory, output or diagnostics failed; 2 wrong arguments; 128+signal a further stop during the detach.
-",
-            "
-",
-        ), },
-];
+#[path = "artifact_contracts/help.rs"]
+mod help;
+use help::KEYOPS_HELP;
 /// NFKC single-char fold table (Unicode 16.0.0; generated from
 /// unicodedata by gen.py -- single source with the mirror's
 /// NFKC_TABLE; sorted by codepoint for binary search). The ruled
@@ -33211,6 +32637,8 @@ fn the_real_renderer_output_satisfies_the_extended_checker_contract() {
         rv_update_failures: 0,
         cgroup_scope_failures: 0,
         abi_refusals: 0,
+        nest_suppressed: 0,
+        nest_untracked: 0,
         semantic_capture_failures: 0,
         unregistered_mechanisms: 0,
         unpublished_mechanisms: 0,
@@ -33342,6 +32770,7 @@ fn the_real_renderer_output_satisfies_the_extended_checker_contract() {
         max_ns: 0,
         buckets: [0; p11scope_ebpf_common::LATENCY_BUCKETS],
         rv_counts: Default::default(),
+        internal_calls: 0,
     };
     let mut unresolved = owned.clone();
     unresolved.names = vec!["C_Encrypt".into()];
@@ -33366,6 +32795,7 @@ fn the_real_renderer_output_satisfies_the_extended_checker_contract() {
             ring_bytes: p11scope_ebpf_common::RING_BYTES,
             drain_interval_ms: 1000,
         },
+        false,
     );
 
     let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("checker-viability");
@@ -37442,14 +36872,15 @@ fn keymeta_task2_length_capture_off_mode_identity_and_routing() {
         "EVIDENCE_START shape is exact (Hash, 16, 32, 16384, 0)"
     );
     // The length evidence counters ride the shared EVIDENCE cells
-    // (spec §8.2: new cells beside the existing accounting).
+    // (spec §8.2: new cells beside the existing accounting): 9 base
+    // + 2 length + 2 v081 nesting cells.
     let evidence = object
         .maps
         .get("EVIDENCE")
         .expect("the journal object carries EVIDENCE");
     assert_eq!(
         evidence.max_entries(),
-        11,
+        13,
         "EVIDENCE carries the two length cells"
     );
     // Base-region purity: no length reference (adapter or stash) may
@@ -37502,9 +36933,437 @@ fn keymeta_task2_length_capture_off_mode_identity_and_routing() {
     );
     // The shared evidence vocabulary pins the grown cell count.
     assert!(
-        read("crates/ebpf-common/src/lib.rs").contains("pub const EVIDENCE_CELLS: u32 = 11;"),
-        "EVIDENCE_CELLS pins the two length cells"
+        read("crates/ebpf-common/src/lib.rs").contains("pub const EVIDENCE_CELLS: u32 = 13;"),
+        "EVIDENCE_CELLS pins the two length cells plus the two v081 nesting cells"
     );
+}
+
+/// The sole text subprogram whose name ends with `symbol`, as
+/// (section, address, size): the relay chain is read from the
+/// embedded object, never from source text.
+fn journal_text_symbol(file: &object::File<'_>, symbol: &str) -> (object::SectionIndex, u64, u64) {
+    use object::{Object as _, ObjectSymbol as _};
+    let mut matches = file.symbols().filter_map(|sym| {
+        let name = sym.name().ok()?;
+        if !name.ends_with(symbol) || sym.kind() != object::SymbolKind::Text {
+            return None;
+        }
+        let object::SymbolSection::Section(section) = sym.section() else {
+            return None;
+        };
+        Some((section, sym.address(), sym.size()))
+    });
+    let first = matches
+        .next()
+        .unwrap_or_else(|| panic!("the journal object carries the {symbol} subprogram"));
+    assert!(
+        matches.next().is_none(),
+        "the journal object carries exactly one {symbol} subprogram"
+    );
+    assert!(first.2 > 0, "{symbol} carries instructions");
+    first
+}
+
+/// Resolve every BPF call in `start..start + size` of one section to the
+/// identity it targets, applying the loader's own relocation rule
+/// (`aya-obj`, `relocation.rs`): a callee is looked up by its
+/// `(section, address)` pair, never a bare address, because `.text`,
+/// `uprobe` and `uretprobe` all start at address zero in a relocatable
+/// object. An `R_BPF_64_32` against a section symbol targets
+/// `(symbol section, symbol + (imm + 1) * 8)` (the instruction immediate
+/// is the addend), against a named text symbol
+/// `(symbol section, symbol)`; an unrelocated call is pc-relative in the
+/// caller's own section (`(caller section, pc + 8 + imm * 8)`).
+fn journal_call_targets(
+    file: &object::File<'_>,
+    section_index: object::SectionIndex,
+    start: u64,
+    size: u64,
+) -> Vec<(object::SectionIndex, u64)> {
+    use object::{Object as _, ObjectSection as _, ObjectSymbol as _};
+    let section = file
+        .section_by_index(section_index)
+        .expect("caller section");
+    let bytes = section.data().expect("caller section bytes");
+    let relocations: BTreeMap<u64, object::Relocation> = section.relocations().collect();
+    let mut targets = Vec::new();
+    for offset in (start..start + size).step_by(8) {
+        // The section-relative instruction offset: both the byte read and
+        // the ELF `r_offset` relocation key live in this space (correct
+        // for a nonzero `sh_addr` too).
+        let at = offset - section.address();
+        let insn = &bytes[at as usize..at as usize + 8];
+        if insn[0] != 0x85 {
+            continue;
+        }
+        let imm = i32::from_le_bytes([insn[4], insn[5], insn[6], insn[7]]);
+        let target = match relocations.get(&at) {
+            Some(relocation) => {
+                let object::RelocationTarget::Symbol(index) = relocation.target() else {
+                    panic!("a BPF call relocation targets a symbol");
+                };
+                let symbol = file.symbol_by_index(index).expect("call relocation symbol");
+                let object::SymbolSection::Section(target_section) = symbol.section() else {
+                    panic!("a BPF call relocation symbol belongs to a section");
+                };
+                let address = if symbol.kind() == object::SymbolKind::Section {
+                    assert_eq!(
+                        relocation.size(),
+                        32,
+                        "a BPF call relocation against a section symbol is R_BPF_64_32"
+                    );
+                    symbol.address() + (i64::from(imm) + 1) as u64 * 8
+                } else {
+                    symbol.address()
+                };
+                (target_section, address)
+            }
+            None => (
+                section_index,
+                at.wrapping_add_signed(8 + i64::from(imm) * 8),
+            ),
+        };
+        targets.push(target);
+    }
+    targets
+}
+
+/// Length relay chain (fix16): the three relay shells commit the
+/// suppressed inner's approved snapshot to the outer's pending row:
+/// `relay_token` stamps the token (`completed == 2` keeps it out of
+/// the ordinary path), `relay_length_entry` fetches under the
+/// descriptor-derived mask and writes the row back, and
+/// `relay_return_relayed` sends a filled row down the length path
+/// (`return true`); the length roots route the completed-2 token to
+/// the fill entry and resolve the trailer kind through
+/// `length_endpoint_kind`.
+///
+/// What is pinned, and why: the same commit compiles to two BPF code
+/// layouts (one extra instruction in `relay_length_entry` and
+/// `stash_length_entry`), so their instruction bytes - and those of
+/// the `p11_entry_journal_length` / `p11_return_journal_length` roots
+/// that inline the shared journal body - are not reproducible across
+/// builds and are checked structurally instead. `relay_token` (per
+/// flavor) and `relay_return_relayed` are byte-identical in both
+/// observed layouts, so they stay byte pins. Every relay subprogram
+/// must exist; each root must contain a BPF call whose target
+/// resolves to its relay subprogram's exact `(section, address)`
+/// identity (relocation-aware, exactly as the loader looks a callee up
+/// for the cross-section `R_BPF_64_32`); and
+/// `relay_length_entry` must write the `EvidenceStart` row at its
+/// `#[repr(C)]` offsets: after a `rS = 2` move, an
+/// `*(u16 *)(rR + 0x12) = rS` store from the same source register
+/// inside the following eight instructions names the row base `rR`,
+/// and that base must take `*(u8 *)(rR + 0x10) = rS` (`ev_kind =
+/// LENGTH_KIND_VSCALAR`), `*(u64 *)(rR + 0x8)` (the stamp) and
+/// `*(u64 *)(rR + 0x0)` (the relayed length), in any order inside the
+/// window, exactly once (`ev_flags = EV_FLAG_RELAYED` is the `rS = 2`
+/// value itself). The length store's source is also validated, not just
+/// its shape: it must differ from the constant seed and from the stamp
+/// source, and its nearest preceding definition must be an `ldxdw` whose
+/// base register derives from `r10` through moves and address adds (the
+/// fetched-argument snapshot word), at offset zero of a base that adds a
+/// constant displacement and an index register (a lane of an indexed
+/// stack word array), so a store of the seed, the stamp or another
+/// constant is not a filled row. The stamp store's source must itself be
+/// an `r10`-derived stack load, not a constant. The check binds opcodes,
+/// widths, struct offsets and the window's base/source roles: it does
+/// not check `ev_layout` at 0x11 or anything outside the window, it does
+/// not prove which stack slot holds the stamp, which lane the length
+/// comes from (a neighboring lane at another displacement is not
+/// excluded; the displacement itself is not pinned because the two code
+/// layouts differ), or that the lane base is the fetched words rather
+/// than another stack array, and the window is positional relative to
+/// the move.
+/// The offsets are struct constants (asserted in object_flow.rs), not
+/// probe geometry, so what the check reads is layout-independent by
+/// construction; the fill block is instruction-identical in both
+/// observed layouts, and a layout that moved a store past the window
+/// would fail loudly with a zero match count, never pass vacuously. The
+/// positive runs in journal builds with the length pair (P0 omits it).
+#[test]
+fn length_relay_chain_pins_compiled_subprogram_bytes() {
+    use object::{Object as _, ObjectSection as _, ObjectSymbol as _};
+    use sha2::{Digest as _, Sha256};
+    if p11scope::EBPF_JOURNAL_OBJECT.is_empty() {
+        assert_ne!(
+            env!("P11SCOPE_JOURNAL_ENABLED"),
+            "1",
+            "a journal-enabled build must embed the journal object"
+        );
+        return;
+    }
+    if cfg!(feature = "stub-object-attributes") {
+        return;
+    }
+    let file = object::File::parse(p11scope::EBPF_JOURNAL_OBJECT).expect("journal bytes parse");
+    // Only byte pins identical in both observed code layouts stay: the
+    // entry token is the one geometry-dependent symbol (per flavor),
+    // the return dispatch is geometry-free.
+    let wide = cfg!(feature = "wide-detailed-2112");
+    for (section_name, symbol, pin) in [
+        (
+            ".text",
+            "relay_token",
+            if wide {
+                "cd55758665f16e11e1e5927fa33296511b51e407236adeb6d3fe606a5850fc42"
+            } else {
+                "05e2c912cb19fff71261b547c940ddd455e3391612285c95c0ffe8c1252a984c"
+            },
+        ),
+        (
+            ".text",
+            "relay_return_relayed",
+            "cf6f5ea2932358850bb6db881e8808f080fa70d7fc747d964a874c677c46d20f",
+        ),
+    ] {
+        let section = file
+            .section_by_name(section_name)
+            .expect("the journal object carries the pinned section");
+        let section_bytes = section.data().expect("pinned section bytes read");
+        let matches: Vec<(u64, u64)> = file
+            .symbols()
+            .filter_map(|sym| {
+                let name = sym.name().ok()?;
+                if !name.ends_with(symbol)
+                    || sym.kind() != object::SymbolKind::Text
+                    || sym.section() != object::SymbolSection::Section(section.index())
+                {
+                    return None;
+                }
+                Some((sym.address(), sym.size()))
+            })
+            .collect();
+        assert_eq!(
+            matches.len(),
+            1,
+            "the journal object carries exactly one {symbol} text symbol in {section_name}"
+        );
+        let (address, size) = matches[0];
+        assert!(size > 0, "{symbol} carries instructions");
+        let start = (address - section.address()) as usize;
+        let end = start + size as usize;
+        let mut hasher = Sha256::new();
+        hasher.update(&section_bytes[start..end]);
+        let hex: String = hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(
+            hex, pin,
+            "{symbol} compiled bytes changed: re-measure from the CI-built object"
+        );
+    }
+    // The relay subprograms must exist, and each root must really call
+    // its relay: the call is read from the object, resolving the
+    // cross-section relocation (the root lives in its program section,
+    // the relay in .text), so a dropped call cannot hide behind an
+    // unchanged symbol.
+    let (entry_section, entry_start, entry_size) =
+        journal_text_symbol(&file, "p11_entry_journal_length");
+    let (return_section, return_start, return_size) =
+        journal_text_symbol(&file, "p11_return_journal_length");
+    let (relay_section, relay_start, relay_size) = journal_text_symbol(&file, "relay_length_entry");
+    let (relay_return_section, relay_return_start, _) =
+        journal_text_symbol(&file, "relay_return_relayed");
+    journal_text_symbol(&file, "relay_token");
+    let entry_targets = journal_call_targets(&file, entry_section, entry_start, entry_size);
+    assert!(
+        entry_targets.contains(&(relay_section, relay_start)),
+        "p11_entry_journal_length must call relay_length_entry at \
+         section {} {relay_start:#x}: {entry_targets:?}",
+        relay_section.0
+    );
+    let return_targets = journal_call_targets(&file, return_section, return_start, return_size);
+    assert!(
+        return_targets.contains(&(relay_return_section, relay_return_start)),
+        "p11_return_journal_length must call relay_return_relayed at \
+         section {} {relay_return_start:#x}: {return_targets:?}",
+        relay_return_section.0
+    );
+    // The relay's fill writes the EvidenceStart row: `rS = 2` (the
+    // EV_FLAG_RELAYED and LENGTH_KIND_VSCALAR value) followed by the
+    // kind, flags, stamp and length stores at their struct offsets.
+    let section = file.section_by_index(relay_section).expect("relay section");
+    let bytes = section.data().expect("relay bytes");
+    let insns: Vec<(u8, u8, u8, i16, i32)> = (relay_start..relay_start + relay_size)
+        .step_by(8)
+        .map(|offset| {
+            let at = (offset - section.address()) as usize;
+            let insn = &bytes[at..at + 8];
+            (
+                insn[0],
+                insn[1] & 0xf,
+                insn[1] >> 4,
+                i16::from_le_bytes([insn[2], insn[3]]),
+                i32::from_le_bytes([insn[4], insn[5], insn[6], insn[7]]),
+            )
+        })
+        .collect();
+    let mut filled_rows = 0;
+    for (index, &(opcode, seed, _, _, imm)) in insns.iter().enumerate() {
+        if opcode != 0xb7 || imm != 2 {
+            continue;
+        }
+        let window = &insns[index + 1..insns.len().min(index + 9)];
+        let Some(row) = window.iter().find_map(|&(op, dst, src, offset, _)| {
+            (op == 0x6b && src == seed && offset == 0x12).then_some(dst)
+        }) else {
+            continue;
+        };
+        let kind = window.iter().any(|&(op, dst, src, offset, _)| {
+            op == 0x73 && dst == row && src == seed && offset == 0x10
+        });
+        let Some((stamp_index, stamp_source)) =
+            window
+                .iter()
+                .enumerate()
+                .find_map(|(at, &(op, dst, src, offset, _))| {
+                    (op == 0x7b && dst == row && offset == 0x8).then_some((index + 1 + at, src))
+                })
+        else {
+            continue;
+        };
+        let Some(length_at) = window
+            .iter()
+            .position(|&(op, dst, _, offset, _)| op == 0x7b && dst == row && offset == 0x0)
+        else {
+            continue;
+        };
+        let length_index = index + 1 + length_at;
+        let length_source = insns[length_index].2;
+        // The length store must carry the relayed length: not the
+        // constant seed, not the stamp, and its reaching definition must
+        // be a lane (offset zero) of an indexed r10-based stack word
+        // array (not proven to be the fetched words). The stamp store's
+        // source must be a stack snapshot word too, not a constant or
+        // the row.
+        if kind
+            && length_source != seed
+            && length_source != stamp_source
+            && journal_snapshot_source(&insns, length_index, length_source)
+            && journal_lane_snapshot_source(&insns, length_index, length_source)
+            && journal_snapshot_source(&insns, stamp_index, stamp_source)
+        {
+            filled_rows += 1;
+        }
+    }
+    assert_eq!(
+        filled_rows, 1,
+        "relay_length_entry must write the filled row once: kind, flags, stamp and length at \
+         their struct offsets, the length from the stack snapshot"
+    );
+}
+
+/// The nearest preceding instruction in a BPF stream that defines
+/// `register`, as `(index, opcode, source register, offset, immediate)`.
+/// Stores use their `dst` as an address and define nothing; a call
+/// clobbers r0-r5, so a later read of one of those has no statically
+/// known definition; branches and the high half of `ld_imm64` define
+/// nothing.
+fn journal_reaching_definition(
+    insns: &[(u8, u8, u8, i16, i32)],
+    before: usize,
+    register: u8,
+) -> Option<(usize, u8, u8, i16, i32)> {
+    for (index, &(op, dst, src, offset, imm)) in insns[..before].iter().enumerate().rev() {
+        match op {
+            0x00 => {}
+            0x18 if dst == register || dst.wrapping_add(1) == register => {
+                return Some((index, op, src, offset, imm));
+            }
+            _ if op & 0x07 == 0x03 => {}
+            _ if op & 0x07 == 0x05 => {
+                if op == 0x85 && register <= 5 {
+                    return None;
+                }
+            }
+            _ if dst == register => return Some((index, op, src, offset, imm)),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether `register` at instruction `before` is a lane of an indexed
+/// stack word array: an `ldxdw` at offset zero whose base is `r10` plus
+/// a constant displacement plus an index register. Pins the
+/// indexed-array access shape without pinning any stack displacement,
+/// so it is layout-stable. Residual: it does not prove the array is the
+/// fetched words rather than another stack array, nor which lane (any
+/// displacement keeps the shape).
+fn journal_lane_snapshot_source(
+    insns: &[(u8, u8, u8, i16, i32)],
+    before: usize,
+    register: u8,
+) -> bool {
+    let Some((load, 0x79, mut base, 0, _)) = journal_reaching_definition(insns, before, register)
+    else {
+        return false;
+    };
+    let (mut constant, mut indexed) = (false, false);
+    for &(op, dst, src, _, imm) in insns[..load].iter().rev() {
+        if op & 0x07 == 0x05 {
+            if op == 0x85 && base <= 5 {
+                return false;
+            }
+            continue;
+        }
+        if op & 0x07 == 0x03 || dst != base {
+            continue;
+        }
+        match op {
+            0xbf if imm == 0 => base = src,
+            // `rB += imm` and `rB += rI` keep `rB` as the array base.
+            0x07 => constant = true,
+            0x0f => indexed = true,
+            _ => return false,
+        }
+        if base == 10 {
+            return constant && indexed;
+        }
+    }
+    false
+}
+
+/// Whether `register` at instruction `before` holds a word of the fetched
+/// argument snapshot: its nearest preceding definition is an `ldxdw`
+/// whose base register derives from `r10` through moves and address adds
+/// only (`rB = r10; rB += -0x40; rB += rI`). A constant (`rX = 2`) or the
+/// START stamp (`rX = *(u64 *)(row + 0x8)`, based on the map row) fails.
+/// Residual: it proves a stack load, not which stack slot.
+fn journal_snapshot_source(insns: &[(u8, u8, u8, i16, i32)], before: usize, register: u8) -> bool {
+    let Some((load, 0x79, mut base, _, _)) = journal_reaching_definition(insns, before, register)
+    else {
+        return false;
+    };
+    if base == 10 {
+        return true;
+    }
+    // Trace the base as of the load itself: later instructions may
+    // redefine it before the store.
+    for &(op, dst, src, _, imm) in insns[..load].iter().rev() {
+        if op & 0x07 == 0x05 {
+            if op == 0x85 && base <= 5 {
+                return false;
+            }
+            continue;
+        }
+        if op & 0x07 == 0x03 || dst != base {
+            continue;
+        }
+        match op {
+            0xbf if imm == 0 => base = src,
+            // `rB += imm` and `rB += rI` keep `rB` as the base.
+            0x07 | 0x0f => {}
+            _ => return false,
+        }
+        if base == 10 {
+            return true;
+        }
+    }
+    base == 10
 }
 
 /// Task 7 dual-ABI read-list pin (spec §17.1 layer 3): the exact

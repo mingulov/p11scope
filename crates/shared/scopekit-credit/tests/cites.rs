@@ -45,7 +45,7 @@ fn run_checker(args: &[&str]) -> String {
 const EXPECTED_CITES: usize = 425;
 const EXPECTED_PAIRS: usize = 141;
 const EXPECTED_ALLOWED: usize = 0;
-const EXPECTED_NEEDLES: usize = 493;
+const EXPECTED_NEEDLES: usize = 592;
 
 #[test]
 fn prose_cites_name_live_lines() {
@@ -71,7 +71,7 @@ fn cite_misanchors_are_caught() {
     assert!(
         stdout
             .lines()
-            .any(|line| line == "cites self-test OK kills=31 passes=14"),
+            .any(|line| line == "cites self-test OK kills=51 passes=24"),
         "self-test reports its tally:\n{stdout}"
     );
 }

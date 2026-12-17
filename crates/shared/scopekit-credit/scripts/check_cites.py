@@ -25,14 +25,20 @@ reviewed:
   cited line itself (a range: on one of its lines), so a number one
   line off its item fails;
 * every cited number is exact against the needle inventory
-  (`cites.tsv`): one row per cited number, keyed by (doc, doc line,
-  the cite's file part, its occurrence on the line, part index) -- the
-  number itself is not key, so a hand-edited number is judged by its
-  needle -- holding the needle: the named item's declaration or exact
-  use, which must sit on the cited line (a range: on its first line).
-  Every cite has exactly one row and every row a cite. `--fix` re-keys rows
-  after a prose edit and moves each drifted number to the nearest line
-  that holds its needle, refusing a tie or a vanished needle;
+  (`cites.tsv`, rules in `cite_needles.py`): one row per cited line
+  number -- every part's start (`lo`) and every range's end (`hi`) --
+  keyed by (doc, doc line, the cite's file part, its occurrence on the
+  line, part index, end); the number itself is not key, so a
+  hand-edited number is judged by its needle. The needle must sit in
+  the code of its line, never in a comment; a bare identifier on its
+  own declaration line must carry the declaration shape (`struct X`,
+  `fn x`, ...); a range end holds its own needle, and `}` passes only
+  on the brace that returns to the start line's depth. A `Sites:`
+  footer declaration cited on its row needs a declaration needle.
+  Every number has exactly one row and every row a number. `--fix`
+  re-keys rows after a prose edit, moves each drifted number to the
+  nearest line passing its rule (refusing a tie or a vanished needle)
+  and shapes bare declaration needles;
 * every prose cite is a single-line backticked span. A cite-shaped
   string outside backticks, a bare continuation, a parenthesised
   `name:line` shorthand, and a backticked `.rs`-less `name:line` are
@@ -52,29 +58,25 @@ import os
 import re
 import sys
 
-DOCS = ("CALLERS.md", "ORACLE.md", "tests/support/harness.rs")
-NEEDLES = "cites.tsv"
-NEEDLE_HEADER = "\n".join(
-    [
-        "# SPDX-License-Identifier: GPL-3.0-or-later",
-        "# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>",
-        "# Cite needles: one row per cited number in CALLERS.md, ORACLE.md and",
-        "# tests/support/harness.rs. The needle (the named item's declaration",
-        "# or exact use) must sit on the cited line; check_cites.py --fix",
-        "# re-keys moved doc lines and re-anchors drifted numbers.",
-        "# doc\tline\tspan\tocc\tpart\tneedle",
-    ]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from cite_needles import (  # noqa: E402  (sibling module under python3 -I)
+    declare_needles,
+    endpoints,
+    fix_docs as fix_needle_docs,
+    footer_failures,
+    load_needles,
+    needle_failures,
+    rekey,
+    sink_parts,
+    write_needles,
 )
 
+DOCS = ("CALLERS.md", "ORACLE.md", "tests/support/harness.rs")
+NEEDLES = "cites.tsv"
 # Reviewed cite exemptions: exact cite-shaped string -> reason. Covers
 # strings that look like cites but are not (samples, notation); an
 # entry that matches nothing is stale and fails.
 CITE_ALLOWLIST: dict[str, str] = {}
-
-# A bare identifier needle shorter than this matches too many lines
-# (`new`, `work`): it must carry its declaration or use shape instead.
-WEAK_NEEDLE = 6
-BARE_NEEDLE = re.compile(r"\w+")
 
 SPAN = re.compile(r"`([^`]*)`")
 CITE = re.compile(r"([A-Za-z_][\w./-]*\.rs):(.+)")
@@ -354,219 +356,11 @@ def stale_allowlist_failures(
 # Needle inventory: every cited number is exact against its named item.
 # --------------------------------------------------------------------------
 
-WORD = re.compile(r"\w")
-
-
-def needle_on(text: str, needle: str) -> bool:
-    """True when `needle` occurs in `text` with identifier boundaries.
-
-    A needle that starts (ends) with a word character must not extend
-    a longer identifier on that side: `Near` never matches `NearIdent`.
-    """
-    start = 0
-    while True:
-        at = text.find(needle, start)
-        if at < 0:
-            return False
-        end = at + len(needle)
-        left_ok = not (WORD.match(needle[0]) and at > 0 and WORD.match(text[at - 1]))
-        right_ok = not (
-            WORD.match(needle[-1]) and end < len(text) and WORD.match(text[end])
-        )
-        if left_ok and right_ok:
-            return True
-        start = at + 1
-
-
-def sink_parts(sink: list, crate: str) -> list[tuple]:
-    """One key per cited number: (doc, line, head, occ, part) + target.
-
-    `doc` is crate-relative (`CALLERS.md`), as in the inventory; `head`
-    is the cite's file part (`src/a.rs`, or empty for a continuation),
-    `occ` its occurrence among same-head cites on the line. Each entry
-    also carries the cite's current span for display and rewriting.
-    """
-    parts = []
-    for rel, no, span, resolved, ranges, occ in sink:
-        doc = os.path.relpath(rel, crate)
-        head = span.rpartition(":")[0]
-        for part, (lo, hi) in enumerate(ranges):
-            parts.append(((doc, no, head, occ, part), resolved, lo, hi, span))
-    return parts
-
-
-def load_needles(path: str) -> tuple[list[tuple], list[str]]:
-    """Parse `cites.tsv`: ([(key, needle)], failures)."""
-    rows: list[tuple] = []
-    failures: list[str] = []
-    if not os.path.isfile(path):
-        return rows, [f"cite-fail\t{path}\t-\tcite-needles-missing-file"]
-    with open(path, encoding="utf-8") as handle:
-        for number, line in enumerate(handle.read().splitlines(), 1):
-            if not line or line.startswith("#"):
-                continue
-            cells = line.split("\t")
-            if (
-                len(cells) != 6
-                or not cells[1].isdigit()
-                or not cells[3].isdigit()
-                or not cells[4].isdigit()
-            ):
-                failures.append(
-                    f"cite-fail\t{path}:{number}\t-\tcite-needle-malformed"
-                )
-                continue
-            doc, no, span, occ, part, needle = cells
-            key = (doc, int(no), span.rpartition(":")[0], int(occ), int(part))
-            if not needle.strip():
-                failures.append(
-                    f"cite-fail\t{doc}:{no}\t`{span}`\tcite-needle-empty"
-                )
-                continue
-            if BARE_NEEDLE.fullmatch(needle) and len(needle) < WEAK_NEEDLE:
-                failures.append(
-                    f"cite-fail\t{doc}:{no}\t`{span}`\tcite-needle-weak"
-                    f" needle={needle!r}"
-                )
-                continue
-            rows.append((key, needle))
-    return rows, failures
-
-
-def needle_failures(
-    parts: list[tuple], rows: list[tuple], lens: dict[str, list[str]], root: str
-) -> list[str]:
-    """Closure both ways, then the needle on each cited start line."""
-    failures: list[str] = []
-    table: dict[tuple, str] = {}
-    for key, needle in rows:
-        if key in table:
-            failures.append(
-                f"cite-fail\t{key[0]}:{key[1]}\t`{key[2]}`\tcite-needle-duplicate"
-            )
-        table[key] = needle
-    seen: set[tuple] = set()
-    for key, resolved, lo, _, span in parts:
-        seen.add(key)
-        needle = table.get(key)
-        if needle is None:
-            failures.append(
-                f"cite-fail\t{key[0]}:{key[1]}\t`{span}`\tcite-needle-missing"
-                f" part={key[4]}"
-            )
-            continue
-        if resolved not in lens:
-            with open(os.path.join(root, resolved), encoding="utf-8") as handle:
-                lens[resolved] = handle.read().splitlines()
-        if not needle_on(lens[resolved][lo - 1], needle):
-            failures.append(
-                f"cite-fail\t{key[0]}:{key[1]}\t`{span}`\tcite-needle-off-line"
-                f" part={key[4]} line={lo} needle={needle!r}"
-            )
-    for key in table:
-        if key not in seen:
-            failures.append(
-                f"cite-fail\t{key[0]}:{key[1]}\t`{key[2]}`\tcite-needle-stale"
-                f" part={key[4]}"
-            )
-    return failures
-
-
-def write_needles(path: str, parts: list[tuple], rows: list[tuple]) -> None:
-    """Write the inventory in doc order with the docs' current spans."""
-    keyed = dict(rows)
-    lines = [NEEDLE_HEADER]
-    for (doc, no, _, occ, part), *_, span in parts:
-        lines.append(f"{doc}\t{no}\t{span}\t{occ}\t{part}\t{keyed[(doc, no, span.rpartition(':')[0], occ, part)]}")
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write("\n".join(lines) + "\n")
-
-
-def rekey(parts: list[tuple], rows: list[tuple]) -> list[tuple] | None:
-    """Re-key rows to the docs' current lines when only lines moved.
-
-    Per doc, the ordered (head, occ, part) sequences must be equal; a
-    changed file part or an added/removed cite is not a re-key (None).
-    """
-    if [k[:1] + k[2:] for k, *_ in parts] != [k[:1] + k[2:] for k, _ in rows]:
-        return None
-    return [(key, needle) for (key, *_), (_, needle) in zip(parts, rows)]
-
-
-def relocate(lines: list[str], needle: str, lo: int) -> int | None:
-    """Nearest line holding `needle` to `lo`; None on a tie or none."""
-    hits = [n for n, text in enumerate(lines, 1) if needle_on(text, needle)]
-    if not hits:
-        return None
-    best = min(abs(n - lo) for n in hits)
-    nearest = [n for n in hits if abs(n - lo) == best]
-    return nearest[0] if len(nearest) == 1 else None
-
-
-def respell(spec: str, moves: dict[int, tuple[int, int]]) -> str:
-    """Rewrite moved parts of `N`, `N-M`, `N/M/...` keeping the shape."""
-    out = []
-    index = 0
-    for part in spec.split("/"):
-        if part == "...":
-            out.append(part)
-            continue
-        if index in moves:
-            lo, hi = moves[index]
-            part = f"{lo}-{hi}" if "-" in part else f"{lo}"
-        out.append(part)
-        index += 1
-    return "/".join(out)
-
 
 def fix_docs(root: str, crate: str, sink: list, rows: list[tuple],
              lens: dict[str, list[str]]) -> tuple[list[tuple], list[str]]:
-    """Move drifted numbers to their needles; returns (rows, report)."""
-    report: list[str] = []
-    parts = sink_parts(sink, crate)
-    keyed = {key: needle for key, needle in rows}
-    moves: dict[tuple, dict[int, tuple[int, int]]] = {}
-    spans: dict[tuple, str] = {}
-    for key, resolved, lo, hi, span in parts:
-        spans[key[:4]] = span
-        needle = keyed.get(key)
-        if needle is None:
-            continue
-        if resolved not in lens:
-            with open(os.path.join(root, resolved), encoding="utf-8") as handle:
-                lens[resolved] = handle.read().splitlines()
-        lines = lens[resolved]
-        if needle_on(lines[lo - 1], needle):
-            continue
-        target = relocate(lines, needle, lo)
-        if target is None:
-            report.append(f"fix-refused\t{key[0]}:{key[1]}\t`{span}`\tpart={key[4]} needle={needle!r}")
-            continue
-        new_hi = min(len(lines), hi + target - lo)
-        moves.setdefault(key[:4], {})[key[4]] = (target, new_hi)
-        report.append(f"fix-moved\t{key[0]}:{key[1]}\t`{span}`\tpart={key[4]} {lo}->{target}")
-    for (doc, no, head, occ), part_moves in moves.items():
-        path = os.path.join(root, crate, doc)
-        with open(path, encoding="utf-8") as handle:
-            text = handle.read().split("\n")
-        line = text[no - 1]
-        span = spans[(doc, no, head, occ)]
-        new_span = f"{head}:{respell(span.rpartition(':')[2], part_moves)}"
-        seen = 0
-        for match in SPAN.finditer(line):
-            inner = match.group(1)
-            if (CITE.fullmatch(inner) or CONT.fullmatch(inner)) and inner.rpartition(":")[0] == head:
-                seen += 1
-                if seen == occ:
-                    assert inner == span, (doc, no, inner, span)
-                    line = line[: match.start(1)] + new_span + line[match.end(1):]
-                    break
-        else:
-            raise AssertionError((doc, no, head, occ))
-        text[no - 1] = line
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write("\n".join(text))
-    return rows, report
+    """`cite_needles.fix_docs` with this checker's span grammar."""
+    return fix_needle_docs(root, crate, sink, rows, lens, SPAN, CITE, CONT)
 
 
 def run_check(root: str, crate: str) -> int:
@@ -590,17 +384,19 @@ def run_check(root: str, crate: str) -> int:
     failures += bad_rows
     parts = sink_parts(sink, crate)
     failures += needle_failures(parts, rows, lens, root)
+    failures += footer_failures(root, crate, DOCS, parts, rows)
+    numbers = len(endpoints(parts))
     for failure in failures:
         print(failure)
     if failures:
         print(
             f"cites FAIL cites={cites} pairs={pairs} "
-            f"allowed={allowed} needles={len(parts)} failures={len(failures)}"
+            f"allowed={allowed} needles={numbers} failures={len(failures)}"
         )
         return 1
     print(
         f"cites OK cites={cites} pairs={pairs} allowed={allowed} "
-        f"needles={len(parts)}"
+        f"needles={numbers}"
     )
     return 0
 
@@ -621,8 +417,9 @@ def run_fix(root: str, crate: str) -> int:
         print("\n".join(bad_rows))
         return 1
     parts = sink_parts(sink, crate)
-    if {key for key, *_ in parts} != {key for key, _ in rows}:
-        keyed = rekey(parts, rows)
+    keys = [key for key, *_ in endpoints(parts)]
+    if set(keys) != {key for key, _ in rows}:
+        keyed = rekey(keys, rows)
         if keyed is None:
             print("fix-refused\tinventory\t-\tcites were added, removed or "
                   "respelled: edit cites.tsv by hand")
@@ -634,8 +431,9 @@ def run_fix(root: str, crate: str) -> int:
     for doc in DOCS:
         check_doc(root, os.path.join(crate, doc), scope, tree, {},
                   CITE_ALLOWLIST, set(), sink)
+    rows, declared = declare_needles(sink_parts(sink, crate), rows, {}, root)
     write_needles(path, sink_parts(sink, crate), rows)
-    for line in report:
+    for line in report + declared:
         print(line)
     return run_check(root, crate)
 
@@ -653,9 +451,17 @@ def run_self_test() -> int:
         os.makedirs(os.path.join(src, "test_support"))
         alpha = ["// filler"] * 60
         alpha[4] = "pub struct NearIdent {}"
-        alpha[19] = "fn helper() {}"
-        alpha[24] = "// twinline"
-        alpha[34] = "// twinline"
+        alpha[19:23] = ["fn helper() {", "    let budget = 1;", "    budget", "}"]
+        alpha[24] = "let twinline = 0;"
+        alpha[34] = "let twinline = 0;"
+        alpha[39:51] = [
+            "/// Documented in prose", "pub struct Documented {", "    field: u32,",
+            "}", "", "impl Documented {", "    fn spent(&self) -> u32 {",
+            "        self.field // Trailing", "    }", "}", "",
+            "let made = Documented { field: 1 };", "",
+            " * Documented in a block comment", "", "    *made.field -= 1;",
+            "", "let used = made.spent();",
+        ]
         with open(os.path.join(src, "alpha.rs"), "w", encoding="utf-8") as handle:
             handle.write("\n".join(alpha) + "\n")
         for twin in ("twin", "other"):
@@ -793,11 +599,16 @@ def run_self_test() -> int:
     if failures:
         print("\n".join(failures))
         return 1
-    # Kills: 20 cite red-set rows, 7 needle red-set rows, 2 --fix
-    # refusals, the respelled-rekey refusal and the weak needle. Passes:
-    # 5 cite controls, 3 green needle lines, 3 --fix moves, the
-    # moved-lines rekey, the short qualified and the six-character needle.
-    print("cites self-test OK kills=31 passes=14")
+    # Kills: 20 cite red-set rows; 19 needle red-set rows (off-line,
+    # continuation, superstring, range start, missing, duplicate, three
+    # unclosed brace ends, end needle off, doc line, comment tail, block
+    # comment, two bare declarations, brace start, two footers uncited,
+    # stale); 3 --fix refusals; the respelled re-key; 8 load refusals
+    # (weak bare, weak punctuation, four malformed, empty, missing
+    # file). Passes: 5 cite
+    # controls, 10 green needle lines, 4 --fix moves, the --fix
+    # declaration shape, the moved-lines re-key, 3 loads.
+    print("cites self-test OK kills=51 passes=24")
     return 0
 
 
@@ -805,129 +616,187 @@ def needle_self_test(root: str, scope: list[str], tree: list[str],
                      lens: dict[str, list[str]]) -> list[str]:
     """Kill every needle rule and every `--fix` outcome on `src/alpha.rs`.
 
-    alpha.rs holds `NearIdent` on 5, `helper` on 20, `twinline` on 25
-    and 35. Lines 1, 3 and 6 are correct and must stay green.
+    alpha.rs: `struct NearIdent` on 5; `fn helper` 20-23 (`let budget`
+    on 21, `budget` on 22, `}` on 23); `let twinline` on 25 and 35; a
+    doc line naming `Documented` on 40; `struct Documented` 41-43;
+    `impl Documented` 45-49 with `fn spent(` 46-48 and a `// Trailing`
+    tail on 47; a use `Documented { field` on 51; a block-comment line
+    on 53; a deref statement on 55; a method use `made.spent()` on 57.
     """
     failures: list[str] = []
     crate = "kit"
     os.makedirs(os.path.join(root, crate), exist_ok=True)
-    doc = "\n".join(
-        [
-            "`src/alpha.rs:5`",  # 1: correct
-            "`src/alpha.rs:6`",  # 2: shifted one line
-            "`alpha.rs:5` and `:20`",  # 3: correct continuation
-            "`alpha.rs:5` and `:25`",  # 4: continuation left at base
-            "`src/alpha.rs:5`",  # 5: superstring needle `Near`
-            "`src/alpha.rs:20-22`",  # 6: range, needle on its start
-            "`src/alpha.rs:19-20`",  # 7: range start off the needle
-            "`src/alpha.rs:5`",  # 8: no inventory row
-            "`src/alpha.rs:20`",  # 9: duplicated inventory row
-            "",
-        ]
-    )
+    footer = " Sites: `src/alpha.rs::struct Documented`"
+    cases = [  # (doc text, lo needle(s) per cite, hi needle(s) per cite)
+        ("`src/alpha.rs:5`", ["struct NearIdent"], []),  # 1: correct
+        ("`src/alpha.rs:6`", ["struct NearIdent"], []),  # 2: shifted one line
+        ("`alpha.rs:5` and `:20`", ["struct NearIdent", "fn helper"], []),  # 3
+        ("`alpha.rs:5` and `:25`", ["struct NearIdent", "fn helper"], []),  # 4: cont off
+        ("`src/alpha.rs:5`", ["Near"], []),  # 5: superstring needle
+        ("`src/alpha.rs:20-23`", ["fn helper"], ["}"]),  # 6: brace end closes
+        ("`src/alpha.rs:19-23`", ["fn helper"], ["}"]),  # 7: range start off
+        ("`src/alpha.rs:5`", None, []),  # 8: no inventory row
+        ("`src/alpha.rs:20`", ["fn helper"], []),  # 9: duplicated row
+        ("`src/alpha.rs:20-22`", ["fn helper"], ["}"]),  # 10: brace end inside
+        ("`src/alpha.rs:41-48`", ["struct Documented"], ["}"]),  # 11: closes the fn only
+        ("`src/alpha.rs:41-49`", ["struct Documented"], ["}"]),  # 12: closes the impl
+        ("`src/alpha.rs:21-22`", ["let budget"], ["budget"]),  # 13: end needle holds
+        ("`src/alpha.rs:21-23`", ["let budget"], ["budget"]),  # 14: end needle off
+        ("`src/alpha.rs:40`", ["Documented"], []),  # 15: doc-comment line
+        ("`src/alpha.rs:41`", ["Documented"], []),  # 16: bare on its declaration
+        ("`src/alpha.rs:47`", ["Trailing"], []),  # 17: comment tail
+        ("`src/alpha.rs:46`", ["fn spent("], []),  # 18: declaration needle
+        ("`src/alpha.rs:47`", ["self.field"], []),  # 19: use needle on code
+        ("`src/alpha.rs:23`", ["}"], []),  # 20: brace as a start needle
+        ("`src/alpha.rs:51`" + footer, ["Documented { field"], []),  # 21: footer uncited
+        ("`src/alpha.rs:41`" + footer, ["struct Documented"], []),  # 22: footer cited
+        ("`src/alpha.rs:45`", ["impl Documented"], []),  # 23: impl shape
+        ("`src/alpha.rs:45`", ["Documented"], []),  # 24: bare on its impl
+        ("`src/alpha.rs:22-48`", ["budget"], ["}"]),  # 25: brace dips below the start
+        ("`src/alpha.rs:53`", ["Documented"], []),  # 26: block-comment line
+        ("`src/alpha.rs:55`", ["*made.field -= 1"], []),  # 27: a deref is code
+        ("`src/alpha.rs:57` Sites: `src/alpha.rs::Documented::spent`",
+         ["made.spent()"], []),  # 28: kind-less footer method uncited
+    ]
     with open(os.path.join(root, crate, "NEEDLE.md"), "w", encoding="utf-8") as handle:
-        handle.write(doc)
+        handle.write("\n".join(text for text, _, _ in cases) + "\n")
     sink: list = []
     check_doc(root, os.path.join(crate, "NEEDLE.md"), scope, tree, lens, {}, set(), sink)
     parts = sink_parts(sink, crate)
-    needles = {":20": "helper", ":25": "helper", "src/alpha.rs:20-22": "helper",
-               "src/alpha.rs:19-20": "helper", "src/alpha.rs:20": "helper"}
-    rows = [
-        (key, "Near" if key[1] == 5 else needles.get(span, "NearIdent"))
-        for key, *_, span in parts
-        if key[1] != 8
-    ]
-    rows.append((("NEEDLE.md", 9, "src/alpha.rs", 1, 0), "helper"))
-    rows.append((("NEEDLE.md", 99, "src/alpha.rs", 1, 0), "NearIdent"))
-    seen: dict[str, str] = {}
-    for line in needle_failures(parts, rows, lens, root):
-        cells = line.split("\t")
-        seen[cells[1]] = cells[3].split(" ")[0]
-    expected = {
-        "NEEDLE.md:2": "cite-needle-off-line",
-        "NEEDLE.md:4": "cite-needle-off-line",
-        "NEEDLE.md:5": "cite-needle-off-line",
-        "NEEDLE.md:7": "cite-needle-off-line",
-        "NEEDLE.md:8": "cite-needle-missing",
-        "NEEDLE.md:9": "cite-needle-duplicate",
-        "NEEDLE.md:99": "cite-needle-stale",
-    }
-    if seen != expected:
-        failures.append(
-            f"self-test: needle red set mismatch:\n got={sorted(seen.items())}\n"
-            f" want={sorted(expected.items())}"
+    rows = []
+    for key, *_ in parts:
+        _, los, his = cases[key[1] - 1]
+        if los is not None:
+            index = 0 if key[2] else len(los) - 1
+            rows.append((key + ("lo",), los[index]))
+            if his:
+                rows.append((key + ("hi",), his[0]))
+    rows.append((("NEEDLE.md", 9, "src/alpha.rs", 1, 0, "lo"), "fn helper"))
+    rows.append((("NEEDLE.md", 99, "src/alpha.rs", 1, 0, "lo"), "struct NearIdent"))
+    got = sorted(
+        (cells[1], cells[3].split(" ")[0])
+        for cells in (
+            line.split("\t")
+            for line in needle_failures(parts, rows, lens, root)
+            + footer_failures(root, crate, ("NEEDLE.md",), parts, rows)
         )
-    # Re-key: moved lines re-key; a respelled cite refuses.
-    moved = [(k, n) for k, n in rows if k[1] <= 3]
-    shifted = [((k[0], k[1] + 1) + k[2:], n) for k, n in moved]
-    if rekey([p for p in parts if p[0][1] <= 3], shifted) != moved:
-        failures.append("self-test: rekey did not restore moved lines")
-    respelled = [((k[0], k[1], "src/other.rs") + k[3:], n) for k, n in rows[:1]]
-    if rekey(parts[:1], respelled) is not None:
-        failures.append("self-test: rekey accepted a respelled cite")
-    # --fix: three moves (single, continuation, range), two refusals.
-    fix = "\n".join(
-        [
-            "`src/alpha.rs:6`",
-            "`alpha.rs:5` and `:25`",
-            "`src/alpha.rs:7-9`",
-            "`src/alpha.rs:30`",
-            "`src/alpha.rs:5`",
-            "",
-        ]
     )
-    with open(os.path.join(root, crate, "FIX.md"), "w", encoding="utf-8") as handle:
-        handle.write(fix)
-    sink = []
-    check_doc(root, os.path.join(crate, "FIX.md"), scope, tree, lens, {}, set(), sink)
-    names = {":25": "helper", "src/alpha.rs:30": "twinline"}
-    rows = [
-        (key, "Vanished" if key[1] == 5 else names.get(span, "NearIdent"))
-        for key, *_, span in sink_parts(sink, crate)
-    ]
-    _, report = fix_docs(root, crate, sink, rows, lens)
-    with open(os.path.join(root, crate, "FIX.md"), encoding="utf-8") as handle:
-        got = handle.read()
-    want = "\n".join(
-        [
-            "`src/alpha.rs:5`",
-            "`alpha.rs:5` and `:20`",
-            "`src/alpha.rs:5-7`",
-            "`src/alpha.rs:30`",
-            "`src/alpha.rs:5`",
-            "",
-        ]
+    want = sorted(
+        (f"NEEDLE.md:{no}", reason)
+        for no, reason in (
+            (2, "cite-needle-off-line"), (4, "cite-needle-off-line"),
+            (5, "cite-needle-off-line"), (7, "cite-needle-off-line"),
+            (8, "cite-needle-missing"), (9, "cite-needle-duplicate"),
+            (10, "cite-needle-brace-unclosed"), (11, "cite-needle-brace-unclosed"),
+            (14, "cite-needle-off-line"), (15, "cite-needle-in-comment"),
+            (16, "cite-needle-not-declaration"), (17, "cite-needle-in-comment"),
+            (20, "cite-needle-brace-start"), (21, "cite-footer-declaration-uncited"),
+            (24, "cite-needle-not-declaration"), (25, "cite-needle-brace-unclosed"),
+            (26, "cite-needle-in-comment"), (28, "cite-footer-declaration-uncited"),
+            (99, "cite-needle-stale"),
+        )
     )
     if got != want:
-        failures.append(f"self-test: --fix rewrote {got!r}, want {want!r}")
+        failures.append(f"self-test: needle red set mismatch:\n got={got}\n want={want}")
+    # Re-key: moved lines re-key; a respelled cite refuses.
+    keys = [key for key, *_ in endpoints(parts)]
+    moved = [(k, n) for k, n in rows if k[1] <= 3]
+    shifted = [((k[0], k[1] + 1) + k[2:], n) for k, n in moved]
+    if rekey([k for k in keys if k[1] <= 3], shifted) != moved:
+        failures.append("self-test: rekey did not restore moved lines")
+    respelled = [((k[0], k[1], "src/other.rs") + k[3:], n) for k, n in rows[:1]]
+    if rekey(keys[:1], respelled) is not None:
+        failures.append("self-test: rekey accepted a respelled cite")
+    # --fix: moves (single, continuation, range start + brace end, brace
+    # end alone), refusals (tie, vanished, end tie), a bare declaration kept.
+    fix_cases = [
+        ("`src/alpha.rs:6`", ["struct NearIdent"], [], "`src/alpha.rs:5`"),
+        ("`alpha.rs:5` and `:25`", ["struct NearIdent", "fn helper"], [],
+         "`alpha.rs:5` and `:20`"),
+        ("`src/alpha.rs:21-24`", ["fn helper"], ["}"], "`src/alpha.rs:20-23`"),
+        ("`src/alpha.rs:30`", ["let twinline"], [], None),
+        ("`src/alpha.rs:5`", ["Vanished"], [], None),
+        ("`src/alpha.rs:41-47`", ["struct Documented"], ["}"], "`src/alpha.rs:41-49`"),
+        ("`src/alpha.rs:21-30`", ["let budget"], ["let twinline"], None),
+        ("`src/alpha.rs:41`", ["Documented"], [], None),
+    ]
+    with open(os.path.join(root, crate, "FIX.md"), "w", encoding="utf-8") as handle:
+        handle.write("\n".join(text for text, *_ in fix_cases) + "\n")
+    sink = []
+    check_doc(root, os.path.join(crate, "FIX.md"), scope, tree, lens, {}, set(), sink)
+    rows = []
+    for key, *_ in sink_parts(sink, crate):
+        _, los, his, _ = fix_cases[key[1] - 1]
+        rows.append((key + ("lo",), los[0 if key[2] else len(los) - 1]))
+        if his:
+            rows.append((key + ("hi",), his[0]))
+    _, report = fix_docs(root, crate, sink, rows, lens)
+    with open(os.path.join(root, crate, "FIX.md"), encoding="utf-8") as handle:
+        rewritten = handle.read()
+    want_doc = "\n".join(after or text for text, _, _, after in fix_cases) + "\n"
+    if rewritten != want_doc:
+        failures.append(f"self-test: --fix rewrote {rewritten!r}, want {want_doc!r}")
     verdicts = sorted((line.split("\t")[0], line.split("\t")[1]) for line in report)
     if verdicts != [
         ("fix-moved", "FIX.md:1"), ("fix-moved", "FIX.md:2"), ("fix-moved", "FIX.md:3"),
-        ("fix-refused", "FIX.md:4"), ("fix-refused", "FIX.md:5"),
+        ("fix-moved", "FIX.md:6"), ("fix-refused", "FIX.md:4"),
+        ("fix-refused", "FIX.md:5"), ("fix-refused", "FIX.md:7"),
     ]:
         failures.append(f"self-test: --fix verdicts {verdicts}")
-    # The fixed doc re-checks green except the two refusals.
+    # The fixed doc re-checks green except the three refusals once the
+    # bare declaration needle on line 8 takes its declaration shape.
     sink = []
     check_doc(root, os.path.join(crate, "FIX.md"), scope, tree, {}, {}, set(), sink)
+    shaped, declared = declare_needles(sink_parts(sink, crate), rows, {}, root)
+    if [line.split("\t")[1:4:2] for line in declared] != [
+        ["FIX.md:8", "'Documented' -> 'struct Documented'"]
+    ]:
+        failures.append(f"self-test: --fix declarations {declared}")
     left = sorted(
         line.split("\t")[1]
-        for line in needle_failures(sink_parts(sink, crate), rows, {}, root)
+        for line in needle_failures(sink_parts(sink, crate), shaped, {}, root)
     )
-    if left != ["FIX.md:4", "FIX.md:5"]:
+    if left != ["FIX.md:4", "FIX.md:5", "FIX.md:7"]:
         failures.append(f"self-test: after --fix the reds are {left}")
-    # A bare five-character needle (`_work`) is refused at load; a
-    # qualified one as short (`fn w(`) and a bare six-character one load.
-    tsv = os.path.join(root, crate, "weak.tsv")
+    return failures + load_self_test(root, crate)
+
+
+def load_self_test(root: str, crate: str) -> list[str]:
+    """Kill every inventory load refusal: weak, malformed, empty, missing."""
+    failures: list[str] = []
+    tsv = os.path.join(root, crate, "load.tsv")
     with open(tsv, "w", encoding="utf-8") as handle:
-        handle.write("NEEDLE.md\t1\tsrc/alpha.rs:20\t1\t0\t_work\n"
-                     "NEEDLE.md\t2\tsrc/alpha.rs:20\t1\t0\tfn w(\n"
-                     "NEEDLE.md\t3\tsrc/alpha.rs:20\t1\t0\thelper\n")
+        handle.write(
+            "# comment and blank lines are skipped\n\n"
+            "N.md\t1\tsrc/alpha.rs:20\t1\t0\tlo\t_work\n"  # 3: weak bare
+            "N.md\t2\tsrc/alpha.rs:20\t1\t0\tlo\tfn w(\n"  # 4: short qualified loads
+            "N.md\t3\tsrc/alpha.rs:20\t1\t0\tlo\thelper\n"  # 5: six characters load
+            "N.md\t4\tsrc/alpha.rs:20-23\t1\t0\thi\t);\n"  # 6: punctuation only
+            "N.md\t5\tsrc/alpha.rs:20-23\t1\t0\thi\t}\n"  # 7: the brace end loads
+            "N.md\t6\tsrc/alpha.rs:20\t1\t0\thelper\n"  # 8: six columns
+            "N.md\t7\tsrc/alpha.rs:20\t1\t0\tmid\thelper\n"  # 9: unknown end
+            "N.md\tx\tsrc/alpha.rs:20\t1\t0\tlo\thelper\n"  # 10: non-numeric line
+            "N.md\t9\tsrc/alpha.rs:20\t1\t0\tlo\thelper\textra\n"  # 11: eight columns
+            "N.md\t11\tsrc/alpha.rs:20\t1\t0\tlo\t  \n"  # 12: empty needle
+        )
     loaded, bad = load_needles(tsv)
-    weak = [["NEEDLE.md:1", "cite-needle-weak needle='_work'"]]
-    if [line.split("\t")[1:4:2] for line in bad] != weak:
-        failures.append(f"self-test: weak needle verdicts {bad}")
-    if [needle for _, needle in loaded] != ["fn w(", "helper"]:
-        failures.append(f"self-test: qualified needle did not load: {loaded}")
+    got = [cells[1:4:2] for cells in (line.split("\t") for line in bad)]
+    want = [
+        ["N.md:1", "cite-needle-weak needle='_work'"],
+        ["N.md:4", "cite-needle-weak needle=');'"],
+        [f"{tsv}:8", "cite-needle-malformed"],
+        [f"{tsv}:9", "cite-needle-malformed"],
+        [f"{tsv}:10", "cite-needle-malformed"],
+        [f"{tsv}:11", "cite-needle-malformed"],
+        ["N.md:11", "cite-needle-empty"],
+    ]
+    if got != want:
+        failures.append(f"self-test: load verdicts {got}, want {want}")
+    if [needle for _, needle in loaded] != ["fn w(", "helper", "}"]:
+        failures.append(f"self-test: good rows did not load: {loaded}")
+    missing = os.path.join(root, crate, "absent.tsv")
+    if load_needles(missing) != ([], [f"cite-fail\t{missing}\t-\tcite-needles-missing-file"]):
+        failures.append("self-test: a missing inventory file loaded")
     return failures
 
 

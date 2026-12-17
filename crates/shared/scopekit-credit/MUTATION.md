@@ -108,7 +108,10 @@ The cite checker no longer accepts a number near its item: a prose
 pair must name the cited line itself, and every cited number must hold
 its needle from `cites.tsv` on that line. Each mutant below was applied
 to a scratch copy of `scripts/check_cites.py`, run with `--self-test`,
-observed to exit 1 with the named red-set change, and discarded.
+observed to exit 1 with the named red-set change, and discarded. The
+needle functions now live in `scripts/cite_needles.py`; X-C1, X-C2,
+X-C3, X-C5, X-C6, X-C7, X-C10 and X-C11 were re-run there after the
+move (all killed); X-C4 and X-C9 are superseded by N10 and N20 below.
 
 | Mutant | Site | Killing test(s) | Result |
 |---|---|---|---|
@@ -123,6 +126,56 @@ observed to exit 1 with the named red-set change, and discarded.
 | X-C9: `--fix` tie takes the first hit | `relocate` | cite self-test `--fix` doc | KILLED (`FIX.md:4` moves to 25 instead of refusing) |
 | X-C10: re-key ignores a respelled file | `rekey` | cite self-test re-key | KILLED (re-key accepts `src/other.rs`) |
 | X-C11: weak needles load (rule removed; `match` for `fullmatch`; length test dropped; threshold 5 or 7) | `load_needles` | cite self-test weak needle | KILLED, all five (`_work` loads, `fn w(` or `helper` refused) |
+
+### Checker mutants (cite needles: code lines, declarations, range ends)
+
+Rules (`scripts/cite_needles.py`): a needle must sit in the code of its
+line; a line that declares an item needs that item's declaration-shaped
+needle; every range end has its own `hi` row, and its needle must sit on
+the end line (the one shape for a closing brace is `}`, which passes
+only when the brace returns the depth to the start line's level,
+brace-matched from the start line and never below it); a `Sites:`
+footer declaration cited on its row needs a declaration needle. Same
+protocol: a scratch copy of both scripts, `--self-test`, exit 1 with
+the named change, discarded. All 23 killed.
+
+| Mutant | Site | Result |
+|---|---|---|
+| N1: comment lines count as code | `code_part` | KILLED (loses `NEEDLE.md:15`, `:26`) |
+| N2: `//` tail kept as code | `code_part` | KILLED (loses `NEEDLE.md:17`) |
+| N3: ` * ` block-comment line is code | `code_part` | KILLED (loses `NEEDLE.md:26`) |
+| N4: footer `declares` never matches | `declares` | KILLED (footer control `NEEDLE.md:22` turns red) |
+| N4b: `declaration_of` never matches | `declaration_of` | KILLED (loses `NEEDLE.md:16`, `:24`) |
+| N5: `impl` lines not declarations | `declaration_of` | KILLED (loses `NEEDLE.md:24`) |
+| N7: brace end always closes | `brace_close_ok` | KILLED (loses `NEEDLE.md:10`, `:11`, `:25`) |
+| N8: brace depth may dip below the start | `brace_close_ok` | KILLED (loses `NEEDLE.md:25`) |
+| N9: range ends not inventoried | `endpoints` | KILLED (loses `:10`, `:11`, `:14`, `:25`) |
+| N10: range end judged at its start | `needle_failures` | KILLED (end reds move or vanish) |
+| N11: `}` allowed as a start needle | `needle_verdict` | KILLED (`NEEDLE.md:20` changes reason) |
+| N12: footer check off | `footer_failures` | KILLED (loses `NEEDLE.md:21`, `:28`) |
+| N13: footer accepts any needle | `footer_failures` | KILLED (loses `:21`, `:28`) |
+| N14: punctuation-only needle loads | `load_needles` | KILLED (load verdicts lose `N.md:4`) |
+| N15: unknown end column loads | `load_needles` | KILLED (load verdicts lose row 9) |
+| N16: empty needle loads | `load_needles` | KILLED (`N.md:11` becomes weak, not empty) |
+| N17: missing inventory loads empty | `load_needles` | KILLED (missing-file check) |
+| N18: column count `< 6` | `load_needles` | KILLED (the eight-column row raises on unpack; exit 1) |
+| N19: `--fix` leaves a drifted end | `fix_docs` | KILLED (`FIX.md:6` stays `41-47`) |
+| N20: `--fix` tie takes the first hit | `relocate` | KILLED (`FIX.md:4` moves to 25; `FIX.md:7` end moves) |
+| N21: `--fix` declaration shape off | `declare_needles` | KILLED (no `fix-declared` for `FIX.md:8`) |
+| N22: kind-less footer methods skipped | `footer_failures` | KILLED (loses `NEEDLE.md:28`) |
+| N23: declaration line accepts any needle | `needle_verdict` | KILLED (loses `NEEDLE.md:16`, `:24`) |
+
+Real-tree controls (each a one-line edit to the real docs or inventory,
+`--check`, restored): the `DecodeCursorStore` continuation put back on
+its rustdoc line `:685` is red (`cite-needle-off-line`); the
+`reservations.rs:246-295` end cut to `:250` is red
+(`cite-needle-brace-unclosed`); `Credit::slice` moved from `:46` to the
+body line `:48` is red; `InfoRetryBudget::new` moved to another
+`fn new` at `:414` is red; the `struct DecodeCursorStore` needle made
+bare again is red twice (declaration and footer); the `notes.rs` range
+end put back on the next function's header `:1244` is red. Known limit:
+a `}` end that closes a smaller item at the start depth passes
+(`:246-249`, the struct's own close, instead of the impl's `:295`).
 
 ### Checker mutants (fix round 2: fail-closed cites, shape, layout, refusal)
 
@@ -411,7 +464,7 @@ Executed mutants for these classes live in the batches above.
 |---|---|---|---|
 | anchor identity (410) | `anchors.tsv`: one row per site (kind, ref, file, item path + kind) | `check_anchors.py --check`: file + item-path + kind resolved through the syn item index; text needles boundary-matched in the enclosing body | `caller_anchors_name_files_holding_their_items` (410/410); `fixture_same_name_swap_is_red`, `fixture_superstring_match_is_red`, `fixture_drifted_tree_is_red`; self-test swap/twin/superstring/family/verbatim batches |
 | anchor coverage (410 expected refs) | generated spec: CALLERS.md `Sites:` footers + §1.19 bullets + §7 footers + oracle README `Items` (`parse_spec`); the table must equal it exactly | `check_coverage` (unknown/dup/mismatch/missing all fail) + spec-size tally + `empty-table` trip | `caller_anchors_name_files_holding_their_items` (tally = spec = table); `fixture_row_delete_is_red`, `fixture_invented_row_is_red`, `fixture_empty_table_is_red`; coverage batch (drop/invent/dup/twin plants); `real_table_keeps_the_reclaim_row` |
-| cite exactness (425 cites, 141 pairs, 493 cited numbers) | `cites.tsv`: one row per cited number (doc, doc line, file part, occurrence, part, needle); `--dump-cites ROOT` lists every resolved cite | `--check`: unique scope resolution + bounds + exact ident pairing (the cited lines themselves) + needle on each cited start line (a bare needle under 6 characters is refused as weak), inventory closed both ways + fail-closed sweep (bare/paren/`.rs`-less red unless allowlisted); `--fix` re-keys and re-anchors | `cites::prose_cites_name_live_lines` (census 425/141/0/493); `cites::cite_misanchors_are_caught` (self-test, 31 kills, 14 passes) |
+| cite exactness (425 cites, 141 pairs, 592 cited numbers: 493 part starts + 99 range ends) | `cites.tsv`: one row per cited number (doc, doc line, file part, occurrence, part, `lo`/`hi` end, needle); `--dump-cites ROOT` lists every resolved cite | `--check` (`scripts/cite_needles.py`): unique scope resolution + bounds + exact ident pairing (the cited lines themselves) + every start and every range end holds its needle in the code of its line (comment and doc lines, and `//` tails, never count); a line that declares an item needs the declaration-shaped needle (`struct X`, `fn x`, `impl ... X`); a `}` end passes only on the brace returning to the start line's depth; a `Sites:` footer declaration cited on its row needs a declaration needle; bare needles under 6 characters and punctuation-only needles other than `}` are refused as weak; inventory closed both ways + fail-closed sweep (bare/paren/`.rs`-less red unless allowlisted); `--fix` re-keys, re-anchors starts and ends, and shapes declaration needles | `cites::prose_cites_name_live_lines` (census 425/141/0/592); `cites::cite_misanchors_are_caught` (self-test, 51 kills, 24 passes) |
 | oracle layout (15 shims × 3 legs) | ORACLE.md shim paragraph (`Shim files (all scratch-only): …`) + README `File` column + `oracle/src/**/*.rs` (rule: `find oracle/src -name '*.rs'`) | `check_oracle_layout` inside `--check` (single `oracle` failure key) | anchor self-test oracle batch (missing/extra/list-stale/readme-stale/fileless-fixture/real-without-list/wiring/clean = 9) |
 | table shape (7 CALLERS blocks + 1 README block; exemption: row 4.2) | contiguous `|`-leading line blocks (rule: raw pipe split, uniform width per block) | `validate_table_shape` inside `parse_spec` (reviewed `SHAPE_EXEMPTIONS`, stale exemptions fail) | anchor self-test shape batch (CALLERS garble, README garble, stale exemption = 3) |
 | split-tool prerequisite (singleton) | discovery layouts: `P11SCOPE_SPLIT_TOOL_BIN`, `$CARGO_TARGET_DIR`, `target/` plain + `build-dir` (root and script checkout) | `find_tool_binary`; typed `split-tool-missing` refusal, never nested Cargo | `anchors::tool_discovery_finds_build_dir_layout` (fixture tree); `anchors::tool_absence_refuses_typed` (refusal wiring) |
@@ -428,7 +481,7 @@ fails both the artifact contract and the negative control below.
 | `src/*.rs` (7) | `//! SPDX-License-Identifier: GPL-3.0-or-later` | artifact `license_headers_cover_every_tracked_source_file` + `api_guards::spdx_headers_cover_every_crate_source_file` |
 | `tests/*.rs`, `tests/support/*.rs` (8) | `//! SPDX-License-Identifier: GPL-3.0-or-later` | same two |
 | `oracle/src/**/*.rs` (15) | `//! SPDX-License-Identifier: GPL-3.0-or-later` | same two (this class failed review round 1: `//! SCRATCH-ONLY` first lines; fixed) |
-| `scripts/*.py` (3) | `# SPDX-License-Identifier: GPL-3.0-or-later` after the shebang | same two |
+| `scripts/*.py` (4) | `# SPDX-License-Identifier: GPL-3.0-or-later` after the shebang | same two |
 | `*.md`, `oracle/*.md` (5) | `<!-- SPDX-License-Identifier: GPL-3.0-or-later -->` | same two |
 | `Cargo.toml` | `license = "GPL-3.0-or-later"` declaration (value, not header) | `license_legal_surface_matches_policy` pattern (manifest pinned at integration) |
 

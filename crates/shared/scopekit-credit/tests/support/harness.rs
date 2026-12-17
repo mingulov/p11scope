@@ -467,7 +467,7 @@ pub fn accept_debit_t(budget: &mut usize, cost: usize) -> bool {
     true
 }
 
-// --- D14: ScanPassOwner Detailed counter core (`scan_pass.rs:2359-2382`) --------
+// --- D14: ScanPassOwner Detailed counter core (`scan_pass.rs:2359-2381`) --------
 /// The `DetailedLegacy` arm of `charge_work` plus the sticky stop
 /// latch (`set_scan_stop`, `:2251-2260`), minus windows, collection
 /// checkpoint and deadlines (policy that stays in the owner).
@@ -647,9 +647,9 @@ impl UnboundedT {
     }
 }
 
-// --- D20: ParseBudget::node (`diff/input.rs:623-634`) ----------------------------
+// --- D20: ParseBudget::node (`diff/input.rs:628-634`) ----------------------------
 /// Transcribed from `ParseBudget::node`
-/// (`src/inventory/diff/input.rs:627-634`).
+/// (`src/inventory/diff/input.rs:628-634`).
 #[derive(Debug, Clone, Copy)]
 pub struct ParseT {
     pub nodes: usize,

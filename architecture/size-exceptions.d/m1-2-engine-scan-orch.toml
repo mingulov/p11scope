@@ -3,5 +3,5 @@
 schema = "p11scope-size-exception/2"
 path = "src/discovery/engine/scan_orch.rs"
 max_lines = 1863
-reason = "M1.2 topic child of src/discovery/engine.rs: scan orchestration and the pending-loader-scan queue methods and items. Holds 39 Engine methods plus 10 free items."
-planned_fix = "Accepted M1.2 granularity; no further split planned."
+reason = "M1.2 topic child of src/discovery/engine.rs: scan orchestration and the pending-loader-scan queue methods and items. Holds 37 Engine methods plus 9 free items; the test-only pin-probe answer type and its two pop methods moved to scan_orch_pin_probe.rs."
+planned_fix = "Accepted M1.2 granularity; the test-only pin-probe split to scan_orch_pin_probe.rs is the last planned split."

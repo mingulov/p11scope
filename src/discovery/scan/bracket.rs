@@ -488,7 +488,10 @@ pub(super) struct RxCoverage {
 /// are two memory copies, and every copy is read. A range is
 /// `complete` only when the union of its readable overlaps covers it:
 /// a byte no readable mapping backs (start, middle or end) keeps the
-/// named gap. An empty or inverted range leaves `complete` false too.
+/// named gap, and so does any executable copy of the range that lacks
+/// read permission (it is a memory copy that was never examined, even
+/// when a readable copy covers the same file bytes). An empty or
+/// inverted range leaves `complete` false too.
 /// `None` means the budget stopped the walk (its stop row is pushed
 /// once).
 pub(super) fn rx_range_coverage(
@@ -528,14 +531,19 @@ pub(super) fn rx_range_coverage(
                 stop(budget, skipped);
                 return None;
             }
-            if entry.permissions[0] != b'r' || entry.permissions[2] != b'x' {
-                continue;
-            }
             let mapping_len = entry.end.saturating_sub(entry.start);
             let map_file_end = entry.file_offset.saturating_add(mapping_len);
             let overlap_start = start.max(entry.file_offset);
             let overlap_end = end.min(map_file_end);
-            if overlap_start >= overlap_end {
+            if overlap_start >= overlap_end || entry.permissions[2] != b'x' {
+                continue;
+            }
+            if entry.permissions[0] != b'r' {
+                // An executable memory copy of this range that cannot be
+                // read is never examined. Another readable copy of the
+                // same file bytes is a different memory object, so it
+                // cannot stand for this one: the range stays unproven.
+                complete = false;
                 continue;
             }
             covered.push((overlap_start, overlap_end));

@@ -116893,20 +116893,28 @@ fn table_gap_backstop_skips_stopped_or_refused_decodes() {
     );
 }
 
-/// Table-gap backstop still names unproven decodes: a module whose
-/// scan finished its decode without tables — held, or carrying a
-/// re-prove debt — is owed the backstop row.
+/// Table-gap backstop names a finished empty decode with the scan's own
+/// no-table row: the helper's module completed its decode, unstopped,
+/// with no tables, so this is verified absence. The held/re-prove-debt
+/// shape is the twin below, which withholds the absence vocabulary.
 #[test]
-fn table_gap_backstop_names_unproven_unstopped_decodes() {
+fn table_gap_backstop_names_finished_empty_decodes() {
     let (_dir, engine) = table_gap_backstop_engine(true, false, true, false, vec![]);
+    assert!(
+        engine.modules[0].scanned.tables_scan_finished,
+        "the helper models a finished decode"
+    );
     assert!(
         !engine.modules[0].scanned.tables_decode_stopped,
         "the helper models an unstopped scan"
     );
     assert_eq!(
-        engine.table_gap_backstop_skips().len(),
-        1,
-        "an unproven unstopped decode is owed the backstop row"
+        engine.table_gap_backstop_skips(),
+        vec![Skipped {
+            subject: "/opt/p.so".into(),
+            reason: crate::discovery::scan::no_table_found_reason("/opt/p.so", false),
+        }],
+        "a finished empty decode is owed the scan's own no-table row"
     );
 }
 

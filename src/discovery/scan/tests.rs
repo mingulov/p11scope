@@ -25799,6 +25799,16 @@ fn rx_load_vaddr(bytes: &[u8]) -> u64 {
 /// 0x2000)` at file 0) with `pieces` (start, end, file offset) in
 /// both maps snapshots; an empty list unmaps it.
 fn replace_rx_mapping(fixture: &mut BracketFixture, pieces: &[(u64, u64, u64)]) {
+    let pieces: Vec<(u64, u64, u64, [u8; 4])> = pieces
+        .iter()
+        .map(|&(start, end, offset)| (start, end, offset, *b"r-xp"))
+        .collect();
+    replace_rx_mapping_perms(fixture, &pieces);
+}
+
+/// [`replace_rx_mapping`] with explicit permissions per piece (e.g. an
+/// execute-only duplicate copy of the same file interval).
+fn replace_rx_mapping_perms(fixture: &mut BracketFixture, pieces: &[(u64, u64, u64, [u8; 4])]) {
     const PREFIX: &str = "1000-2000 r-xp 00000000 ";
     for maps in [&mut fixture.maps_a, &mut fixture.maps_b] {
         let line = maps
@@ -25809,7 +25819,12 @@ fn replace_rx_mapping(fixture: &mut BracketFixture, pieces: &[(u64, u64, u64)]) 
         let identity = line.strip_prefix(PREFIX).unwrap();
         let replacement: String = pieces
             .iter()
-            .map(|(start, end, offset)| format!("{start:x}-{end:x} r-xp {offset:08x} {identity}\n"))
+            .map(|(start, end, offset, permissions)| {
+                format!(
+                    "{start:x}-{end:x} {} {offset:08x} {identity}\n",
+                    std::str::from_utf8(permissions).unwrap()
+                )
+            })
             .collect();
         *maps = maps.replace(&format!("{line}\n"), &replacement);
     }
@@ -26115,6 +26130,43 @@ fn rx_duplicate_mapping_copies_are_both_examined() {
             .collect::<Vec<_>>()
     );
     assert!(!has_rx_gap(&module, &skipped), "{skipped:?}");
+}
+
+/// A duplicate executable copy that lacks read permission is a memory
+/// copy the scan never reads: even when the readable copy covers the whole
+/// described range in file space, the surface is unproven, so a table
+/// living only in the execute-only copy can never become verified absence.
+#[test]
+fn rx_unreadable_duplicate_copy_keeps_the_gap() {
+    let mut fixture = rx_data_fixture(0x500, 0x500);
+    replace_rx_mapping_perms(
+        &mut fixture,
+        &[(0x1000, 0x2000, 0, *b"r-xp"), (0x2000, 0x3000, 0, *b"--xp")],
+    );
+    // Only the execute-only memory copy holds the table.
+    write_rx_table(&fixture, 0x2600);
+    let (module, skipped) = scan_rx_module(&mut fixture);
+    assert!(
+        has_rx_gap(&module, &skipped),
+        "the unread copy keeps the RX gap: {skipped:?}"
+    );
+    assert!(
+        !has_no_table_row(&module, &skipped),
+        "never verified absence over an unread copy: {skipped:?}"
+    );
+    assert!(
+        !module.tables_scan_finished,
+        "an unexamined memory copy never finishes the scan"
+    );
+    assert!(
+        module.tables.iter().all(|table| table.address != 0x2600),
+        "the unread copy's table is never decoded: {:?}",
+        module
+            .tables
+            .iter()
+            .map(|table| table.address)
+            .collect::<Vec<_>>()
+    );
 }
 
 /// The examination verdict rides the module (the render backstop reads
@@ -26571,6 +26623,59 @@ fn rx_range_coverage_is_proven_per_byte_range() {
     // Empty and inverted ranges prove nothing.
     assert!(!run(&[(0x500, 0x500)], &[&low]).complete, "empty range");
     assert!(!run(&[(0x600, 0x500)], &[&low]).complete, "inverted range");
+}
+
+/// An executable memory copy that lacks read permission is never read, so
+/// it keeps its range unproven even when a readable copy of the same file
+/// interval covers every byte: completeness is decided per memory copy,
+/// not by the file-interval union alone.
+#[test]
+fn rx_unreadable_executable_duplicate_poisons_completeness() {
+    let readable = coverage_map(0x1000, 0x2000, 0, b"r-xp");
+    let execute_only = coverage_map(0x3000, 0x4000, 0, b"--xp");
+    let write_execute = coverage_map(0x3000, 0x4000, 0, b"-wxp");
+    let run = |group: &[&MapEntry]| {
+        let mut budget = CaptureWorkBudget::default();
+        let mut skipped = Vec::new();
+        rx_range_coverage(
+            &[(0x500, 0xa00)],
+            group,
+            &mut budget,
+            &mut skipped,
+            "m",
+            || Some(0),
+        )
+        .expect("an unbounded walk completes")
+    };
+    // Healthy twin: the readable copy alone proves the range.
+    assert_eq!(
+        run(&[&readable]),
+        RxCoverage {
+            pieces: vec![rx_piece(0x1500, 0x1a00)],
+            complete: true,
+        }
+    );
+    // Each non-readable executable copy of the same file interval poisons
+    // completeness; the readable copy is still retained and read.
+    for copy in [&execute_only, &write_execute] {
+        assert_eq!(
+            run(&[&readable, copy]),
+            RxCoverage {
+                pieces: vec![rx_piece(0x1500, 0x1a00)],
+                complete: false,
+            },
+            "unreadable executable copy {:?}",
+            copy.permissions
+        );
+    }
+    // A mapping that does not overlap the described file interval, or one
+    // that is not executable, is not a copy of this range: no poison.
+    let elsewhere = coverage_map(0x3000, 0x4000, 0x2000, b"--xp");
+    let unreadable_data = coverage_map(0x3000, 0x4000, 0, b"-w-p");
+    assert!(
+        run(&[&readable, &elsewhere, &unreadable_data]).complete,
+        "non-overlapping and non-executable unreadable mappings prove nothing against the range"
+    );
 }
 
 /// The coverage walk keeps one fixed-size heap-free record per retained

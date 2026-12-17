@@ -362,7 +362,11 @@ fn h1_skip_records_an_intent_and_the_next_pass_arms_without_rescan() {
 
     let mut session = ScriptedSession::with_records([], 0);
     let mut collect: Box<DiscoveryCollector<'_>> = Box::new(Engine::collect_discovery_records);
-    let mut tick_now = crate::attach::monotonic_ns;
+    // A frozen tick clock: only the frame budget is spent here. On a
+    // loaded host a live clock could expire the tick deep-scan quantum
+    // first, deferring the scan, so no arm (and no intent) is reached.
+    let tick_start = crate::attach::monotonic_ns().expect("monotonic clock");
+    let mut tick_now = || Some(tick_start);
     let mut additions = true;
     engine.frame_work_budget_ns = 0;
     let arms_before = engine.loader_arms();
@@ -408,7 +412,7 @@ fn h1_skip_records_an_intent_and_the_next_pass_arms_without_rescan() {
     // itself — kind Changed, past gating — not the binding.
     let mut session = ScriptedSession::with_records([], 0);
     let mut collect: Box<DiscoveryCollector<'_>> = Box::new(Engine::collect_discovery_records);
-    let mut tick_now = crate::attach::monotonic_ns;
+    let mut tick_now = || Some(tick_start);
     let mut additions = true;
     let scans_before = engine.deep_scans();
     let _outcome = engine

@@ -11,7 +11,7 @@ use super::*;
 fn twin_scope_tests_covered() {
     let tmp = fixture_root();
     let root = tmp.path();
-    write_rust_lines(root, "tests/x.rs", 1500);
+    write_rust_lines(root, "tests/x.rs", 3001);
     write_b0_toml(root, &[]);
     std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
     commit_base(root);
@@ -21,7 +21,7 @@ fn twin_scope_tests_covered() {
             1,
             vec![SizeViolation::Unlisted {
                 path: "tests/x.rs".to_owned(),
-                lines: 1500
+                lines: 3001
             }]
         )
     );

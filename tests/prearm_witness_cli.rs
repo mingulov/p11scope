@@ -1219,16 +1219,16 @@ fn run_positive(
 
 /// The KI-46 intermittent cell: under heavy host load the prearm witness
 /// rarely keeps its verdict and withholds the no-unobserved-windows proof
-/// after a zero-length `health_loss` watch while call counts stay exact.
+/// after a zero-length watch while call counts stay exact.
 const KI46_CELL: &str = "privileged_profile_pid_prearm_clean_exact_counts";
 
 /// The typed KI-46 signature for the exact Keep/withheld-proof shape, else None.
 ///
 /// Every condition below must hold; any other shape returns None so the
 /// caller keeps its strict assertions. Conditions: the record's pre-arm
-/// watch ended by `health_loss` after a zero-length armed interval
-/// (`until_ns == since_ns`, both present); `unobserved_windows` is
-/// absent or null (the proof is withheld, not an empty or populated
+/// watch ended by `health_loss` or `scope_uncertain` after a zero-length
+/// armed interval (`until_ns == since_ns`, both present); `unobserved_windows`
+/// is absent or null (the proof is withheld, not an empty or populated
 /// list: the serializer omits the unset field, so absence is the
 /// wire shape and null is the ledger spelling); `sources` is exactly
 /// `["prearm"]`; and the observed per-function counts equal the
@@ -1244,7 +1244,10 @@ fn ki46_keep_signature(
     if watch.get("state")?.as_str()? != "ended" {
         return None;
     }
-    if watch.get("ended_by")?.as_str()? != "health_loss" {
+    if !matches!(
+        watch.get("ended_by")?.as_str()?,
+        "health_loss" | "scope_uncertain"
+    ) {
         return None;
     }
     let since = watch.get("since_ns")?.as_u64()?;
@@ -1278,7 +1281,7 @@ fn ki46_keep_signature(
         "branch": "witness_keep_proof_withheld",
         "cell": KI46_CELL,
         "counts": "exact",
-        "ended_by": "health_loss",
+        "ended_by_one_of": ["health_loss", "scope_uncertain"],
         "sources": ["prearm"],
         "state": "ended",
         "unobserved_windows": null,

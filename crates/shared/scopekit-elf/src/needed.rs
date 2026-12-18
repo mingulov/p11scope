@@ -331,7 +331,11 @@ mod tests {
         let path = fixture::write_file(&dir, "stripped.so", &patched);
         let file = File::open(&path).unwrap();
         assert_eq!(
-            p11scope_manifest::elf::needed_libraries(&file).unwrap(),
+            p11scope_manifest::elf::ProofMeter::tallied(|meter| {
+                p11scope_manifest::elf::needed_libraries(&file, meter)
+            })
+            .0
+            .unwrap(),
             Vec::<String>::new(),
             "section-based lookup finds no dynamic table"
         );

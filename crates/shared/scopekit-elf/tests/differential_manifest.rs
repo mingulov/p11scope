@@ -345,7 +345,13 @@ fn d3_snapshot_queries_agree() {
                     (Err(x), Err(y)) => assert_eq!(x, y.reason(), "{name}: exports"),
                     (x, y) => panic!("{name}: exports split: {x:?} vs {y:?}"),
                 }
-                match (a.raw_scan_facts(WANTED), b.raw_scan_facts(WANTED, GETTERS)) {
+                match (
+                    p11scope_manifest::elf::ProofMeter::tallied(|meter| {
+                        a.raw_scan_facts(WANTED, meter)
+                    })
+                    .0,
+                    b.raw_scan_facts(WANTED, GETTERS),
+                ) {
                     (Ok(x), Ok(y)) => {
                         assert_eq!(in_tree_abi_tag(x.abi), abi_tag(y.abi), "{name}: raw abi");
                         assert_eq!(x.exports, y.exports, "{name}: raw exports");
@@ -379,7 +385,10 @@ fn d4_mapped_entries_agree() {
         let file = corpus.file(&format!("d4-{index}"), bytes);
         let len = file.metadata().unwrap().len();
         match (
-            p11scope_manifest::elf::read_export_facts(&file, WANTED),
+            p11scope_manifest::elf::ProofMeter::tallied(|meter| {
+                p11scope_manifest::elf::read_export_facts(&file, WANTED, meter)
+            })
+            .0,
             scopekit_elf::read_export_facts(&file, WANTED),
         ) {
             (Ok(a), Ok(b)) => {
@@ -395,7 +404,10 @@ fn d4_mapped_entries_agree() {
         }
         for max in [len, len.saturating_sub(1), 0, u64::MAX] {
             match (
-                p11scope_manifest::elf::read_export_facts_bounded(&file, WANTED, max),
+                p11scope_manifest::elf::ProofMeter::tallied(|meter| {
+                    p11scope_manifest::elf::read_export_facts_bounded(&file, WANTED, max, meter)
+                })
+                .0,
                 scopekit_elf::read_export_facts_bounded(&file, WANTED, max),
             ) {
                 (Ok(a), Ok(b)) => {
@@ -406,7 +418,10 @@ fn d4_mapped_entries_agree() {
                 (a, b) => panic!("{name}: bounded {max} split: {a:?} vs {b:?}"),
             }
             match (
-                p11scope_manifest::elf::read_raw_scan_facts_bounded(&file, WANTED, max),
+                p11scope_manifest::elf::ProofMeter::tallied(|meter| {
+                    p11scope_manifest::elf::read_raw_scan_facts_bounded(&file, WANTED, max, meter)
+                })
+                .0,
                 scopekit_elf::read_raw_scan_facts_bounded(&file, WANTED, GETTERS, max),
             ) {
                 (Ok(a), Ok(b)) => {
@@ -467,7 +482,10 @@ fn d5_file_conveniences_match_the_composition() {
         }
         // `needed_libraries(file)`.
         match (
-            p11scope_manifest::elf::needed_libraries(&file),
+            p11scope_manifest::elf::ProofMeter::tallied(|meter| {
+                p11scope_manifest::elf::needed_libraries(&file, meter)
+            })
+            .0,
             scopekit_elf::needed_libraries(&file),
         ) {
             (Ok(a), Ok(b)) => assert_eq!(a, b, "{name}: needed"),
@@ -569,7 +587,10 @@ fn d7_generated_inputs_agree() {
             continue;
         }
         match (
-            p11scope_manifest::elf::read_export_facts(&file, WANTED),
+            p11scope_manifest::elf::ProofMeter::tallied(|meter| {
+                p11scope_manifest::elf::read_export_facts(&file, WANTED, meter)
+            })
+            .0,
             scopekit_elf::read_export_facts(&file, WANTED),
         ) {
             (Ok(a), Ok(b)) => assert_eq!((a.1, a.2), (b.1, b.2), "{kind}#{i}: mapped"),
@@ -696,7 +717,10 @@ fn d8_table_caps_agree_on_every_entry_point() {
             (a, b) => panic!("{name}: snapshot split: {a:?} vs {b:?}"),
         }
         match (
-            p11scope_manifest::elf::read_export_facts(&file, WANTED),
+            p11scope_manifest::elf::ProofMeter::tallied(|meter| {
+                p11scope_manifest::elf::read_export_facts(&file, WANTED, meter)
+            })
+            .0,
             scopekit_elf::read_export_facts(&file, WANTED),
         ) {
             (Ok(a), Ok(b)) => assert_eq!((a.1, a.2), (b.1, b.2), "{name}: mapped"),
@@ -704,7 +728,10 @@ fn d8_table_caps_agree_on_every_entry_point() {
             (a, b) => panic!("{name}: mapped split: {a:?} vs {b:?}"),
         }
         match (
-            p11scope_manifest::elf::needed_libraries(&file),
+            p11scope_manifest::elf::ProofMeter::tallied(|meter| {
+                p11scope_manifest::elf::needed_libraries(&file, meter)
+            })
+            .0,
             scopekit_elf::needed_libraries(&file),
         ) {
             (Ok(a), Ok(b)) => assert_eq!(a, b, "{name}: needed"),

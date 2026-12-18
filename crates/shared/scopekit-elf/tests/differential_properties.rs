@@ -99,8 +99,11 @@ fn p1_needed_bytes_match_manifest_list() {
         let mut charge = 0;
         let mine = scopekit_elf::read_needed(&file, &mut charge, 0, &limits())
             .unwrap_or_else(|e| panic!("{name}: port refuses a well-formed file: {e:?}"));
-        let the_manifest = p11scope_manifest::elf::needed_libraries(&file)
-            .unwrap_or_else(|e| panic!("{name}: manifest refuses a well-formed file: {e}"));
+        let the_manifest = p11scope_manifest::elf::ProofMeter::tallied(|meter| {
+            p11scope_manifest::elf::needed_libraries(&file, meter)
+        })
+        .0
+        .unwrap_or_else(|e| panic!("{name}: manifest refuses a well-formed file: {e}"));
         let mine: Vec<String> = mine
             .needed
             .iter()

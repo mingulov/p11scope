@@ -13,6 +13,51 @@ use super::{
     derive_nest_untracked, strict_internal_calls,
 };
 
+#[test]
+fn unknown_evidence_names_every_bit_and_only_suppression_hides_the_split() {
+    let names = [
+        "ring_loss",
+        "start_insert_failures",
+        "unmatched_returns",
+        "rv_update_failures",
+        "cgroup_scope_failures",
+        "semantic_capture_failures",
+        "template_tail_failures",
+        "unregistered_mechanisms",
+        "abi_refusals",
+        "owner",
+        "cookie",
+        "root",
+        "nest_suppressed",
+        "nest_untracked",
+    ];
+    let all = LegacyReadGaps {
+        unknown_evidence: super::LEGACY_UNKNOWN_ALL,
+        ..Default::default()
+    };
+    assert_eq!(all.unknown_evidence, (1 << names.len()) - 1);
+    assert_eq!(all.unknown_names(), names);
+    for (index, name) in names.into_iter().enumerate() {
+        let bit = 1 << index;
+        let mut gaps = LegacyReadGaps {
+            slots: LegacySlotGaps {
+                internal_absent: true,
+                ..Default::default()
+            },
+            unknown_evidence: bit,
+        };
+        assert!(!gaps.is_clean());
+        assert_eq!(gaps.unknown_names(), [name]);
+        let kernel = KernelEvidence {
+            unknown_cells: bit,
+            ..Default::default()
+        };
+        gaps.note_internal_absence(&kernel, 4);
+        let expected = if name == "nest_suppressed" { 4 } else { 0 };
+        assert_eq!(gaps.slots.unread_internal, expected, "{name}");
+    }
+}
+
 /// Missing INTERNAL map: exact while `nest_suppressed` is zero,
 /// a typed gap naming every slot unknown once the kernel cell
 /// proves suppressions the per-slot zeros cannot account for.

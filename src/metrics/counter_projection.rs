@@ -505,29 +505,21 @@ impl CaptureCollection {
         let binding = session.counter_reader_binding();
         let legacy = || -> anyhow::Result<(Vec<SlotReport>, KernelEvidence, LegacyReadGaps)> {
             // Existing live/terminal read order; failures tagged per step.
-            if terminal {
+            let (reports, slots, kernel) = if terminal {
                 let (reports, slots) =
                     super::read_with_gaps(session, plan).map_err(LegacyReadFailure::slots)?;
                 let kernel =
                     super::kernel_evidence_with_gaps(session).map_err(LegacyReadFailure::kernel)?;
-                let mut gaps = LegacyReadGaps {
-                    slots,
-                    unknown_evidence: kernel.unknown_cells,
-                };
-                gaps.note_internal_absence(&kernel, plan.slots.len() as u64);
-                Ok((reports, kernel, gaps))
+                (reports, slots, kernel)
             } else {
                 let kernel =
                     super::kernel_evidence_with_gaps(session).map_err(LegacyReadFailure::kernel)?;
                 let (reports, slots) =
                     super::read_with_gaps(session, plan).map_err(LegacyReadFailure::slots)?;
-                let mut gaps = LegacyReadGaps {
-                    slots,
-                    unknown_evidence: kernel.unknown_cells,
-                };
-                gaps.note_internal_absence(&kernel, plan.slots.len() as u64);
-                Ok((reports, kernel, gaps))
-            }
+                (reports, slots, kernel)
+            };
+            let gaps = legacy_read::gaps(slots, &kernel, plan.slots.len() as u64);
+            Ok((reports, kernel, gaps))
         };
         if terminal {
             self.terminal_with(

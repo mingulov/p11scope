@@ -365,18 +365,7 @@ fn acquire(
         Err(_) => {
             gaps.kernel_failed = true;
             KernelEvidence {
-                unknown_cells: super::LEGACY_UNKNOWN_RING_LOSS
-                    | super::LEGACY_UNKNOWN_START_INSERT
-                    | super::LEGACY_UNKNOWN_UNMATCHED_RETURNS
-                    | super::LEGACY_UNKNOWN_RV_UPDATES
-                    | super::LEGACY_UNKNOWN_CGROUP_SCOPE
-                    | super::LEGACY_UNKNOWN_SEMANTIC_CAPTURE
-                    | super::LEGACY_UNKNOWN_TEMPLATE_TAIL
-                    | super::LEGACY_UNKNOWN_UNREGISTERED_MECHANISMS
-                    | super::LEGACY_UNKNOWN_ABI_REFUSALS
-                    | super::LEGACY_UNKNOWN_OWNER
-                    | super::LEGACY_UNKNOWN_COOKIE
-                    | super::LEGACY_UNKNOWN_ROOT,
+                unknown_cells: super::LEGACY_UNKNOWN_ALL,
                 ..KernelEvidence::default()
             }
         }

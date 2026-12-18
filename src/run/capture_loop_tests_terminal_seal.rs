@@ -7,6 +7,45 @@
 
 use super::{evidence_for, semantics, terminal_identity_or_gap};
 
+#[test]
+fn prearm_nesting_uncertainty_preserves_the_observed_use_decision() {
+    use crate::discovery::engine::tests::{
+        prearm_mapped_engine_with_declared_stamps, watched_prearm_record,
+    };
+    use crate::render::{PrearmWatchEnd, PrearmWatchState};
+
+    // Publication failure alone cannot prove use. Untracked entries
+    // still count as use and prevent an idle claim for their own module.
+    for (observed, expected) in [
+        (false, PrearmWatchState::ArmedIdle),
+        (true, PrearmWatchState::Ended),
+    ] {
+        let (_fixture, mut engine, session, _) = prearm_mapped_engine_with_declared_stamps(900);
+        let module = watched_prearm_record(&engine).id;
+        let used = observed.then_some(module).into_iter().collect();
+        engine.finish_prearm_capture(
+            &session,
+            PrearmWatchEnd::ScopeEnd,
+            &used,
+            &[],
+            Some(5000),
+            &crate::metrics::KernelEvidence {
+                nest_untracked: 1,
+                nest_suppressed: 3,
+                ..Default::default()
+            },
+            0,
+            None,
+            false,
+            None,
+        );
+        let watch = watched_prearm_record(&engine).watch.unwrap();
+        assert_eq!(watch.state, expected);
+        assert_eq!(watch.ended_by, Some(PrearmWatchEnd::ScopeEnd));
+        assert_eq!((watch.since_ns, watch.until_ns), (Some(900), Some(5000)));
+    }
+}
+
 /// F2: the terminal seal carries the kernel nesting cells into rendered
 /// evidence: suppressed rides as an informational JSON key, untracked
 /// forces PARTIAL through the named `nest_untracked` observation cause

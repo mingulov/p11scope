@@ -418,21 +418,15 @@ impl CounterRead {
     }
 }
 
-/// The loss-cell list length: the 13 cumulative kernel loss/control
-/// cells `counter_loss_cells` returns in fixed order. This is not
-/// `EVIDENCE_CELLS` (the 11 kernel evidence map cells): the list adds
-/// the 4 owner/identity/root control cells and excludes the evidence
-/// map's non-loss cells.
-pub(super) const COUNTER_LOSS_CELLS: usize = 13;
+/// Width of the selected-detail loss vector. It combines nine loss
+/// counters, four owner/identity/root counters and nesting uncertainty.
+/// The EVIDENCE map also has length-specific and suppression counters,
+/// and the control counters live outside that map.
+pub(super) const COUNTER_LOSS_CELLS: usize = 14;
 
-/// The single owner of the kernel loss-cell list, in fixed order: the
-/// 9 per-item loss evidence cells plus the 4 owner/identity/root
-/// control cells. Used only by the selected-detail interval check,
-/// which compares the before/after vectors instead of refusing
-/// cumulative counts. Forward rule for the nesting lane:
-/// `nest_untracked` joins this list (counted uncertainty, PARTIAL)
-/// while `nest_suppressed` never joins it (not a loss; joining would
-/// mismatch every window containing an internal call).
+/// Compare these cumulative counters at the two ends of the window.
+/// A change in `nest_untracked` makes the interval uncertain. A change
+/// in `nest_suppressed` records successful suppression and is harmless.
 pub(super) fn counter_loss_cells(kernel: &KernelEvidence) -> [u64; COUNTER_LOSS_CELLS] {
     [
         kernel.ring_loss,
@@ -448,6 +442,7 @@ pub(super) fn counter_loss_cells(kernel: &KernelEvidence) -> [u64; COUNTER_LOSS_
         kernel.control.owner_admission_failures,
         kernel.control.identity_unavailable,
         kernel.control.root_failures,
+        kernel.nest_untracked,
     ]
 }
 

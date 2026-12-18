@@ -1733,6 +1733,14 @@ owning lane with a reason.
 | `crates/shared/scopekit-uprobe-multi/src/lib.rs:742` | `probe_pid_filter_with` | `call:libc-WIFEXITED:unknown` | uprobe-multi probe status decode; pure conversion, no I/O | - | OUT |  |
 | `crates/shared/scopekit-uprobe-multi/src/lib.rs:759` | `cloexec_pipe` | `call:libc-pipe2:unknown` | uprobe-multi probe handshake pipe; no file contact, uprobe lane | - | OUT |  |
 | `crates/shared/scopekit-uprobe-multi/src/lib.rs:772` | `read_handshake` | `call:libc-read:unknown` | uprobe-multi probe handshake read on its held pipe; uprobe lane | - | OUT |  |
+| `crates/shared/scopekit-elf/oracle/src/oracle_elf_needed.rs:12` | `emit` | `call:File-open:unknown` | elf oracle harness opens its corpus fixture path from argv (not a /proc read); elf lane | - | OUT |  |
+| `crates/shared/scopekit-elf/oracle/src/oracle_engine_elf.rs:15` | `emit_interp` | `call:File-open:unknown` | elf oracle harness opens its corpus fixture path from argv (not a /proc read); elf lane | - | OUT |  |
+| `crates/shared/scopekit-elf/oracle/src/oracle_engine_elf.rs:137` | `emit_loader_state` | `call:File-open:unknown` | elf oracle harness opens its corpus fixture path from argv (not a /proc read); elf lane | - | OUT |  |
+| `crates/shared/scopekit-elf/oracle/src/oracle_engine_elf.rs:138` | `emit_loader_state` | `call:unresolved:unknown` | elf oracle harness snapshots its held fixture file (ElfSnapshot::read, no /proc contact); elf lane | - | OUT |  |
+| `crates/shared/scopekit-elf/oracle/src/oracle_engine_layout.rs:22` | `emit` | `call:read:literal` | elf oracle harness reads its own /proc/{pid}/exe fixture image to capture the layout oracle; elf lane | - | OUT |  |
+| `crates/shared/scopekit-elf/oracle/src/oracle_fanotify_elf.rs:15` | `emit` | `call:File-open:unknown` | elf oracle harness opens its corpus fixture path from argv (not a /proc read); elf lane | - | OUT |  |
+| `crates/shared/scopekit-elf/oracle/src/oracle_run_elf.rs:12` | `emit` | `call:File-open:unknown` | elf oracle harness opens its corpus fixture path from argv (not a /proc read); elf lane | - | OUT |  |
+| `crates/shared/scopekit-elf/src/exports.rs:374` | `raw_scan_facts_from_bytes` | `call:opaque:unknown` | elf ELF metadata template over parsed bytes (beside copy of the manifest template); elf lane | - | OUT | macro_rules template; `metadata` is an in-memory binding, never fs::metadata (opaque, judged by reading the template) |
 ## 10. What the crate API covers (for the switch-over)
 
 IN scope (new code): `stat` (incl. `parse_stat`/`StatFields` +

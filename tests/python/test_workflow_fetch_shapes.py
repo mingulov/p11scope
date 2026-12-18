@@ -4,7 +4,7 @@
 """Exact call-shape pins for the workflow fetch sites.
 
 The placement lint proves every fetch runs inside retry_fetch; this
-suite pins WHAT runs inside it at each of the twelve package-job
+suite pins WHAT runs inside it at each of the fourteen package-job
 sites: the policy tuple (attempts/sleep/timeout), the native retry
 flags (Acquire::Retries, curl --retry/--max-time/--retry-max-time),
 the snapshot selector and the package lists. Shapes are extracted
@@ -37,6 +37,10 @@ CARGO_ABOUT_URL = ("https://github.com/EmbarkStudios/cargo-about/releases/"
                    "download/0.9.2/"
                    "cargo-about-0.9.2-x86_64-unknown-linux-musl.tar.gz")
 MUSL_URL = "https://musl.libc.org/releases/musl-1.2.5.tar.gz"
+# Fallback when musl.libc.org is unreachable: the Debian orig tarball,
+# byte-identical (the sha256 check after the fetch pins either source).
+MUSL_MIRROR_URL = ("https://deb.debian.org/debian/pool/main/m/musl/"
+                   "musl_1.2.5.orig.tar.gz")
 
 # (workflow, stage) -> exact retry_fetch argv. None marks a genuinely
 # variable word (the $tools output path, the snapshot selector value):
@@ -60,7 +64,11 @@ EXPECTED = {
          "curl", *CURL_FLAGS, "-o", None, CARGO_ABOUT_URL),
     (UPGRADE, "setup:musl"):
         ("setup:musl", "1", "0", "660", "--",
-         "curl", *CURL_FLAGS, "-o", None, MUSL_URL),
+         "curl", *CURL_FLAGS, "--connect-timeout", "20", "-o", None,
+         MUSL_URL),
+    (UPGRADE, "setup:musl-mirror"):
+        ("setup:musl-mirror", "1", "0", "660", "--",
+         "curl", *CURL_FLAGS, "-o", None, MUSL_MIRROR_URL),
     (PREVIEW, "setup:apt-update"):
         ("setup:apt-update", "1", "0", "600", "--",
          "sudo", "apt-get", *APT_FLAGS, "update"),
@@ -86,7 +94,11 @@ EXPECTED = {
          "curl", *CURL_FLAGS, "-o", None, CARGO_ABOUT_URL),
     (PREVIEW, "setup:musl"):
         ("setup:musl", "1", "0", "660", "--",
-         "curl", *CURL_FLAGS, "-o", None, MUSL_URL),
+         "curl", *CURL_FLAGS, "--connect-timeout", "20", "-o", None,
+         MUSL_URL),
+    (PREVIEW, "setup:musl-mirror"):
+        ("setup:musl-mirror", "1", "0", "660", "--",
+         "curl", *CURL_FLAGS, "-o", None, MUSL_MIRROR_URL),
 }
 
 # (label, workflow, job, old, new): textual mutant edits on the YAML;
@@ -125,8 +137,8 @@ MUTANTS = (
      "-o Acquire::https::Timeout=300 update\n",
      ""),
     ("unlisted call added", PREVIEW, "package",
-     MUSL_URL + "\n",
-     MUSL_URL + "\n          retry_fetch setup:evil 1 0 5 -- "
+     MUSL_MIRROR_URL + "\n",
+     MUSL_MIRROR_URL + "\n          retry_fetch setup:evil 1 0 5 -- "
      "curl -fsSL https://example.invalid/e\n"),
     ("curl retries dropped", PREVIEW, "package",
      "retry_fetch setup:cargo-about 1 0 660 -- curl "

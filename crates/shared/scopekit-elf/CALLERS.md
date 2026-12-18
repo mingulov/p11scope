@@ -78,14 +78,18 @@ rows name a bare owner plus a reason. TEST blanket rows keep the
 | `crates/manifest/src/elf.rs:1614` | `export_facts_from_mmap` | `call:exports_matching_in_object` | `mapped::read_export_facts` | `port:export_facts_from_mmap` | IN | inside ported item |
 | `crates/manifest/src/elf.rs:1644` | `read_export_facts` | `call:memmap` | `mapped::read_export_facts` | `port:read_export_facts` | IN | inside ported item |
 | `crates/manifest/src/elf.rs:1671` | `read_export_facts_bounded` | `call:memmap` | `mapped::read_export_facts_bounded` | `port:read_export_facts_bounded` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1683` | `exports_matching` | `call:ElfSnapshot_read` | `snapshot::ElfSnapshot::exports_matching` | `port:exports_matching` | IN | inside ported item |
 | `crates/manifest/src/elf.rs:1683` | `exports_matching` | `call:m.exports_matching` | `snapshot::ElfSnapshot::exports_matching` | `port:exports_matching` | IN | inside ported item |
 | `crates/manifest/src/elf.rs:1698` | `needed_libraries` | `call:memmap` | `mapped::needed_libraries` | `port:needed_libraries` | IN | inside ported item |
 | `crates/manifest/src/elf.rs:1703` | `needed_libraries_from_mmap` | `call:classified_validated_object` | `mapped::needed_libraries` | `port:needed_libraries_from_mmap` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1739` | `symbol_file_offset` | `call:ElfSnapshot_read` | `snapshot::ElfSnapshot::defined_symbol` | `port:symbol_file_offset` | IN | inside ported item |
 | `crates/manifest/src/elf.rs:1740` | `symbol_file_offset` | `call:m.defined_symbol` | `snapshot::ElfSnapshot::defined_symbol` | `port:symbol_file_offset` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1750` | `entry_file_offset` | `call:ElfSnapshot_read` | `snapshot::ElfSnapshot::entry_file_offset` | `port:entry_file_offset` | IN | inside ported item |
 | `crates/manifest/src/identity.rs:300` | `inspect_file_with_reader_exporting` | `call:classified_validated_object` | `classify::ValidatedObject` | - | IN | R3 edge |
 | `crates/manifest/src/identity.rs:305` | `inspect_file_with_reader_exporting` | `call:m.build_id` | `classify::ValidatedObject::build_id` | `test:d6_inspection_facts_match_validated_object` | IN | consumer query |
 | `crates/manifest/src/identity.rs:334` | `inspect_file_with_reader_exporting` | `call:exports_matching_in_object` | `classify::ValidatedObject::export_walk` | - | IN | R3 edge |
 | `crates/manifest/src/identity.rs:336` | `inspect_file_with_reader_exporting` | `call:function_starts_in_object` | `classify::ValidatedObject::function_starts` | - | IN | R3 edge |
+| `crates/shared/scopekit-elf/oracle/src/oracle_engine_elf.rs:138` | `emit_loader_state` | `call:ElfSnapshot_read:self` | `snapshot::ElfSnapshot::from_vec` | - | IN | scratch oracle drives the old entry |
 | `crates/shared/scopekit-elf/src/bounds.rs:104` | `ElfTableBounds::span_refusal` | `call:m.table_bytes:self` | `bounds::ElfTableBounds::span_refusal` | - | IN | lane-internal mention |
 | `crates/shared/scopekit-elf/src/bounds.rs:216` | `table_bounds_from_header` | `call:object-parse:self` | `bounds::table_bounds_from_header` | - | IN | lane-internal mention |
 | `crates/shared/scopekit-elf/src/bounds.rs:538` | `read_table_bounds` | `call:read_table_bounds_with:self` | `bounds::read_table_bounds` | - | IN | lane-internal mention |
@@ -129,6 +133,7 @@ rows name a bare owner plus a reason. TEST blanket rows keep the
 | `src/attach/native_retirement.rs:171` | `NativeRetirement::begin_with` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
 | `src/attach/native_retirement.rs:1169` | `held_target_valid_without_copy` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
 | `src/attach/native_retirement_fixture.rs:53` | `RetirementFixture::new` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
+| `src/attach/native_retirement_fixture.rs:1029` | `exported_owner_case` | `call:ElfSnapshot_read` | `snapshot::ElfSnapshot::from_vec` | `test:d3_snapshot_queries_agree` | IN | constructor call |
 | `src/attach/native_retirement_fixture.rs:1031` | `exported_owner_case` | `call:m.exports_matching` | `snapshot::ElfSnapshot::exports_matching` | `test:d3_snapshot_queries_agree` | IN | consumer query |
 | `src/attach/native_retirement_fixture.rs:1037` | `exported_owner_case` | `call:m.exports_matching` | `snapshot::ElfSnapshot::exports_matching` | `test:d3_snapshot_queries_agree` | IN | consumer query |
 | `src/attach/pid_continuity.rs:372` | `PairBook::seal` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
@@ -152,6 +157,7 @@ rows name a bare owner plus a reason. TEST blanket rows keep the
 | `src/discovery/engine.rs:31927` | `Engine::arm_owned_loader_before_release` | `call:m.defined_symbol` | `snapshot::ElfSnapshot::defined_symbol` | `test:d3_snapshot_queries_agree` | IN | consumer query |
 | `src/discovery/engine.rs:31929` | `Engine::arm_owned_loader_before_release` | `call:m.is_executable_offset` | `snapshot::ElfSnapshot::is_executable_offset` | `test:d3_snapshot_queries_agree` | IN | consumer query |
 | `src/discovery/inventory_attach_set.rs:1996` | `InventoryAttachSet::add` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
+| `src/discovery/scan.rs:283` | `read_elf_snapshot_with` | `call:ElfSnapshot_read_with_reader` | `snapshot::ElfSnapshot::from_vec` | - | IN | reader-callback constructor; R3 to from_vec composition |
 | `src/discovery/scan.rs:382` | `read_raw_scan_facts_budgeted` | `call:m.table_bounds` | `snapshot::ElfSnapshot::table_bounds` | `test:d3_snapshot_queries_agree` | IN | consumer query |
 | `src/discovery/scan.rs:382` | `read_raw_scan_facts_budgeted` | `call:m.table_entries` | `bounds::ElfTableBounds::table_entries` | `test:d1_table_bounds_from_header_agrees` | IN | consumer query |
 | `src/discovery/scan.rs:386` | `read_raw_scan_facts_budgeted` | `call:m.raw_scan_facts` | `snapshot::ElfSnapshot::raw_scan_facts` | `test:d3_snapshot_queries_agree` | IN | consumer query |
@@ -164,16 +170,21 @@ rows name a bare owner plus a reason. TEST blanket rows keep the
 | `src/discovery/scan.rs:10475` | `scan_view_examined_mode` | `call:m.abi` | product Hooks::abi(name) registry lookup, not the ELF query | - | OUT | - |
 | `src/discovery/scan.rs:10604` | `scan_view_examined_mode` | `call:m.abi` | product Hooks::abi(name) registry lookup, not the ELF query | - | OUT | - |
 | `src/discovery/scan.rs:10704` | `scan_view_examined_mode` | `call:m.abi` | product Hooks::abi(name) registry lookup, not the ELF query | - | OUT | - |
+| `src/doctor.rs:1370` | `loader_sample_at` | `call:ElfSnapshot_read` | `snapshot::ElfSnapshot::from_vec` | `test:d3_snapshot_queries_agree` | IN | constructor call |
 | `src/doctor.rs:1373` | `loader_sample_at` | `call:m.interpreter` | `snapshot::ElfSnapshot::interpreter` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/doctor.rs:1380` | `loader_sample_at` | `call:ElfSnapshot_read` | `snapshot::ElfSnapshot::from_vec` | `test:d3_snapshot_queries_agree` | IN | constructor call |
 | `src/doctor.rs:1384` | `loader_sample_at` | `call:m.defined_symbol` | `snapshot::ElfSnapshot::defined_symbol` | `test:d3_snapshot_queries_agree` | IN | consumer query |
 | `src/doctor.rs:1387` | `loader_sample_at` | `call:m.is_executable_offset` | `snapshot::ElfSnapshot::is_executable_offset` | `test:d3_snapshot_queries_agree` | IN | consumer query |
 | `src/doctor.rs:1388` | `loader_sample_at` | `call:m.abi` | `snapshot::ElfSnapshot::abi` | `test:d3_snapshot_queries_agree` | IN | consumer query |
 | `src/doctor.rs:1393` | `loader_sample_at` | `call:m.defined_symbol_virtual_address` | `snapshot::ElfSnapshot::defined_symbol_virtual_address` | `test:d3_snapshot_queries_agree` | IN | consumer query |
 | `src/doctor.rs:1499` | `self_probe_anchor` | `call:symbol_file_offset` | `snapshot::ElfSnapshot::defined_symbol` | `test:d5_file_conveniences_match_the_composition` | IN | consumer query |
 | `src/doctor.rs:1612` | `assess_target_readability` | `call:exports_matching` | `snapshot::ElfSnapshot::exports_matching` | `test:d5_file_conveniences_match_the_composition` | IN | consumer query |
+| `src/run.rs:351` | `PreparedExecutable::resolve` | `call:ElfSnapshot_read` | `snapshot::ElfSnapshot::from_vec` | `test:d3_snapshot_queries_agree` | IN | constructor call |
 | `src/run.rs:355` | `PreparedExecutable::resolve` | `call:m.interpreter` | `snapshot::ElfSnapshot::interpreter` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/run.rs:367` | `PreparedExecutable::resolve` | `call:ElfSnapshot_read` | `snapshot::ElfSnapshot::from_vec` | `test:d3_snapshot_queries_agree` | IN | constructor call |
 | `src/run.rs:371` | `PreparedExecutable::resolve` | `call:m.abi` | `snapshot::ElfSnapshot::abi` | `test:d3_snapshot_queries_agree` | IN | consumer query |
 | `src/run.rs:381` | `PreparedExecutable::resolve` | `call:m.abi` | `snapshot::ElfSnapshot::abi` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/run.rs:528` | `classify_launch_file` | `call:ElfSnapshot_read` | `snapshot::ElfSnapshot::from_vec` | `test:d3_snapshot_queries_agree` | IN | constructor call |
 | `src/run.rs:15061` | `evidence_for` | `call:m.table_entries` | product render Evidence facts, not ElfTableBounds | - | OUT | - |
 | `src/*tests*.rs` | whole-file test code | TEST |
 | `crates/*/tests/*.rs` | manifest and discover test suites | TEST |
@@ -257,9 +268,6 @@ rows name a bare owner plus a reason. TEST blanket rows keep the
 | `crates/manifest/src/elf.rs:1610` | `export_facts_from_mmap` | `exact:ElfAbi` | `mapped::read_export_facts` | `port:export_facts_from_mmap` | IN | inside ported item |
 | `crates/manifest/src/elf.rs:1630` | `read_export_facts` | `exact:ElfAbi` | `mapped::read_export_facts` | `port:read_export_facts` | IN | inside ported item |
 | `crates/manifest/src/elf.rs:1656` | `read_export_facts_bounded` | `exact:ElfAbi` | `mapped::read_export_facts_bounded` | `port:read_export_facts_bounded` | IN | inside ported item |
-| `crates/manifest/src/elf.rs:1683` | `exports_matching` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot::exports_matching` | `port:exports_matching` | IN | inside ported item |
-| `crates/manifest/src/elf.rs:1739` | `symbol_file_offset` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot::defined_symbol` | `port:symbol_file_offset` | IN | inside ported item |
-| `crates/manifest/src/elf.rs:1750` | `entry_file_offset` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot::entry_file_offset` | `port:entry_file_offset` | IN | inside ported item |
 | `crates/manifest/src/identity.rs:84` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 | `crates/manifest/src/identity.rs:332` | `inspect_file_with_reader_exporting` | `exact:ExportWalk` | `exports::ExportWalk` | - | IN | moved-type mention |
 | `src/attach.rs:3156` | `entry_program` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
@@ -292,7 +300,6 @@ rows name a bare owner plus a reason. TEST blanket rows keep the
 | `src/attach/inventory/capture.rs:2889` | `info_entry_program` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 | `src/attach/inventory/capture.rs:2890` | `info_entry_program` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 | `src/attach/inventory/capture.rs:2898` | `entry_program_for` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
-| `src/attach/native_retirement_fixture.rs:1029` | `exported_owner_case` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot` | - | IN | moved-type mention |
 | `src/discovery/elf_needed.rs:760` | `ExtensiveState::resolve_needed` | `exact:ElfNeeded` | `needed::NeededFacts` | - | IN | moved-type mention |
 | `src/discovery/elf_needed.rs:1009` | `BoundedReader::read_at` | `exact:ElfReadFailure` | `needed::NeededError` | - | IN | moved-type mention |
 | `src/discovery/elf_needed.rs:1012` | `BoundedReader::read_at` | `exact:ElfReadFailure` | `needed::NeededError` | - | IN | moved-type mention |
@@ -345,20 +352,14 @@ rows name a bare owner plus a reason. TEST blanket rows keep the
 | `src/discovery/scan.rs:256` | `target_layout` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 | `src/discovery/scan.rs:263` | `read_elf_snapshot` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot` | - | IN | moved-type mention |
 | `src/discovery/scan.rs:277` | `read_elf_snapshot_with` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot` | - | IN | moved-type mention |
-| `src/discovery/scan.rs:283` | `read_elf_snapshot_with` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot` | - | IN | moved-type mention |
 | `src/discovery/scan.rs:1858` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 | `src/discovery/scan.rs:1889` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 | `src/discovery/scan.rs:1890` | `<top>` | `exact:SymbolFact` | `classify::SymbolFact` | - | IN | moved-type mention |
 | `src/discovery/scan.rs:4076` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
-| `src/doctor.rs:1370` | `loader_sample_at` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot` | - | IN | moved-type mention |
-| `src/doctor.rs:1380` | `loader_sample_at` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot` | - | IN | moved-type mention |
 | `src/doctor.rs:1389` | `loader_sample_at` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 | `src/doctor.rs:1390` | `loader_sample_at` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 | `src/run.rs:308` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
-| `src/run.rs:351` | `PreparedExecutable::resolve` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot` | - | IN | moved-type mention |
-| `src/run.rs:367` | `PreparedExecutable::resolve` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot` | - | IN | moved-type mention |
 | `src/run.rs:403` | `PreparedExecutable::abi` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
-| `src/run.rs:528` | `classify_launch_file` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot` | - | IN | moved-type mention |
 
 ## 5. Hand-rolled shape mentions
 
@@ -578,6 +579,11 @@ rows name a bare owner plus a reason. TEST blanket rows keep the
 - **D10** (lane rows): `:self` rows are the port's own working calls;
   they need no switch-over. Oracle shims row as `:self` consumers of
   the old entries they record.
+- **D11** (read cores): engine `read_exact_at`/`little_*` are called
+  only inside ported fns (covered by those rows' recorded pins and
+  differentials); `read_object_bytes(_with)` stays OUT toward
+  heldfile; `FileExt` methods are unpatterned std primitives;
+  `FileSnapshot::read` is file metadata, not an ELF reader.
 
 Port deltas (crate-vs-old differences; mirror-check `deltas` cite
 these ids; the uniform `String`-to-`ElfError` error-type swap and the
@@ -589,8 +595,8 @@ module-path moves apply everywhere and are not cited per row):
   `ElfSnapshot::defined_symbol` (d5 proves the composition).
 - **P3**: `is_*_reason` free functions are renamed `ElfError`
   methods (`is_table_cap`, `is_format_refusal`, `is_gate_refusal`).
-- **P4**: `from_data`/`read` constructors are absorbed into
-  `ElfSnapshot::from_vec`.
+- **P4**: `from_data`/`read`/`read_with_reader` constructors are
+  absorbed into `ElfSnapshot::from_vec`.
 - **P5**: internal helpers are restructured under their feature's
   primary public entry (same behavior, proven through it).
 - **P6**: hand-rolled ELF constants are absorbed into their port
@@ -612,7 +618,10 @@ module-path moves apply everywhere and are not cited per row):
 | `crates/manifest/src/elf.rs:998` `ElfSnapshot::defined_symbol_virtual_address` | d3 | PORTED (`snapshot::ElfSnapshot::defined_symbol_virtual_address`) |
 | `crates/manifest/src/elf.rs:1036` `ElfSnapshot::exports_matching` | d3/d5 | PORTED (`snapshot::ElfSnapshot::exports_matching`) |
 | `crates/manifest/src/elf.rs:936` `ElfSnapshot::from_data` | absorbed by from_vec (d3) | PORTED (`snapshot::ElfSnapshot::from_vec`) |
+| `crates/manifest/src/elf.rs:963` `ElfSnapshot::interpreter` | stored-field accessor moved verbatim | PORTED (`snapshot::ElfSnapshot::interpreter`) |
 | `crates/manifest/src/elf.rs:1043` `ElfSnapshot::raw_scan_facts` | d3 | PORTED (`snapshot::ElfSnapshot::raw_scan_facts`) |
+| `crates/manifest/src/elf.rs:923` `ElfSnapshot::read` | P4 | PORTED (`snapshot::ElfSnapshot::from_vec`) |
+| `crates/manifest/src/elf.rs:928` `ElfSnapshot::read_with_reader` | P4 | PORTED (`snapshot::ElfSnapshot::from_vec`) |
 | `crates/manifest/src/elf.rs:959` `ElfSnapshot::table_bounds` | d3 | PORTED (`snapshot::ElfSnapshot::table_bounds`) |
 | `crates/manifest/src/elf.rs:50` `ElfTableBounds` | moved type | PORTED (`bounds::ElfTableBounds`) |
 | `crates/manifest/src/elf.rs:96` `ElfTableBounds::span_refusal` | d1 | PORTED (`bounds::ElfTableBounds::span_refusal`) |

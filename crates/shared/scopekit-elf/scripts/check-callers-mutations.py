@@ -59,7 +59,8 @@ MUTANTS = [
      "        if (path, parent) in ported_shorts or (path, sym) in ported:\n            continue",
      "        if False:\n            continue"),
     ("C12", "drop PORTED staleness (ghost rows pass)",
-     "        if (path, short) not in def_pairs and (path, short) not in port_refs:",
+     "        if (path, short) not in def_pairs and (path, short) not in port_refs \\\n"
+     "                and (path, item) not in mirror_keys:",
      "        if False:"),
     ("C13", "skip TEST blanket requirement",
      "        if not any(fnmatch.fnmatch(path, pat) or path == pat for pat in test_pats):",
@@ -85,6 +86,18 @@ MUTANTS = [
     ("C20", "drop API-over-exact overlap (double rows)",
      "                if any(s < span[1] and e > span[0] for _, s, e in api_matches):\n                    continue",
      "                if False:\n                    continue"),
+    ("C21", "drop associated-call receiver strip (ctor rows lose linkage)",
+     "    if old.startswith(\"ElfSnapshot_\"):\n        return old[len(\"ElfSnapshot_\"):]\n",
+     "    if False and old.startswith(\"ElfSnapshot_\"):\n        return old[len(\"ElfSnapshot_\"):]\n"),
+    ("C22", "drop ElfSnapshot::read pattern (ctors misclassify as type mentions)",
+     "    (\"call:ElfSnapshot_read\", \"\\\\bElfSnapshot::read\\\\s*\\\\(\"),\n",
+     ""),
+    ("C23", "drop ElfSnapshot::read_with_reader pattern (same, reader form)",
+     "    (\"call:ElfSnapshot_read_with_reader\", \"\\\\bElfSnapshot::read_with_reader\\\\s*\\\\(\"),\n",
+     ""),
+    ("C24", "drop mirror-row PORTED justification (mirror-only rows go stale)",
+     "                and (path, item) not in mirror_keys:\n",
+     "                and True:\n"),
 ]
 
 

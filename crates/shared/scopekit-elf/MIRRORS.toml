@@ -59,8 +59,28 @@ state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/manifest/src/elf.rs"
+item = "ElfSnapshot::interpreter"
+live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/elf.rs"
 item = "ElfSnapshot::raw_scan_facts"
 live = true
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/elf.rs"
+item = "ElfSnapshot::read"
+live = true
+deltas = ["P4"]
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/elf.rs"
+item = "ElfSnapshot::read_with_reader"
+live = true
+deltas = ["P4"]
 state = "mirrored"
 
 [[mirrors]]
@@ -156,7 +176,7 @@ state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/manifest/src/elf.rs"
-item = "exports_matching"
+item = "::exports_matching"
 live = true
 deltas = ["P5"]
 state = "mirrored"
@@ -191,7 +211,7 @@ state = "mirrored"
 
 [[mirrors]]
 old_file = "crates/manifest/src/elf.rs"
-item = "interpreter"
+item = "::interpreter"
 live = true
 deltas = ["P5"]
 state = "mirrored"
@@ -340,28 +360,28 @@ state = "mirrored"
 old_file = "src/discovery/elf_needed.rs"
 item = "read_elf_needed"
 recorded = "tests/corpus/needed.txt"
-pinned = "sha256:7c7e3496475850b98b060e00fd93186c4641b4c9bfba78f8f4a5bc033769d47b"
+pinned = "sha256:c62664832f9969d73a5044c8a8b58005fd06fcb868e08ef4328913ce67add019"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/engine.rs"
 item = "loader_state_address"
 recorded = "tests/corpus/loader_state.txt"
-pinned = "sha256:c7142bc379e7fc95ddd81bc8c934516c64755a9ff29fa8a9679deaab7653a3e0"
+pinned = "sha256:7d4ebcdd1d5fbb7fae3e203bdcb510edfa0f8b5473034817c3766a2bf14a386e"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/engine.rs"
 item = "read_bounded_interpreter"
 recorded = "tests/corpus/interp.txt"
-pinned = "sha256:01a1bcf495a42aa0893e331a7215d9f35dc7dfa3642fcd48a0b9c1fb081a3b19"
+pinned = "sha256:4e1c8a7374daa227d0912b19367a41086b1ff136aaab1bebf39165680b7653ff"
 state = "mirrored"
 
 [[mirrors]]
 old_file = "src/discovery/engine.rs"
 item = "Engine::read_process_table_layout"
 recorded = "tests/corpus/layout.txt"
-pinned = "sha256:56cf2dda30fa79b79213691882927e56e4b57e95dc55d1445f602ef054f54ade"
+pinned = "sha256:e54d3fb2fd5296a1ec40f2bf2e8ee58c033a7c6cfcd1b0231b6eded16936d308"
 deltas = ["P1"]
 state = "mirrored"
 
@@ -369,7 +389,7 @@ state = "mirrored"
 old_file = "src/fanotify.rs"
 item = "elf_may_export_entry_points"
 recorded = "tests/corpus/strtab.txt"
-pinned = "sha256:d63c11e67b1c541aedd29c1eadcb548de49ee6024fca8d59bb5af509f0ab06c4"
+pinned = "sha256:f0c5d17f64ba4a905471f486804a63d8727c10c096fa78aaa207db3b2378aef3"
 deltas = ["P6"]
 state = "mirrored"
 
@@ -377,5 +397,5 @@ state = "mirrored"
 old_file = "src/run.rs"
 item = "is_elf_launch"
 recorded = "tests/corpus/launch.txt"
-pinned = "sha256:aee00a4547ba91ed2a44c57be82318693b4726a39fb9883fe96568a5ec295ad0"
+pinned = "sha256:f70f0b984cf05f41c682f3881581a800f09fea550224416e24d1c2c1ef51c9cd"
 state = "mirrored"

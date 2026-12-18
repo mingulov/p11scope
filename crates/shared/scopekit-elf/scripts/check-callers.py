@@ -24,14 +24,17 @@ Row grammar (strict, site sections only, exactly 7 cells):
   | `path:line` | `symbol` | `kind` | target-or-owner |
     test-or-dash | IN-or-OUT | notes |
 kinds: `exact:<label>`, `call:<name>`, `call:m.<name>`,
-any of them with a `:self` suffix inside the lane. IN rows mapping
-to a parser/query carry
+`call:Type_<name>` for associated calls, any of them with a `:self`
+suffix inside the lane. IN rows mapping to a parser/query carry
 `test:<name>`, `corpus:<suite>:<name>` or `port:<Item>`; other IN
 rows ride the R3 allowlist with `-`. OUT rows name a bare owner plus
 a reason. TEST blanket rows keep the 3-cell glob shape. PORTED
 definition rows live in their own section (three-column hostenv
 shape) for mirror-check.py; this script only reads their
 old-item to crate-target mapping for port-inherit validation.
+A PORTED row needs a def-hit, a `port:` citation, or a same-key
+MIRRORS.toml row (pattern-free replaced items are existence-proven
+by the mirror contract, never by this script alone).
 
 Usage (from the worktree root):
   python3 -I crates/shared/scopekit-elf/scripts/check-callers.py [--emit-records] [--self-test]
@@ -142,6 +145,12 @@ API_PATTERNS = (
     ("call:classified_validated_object", "\\bclassified_validated_object\\s*\\("),
     ("call:exports_matching_in_object", "\\bexports_matching_in_object\\s*\\("),
     ("call:function_starts_in_object", "\\bfunction_starts_in_object\\s*\\("),
+    # Snapshot constructors (associated calls; the def lines `pub fn
+    # read(`/`read_with_reader(` never match, so defs stay invisible
+    # and only call sites row). `FileSnapshot::read` is intentionally
+    # absent: file metadata, not an ELF reader.
+    ("call:ElfSnapshot_read", "\\bElfSnapshot::read\\s*\\("),
+    ("call:ElfSnapshot_read_with_reader", "\\bElfSnapshot::read_with_reader\\s*\\("),
     ("call:read_export_facts", "\\bread_export_facts\\s*\\("),
     ("call:read_export_facts_bounded", "\\bread_export_facts_bounded\\s*\\("),
     ("call:read_raw_scan_facts_bounded", "\\bread_raw_scan_facts_bounded\\s*\\("),
@@ -288,6 +297,12 @@ KIND_R3 = {
     "call:classified_validated_object": {"classify::ValidatedObject"},
     "call:exports_matching_in_object": {"classify::ValidatedObject::export_walk"},
     "call:function_starts_in_object": {"classify::ValidatedObject::function_starts"},
+    # The byte-callback constructor: the switch reads the bytes, then
+    # `from_vec`. d3 proves `from_vec` against the byte-driven `read`;
+    # `read_with_reader` differs from `read` only in byte acquisition
+    # (both parse through the shared `from_data`), so the row rides R3
+    # to the same composition target.
+    "call:ElfSnapshot_read_with_reader": {"snapshot::ElfSnapshot::from_vec"},
     # Refusal predicates (renamed methods on ElfError in the port; d6's
     # assert_predicates_agree proves the composed mapping end-to-end).
     "call:is_table_cap_reason": {"error::ElfError::is_table_cap"},
@@ -634,6 +649,7 @@ MUST_SWITCH = frozenset({
     "call:read_elf_needed", "call:read_bounded_interpreter",
     "call:loader_state_address", "call:elf_may_export_entry_points",
     "call:is_elf_launch", "call:read_process_table_layout",
+    "call:ElfSnapshot_read", "call:ElfSnapshot_read_with_reader",
 })
 
 EXACT_LABELS = frozenset(label for label, _ in EXACT_PATTERNS)
@@ -926,6 +942,37 @@ def find_test(root, test):
 CRATE_DIR_TESTS = f"{LANE_DIR}/tests"
 
 
+def load_mirror_keys(root):
+    """{(old_file, item)} from the lane MIRRORS.toml (justification only).
+
+    A §7 row naming a pattern-free replaced item (no def-hit, no
+    port-ref) is still legitimate when the mirror contract rows the
+    same key: mirror-check independently proves the old item exists
+    (`missing-item` fails), so the pair cannot smuggle a junk claim.
+    Leading `::` (exact top-level match) is normalized away.
+    """
+    import tomllib
+
+    try:
+        with open(os.path.join(root, MIRRORS), "rb") as handle:
+            data = tomllib.load(handle)
+    except OSError:
+        return set()
+    keys = set()
+    rows = data.get("mirrors", [])
+    if not isinstance(rows, list):
+        return set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        old_file, item = row.get("old_file"), row.get("item")
+        if isinstance(old_file, str) and isinstance(item, str):
+            if item.startswith("::"):
+                item = item[2:]
+            keys.add((old_file, item))
+    return keys
+
+
 def parse_ported(callers_text):
     """PORTED section: {(old_file, item): crate_target}."""
     mapping = {}
@@ -1061,6 +1108,23 @@ def check_reexports(root):
             fail(f"ELF re-export needs a row: {line[:160]}")
 
 
+def _old_name(base_kind, sym):
+    """The old-side name a row's linkage is authorized against.
+
+    Shape rows name their enclosing item; method-call kinds drop the
+    `m.` receiver marker; associated-call kinds (`Type_name`) drop the
+    receiver type, so `call:ElfSnapshot_read` links as `read`.
+    """
+    if base_kind.startswith("exact:"):
+        return sym.split("::")[-1]
+    old = base_kind.split(":")[-1]
+    if old.startswith("m."):
+        return old[2:]
+    if old.startswith("ElfSnapshot_"):
+        return old[len("ElfSnapshot_"):]
+    return old
+
+
 def main(argv):
     emit_only = "--emit-records" in argv
     self_test = "--self-test" in argv
@@ -1183,12 +1247,7 @@ def main(argv):
                 if pairs is None:
                     fail(f"CALLERS.md:{rowno}: unknown linkage test {test!r}")
                     continue
-                if base_kind.startswith("exact:"):
-                    old = sym.split("::")[-1]
-                else:
-                    old = base_kind.split(":")[-1]
-                    if old.startswith("m."):
-                        old = old[2:]
+                old = _old_name(base_kind, sym)
                 if (old, short) not in pairs:
                     fail(
                         f"CALLERS.md:{rowno}: ({old}, {short}) "
@@ -1220,12 +1279,7 @@ def main(argv):
                 lines = [ln for ln in open(corpus, encoding="utf-8") if ln.startswith("ORACLE|")]
                 if not lines:
                     fail(f"CALLERS.md:{rowno}: empty corpus {suite}.txt")
-                if base_kind.startswith("exact:"):
-                    old = sym.split("::")[-1]
-                else:
-                    old = base_kind.split(":")[-1]
-                    if old.startswith("m."):
-                        old = old[2:]
+                old = _old_name(base_kind, sym)
                 shim_hit = False
                 oradir = os.path.join(root, LANE_DIR, "oracle", "src")
                 for name in sorted(os.listdir(oradir)):
@@ -1297,10 +1351,15 @@ def main(argv):
         if not path.startswith(LANE_DIR + "/"):
             fail(f"def {path}:{item} skipped without a PORTED row")
     def_pairs = {(p, i) for p, i, _s in def_hits}
+    mirror_keys = load_mirror_keys(root)
     for path, item in sorted(ported):
         short = item.split("::")[-1]
-        if (path, short) not in def_pairs and (path, short) not in port_refs:
-            fail(f"stale PORTED {(path, item)}: no def-hit or `port:` citation")
+        if (path, short) not in def_pairs and (path, short) not in port_refs \
+                and (path, item) not in mirror_keys:
+            fail(
+                f"stale PORTED {(path, item)}: no def-hit, `port:` "
+                "citation, or mirror row"
+            )
 
     # TEST blankets: every test file with hits needs one; stale fail.
     hit_files = {path for path, _lno in test_hits if is_test_file(path)}
@@ -1443,6 +1502,9 @@ def _sample_for_api(kind):
     special = {
         "call:object-parse": "let file = object::File::parse(&bytes)?;",
         "call:memmap": "let map = memmap2::Mmap::map(&file)?;",
+        "call:ElfSnapshot_read": "let snap = ElfSnapshot::read(&file)?;",
+        "call:ElfSnapshot_read_with_reader":
+            "let snap = ElfSnapshot::read_with_reader(&file, reader)?;",
     }
     if kind in special:
         return special[kind]
@@ -1488,6 +1550,10 @@ def run_self_tests():
         ("\\bread_export_facts\\s*\\(", "read_export_facts_budgeted(&file)?", False),
         ("\\.\\s*defined_symbol\\s*\\(", "snapshot.defined_symbol(name)?", True),
         ("\\.\\s*defined_symbol\\s*\\(", "defined_symbol_virtual_address(x)?", False),
+        ("\\bElfSnapshot::read\\s*\\(", "let s = ElfSnapshot::read(&file)?;", True),
+        ("\\bElfSnapshot::read\\s*\\(", "let s = ElfSnapshot::read_with_reader(&f, r)?;", False),
+        ("\\bElfSnapshot::read\\s*\\(", "let s = FileSnapshot::read(&file)?;", False),
+        ("\\bElfSnapshot::read_with_reader\\s*\\(", "ElfSnapshot::read_with_reader(&f, r)?;", True),
         ("\\bobject::", "object::File::parse(data)?", True),
         ("\\bgoblin::", "goblin::elf::Elf::parse(&bytes)?", True),
     ]
@@ -1505,6 +1571,15 @@ def run_self_tests():
             bool(re.search(pat, probe)),
             f"tripwire spelling: {kind}",
         )
+    # 2a. Old-side names: associated-call kinds drop the receiver type.
+    check(_old_name("call:ElfSnapshot_read", "x") == "read", "old strips type")
+    check(
+        _old_name("call:ElfSnapshot_read_with_reader", "x") == "read_with_reader",
+        "old strips type (reader)",
+    )
+    check(_old_name("call:m.abi", "x") == "abi", "old strips m.")
+    check(_old_name("call:read_elf_needed", "x") == "read_elf_needed", "old keeps free")
+    check(_old_name("exact:ElfAbi", "T::f") == "f", "old is enclosing")
 
     # 2b. Blanker alignment: a string continuation must not merge span
     # lines (regression: engine.rs lost 33 newlines and every later
@@ -1643,6 +1718,13 @@ def run_self_tests():
             "        assert!(read_elf_needed(b\"\\x7fELFxxxxxxxxxxxxxxxx\"));\n"
             "    }\n"
             "}\n"
+            "\n"
+            "pub fn build_it() -> bool {\n"
+            "    ElfSnapshot::read(&f).is_ok()\n"
+            "    ElfSnapshot::read_with_reader(&f, r).is_ok()\n"
+            "}\n"
+            "\n"
+            "pub fn helper_plain(x: u32) -> u32 { x + 1 }\n"
         )
         with open(os.path.join(root, "src", "a.rs"), "w") as handle:
             handle.write(prod)
@@ -1655,6 +1737,7 @@ def run_self_tests():
         crate_lib = (
             "pub mod mapped;\n"
             "pub mod needed;\n"
+            "pub mod snapshot;\n"
             "pub struct ElfAbi;\n"
             "pub struct ElfSnapshot;\n"
             "pub fn read_export_facts() {}\n"
@@ -1674,6 +1757,14 @@ def run_self_tests():
             handle.write(crate_mapped)
         with open(os.path.join(root, CRATE_SRC, "needed.rs"), "w") as handle:
             handle.write("pub fn read_needed() {}\n")
+        crate_snapshot = (
+            "pub struct ElfSnapshot;\n"
+            "impl ElfSnapshot {\n"
+            "    pub fn from_vec() {}\n"
+            "}\n"
+        )
+        with open(os.path.join(root, CRATE_SRC, "snapshot.rs"), "w") as handle:
+            handle.write(crate_snapshot)
         link_test = (
             "#[test]\n"
             "fn d4_mapped_entries_agree() {\n"
@@ -1691,6 +1782,9 @@ def run_self_tests():
             "fn d3_snapshot_queries_agree() {\n"
             "    let snapshot = load_snapshot_fixture();\n"
             "    assert!(snapshot.is_ready());\n"
+            "    let a = ElfSnapshot::read(&file);\n"
+            "    let b = ElfSnapshot::from_vec(bytes);\n"
+            "    assert_eq!(a, b);\n"
             "}\n"
         )
         with open(os.path.join(root, LANE_DIR, "tests", "fixture_link.rs"), "w") as handle:
@@ -1702,6 +1796,15 @@ def run_self_tests():
             )
         with open(os.path.join(root, LANE_DIR, "oracle", "src", "o.rs"), "w") as handle:
             handle.write("// oracle shim\nfn o() { read_elf_needed(); }\n")
+        with open(os.path.join(root, LANE_DIR, "MIRRORS.toml"), "w") as handle:
+            handle.write(
+                'schema = 1\ncrate = "scopekit-elf"\n\n'
+                "[[mirrors]]\n"
+                'old_file = "src/a.rs"\n'
+                'item = "helper_plain"\n'
+                "live = true\n"
+                'state = "mirrored"\n'
+            )
         callers = _selftest_callers()
         with open(os.path.join(root, CALLERS), "w") as handle:
             handle.write(callers)
@@ -1752,6 +1855,8 @@ Fixture.
 | `src/a.rs:7` | `read_export_facts` | `exact:ElfAbi` | manifest fixture-owned vocabulary stays put | - | OUT | fixture out |
 | `src/a.rs:8` | `read_export_facts` | `call:m.defined_symbol` | `mapped::read_export_facts` | `port:read_export_facts` | IN | fixture method |
 | `src/a.rs:9` | `read_export_facts` | `call:m.exports_matching` | `mapped::read_export_facts` | `port:read_export_facts` | IN | fixture dotguard |
+| `src/a.rs:28` | `build_it` | `call:ElfSnapshot_read` | `snapshot::ElfSnapshot::from_vec` | `test:d3_snapshot_queries_agree` | IN | fixture ctor |
+| `src/a.rs:29` | `build_it` | `call:ElfSnapshot_read_with_reader` | `snapshot::ElfSnapshot::from_vec` | - | IN | fixture ctor reader |
 | `crates/shared/scopekit-elf/src/mapped.rs:3` | `read_export_facts` | `call:object-parse:self` | `mapped::read_export_facts` | - | IN | fixture self |
 | `crates/shared/scopekit-elf/oracle/src/o.rs:2` | `o` | `call:read_elf_needed:self` | `needed::read_needed` | - | IN | fixture shim |
 | `src/a_tests.rs` | fixture whole file | TEST |
@@ -1786,6 +1891,7 @@ Fixture.
 |------|-------|-------------|
 | `src/a.rs:4` `read_export_facts` | fixture item | PORTED (`mapped::read_export_facts`) |
 | `src/a.rs:11` `read_elf_needed` | fixture item | PORTED (`needed::read_needed`) |
+| `src/a.rs:32` `helper_plain` | fixture mirror-only item | PORTED (`mapped::read_export_facts`) |
 
 ## 8. Switch-over notes
 

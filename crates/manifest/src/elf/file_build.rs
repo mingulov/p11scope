@@ -5,7 +5,7 @@
 //! A cut retains owned bytes and progress, never a borrowed reader.
 
 #[cfg(test)]
-pub(crate) mod fixture;
+mod fixture;
 mod names;
 mod parse;
 mod retained;

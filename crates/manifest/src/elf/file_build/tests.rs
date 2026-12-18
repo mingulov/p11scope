@@ -2,115 +2,15 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Compare the complete typed trace at each cut with the same open
 //! uninterrupted. The fixture reader serves only the declared ranges.
-use super::fixture::{Model, NAMES, SECTIONS, WANTED};
-use super::*;
-use crate::elf::{ElfAbi, ProofCharge as _};
-
-#[derive(Default, Debug, PartialEq, Eq, Clone)]
-struct Ledger {
-    calls: Vec<(Site, u64, usize)>,
-    debits: Vec<Debit>,
-}
-
-impl Ledger {
-    fn moved(&self) -> u64 {
-        self.calls.iter().map(|(_, _, n)| *n as u64).sum()
-    }
-    fn proof(&self) -> ProofSpend {
-        let mut spend = ProofSpend::default();
-        for debit in &self.debits {
-            spend.charge_proof(debit.hash).unwrap();
-        }
-        spend
-    }
-}
-
-struct Grant {
-    ledger: Ledger,
-    moves: usize,
-    units: u64,
-}
-
-impl Grant {
-    fn full() -> Self {
-        Self {
-            ledger: Ledger::default(),
-            moves: usize::MAX,
-            units: u64::MAX,
-        }
-    }
-}
-
-impl Work for Grant {
-    fn pay(&mut self, debit: Debit, paid: u64) -> Result<u64, Stop> {
-        let due = debit.units() - paid;
-        if due > 0 && self.units == 0 {
-            return Err(Stop::Yield("work"));
-        }
-        if paid == 0 {
-            self.ledger.debits.push(debit);
-        }
-        let grant = due.min(self.units);
-        self.units -= grant;
-        Ok(grant)
-    }
-}
-
-struct Reader {
-    model: Model,
-    max: usize,
-    interrupts: u32,
-    fault: Option<Result<Attempt, Stop>>,
-}
-
-impl Positioned<Grant> for Reader {
-    fn once(
-        &mut self,
-        g: &mut Grant,
-        site: Site,
-        offset: u64,
-        bytes: &mut [u8],
-    ) -> Result<Attempt, Stop> {
-        if g.moves == 0 {
-            return Err(Stop::Yield("bytes"));
-        }
-        assert!(!bytes.is_empty());
-        if self.interrupts > 0 {
-            self.interrupts -= 1;
-            g.ledger.calls.push((site, offset, 0));
-            return Ok(Attempt::Interrupted);
-        }
-        if let Some(result) = self.fault.take() {
-            g.ledger.calls.push((site, offset, 0));
-            return result;
-        }
-        let n = bytes.len().min(self.max).min(g.moves);
-        let at = offset as usize;
-        assert!(offset + n as u64 <= self.model.length);
-        if at >= self.model.data.len() {
-            let index = at - self.model.name_base;
-            for (i, dest) in bytes[..n].iter_mut().enumerate() {
-                *dest = NAMES.get(index + i).copied().unwrap_or(0);
-            }
-        } else {
-            bytes[..n].copy_from_slice(&self.model.data[at..at + n]);
-        }
-        g.moves -= n;
-        g.ledger.calls.push((site, offset, n));
-        Ok(Attempt::Moved(n))
-    }
-}
-
-fn open(model: Model, goal: Goal) -> (FileBuild, Reader, Grant) {
-    let build = FileBuild::new(goal, WANTED, model.length, 65536, 4096);
-    let r = Reader {
-        model,
-        max: usize::MAX,
-        interrupts: 0,
-        fault: None,
-    };
-    (build, r, Grant::full())
-}
+use super::fixture::{Grant, Ledger, Reader, open};
+use super::{
+    Attempt, Complete, Debit, Fault, FileBuild, Goal, InspectedObject, MAX_RETAINED_OBJECT_BYTES,
+    Names, Part, Phase, Positioned, ProofMeter, ProofSpend, RangedElf, RangedSection,
+    RawScanElfFacts, Sha256, Site, Stop, Tables, Work,
+};
+use crate::elf::ElfAbi;
+use crate::ranged::request_fixture::{Model, NAMES, SECTIONS, WANTED};
+use sha2::Digest as _;
 
 fn check_screen(out: Complete, wide: bool, snapshot: bool) -> RawScanElfFacts {
     let Complete::Screen(screen) = out else {
@@ -886,5 +786,62 @@ fn only_allocated_program_bits_need_an_anchor_name() {
                 .collect::<Vec<_>>(),
             [(Site::Name, 4097, 9), (Site::Name, 4108, 9)]
         );
+    }
+}
+
+#[test]
+fn hash_reads_require_matching_file_headers() {
+    use object::elf;
+    for wide in [false, true] {
+        let word = if wide { 8 } else { 4 };
+        let stride = if wide { 24 } else { 16 };
+        let sh = if wide { 64 } else { 40 };
+        let set_tag_word = |model: &mut Model, i: usize, n: u64| {
+            let at = 1200 + i * word;
+            model.data[at..at + word].copy_from_slice(&n.to_le_bytes()[..word]);
+        };
+        let model = Model::new(wide, false, false);
+        let (mut reference, mut r, mut g) = open(model.clone(), Goal::Raw);
+        reference.advance(&mut r, &mut g).unwrap();
+        let mut before_hash = g.ledger.calls;
+        assert_eq!(before_hash.pop(), Some((Site::Hash, 1344, 20)));
+
+        // No tag, mismatch, missing section or unterminated tags.
+        for (index, value) in [
+            (6, elf::DT_DEBUG as u64),
+            (7, 1345),
+            (7, 4096),
+            (1, 705),
+            (3, 801),
+            (5, 18),
+            (5, 20),
+            (9, stride + 1),
+            (6, elf::DT_GNU_HASH as u64),
+            (10, elf::DT_DEBUG as u64),
+        ] {
+            let (mut b, mut r, mut g) = open(model.clone(), Goal::Raw);
+            set_tag_word(&mut r.model, index, value);
+            assert_eq!(
+                b.advance(&mut r, &mut g).unwrap_err(),
+                Stop::Refused(Fault::Hash)
+            );
+            assert_eq!(g.ledger.calls, before_hash, "word {index} = {value}");
+            assert_eq!(b.proof(), ProofSpend::default());
+            assert_eq!(b.moved(), g.ledger.moved());
+        }
+
+        // Both styles are present. Only the selected GNU bytes may be
+        // read, even when they fail the subsequent proof.
+        let (mut b, mut r, mut g) = open(model, Goal::Raw);
+        set_tag_word(&mut r.model, 8, elf::DT_GNU_HASH as u64);
+        set_tag_word(&mut r.model, 9, 1800);
+        let kind = SECTIONS + 10 * sh + 4;
+        r.model.data[kind..kind + 4].copy_from_slice(&elf::SHT_GNU_HASH.to_le_bytes());
+        assert_eq!(
+            b.advance(&mut r, &mut g).unwrap_err(),
+            Stop::Refused(Fault::Hash)
+        );
+        before_hash.push((Site::Hash, 1800, 8));
+        assert_eq!(g.ledger.calls, before_hash);
     }
 }

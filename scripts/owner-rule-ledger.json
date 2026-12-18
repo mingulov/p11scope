@@ -187,8 +187,8 @@
     "--pid",
     "--cgroup"
    ],
-   "sentence": "Any process in the capture's scope that maps a listed file is observed, including processes started after the capture began, with `--system`, `--pid` or `--cgroup`.",
-   "sha256": "7f4144a81ef3e9bd91e49c273d07adc3e1d38ce60d244b8b90d636b4190d95b0",
+   "sentence": "Any process in the capture's scope that maps a listed file is observed, including processes started after the capture began, under each of `--system`, `--pid` and `--cgroup`.",
+   "sha256": "a59b004f55e97cbe62961d3e41f628291a669a66d1da635cd37ffd45e47e729d",
    "category": "describes-a-mode",
    "reason": "documents scope/mode/command behavior, syntax, errors, examples, or measurements",
    "count": 1

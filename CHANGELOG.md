@@ -14,7 +14,7 @@ versioned separately and are opaque, exact dispatch keys.
   `run`) observes exactly the listed provider files and does no
   process scanning. Any process in the capture's scope that maps a
   listed file is observed, including processes started after the
-  capture began, with `--system`, `--pid` or `--cgroup`. Under `run`
+  capture began, under each of `--system`, `--pid` and `--cgroup`. Under `run`
   the listed files are attached before the started command is
   released. A provider that is not listed is not observed and reads
   unknown, never zero; a copy of a listed file at another path or on

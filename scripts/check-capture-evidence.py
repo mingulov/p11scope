@@ -3227,13 +3227,11 @@ def _overlay_document_errors(validators, document):
                 evidence["slot_sizing"],
                 "$.evidence.slot_sizing",
             )
-    totals = (
-        document.get("layer_totals")
-        if isinstance(document, dict) else None
-    )
-    if totals is not None:
+    if isinstance(document, dict) and "layer_totals" in document:
         errors += _overlay_errors(
-            validators["layer_totals"], totals, "$.layer_totals"
+            validators["layer_totals"],
+            document["layer_totals"],
+            "$.layer_totals",
         )
     return errors
 

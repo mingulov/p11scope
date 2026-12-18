@@ -379,6 +379,12 @@ def _layer_with(**overrides):
     return document
 
 
+def _layer_totals_null():
+    document = profile_doc()
+    document["layer_totals"] = None
+    return document
+
+
 def _boundary_validation_errors(module, document):
     """The exact v3 schema+overlay result, for typed path assertions."""
     validators = module._boundary_setup()
@@ -757,6 +763,8 @@ OVERLAY_NEGATIVES = [
      lambda: _layer_with(forwarding="x")),
     ("layer_totals", "extra-key",
      lambda: _layer_with(note="x")),
+    ("layer_totals", "totals-null",
+     lambda: _layer_totals_null()),
     ("layer_totals", "internal-missing-calls",
      lambda: _count_internal_document(internal={})),
     ("layer_totals", "internal-calls-str",
@@ -788,6 +796,49 @@ OVERLAY_NEGATIVES = [
     ("uretprobe_override", "uretprobe-reason-missing",
      lambda: _uretprobe_missing("reason")),
 ]
+
+# Null/presence sweep for every overlay application site. The class is
+# a checker that uses value.is-not-None where the contract is key
+# presence. Sites marked schema-owned are unreachable as false accepts
+# because the product schema already refuses null at the carrier; the
+# intentional-null site is part of the product contract; the
+# presence-overlay sites test key presence itself and refuse null.
+NULL_PRESENCE_OVERLAY_SITES = {
+    "function_row": (
+        "schema-owned",
+        "$.functions is schema-typed as an array before row overlays run"),
+    "capture_module": (
+        "schema-owned",
+        "$.capture.modules is schema-typed as an array before row "
+        "overlays run"),
+    "discovery_row": (
+        "schema-owned",
+        "$.evidence.discovery is schema-typed as an array before row "
+        "overlays run"),
+    "slot_sizing": (
+        "presence-overlay",
+        "the evidence key presence check sends explicit null to the overlay"),
+    "caller_reasons_overflow": (
+        "presence-overlay",
+        "the terminal evidence key presence check sends explicit null "
+        "to the overlay"),
+    "trace": (
+        "schema-owned",
+        "bare terminal evidence is schema-typed as an object before "
+        "the trace overlay runs"),
+    "manifest_replacement": (
+        "schema-owned",
+        "replacement is schema-typed as an object before the "
+        "replacement overlay runs"),
+    "layer_totals": (
+        "presence-overlay",
+        "the document key presence check sends explicit null to the overlay"),
+    "uretprobe_override": (
+        "intentional-null",
+        "the product schema declares null valid; only an object enters "
+        "the closed overlay"),
+}
+
 
 # Overlay mutants: neutering an overlay validator (allow-lists
 # intact) must flip its negatives to accept — each negative is the
@@ -910,6 +961,66 @@ class OverlayTests(unittest.TestCase):
                 self.assertIn(
                     stem, labels,
                     f"{overlay} stem without a negative: {stem}")
+
+    def test_null_presence_site_table_covers_every_overlay(self):
+        self.assertEqual(
+            set(NULL_PRESENCE_OVERLAY_SITES), set(OVERLAY_MUTANTS))
+        kinds = {kind for kind, _ in NULL_PRESENCE_OVERLAY_SITES.values()}
+        self.assertEqual(
+            kinds, {"schema-owned", "presence-overlay", "intentional-null"})
+        sites = NULL_PRESENCE_OVERLAY_SITES.items()
+        for overlay, (kind, reason) in sites:
+            with self.subTest(overlay=overlay):
+                self.assertTrue(reason)
+
+    def test_null_presence_class_twins(self):
+        def functions_null():
+            document = profile_doc()
+            document["functions"] = None
+            return document
+
+        def modules_null():
+            document = profile_doc()
+            document["capture"]["modules"] = None
+            return document
+
+        def discovery_null():
+            document = profile_doc()
+            document["evidence"]["discovery"] = None
+            return document
+
+        def sizing_null():
+            document = profile_doc()
+            document["evidence"]["slot_sizing"] = None
+            return document
+
+        def folded_null():
+            evidence = terminal_evidence()
+            evidence["caller_reasons_overflow"] = None
+            return evidence
+
+        def replacement_null():
+            return _fallback_with(replacement=None)
+
+        refused = (
+            ("terminal-evidence-null", lambda: None),
+            ("functions-null", functions_null),
+            ("modules-null", modules_null),
+            ("discovery-null", discovery_null),
+            ("slot-sizing-null", sizing_null),
+            ("caller-reasons-null", folded_null),
+            ("replacement-null", replacement_null),
+            ("layer-totals-null", _layer_totals_null),
+        )
+        for label, build in refused:
+            with self.subTest(case=label):
+                with self.assertRaisesRegex(AssertionError,
+                                            "evidence-boundary: "):
+                    CHECKER.require_typed_entry(build())
+        # Declared nullable product surface: null is valid and never an
+        # empty object; the closed overlay applies only when an object
+        # is present.
+        CHECKER.require_typed_entry(_uretprobe_with(None))
 
     def test_overlay_validators_derive_from_their_tables(self):
         validators = CHECKER._boundary_setup()
@@ -1041,6 +1152,18 @@ class InternalCountBoundaryTests(unittest.TestCase):
                 self.assertEqual(
                     str(raised.exception),
                     "evidence-boundary: " + "; ".join(expected))
+
+    def test_layer_totals_null_has_exact_error_path(self):
+        document = _count_internal_document()
+        document["layer_totals"] = None
+        expected = ["$.layer_totals: is null, expected object"]
+        self.assertEqual(
+            _boundary_validation_errors(CHECKER, document), expected)
+        with self.assertRaises(AssertionError) as raised:
+            CHECKER.require_typed_entry(document)
+        self.assertEqual(
+            str(raised.exception),
+            "evidence-boundary: " + "; ".join(expected))
 
     def test_layer_totals_extra_key_has_exact_error_path(self):
         document = _count_internal_document()

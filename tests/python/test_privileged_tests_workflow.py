@@ -1193,13 +1193,48 @@ class PrivilegedTestsWorkflowTests(unittest.TestCase):
         # a running FULL dispatch. Pinned as exact text, not a live run.
         expected = (
             "concurrency:\n"
-            "  group: privileged-tests-${{ github.event_name == "
-            "'workflow_dispatch' && github.run_id || "
+            "  group: privileged-tests-${{ "
+            "(github.event_name == 'workflow_dispatch' || "
+            "github.event_name == 'schedule') && github.run_id || "
             "github.event.pull_request.head.sha || github.sha }}\n"
             "  cancel-in-progress: true\n"
         )
         self.assertEqual(self.yml.count(expected), 1)
         self.assertEqual(self.yml.count("concurrency:"), 1)
+
+    def _concurrency_group(self, event, sha, run_id, pr_sha=""):
+        # Evaluate the workflow's group expression for one trigger with
+        # a tiny GitHub-expression translation (only ||, &&, ==, names).
+        m = re.search(r"\n  group: privileged-tests-\$\{\{ (.*?) \}\}\n",
+                      self.yml)
+        self.assertIsNotNone(m, "no concurrency group expression")
+        expr = (m.group(1).replace("||", " or ").replace("&&", " and ")
+                .replace("github.event_name", "EV")
+                .replace("github.run_id", "RID")
+                .replace("github.event.pull_request.head.sha", "PR")
+                .replace("github.sha", "SHA"))
+        self.assertIsNone(re.search(r"[A-Za-z_.]+\.[A-Za-z_.]+", re.sub(
+            r"'[^']*'", "", expr)), expr)
+        value = eval(expr, {"__builtins__": {}},
+                     {"EV": event, "RID": run_id, "PR": pr_sha,
+                      "SHA": sha})
+        return "privileged-tests-" + str(value)
+
+    def test_schedule_and_dispatch_never_share_the_push_group(self):
+        sha = "a" * 40
+        push = self._concurrency_group("push", sha, "1")
+        # A newer push of the same commit still supersedes (same group).
+        self.assertEqual(push, self._concurrency_group("push", sha, "2"))
+        self.assertEqual(push, self._concurrency_group(
+            "pull_request", "merge", "3", pr_sha=sha))
+        # The nightly subset and manual dispatches never cancel a push.
+        for event in ("schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                group = self._concurrency_group(event, sha, "9")
+                self.assertNotEqual(group, push)
+                self.assertEqual(group, "privileged-tests-9")
+                self.assertNotEqual(
+                    group, self._concurrency_group(event, sha, "10"))
 
     def test_filesystem_jobs_run_their_curated_groups(self):
         for job, flag, package, section in (

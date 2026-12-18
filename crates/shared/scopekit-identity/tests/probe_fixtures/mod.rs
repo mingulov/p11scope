@@ -13,7 +13,7 @@
 use scopekit_identity::file::keys::MapsFileKey;
 use scopekit_identity::file::probe::SelfMappingProbe as CrateProbe;
 
-/// Copy of `ProbeBudget` (`crates/manifest/src/identity.rs:449`).
+/// Copy of `ProbeBudget` (`crates/manifest/src/identity.rs:1203`).
 /// Supporting shape (trait declarations have no bodies to mirror).
 pub trait ProbeBudget {
     fn probe_expired(&mut self) -> bool;
@@ -23,7 +23,7 @@ pub trait ProbeBudget {
 }
 
 /// Copy of `UnboundedProbeBudget`
-/// (`crates/manifest/src/identity.rs:465`). Supporting shape.
+/// (`crates/manifest/src/identity.rs:1219`). Supporting shape.
 pub struct UnboundedProbeBudget;
 
 impl ProbeBudget for UnboundedProbeBudget {
@@ -42,7 +42,7 @@ impl ProbeBudget for UnboundedProbeBudget {
     fn probe_record_io(&mut self, _bytes: usize) {}
 }
 
-/// Copy of `SelfMappingProbe` (`crates/manifest/src/identity.rs:485`).
+/// Copy of `SelfMappingProbe` (`crates/manifest/src/identity.rs:1239`).
 /// Supporting shape. The key type is the test file's oracle `ObjectKey`,
 /// re-imported here to keep the signatures verbatim.
 pub trait SelfMappingProbe {
@@ -56,7 +56,7 @@ pub trait SelfMappingProbe {
 }
 
 /// Copy of `KernelSelfMappingProbe`
-/// (`crates/manifest/src/identity.rs:506`). Supporting shape: delegates
+/// (`crates/manifest/src/identity.rs:1271`). Supporting shape: delegates
 /// to the test file's verbatim free-function copies.
 pub struct KernelSelfMappingProbe;
 

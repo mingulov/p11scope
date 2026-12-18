@@ -189,7 +189,7 @@ declaration keyword line; the backticked name is the mirrored item.
 | `src/plan/refusal_kinds.rs:305` `capacity_lowered_count` | lowered count reader | PORTED (`records::refusal::capacity_lowered_count`) |
 | `src/plan/refusal_kinds.rs:35` `CLOSURE_ARRAY_NOTE_DETAILED` | detailed closure note | PORTED (`records::refusal::CLOSURE_ARRAY_NOTE_DETAILED`) |
 | `src/plan/refusal_kinds.rs:42` `CLOSURE_ARRAY_NOTE_WHOLE` | whole closure note | PORTED (`records::refusal::CLOSURE_ARRAY_NOTE_WHOLE`) |
-| `src/discovery/scan.rs:654` `Skipped` | untyped skip record, gains kind | PORTED (`records::skip::SkipKind`) |
+| `src/discovery/scan.rs:652` `Skipped` | untyped skip record, gains kind | PORTED (`records::skip::SkipKind`) |
 | `src/discovery/scan/decode.rs:62` `REPLACED_PROVIDER_REASON` | replaced provider sentence | PORTED (`records::skip::REPLACED_PROVIDER_REASON`) |
 | `src/discovery/scan/acquire.rs:30` `MAPS_CEILING_REASON` | maps byte ceiling | PORTED (`records::skip::MAPS_CEILING_REASON`) |
 | `src/discovery/scan/acquire.rs:33` `MAPS_ENTRY_CEILING_REASON` | maps entry ceiling | PORTED (`records::skip::MAPS_ENTRY_CEILING_REASON`) |
@@ -215,8 +215,8 @@ declaration keyword line; the backticked name is the mirrored item.
 | `src/discovery/scan/bracket.rs:542` `ScanStopKind` | stop kind, 4 variants | PORTED (`records::skip::ScanStopKind`) |
 | `src/discovery/scan/bracket.rs:616` `scan_stop_kind` | stop provenance owner | PORTED (`records::skip::scan_stop_kind`) |
 | `src/discovery/scan/bracket.rs:637` `is_work_ceiling_stop` | work-ceiling test | PORTED (`records::skip::is_work_ceiling_stop`) |
-| `src/discovery/scan/budget.rs:1433` `is_capture_budget_stop_reason` | typed budget latch | PORTED (`records::skip::is_capture_budget_stop_reason`) |
-| `src/discovery/scan/budget.rs:1421` `names_capture_budget_stop` | budget stop names | PORTED (`records::skip::names_capture_budget_stop`) |
+| `src/discovery/scan/budget.rs:1431` `is_capture_budget_stop_reason` | typed budget latch | PORTED (`records::skip::is_capture_budget_stop_reason`) |
+| `src/discovery/scan/budget.rs:1419` `names_capture_budget_stop` | budget stop names | PORTED (`records::skip::names_capture_budget_stop`) |
 | `src/discovery/scan/decode.rs:39` `no_table_found_reason` | no-table producer | PORTED (`records::skip::no_table_found_reason`) |
 | `src/discovery/scan/bracket.rs:567` `mount_table_read_reason` | mount read producer | PORTED (`records::skip::mount_table_read_reason`) |
 | `src/discovery/scan/bracket.rs:572` `parse_mount_table_read_reason` | mount read parser | PORTED (`records::skip::parse_mount_table_read_reason`) |
@@ -257,7 +257,7 @@ declaration keyword line; the backticked name is the mirrored item.
 | `src/discovery/inventory_coordinator.rs:310` `DEFERRED_ATTACH_SUBJECT` | deferred subject | PORTED (`records::deferral::DEFERRED_ATTACH_SUBJECT`) |
 | `src/discovery/inventory_coordinator.rs:316` `is_deferral_receipt_reason` | receipt test | PORTED (`records::deferral::is_deferral_receipt_reason`) |
 | `src/discovery/inventory_coordinator.rs:324` `is_deferral_folded_reason` | folded test | PORTED (`records::deferral::is_deferral_folded_reason`) |
-| `src/discovery/handle_table.rs:141` `DeferredReason` | wait-site class | PORTED (`records::deferral::DeferredReason`) |
+| `src/discovery/handle_table.rs:143` `DeferredReason` | wait-site class | PORTED (`records::deferral::DeferredReason`) |
 | `src/discovery/identity/prearm_pin.rs:26` `PREARM_UNAVAILABLE_PREFIX` | prearm prefix | PORTED (`records::deferral::PREARM_UNAVAILABLE_PREFIX`) |
 | `src/discovery/identity/prearm_pin.rs:31` `is_prearm_unavailable_reason` | prearm family test | PORTED (`records::deferral::is_prearm_unavailable_reason`) |
 | `src/discovery/identity/prearm_pin.rs:45` `learned_pin_stage` | prearm stage map | PORTED (`records::deferral::prearm_stage`) |

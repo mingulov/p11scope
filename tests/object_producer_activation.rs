@@ -3378,21 +3378,13 @@ fn login_user_type_capture_uses_full_width_finite_policy() {
 /// lines):
 /// 155505 B, measured with this same lexer on the integrated source
 /// (BPF counts lane: main.rs comment churn only); the previous pin matches its parent.
-/// Re-baselined for the v081 INFO_START exit/exec scrub (the only BPF
-/// source changes since the count-only pin: the two
-/// `scrub_info_exit` call sites in the exit/exec roots with their
-/// FULL-only cfg gates, plus their comment lines — landed in
-/// `ca872930f`, pin catching up in fix round 3; the exit call then
-/// moved below the affiliation teardown for the hook-order pin, adding
-/// three comment lines whose indentation the lexer keeps):
+/// Re-baselined for the v081 INFO_START exit/exec scrub and later
+/// hook-order/comment moves (the only BPF source changes since count-only):
 /// 155782 B, measured with this same lexer on the integrated source;
 /// the previous pin matches its parent.
-/// Re-baselined for the getter read-site instrumentation (the only BPF
-/// source changes since the info-stash pin: `634fb48e0` adds the
-/// feature-gated `failed_read` sites, GETTER_READS map and getter-read
-/// failure helper, and `691a5e0b3` completes the atomic update blocks
-/// and removes the duplicate null attribution, plus their
-/// semantics-preserving tuple/result restructures and comment lines):
+/// Re-baselined for getter read-site instrumentation (634fb48e0/691a5e0b3:
+/// the feature-gated GETTER_READS map and bounded failure-site counters,
+/// duplicate-null removal, tuple/result restructures and comment lines):
 /// 158834 B, measured with this same lexer on the integrated source;
 /// the previous pin matches its parent.
 #[test]

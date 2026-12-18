@@ -1739,9 +1739,10 @@ Limits that matter in pods:
   either slot links the base pair instead of the length pair,
   for a count-only inner or outer, and when the outer has no
   nested inner at all.
-  With the option, text gains an `INTERNAL` column and
-  JSON gains per-row `internal_calls` plus `layer_totals.internal`;
-  without it, one coverage line names the excluded internal calls.
+  With the option, every displayed function table includes an `INTERNAL`
+  column, even when all its values are zero. JSON gains per-row
+  `internal_calls` plus `layer_totals.internal`. Without the option,
+  a coverage line reports any excluded internal calls.
   Refused for `trace` (which lists application calls only) and for
   `inventory`, `inventory diff` and `inventory cbom` (entry observations
   and saved files, not application calls: an inventory edge still reports

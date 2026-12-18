@@ -17574,6 +17574,92 @@ pub(crate) mod tests {
         );
         nullable_check_pair("metrics-legacy", &document);
     }
+
+    #[test]
+    fn internal_calls_text_preserves_an_explicit_zero_column() {
+        use crate::cli::TextVerbosity::{Concise, Quiet};
+
+        let frame = |reports: &[SlotReport], verbosity, count_internal| {
+            live_scoped_with_internal(
+                reports,
+                &evidence(),
+                Duration::ZERO,
+                "owned",
+                "profile",
+                CapturePolicy::Allowlisted,
+                "pid",
+                &BTreeMap::new(),
+                verbosity,
+                &crate::semantics::SessionStats::default(),
+                &BTreeMap::new(),
+                count_internal,
+            )
+        };
+        let reports = [internal_report("C_Sign", 3, 0)];
+        let legend =
+            "INTERNAL = suppressed same-provider calls (--count-internal-calls); never in CALLS.";
+        for enabled in [true, false] {
+            let text = frame(&reports, Concise, enabled);
+            let mut lines = text
+                .lines()
+                .skip_while(|line| !line.starts_with("FUNCTION "));
+            let header = lines.next().unwrap().split_whitespace().collect::<Vec<_>>();
+            let row = lines.next().unwrap().split_whitespace().collect::<Vec<_>>();
+            let mut columns = vec![
+                "FUNCTION",
+                "PROVIDER",
+                "CALLS",
+                "ERR",
+                "p50~",
+                "p95~",
+                "p99~",
+                "IN-FLIGHT",
+            ];
+            let mut cells = vec!["C_Sign", "unknown", "3", "0", "-", "-", "-", "0"];
+            if enabled {
+                columns.push("INTERNAL");
+                cells.push("0");
+            }
+            assert_eq!(header, columns);
+            assert_eq!(row, cells);
+            assert_eq!(
+                text.lines().filter(|line| *line == legend).count(),
+                usize::from(enabled)
+            );
+        }
+        for text in [
+            frame(&reports, Quiet, true),
+            frame(&[], Concise, true),
+            frame(&[internal_report("C_Sign", 0, 0)], Concise, true),
+        ] {
+            assert!(
+                !text
+                    .lines()
+                    .any(|line| line.starts_with("FUNCTION ") || line == legend)
+            );
+        }
+        let hidden = frame(&[internal_report("C_Sign", 0, 1)], Concise, false);
+        assert!(!hidden.lines().any(|line| line.starts_with("FUNCTION ")));
+        for (report, calls, flight, internal) in [
+            (internal_report("C_Sign", 0, 1), "0", "0", "1"),
+            (internal_report("C_Sign", 1, 0), "1", "0", "0"),
+            (internal_report("C_Sign", 1, 7), "1", "0", "7"),
+            (report("C_Sign", 0, 1, false), "0", "1", "0"),
+        ] {
+            let shown = frame(&[report], Concise, true);
+            let row = shown
+                .lines()
+                .find(|line| line.starts_with("C_Sign "))
+                .unwrap();
+            assert_eq!(
+                row.split_whitespace().collect::<Vec<_>>(),
+                [
+                    "C_Sign", "unknown", calls, "0", "-", "-", "-", flight, internal
+                ]
+            );
+        }
+    }
+
     mod controls;
 }
 

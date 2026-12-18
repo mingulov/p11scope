@@ -733,10 +733,9 @@ pub fn live_scoped_with_internal(
     if verbosity == crate::cli::TextVerbosity::Quiet {
         return s;
     }
-    let show_internal = count_internal && internal_total_calls(reports) > 0;
     let mut rows: Vec<&SlotReport> = reports
         .iter()
-        .filter(|r| r.calls > 0 || r.in_flight > 0 || (show_internal && r.internal_calls > 0))
+        .filter(|r| r.calls > 0 || r.in_flight > 0 || (count_internal && r.internal_calls > 0))
         .collect();
     rows.sort_by(|a, b| b.calls.cmp(&a.calls).then(a.names.cmp(&b.names)));
     // No table at all when nothing was called — neither legends nor
@@ -744,7 +743,7 @@ pub fn live_scoped_with_internal(
     if !rows.is_empty() {
         s.push_str("CALLS = completed calls; ERR = returned errors; IN-FLIGHT = entries without an observed return.\n");
         s.push_str("Latency units: ns/us/ms/s (microseconds shown as us); ~ = log2-bucket approximation, lower bound.\n");
-        if show_internal {
+        if count_internal {
             s.push_str("INTERNAL = suppressed same-provider calls (--count-internal-calls); never in CALLS.\n");
         }
         let forwarding = forwarding_module_ids(ev, reports);
@@ -782,7 +781,7 @@ pub fn live_scoped_with_internal(
             "p95~",
             "p99~",
             "IN-FLIGHT",
-            if show_internal { " INTERNAL" } else { "" },
+            if count_internal { " INTERNAL" } else { "" },
             w = width
         ));
         for (name, r) in &rendered {
@@ -805,7 +804,7 @@ pub fn live_scoped_with_internal(
                 fmt_ns(percentiles[1]),
                 fmt_ns(percentiles[2]),
                 r.in_flight,
-                if show_internal {
+                if count_internal {
                     format!(" {:>8}", r.internal_calls)
                 } else {
                     String::new()

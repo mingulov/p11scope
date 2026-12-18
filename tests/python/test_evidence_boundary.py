@@ -981,14 +981,22 @@ class InternalCountBoundaryTests(unittest.TestCase):
             set(fragment["properties"]),
             {"logical", "forwarding", "internal"})
         self.assertFalse(fragment["additionalProperties"])
+        calls = {
+            "type": "integer",
+            "minimum": 0,
+        }
+        internal = fragment["properties"]["internal"]
         self.assertEqual(
-            fragment["properties"]["internal"],
+            internal,
             {
                 "type": "object",
                 "additionalProperties": False,
                 "required": ["calls"],
-                "properties": {"calls": CHECKER._U64_FRAGMENT},
+                "properties": {"calls": calls},
             })
+        self.assertNotIn(
+            "maximum", internal["properties"]["calls"],
+            "the ceiling table owns the upper bound")
 
     def test_producer_count_internal_document_is_exactly_clean(self):
         document = _count_internal_document()
@@ -999,7 +1007,6 @@ class InternalCountBoundaryTests(unittest.TestCase):
 
     def test_internal_negative_twins_have_exact_error_paths(self):
         over = 1 << 64
-        maximum = (1 << 64) - 1
         cases = (
             ("missing-calls", {},
              ["$.layer_totals.internal: required property 'calls' is missing"]),
@@ -1012,8 +1019,7 @@ class InternalCountBoundaryTests(unittest.TestCase):
              [f"$.layer_totals.internal.calls: want u64, got {-1!r}",
               "$.layer_totals.internal.calls: is below minimum 0"]),
             ("calls-over-u64", {"calls": over},
-             [f"$.layer_totals.internal.calls: want u64, got {over!r}",
-              f"$.layer_totals.internal.calls: exceeds maximum {maximum}"]),
+             [f"$.layer_totals.internal.calls: want u64, got {over!r}"]),
             ("errors-extra", {"calls": 0, "errors": 0},
              ["$.layer_totals.internal: additional property 'errors' is not allowed"]),
             ("in-flight-extra", {"calls": 0, "in_flight": 0},
@@ -1091,13 +1097,11 @@ class InternalCountBoundaryTests(unittest.TestCase):
         self.assertIn(path, CHECKER._U64_CEILING_PATHS)
         over = 1 << 64
         document = _count_internal_document(internal={"calls": over})
-        overlay_error = (
-            f"$.layer_totals.internal.calls: exceeds maximum {(1 << 64) - 1}")
         ceiling_error = (
             f"$.layer_totals.internal.calls: want u64, got {over!r}")
         self.assertEqual(
             _boundary_validation_errors(CHECKER, document),
-            [ceiling_error, overlay_error])
+            [ceiling_error])
         module = load_checker("check_capture_evidence_internal_ceiling")
         without = tuple(
             item for item in module._U64_CEILING_PATHS if item != path)
@@ -1105,10 +1109,8 @@ class InternalCountBoundaryTests(unittest.TestCase):
             len(without), len(module._U64_CEILING_PATHS) - 1)
         with mutant_tables(module, _U64_CEILING_PATHS=without):
             self.assertEqual(
-                _boundary_validation_errors(module, document),
-                [overlay_error])
-            with self.assertRaises(AssertionError):
-                module.require_typed_entry(document)
+                _boundary_validation_errors(module, document), [])
+            self.assertIsNone(module.require_typed_entry(document))
 
 
 class FormTests(unittest.TestCase):

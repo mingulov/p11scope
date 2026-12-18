@@ -118,6 +118,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+mod health;
+pub(crate) use health::{IdentityRecheck, PrearmHealth, idle_health_clean, prearm_loss_cause};
+
 use crate::discovery::identity::PinnedObjectId;
 use crate::plan::AttachKey;
 use crate::render::{
@@ -395,64 +398,6 @@ pub(crate) enum ExactnessProofKind {
     /// Capture-held ordering evidence: attach-complete strictly before
     /// first mapping of that inode in every scope member.
     OrderingEvidence,
-}
-
-/// Terminal health for a quiet claim. An unread count or health cell
-/// voids the claim. Attach failures and object changes are per module.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct PrearmHealth {
-    pub discovery_ring_loss: u64,
-    pub discovery_state_failures: u64,
-    pub discovery_read_failures: u64,
-    pub discovery_truncated: u64,
-    pub malformed_discovery: u64,
-    pub discovery_abi_refusals: u64,
-    pub kernel: crate::metrics::KernelEvidence,
-    pub use_counts_known: bool,
-    pub malformed_records: u64,
-    pub link_gap: bool,
-    pub own_attach_failures: bool,
-}
-
-/// Final links can advance a watch only with complete counts and clean
-/// discovery, call, scope, identity and link evidence.
-pub(crate) fn idle_health_clean(health: &PrearmHealth) -> bool {
-    health.use_counts_known
-        && health.kernel.unknown_cells == 0
-        && health.discovery_ring_loss == 0
-        && health.discovery_state_failures == 0
-        && health.discovery_read_failures == 0
-        && health.discovery_truncated == 0
-        && health.malformed_discovery == 0
-        && health.discovery_abi_refusals == 0
-        && health.kernel.ring_loss == 0
-        && health.kernel.start_insert_failures == 0
-        && health.kernel.unmatched_returns == 0
-        && health.kernel.rv_update_failures == 0
-        && health.kernel.cgroup_scope_failures == 0
-        && health.kernel.semantic_capture_failures == 0
-        && health.kernel.template_tail_failures == 0
-        && health.kernel.unregistered_mechanisms == 0
-        && health.kernel.abi_refusals == 0
-        && health.kernel.control.evidence().complete()
-        && health.malformed_records == 0
-        && !health.link_gap
-        && !health.own_attach_failures
-}
-
-/// Loss cause for a health-dirty armed watch: scope/identity uncertainty
-/// truncates as `scope_uncertain`, other loss as `health_loss`. Both close
-/// at the last proven-clean bound, never at the detection instant.
-pub(crate) fn prearm_loss_cause(health: &PrearmHealth) -> PrearmWatchEnd {
-    if health.kernel.cgroup_scope_failures > 0
-        || health.kernel.abi_refusals > 0
-        || health.discovery_abi_refusals > 0
-        || !health.kernel.control.evidence().complete()
-    {
-        PrearmWatchEnd::ScopeUncertain
-    } else {
-        PrearmWatchEnd::HealthLoss
-    }
 }
 
 /// Capture-lifetime pre-arm state, owned by the engine: one watch per
@@ -981,6 +926,7 @@ mod tests {
             malformed_records: 0,
             link_gap: false,
             own_attach_failures: false,
+            identity_unproven: false,
         }
     }
 

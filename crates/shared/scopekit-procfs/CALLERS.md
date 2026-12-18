@@ -251,7 +251,7 @@ the switch-over lane rules on each):
 | `src/caller_metadata/runtime/job.rs:408` | `sample_original` | `exact:open_proc_dir` | `proc_dir::ProcDir::open` | - | IN | open_proc_dir \| proc_dir::ProcDir::open/open_at_root |
 | `src/discovery/confirm_shards.rs:346` | `open_maps` | `exact:open_maps` | product ShardableIo seam decl (stays); impls switch to ProcDir::open_entry | - | OUT | open_maps \| ShardableIo seam decl (stays); impls switch to ProcDir::open_entry |
 | `src/discovery/confirm_shards.rs:613` | `record` | `exact:open_maps` | product ShardableIo seam use (stays) | - | OUT | open_maps \| ShardableIo seam use (stays) |
-| `src/discovery/engine/loader_arm.rs:414` | `read_cold_maps_snapshot` | `exact:open_maps` | `proc_dir::ProcDir::open_entry` | - | IN | open_maps \| proc_dir::ProcDir::open_entry(c"maps") |
+| `src/discovery/engine/loader_arm.rs:416` | `read_cold_maps_snapshot` | `exact:open_maps` | `proc_dir::ProcDir::open_entry` | - | IN | open_maps \| proc_dir::ProcDir::open_entry(c"maps") |
 | `src/discovery/engine/scan_orch.rs:69` | `read_maps` | `exact:open_maps` | `proc_dir::ProcDir::open_entry` | - | IN | open_maps \| proc_dir::ProcDir::open_entry(c"maps") |
 | `src/discovery/identity/file_proofs_keys.rs:703` | `pin_map_files_fallback` | `exact:open_maps` | `proc_dir::ProcDir::open_entry` | - | IN | open_maps \| proc_dir::ProcDir::open_entry(c"maps") |
 | `src/discovery/member_stop.rs:673` | `member_mount_devices` | `exact:read_mountinfo` | product (via `read_retained`) | - | OUT | `ProcPin::read_mountinfo` |
@@ -394,12 +394,12 @@ the switch-over lane rules on each):
 | `src/discovery/engine/loader.rs:837` | `process_loader_record` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `src/discovery/engine/loader.rs:1663` | `executable_map_snapshot` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `src/discovery/engine/loader.rs:1685` | `loader_map_snapshot` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
-| `src/discovery/engine/loader_arm.rs:305` | `shape_key` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
-| `src/discovery/engine/loader_arm.rs:350` | `select_fresh_first_candidates` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
-| `src/discovery/engine/loader_arm.rs:415` | `read_cold_maps_snapshot` | `exact:read_maps_or_refuse` | `maps_read::read_maps_or_refuse` | - | IN | cold/live/sweep snapshots |
-| `src/discovery/engine/loader_arm.rs:684` | `same_object_remapped` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
-| `src/discovery/engine/loader_arm.rs:731` | `mapped_object` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
-| `src/discovery/engine/loader_arm.rs:1437` | `loader_arm_scan_authority` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
+| `src/discovery/engine/loader_arm.rs:307` | `shape_key` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
+| `src/discovery/engine/loader_arm.rs:352` | `select_fresh_first_candidates` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
+| `src/discovery/engine/loader_arm.rs:417` | `read_cold_maps_snapshot` | `exact:read_maps_or_refuse` | `maps_read::read_maps_or_refuse` | - | IN | cold/live/sweep snapshots |
+| `src/discovery/engine/loader_arm.rs:686` | `same_object_remapped` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
+| `src/discovery/engine/loader_arm.rs:733` | `mapped_object` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
+| `src/discovery/engine/loader_arm.rs:1439` | `loader_arm_scan_authority` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `src/discovery/engine/scan_orch.rs:70` | `read_maps` | `exact:read_maps_or_refuse` | `maps_read::read_maps_or_refuse` | - | IN | read_maps_or_refuse \| maps_read::read_maps_or_refuse |
 | `src/discovery/engine/scan_orch.rs:1406` | `reconcile_slice` | `exact:read_maps_or_refuse_with_buffers` | `maps_read::read_maps_or_refuse_with_buffers` | - | IN | read_maps_or_refuse_with_buffers \| maps_read::read_maps_or_refuse_with_buffers |
 | `src/discovery/engine/scan_orch.rs:1699` | `select_rotation_candidates` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
@@ -1064,10 +1064,10 @@ owning lane with a reason.
 | `src/discovery/engine/loader.rs:200` | `loader_locator` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
 | `src/discovery/engine/loader.rs:216` | `loader_locator` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
 | `src/discovery/engine/loader.rs:1015` | `loader_exe_is_gone` | `call:read_link:literal` | product loader verdict | - | OUT |  |
-| `src/discovery/engine/loader_arm.rs:311` | `maps_is_empty` | `call:File-open:proc_root` | product maps emptiness probe stays; no crate equivalent | - | OUT |  |
-| `src/discovery/engine/loader_arm.rs:1478` | `loader_arm_scan_authority` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
-| `src/discovery/engine/loader_arm.rs:2346` | `arm_loader_for_view` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
-| `src/discovery/engine/loader_arm.rs:3533` | `active_loader_hook_count` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
+| `src/discovery/engine/loader_arm.rs:313` | `maps_is_empty` | `call:File-open:proc_root` | product maps emptiness probe stays; no crate equivalent | - | OUT |  |
+| `src/discovery/engine/loader_arm.rs:1480` | `loader_arm_scan_authority` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
+| `src/discovery/engine/loader_arm.rs:2348` | `arm_loader_for_view` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
+| `src/discovery/engine/loader_arm.rs:3489` | `active_loader_hook_count` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
 | `src/discovery/engine/owned_watch.rs:851` | `owned_watch_member_image` | `call:metadata:proc_root` | product exe metadata stays (watch verdict; custom) | - | OUT |  |
 | `src/discovery/engine/refresh.rs:241` | `waiter_proof` | `call:exists:proc_root` | product refresh-retry reachability probe stays (scheduler liveness, not identity) | - | OUT |  |
 | `src/discovery/engine/resume_arm.rs:123` | `live_exe_identity` | `call:File-open:literal` | product exe identity for deferred-arm resume validation stays (fails closed on any error) | - | OUT |  |

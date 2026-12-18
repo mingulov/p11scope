@@ -22,7 +22,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     }
 
     /// Terminal pre-arm close: final link evaluation, a last held-fd refresh
-    /// (a change detected here ends its watch with the exact bracket),
+    /// (an exact change bracket, or `scope_uncertain` for unproven identity),
     /// health truncation at the last proven-clean bound, then every watch
     /// ends for `cause` exactly once, clamped to the frozen first stop. The
     /// frozen boundary (`end_capture_coverage` or `freeze_prearm_stop`) wins
@@ -69,15 +69,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         };
         // Final link evaluation: unarmed watches arm from the landed
         // stamps; armed watches verify their links stay up. A dirty
-        // terminal verifies presence without advancing the bound.
-        let links_by_object = self.prearm_links_by_object();
-        for (object, links) in &links_by_object {
-            if let Some(watch) = self.prearm_state.get_mut(*object) {
-                watch.evaluate_arm(links);
-                watch.verify_links(links, if health_dirty { None } else { stop });
+        // terminal or unproven identity verifies presence without advancing the bound.
+        let (identity, links_by_object) = self.prearm_links_with_identity();
+        for (object, links, proven) in links_by_object {
+            if let Some(watch) = self.prearm_state.get_mut(object) {
+                watch.evaluate_arm(&links);
+                watch.verify_links(&links, if health_dirty || !proven { None } else { stop });
             }
         }
-        let _ = self.refresh_prearm_object_changes_inner(unknown_stop);
+        self.close_prearm_identity(&identity, unknown_stop, stop);
         // A health-dirty armed watch truncates at the last proven-clean
         // bound instead of riding to the natural end. When a mid-run loss
         // latched the sticky first loss, the bound is the earlier of that

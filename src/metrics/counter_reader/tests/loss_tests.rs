@@ -26,8 +26,14 @@ impl crate::metrics::ConsumerFixture {
             Some(PrearmFault::Stats) => source.fail = Some(ReadStage::Stats),
             Some(PrearmFault::Health) => source.fail = Some(ReadStage::Health),
             Some(PrearmFault::Kernel) => source.fail = Some(ReadStage::KernelEvidence),
+            // The kernel sets the bank RV fault bit together with the
+            // shared EVIDENCE `rv_update_failures` cell, never alone.
             Some(PrearmFault::Rvs) => {
-                source.fault_bits = crate::attach::counter_banks::BANK_RV_FAULT
+                source.fault_bits = crate::attach::counter_banks::BANK_RV_FAULT;
+                source.kernel = KernelEvidence {
+                    rv_update_failures: 1,
+                    ..KernelEvidence::default()
+                };
             }
             Some(PrearmFault::Internal) => panic!("unexpected counter fault"),
         }

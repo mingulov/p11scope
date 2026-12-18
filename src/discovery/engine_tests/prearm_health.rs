@@ -132,3 +132,128 @@ fn prearm_unknown_use_cannot_truncate_an_interval_that_never_armed() {
         }
     );
 }
+
+fn identity_close(
+    mid_faults: u32,
+    terminal_faults: u32,
+) -> (crate::render::PrearmWatchState, PrearmWatch) {
+    use crate::discovery::identity::pin_check_fault_test::with_faults;
+    let (_fixture, mut engine, session, _) = prearm_mapped_engine_with_declared_stamps(900);
+    let object = *engine.prearm.watches().keys().next().unwrap();
+    with_faults([(object, mid_faults)], || {
+        engine.refresh_prearm_liveness(&session, Some(1500))
+    });
+    let mid = engine.prearm.get(object).unwrap().render().state;
+    with_faults([(object, terminal_faults)], || {
+        engine.finish_prearm_capture(
+            &session,
+            PrearmWatchEnd::ScopeEnd,
+            Some(&BTreeSet::new()),
+            &[],
+            Some(5000),
+            &KernelEvidence::default(),
+            0,
+            None,
+            false,
+            None,
+        )
+    });
+    (mid, super::watched_prearm_record(&engine).watch.unwrap())
+}
+
+fn identity_interval(state: PrearmWatchState, until: u64, cause: PrearmWatchEnd) -> PrearmWatch {
+    PrearmWatch {
+        state,
+        since_ns: Some(900),
+        until_ns: Some(until),
+        ended_by: Some(cause),
+        changed: None,
+    }
+}
+
+/// A failed terminal held-fd recheck is unproven identity, never success:
+/// the watch cannot advance its bound to the stop, cannot earn idle, and
+/// closes `scope_uncertain` at the last proven bound. The healthy twin
+/// keeps its idle claim.
+#[test]
+fn prearm_failed_terminal_identity_recheck_never_proves_idle() {
+    assert_eq!(
+        identity_close(0, 0),
+        (
+            PrearmWatchState::Armed,
+            identity_interval(PrearmWatchState::ArmedIdle, 5000, PrearmWatchEnd::ScopeEnd)
+        )
+    );
+    assert_eq!(
+        identity_close(0, u32::MAX),
+        (
+            PrearmWatchState::Armed,
+            identity_interval(
+                PrearmWatchState::Ended,
+                1500,
+                PrearmWatchEnd::ScopeUncertain
+            )
+        )
+    );
+}
+
+/// A link snapshot advances the verified bound only at an instant whose
+/// identity recheck succeeded: a mid-capture failure keeps the bound at
+/// the arm instant. A later successful recheck re-proves the cumulative
+/// pin (the held descriptor still matches its original `(ino, size,
+/// ctime)`), so the idle claim survives a transient failure.
+#[test]
+fn prearm_failed_mid_capture_identity_recheck_cannot_advance_the_bound() {
+    assert_eq!(
+        identity_close(1, u32::MAX),
+        (
+            PrearmWatchState::Armed,
+            identity_interval(PrearmWatchState::Ended, 900, PrearmWatchEnd::ScopeUncertain)
+        )
+    );
+    assert_eq!(
+        identity_close(1, 0),
+        (
+            PrearmWatchState::Armed,
+            identity_interval(PrearmWatchState::ArmedIdle, 5000, PrearmWatchEnd::ScopeEnd)
+        )
+    );
+}
+
+/// Unproven identity is per object: a sibling watch over an object that is
+/// no longer pinned (its recheck cannot run) truncates alone, while the
+/// proven watch keeps its idle claim through the same close.
+#[test]
+fn prearm_unproven_identity_is_scoped_to_its_object() {
+    let (_fixture, mut engine, session, _) = prearm_mapped_engine_with_declared_stamps(900);
+    engine.refresh_prearm_liveness(&session, Some(1500));
+    let object = *engine.prearm.watches().keys().next().unwrap();
+    let sibling = crate::discovery::identity::PinnedObjectId(u32::MAX);
+    assert!(engine.pinned().check_object_unchanged(sibling).is_err());
+    let declared = engine.prearm.get(object).unwrap().declared().clone();
+    engine
+        .prearm
+        .install_watch_for_test(sibling, crate::prearm_module::PrearmWatch::new(declared));
+    engine.finish_prearm_capture(
+        &session,
+        PrearmWatchEnd::ScopeEnd,
+        Some(&BTreeSet::new()),
+        &[],
+        Some(5000),
+        &KernelEvidence::default(),
+        0,
+        None,
+        false,
+        None,
+    );
+    assert_eq!(
+        engine.prearm.get(object).unwrap().render(),
+        identity_interval(PrearmWatchState::ArmedIdle, 5000, PrearmWatchEnd::ScopeEnd)
+    );
+    // The sibling arms in the final link evaluation, so its bound is its
+    // own arm instant.
+    assert_eq!(
+        engine.prearm.get(sibling).unwrap().render(),
+        identity_interval(PrearmWatchState::Ended, 900, PrearmWatchEnd::ScopeUncertain)
+    );
+}

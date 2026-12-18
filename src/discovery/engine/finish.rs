@@ -853,9 +853,11 @@ impl Engine {
         if !self.prearm.is_empty() {
             // F2: terminal health is computed before any link verification,
             // so a final link-only snapshot cannot advance the proven-clean
-            // bound when the counters already show loss.
-            let failed_slots: BTreeSet<u32> =
-                attach_failures.iter().map(|(slot, _)| *slot).collect();
+            // bound when the counters already show loss. Identity is
+            // rechecked first for the same reason: a watched object whose
+            // held-fd recheck fails has unproven identity, which gates its
+            // bound, its idle claim and its end cause.
+            let identity = self.recheck_prearm_identity();
             let link_gap = self.physical_gap.open
                 || self.physical_gap.unknown
                 || self.physical_gap.episodes > 0
@@ -883,28 +885,32 @@ impl Engine {
                 malformed_records,
                 link_gap,
                 own_attach_failures: false,
+                identity_unproven: false,
             };
+            let health_by_object = self.prearm_health_by_object(
+                &global_health,
+                attach_failures,
+                &module_of,
+                &identity,
+            );
+            let gate: BTreeMap<PinnedObjectId, bool> = health_by_object
+                .iter()
+                .map(|(object, health)| (*object, crate::prearm_module::idle_health_clean(health)))
+                .collect();
             let global_clean = crate::prearm_module::idle_health_clean(&global_health);
-            let mut gate = BTreeMap::new();
-            for (object, module) in &module_of {
-                let health = crate::prearm_module::PrearmHealth {
-                    own_attach_failures: self.plan.slots.iter().any(|slot| {
-                        slot.module_ids.contains(module) && failed_slots.contains(&slot.index)
-                    }),
-                    ..global_health
-                };
-                gate.insert(*object, crate::prearm_module::idle_health_clean(&health));
-            }
-            self.refresh_prearm_liveness_gated(session, now, &gate, global_clean);
+            self.refresh_prearm_liveness_gated(session, now, &gate, global_clean, &identity);
             for (object, watch) in self.prearm.watches_mut() {
-                // Use the same gate for verification and truncation, including
-                // a retained watch with no current module in the plan.
-                let clean = gate.get(object).copied().unwrap_or(global_clean);
+                // Use the same gate for verification and truncation.
+                let health = health_by_object
+                    .get(object)
+                    .copied()
+                    .unwrap_or(global_health);
+                let clean = crate::prearm_module::idle_health_clean(&health);
                 if let Some(module) = module_of.get(object) {
                     watch.evaluate_idle(used.is_some_and(|ids| ids.contains(module)), clean);
                 }
                 if !clean && watch.render().state == crate::render::PrearmWatchState::Armed {
-                    watch.end(crate::prearm_module::prearm_loss_cause(&global_health), now);
+                    watch.end(crate::prearm_module::prearm_loss_cause(&health), now);
                 }
             }
             self.prearm.end_all(cause, now);

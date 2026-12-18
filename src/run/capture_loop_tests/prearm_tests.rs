@@ -73,6 +73,14 @@ fn zero_row(snapshot: &CaptureSnapshot) {
     assert_eq!((row.calls, row.errors, row.in_flight), (0, 0, 0));
 }
 
+fn scope_truncated() -> PrearmWatch {
+    interval(
+        PrearmWatchState::Ended,
+        PrearmWatchEnd::ScopeUncertain,
+        Some(1500),
+    )
+}
+
 #[test]
 fn prearm_every_unread_kernel_cell_truncates() {
     assert_eq!(
@@ -82,15 +90,65 @@ fn prearm_every_unread_kernel_cell_truncates() {
         )),
         idle()
     );
+    // Per-bit expected cause: an unread scope/identity cell (cgroup scope,
+    // ABI refusals, owner/cookie/root control) is scope uncertainty; every
+    // other unread cell, including future bits, is health loss.
+    let scope_bits = [4, 8, 9, 10, 11];
     for bit in (0..14).chain([63]) {
         let kernel = KernelEvidence {
             unknown_cells: 1 << bit,
             ..Default::default()
         };
+        let want = if scope_bits.contains(&bit) {
+            scope_truncated()
+        } else {
+            truncated()
+        };
         assert_eq!(
             close(PrearmRead::trace(&Ok(Vec::new()), kernel)),
-            truncated(),
+            want,
             "unread bit {bit}"
+        );
+    }
+}
+
+/// The terminal sequence of every close path: the global held-fd identity
+/// check files its gap, then the watch closes. A persistent `fstat`
+/// failure reaches the watch through its own per-object recheck
+/// (`scope_uncertain` at the last proven bound); a transient failure the
+/// later per-object recheck re-proves keeps the idle claim, because the
+/// recheck compares the held descriptor against its original pin.
+#[test]
+fn prearm_terminal_identity_failure_reaches_the_watch() {
+    use crate::discovery::identity::pin_check_fault_test::with_faults;
+    for (faults, want) in [(u32::MAX, scope_truncated()), (1, idle())] {
+        let (_fixture, mut engine, session, _) = prearm_mapped_engine_with_declared_stamps(900);
+        engine.refresh_prearm_liveness(&session, Some(1500));
+        let object = *engine.prearm_watch_objects_for_test().first().unwrap();
+        with_faults([(object, faults)], || {
+            let check = engine.pinned().check_unchanged();
+            assert!(check.is_err());
+            let mut noted = false;
+            assert!(super::terminal_identity_or_gap(|| noted = true, check).is_err());
+            assert!(noted);
+            engine.note_terminal_identity_check_failed();
+            finish_prearm_terminal(
+                &mut engine,
+                &session,
+                &[],
+                CaptureEnd::DurationExpired,
+                PrearmRead::trace(&Ok(Vec::new()), KernelEvidence::default()),
+                0,
+                Some(5000),
+                None,
+                false,
+                None,
+            );
+        });
+        assert_eq!(
+            watched_prearm_record(&engine).watch.unwrap(),
+            want,
+            "faults {faults}"
         );
     }
 }
@@ -129,7 +187,7 @@ fn prearm_counter_kernel_failure_never_proves_idle() {
     zero_row(&snapshot);
     assert_eq!(snapshot.kernel_evidence().unknown_cells, 0x3fff);
     assert!(PrearmRead::from_snapshot(Some(&snapshot)).reports.is_none());
-    assert_eq!(close_snapshot(&snapshot), truncated());
+    assert_eq!(close_snapshot(&snapshot), scope_truncated());
 }
 
 #[test]
@@ -204,7 +262,7 @@ fn prearm_degraded_legacy_snapshot_truncates() {
     let snapshot = CaptureSnapshot::degraded_legacy("legacy_stats", "missing terminal read".into());
     assert_eq!(snapshot.kernel_evidence().unknown_cells, 0x3fff);
     assert!(PrearmRead::from_snapshot(Some(&snapshot)).reports.is_none());
-    assert_eq!(close_snapshot(&snapshot), truncated());
+    assert_eq!(close_snapshot(&snapshot), scope_truncated());
 }
 
 #[test]
@@ -229,7 +287,7 @@ fn prearm_events_only_seal_has_no_use_or_health_proof() {
     let (snapshot, error) = seal_terminal_snapshot(None, Err(anyhow::anyhow!("no terminal read")));
     assert!(error.is_some());
     assert!(snapshot.reports().is_empty());
-    assert_eq!(close_snapshot(&snapshot), truncated());
+    assert_eq!(close_snapshot(&snapshot), scope_truncated());
     let read = PrearmRead::from_snapshot(Some(&snapshot));
     assert!(read.reports.is_none());
     assert_eq!(
@@ -261,7 +319,7 @@ fn prearm_trace_unread_watch_health_truncates() {
     assert!(error.is_some());
     assert_eq!(
         close(PrearmRead::trace(&Ok(Vec::new()), kernel)),
-        truncated()
+        scope_truncated()
     );
     assert_eq!(
         kernel,
@@ -307,7 +365,7 @@ fn prearm_owned_profile_missing_read_truncates_without_a_stop_stamp() {
             ..Default::default()
         }
     );
-    assert_eq!(close_at(read, CaptureEnd::Error, None), truncated());
+    assert_eq!(close_at(read, CaptureEnd::Error, None), scope_truncated());
     let missing = ConsumerFixture::new().quiet_legacy(Some(PrearmFault::Stats));
     assert_eq!(
         close_at(
@@ -323,16 +381,17 @@ fn prearm_owned_profile_missing_read_truncates_without_a_stop_stamp() {
 fn prearm_owned_trace_preserves_independent_read_failures() {
     let (unknown, error) = seal_trace_kernel(Err(anyhow::anyhow!("handoff evidence")), |_| {});
     assert!(error.is_some());
-    for (reports, kernel) in [
+    for (reports, kernel, want) in [
         (
             Err(anyhow::anyhow!("handoff STATS")),
             KernelEvidence::default(),
+            truncated(),
         ),
-        (Ok(Vec::new()), unknown),
+        (Ok(Vec::new()), unknown, scope_truncated()),
     ] {
         assert_eq!(
             close_at(PrearmRead::trace(&reports, kernel), CaptureEnd::Error, None),
-            truncated()
+            want
         );
     }
     assert_eq!(
@@ -355,6 +414,9 @@ fn prearm_fresh_legacy_partial_kernel_keeps_counts_and_refuses_idle() {
     assert_eq!(close(read), truncated());
 }
 
+/// The real bank pairing: the RV fault bit always arrives with its
+/// `rv_update_failures` loss cell. The application counts stay exact use
+/// evidence, and the loss cell still voids the idle claim.
 #[test]
 fn prearm_counter_rv_lower_bound_preserves_exact_application_counts() {
     let snapshot = ConsumerFixture::new().quiet_counter(1, Some(PrearmFault::Rvs));
@@ -363,7 +425,12 @@ fn prearm_counter_rv_lower_bound_preserves_exact_application_counts() {
         snapshot.counter_collection().unwrap()["rv_lower_bound"],
         true
     );
-    assert_eq!(close_snapshot(&snapshot), idle());
+    assert_eq!(snapshot.kernel_evidence().rv_update_failures, 1);
+    let read = PrearmRead::from_snapshot(Some(&snapshot));
+    assert_eq!(read.reports, Some(snapshot.reports()));
+    assert_eq!(read.kernel.rv_update_failures, 1);
+    assert_eq!(read.kernel.unknown_cells, 0);
+    assert_eq!(close(read), truncated());
 }
 
 #[test]

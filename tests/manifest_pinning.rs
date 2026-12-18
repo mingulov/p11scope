@@ -17,6 +17,9 @@ use support::DieWithParent as _;
 #[allow(dead_code)]
 mod support;
 
+#[path = "manifest_pinning/fixture_keys.rs"]
+mod fixture_keys;
+use fixture_keys::manifest_key;
 #[path = "../src/test_support/split_sources.rs"]
 mod split_sources;
 
@@ -1061,20 +1064,6 @@ fn manifest_v4_is_rejected_precisely() {
     assert!(problems[0].contains("p11scope-manifest/5"));
 }
 
-/// The `(device, inode)` a mapping of this file would show — the key every pin is
-/// stored under.
-fn manifest_key(path: &Path) -> p11scope_manifest::maps::ObjectKey {
-    let file = p11scope_manifest::identity::open_object(path).unwrap();
-    let key = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
-    p11scope_manifest::maps::ObjectKey {
-        device: p11scope_manifest::maps::Device {
-            major: key.device_major,
-            minor: key.device_minor,
-        },
-        inode: key.inode,
-    }
-}
-
 fn first_executable_offset(path: &Path) -> u64 {
     let file = p11scope_manifest::identity::open_object(path).unwrap();
     p11scope_manifest::identity::inspect_file(&file)
@@ -1273,8 +1262,10 @@ fn retiring_a_rejected_provider_view_removes_its_unplanned_pins_and_raw_aliases(
     let unique = cc_so(&d, "unique_target", "int unique(void){return 2;}\n");
     let shared = cc_so(&d, "shared_target", "int shared(void){return 3;}\n");
     let view_id = ProcessViewId(23);
-    let mut rejected_provider = manifest_key(&provider);
-    rejected_provider.inode = rejected_provider.inode.wrapping_add(1);
+    let rejected_provider = fixture_keys::missing_on_provider_device(
+        manifest_key(&provider),
+        &[manifest_key(&unique), manifest_key(&shared)],
+    );
     let module = ScannedModule {
         table_decode_attempted: false,
         key_is_identity: false,
@@ -1593,15 +1584,24 @@ fn proc_root_manifest_rejects_a_stale_retained_process_view() {
     child.kill().unwrap();
     child.wait().unwrap();
 
-    // Never-stop: a stale view gaps the object, siblings continue.
+    assert!(!view.still_the_same());
     let pinning = pin_manifest_objects_deferred_in_views(&manifest, &[view])
         .expect("stale view gaps the object");
     assert_eq!(pinning.pins.pinned().count(), 0);
-    assert_eq!(pinning.skipped.len(), 1);
-    assert!(
-        pinning.skipped[0].reason.contains("exited"),
-        "{:?}",
-        pinning.skipped
+    assert!(pinning.stale.is_empty());
+    // The full-image guard runs first. The unit twin runs both
+    // decisions on every host, including a real exit and a live pin.
+    let reason = if p11scope::pidns::numbering().agrees() {
+        "original process exited before proc acquisition"
+    } else {
+        "full-image custody requires observer/proc/kernel PID agreement"
+    };
+    assert_eq!(
+        pinning.skipped,
+        [p11scope::discovery::scan::Skipped {
+            subject: manifest.module_path.clone(),
+            reason: format!("manifest object unavailable: {reason}"),
+        }]
     );
 }
 

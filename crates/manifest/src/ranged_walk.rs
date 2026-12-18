@@ -337,11 +337,20 @@ fn ranged_symbol_view_inputs(
     )
 }
 
-/// Section/dynamic agreement over fetched ranges: the same
-/// [`dynamic_symbol_views_agree`] the contiguous path runs, with
-/// hash bytes read at their offsets. The spans are the original
-/// section claims (not the fetched bytes): truncated spans fault
-/// the walk separately, so the agreement compares claims to claims.
+/// Select the same loader table for the probe and the file extent check.
+fn chosen_hash(ranged: &RangedElf, spans: &SymbolViewSpans) -> Option<(u64, u64)> {
+    let tags = crate::elf_agreement::parse_dynamic_tags(&ranged.dynamic_bytes, ranged.class64)?;
+    if tags.gnu_hash.is_some() {
+        spans.gnu_hash
+    } else {
+        spans.hash
+    }
+}
+
+pub(crate) fn hash_span(ranged: &RangedElf) -> Option<(u64, u64)> {
+    chosen_hash(ranged, &ranged_symbol_view_inputs(ranged).1)
+}
+
 /// The chosen hash section's declared span must lie inside the
 /// file: a section claiming bytes past end of file is outside the
 /// whitelist even when its readable prefix parses and counts agree
@@ -349,17 +358,7 @@ fn ranged_symbol_view_inputs(
 /// An unparseable dynamic array doubts through the agreement
 /// itself, so it passes here.
 fn chosen_hash_within_file(ranged: &RangedElf, spans: &SymbolViewSpans) -> bool {
-    let Some(tags) =
-        crate::elf_agreement::parse_dynamic_tags(&ranged.dynamic_bytes, ranged.class64)
-    else {
-        return true;
-    };
-    let span = if tags.gnu_hash.is_some() {
-        spans.gnu_hash
-    } else {
-        spans.hash
-    };
-    match span {
+    match chosen_hash(ranged, spans) {
         Some((off, len)) => off
             .checked_add(len)
             .is_some_and(|end| end <= ranged.file_len),
@@ -367,6 +366,11 @@ fn chosen_hash_within_file(ranged: &RangedElf, spans: &SymbolViewSpans) -> bool 
     }
 }
 
+/// Section/dynamic agreement over fetched ranges: the same
+/// [`dynamic_symbol_views_agree`] the contiguous path runs, with
+/// hash bytes read at their offsets. The spans are the original
+/// section claims (not the fetched bytes): truncated spans fault
+/// the walk separately, so the agreement compares claims to claims.
 pub(crate) fn ranged_dynamic_agreement(ranged: &RangedElf, src: &mut HashReads<'_>) -> bool {
     let (loads, spans) = ranged_symbol_view_inputs(ranged);
     if !chosen_hash_within_file(ranged, &spans) {

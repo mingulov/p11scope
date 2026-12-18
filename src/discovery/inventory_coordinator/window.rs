@@ -662,17 +662,21 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         else {
             bail!("cgroup inventory collection requires the immutable Inventory work policy");
         };
-        // Hand the previous pass's file-derived facts to this pass's fresh
-        // budget. The take happens only after the request is known valid:
-        // a refused collector keeps the facts for the next attempt.
-        // The root Arc clones first so the scope borrow ends before the
-        // stash and take borrow mutably.
+        // Acquire the one outstanding ticket before removing reusable facts.
         let root = Arc::clone(dir);
+        let fence = self.cgroup_fence.issue();
+        let files = self
+            .cgroup_files
+            .as_ref()
+            .map(|lane| lane.take(&fence))
+            .transpose()
+            .map_err(|loss| anyhow::anyhow!("collector open handoff: {loss:?}"))?;
         self.stash_scan_progress();
         let carried = std::mem::take(&mut self.cgroup_file_facts);
         let request = CgroupCollectRequest {
             root,
-            fence: self.cgroup_fence.issue(),
+            fence,
+            files,
             state,
             limits,
             control,
@@ -730,15 +734,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 "previous cgroup transaction must be committed and its continuation consumed first"
             );
         }
-        // Keep this pass's file-derived facts for the next pass. They are
-        // keyed and pin-validated per opened file, so reuse never outlives
-        // a file change. The bundle left the coordinator when the
-        // collector took it; a collection discarded between that take and
-        // this point (worker failure, stop, or a refusal above) leaves the
-        // coordinator without facts, so the next pass re-reads instead of
-        // reusing anything stale. This accepted return replaces the stash
-        // outright (an empty bundle clears it); only worker custody or a
-        // discarded return keeps the older summary.
+        // A stale generation may return pin-validated facts but loses its leases.
+        collection
+            .return_files(self.cgroup_files.as_ref(), &self.cgroup_fence)
+            .map_err(|loss| anyhow::anyhow!("collector open return: {loss:?}"))?;
         self.cgroup_file_facts = collection.take_retained_file_facts();
         let work = collection.work();
         self.drop_departed_decode_generations(&collection, &work);

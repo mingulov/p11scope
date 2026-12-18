@@ -154,6 +154,7 @@ impl CaptureWorkBudget {
             interface_exhaustion_reported: false,
             kernel_thread_absences: 0,
             retained_cache_bytes: 0,
+            file_reservations: Default::default(),
             exit_rescans: Default::default(),
             excludes: Vec::new(),
             excluded: Vec::new(),
@@ -390,15 +391,14 @@ impl CaptureWorkBudget {
         self.pass.may_mutate_retained_state()
     }
 
-    /// The byte ceiling the file-fact maps share. Capture scans
-    /// (DetailedLegacy) enforce the capture ceiling; without it every
-    /// distinct scanned file stayed cached forever (v070-musl-rss).
+    /// Five fact caches and parked file readers share the existing cap.
     pub(super) fn retained_byte_limit(&self) -> u64 {
         self.pass
             .inventory_limits()
             .map_or(CAPTURE_RETAINED_CACHE_BYTES, |limits| {
                 limits.retained.cache_bytes
             })
+            .saturating_sub(self.file_reservations.bytes())
     }
 
     pub(crate) fn window_exhaustions(&self) -> u64 {
@@ -901,12 +901,8 @@ impl CaptureWorkBudget {
         )
     }
 
-    /// Take every retained file-derived cache, leaving this budget with
-    /// none and its byte counter zeroed. The cgroup collector carries
-    /// the bundle into the next pass's fresh budget: each entry keeps its
-    /// file identity and pin, so unchanged files are reused with no
-    /// reads and changed files miss and are read again. This pass's
-    /// touched keys travel with the entries.
+    /// Move every retained cache, its touched keys and the reservations
+    /// into the next pass. File identity and pin still gate each reuse.
     pub(crate) fn take_retained_file_facts(&mut self) -> RetainedFileFacts {
         self.previous_touched_inspected_files.clear();
         self.previous_touched_loader_elf_facts.clear();
@@ -918,7 +914,8 @@ impl CaptureWorkBudget {
             loader_elf_facts: std::mem::take(&mut self.loader_elf_facts),
             preopen_file_facts: std::mem::take(&mut self.preopen_file_facts),
             decode_cursors: self.pass.take_decode_cursors(),
-            retained_cache_bytes: std::mem::replace(&mut self.retained_cache_bytes, 0),
+            file_reservations: std::mem::take(&mut self.file_reservations),
+            retained_cache_bytes: std::mem::take(&mut self.retained_cache_bytes),
             touched_inspected_files: std::mem::take(&mut self.touched_inspected_files),
             touched_loader_elf_facts: std::mem::take(&mut self.touched_loader_elf_facts),
             touched_preopen_files: std::mem::take(&mut self.touched_preopen_files),
@@ -1003,6 +1000,7 @@ impl CaptureWorkBudget {
         self.loader_elf_facts = facts.loader_elf_facts;
         self.preopen_file_facts = facts.preopen_file_facts;
         self.retained_cache_bytes = facts.retained_cache_bytes;
+        self.file_reservations = facts.file_reservations;
         // Installing arms resume even for an empty bundle: the collector
         // that installs is a multi-pass inventory pass, so progress it
         // makes this pass must carry a cursor for the next one.

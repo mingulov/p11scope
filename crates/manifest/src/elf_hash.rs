@@ -28,10 +28,10 @@ pub(crate) const HASH_CHAIN_CHUNK_BYTES: usize = 4096;
 ///
 /// The meter is structural, not a convention: it has no `Clone` and
 /// no public constructor, so no arm can fork it, and an un-metered
-/// hash read does not compile. The only ways to hold one are
-/// [`ProofMeter::run`] and [`ProofMeter::tallied`]: a deliberately
-/// nested `tallied` would mint a second allowance visibly at its call
-/// site (none exists in production). `run` owns the meter for one open
+/// hash read does not compile. A staged `FileBuild` holds one meter
+/// across advances, paying each delta before the next range. The
+/// synchronous owners use [`ProofMeter::run`] or [`ProofMeter::tallied`].
+/// `run` owns the meter for one open
 /// and charges its whole spend to the caller's [`ProofCharge`] after
 /// the proof returns — on every returning outcome, so an `Err`, a
 /// decline or a discarded fallback can never drop the work it did (a
@@ -74,8 +74,9 @@ impl ProofCharge for ProofSpend {
 
 impl ProofMeter {
     /// A fresh per-open account: the full step allowance, no reads.
-    /// Private: only [`Self::run`] (and unit tests) mint one.
-    fn fresh() -> Self {
+    /// An owner either runs to completion or retains this exact meter
+    /// in a staged file build. There is no public constructor.
+    pub(crate) fn fresh() -> Self {
         Self {
             steps_left: MAX_HASH_CHAIN_SYMBOLS as u64,
             bytes: 0,

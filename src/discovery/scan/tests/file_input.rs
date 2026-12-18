@@ -854,3 +854,21 @@ fn new_pass_admits_only_the_next_open_with_a_fresh_snapshot() {
     assert_eq!((table.stats().admits, table.len()), (2, 0));
     probe.check(2, 2);
 }
+
+#[test]
+fn every_attempt_settles_once() {
+    use crate::discovery::scan::{ScanLimits, cache::read_raw_scan_facts_budgeted};
+    use crate::process::metered_io::{NativeOp, syscall_test};
+    let file = File::open("/bin/sh").unwrap();
+    let mut budget = CaptureWorkBudget::new(ScanLimits {
+        per_object_bytes: 1,
+        total_bytes: 1,
+    });
+    let trace = syscall_test::count();
+    let first = read_raw_scan_facts_budgeted(&file, &["C_GetFunctionList"], &mut budget);
+    assert!(first.is_err());
+    assert_eq!(
+        (syscall_test::since(trace), budget.attempted_io_bytes()),
+        (vec![NativeOp::Fstat, NativeOp::Pread], 1)
+    );
+}

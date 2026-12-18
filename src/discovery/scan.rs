@@ -441,10 +441,8 @@ pub struct CaptureWorkBudget {
     previous_touched_inspected_files: BTreeSet<InspectedFileKey>,
     previous_touched_loader_elf_facts: BTreeSet<LoaderFactsKey>,
     previous_touched_preopen_files: BTreeSet<PreopenFileKey>,
-    /// Whether this budget installed a non-empty carried bundle. Only
-    /// such a budget can hold a carried entry this pass has not touched;
-    /// every other budget's entries were inserted here and are touched,
-    /// so it refuses a full map or byte ceiling without scanning.
+    file_reservations: file_input::Reservations,
+    /// Only an installed bundle can have untouched, reclaimable entries.
     carries_file_facts: bool,
     /// Test-only: pre-open consult hits served. Twins assert reuse
     /// counts through this without depending on byte or timing noise.

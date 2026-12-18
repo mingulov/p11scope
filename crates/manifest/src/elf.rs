@@ -7,8 +7,8 @@
 
 use std::ops::Range;
 
-// Table bounds, spans, and offset queries live in `elf_tables`; the
-// re-exports keep every caller's `elf::` path working.
+pub mod file_build;
+
 pub(crate) use crate::elf_agreement::{
     SymbolViewSpans, SymbolViews, dynamic_symbol_views_agree, exports_proof_within_prefix,
     found_exports_resolve_within_prefix, found_names_resolve,

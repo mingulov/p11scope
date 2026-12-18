@@ -1303,13 +1303,10 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     /// against the last completed scan, never a zero-pass run.
     completed_scan_pass: bool,
     cgroup_fence: CgroupFence,
+    cgroup_files: Option<crate::inspect_system::inventory_cgroup::files::Lane>,
     pending_cgroup: Option<(CgroupCollection, u64)>,
     completed_cgroup: Option<CgroupCompletion>,
-    /// File-derived scan facts carried between cgroup passes. Each entry
-    /// keeps the opened file's identity and pin, so an unchanged file is
-    /// not re-read on the next pass and a changed file is. Only the
-    /// cgroup serial collector installs and takes this bundle; the other
-    /// scopes keep their own budget lifetimes.
+    /// The serial collector moves these pin-validated facts with its loan.
     cgroup_file_facts: crate::discovery::scan::RetainedFileFacts,
     /// The run's counted resume-history refusals, stashed from the
     /// bundle at every take and accepted return (see
@@ -2704,6 +2701,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             reported_callers_refused_admission: false,
             completed_scan_pass: false,
             cgroup_fence: CgroupFence::default(),
+            cgroup_files: None,
             pending_cgroup: None,
             completed_cgroup: None,
             cgroup_file_facts: crate::discovery::scan::RetainedFileFacts::default(),
@@ -2734,9 +2732,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // Count the trusted reservation rows (manifests parsed without
         // views, no opens) and hold them aside for the memoized load,
         // which releases its share when it files.
-        let reserved = count_trusted_reservation_rows(&manifests, &[])
-            .min(self.engine.handle_table_mut().cap());
-        self.engine.handle_table_mut().reserve_rows(reserved);
+        let reserved = self.engine.handle_table_mut()
+            .reserve_manifest_rows(count_trusted_reservation_rows(&manifests, &[]));
         self.semantic_inputs = semantics::SemanticInputs::new(manifests);
         self.semantic_inputs.set_reserved_rows(reserved);
         // A fresh input set keeps the retained pre-arm charge whatever the
@@ -2765,14 +2762,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // good pins continue. Reserve this phase's share around the
         // filing (no scan interleaves, so the window is uniform rather
         // than load-bearing).
-        let share = proved
-            .proved
-            .len()
-            .min(self.engine.handle_table_mut().cap());
-        self.engine.handle_table_mut().reserve_rows(share);
-        let pinning =
-            crate::discovery::identity::file_prearm_proved(proved, self.engine.handle_table_mut());
-        self.engine.handle_table_mut().release_rows(share);
+        let pinning = self.engine.handle_table_mut().with_prearm_hold(
+            proved.proved.len(),
+            |table| crate::discovery::identity::file_prearm_proved(proved, table),
+        );
         let usage = (
             pinning.pins.pinned().count(),
             pinning.pins.pinned_object_bytes(),
@@ -6039,7 +6032,7 @@ pub(crate) mod tests {
 
     /// Heap-built cgroup-scope coordinator over `dir` (H6 slice 2
     /// oracles): coverage begins here, like `cgroup_os_scene`.
-    fn boxed_cgroup_coordinator(
+    pub(super) fn boxed_cgroup_coordinator(
         dir: &std::path::Path,
         providers: Vec<PathBuf>,
     ) -> Box<InventoryCoordinator<OsProcessSource>> {
@@ -13399,6 +13392,7 @@ pub(crate) mod tests {
             false,
         );
         let request = CgroupCollectRequest {
+            files: None,
             root,
             fence,
             state,
@@ -15767,6 +15761,7 @@ exit 0
             panic!("cgroup inventory requires the Inventory work policy");
         };
         let request = CgroupCollectRequest {
+            files: None,
             root: Arc::clone(dir),
             fence: coordinator.cgroup_fence.issue(),
             state: CgroupWalkState::default(),
@@ -46885,6 +46880,10 @@ int main(void) {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "inventory_coordinator/tests/collector_leases.rs"]
+mod collector_leases;
 
 #[cfg(test)]
 #[path = "demotion_retirement_tests.rs"]

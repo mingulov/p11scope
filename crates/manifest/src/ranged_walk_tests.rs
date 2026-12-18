@@ -665,3 +665,64 @@ fn whitelist_classifier_admits_only_plain_entry_points() {
         );
     }
 }
+
+/// The two data models and both name-index formats must drive the
+/// same positioned fetch in the same order. No target mappings.
+#[test]
+fn span_selection_keeps_both_classes_and_every_payload_distinct() {
+    for wide in [false, true] {
+        for extended in [false, true] {
+            use crate::elf::file_build::fixture::{Model, NAMES, SECTIONS};
+            let ph = if wide { 56 } else { 32 };
+            let sh = if wide { 64 } else { 40 };
+            let sym = if wide { 24 } else { 16 };
+            let dy = if wide { 96 } else { 48 };
+            let elf = Model::new(wide, extended, false).data;
+            let path = scratch("distinct-payloads");
+            std::fs::write(&path, elf).unwrap();
+            let file = std::fs::File::open(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            let mut requests = vec![];
+            let data = fetch_ranged_elf(&file, |file, buf, off| {
+                requests.push((off, buf.len()));
+                plain_reader(file, buf, off)
+            })
+            .unwrap();
+            let mut expected = vec![(0, 64)];
+            if extended {
+                expected.push((SECTIONS as u64, sh));
+            }
+            expected.extend([
+                (64, ph * 3),
+                (SECTIONS as u64, sh * 11),
+                (704, sym * 2),
+                (800, 19),
+                (904, sym * 2),
+                (1000, 7),
+                (1100, NAMES.len()),
+                (1200, dy),
+                (1300, 12),
+            ]);
+            assert_eq!(requests, expected);
+            assert_eq!(data.abi, if wide { ElfAbi::Lp64 } else { ElfAbi::Ilp32 });
+            assert_eq!(data.loads.len(), 1);
+            assert_eq!(data.executable_ranges, [(0, 4096)]);
+            assert_eq!(
+                (data.phnum, data.phoff, data.phdr_bytes),
+                (3, 64, (ph * 3) as u64)
+            );
+            assert_eq!(
+                (data.dynsym_span, data.dynstr_span),
+                ((704, (sym * 2) as u64), (800, 19))
+            );
+            assert_eq!(data.dynamic_count, 1);
+            assert!(data.has_dynamic_segment);
+            assert_eq!((data.dynsym[sym], data.symtab[sym]), (1, 0));
+            assert_eq!(data.dynstr, b"\0C_GetFunctionList\0");
+            assert_eq!(data.symtab_strtab, b"\0other\0");
+            assert_eq!(data.shstrtab, NAMES);
+            assert_eq!(data.dynamic_bytes[0], 6);
+            assert_eq!(data.interp, b"/lib/loader\0");
+        }
+    }
+}

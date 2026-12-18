@@ -48,6 +48,11 @@ impl Unproven {
         Self(io::Error::other(message))
     }
 
+    /// A retry hint only. The caller must buy a new attempt.
+    pub(crate) fn interrupted(&self) -> bool {
+        self.0.kind() == io::ErrorKind::Interrupted
+    }
+
     /// Permission was refused (`EACCES`/`EPERM`): for capability notes.
     pub(crate) fn denied(&self) -> bool {
         matches!(self.0.raw_os_error(), Some(libc::EACCES | libc::EPERM))

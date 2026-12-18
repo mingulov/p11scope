@@ -5,6 +5,9 @@
 use super::*;
 use p11scope_manifest::elf::ProofMeter;
 
+#[cfg_attr(not(test), expect(dead_code, reason = "staged provider input"))]
+pub(crate) mod file_input;
+
 pub(crate) fn target_layout(abi: ElfAbi) -> LinuxLayout {
     match abi {
         ElfAbi::Lp64 => LinuxLayout::Lp64,
@@ -680,11 +683,8 @@ pub(crate) struct RetainedFileFacts {
     pub(super) table_cap_refusals: BTreeMap<InspectedFileKey, String>,
     pub(super) loader_elf_facts: BTreeMap<LoaderFactsKey, LoaderElfFacts>,
     pub(super) preopen_file_facts: BTreeMap<PreopenFileKey, PreopenEntry>,
-    /// Resumable per-object decode cursors: unfinished work continues
-    /// next pass from its frontier instead of restarting, and completed
-    /// objects re-emit their cached tables at ~zero work while they
-    /// validate unchanged. Keyed by file identity plus the target
-    /// generation; anything else misses and scans fresh.
+    pub(super) file_reservations: file_input::Reservations,
+    /// Decode work continues only under the same file and generation.
     pub(super) decode_cursors: super::scan_pass::DecodeCursorStore,
     pub(super) retained_cache_bytes: u64,
     /// Keys the producing pass looked up or inserted. A later pass that

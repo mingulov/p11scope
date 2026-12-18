@@ -258,7 +258,7 @@ impl ElfSnapshot {
         }
     }
 
-    fn from_data(data: Vec<u8>) -> Result<Self, String> {
+    pub(crate) fn from_data(data: Vec<u8>) -> Result<Self, String> {
         // The bounds are kept for pre-parse charging; `classified_object`
         // below re-runs the same header-only gate before parsing.
         let table_bounds = gate_table_bounds(&data)?;

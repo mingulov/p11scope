@@ -17,6 +17,8 @@
 // fields stay unit-tested until the defined-side dispatch lands.
 #![allow(dead_code)]
 
+pub(crate) mod requests;
+
 use crate::elf::{
     ElfAbi, ElfHeaderLayout, MAX_INTERPRETER_BYTES, elf_header_layout, section_table_range,
     section0_location, table_bounds_from_header,
@@ -270,37 +272,6 @@ fn parse_load(entry: &[u8], class64: bool, w_size: usize) -> Option<RangedLoad> 
     })
 }
 
-/// One fetched span: its bytes, its original `(offset, length)`
-/// claim, and whether the bytes are the whole span.
-type FetchedSpan = (Vec<u8>, (u64, u64), RangedTable);
-
-/// Fetch one symbol/string span: absent stays absent, otherwise at
-/// most the span cap. Completeness distinguishes over-cap spans
-/// (truncated into doubt) from short reads (corruption when the pin
-/// below agrees the file did not move — checked by the caller).
-fn fetch_span(
-    reader: &mut impl FnMut(&mut [u8], u64) -> std::io::Result<usize>,
-    span: Option<(u64, u64)>,
-) -> Result<FetchedSpan, String> {
-    let Some((off, len)) = span else {
-        return Ok((Vec::new(), (0, 0), RangedTable::Absent));
-    };
-    let (bytes, complete) = fetch_range(reader, off, len, RANGED_SYMBOL_SPAN_BYTES)?;
-    let table = if complete {
-        RangedTable::Complete
-    } else {
-        RangedTable::Truncated
-    };
-    Ok((bytes, (off, len), table))
-}
-
-/// Fetch the ranged proof: the header, program headers, section
-/// table, dynamic array, symbol/string spans and interpreter, each
-/// at its offset and each length-capped. A size/timestamp pin
-/// brackets the fetch: anything that moved under it refuses as torn
-/// instead of mixing generations. Short of a span with a matching
-/// pin is corruption (bytes claimed past EOF), exactly as the
-/// contiguous parse refuses out-of-range tables.
 /// The size/timestamp pin bracketing one ranged proof: the file's
 /// length plus its modification and change timestamps, taken before
 /// the first read and re-checked after the last read the proof uses
@@ -351,6 +322,13 @@ impl RangedPin {
     }
 }
 
+/// Fetch the ranged proof: the header, program headers, section
+/// table, dynamic array, symbol/string spans and interpreter, each
+/// at its offset and each length-capped. A size/timestamp pin
+/// brackets the fetch: anything that moved under it refuses as torn
+/// instead of mixing generations. Short of a span with a matching
+/// pin is corruption (bytes claimed past EOF), exactly as the
+/// contiguous parse refuses out-of-range tables.
 pub(crate) fn fetch_ranged_elf(
     file: &std::fs::File,
     reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
@@ -367,30 +345,10 @@ fn fetch_ranged_elf_inner(
     let mut read_at = |bytes: &mut [u8], offset: u64| reader(file, bytes, offset);
 
     let (ehdr, _) = fetch_range(&mut read_at, 0, 64, 64)?;
-    if ehdr.len() < 64 || ehdr[0..4] != [0x7f, b'E', b'L', b'F'] {
+    if ehdr.len() < 64 {
         return Err("not an ELF object".into());
     }
-    let class = ehdr[4];
-    let layout @ ElfHeaderLayout { w_size, .. } =
-        elf_header_layout(class).ok_or_else(|| "not a 32- or 64-bit ELF object".to_string())?;
-    let class64 = class == 2;
-    if ehdr[5] != 1 {
-        return Err("not a little-endian ELF object".into());
-    }
-    if ehdr[6] != 1 {
-        return Err("not a current-version ELF object".into());
-    }
-    let machine = u16::from_le_bytes(ehdr[18..20].try_into().unwrap());
-    let abi = match (class64, machine) {
-        (true, 62) => ElfAbi::Lp64,
-        (false, 3) => ElfAbi::Ilp32,
-        _ => {
-            return Err(format!(
-                "not a conventional x86 Linux ELF object (class {}, machine {machine})",
-                if class64 { 64 } else { 32 }
-            ));
-        }
-    };
+    let class = requests::classify(&ehdr)?;
     let section0 = match section0_location(&ehdr) {
         None => None,
         Some((offset, size)) => {
@@ -401,305 +359,34 @@ fn fetch_ranged_elf_inner(
             Some(bytes)
         }
     };
-    let bounds = table_bounds_from_header(&ehdr, section0.as_deref())?;
-    let phoff = word_at(&ehdr, layout.o_phoff, w_size).unwrap_or(0);
-    let phentsize = half_at(&ehdr, layout.o_phentsize).unwrap_or(0);
-    let phnum = bounds.program_entries;
-    let phdr_size = if class64 { 56u64 } else { 32u64 };
-    // `object` refuses a nonzero table with a wrong entry size —
-    // including a zero size with extended counts naming entries —
-    // while an empty table accepts any size. Extended counts that
-    // name no section 0 refuse like the contiguous overflow errors.
-    if phoff != 0 {
-        let e_phnum = half_at(&ehdr, layout.o_phnum).unwrap_or(0);
-        let raw_phnum = if e_phnum != 0xffff {
-            e_phnum
-        } else if let Some(zero) = section0.as_deref() {
-            u32::from_le_bytes(
-                zero.get(layout.o_info..layout.o_info + 4)
-                    .and_then(|slice| slice.try_into().ok())
-                    .unwrap_or([0u8; 4]),
-            ) as u64
-        } else {
-            return Err("program entry size mismatch".into());
-        };
-        if raw_phnum != 0 && phentsize != phdr_size {
-            return Err("program entry size mismatch".into());
-        }
-    }
-    let shoff = word_at(&ehdr, layout.o_shoff, w_size).unwrap_or(0);
-    if shoff != 0 {
-        let shentsize = half_at(&ehdr, layout.o_shentsize).unwrap_or(0);
-        let shdr_size = if class64 { 64u64 } else { 40u64 };
-        let e_shnum = half_at(&ehdr, layout.o_shnum).unwrap_or(0);
-        let raw_shnum = if e_shnum != 0 {
-            e_shnum
-        } else if let Some(zero) = section0.as_deref() {
-            word_at(zero, layout.o_size, w_size).unwrap_or(0)
-        } else {
-            return Err("section entry size mismatch".into());
-        };
-        if raw_shnum != 0 && shentsize != shdr_size {
-            return Err("section entry size mismatch".into());
-        }
-    }
-    let (phdrs, phdrs_complete) = fetch_range(
-        &mut read_at,
-        phoff,
-        phnum.saturating_mul(phdr_size),
-        phnum.saturating_mul(phdr_size),
-    )?;
-    if !phdrs_complete {
+
+    let header = class.header(&ehdr, section0.as_deref())?;
+    let phdr_bytes = header.bounds.program_table_bytes;
+    let (phdrs, complete) = fetch_range(&mut read_at, header.phoff, phdr_bytes, phdr_bytes)?;
+    if !complete {
         return Err("program table extends past end of file".into());
     }
-    let file_len = pin.check(file)?;
-    let mut loads = Vec::new();
-    let mut dynamic_range = None;
-    let mut dynamic_vaddr = None;
-    let mut dynamic_count = 0;
-    let mut interp_ranges = Vec::new();
-    for index in 0..phnum {
-        let at = (index as usize).saturating_mul(phdr_size as usize);
-        let Some(entry) = phdrs.get(at..at + phdr_size as usize) else {
-            return Err("program table extends past end of file".into());
-        };
-        let tag = u32::from_le_bytes(entry[0..4].try_into().unwrap());
-        if tag == elf::PT_LOAD {
-            let Some(load) = parse_load(entry, class64, w_size) else {
-                return Err("program entry extends past end of file".into());
-            };
-            loads.push(load);
-        } else if tag == elf::PT_DYNAMIC {
-            dynamic_count += 1;
-            let Some(load) = parse_load(entry, class64, w_size) else {
-                return Err("program entry extends past end of file".into());
-            };
-            if dynamic_range.is_none() {
-                dynamic_range = Some((load.offset, load.filesz));
-                dynamic_vaddr = Some(load.vaddr);
-            }
-        } else if tag == elf::PT_INTERP {
-            let Some(load) = parse_load(entry, class64, w_size) else {
-                return Err("program entry extends past end of file".into());
-            };
-            interp_ranges.push((load.offset, load.filesz));
-        }
-    }
-    if interp_ranges.len() > 1 {
-        return Err("ELF contains more than one PT_INTERP segment".into());
-    }
-    let interp_range = interp_ranges.first().copied();
-    let mut executable_ranges = Vec::new();
-    for load in &loads {
-        load.vaddr
-            .checked_add(load.memsz)
-            .ok_or_else(|| "segment virtual-address range overflows u64".to_string())?;
-        let end = load
-            .offset
-            .checked_add(load.filesz)
-            .ok_or_else(|| "segment file range overflows u64".to_string())?;
-        if end > file_len {
-            return Err("segment file range extends past end of file".into());
-        }
-        if load.flags & elf::PF_X != 0 {
-            executable_ranges.push((load.offset, end));
-        }
-    }
-    // The loader reads the dynamic array at `p_vaddr` through the
-    // loads, never at `p_offset`: a segment whose address does not
-    // land exactly on its file range inside one load names a
-    // different array than the fetched bytes. Refuse the fetch so
-    // no ranged consumer can certify the decoy view.
-    if let (Some((offset, filesz)), Some(vaddr)) = (dynamic_range, dynamic_vaddr)
-        && !loader_view(&loads, dynamic_count).dynamic_segment_agrees(vaddr, offset, filesz)
-    {
-        return Err(
-            "the dynamic segment's loader address disagrees with its file range; scattered proof unproven"
-                .to_string(),
-        );
-    }
-
-    let mut sections = Vec::new();
-    if let Some((shoff, table_len)) = section_table_range(&ehdr, &bounds) {
-        let (table, table_complete) =
-            fetch_range(&mut read_at, shoff, table_len as u64, table_len as u64)?;
-        if !table_complete {
+    let programs = header.programs(&phdrs, pin.check(file)?)?;
+    let sections = if let Some((offset, size)) = header.sections {
+        let (table, complete) = fetch_range(&mut read_at, offset, size as u64, size as u64)?;
+        if !complete {
             return Err("section table extends past end of file".into());
         }
-        let shdr_size = if class64 { 64usize } else { 40usize };
-        for index in 0..bounds.section_entries {
-            let at = (index as usize).saturating_mul(shdr_size);
-            let Some(entry) = table.get(at..at + shdr_size) else {
-                return Err("section table extends past end of file".into());
-            };
-            let Some(section) = parse_section(entry, class64) else {
-                return Err("section entry extends past end of file".into());
-            };
-            sections.push(section);
-        }
-    }
-    let section_by_type = |wanted: u32| sections.iter().find(|s| s.section_type == wanted);
-    let stride = if class64 { 24u64 } else { 16u64 };
-    let dynsym_section = section_by_type(elf::SHT_DYNSYM);
-    let (dynsym, dynsym_span, dynsym_table) = match dynsym_section {
-        None => (Vec::new(), (0, 0), RangedTable::Absent),
-        Some(section) => {
-            if section.entry_size != 0 && section.entry_size != stride {
-                return Err("dynamic symbol entry size mismatch".into());
-            }
-            fetch_span(&mut read_at, Some((section.offset, section.size)))?
-        }
-    };
-    let strtab_span_of = |section: &RangedSection| {
-        // A null link names no strings (the contiguous empty
-        // table), even if section 0 itself claims a span.
-        if section.link == 0 {
-            return Some((0, 0));
-        }
-        sections
-            .get(section.link as usize)
-            .map(|linked| (linked.offset, linked.size))
-    };
-    let (dynstr, dynstr_span, dynstr_table) = match dynsym_section.and_then(strtab_span_of) {
-        None if dynsym_section.is_none() => (Vec::new(), (0, 0), RangedTable::Absent),
-        None => return Err("dynamic symbol table links no string table".into()),
-        Some(span) => fetch_span(&mut read_at, Some(span))?,
-    };
-    let symtab_section = section_by_type(elf::SHT_SYMTAB);
-    let (symtab, symtab_span, symtab_table) = match symtab_section {
-        None => (Vec::new(), (0, 0), RangedTable::Absent),
-        Some(section) => {
-            if section.entry_size != 0 && section.entry_size != stride {
-                return Err("symbol entry size mismatch".into());
-            }
-            fetch_span(&mut read_at, Some((section.offset, section.size)))?
-        }
-    };
-    let (symtab_strtab, symtab_strtab_span, symtab_strtab_table) =
-        match symtab_section.and_then(strtab_span_of) {
-            None if symtab_section.is_none() => (Vec::new(), (0, 0), RangedTable::Absent),
-            None => return Err("symbol table links no string table".into()),
-            Some(span) => fetch_span(&mut read_at, Some(span))?,
-        };
-    // The section-name table for the raw-scan GOT checks, resolved
-    // like `object`'s section-strings index: none named (or none
-    // resolvable) walks empty; an extended index reads section 0's
-    // link. A no-data section walks empty too. Over-cap and short
-    // spans truncate into the contiguous fallback (the contiguous
-    // empty-slice verdict decides there), never into an error here.
-    let shstrndx = half_at(&ehdr, layout.o_shstrndx).unwrap_or(0);
-    let shstrtab_index = if shstrndx == 0 {
-        None
-    } else if shstrndx == 0xffff {
-        sections.first().and_then(|zero| {
-            let link = zero.link;
-            (link != 0 && (link as usize) < sections.len()).then_some(link as usize)
-        })
+        header.parse_table(&table)?
     } else {
-        ((shstrndx as usize) < sections.len()).then_some(shstrndx as usize)
+        Vec::new()
     };
-    let (shstrtab, _shstrtab_span, shstrtab_table) = match shstrtab_index
-        .and_then(|index| sections.get(index))
-        .filter(|section| section.section_type != elf::SHT_NOBITS)
-        .map(|section| (section.offset, section.size))
-    {
-        None if !sections.is_empty() && shstrtab_index.is_none() => {
-            // No resolvable name table with sections present: the
-            // span marks truncated and the raw-scan gate declines to
-            // the contiguous fallback, which walks with empty names.
-            // Decline-before-walk is defense in depth (the oracle
-            // pins the equivalence either way); typeless R1f
-            // consumers never read the name table.
-            (Vec::new(), (0, 0), RangedTable::Truncated)
+    let mut tables = requests::Tables::new(header, programs, sections);
+    while let Some((part, span)) = tables.next()? {
+        let (bytes, complete) = fetch_range(&mut read_at, span.offset, span.size, span.cap)?;
+        if part == requests::Part::Interpreter && !complete {
+            let _ = pin.check(file)?;
+            return Err("malformed PT_INTERP file range".into());
         }
-        None => (Vec::new(), (0, 0), RangedTable::Absent),
-        Some(span @ (off, len)) => {
-            if off.checked_add(len).is_none() {
-                (Vec::new(), span, RangedTable::Truncated)
-            } else {
-                fetch_span(&mut read_at, Some(span))?
-            }
-        }
-    };
-    let (dynamic_bytes, dynamic_complete) = match dynamic_range {
-        None => (Vec::new(), true),
-        Some((off, len)) => fetch_range(&mut read_at, off, len, RANGED_DYNAMIC_BYTES)?,
-    };
-    let dynamic_len = dynamic_range.map(|(_, len)| len).unwrap_or(0);
-    let dynamic_table = match dynamic_range {
-        None => RangedTable::Absent,
-        Some((_, len)) if len > RANGED_DYNAMIC_BYTES => RangedTable::Truncated,
-        Some(_) if dynamic_complete => RangedTable::Complete,
-        // Short of the claim: torn or corrupt — the pin below
-        // decides, with the symbol spans.
-        Some(_) => RangedTable::Complete,
-    };
-    let dynamic_short =
-        dynamic_range.is_some() && dynamic_len <= RANGED_DYNAMIC_BYTES && !dynamic_complete;
-    let interp = match interp_range {
-        None => Vec::new(),
-        Some((off, len)) => {
-            if len == 0 || len > MAX_INTERPRETER_BYTES as u64 {
-                return Err(format!(
-                    "PT_INTERP length {len} is outside 1..={MAX_INTERPRETER_BYTES}"
-                ));
-            }
-            let (bytes, complete) = fetch_range(&mut read_at, off, len, len)?;
-            if !complete {
-                // The pin below tells a torn read from bytes claimed
-                // past EOF; either way this fetch cannot complete.
-                let _ = pin.check(file)?;
-                return Err("malformed PT_INTERP file range".into());
-            }
-            bytes
-        }
-    };
+        tables.push(span, bytes);
+    }
     let _ = pin.check(file)?;
-    // Short of a span with a matching pin claimed bytes past EOF —
-    // corruption, exactly as the contiguous parse refuses
-    // out-of-range tables. Over-cap spans stay truncated (doubt).
-    for (bytes, (_, want)) in [
-        (&dynsym, dynsym_span),
-        (&dynstr, dynstr_span),
-        (&symtab, symtab_span),
-        (&symtab_strtab, symtab_strtab_span),
-    ] {
-        if (bytes.len() as u64) < want.min(RANGED_SYMBOL_SPAN_BYTES) {
-            return Err("symbol table extends past end of file".into());
-        }
-    }
-    if dynamic_short {
-        return Err("dynamic segment extends past end of file".into());
-    }
-    Ok(RangedElf {
-        class64,
-        abi,
-        loads,
-        dynamic_count,
-        sections,
-        dynamic_bytes,
-        has_dynamic_segment: dynamic_range.is_some(),
-        dynamic_table,
-        dynsym,
-        dynsym_span,
-        dynsym_table,
-        dynstr,
-        dynstr_span,
-        dynstr_table,
-        symtab,
-        symtab_table,
-        symtab_strtab,
-        symtab_strtab_table,
-        interp,
-        executable_ranges,
-        shstrtab,
-        shstrtab_table,
-        ehdr_len: layout.ehdr as u64,
-        phoff,
-        phdr_bytes: phnum.saturating_mul(phdr_size),
-        phnum,
-        file_len,
-    })
+    tables.finish()
 }
 
 /// Whether the raw-scan mirror may decide this fetch: every table
@@ -847,15 +534,26 @@ pub(crate) fn fetch_ranged_elf_with_proof(
         |file, bytes, offset| reader.borrow_mut()(file, bytes, offset),
         &pin,
     )?;
+    let probe = |offset: u64, len: usize| -> Option<Vec<u8>> {
+        agreement_probe_at(file, offset, len, &reader)
+    };
+    let proof = prove_tables(ranged, wanted, &probe, meter);
+    let _ = pin.check(file)?;
+    Ok(proof)
+}
+
+pub(crate) fn prove_tables(
+    ranged: RangedElf,
+    wanted: &[&str],
+    probe: &dyn Fn(u64, usize) -> Option<Vec<u8>>,
+    meter: &mut ProofMeter,
+) -> RangedProof {
     let walk = if wanted.is_empty() {
         crate::elf::ExportWalk::default()
     } else {
         ranged_export_walk(&ranged, wanted)
     };
-    let probe = |offset: u64, len: usize| -> Option<Vec<u8>> {
-        agreement_probe_at(file, offset, len, &reader)
-    };
-    let mut src = HashReads::probed(&probe, meter);
+    let mut src = HashReads::probed(probe, meter);
     let agree = ranged_dynamic_agreement(&ranged, &mut src);
     let names: Vec<&str> = walk.exports.iter().map(|(name, _)| name.as_str()).collect();
     // An empty find holds vacuously (no spend); otherwise a failed
@@ -863,13 +561,12 @@ pub(crate) fn fetch_ranged_elf_with_proof(
     // decides, so no second parse pays.
     let resolved =
         names.is_empty() || (agree && ranged_found_exports_resolve(&ranged, &names, &mut src));
-    let _ = pin.check(file)?;
-    Ok(RangedProof {
+    RangedProof {
         ranged,
         walk,
         agree,
         resolved,
-    })
+    }
 }
 
 /// One agreement hash read: the exact bounded request through the

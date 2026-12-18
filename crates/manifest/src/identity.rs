@@ -6,11 +6,8 @@
 //! retained as producer-supplied evidence. Non-ELF/unreadable input is
 //! explicitly not reusable.
 //!
-//! v0.8.0: no per-object size cap remains. Identity reads the file once
-//! through the caller's reader and parses from those bytes (never a
-//! mapping: watched files must not be mapped); any remaining allowance
-//! is enforced incrementally by the caller's reader as a time/progress
-//! budget with a named gap, never as a size refusal.
+//! Use the same settled bytes for identity and parsing. Watched files
+//! must not be mapped. The reader enforces allowances incrementally.
 
 #[cfg(feature = "identify")]
 use object::Object as _;
@@ -365,19 +362,19 @@ pub fn inspect_file_with_reader_exporting(
     reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
     wanted: &[&str],
 ) -> Result<InspectedObject, String> {
-    // One bounded read through the caller's reader (which charges its
-    // own time/progress budget and reports read failures): the digest
-    // and the parse share these bytes, so read errors keep their
-    // historical precedence over parse errors below. Never a mapping:
-    // files the instance hooks already watch must not be mapped by the
-    // observer, and a truncation landing mid-parse must surface a
-    // catchable error, never SIGBUS. Callers keep their pin-before/after
-    // discipline around this call. The digest streams over the same
-    // chunks the parse accumulates, so no second pass reads the file.
+    // Digest and parse use the same bytes. Complete the read before
+    // parsing to retain read-error precedence and the caller's bracket.
     let (data, digest) = read_object_bytes_with_digest(file, reader)?;
-    // The shared validated parse: corrupt segment ranges refuse here, before
-    // the export walk below; the executable ranges arrive validated with it.
-    let (object, abi, executable_ranges) = classified_validated_object(&data)?;
+    inspect_settled(&data, digest, wanted)
+}
+
+#[cfg(feature = "identify")]
+pub(crate) fn inspect_settled(
+    data: &[u8],
+    digest: [u8; 32],
+    wanted: &[&str],
+) -> Result<InspectedObject, String> {
+    let (object, abi, executable_ranges) = classified_validated_object(data)?;
     let sha256 = hex(&digest);
     let identity = identify_parsed_object(&object, &sha256);
     let walk = if wanted.is_empty() {

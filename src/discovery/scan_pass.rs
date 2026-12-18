@@ -2228,12 +2228,18 @@ impl ScanPassOwner {
         }
     }
 
-    /// The pass work allowance for own-spend scheduling: a member whose
-    /// own turn spent this much while tripping a budget stop is the hog
-    /// that actually spent the window, not an inherited-shortage victim.
-    /// No new constant: the existing per-pass bound is the threshold, so
-    /// uniform members (about 1/250 of the window) never accrue on spend
-    /// alone.
+    /// Limit a resumable debit to the current pass. charge_work still
+    /// decides admission, including a real shortfall at zero remaining.
+    pub(super) fn file_work_slice(&self, wanted: u64) -> u64 {
+        let spent = self
+            .active_window
+            .as_ref()
+            .map_or(self.work_units, |w| w.work_units);
+        wanted.min(self.work_allowance().saturating_sub(spent).max(1))
+    }
+
+    /// A member that spent the full allowance tripping a stop is
+    /// responsible for it. A member inheriting a shortage is not.
     pub(crate) fn work_allowance_for_scheduling(&self) -> u64 {
         self.work_allowance()
     }
@@ -2484,18 +2490,7 @@ impl ScanPassOwner {
         if !self.collection_checkpoint(1) {
             return 0;
         }
-        if matches!(self.policy, DiscoveryPolicy::Inventory(_)) && self.active_scan.is_none() {
-            return 0;
-        }
-        let allowed = self
-            .remaining_window_io()
-            .unwrap_or(0)
-            .try_into()
-            .map_or(usize::MAX, |left| wanted.min(left));
-        if allowed == 0 && wanted != 0 && matches!(self.policy, DiscoveryPolicy::Inventory(_)) {
-            self.set_scan_stop(IO_CEILING_REASON);
-        }
-        allowed
+        self.file_allowance(None, wanted)
     }
 
     /// Admits one decoded table's entries against the window
@@ -2747,10 +2742,17 @@ impl ScanPassOwner {
         if !self.collection_checkpoint(1) {
             return 0;
         }
-        if matches!(self.policy, DiscoveryPolicy::Inventory(_)) && self.active_scan.is_none() {
+        self.file_allowance(Some(operation_bytes), wanted)
+    }
+
+    /// The staged reader buys the checkpoint in its native permit.
+    /// Only pin hashing omits the per-operation leg.
+    pub(super) fn file_allowance(&mut self, moved: Option<u64>, wanted: usize) -> usize {
+        if !self.may_mutate_retained_state() {
             return 0;
         }
-        let operation_left = self.limits.per_object_bytes.saturating_sub(operation_bytes);
+        let operation_left =
+            moved.map_or(u64::MAX, |n| self.limits.per_object_bytes.saturating_sub(n));
         let capture_left = self.remaining_window_io().unwrap_or(0);
         let allowed = wanted.min(
             operation_left

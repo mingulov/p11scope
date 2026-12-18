@@ -105,6 +105,20 @@ fn raw_scan_tables_past_retention(file: &std::fs::File, retention: u64) -> bool 
     !raw_scan_spans_within(&shdrs, retention)
 }
 
+/// A short prefix of a possible GOT name cannot clear an anchor.
+/// Synchronous callers retain their old positive-match policy. The
+/// staged reader also requires a decisive answer for every lookup.
+pub(crate) fn got_name(bytes: &[u8]) -> Option<bool> {
+    let names: [&[u8]; 2] = [b".got\0", b".got.plt\0"];
+    if names.iter().any(|name| bytes.starts_with(name)) {
+        Some(true)
+    } else if names.iter().any(|name| name.starts_with(bytes)) {
+        None
+    } else {
+        Some(false)
+    }
+}
+
 /// The raw scan's refusal for `PT_LOAD`s that overlap or wrap: the
 /// anchor exclusions cannot name one mapping, so the facts doubt.
 pub const LOADER_LAYOUT_REFUSAL: &str =
@@ -211,14 +225,14 @@ pub(crate) fn raw_scan_facts_from_bytes_with_names(
                     match read(off, 9) {
                         Some(bytes) => {
                             positioned_moved = positioned_moved.saturating_add(bytes.len() as u64);
-                            bytes.starts_with(b".got\0") || bytes.starts_with(b".got.plt\0")
+                            got_name(&bytes) == Some(true)
                         }
                         None => false,
                     }
                 } else {
-                    names.get(sh_name as usize..).is_some_and(|name| {
-                        name.starts_with(b".got\0") || name.starts_with(b".got.plt\0")
-                    })
+                    names
+                        .get(sh_name as usize..)
+                        .is_some_and(|name| got_name(name) == Some(true))
                 }
             };
             let mut got_checks = 0u64;
@@ -422,7 +436,7 @@ pub(crate) fn raw_scan_facts_from_ranged(
         let got = kind == elf::SHT_PROGBITS
             && names
                 .get(section.name as usize..)
-                .is_some_and(|name| name.starts_with(b".got\0") || name.starts_with(b".got.plt\0"));
+                .is_some_and(|name| got_name(name) == Some(true));
         let metadata = matches!(
             kind,
             elf::SHT_SYMTAB

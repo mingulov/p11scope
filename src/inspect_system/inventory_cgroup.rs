@@ -3,6 +3,8 @@
 //! Bounded cgroup transactions. Candidates schedule work; only borrowed
 //! transaction permits can authorize admission. Custody survives publication.
 
+pub(crate) mod files;
+
 use super::*;
 use crate::discovery::engine::sweep_process_maps_with;
 use crate::discovery::scan::{CollectionWork, MapsReadLimits};
@@ -79,8 +81,7 @@ impl From<CollectionOutcome> for ScopedCollectionOutcome {
     }
 }
 
-/// Coordinator-owned job freshness. It detects witnessed EXEC even while a
-/// job is outside the coordinator; exhaustion never wraps into old authority.
+/// The coordinator's non-wrapping EXEC fence follows dispatched work.
 #[derive(Clone, Default)]
 pub(crate) struct CgroupFence(Arc<AtomicU64>);
 #[derive(Clone)]
@@ -289,9 +290,9 @@ fn original_matches(member: &MemberTransaction) -> bool {
         && read_exe_identity(member.original.pid()) == generation.exe
 }
 
-/// The job owns its continuation and immutable scan policy. Cg4 moves this
-/// into one worker and returns the continuation only after publication.
+/// The job owns its continuation and immutable scan policy.
 pub(crate) struct CgroupCollectRequest {
+    pub(crate) files: Option<files::Loan>,
     pub(crate) root: Arc<File>,
     pub(crate) fence: CgroupJobFence,
     pub(crate) state: CgroupWalkState,
@@ -309,14 +310,10 @@ pub(crate) struct CgroupCollectRequest {
     /// work units bump it and a past-deadline wait can tell a
     /// progressing walk from a wedged one.
     pub(crate) progress: crate::scope::inventory_cgroup::CollectionProgress,
-    /// Test seam: one gap per reason, appended to every scanned
-    /// member, so call-site tests can drive the transaction fold
-    /// through the real collect path. Always empty in production.
+    /// Inject member gaps at the real transaction fold.
     #[cfg(test)]
     pub(crate) scripted_member_gaps: Vec<String>,
-    /// Test seam: when set, the scripted gaps above attach only to
-    /// this member, so a call-site test can hold one gapped member
-    /// beside a healthy one. Always `None` in production.
+    /// Optionally limit injected gaps to one member.
     #[cfg(test)]
     pub(crate) scripted_member_gaps_only: Option<u32>,
 }
@@ -329,6 +326,7 @@ pub(crate) const OPERATOR_STOP_PARTIAL_SCAN_GAP_SUBJECT: &str =
     "collection incomplete (stopped by operator)";
 
 pub(crate) struct CgroupCollection {
+    pub(crate) files: Option<files::Loan>,
     root: Arc<File>,
     state: CgroupWalkState,
     originals: BTreeMap<u32, MemberTransaction>,
@@ -348,8 +346,7 @@ pub(crate) struct CgroupCollection {
     observer: Option<crate::cgroup_stop_acceptance::Transaction>,
 }
 impl CgroupCollection {
-    /// Freezes this collection's stop state where its worker returned
-    /// (pass 0 only): a completed collection stays complete.
+    /// Freeze the stop state at pass-0 worker return.
     pub(crate) fn freeze_worker_return(&self) {
         self.work.freeze_at_return();
     }
@@ -397,9 +394,7 @@ impl CgroupCollection {
     pub(crate) fn member_pids(&self) -> impl Iterator<Item = u32> + '_ {
         self.originals.keys().copied()
     }
-    /// The walk's record of `pid`: `None` when the walk did not pin it,
-    /// else its recorded start time (`None` when unreadable). A point
-    /// lookup, so a prune asking per cursor never re-walks the members.
+    /// Per-pid lookup of the walk's optional start time.
     pub(crate) fn member_start_time(&self, pid: u32) -> Option<Option<u64>> {
         self.originals
             .get(&pid)
@@ -795,11 +790,7 @@ impl CgroupCollection {
         let outcome = self.outcome();
         (self.state, outcome)
     }
-    /// Take the file-derived facts this pass read, leaving its budget
-    /// without them. The coordinator keeps the bundle for the next cgroup
-    /// pass; every entry carries the opened file's identity and pin, so
-    /// an unchanged file is reused with no reads and a changed file is
-    /// read again. Empty when the collection never scanned.
+    /// Reusable file facts remain separate from job-scoped leases.
     pub(crate) fn take_retained_file_facts(&mut self) -> crate::discovery::scan::RetainedFileFacts {
         self.collection
             .as_mut()
@@ -810,8 +801,7 @@ impl CgroupCollection {
     pub(crate) fn used_work(&self) -> usize {
         self.work.budget.lock().unwrap().used.units
     }
-    /// Test-only: every deep-scan gap this collection recorded, as
-    /// `(pid, subject, reason)`, before any commit fold.
+    /// Every (pid, subject, reason) before folding.
     #[cfg(test)]
     pub(crate) fn member_gaps_for_test(&self) -> Vec<(u32, String, String)> {
         let Some(collection) = &self.collection else {
@@ -1150,13 +1140,14 @@ pub(crate) fn collect_with(
     // pass cannot starve them. Without unfinished cursors a no-op.
     budget.order_pids_for_resume(&mut selected);
     let mut noise = DiscoveryNoiseAggregator::default();
-    // The cgroup run owns its table across members, like the
-    // system/pid runs own theirs.
-    let mut handles = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES);
-    // Hold the count manifests' rows before the member scans below
-    // can take them: without the reservation a full table would
-    // starve the Trusted manifest pins.
-    reserve_count_manifest_rows(&mut handles, &request.count_manifests, &budget);
+    let mut local = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES);
+    let handles = match request.files.as_mut() {
+        Some(loan) => loan.begin(&work, &request.count_manifests, &budget),
+        None => {
+            reserve_count_manifest_rows(&mut local, &request.count_manifests, &budget);
+            &mut local
+        }
+    };
     let mut members = Vec::new();
     for pid in &selected {
         checkpoint(CollectionStage::DeepScan);
@@ -1176,7 +1167,7 @@ pub(crate) fn collect_with(
                 &mut noise,
                 started,
                 before,
-                &mut handles,
+                handles,
                 false,
             )
         });
@@ -1240,7 +1231,7 @@ pub(crate) fn collect_with(
         &request.count_manifests,
         request.prearm_prior.0,
         request.prearm_prior.1,
-        &mut handles,
+        handles,
         false,
     );
     if collection.budget.stopped_reason().is_some() && outcome == ScopedCollectionOutcome::Complete
@@ -1306,8 +1297,15 @@ pub(crate) fn collect_with(
             }
         }
     }
-    progress!("p11scope: collector {}", handles.diagnostic_line());
+    progress!(
+        "p11scope: collector {}",
+        request
+            .files
+            .as_ref()
+            .map_or_else(|| local.diagnostic_line(), files::Loan::diagnostic)
+    );
     CgroupCollection {
+        files: request.files,
         root: request.root,
         state: request.state,
         originals: pinned,
@@ -1790,6 +1788,7 @@ mod tests {
 
     fn request(root: Arc<File>) -> CgroupCollectRequest {
         CgroupCollectRequest {
+            files: None,
             root,
             fence: CgroupFence::default().issue(),
             state: CgroupWalkState::default(),
@@ -2239,6 +2238,7 @@ mod tests {
             CgroupFence::default().issue(),
         );
         CgroupCollection {
+            files: None,
             root,
             state: CgroupWalkState::default(),
             originals: BTreeMap::new(),

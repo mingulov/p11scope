@@ -68,9 +68,10 @@ and baseline test counts are acceptance criteria.
 Round 1 provided the [eight ordinary oracles](../../../src/discovery/scan/tests/data_windows.rs)
 and a private getter diagnostic. Round 2 proposed this design.
 The round 3 and 4 design reviews change no code. The numbers 3–9 below are
-implementation milestones. The controller authorized 3.0 through 3.1a
-beside the released v0.8.1 tree. Recheck the comparison at CK. No
-production activation moves forward. The existing
+implementation milestones. The controller authorized 3.0 through 3.2
+beside the released v0.8.1 tree. Use the existing manifest ELF owner
+until B3 moves it. The joined ELF crate is an entry condition for
+3.3. Recheck the comparison at CK. No production activation moves forward. The existing
 crate-step lane IDs below retain their original numbers. Their first
 integration checkpoint belongs to v0.8.2.
 
@@ -407,15 +408,41 @@ facts transfer in `D/inventory_coordinator/window.rs:665–745` and
 (`src/inspect_system/inventory_cgroup.rs:82–117,379–417`).
 Replace the demand of each phase once, clamp only available space and
 require both the issuing owner and the still-current job for leases.
-Design the real worker handoff at entry. In
-`collector_returns_only_current_leases` drive three real take/return
-cycles, constant then zero and oversized demand, overlapping holds on
-a shared pin, waits, cancellation, dropped pins and a distinct follower.
-Assert exact rows, holds, debits and closes. Invalidate between issue and
-return with the same root. Refuse before lending or promoting, report loss
-and close once. Swap equal local numbers across owners and exhaust the
-last generation. Repeated reservation, subtraction after saturation,
-owner-only validation, wrap or panic must each fail.
+
+**Gate I design.** Keep continuity opt-in until 7.3. A coordinator
+that opts in owns one table beside its retained facts. Take both only
+after scope and policy validation. Move the table into the same worker
+closure as the request. The worker uses that table for count and member
+filing and returns it in the collection. The coordinator accepts a
+single return for the outstanding ticket. A second request cannot
+manufacture new capacity during the loan. A discarded job releases
+its files and leaves a detectable lost ticket. A one-shot collector
+keeps its existing per-pass table.
+
+Keep the count manifest, semantic manifest and pre-arm demands
+separate. Replace each phase’s outstanding demand, including zero.
+Subtract the demands from availability with saturation there alone.
+Prune dead rows before evaluating new demand. Reconcile only the excess
+unfinished rows when demand grows, preserve the oldest work and record
+each cancelled subject as a lost reservation. A confirmed share spends
+one row regardless of how many phases use it. Use cumulative admission
+counters for the original open and report pass deltas.
+
+Bind the ticket to the coordinator and the issued job fence. Check
+both at return and before reuse, including a parked job invalidated
+between passes. Check cancellation and freshness around every loan
+and before promotion. Reject stale work even under an identical root.
+Close once and report the loss while retaining independently validated
+file facts. Row identifiers and the job fence retire on exhaustion.
+Do not infer authority from a row number, an FD number or a nonce.
+
+`collector_returns_only_current_leases` runs the real collector and
+publication boundary. Assert three unchanged passes, replacement by
+zero and oversized demand, shared trusted holds, exact deltas, waits,
+closes and the first distinct follower. Kill repeated addition, early
+clamping, owner-only return, unchecked reuse, exchanged tickets with
+equal local counters and both exhaustion errors separately. Require
+the loss and close before another borrow can run.
 
 **Files** — B3 successors of `E/{elf,elf_tables,elf_snapshot,elf_rawscan,ranged,ranged_walk,io_capped}.rs`,
 the B4 held-read and EOF owners, `S/{cache,budget,cache/proof_charge}.rs`,

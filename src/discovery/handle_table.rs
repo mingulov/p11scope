@@ -3,6 +3,7 @@
 //! One bounded handle table per lane. Proven and pending files
 //! occupy the same seats. Only proved residents can lend a file.
 
+mod holds;
 #[cfg_attr(not(test), expect(dead_code, reason = "staged scan input"))]
 pub(crate) mod pending;
 
@@ -32,8 +33,8 @@ pub(crate) struct ProvenKey {
     sha256: String,
     /// `file_inodes_are_unique` at prove time.
     unique: bool,
-    /// Nonzero iff non-dedupable; never matches a lookup.
-    nonce: u64,
+    /// Only lendable keys can match. RowId distinguishes private copies.
+    private: bool,
 }
 
 /// One filed file: a weak share of the resident fd plus the lender
@@ -194,6 +195,15 @@ pub(crate) struct TableStats {
     pub(crate) len: usize,
 }
 
+impl TableStats {
+    pub(crate) fn diagnostic_line(self, cap: usize) -> String {
+        format!(
+            "handle table: {}/{} rows (admits {}, shares {}, defers {}, prunes {})",
+            self.len, cap, self.admits, self.shares, self.defers, self.prunes
+        )
+    }
+}
+
 /// Where the pin path files one worker-proven pin: a table row
 /// through the single acquire step, no row, or a probe-local scratch
 /// dropped at return.
@@ -219,14 +229,8 @@ pub(crate) struct HandleTable {
     /// Live rows per maps key: the pre-open fast path's routing index.
     maps_live: BTreeMap<ObjectKey, usize>,
     cap: usize,
-    /// Rows held aside for trusted inputs: scans admit into
-    /// `cap - reserved` while trusted pinning admits into `cap`.
-    /// Additive across phases (the coordinator lane overlaps its
-    /// manifest and pre-arm windows); each phase releases its own
-    /// share, so the pool never strands rows.
-    reserved: usize,
+    holds: holds::Holds,
     next_row: RowId,
-    next_nonce: u64,
     admits: u64,
     shares: u64,
     defers: u64,
@@ -240,9 +244,8 @@ impl HandleTable {
             rows: BTreeMap::new(),
             maps_live: BTreeMap::new(),
             cap,
-            reserved: 0,
+            holds: holds::Holds::default(),
             next_row: 0,
-            next_nonce: 1,
             admits: 0,
             shares: 0,
             defers: 0,
@@ -267,6 +270,12 @@ impl HandleTable {
         meta: &EntryMeta,
         seat: Seat,
     ) -> AcquireOutcome {
+        if let Seat::Fresh(reason) = seat
+            && self.check_job().is_err()
+        {
+            self.defers = self.defers.saturating_add(1);
+            return AcquireOutcome::Deferred(reason);
+        }
         let (key, dedupable) = self.derive_key(meta, &file);
         if dedupable && let Some((id, resident, resident_mapped)) = self.lookup_share(&key, meta) {
             self.shares = self.shares.saturating_add(1);
@@ -282,8 +291,12 @@ impl HandleTable {
                 if !self.make_room(reason) {
                     return AcquireOutcome::Deferred(reason);
                 }
+                let Some(id) = self.try_row() else {
+                    self.defers = self.defers.saturating_add(1);
+                    return AcquireOutcome::Deferred(reason);
+                };
                 self.admits = self.admits.saturating_add(1);
-                self.alloc_row()
+                id
             }
         };
         AcquireOutcome::Held(self.insert_row(id, key, file, meta))
@@ -310,10 +323,9 @@ impl HandleTable {
                 };
             }
         }
-        // A bare handle carries no proven meta: file it under a fresh
-        // nonce key that never matches a lookup, like any non-dedupable.
-        let key = self.nonce_key_for(existing.arc());
-        let id = self.alloc_row();
+        // A bare handle has no proof. Only this test helper can mint one.
+        let key = Self::bare_key(existing.arc());
+        let id = self.try_row().expect("fixture row id exhausted");
         self.maps_live
             .entry(key.maps)
             .and_modify(|live| *live = live.saturating_add(1))
@@ -381,34 +393,11 @@ impl HandleTable {
         self.cap
     }
 
-    /// Hold `rows` aside for trusted inputs (additive, saturating at
-    /// the cap). Scans admitted afterwards see a smaller table until
-    /// the matching [`HandleTable::release_rows`].
-    pub(crate) fn reserve_rows(&mut self, rows: usize) {
-        self.reserved = self.reserved.saturating_add(rows).min(self.cap);
-    }
-
-    /// Return `rows` of reservation to scan admission (saturating).
-    /// Each phase releases its own share when its trusted pins filed.
-    pub(crate) fn release_rows(&mut self, rows: usize) {
-        self.reserved = self.reserved.saturating_sub(rows);
-    }
-
-    /// What scans (initial, live, learned) admit into: the cap minus
-    /// the trusted reservation. Trusted inputs admit into the cap.
-    pub(crate) fn scan_cap(&self) -> usize {
-        self.cap.saturating_sub(self.reserved)
-    }
-
     /// One-line stderr diagnostic (`-v`/timing only, never stdout or
     /// JSON): live rows against the cap plus cumulative filing
     /// counters. The caller supplies the `p11scope: ...` prefix.
     pub(crate) fn diagnostic_line(&self) -> String {
-        let stats = self.stats();
-        format!(
-            "handle table: {}/{} rows (admits {}, shares {}, defers {}, prunes {})",
-            stats.len, self.cap, stats.admits, stats.shares, stats.defers, stats.prunes
-        )
+        self.stats().diagnostic_line(self.cap)
     }
 
     /// Test-only cap override (the `library_handle_cap_for_test` seam,
@@ -500,9 +489,9 @@ impl HandleTable {
 
     /// Route one proven pin: its table key plus whether it may share.
     /// Empty-digest, non-unique, `pre_copy_up` and `collapsed` pins
-    /// take a fresh nonzero nonce, skip the lookup and insert-or-defer
+    /// take a private key, skip the lookup and insert-or-defer
     /// on their own row. An unreadable fstat fails closed the same way.
-    fn derive_key(&mut self, meta: &EntryMeta, file: &std::fs::File) -> (ProvenKey, bool) {
+    fn derive_key(&self, meta: &EntryMeta, file: &std::fs::File) -> (ProvenKey, bool) {
         use std::os::unix::fs::MetadataExt as _;
         let identity = file.metadata().ok().map(|metadata| FileIdentity {
             dev: metadata.dev(),
@@ -513,13 +502,6 @@ impl HandleTable {
             && meta.unique
             && !meta.pre_copy_up
             && !meta.collapsed;
-        let nonce = if dedupable {
-            0
-        } else {
-            let nonce = self.next_nonce;
-            self.next_nonce = self.next_nonce.wrapping_add(1).max(1);
-            nonce
-        };
         let key = ProvenKey {
             maps: meta.raw.key,
             file: identity.unwrap_or(FileIdentity {
@@ -529,7 +511,7 @@ impl HandleTable {
             pin: meta.pin,
             sha256: meta.sha256.clone(),
             unique: meta.unique,
-            nonce,
+            private: !dedupable,
         };
         (key, dedupable)
     }
@@ -582,10 +564,6 @@ impl HandleTable {
         }
     }
 
-    fn alloc_row(&mut self) -> RowId {
-        self.try_row().expect("handle-table row id overflow")
-    }
-
     fn try_row(&mut self) -> Option<RowId> {
         let id = self.next_row;
         // `RowId::MAX` is the untabled marker: no row ever takes it.
@@ -596,17 +574,15 @@ impl HandleTable {
         Some(id)
     }
 
-    /// A fresh nonce key for a bare handle (test-only filing): the live
+    /// A private key for a bare handle (test-only filing): the live
     /// fstat identity under a zero maps key, never matching a lookup.
     #[cfg(test)]
-    fn nonce_key_for(&mut self, file: &Arc<std::fs::File>) -> ProvenKey {
+    fn bare_key(file: &Arc<std::fs::File>) -> ProvenKey {
         use std::os::unix::fs::MetadataExt as _;
         let identity = file.metadata().ok().map(|metadata| FileIdentity {
             dev: metadata.dev(),
             ino: metadata.ino(),
         });
-        let nonce = self.next_nonce;
-        self.next_nonce = self.next_nonce.wrapping_add(1).max(1);
         ProvenKey {
             maps: ObjectKey {
                 device: p11scope_manifest::maps::Device { major: 0, minor: 0 },
@@ -620,7 +596,7 @@ impl HandleTable {
                 .expect("adopt_existing stats a live handle"),
             sha256: String::new(),
             unique: false,
-            nonce,
+            private: true,
         }
     }
 }

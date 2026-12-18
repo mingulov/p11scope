@@ -23095,8 +23095,8 @@ mod tests {
         })
     }
 
-    /// Shared-raw scrub, stale-claim site: a view that filed a raw and
-    /// then refused it, with a fresh peer sharing the raw, loses its own
-    /// claim on the object with its custody row. The peer keeps both.
+    /// A refused shared raw loses this claim and custody row.
+    /// The peer keeps both.
     mod refusal_shield;
+    mod stale_view;
 }

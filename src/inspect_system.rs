@@ -26,8 +26,7 @@
 //! scan-level losses appear as `skipped[]` (real gaps) or `notes[]`
 //! (verified absence), never as phantom modules.
 
-use crate::attach::Scope;
-use crate::attach::monotonic_ns;
+use crate::attach::{Scope, monotonic_ns};
 use crate::discovery::caller_registry::{ExeIdentity, read_exe_identity};
 use crate::discovery::engine::{
     MAX_SCAN_PIDS, capture_manifest_object_key, parse_manifest_text, retarget_to_pins, scope_pids,
@@ -343,7 +342,8 @@ impl IdentityChecks for ScriptedIdentityChecks {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    mod collector_hold_tests;
     use super::{
         IdentityNumbering, IdentityRunShared, IdentityShared, IdentityUnavailable,
         LiveIdentityChecks, PassAttempt, ProbeDir, ScriptedIdentityChecks, apply_kernel_fallback,
@@ -604,7 +604,7 @@ mod tests {
 
     /// A 1-object count-manifest document over a real file, modeled on
     /// identity's `count_manifest_file` helper.
-    fn count_manifest_doc() -> (tempfile::TempDir, std::path::PathBuf) {
+    pub(crate) fn count_manifest_doc() -> (tempfile::TempDir, std::path::PathBuf) {
         use p11scope_manifest::manifest::*;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("count-object.so");

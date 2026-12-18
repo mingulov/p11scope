@@ -4,6 +4,9 @@
 //! The table owns the file. A single lease releases the reservation on
 //! every exit. A copied cursor retains neither the lease nor the file.
 
+mod collector;
+pub(crate) use collector::CancelledRow;
+
 use super::{
     AcquireOutcome, DeferredReason, EntryMeta, Filing, HandleTable, Held, MappedFile, ObjectKey,
     Pin, RowId, pin_of,
@@ -46,6 +49,14 @@ impl HandleTable {
         true
     }
 
+    /// Only opted-in lanes pay for the pending queue before the first open.
+    pub(crate) fn continuing(cap: usize) -> Self {
+        Self {
+            pending: Some(Box::default()),
+            ..Self::new(cap)
+        }
+    }
+
     pub(crate) fn next_pending(&mut self) -> Option<Lease> {
         self.pending.as_mut()?.ready.pop_front()
     }
@@ -68,6 +79,7 @@ pub(crate) enum Loss {
     Changed,
     Selection,
     Unparked,
+    Busy,
 }
 
 #[derive(Clone, Copy)]
@@ -153,10 +165,19 @@ type Live = Mutex<BTreeMap<RowId, Option<Arc<Row>>>>;
 #[derive(Debug, Default)]
 pub(super) struct PendingRows {
     live: Arc<Live>,
+    job: Option<collector::Current>,
     ready: VecDeque<Lease>,
 }
 
 impl PendingRows {
+    fn release(owner: &Live, id: RowId, close: impl FnOnce(Arc<Row>)) {
+        let row = owner.lock().unwrap().get_mut(&id).and_then(Option::take);
+        if let Some(row) = row {
+            close(row);
+            owner.lock().unwrap().remove(&id);
+        }
+    }
+
     pub(super) fn len(&self) -> usize {
         self.live.lock().unwrap().len()
     }
@@ -180,11 +201,7 @@ impl Lease {
     fn release_with(&self, close: impl FnOnce(Arc<Row>)) {
         if let Some(owner) = self.0.owner.upgrade() {
             let id = self.0.generation;
-            let row = owner.lock().unwrap().get_mut(&id).and_then(Option::take);
-            if let Some(row) = row {
-                close(row);
-                owner.lock().unwrap().remove(&id);
-            }
+            PendingRows::release(&owner, id, close);
         }
     }
 
@@ -303,6 +320,7 @@ impl ScanFiles<'_> {
         file: File,
         lower: Option<(u32, MappedFile)>,
     ) -> Result<Lease, Loss> {
+        self.table.check_job()?;
         req.check()?;
         let pin = pin_of(&file).map_err(|_| Loss::Changed)?;
         let row = Row {
@@ -330,6 +348,7 @@ impl ScanFiles<'_> {
         req: Request<'_>,
         open: impl FnOnce() -> Result<File, PinOutcome>,
     ) -> Result<Lease, Loss> {
+        self.table.check_job()?;
         req.check()?;
         self.check_fd(req)?;
         if !self.table.make_room(self.reason) {
@@ -363,6 +382,7 @@ impl ScanFiles<'_> {
         cursor: &Cursor,
         req: Request<'_>,
     ) -> Result<Arc<Row>, Loss> {
+        self.table.check_job()?;
         let pool = self.table.pending.as_ref().ok_or(Loss::Stale)?;
         if lease.0.generation != cursor.generation
             || !lease.0.owner.ptr_eq(&cursor.owner)
@@ -415,6 +435,7 @@ impl ScanFiles<'_> {
     ) -> Result<(Arc<Row>, T), Loss> {
         let row = self.checked(lease, cursor, req)?;
         let value = read(Input(&row.selected))?;
+        self.table.check_job()?;
         row.check(req)?;
         Ok((row, value))
     }
@@ -501,6 +522,7 @@ impl ScanFiles<'_> {
         let row = Arc::into_inner(row).ok_or(Loss::Stale)?;
         let stamp = row.selected.pin;
         let ProvedEntry { file, meta } = prove(row.selected, module).map_err(Loss::Pin)?;
+        self.table.check_job()?;
         req.check()?;
         if stamp != meta.pin || pin_of(&file).ok() != Some(stamp) {
             return Err(Loss::Changed);
@@ -526,9 +548,7 @@ pub(crate) struct Handoff {
 
 impl Handoff {
     pub(crate) fn take(table: HandleTable, budget: &mut CaptureWorkBudget) -> Result<Self, Loss> {
-        if let Some(pool) = &table.pending
-            && pool.len() != pool.ready.len()
-        {
+        if !table.all_parked() {
             return Err(Loss::Unparked);
         }
         Ok(Self {

@@ -437,8 +437,7 @@ pub(super) fn count_manifest_objects_for_reservation(
 /// pins take the table: member pins file through the same table, and
 /// a full table would otherwise starve the Trusted manifest pins
 /// below. The counts are advisory (the pin phase re-reads and gaps
-/// authoritatively); the table is per-pass, so the reservation dies
-/// with it — no release.
+/// authoritatively). Replace even an empty demand on a returning table.
 pub(super) fn reserve_count_manifest_rows(
     table: &mut HandleTable,
     paths: &[PathBuf],
@@ -448,7 +447,7 @@ pub(super) fn reserve_count_manifest_rows(
     for path in paths {
         rows = rows.saturating_add(count_manifest_objects_for_reservation(path, budget));
     }
-    table.reserve_rows(rows);
+    table.replace_count_demand(rows);
 }
 
 /// Validate explicit count inputs while the collection still owns its read

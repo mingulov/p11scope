@@ -571,11 +571,13 @@ class BpfKernelsContractTests(unittest.TestCase):
     def test_kernel_workflow_dedupes_push_and_pr_per_sha(self):
         # One group per commit: push and pull_request runs on the same
         # head SHA cancel each other instead of doubling the kernel
-        # matrix. No dispatch trigger, so no dispatch split. Pinned as
+        # matrix; schedule and dispatch runs get their own run-id group. Pinned as
         # exact text, not a live run.
         expected = (
             "concurrency:\n"
             "  group: bpf-kernels-${{ "
+            "(github.event_name == 'workflow_dispatch' || "
+            "github.event_name == 'schedule') && github.run_id || "
             "github.event.pull_request.head.sha || github.sha }}\n"
             "  cancel-in-progress: true\n"
         )

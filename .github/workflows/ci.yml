@@ -74,7 +74,7 @@ permissions:
 # trigger nothing. The dedupe job below still skips a same-SHA re-push
 # whose matrix already passed in a completed earlier run.
 concurrency:
-  group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.head.sha || github.sha }}
+  group: ci-${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.run_id || github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
 # The cargo-installed CI tools. Each version is read by both the install step
 # and its cache key, so a version bump can never be served an older binary.

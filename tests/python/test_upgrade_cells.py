@@ -6564,8 +6564,9 @@ class UpgradeWorkflowConcurrencyTests(unittest.TestCase):
             encoding="utf-8")
         expected = (
             "concurrency:\n"
-            "  group: upgrade-cells-${{ github.event_name == "
-            "'workflow_dispatch' && github.run_id || "
+            "  group: upgrade-cells-${{ "
+            "(github.event_name == 'workflow_dispatch' || "
+            "github.event_name == 'schedule') && github.run_id || "
             "github.event.pull_request.head.sha || github.sha }}\n"
             "  cancel-in-progress: true\n"
         )

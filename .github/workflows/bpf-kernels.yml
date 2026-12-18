@@ -64,7 +64,7 @@ permissions:
 # kernel matrix. This workflow has no dispatch trigger, so the group
 # needs no dispatch split.
 concurrency:
-  group: bpf-kernels-${{ github.event.pull_request.head.sha || github.sha }}
+  group: bpf-kernels-${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.run_id || github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
 # Tool versions, read by both the install step and the cache key (as in
 # ci.yml), so a version bump can never be served an older binary.

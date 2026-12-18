@@ -530,14 +530,70 @@ class DispatcherBehaviorTests(unittest.TestCase):
 
     def test_concurrency_groups(self):
         for name, group, cancel in (
-                ("ci.yml", "ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.head.sha || github.sha }}", True),
+                ("ci.yml", "ci-${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.run_id || github.event.pull_request.head.sha || github.sha }}", True),
                 ("privileged-tests.yml", "privileged-tests-${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.run_id || github.event.pull_request.head.sha || github.sha }}", True),
-                ("bpf-kernels.yml", "bpf-kernels-${{ github.event.pull_request.head.sha || github.sha }}", True),
-                ("upgrade-cells.yml", "upgrade-cells-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.head.sha || github.sha }}", True),
+                ("bpf-kernels.yml", "bpf-kernels-${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.run_id || github.event.pull_request.head.sha || github.sha }}", True),
+                ("upgrade-cells.yml", "upgrade-cells-${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.run_id || github.event.pull_request.head.sha || github.sha }}", True),
                 ("package-preview.yml", "package-preview-${{ github.ref }}", True),
                 ("split-proof.yml", "split-proof-${{ github.ref }}", True)):
             with self.subTest(workflow=name):
                 self.assertEqual(check_concurrency(name, group, cancel), [])
+
+
+# Every workflow whose cancel-in-progress group can see more than one
+# trigger family: (name, group prefix). Others are out of the class:
+# container-publish (no cancel), daily-full-dispatch and package-preview
+# (no push/PR trigger), split-proof (push only).
+CANCELLING_MULTI_TRIGGER = (
+    ("ci.yml", "ci-"),
+    ("privileged-tests.yml", "privileged-tests-"),
+    ("bpf-kernels.yml", "bpf-kernels-"),
+    ("upgrade-cells.yml", "upgrade-cells-"),
+)
+
+
+def evaluate_group(name, event, sha, run_id, pr_sha=""):
+    expr = (load(name).get("concurrency") or {}).get("group", "")
+    m = re.fullmatch(r"[a-z-]+-\$\{\{ (.*) \}\}", expr)
+    assert m, f"{name}: unexpected group shape {expr!r}"
+    py = (m.group(1).replace("||", " or ").replace("&&", " and ")
+          .replace("github.event_name", "EV").replace("github.run_id", "RID")
+          .replace("github.event.pull_request.head.sha", "PR")
+          .replace("github.sha", "SHA"))
+    assert not re.search(r"[A-Za-z_]+\.[A-Za-z_.]+", re.sub(r"'[^']*'", "", py)), py
+    value = eval(py, {"__builtins__": {}},
+                 {"EV": event, "RID": run_id, "PR": pr_sha, "SHA": sha})
+    return str(value)
+
+
+class ConcurrencyClassTests(unittest.TestCase):
+    def test_schedule_and_dispatch_never_cancel_push_or_pr(self):
+        sha = "a" * 40
+        for name, prefix in CANCELLING_MULTI_TRIGGER:
+            with self.subTest(workflow=name):
+                push = evaluate_group(name, "push", sha, "1")
+                self.assertEqual(push, sha)
+                self.assertEqual(
+                    evaluate_group(name, "pull_request", "merge", "2", sha),
+                    push)
+                for event in ("schedule", "workflow_dispatch"):
+                    own = evaluate_group(name, event, sha, "7")
+                    self.assertEqual(own, "7")
+                    self.assertNotEqual(own, push)
+                    self.assertNotEqual(
+                        own, evaluate_group(name, event, sha, "8"))
+
+    def test_class_table_covers_every_cancelling_multi_trigger_workflow(self):
+        covered = {name for name, _ in CANCELLING_MULTI_TRIGGER}
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            doc = load(path.name)
+            concurrency = doc.get("concurrency")
+            if not concurrency or concurrency.get("cancel-in-progress") is not True:
+                continue
+            triggers = set(doc.get(True) or {})
+            if triggers & {"push", "pull_request"} and len(triggers) > 1:
+                with self.subTest(workflow=path.name):
+                    self.assertIn(path.name, covered)
 
 
 if __name__ == "__main__":

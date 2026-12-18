@@ -2,16 +2,12 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! One per-pass budget owner for every scope and mode (admission owner 2).
 //!
-//! Every scope charges work and I/O through [`ScanPassOwner`], and every
-//! pass boundary renews through [`ScanPassOwner::end_pass`]: per-pass
-//! allowances, never a constant raise. A tripped nonzero work ceiling
-//! renews with a counted exhaustion and the refused tail retries first
-//! from the [`ResumeCursor`]; the Detailed I/O allowance renews
-//! silently (trips surface via member rows) and whole-file hashing
-//! carries its charged offset across passes; collection stops and
-//! zero caps never admit. [`CaptureWorkBudget`](super::scan::CaptureWorkBudget)
-//! keeps the retained caches, identity stores and disclosure tallies
-//! and delegates every budget interaction here.
+//! [`ScanPassOwner`] controls work and I/O for each scope. At
+//! [`ScanPassOwner::end_pass`], work exhaustion counts once and
+//! [`ResumeCursor`] retries the refused tail first. Detailed I/O
+//! renews silently. Zero caps and collection stops never admit.
+//! [`CaptureWorkBudget`](super::scan::CaptureWorkBudget) owns caches,
+//! identity stores and disclosure tallies.
 
 use super::scan::{
     ActiveInventoryWindow, BudgetDomain, COLLECTION_STOP_REASON, CollectionWork,
@@ -2244,7 +2240,7 @@ impl ScanPassOwner {
         self.work_allowance()
     }
 
-    fn io_allowance(&self) -> u64 {
+    pub(super) fn io_allowance(&self) -> u64 {
         match self.policy {
             DiscoveryPolicy::Inventory(_) => self
                 .active_window

@@ -50,7 +50,7 @@ impl Unproven {
 
     /// A retry hint only. The caller must buy a new attempt.
     pub(crate) fn interrupted(&self) -> bool {
-        self.0.kind() == io::ErrorKind::Interrupted
+        self.0.raw_os_error() == Some(libc::EINTR)
     }
 
     /// Permission was refused (`EACCES`/`EPERM`): for capability notes.
@@ -102,9 +102,37 @@ pub(crate) mod syscall_test {
     use super::NativeOp;
     use std::cell::{Cell, RefCell};
 
+    pub(crate) type Read = (u64, usize, Option<usize>);
+
     thread_local! {
+        static POSITIONED: RefCell<Option<Vec<Read>>> = const { RefCell::new(None) };
+        static SHORT: Cell<Option<usize>> = const { Cell::new(None) };
         static CALLS: RefCell<Vec<NativeOp>> = const { RefCell::new(Vec::new()) };
         static FAULT: Cell<Option<(NativeOp, u32, i32)>> = const { Cell::new(None) };
+    }
+
+    pub(crate) fn trace_reads() {
+        POSITIONED.replace(Some(Vec::new()));
+    }
+
+    pub(crate) fn take_reads() -> Vec<Read> {
+        POSITIONED.take().expect("trace_reads")
+    }
+
+    pub(crate) fn short_success(max: usize) {
+        SHORT.set(Some(max));
+    }
+
+    pub(super) fn positioned(offset: u64, wanted: usize, moved: Option<usize>) {
+        POSITIONED.with_borrow_mut(|reads| {
+            if let Some(reads) = reads {
+                reads.push((offset, wanted, moved));
+            }
+        });
+    }
+
+    pub(super) fn limit(wanted: usize) -> usize {
+        SHORT.take().unwrap_or(wanted).min(wanted)
     }
 
     /// Record one call of `op`; `Some(errno)` when an armed fault fires.
@@ -470,8 +498,18 @@ pub(crate) fn pread_once(
     // SAFETY: `fd` is a held open descriptor and `buf` is writable for
     // its length.
     let read = native(NativeOp::Pread, || unsafe {
-        libc::pread(fd, buf.as_mut_ptr().cast(), buf.len(), offset) as i64
+        #[cfg(test)]
+        let size = syscall_test::limit(buf.len());
+        #[cfg(not(test))]
+        let size = buf.len();
+        libc::pread(fd, buf.as_mut_ptr().cast(), size, offset) as i64
     });
+    #[cfg(test)]
+    syscall_test::positioned(
+        offset as u64,
+        buf.len(),
+        read.as_ref().ok().map(|n| *n as usize),
+    );
     Some(read.map(|count| count as usize).map_err(Unproven))
 }
 

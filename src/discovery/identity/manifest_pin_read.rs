@@ -64,6 +64,8 @@ pub(super) fn read_hash_chunk_with_resume(
     resume_key: Option<InspectedFileKey>,
     batch_spent: Option<&mut u64>,
 ) -> std::io::Result<usize> {
+    #[cfg(test)]
+    RESUME_READS.set(RESUME_READS.get() + 1);
     if let Some(reason) = budget.check_deadline_now() {
         return Err(std::io::Error::other(reason));
     }
@@ -528,4 +530,29 @@ pub fn pin_manifest_objects(m: &Manifest) -> Result<PinnedObjects, Vec<String>> 
             .collect()),
         Err(error) => Err(error.problems().to_vec()),
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static RESUME_READS:std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn resume_reads_for_test() -> u64 {
+    RESUME_READS.get()
+}
+
+#[cfg(test)]
+pub(crate) fn manifest_read_for_test(
+    file: &std::fs::File,
+    budget: &mut CaptureWorkBudget,
+    batch: &mut u64,
+) -> (InspectedFileKey, Result<InspectedObject, String>) {
+    let mapping = p11scope_manifest::identity::mapping_file_key(file).unwrap();
+    let pin = pin_of(file).unwrap();
+    let key = object_key(mapping);
+    (
+        InspectedFileKey::for_open_file(file, key.device, key.inode, pin).unwrap(),
+        inspect_count_manifest_file(file, pin, mapping, budget, batch),
+    )
 }

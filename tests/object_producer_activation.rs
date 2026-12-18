@@ -3387,6 +3387,14 @@ fn login_user_type_capture_uses_full_width_finite_policy() {
 /// three comment lines whose indentation the lexer keeps):
 /// 155782 B, measured with this same lexer on the integrated source;
 /// the previous pin matches its parent.
+/// Re-baselined for the getter read-site instrumentation (the only BPF
+/// source changes since the info-stash pin: `634fb48e0` adds the
+/// feature-gated `failed_read` sites, GETTER_READS map and getter-read
+/// failure helper, and `691a5e0b3` completes the atomic update blocks
+/// and removes the duplicate null attribution, plus their
+/// semantics-preserving tuple/result restructures and comment lines):
+/// 158834 B, measured with this same lexer on the integrated source;
+/// the previous pin matches its parent.
 #[test]
 fn strip_rust_prose_real_bpf_source_dump_stable() {
     use sha2::{Digest as _, Sha256};
@@ -3396,8 +3404,8 @@ fn strip_rust_prose_real_bpf_source_dump_stable() {
     assert_eq!(
         (stripped.len(), hex.as_str()),
         (
-            155782,
-            "3b206abe4c04f0ab83e7de39edb235100b5752f347646486ec91852e486cb6ed"
+            158834,
+            "04b92640b1c1c68645b8dc6ff4a7d2e89991a2a7242ca0a03b552a3c8ae5182a"
         ),
         "stripped BPF dump must stay byte-identical"
     );

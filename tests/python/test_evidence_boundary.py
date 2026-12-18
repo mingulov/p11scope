@@ -1042,6 +1042,19 @@ class InternalCountBoundaryTests(unittest.TestCase):
                     str(raised.exception),
                     "evidence-boundary: " + "; ".join(expected))
 
+    def test_layer_totals_extra_key_has_exact_error_path(self):
+        document = _count_internal_document()
+        document["layer_totals"]["zz_outer"] = 1
+        expected = [
+            "$.layer_totals: additional property 'zz_outer' is not allowed"]
+        self.assertEqual(
+            _boundary_validation_errors(CHECKER, document), expected)
+        with self.assertRaises(AssertionError) as raised:
+            CHECKER.require_typed_entry(document)
+        self.assertEqual(
+            str(raised.exception),
+            "evidence-boundary: " + "; ".join(expected))
+
     def test_row_internal_ceiling_has_exact_error_path(self):
         over = 1 << 64
         document = _count_internal_document(row_internal_calls=over)

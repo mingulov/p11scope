@@ -855,20 +855,47 @@ fn new_pass_admits_only_the_next_open_with_a_fresh_snapshot() {
     probe.check(2, 2);
 }
 
+mod reads;
+
 #[test]
 fn every_attempt_settles_once() {
-    use crate::discovery::scan::{ScanLimits, cache::read_raw_scan_facts_budgeted};
-    use crate::process::metered_io::{NativeOp, syscall_test};
-    let file = File::open("/bin/sh").unwrap();
-    let mut budget = CaptureWorkBudget::new(ScanLimits {
-        per_object_bytes: 1,
-        total_bytes: 1,
-    });
-    let trace = syscall_test::count();
-    let first = read_raw_scan_facts_budgeted(&file, &["C_GetFunctionList"], &mut budget);
-    assert!(first.is_err());
-    assert_eq!(
-        (syscall_test::since(trace), budget.attempted_io_bytes()),
-        (vec![NativeOp::Fstat, NativeOp::Pread], 1)
-    );
+    reads::one_byte();
+    reads::interruptions();
+    reads::denials();
 }
+
+#[test]
+fn zero_credit_finishes_only_exact_stable_eof() {
+    reads::stable_eof();
+}
+
+#[test]
+fn scan_pin_resumes_without_a_free_prefix_read() {
+    reads::digest();
+}
+
+#[test]
+fn scan_partial_cannot_advance_manifest() {
+    reads::independent();
+}
+
+mod screens;
+
+#[test]
+fn failed_got_name_cannot_authorize_anchor() {
+    screens::anchored();
+}
+
+#[test]
+fn fallback_resumes_without_new_allowance() {
+    screens::cut_fallback();
+}
+
+mod leased;
+
+#[test]
+fn pin_proof_does_not_read_the_file_again() {
+    leased::completed_pin();
+}
+
+mod retention;

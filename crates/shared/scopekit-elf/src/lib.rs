@@ -24,10 +24,12 @@
 //! in-tree caller, what it needs, and what its switch-over does.
 
 mod bounds;
+mod bytes;
 mod classify;
 mod error;
 mod exports;
 mod interp;
+mod layout;
 mod mapped;
 mod needed;
 mod snapshot;
@@ -41,6 +43,7 @@ pub use classify::{ElfAbi, SymbolFact, ValidatedObject, is_conventional_elf};
 pub use error::{ElfError, StrtabPhase};
 pub use exports::{ExportWalk, RawScanElfFacts};
 pub use interp::read_bounded_interpreter;
+pub use layout::{LayoutError, conventional_layout};
 pub use mapped::{
     needed_libraries, read_export_facts, read_export_facts_bounded, read_raw_scan_facts_bounded,
 };

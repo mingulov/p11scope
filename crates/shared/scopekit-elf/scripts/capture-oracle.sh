@@ -54,10 +54,12 @@ cp -r "$WORKTREE/third-party/src" "$SCRATCH/third-party/src"
 cp "$CRATE/tests/support/fixture.rs" "$SCRATCH/src/oracle_fixture.rs"
 cp "$CRATE/oracle/src/oracle_elf_needed.rs" "$SCRATCH/src/oracle_elf_needed.rs"
 cp "$CRATE/oracle/src/oracle_engine_elf.rs" "$SCRATCH/src/discovery/oracle_engine_elf.rs"
+cp "$CRATE/oracle/src/oracle_engine_layout.rs" "$SCRATCH/src/discovery/oracle_engine_layout.rs"
 cp "$CRATE/oracle/src/oracle_fanotify_elf.rs" "$SCRATCH/src/oracle_fanotify_elf.rs"
 cp "$CRATE/oracle/src/oracle_run_elf.rs" "$SCRATCH/src/oracle_run_elf.rs"
 printf '\n#[cfg(test)]\nmod oracle_fixture;\n#[cfg(test)]\nmod oracle_elf_needed;\n' >>"$SCRATCH/src/lib.rs"
 printf '\n#[cfg(test)]\n#[path = "oracle_engine_elf.rs"]\nmod oracle_engine_elf;\n' >>"$SCRATCH/src/discovery/engine.rs"
+printf '\n#[cfg(test)]\n#[path = "oracle_engine_layout.rs"]\nmod oracle_engine_layout;\n' >>"$SCRATCH/src/discovery/engine.rs"
 printf '\n#[cfg(test)]\n#[path = "oracle_fanotify_elf.rs"]\nmod oracle_fanotify_elf;\n' >>"$SCRATCH/src/fanotify.rs"
 printf '\n#[cfg(test)]\n#[path = "oracle_run_elf.rs"]\nmod oracle_run_elf;\n' >>"$SCRATCH/src/run.rs"
 fi
@@ -78,13 +80,14 @@ while [ "$run" -lt 3 ]; do
     echo "capture-oracle: run $run ORACLE lines: $(wc -l <"$out.oracle")"
     # Completeness: every suite must contribute its full case list, and
     # every line must be well-formed (a truncated stream fails here).
-    for suite in needed interp strtab launch loader_state; do
+    for suite in needed interp strtab launch loader_state layout; do
         case $suite in
             needed) want=35 ;;
             interp) want=34 ;;
             strtab) want=30 ;;
             launch) want=13 ;;
             loader_state) want=8 ;;
+            layout) want=3 ;;
         esac
         got=$(grep -c "^ORACLE|$suite|" "$out.oracle" || true)
         [ "$got" -eq "$want" ] || {
@@ -92,9 +95,9 @@ while [ "$run" -lt 3 ]; do
             exit 1
         }
     done
-    if grep -v "^ORACLE|\(needed\|interp\|strtab\|launch\|loader_state\)|[^|]*|[^|]*|[0-9a-f]*|\(OK\|ERR\)|" "$out.oracle" | grep -q .; then
+    if grep -v "^ORACLE|\(needed\|interp\|strtab\|launch\|loader_state\|layout\)|[^|]*|[^|]*|[0-9a-f]*|\(OK\|ERR\)|" "$out.oracle" | grep -q .; then
         echo "capture-oracle: run $run has malformed lines:" >&2
-        grep -v "^ORACLE|\(needed\|interp\|strtab\|launch\|loader_state\)|[^|]*|[^|]*|[0-9a-f]*|\(OK\|ERR\)|" "$out.oracle" | cut -c1-120 >&2
+        grep -v "^ORACLE|\(needed\|interp\|strtab\|launch\|loader_state\|layout\)|[^|]*|[^|]*|[0-9a-f]*|\(OK\|ERR\)|" "$out.oracle" | cut -c1-120 >&2
         exit 1
     fi
     if [ -n "$prev" ] && ! cmp -s "$prev" "$out.oracle"; then
@@ -106,7 +109,7 @@ done
 
 mkdir -p "$CORPUS"
 gcc_version=$(gcc --version | head -1)
-for suite in needed interp strtab launch loader_state; do
+for suite in needed interp strtab launch loader_state layout; do
     target="$CORPUS/$suite.txt"
     lines=$(grep "^ORACLE|$suite|" "$prev" | LC_ALL=C sort)
     count=$(printf '%s\n' "$lines" | grep -c "^ORACLE|")

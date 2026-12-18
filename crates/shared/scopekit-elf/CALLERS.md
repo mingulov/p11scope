@@ -2,292 +2,686 @@
 <!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
 # Caller inventory for `scopekit-elf`
 
-Base: `85a4fb307` (v0.7.2 code). "This job" is the section 6.2 row:
-ELF facts from a bounded reader — class, kind, interpreter, exported
-symbols, file offsets, build-id, needed libraries, loader symbol —
-ported from `crates/manifest/src/elf.rs` (the whole module) plus the
-in-`src/` ELF parsers: `read_elf_needed` (`src/discovery/elf_needed.rs`),
-`read_bounded_interpreter` and `loader_state_address`
-(`src/discovery/engine.rs`), `elf_may_export_entry_points`
-(`src/fanotify.rs`), and `is_elf_launch` (`src/run.rs`).
+Base: `85a4fb307` (v0.7.2; the worktree matches it outside `crates/shared/scopekit-elf/`).
 
-Conventions: `P` = production, `T` = test. Line numbers are base
-`85a4fb307`. "Shape" is what the switch-over needs:
+Mechanical inventory: every ELF-reader call and every ELF-shape or
+ELF-type mention in non-test code under `src/` and `crates/`, plus the
+lane's own readers (`:self` kinds). Generated from records emitted by
+`scripts/check-callers.py --emit-records` plus the explicit decision
+tables in the fix report; the checker re-verifies this file with strict
+set equality in both directions:
 
-- `same`: import swap only; identical call, identical outcomes.
-- `typed`: mechanical `String` → `ElfError`/`NeededError` adaptation
-  (`reason()` is byte-identical to the old `String`); same control flow.
-- `composed`: the whole-file read moves to the byte owner
-  (`scopekit-heldfile`) and the parse stays here
-  (`ElfSnapshot::from_vec` + query); two calls, same behavior.
-- `different`: signature change noted in the row (caller-supplied
-  presence names, injected limits, typed predicates).
-
-All `P` rows are served by exactly one API item each; §6 maps every
-public item back to its callers, and §7 lists what the later
-switch-over changes per call site.
-
-## 0. Method
-
-Inventory greps (every hit below classified; noise documented in §5):
-
-```sh
-grep -rn "ElfSnapshot\|ElfAbi\|read_export_facts\|needed_libraries\|table_bounds\|classified_object\|symbol_file_offset\|entry_file_offset\|read_table_bounds\|is_table_cap_reason\|is_format_refusal_reason\|is_gate_refusal_reason\|RawScanElfFacts\|read_raw_scan_facts\|SymbolFact\|MAX_PROGRAM_TABLE_BYTES\|MAX_SECTION_TABLE_BYTES\|table_bounds_from_header\|exports_matching\|function_starts\|loader_elf_facts\|read_bounded_interpreter" src/ crates/ --include="*.rs"
-grep -rn "loader_elf_facts\|read_bounded_interpreter\|function_starts_in_object\|needed_libraries_in_object\|defined_symbol\|is_executable_offset\|raw_scan_facts\|read_with_reader\|ExportWalk\|ElfTableBounds\|elf_needed\|ElfNeeded\|read_elf_needed" src/ crates/ --include="*.rs"
-grep -rn "\.interpreter()\|build_id()\|check_elf_provider\|elf_may_export\|fixture_symbol_file_offset\|is_elf_launch\|function_starts_for" src/ crates/ --include="*.rs"
-grep -rn 'x7fELF\|e_phoff\|e_shoff\|sh_addr\|st_value\|p_vaddr\|PT_LOAD\|PT_DYNAMIC\|SHT_DYNSYM\|DT_SONAME\|DT_STRTAB\|DT_STRSZ\|DT_NEEDED\|PT_INTERP\|ET_DYN\|EI_CLASS' src/ crates/ --include="*.rs"
+```
+python3 -I crates/shared/scopekit-elf/scripts/check-callers.py
 ```
 
-## 1. Production callers of the manifest ELF API
+## Method
 
-Each row names the in-tree item and the ported item that serves it.
+Two layers. API calls: the project's own ELF entry points (manifest
+`elf` API, `src`-private parsers), `object::File` parse entries,
+`memmap2::` mappings, and ELF-distinctive method calls (any receiver;
+name collisions row OUT). Exact mentions: ELF byte and layout
+vocabulary (magic spellings, `PT_`/`DT_`/`ET_`/`EI_` constants,
+section/symbol/program field and table names) and moved type names.
+`use` lines (through the terminating `;`), comments, and prose inside
+plain strings are noise; byte strings count (magic lives in them).
+A def line of a ported item is a definition, not a call: it needs a
+PORTED row in section 7, and mentions inside ported bodies ride
+`port:` to that row's target. Test files keep blanket rows; inline
+`#[cfg(test)]` spans are exempt with a printed tally.
 
-### `ElfSnapshot::read` → `ElfSnapshot::from_vec` (shape `composed`)
+Row grammar (site sections 1-5, exactly 7 cells):
 
-The whole-file read moves to the byte owner; the parse stays here.
+```
+| `path:line` | `symbol` | `kind` | target-or-owner |
+  test-or-dash | IN-or-OUT | notes |
+```
 
-| Site | Enclosing function | What it needs |
-|---|---|---|
-| `src/run.rs:351` | `PreparedExecutable::resolve` | Snapshot of the launch binary; any error declines preparation (`Ok(None)`) |
-| `src/run.rs:367` | `PreparedExecutable::resolve` | Snapshot of the interpreter file; same decline |
-| `src/run.rs:528` | `classify_launch_file` | `Ok(_) → LaunchKind::Elf`; `Err(error)` text feeds the refusal message |
-| `src/doctor.rs:1370` | `loader_sample_at` | Snapshot of `exe`; any error yields `None` (no loader to assess) |
-| `src/doctor.rs:1380` | `loader_sample_at` | Snapshot of the bound loader; any error yields the unbound triple |
+kinds: ``exact:<label>``, ``call:<name>``, ``call:m.<name>``, any of
+them with a `:self` suffix inside the lane. IN rows mapping to a
+parser or query carry ``test:<name>``, ``corpus:<suite>:<name>`` or
+``port:<Item>``; other IN rows ride the R3 allowlist with `-`. OUT
+rows name a bare owner plus a reason. TEST blanket rows keep the
+3-cell glob shape.
 
-### `ElfSnapshot::read_with_reader` → `from_vec` (shape `composed`)
+## 1. Manifest ELF API call sites
 
-| Site | Enclosing function | What it needs |
-|---|---|---|
-| `src/discovery/scan.rs:283` | `read_elf_snapshot_with` | Budget-checked chunked reads (deadline, `allowed_io`, `record_window_io`) through the reader closure; the adapter stays in scan, the bytes feed `from_vec` |
+| Site | Symbol | Kind | Target-or-owner | Test-or-dash | IN-or-OUT | Notes |
+|------|--------|------|-----------------|--------------|-----------|-------|
+| `crates/discover/src/discover.rs:116` | `preload_sibling_dependencies` | `call:needed_libraries` | `mapped::needed_libraries` | `test:d5_file_conveniences_match_the_composition` | IN | consumer query |
+| `crates/manifest/src/elf.rs:106` | `ElfTableBounds::span_refusal` | `call:m.table_bytes` | `bounds::ElfTableBounds::span_refusal` | `port:span_refusal` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:181` | `is_gate_refusal_reason` | `call:is_format_refusal_reason` | `error::ElfError::is_gate_refusal` | `port:is_gate_refusal_reason` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:181` | `is_gate_refusal_reason` | `call:is_table_cap_reason` | `error::ElfError::is_gate_refusal` | `port:is_gate_refusal_reason` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:270` | `table_bounds_from_header` | `call:object-parse` | `bounds::table_bounds_from_header` | `port:table_bounds_from_header` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:588` | `read_table_bounds` | `call:read_table_bounds_with` | `bounds::read_table_bounds` | `port:read_table_bounds` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:616` | `read_table_bounds_with` | `call:table_bounds_from_header` | `bounds::read_table_bounds_with` | `port:read_table_bounds_with` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:706` | `gate_table_bounds` | `call:table_bounds_from_header` | `snapshot::ElfSnapshot::from_vec` | `port:gate_table_bounds` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:741` | `classified_object` | `call:object-parse` | `snapshot::ElfSnapshot::from_vec` | `port:classified_object` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:765` | `parse` | `call:classified_object` | `snapshot::ElfSnapshot::defined_symbol` | `port:parse` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:812` | `classified_validated_object` | `call:classified_object` | `classify::ValidatedObject` | `port:classified_validated_object` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:940` | `ElfSnapshot::from_data` | `call:classified_object` | `snapshot::ElfSnapshot::from_vec` | `port:from_data` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:972` | `ElfSnapshot::defined_symbol` | `call:m.dynamic_symbols` | `snapshot::ElfSnapshot::defined_symbol` | `port:defined_symbol` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:973` | `ElfSnapshot::defined_symbol` | `call:m.is_definition` | `snapshot::ElfSnapshot::defined_symbol` | `port:defined_symbol` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1006` | `ElfSnapshot::defined_symbol_virtual_address` | `call:m.dynamic_symbols` | `snapshot::ElfSnapshot::defined_symbol_virtual_address` | `port:defined_symbol_virtual_address` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1007` | `ElfSnapshot::defined_symbol_virtual_address` | `call:m.is_definition` | `snapshot::ElfSnapshot::defined_symbol_virtual_address` | `port:defined_symbol_virtual_address` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1039` | `ElfSnapshot::exports_matching` | `call:classified_validated_object` | `snapshot::ElfSnapshot::exports_matching` | `port:exports_matching` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1040` | `ElfSnapshot::exports_matching` | `call:exports_matching_in_object` | `snapshot::ElfSnapshot::exports_matching` | `port:exports_matching` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1121` | `raw_scan_facts_from_bytes` | `call:classified_validated_object` | `mapped::read_raw_scan_facts_bounded` | `port:raw_scan_facts_from_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1262` | `raw_scan_facts_from_bytes` | `call:exports_matching_in_object` | `mapped::read_raw_scan_facts_bounded` | `port:raw_scan_facts_from_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1296` | `read_raw_scan_facts_bounded` | `call:memmap` | `mapped::read_raw_scan_facts_bounded` | `port:read_raw_scan_facts_bounded` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1317` | `exports_matching_in_object` | `call:m.dynamic_symbols` | `classify::ValidatedObject::export_walk` | `port:exports_matching_in_object` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1332` | `exports_matching_in_object` | `call:m.is_definition` | `classify::ValidatedObject::export_walk` | `port:exports_matching_in_object` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1360` | `function_starts_in_object` | `call:m.dynamic_symbols` | `classify::ValidatedObject::function_starts` | `port:function_starts_in_object` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1361` | `function_starts_in_object` | `call:m.is_definition` | `classify::ValidatedObject::function_starts` | `port:function_starts_in_object` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1368` | `function_starts_in_object` | `call:m.section_by_name` | `classify::ValidatedObject::function_starts` | `port:function_starts_in_object` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1613` | `export_facts_from_mmap` | `call:classified_validated_object` | `mapped::read_export_facts` | `port:export_facts_from_mmap` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1614` | `export_facts_from_mmap` | `call:exports_matching_in_object` | `mapped::read_export_facts` | `port:export_facts_from_mmap` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1644` | `read_export_facts` | `call:memmap` | `mapped::read_export_facts` | `port:read_export_facts` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1671` | `read_export_facts_bounded` | `call:memmap` | `mapped::read_export_facts_bounded` | `port:read_export_facts_bounded` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1683` | `exports_matching` | `call:m.exports_matching` | `snapshot::ElfSnapshot::exports_matching` | `port:exports_matching` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1698` | `needed_libraries` | `call:memmap` | `mapped::needed_libraries` | `port:needed_libraries` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1703` | `needed_libraries_from_mmap` | `call:classified_validated_object` | `mapped::needed_libraries` | `port:needed_libraries_from_mmap` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1740` | `symbol_file_offset` | `call:m.defined_symbol` | `snapshot::ElfSnapshot::defined_symbol` | `port:symbol_file_offset` | IN | inside ported item |
+| `crates/manifest/src/identity.rs:300` | `inspect_file_with_reader_exporting` | `call:classified_validated_object` | `classify::ValidatedObject` | - | IN | R3 edge |
+| `crates/manifest/src/identity.rs:305` | `inspect_file_with_reader_exporting` | `call:m.build_id` | `classify::ValidatedObject::build_id` | `test:d6_inspection_facts_match_validated_object` | IN | consumer query |
+| `crates/manifest/src/identity.rs:334` | `inspect_file_with_reader_exporting` | `call:exports_matching_in_object` | `classify::ValidatedObject::export_walk` | - | IN | R3 edge |
+| `crates/manifest/src/identity.rs:336` | `inspect_file_with_reader_exporting` | `call:function_starts_in_object` | `classify::ValidatedObject::function_starts` | - | IN | R3 edge |
+| `crates/shared/scopekit-elf/src/bounds.rs:104` | `ElfTableBounds::span_refusal` | `call:m.table_bytes:self` | `bounds::ElfTableBounds::span_refusal` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/bounds.rs:216` | `table_bounds_from_header` | `call:object-parse:self` | `bounds::table_bounds_from_header` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/bounds.rs:538` | `read_table_bounds` | `call:read_table_bounds_with:self` | `bounds::read_table_bounds` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/bounds.rs:573` | `read_table_bounds_with` | `call:table_bounds_from_header:self` | `bounds::read_table_bounds_with` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:64` | `gate_table_bounds` | `call:table_bounds_from_header:self` | `classify::gate_table_bounds` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:99` | `classified_object` | `call:object-parse:self` | `classify::classified_object` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:124` | `parse` | `call:classified_object:self` | `classify::parse` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:171` | `classified_validated_object` | `call:classified_object:self` | `classify::classified_validated_object` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:295` | `ValidatedObject::parse` | `call:classified_validated_object:self` | `classify::ValidatedObject::parse` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:317` | `ValidatedObject::export_walk` | `call:exports_matching_in_object:self` | `classify::ValidatedObject::export_walk` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:325` | `ValidatedObject::function_starts` | `call:function_starts_in_object:self` | `classify::ValidatedObject::function_starts` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:338` | `ValidatedObject::build_id` | `call:m.build_id:self` | `classify::ValidatedObject::build_id` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:57` | `exports_matching_in_object` | `call:m.dynamic_symbols:self` | `exports::exports_matching_in_object` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:72` | `exports_matching_in_object` | `call:m.is_definition:self` | `exports::exports_matching_in_object` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:100` | `function_starts_in_object` | `call:m.dynamic_symbols:self` | `exports::function_starts_in_object` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:101` | `function_starts_in_object` | `call:m.is_definition:self` | `exports::function_starts_in_object` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:108` | `function_starts_in_object` | `call:m.section_by_name:self` | `exports::function_starts_in_object` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:371` | `raw_scan_facts_from_bytes` | `call:classified_validated_object:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:511` | `raw_scan_facts_from_bytes` | `call:exports_matching_in_object:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/mapped.rs:23` | `export_facts_from_mmap` | `call:classified_validated_object:self` | `mapped::export_facts_from_mmap` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/mapped.rs:24` | `export_facts_from_mmap` | `call:exports_matching_in_object:self` | `mapped::export_facts_from_mmap` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/mapped.rs:51` | `read_export_facts` | `call:memmap:self` | `mapped::read_export_facts` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/mapped.rs:86` | `read_export_facts_bounded` | `call:memmap:self` | `mapped::read_export_facts_bounded` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/mapped.rs:119` | `read_raw_scan_facts_bounded` | `call:memmap:self` | `mapped::read_raw_scan_facts_bounded` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/mapped.rs:138` | `needed_libraries` | `call:memmap:self` | `mapped::needed_libraries` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/mapped.rs:145` | `needed_libraries_from_mmap` | `call:classified_validated_object:self` | `mapped::needed_libraries_from_mmap` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/snapshot.rs:38` | `ElfSnapshot::from_vec` | `call:classified_object:self` | `snapshot::ElfSnapshot::from_vec` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/snapshot.rs:70` | `ElfSnapshot::defined_symbol` | `call:m.dynamic_symbols:self` | `snapshot::ElfSnapshot::defined_symbol` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/snapshot.rs:71` | `ElfSnapshot::defined_symbol` | `call:m.is_definition:self` | `snapshot::ElfSnapshot::defined_symbol` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/snapshot.rs:104` | `ElfSnapshot::defined_symbol_virtual_address` | `call:m.dynamic_symbols:self` | `snapshot::ElfSnapshot::defined_symbol_virtual_address` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/snapshot.rs:105` | `ElfSnapshot::defined_symbol_virtual_address` | `call:m.is_definition:self` | `snapshot::ElfSnapshot::defined_symbol_virtual_address` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/snapshot.rs:146` | `ElfSnapshot::exports_matching` | `call:classified_validated_object:self` | `snapshot::ElfSnapshot::exports_matching` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/snapshot.rs:147` | `ElfSnapshot::exports_matching` | `call:exports_matching_in_object:self` | `snapshot::ElfSnapshot::exports_matching` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/snapshot.rs:166` | `ElfSnapshot::loader_state_address` | `call:m.abi:self` | `snapshot::ElfSnapshot::loader_state_address` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/snapshot.rs:170` | `ElfSnapshot::loader_state_address` | `call:m.defined_symbol_virtual_address:self` | `snapshot::ElfSnapshot::loader_state_address` | - | IN | lane-internal mention |
+| `src/attach/counter_banks.rs:1595` | `retained_binding` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
+| `src/attach/global_retirement.rs:37` | `held_target_valid` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
+| `src/attach/global_retirement.rs:202` | `Retirements::select` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
+| `src/attach/inventory/activation.rs:87` | `InventoryTargets::from_plan` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
+| `src/attach/inventory/activation.rs:446` | `validate_entry` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
+| `src/attach/native_retirement.rs:171` | `NativeRetirement::begin_with` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
+| `src/attach/native_retirement.rs:1169` | `held_target_valid_without_copy` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
+| `src/attach/native_retirement_fixture.rs:53` | `RetirementFixture::new` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
+| `src/attach/native_retirement_fixture.rs:1031` | `exported_owner_case` | `call:m.exports_matching` | `snapshot::ElfSnapshot::exports_matching` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/attach/native_retirement_fixture.rs:1037` | `exported_owner_case` | `call:m.exports_matching` | `snapshot::ElfSnapshot::exports_matching` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/attach/pid_continuity.rs:372` | `PairBook::seal` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
+| `src/attach/pid_continuity.rs:431` | `PairBook::stamp_for` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
+| `src/discovery/engine.rs:9209` | `broad_fixed_pool_module` | `call:m.defined_symbol_virtual_address` | `snapshot::ElfSnapshot::defined_symbol_virtual_address` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/discovery/engine.rs:14806` | `loader_state_address` | `call:m.abi` | `snapshot::ElfSnapshot::loader_state_address` | `port:loader_state_address` | IN | inside ported item |
+| `src/discovery/engine.rs:14811` | `loader_state_address` | `call:m.defined_symbol_virtual_address` | `snapshot::ElfSnapshot::loader_state_address` | `port:loader_state_address` | IN | inside ported item |
+| `src/discovery/engine.rs:14846` | `loader_elf_facts` | `call:m.abi` | `snapshot::ElfSnapshot::abi` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/discovery/engine.rs:14848` | `loader_elf_facts` | `call:m.defined_symbol` | `snapshot::ElfSnapshot::defined_symbol` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/discovery/engine.rs:14849` | `loader_elf_facts` | `call:m.is_executable_offset` | `snapshot::ElfSnapshot::is_executable_offset` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/discovery/engine.rs:30334` | `Engine::collect_dynamic_export_work` | `call:m.abi` | product Hooks::abi(name) registry lookup, not the ELF query | - | OUT | - |
+| `src/discovery/engine.rs:30368` | `Engine::collect_dynamic_export_work` | `call:m.defined_symbol` | `snapshot::ElfSnapshot::defined_symbol` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/discovery/engine.rs:30371` | `Engine::collect_dynamic_export_work` | `call:m.is_executable_offset` | `snapshot::ElfSnapshot::is_executable_offset` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/discovery/engine.rs:30390` | `Engine::collect_dynamic_export_work` | `call:m.abi` | product Hooks::abi(name) registry lookup, not the ELF query | - | OUT | - |
+| `src/discovery/engine.rs:30398` | `Engine::collect_dynamic_export_work` | `call:m.defined_symbol` | `snapshot::ElfSnapshot::defined_symbol` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/discovery/engine.rs:30401` | `Engine::collect_dynamic_export_work` | `call:m.is_executable_offset` | `snapshot::ElfSnapshot::is_executable_offset` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/discovery/engine.rs:31137` | `Engine::attach_manifest_getters_unsettled` | `call:m.abi` | product Hooks::abi(name) registry lookup, not the ELF query | - | OUT | - |
+| `src/discovery/engine.rs:31208` | `Engine::attach_manifest_getters_unsettled` | `call:m.abi` | product Hooks::abi(name) registry lookup, not the ELF query | - | OUT | - |
+| `src/discovery/engine.rs:31880` | `Engine::arm_owned_loader_before_release` | `call:m.interpreter` | product PreparedExecutable::interpreter returns the stored loader path | - | OUT | - |
+| `src/discovery/engine.rs:31923` | `Engine::arm_owned_loader_before_release` | `call:m.abi` | `snapshot::ElfSnapshot::abi` | `test:d3_snapshot_queries_agree` | IN | real snapshot call; co-located prepared_executable.abi() is stored (stays) |
+| `src/discovery/engine.rs:31927` | `Engine::arm_owned_loader_before_release` | `call:m.defined_symbol` | `snapshot::ElfSnapshot::defined_symbol` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/discovery/engine.rs:31929` | `Engine::arm_owned_loader_before_release` | `call:m.is_executable_offset` | `snapshot::ElfSnapshot::is_executable_offset` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/discovery/inventory_attach_set.rs:1996` | `InventoryAttachSet::add` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
+| `src/discovery/scan.rs:382` | `read_raw_scan_facts_budgeted` | `call:m.table_bounds` | `snapshot::ElfSnapshot::table_bounds` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/discovery/scan.rs:382` | `read_raw_scan_facts_budgeted` | `call:m.table_entries` | `bounds::ElfTableBounds::table_entries` | `test:d1_table_bounds_from_header_agrees` | IN | consumer query |
+| `src/discovery/scan.rs:386` | `read_raw_scan_facts_budgeted` | `call:m.raw_scan_facts` | `snapshot::ElfSnapshot::raw_scan_facts` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/discovery/scan.rs:412` | `read_raw_scan_facts_budgeted` | `call:read_table_bounds` | `bounds::read_table_bounds` | `test:d2_read_table_bounds_agrees` | IN | consumer query |
+| `src/discovery/scan.rs:424` | `read_raw_scan_facts_budgeted` | `call:m.span_refusal` | `bounds::ElfTableBounds::span_refusal` | `test:d1_table_bounds_from_header_agrees` | IN | consumer query |
+| `src/discovery/scan.rs:428` | `read_raw_scan_facts_budgeted` | `call:m.table_bytes` | `bounds::ElfTableBounds::table_bytes` | `test:d1_table_bounds_from_header_agrees` | IN | consumer query |
+| `src/discovery/scan.rs:432` | `read_raw_scan_facts_budgeted` | `call:m.table_entries` | `bounds::ElfTableBounds::table_entries` | `test:d1_table_bounds_from_header_agrees` | IN | consumer query |
+| `src/discovery/scan.rs:437` | `read_raw_scan_facts_budgeted` | `call:read_raw_scan_facts_bounded` | `mapped::read_raw_scan_facts_bounded` | `test:d4_mapped_entries_agree` | IN | consumer query |
+| `src/discovery/scan.rs:8050` | `provider_facts_for` | `call:is_gate_refusal_reason` | `error::ElfError::is_gate_refusal` | - | IN | R3 edge |
+| `src/discovery/scan.rs:10475` | `scan_view_examined_mode` | `call:m.abi` | product Hooks::abi(name) registry lookup, not the ELF query | - | OUT | - |
+| `src/discovery/scan.rs:10604` | `scan_view_examined_mode` | `call:m.abi` | product Hooks::abi(name) registry lookup, not the ELF query | - | OUT | - |
+| `src/discovery/scan.rs:10704` | `scan_view_examined_mode` | `call:m.abi` | product Hooks::abi(name) registry lookup, not the ELF query | - | OUT | - |
+| `src/doctor.rs:1373` | `loader_sample_at` | `call:m.interpreter` | `snapshot::ElfSnapshot::interpreter` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/doctor.rs:1384` | `loader_sample_at` | `call:m.defined_symbol` | `snapshot::ElfSnapshot::defined_symbol` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/doctor.rs:1387` | `loader_sample_at` | `call:m.is_executable_offset` | `snapshot::ElfSnapshot::is_executable_offset` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/doctor.rs:1388` | `loader_sample_at` | `call:m.abi` | `snapshot::ElfSnapshot::abi` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/doctor.rs:1393` | `loader_sample_at` | `call:m.defined_symbol_virtual_address` | `snapshot::ElfSnapshot::defined_symbol_virtual_address` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/doctor.rs:1499` | `self_probe_anchor` | `call:symbol_file_offset` | `snapshot::ElfSnapshot::defined_symbol` | `test:d5_file_conveniences_match_the_composition` | IN | consumer query |
+| `src/doctor.rs:1612` | `assess_target_readability` | `call:exports_matching` | `snapshot::ElfSnapshot::exports_matching` | `test:d5_file_conveniences_match_the_composition` | IN | consumer query |
+| `src/run.rs:355` | `PreparedExecutable::resolve` | `call:m.interpreter` | `snapshot::ElfSnapshot::interpreter` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/run.rs:371` | `PreparedExecutable::resolve` | `call:m.abi` | `snapshot::ElfSnapshot::abi` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/run.rs:381` | `PreparedExecutable::resolve` | `call:m.abi` | `snapshot::ElfSnapshot::abi` | `test:d3_snapshot_queries_agree` | IN | consumer query |
+| `src/run.rs:15061` | `evidence_for` | `call:m.table_entries` | product render Evidence facts, not ElfTableBounds | - | OUT | - |
+| `src/*tests*.rs` | whole-file test code | TEST |
+| `crates/*/tests/*.rs` | manifest and discover test suites | TEST |
+| `crates/shared/scopekit-elf/tests/*` | lane differential and support tests | TEST |
 
-### Snapshot queries (shapes `same`/`typed`)
+## 2. src-private parser call sites
 
-| Site | Item | Enclosing function | What it needs | Shape |
-|---|---|---|---|---|
-| `src/discovery/scan.rs:327` | `abi`, `exports_matching` | `read_retained_export_facts_budgeted` (cfg test) | `(abi, exports)` off the retained snapshot | `same`/`typed` |
-| `src/discovery/scan.rs:382` | `table_bounds().table_entries()` | `read_raw_scan_facts_budgeted` | Pre-parse entry charge before the raw-scan parse | `same` |
-| `src/discovery/scan.rs:386` | `raw_scan_facts` | `read_raw_scan_facts_budgeted` | Retained-path raw-scan facts | `different` (gains `presence`) |
-| `src/run.rs:355` | `interpreter` | `PreparedExecutable::resolve` | `None` → decline; bytes → absolute-path check | `same` |
-| `src/run.rs:375` | `abi` | `PreparedExecutable::resolve` | Interpreter ABI must equal executable ABI | `same` |
-| `src/doctor.rs:1373` | `interpreter` | `loader_sample_at` | `None` → no loader; bytes → loader open path | `same` |
-| `src/doctor.rs:1384` | `defined_symbol`, `is_executable_offset` | `loader_sample_at` | Executable `_dl_debug_state` hook bit | `typed` |
-| `src/doctor.rs:1389` | `abi` | `loader_sample_at` | `Lp64 → 28`, `Ilp32 → 16` state bytes | `same` |
-| `src/doctor.rs:1393` | `defined_symbol_virtual_address` | `loader_sample_at` | `_r_debug` state bit (maps to `loader_state_address`) | `different` (folds into one call) |
-| `src/discovery/engine.rs:9209` | `defined_symbol_virtual_address` | broad fixed-family sweep | `p11scope_fixed` pool address or silence | `typed` |
-| `src/discovery/engine.rs:14848` | `defined_symbol`, `is_executable_offset` | `loader_elf_facts` | Executable `_dl_debug_state` hook kept in `LoaderElfFacts` | `typed` |
-| `src/discovery/engine.rs:30368` | `defined_symbol`, `is_executable_offset` | seed collection | `C_GetFunctionList` seed hook or `PARTIAL` | `typed` |
-| `src/discovery/engine.rs:30398` | `defined_symbol`, `is_executable_offset` | actionable exports | Per-name hook or `PARTIAL` | `typed` |
-| `src/discovery/engine.rs:31927` | `defined_symbol`, `is_executable_offset` | owned loader prearm | Executable `_dl_debug_state` or `Unavailable` | `typed` |
+| Site | Symbol | Kind | Target-or-owner | Test-or-dash | IN-or-OUT | Notes |
+|------|--------|------|-----------------|--------------|-----------|-------|
+| `crates/shared/scopekit-elf/oracle/src/oracle_elf_needed.rs:14` | `emit` | `call:read_elf_needed:self` | `needed::read_needed` | - | IN | scratch oracle drives the old entry |
+| `crates/shared/scopekit-elf/oracle/src/oracle_engine_elf.rs:17` | `emit_interp` | `call:read_bounded_interpreter:self` | `interp::read_bounded_interpreter` | - | IN | scratch oracle drives the old entry |
+| `crates/shared/scopekit-elf/oracle/src/oracle_engine_elf.rs:139` | `emit_loader_state` | `call:loader_state_address:self` | `snapshot::ElfSnapshot::loader_state_address` | - | IN | scratch oracle drives the old entry |
+| `crates/shared/scopekit-elf/oracle/src/oracle_fanotify_elf.rs:16` | `emit` | `call:elf_may_export_entry_points:self` | `strtab::may_export_names` | - | IN | scratch oracle drives the old entry |
+| `crates/shared/scopekit-elf/oracle/src/oracle_run_elf.rs:16` | `emit` | `call:is_elf_launch:self` | `classify::is_conventional_elf` | - | IN | scratch oracle drives the old entry |
+| `src/discovery/elf_needed.rs:408` | `ExtensiveState::snapshot_watched` | `call:read_elf_needed` | `needed::read_needed` | `corpus:needed:r1_needed_matches_recorded_outcomes` | IN | consumer of recorded entry |
+| `src/discovery/elf_needed.rs:799` | `ExtensiveState::resolve_needed` | `call:read_elf_needed` | `needed::read_needed` | `corpus:needed:r1_needed_matches_recorded_outcomes` | IN | consumer of recorded entry |
+| `src/discovery/elf_needed.rs:867` | `ExtensiveState::walk_dependencies` | `call:read_elf_needed` | `needed::read_needed` | `corpus:needed:r1_needed_matches_recorded_outcomes` | IN | consumer of recorded entry |
+| `src/discovery/engine.rs:14850` | `loader_elf_facts` | `call:loader_state_address` | `snapshot::ElfSnapshot::loader_state_address` | `corpus:loader_state:r5_loader_state_matches_recorded_outcomes` | IN | consumer of recorded entry |
+| `src/discovery/engine.rs:19519` | `Engine::loader_locator` | `call:read_bounded_interpreter` | `interp::read_bounded_interpreter` | `corpus:interp:r2_interp_matches_recorded_outcomes` | IN | consumer of recorded entry |
+| `src/discovery/engine.rs:31937` | `Engine::arm_owned_loader_before_release` | `call:loader_state_address` | `snapshot::ElfSnapshot::loader_state_address` | `corpus:loader_state:r5_loader_state_matches_recorded_outcomes` | IN | consumer of recorded entry |
+| `src/discovery/scan.rs:6912` | `exclude_match` | `call:read_elf_needed` | `needed::read_needed` | `corpus:needed:r1_needed_matches_recorded_outcomes` | IN | consumer of recorded entry |
+| `src/fanotify.rs:296` | `prove_with_loader` | `call:elf_may_export_entry_points` | `strtab::may_export_names` | `corpus:strtab:r3_strtab_matches_recorded_outcomes` | IN | consumer of recorded entry |
+| `src/run.rs:520` | `classify_launch_file` | `call:is_elf_launch` | `classify::is_conventional_elf` | `corpus:launch:r4_launch_matches_recorded_outcomes` | IN | consumer of recorded entry |
 
-### Demand-paged and file queries
+## 3. Layout probe + launch sniffs
 
-| Site | Item | Enclosing function | What it needs | Shape |
-|---|---|---|---|---|
-| `src/discovery/scan.rs:412` | `read_table_bounds` | `read_raw_scan_facts_budgeted` | Header probe + probe-byte charge before any mapping | `typed` |
-| `src/discovery/scan.rs:424` | `span_refusal` | `read_raw_scan_facts_budgeted` | Whole-window span refusal against the policy window | `typed` (`Option<ElfError>`) |
-| `src/discovery/scan.rs:437` | `read_raw_scan_facts_bounded` | `read_raw_scan_facts_budgeted` | Demand-paged facts under `u64::MAX` | `different` (gains `presence`) |
-| `src/discovery/scan.rs:8050` | `is_gate_refusal_reason` | export-facts cache | Cacheable-per-identity test on the refusal | `different` (typed `is_gate_refusal`) |
-| `crates/discover/src/discover.rs:116` | `needed_libraries` | `preload_sibling_dependencies` | `let Ok(needed) … else continue` per candidate file | `same` (works with any error type) |
-| `src/doctor.rs:1499` | `symbol_file_offset` | `self_probe_anchor` | `getpid` offset in own libc | `composed` |
-| `src/doctor.rs:1612` | `exports_matching` (free) | executable-identity provider count | Non-empty exports check | `composed` |
+| Site | Symbol | Kind | Target-or-owner | Test-or-dash | IN-or-OUT | Notes |
+|------|--------|------|-----------------|--------------|-----------|-------|
+| `crates/shared/scopekit-elf/oracle/src/oracle_engine_layout.rs:18` | `emit` | `call:read_process_table_layout:self` | `layout::conventional_layout` | - | IN | scratch oracle drives the old entry |
+| `crates/shared/scopekit-elf/src/classify.rs:43` | `is_conventional_elf` | `exact:elf-magic:self` | `classify::is_conventional_elf` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/interp.rs:56` | `read_bounded_interpreter` | `exact:elf-magic:self` | `interp::read_bounded_interpreter` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/layout.rs:59` | `conventional_layout` | `exact:elf-magic:self` | `layout::conventional_layout` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/needed.rs:115` | `read_needed` | `exact:elf-magic:self` | `needed::read_needed` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/strtab.rs:45` | `may_export_names` | `exact:elf-magic:self` | `strtab::may_export_names` | - | IN | lane-internal mention |
+| `src/attach/image_bank_proof.rs:1139` | `fixture_symbol_file_offset` | `exact:elf-magic` | product fixture ELF writer/blob, test support, not a reader | - | OUT | - |
+| `src/attach/image_bank_proof.rs:2594` | `call_edges` | `exact:elf-magic` | product fixture ELF writer/blob, test support, not a reader | - | OUT | - |
+| `src/attach/image_bank_proof.rs:2700` | `map_edges` | `exact:elf-magic` | product fixture ELF writer/blob, test support, not a reader | - | OUT | - |
+| `src/attach/native_retirement_fixture.rs:971` | `exported_owner_case` | `exact:elf-magic` | product fixture ELF writer/blob, test support, not a reader | - | OUT | - |
+| `src/discovery/elf_needed.rs:1061` | `read_elf_needed` | `exact:elf-magic` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/engine.rs:13739` | `lower_heap_publication_record` | `call:read_process_table_layout` | `layout::conventional_layout` | `corpus:layout:r6_layout_matches_recorded_outcomes` | IN | consumer of recorded entry |
+| `src/discovery/engine.rs:14732` | `read_bounded_interpreter` | `exact:elf-magic` | `interp::read_bounded_interpreter` | `port:read_bounded_interpreter` | IN | inside ported item |
+| `src/discovery/engine.rs:30049` | `Engine::read_process_table_layout` | `exact:elf-magic` | `layout::conventional_layout` | `port:read_process_table_layout` | IN | inside ported item |
+| `src/fanotify.rs:293` | `prove_with_loader` | `exact:elf-magic` | product redundant pre-sniff; switch retires it with the elf_may_export_entry_points call | - | OUT | - |
+| `src/fanotify.rs:356` | `elf_may_export_entry_points` | `exact:elf-magic` | `strtab::may_export_names` | `port:elf_may_export_entry_points` | IN | inside ported item |
+| `src/run.rs:492` | `is_elf_launch` | `exact:elf-magic` | `classify::is_conventional_elf` | `port:is_elf_launch` | IN | inside ported item |
 
-### Frozen public API with no production caller (kept for contract parity)
+## 4. ELF type mentions
 
-| Item | In-tree users | Served by |
-|---|---|---|
-| `read_export_facts` | cfg(test) wrapper `scan.rs:338`, `engine_tests.rs:51168`, manifest tests | `same` signature, `typed` error |
-| `read_export_facts_bounded` | manifest tests only | `same` signature, `typed` error |
-| `entry_file_offset` | manifest tests only | `composed` (`from_vec` + `entry_file_offset`) |
-| `table_bounds_from_header` | manifest tests + in-crate gate use | `same` position, `typed` error |
-| `is_table_cap_reason` | manifest tests only | `different` (`ElfError::is_table_cap`) |
-| `is_format_refusal_reason` | no callers (via `is_gate_refusal_reason`) | `different` (`ElfError::is_format_refusal`) |
-| `classified_object` | in-crate use only | private; public entry is `ValidatedObject::parse` |
-| `MAX_PROGRAM_TABLE_BYTES`, `MAX_SECTION_TABLE_BYTES` | no external callers | `same` values, still `pub` |
+| Site | Symbol | Kind | Target-or-owner | Test-or-dash | IN-or-OUT | Notes |
+|------|--------|------|-----------------|--------------|-----------|-------|
+| `crates/manifest/src/elf.rs:257` | `table_bounds_from_header` | `exact:ElfTableBounds` | `bounds::table_bounds_from_header` | `port:table_bounds_from_header` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:333` | `table_bounds_from_header` | `exact:ElfTableBounds` | `bounds::table_bounds_from_header` | `port:table_bounds_from_header` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:336` | `table_bounds_from_header` | `exact:ElfTableBounds` | `bounds::table_bounds_from_header` | `port:table_bounds_from_header` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:339` | `table_bounds_from_header` | `exact:ElfTableBounds` | `bounds::table_bounds_from_header` | `port:table_bounds_from_header` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:342` | `table_bounds_from_header` | `exact:ElfTableBounds` | `bounds::table_bounds_from_header` | `port:table_bounds_from_header` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:345` | `table_bounds_from_header` | `exact:ElfTableBounds` | `bounds::table_bounds_from_header` | `port:table_bounds_from_header` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:368` | `table_bounds_from_header` | `exact:ElfTableBounds` | `bounds::table_bounds_from_header` | `port:table_bounds_from_header` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:386` | `table_bounds_from_header` | `exact:ElfTableBounds` | `bounds::table_bounds_from_header` | `port:table_bounds_from_header` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:403` | `table_bounds_from_header` | `exact:ElfTableBounds` | `bounds::table_bounds_from_header` | `port:table_bounds_from_header` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:552` | `section_table_range` | `exact:ElfTableBounds` | `bounds::read_table_bounds_with` | `port:section_table_range` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:585` | `read_table_bounds` | `exact:ElfTableBounds` | `bounds::read_table_bounds` | `port:read_table_bounds` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:598` | `read_table_bounds_with` | `exact:ElfTableBounds` | `bounds::read_table_bounds_with` | `port:read_table_bounds_with` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:665` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `crates/manifest/src/elf.rs:685` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `crates/manifest/src/elf.rs:688` | `<top>` | `exact:ElfTableBounds` | `bounds::ElfTableBounds` | - | IN | moved-type mention |
+| `crates/manifest/src/elf.rs:699` | `gate_table_bounds` | `exact:ElfTableBounds` | `snapshot::ElfSnapshot::from_vec` | `port:gate_table_bounds` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:739` | `classified_object` | `exact:ElfAbi` | `snapshot::ElfSnapshot::from_vec` | `port:classified_object` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:750` | `classified_object` | `exact:ElfAbi` | `snapshot::ElfSnapshot::from_vec` | `port:classified_object` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:751` | `classified_object` | `exact:ElfAbi` | `snapshot::ElfSnapshot::from_vec` | `port:classified_object` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:811` | `classified_validated_object` | `exact:ElfAbi` | `classify::ValidatedObject` | `port:classified_validated_object` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:953` | `ElfSnapshot::abi` | `exact:ElfAbi` | `snapshot::ElfSnapshot::abi` | `port:abi` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:959` | `ElfSnapshot::table_bounds` | `exact:ElfTableBounds` | `snapshot::ElfSnapshot::table_bounds` | `port:table_bounds` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:969` | `ElfSnapshot::defined_symbol` | `exact:SymbolFact` | `snapshot::ElfSnapshot::defined_symbol` | `port:defined_symbol` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:979` | `ElfSnapshot::defined_symbol` | `exact:SymbolFact` | `snapshot::ElfSnapshot::defined_symbol` | `port:defined_symbol` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1043` | `ElfSnapshot::raw_scan_facts` | `exact:RawScanElfFacts` | `snapshot::ElfSnapshot::raw_scan_facts` | `port:raw_scan_facts` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1120` | `raw_scan_facts_from_bytes` | `exact:RawScanElfFacts` | `mapped::read_raw_scan_facts_bounded` | `port:raw_scan_facts_from_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1263` | `raw_scan_facts_from_bytes` | `exact:RawScanElfFacts` | `mapped::read_raw_scan_facts_bounded` | `port:raw_scan_facts_from_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1283` | `read_raw_scan_facts_bounded` | `exact:RawScanElfFacts` | `mapped::read_raw_scan_facts_bounded` | `port:read_raw_scan_facts_bounded` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1313` | `exports_matching_in_object` | `exact:ExportWalk` | `classify::ValidatedObject::export_walk` | `port:exports_matching_in_object` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1343` | `exports_matching_in_object` | `exact:ExportWalk` | `classify::ValidatedObject::export_walk` | `port:exports_matching_in_object` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1610` | `export_facts_from_mmap` | `exact:ElfAbi` | `mapped::read_export_facts` | `port:export_facts_from_mmap` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1630` | `read_export_facts` | `exact:ElfAbi` | `mapped::read_export_facts` | `port:read_export_facts` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1656` | `read_export_facts_bounded` | `exact:ElfAbi` | `mapped::read_export_facts_bounded` | `port:read_export_facts_bounded` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1683` | `exports_matching` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot::exports_matching` | `port:exports_matching` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1739` | `symbol_file_offset` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot::defined_symbol` | `port:symbol_file_offset` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1750` | `entry_file_offset` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot::entry_file_offset` | `port:entry_file_offset` | IN | inside ported item |
+| `crates/manifest/src/identity.rs:84` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `crates/manifest/src/identity.rs:332` | `inspect_file_with_reader_exporting` | `exact:ExportWalk` | `exports::ExportWalk` | - | IN | moved-type mention |
+| `src/attach.rs:3156` | `entry_program` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach.rs:3167` | `entry_program` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach.rs:3185` | `downgrade_entry_program` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach.rs:3465` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach.rs:4556` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach.rs:4569` | `FrozenObjectTable::eligible_slot_with` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach.rs:4610` | `retain_from_successful` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach.rs:4684` | `group_static_slots_with_roots` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach.rs:4706` | `group_static_slots_with_roots` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach.rs:5614` | `attach_targets_observed_with_roots` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach.rs:5671` | `attach_targets_observed_with_roots_journal` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach.rs:5688` | `attach_targets_observed_with_roots_journal` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach.rs:10294` | `Session::attach_targets_multi` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach.rs:11195` | `Session::rebuild_affected_groups` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach/counter_banks.rs:1595` | `retained_binding` | `exact:ElfAbi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
+| `src/attach/counter_banks.rs:1651` | `validate_provider_union` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach/counter_banks.rs:2179` | `NativeCustody::retain_targets` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach/inventory/activation.rs:47` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach/inventory/activation.rs:128` | `InventoryTargets::object_abi` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach/inventory/activation.rs:501` | `attach_published_entry_with` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach/inventory/activation.rs:502` | `attach_published_entry_with` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach/inventory/activation.rs:503` | `attach_published_entry_with` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach/inventory/activation.rs:504` | `attach_published_entry_with` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach/inventory/capture.rs:2879` | `entry_program` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach/inventory/capture.rs:2881` | `entry_program` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach/inventory/capture.rs:2882` | `entry_program` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach/inventory/capture.rs:2887` | `info_entry_program` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach/inventory/capture.rs:2889` | `info_entry_program` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach/inventory/capture.rs:2890` | `info_entry_program` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach/inventory/capture.rs:2898` | `entry_program_for` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach/native_retirement_fixture.rs:1029` | `exported_owner_case` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot` | - | IN | moved-type mention |
+| `src/discovery/elf_needed.rs:760` | `ExtensiveState::resolve_needed` | `exact:ElfNeeded` | `needed::NeededFacts` | - | IN | moved-type mention |
+| `src/discovery/elf_needed.rs:1009` | `BoundedReader::read_at` | `exact:ElfReadFailure` | `needed::NeededError` | - | IN | moved-type mention |
+| `src/discovery/elf_needed.rs:1012` | `BoundedReader::read_at` | `exact:ElfReadFailure` | `needed::NeededError` | - | IN | moved-type mention |
+| `src/discovery/elf_needed.rs:1015` | `BoundedReader::read_at` | `exact:ElfReadFailure` | `needed::NeededError` | - | IN | moved-type mention |
+| `src/discovery/elf_needed.rs:1020` | `BoundedReader::read_at` | `exact:ElfReadFailure` | `needed::NeededError` | - | IN | moved-type mention |
+| `src/discovery/elf_needed.rs:1054` | `read_elf_needed` | `exact:ElfNeeded` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1054` | `read_elf_needed` | `exact:ElfReadFailure` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1062` | `read_elf_needed` | `exact:ElfReadFailure` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1067` | `read_elf_needed` | `exact:ElfReadFailure` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1070` | `read_elf_needed` | `exact:ElfReadFailure` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1086` | `read_elf_needed` | `exact:ElfNeeded` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1092` | `read_elf_needed` | `exact:ElfReadFailure` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1096` | `read_elf_needed` | `exact:ElfReadFailure` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1124` | `read_elf_needed` | `exact:ElfNeeded` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1131` | `read_elf_needed` | `exact:ElfReadFailure` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1157` | `read_elf_needed` | `exact:ElfNeeded` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1163` | `read_elf_needed` | `exact:ElfReadFailure` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1171` | `read_elf_needed` | `exact:ElfReadFailure` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1180` | `read_elf_needed` | `exact:ElfReadFailure` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1183` | `read_elf_needed` | `exact:ElfReadFailure` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1188` | `read_elf_needed` | `exact:ElfReadFailure` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1191` | `read_elf_needed` | `exact:ElfReadFailure` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1202` | `read_elf_needed` | `exact:ElfNeeded` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1208` | `extract_name` | `exact:ElfReadFailure` | `needed::NeededError` | - | IN | moved-type mention |
+| `src/discovery/elf_needed.rs:1211` | `extract_name` | `exact:ElfReadFailure` | `needed::NeededError` | - | IN | moved-type mention |
+| `src/discovery/elf_needed.rs:1216` | `extract_name` | `exact:ElfReadFailure` | `needed::NeededError` | - | IN | moved-type mention |
+| `src/discovery/elf_needed.rs:1219` | `extract_name` | `exact:ElfReadFailure` | `needed::NeededError` | - | IN | moved-type mention |
+| `src/discovery/engine.rs:14722` | `read_bounded_interpreter` | `exact:ElfAbi` | `interp::read_bounded_interpreter` | `port:read_bounded_interpreter` | IN | inside ported item |
+| `src/discovery/engine.rs:14726` | `read_bounded_interpreter` | `exact:ElfAbi` | `interp::read_bounded_interpreter` | `port:read_bounded_interpreter` | IN | inside ported item |
+| `src/discovery/engine.rs:14727` | `read_bounded_interpreter` | `exact:ElfAbi` | `interp::read_bounded_interpreter` | `port:read_bounded_interpreter` | IN | inside ported item |
+| `src/discovery/engine.rs:14742` | `read_bounded_interpreter` | `exact:ElfAbi` | `interp::read_bounded_interpreter` | `port:read_bounded_interpreter` | IN | inside ported item |
+| `src/discovery/engine.rs:14743` | `read_bounded_interpreter` | `exact:ElfAbi` | `interp::read_bounded_interpreter` | `port:read_bounded_interpreter` | IN | inside ported item |
+| `src/discovery/engine.rs:14774` | `read_bounded_interpreter` | `exact:ElfAbi` | `interp::read_bounded_interpreter` | `port:read_bounded_interpreter` | IN | inside ported item |
+| `src/discovery/engine.rs:14780` | `read_bounded_interpreter` | `exact:ElfAbi` | `interp::read_bounded_interpreter` | `port:read_bounded_interpreter` | IN | inside ported item |
+| `src/discovery/engine.rs:14805` | `loader_state_address` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot::loader_state_address` | `port:loader_state_address` | IN | inside ported item |
+| `src/discovery/engine.rs:14807` | `loader_state_address` | `exact:ElfAbi` | `snapshot::ElfSnapshot::loader_state_address` | `port:loader_state_address` | IN | inside ported item |
+| `src/discovery/engine.rs:14808` | `loader_state_address` | `exact:ElfAbi` | `snapshot::ElfSnapshot::loader_state_address` | `port:loader_state_address` | IN | inside ported item |
+| `src/discovery/engine.rs:15014` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/discovery/engine.rs:48862` | `Engine::retiring_loader_context` | `exact:SymbolFact` | `classify::SymbolFact` | - | IN | moved-type mention |
+| `src/discovery/identity.rs:685` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/discovery/identity.rs:746` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/discovery/identity.rs:1021` | `RetainedInventoryTarget::abi` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/discovery/identity.rs:2984` | `PinnedObjects::abi_for` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/discovery/inventory_attach_set.rs:164` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/discovery/loader.rs:110` | `<top>` | `exact:SymbolFact` | `classify::SymbolFact` | - | IN | moved-type mention |
+| `src/discovery/loader_lifetime.rs:153` | `<top>` | `exact:SymbolFact` | `classify::SymbolFact` | - | IN | moved-type mention |
+| `src/discovery/loader_lifetime.rs:154` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/discovery/scan.rs:253` | `target_layout` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/discovery/scan.rs:255` | `target_layout` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/discovery/scan.rs:256` | `target_layout` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/discovery/scan.rs:263` | `read_elf_snapshot` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot` | - | IN | moved-type mention |
+| `src/discovery/scan.rs:277` | `read_elf_snapshot_with` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot` | - | IN | moved-type mention |
+| `src/discovery/scan.rs:283` | `read_elf_snapshot_with` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot` | - | IN | moved-type mention |
+| `src/discovery/scan.rs:1858` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/discovery/scan.rs:1889` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/discovery/scan.rs:1890` | `<top>` | `exact:SymbolFact` | `classify::SymbolFact` | - | IN | moved-type mention |
+| `src/discovery/scan.rs:4076` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/doctor.rs:1370` | `loader_sample_at` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot` | - | IN | moved-type mention |
+| `src/doctor.rs:1380` | `loader_sample_at` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot` | - | IN | moved-type mention |
+| `src/doctor.rs:1389` | `loader_sample_at` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/doctor.rs:1390` | `loader_sample_at` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/run.rs:308` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/run.rs:351` | `PreparedExecutable::resolve` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot` | - | IN | moved-type mention |
+| `src/run.rs:367` | `PreparedExecutable::resolve` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot` | - | IN | moved-type mention |
+| `src/run.rs:403` | `PreparedExecutable::abi` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/run.rs:528` | `classify_launch_file` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot` | - | IN | moved-type mention |
 
-### Manifest-internal consumers (served at the manifest switch-over)
+## 5. Hand-rolled shape mentions
 
-| Site | Items | What it needs | Shape |
-|---|---|---|---|
-| `crates/manifest/src/identity.rs:300` | `classified_validated_object` | The shared validated parse behind inspection | `different` (`ValidatedObject::parse`) |
-| `crates/manifest/src/identity.rs:305` | `object.build_id()` | GNU build-id (notes and program headers alike) | `different` (`ValidatedObject::build_id`) |
-| `crates/manifest/src/identity.rs:332` | `ExportWalk::default`, `exports_matching_in_object` | Walks skipped when `wanted` is empty | `different` (`export_walk(wanted, presence)`) |
-| `crates/manifest/src/identity.rs:336` | `function_starts_in_object` | Sorted deduped function-start offsets | `different` (`function_starts()`) |
-| `crates/manifest/src/elf.rs:1704` | `needed_libraries_in_object` | In-crate use behind `needed_libraries` | stays in-crate |
+| Site | Symbol | Kind | Target-or-owner | Test-or-dash | IN-or-OUT | Notes |
+|------|--------|------|-----------------|--------------|-----------|-------|
+| `crates/manifest/src/elf.rs:276` | `table_bounds_from_header` | `exact:object-path` | `bounds::table_bounds_from_header` | `port:table_bounds_from_header` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:283` | `table_bounds_from_header` | `exact:object-path` | `bounds::table_bounds_from_header` | `port:table_bounds_from_header` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:284` | `table_bounds_from_header` | `exact:object-path` | `bounds::table_bounds_from_header` | `port:table_bounds_from_header` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:287` | `table_bounds_from_header` | `exact:object-path` | `bounds::table_bounds_from_header` | `port:table_bounds_from_header` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:290` | `table_bounds_from_header` | `exact:object-path` | `bounds::table_bounds_from_header` | `port:table_bounds_from_header` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:293` | `table_bounds_from_header` | `exact:object-path` | `bounds::table_bounds_from_header` | `port:table_bounds_from_header` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:296` | `table_bounds_from_header` | `exact:object-path` | `bounds::table_bounds_from_header` | `port:table_bounds_from_header` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:299` | `table_bounds_from_header` | `exact:object-path` | `bounds::table_bounds_from_header` | `port:table_bounds_from_header` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:302` | `table_bounds_from_header` | `exact:object-path` | `bounds::table_bounds_from_header` | `port:table_bounds_from_header` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:305` | `table_bounds_from_header` | `exact:object-path` | `bounds::table_bounds_from_header` | `port:table_bounds_from_header` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:491` | `dyn_span_sizes` | `exact:sh_type` | `bounds::read_table_bounds_with` | `port:dyn_span_sizes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:504` | `dyn_span_sizes` | `exact:sh_size` | `bounds::read_table_bounds_with` | `port:dyn_span_sizes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:509` | `dyn_span_sizes` | `exact:sh_type` | `bounds::read_table_bounds_with` | `port:dyn_span_sizes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:510` | `dyn_span_sizes` | `exact:sh_size` | `bounds::read_table_bounds_with` | `port:dyn_span_sizes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:517` | `dyn_span_sizes` | `exact:sh_type` | `bounds::read_table_bounds_with` | `port:dyn_span_sizes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:518` | `dyn_span_sizes` | `exact:sh_size` | `bounds::read_table_bounds_with` | `port:dyn_span_sizes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:539` | `dyn_span_sizes` | `exact:sh_size` | `bounds::read_table_bounds_with` | `port:dyn_span_sizes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:544` | `dyn_span_sizes` | `exact:sh_size` | `bounds::read_table_bounds_with` | `port:dyn_span_sizes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:739` | `classified_object` | `exact:object-path` | `snapshot::ElfSnapshot::from_vec` | `port:classified_object` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:764` | `parse` | `exact:object-path` | `snapshot::ElfSnapshot::defined_symbol` | `port:parse` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:774` | `validated_segment_ranges` | `exact:object-path` | `snapshot::ElfSnapshot::from_vec` | `port:validated_segment_ranges` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:811` | `classified_validated_object` | `exact:object-path` | `classify::ValidatedObject` | `port:classified_validated_object` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:817` | `file_offset` | `exact:object-path` | `snapshot::ElfSnapshot::defined_symbol` | `port:file_offset` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:826` | `executable_file_offset` | `exact:object-path` | `classify::ValidatedObject::function_starts` | `port:executable_file_offset` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:831` | `translate_file_offset` | `exact:object-path` | `snapshot::ElfSnapshot::defined_symbol` | `port:translate_file_offset` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:852` | `load_memory_contains` | `exact:object-path` | `snapshot::ElfSnapshot::defined_symbol_virtual_address` | `port:load_memory_contains` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:858` | `load_memory_contains` | `exact:PT_LOAD` | `snapshot::ElfSnapshot::defined_symbol_virtual_address` | `port:load_memory_contains` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:860` | `load_memory_contains` | `exact:p_vaddr` | `snapshot::ElfSnapshot::defined_symbol_virtual_address` | `port:load_memory_contains` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:861` | `load_memory_contains` | `exact:p_memsz` | `snapshot::ElfSnapshot::defined_symbol_virtual_address` | `port:load_memory_contains` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:870` | `load_memory_contains` | `exact:object-path` | `snapshot::ElfSnapshot::defined_symbol_virtual_address` | `port:load_memory_contains` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:871` | `load_memory_contains` | `exact:object-path` | `snapshot::ElfSnapshot::defined_symbol_virtual_address` | `port:load_memory_contains` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:876` | `interpreter` | `exact:object-path` | `snapshot::ElfSnapshot::from_vec` | `port:interpreter` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:883` | `interpreter` | `exact:PT_INTERP` | `snapshot::ElfSnapshot::from_vec` | `port:interpreter` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:915` | `interpreter` | `exact:object-path` | `snapshot::ElfSnapshot::from_vec` | `port:interpreter` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:916` | `interpreter` | `exact:object-path` | `snapshot::ElfSnapshot::from_vec` | `port:interpreter` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1135` | `raw_scan_facts_from_bytes` | `exact:PT_LOAD` | `mapped::read_raw_scan_facts_bounded` | `port:raw_scan_facts_from_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1139` | `raw_scan_facts_from_bytes` | `exact:p_vaddr` | `mapped::read_raw_scan_facts_bounded` | `port:raw_scan_facts_from_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1140` | `raw_scan_facts_from_bytes` | `exact:p_memsz` | `mapped::read_raw_scan_facts_bounded` | `port:raw_scan_facts_from_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1183` | `raw_scan_facts_from_bytes` | `exact:sh_type` | `mapped::read_raw_scan_facts_bounded` | `port:raw_scan_facts_from_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1189` | `raw_scan_facts_from_bytes` | `exact:sh_name` | `mapped::read_raw_scan_facts_bounded` | `port:raw_scan_facts_from_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1195` | `raw_scan_facts_from_bytes` | `exact:SHT_SYMTAB` | `mapped::read_raw_scan_facts_bounded` | `port:raw_scan_facts_from_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1196` | `raw_scan_facts_from_bytes` | `exact:SHT_STRTAB` | `mapped::read_raw_scan_facts_bounded` | `port:raw_scan_facts_from_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1198` | `raw_scan_facts_from_bytes` | `exact:SHT_HASH` | `mapped::read_raw_scan_facts_bounded` | `port:raw_scan_facts_from_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1199` | `raw_scan_facts_from_bytes` | `exact:SHT_DYNAMIC` | `mapped::read_raw_scan_facts_bounded` | `port:raw_scan_facts_from_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1202` | `raw_scan_facts_from_bytes` | `exact:SHT_DYNSYM` | `mapped::read_raw_scan_facts_bounded` | `port:raw_scan_facts_from_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1217` | `raw_scan_facts_from_bytes` | `exact:sh_addr` | `mapped::read_raw_scan_facts_bounded` | `port:raw_scan_facts_from_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1258` | `raw_scan_facts_from_bytes` | `exact:object-path` | `mapped::read_raw_scan_facts_bounded` | `port:raw_scan_facts_from_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1259` | `raw_scan_facts_from_bytes` | `exact:object-path` | `mapped::read_raw_scan_facts_bounded` | `port:raw_scan_facts_from_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1313` | `exports_matching_in_object` | `exact:object-path` | `classify::ValidatedObject::export_walk` | `port:exports_matching_in_object` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1358` | `function_starts_in_object` | `exact:object-path` | `classify::ValidatedObject::function_starts` | `port:function_starts_in_object` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1385` | `eh_frame_hdr_starts` | `exact:object-path` | `classify::ValidatedObject::function_starts` | `port:eh_frame_hdr_starts` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1561` | `export_table_bytes` | `exact:object-path` | `mapped::read_export_facts` | `port:export_table_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1586` | `export_table_bytes` | `exact:sh_size` | `mapped::read_export_facts` | `port:export_table_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1598` | `export_table_bytes` | `exact:object-path` | `mapped::read_export_facts` | `port:export_table_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1599` | `export_table_bytes` | `exact:object-path` | `mapped::read_export_facts` | `port:export_table_bytes` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1608` | `export_facts_from_mmap` | `exact:memmap-use` | `mapped::read_export_facts` | `port:export_facts_from_mmap` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1702` | `needed_libraries_from_mmap` | `exact:memmap-use` | `mapped::needed_libraries` | `port:needed_libraries_from_mmap` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1707` | `needed_libraries_in_object` | `exact:object-path` | `mapped::needed_libraries` | `port:needed_libraries_in_object` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1717` | `needed_libraries_in_object` | `exact:DT_NEEDED` | `mapped::needed_libraries` | `port:needed_libraries_in_object` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1731` | `needed_libraries_in_object` | `exact:object-path` | `mapped::needed_libraries` | `port:needed_libraries_in_object` | IN | inside ported item |
+| `crates/manifest/src/elf.rs:1732` | `needed_libraries_in_object` | `exact:object-path` | `mapped::needed_libraries` | `port:needed_libraries_in_object` | IN | inside ported item |
+| `crates/shared/scopekit-elf/src/bounds.rs:221` | `table_bounds_from_header` | `exact:object-path:self` | `bounds::table_bounds_from_header` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/bounds.rs:230` | `table_bounds_from_header` | `exact:object-path:self` | `bounds::table_bounds_from_header` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/bounds.rs:231` | `table_bounds_from_header` | `exact:object-path:self` | `bounds::table_bounds_from_header` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/bounds.rs:233` | `table_bounds_from_header` | `exact:object-path:self` | `bounds::table_bounds_from_header` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/bounds.rs:236` | `table_bounds_from_header` | `exact:object-path:self` | `bounds::table_bounds_from_header` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/bounds.rs:238` | `table_bounds_from_header` | `exact:object-path:self` | `bounds::table_bounds_from_header` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/bounds.rs:241` | `table_bounds_from_header` | `exact:object-path:self` | `bounds::table_bounds_from_header` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/bounds.rs:243` | `table_bounds_from_header` | `exact:object-path:self` | `bounds::table_bounds_from_header` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/bounds.rs:246` | `table_bounds_from_header` | `exact:object-path:self` | `bounds::table_bounds_from_header` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/bounds.rs:248` | `table_bounds_from_header` | `exact:object-path:self` | `bounds::table_bounds_from_header` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/bounds.rs:442` | `dyn_span_sizes` | `exact:sh_type:self` | `bounds::dyn_span_sizes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/bounds.rs:455` | `dyn_span_sizes` | `exact:sh_size:self` | `bounds::dyn_span_sizes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/bounds.rs:460` | `dyn_span_sizes` | `exact:sh_type:self` | `bounds::dyn_span_sizes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/bounds.rs:461` | `dyn_span_sizes` | `exact:sh_size:self` | `bounds::dyn_span_sizes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/bounds.rs:468` | `dyn_span_sizes` | `exact:sh_type:self` | `bounds::dyn_span_sizes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/bounds.rs:469` | `dyn_span_sizes` | `exact:sh_size:self` | `bounds::dyn_span_sizes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/bounds.rs:490` | `dyn_span_sizes` | `exact:sh_size:self` | `bounds::dyn_span_sizes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/bounds.rs:495` | `dyn_span_sizes` | `exact:sh_size:self` | `bounds::dyn_span_sizes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:97` | `classified_object` | `exact:object-path:self` | `classify::classified_object` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:123` | `parse` | `exact:object-path:self` | `classify::parse` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:133` | `validated_segment_ranges` | `exact:object-path:self` | `classify::validated_segment_ranges` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:170` | `classified_validated_object` | `exact:object-path:self` | `classify::classified_validated_object` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:176` | `file_offset` | `exact:object-path:self` | `classify::file_offset` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:185` | `executable_file_offset` | `exact:object-path:self` | `classify::executable_file_offset` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:190` | `translate_file_offset` | `exact:object-path:self` | `classify::translate_file_offset` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:211` | `load_memory_contains` | `exact:object-path:self` | `classify::load_memory_contains` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:217` | `load_memory_contains` | `exact:PT_LOAD:self` | `classify::load_memory_contains` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:217` | `load_memory_contains` | `exact:object-path:self` | `classify::load_memory_contains` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:219` | `load_memory_contains` | `exact:p_vaddr:self` | `classify::load_memory_contains` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:220` | `load_memory_contains` | `exact:p_memsz:self` | `classify::load_memory_contains` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:229` | `load_memory_contains` | `exact:object-path:self` | `classify::load_memory_contains` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:230` | `load_memory_contains` | `exact:object-path:self` | `classify::load_memory_contains` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:236` | `interpreter` | `exact:object-path:self` | `classify::interpreter` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:244` | `interpreter` | `exact:PT_INTERP:self` | `classify::interpreter` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:244` | `interpreter` | `exact:object-path:self` | `classify::interpreter` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:273` | `interpreter` | `exact:object-path:self` | `classify::interpreter` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:274` | `interpreter` | `exact:object-path:self` | `classify::interpreter` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/classify.rs:286` | `<top>` | `exact:object-path:self` | `classify::ValidatedObject` | - | IN | struct field type use |
+| `crates/shared/scopekit-elf/src/exports.rs:50` | `exports_matching_in_object` | `exact:object-path:self` | `exports::exports_matching_in_object` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:98` | `function_starts_in_object` | `exact:object-path:self` | `exports::function_starts_in_object` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:125` | `eh_frame_hdr_starts` | `exact:object-path:self` | `exports::eh_frame_hdr_starts` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:142` | `eh_frame_hdr_starts` | `exact:object-path:self` | `exports::eh_frame_hdr_starts` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:143` | `eh_frame_hdr_starts` | `exact:object-path:self` | `exports::eh_frame_hdr_starts` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:385` | `raw_scan_facts_from_bytes` | `exact:PT_LOAD:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:385` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:389` | `raw_scan_facts_from_bytes` | `exact:p_vaddr:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:390` | `raw_scan_facts_from_bytes` | `exact:p_memsz:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:429` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:432` | `raw_scan_facts_from_bytes` | `exact:sh_type:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:433` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:436` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:438` | `raw_scan_facts_from_bytes` | `exact:sh_name:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:444` | `raw_scan_facts_from_bytes` | `exact:SHT_SYMTAB:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:444` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:445` | `raw_scan_facts_from_bytes` | `exact:SHT_STRTAB:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:445` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:446` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:447` | `raw_scan_facts_from_bytes` | `exact:SHT_HASH:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:447` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:448` | `raw_scan_facts_from_bytes` | `exact:SHT_DYNAMIC:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:448` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:449` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:450` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:451` | `raw_scan_facts_from_bytes` | `exact:SHT_DYNSYM:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:451` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:452` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:453` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:454` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:455` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:456` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:457` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:458` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:459` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:460` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:461` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:466` | `raw_scan_facts_from_bytes` | `exact:sh_addr:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:507` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:508` | `raw_scan_facts_from_bytes` | `exact:object-path:self` | `exports::raw_scan_facts_from_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:533` | `export_table_bytes` | `exact:object-path:self` | `exports::export_table_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:558` | `export_table_bytes` | `exact:sh_size:self` | `exports::export_table_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:570` | `export_table_bytes` | `exact:object-path:self` | `exports::export_table_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:571` | `export_table_bytes` | `exact:object-path:self` | `exports::export_table_bytes` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:579` | `needed_libraries_in_object` | `exact:object-path:self` | `exports::needed_libraries_in_object` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:590` | `needed_libraries_in_object` | `exact:DT_NEEDED:self` | `exports::needed_libraries_in_object` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:590` | `needed_libraries_in_object` | `exact:object-path:self` | `exports::needed_libraries_in_object` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:603` | `needed_libraries_in_object` | `exact:object-path:self` | `exports::needed_libraries_in_object` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/exports.rs:604` | `needed_libraries_in_object` | `exact:object-path:self` | `exports::needed_libraries_in_object` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/mapped.rs:18` | `export_facts_from_mmap` | `exact:memmap-use:self` | `mapped::export_facts_from_mmap` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/mapped.rs:144` | `needed_libraries_from_mmap` | `exact:memmap-use:self` | `mapped::needed_libraries_from_mmap` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/needed.rs:158` | `read_needed` | `exact:p_filesz:self` | `needed::read_needed` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/needed.rs:158` | `read_needed` | `exact:p_offset:self` | `needed::read_needed` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/needed.rs:158` | `read_needed` | `exact:p_vaddr:self` | `needed::read_needed` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/needed.rs:172` | `read_needed` | `exact:p_filesz:self` | `needed::read_needed` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/needed.rs:172` | `read_needed` | `exact:p_offset:self` | `needed::read_needed` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/needed.rs:172` | `read_needed` | `exact:p_vaddr:self` | `needed::read_needed` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/needed.rs:174` | `read_needed` | `exact:p_filesz:self` | `needed::read_needed` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/needed.rs:174` | `read_needed` | `exact:p_offset:self` | `needed::read_needed` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/strtab.rs:83` | `may_export_names` | `exact:PT_LOAD:self` | `strtab::may_export_names` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/strtab.rs:85` | `may_export_names` | `exact:PT_DYNAMIC:self` | `strtab::may_export_names` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/strtab.rs:118` | `may_export_names` | `exact:DT_STRTAB:self` | `strtab::may_export_names` | - | IN | lane-internal mention |
+| `crates/shared/scopekit-elf/src/strtab.rs:120` | `may_export_names` | `exact:DT_STRSZ:self` | `strtab::may_export_names` | - | IN | lane-internal mention |
+| `src/attach/image_bank_proof.rs:1175` | `fixture_symbol_file_offset` | `exact:sh_addr` | product fixture section-header writer, test support | - | OUT | - |
+| `src/attach/image_bank_proof.rs:1176` | `fixture_symbol_file_offset` | `exact:sh_offset` | product fixture section-header writer, test support | - | OUT | - |
+| `src/attach/image_bank_proof.rs:1178` | `fixture_symbol_file_offset` | `exact:sh_addr` | product fixture section-header writer, test support | - | OUT | - |
+| `src/attach/image_bank_proof.rs:1179` | `fixture_symbol_file_offset` | `exact:sh_offset` | product fixture section-header writer, test support | - | OUT | - |
+| `src/discovery/d4_zombie_cells.rs:400` | `d4_zombie_helper_main` | `exact:st_size` | product libc stat field, not an ELF section size | - | OUT | - |
+| `src/discovery/elf_needed.rs:1104` | `read_elf_needed` | `exact:p_filesz` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1104` | `read_elf_needed` | `exact:p_offset` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1104` | `read_elf_needed` | `exact:p_vaddr` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1118` | `read_elf_needed` | `exact:p_filesz` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1118` | `read_elf_needed` | `exact:p_offset` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1118` | `read_elf_needed` | `exact:p_vaddr` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1120` | `read_elf_needed` | `exact:p_filesz` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/elf_needed.rs:1120` | `read_elf_needed` | `exact:p_offset` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
+| `src/discovery/identity.rs:129` | `pin_of_fd` | `exact:st_size` | product libc stat field, not an ELF section size | - | OUT | - |
+| `src/discovery/identity.rs:558` | `pin_from_stat` | `exact:st_size` | product libc stat field, not an ELF section size | - | OUT | - |
+| `src/fanotify.rs:395` | `elf_may_export_entry_points` | `exact:PT_LOAD` | `strtab::may_export_names` | `port:elf_may_export_entry_points` | IN | inside ported item |
+| `src/fanotify.rs:397` | `elf_may_export_entry_points` | `exact:PT_DYNAMIC` | `strtab::may_export_names` | `port:elf_may_export_entry_points` | IN | inside ported item |
+| `src/fanotify.rs:427` | `elf_may_export_entry_points` | `exact:DT_STRTAB` | `strtab::may_export_names` | `port:elf_may_export_entry_points` | IN | inside ported item |
+| `src/fanotify.rs:429` | `elf_may_export_entry_points` | `exact:DT_STRSZ` | `strtab::may_export_names` | `port:elf_may_export_entry_points` | IN | inside ported item |
+| `src/run.rs:560` | `launch_path_check` | `exact:st_size` | product libc stat field, not an ELF section size | - | OUT | - |
 
-## 2. Production `src/` ELF parsers ported here
+## 6. Deliberate differences
 
-| Site | In-tree item | What it needs | Served by | Shape |
-|---|---|---|---|---|
-| `src/discovery/elf_needed.rs:408,799,867` | `read_elf_needed(file, charge, capture_base)` + `ElfNeeded` + `ElfReadFailure` | Bounded `DT_NEEDED`/`DT_SONAME` spans charged to analysis + capture budgets; `Malformed`/`OverBudget`/`NameTooLong` | `read_needed(file, charge, capture_base, limits)` + `NeededFacts` + `NeededError` + `NeededLimits` | `different` (limits injected; `HINT_*` policy consts stay in the app) |
-| `src/discovery/engine.rs:19519` | `read_bounded_interpreter(&executable, size)` | `(Option<PathBuf>, ElfAbi)` under the retained-executable rules (canonical layout, absolute path) | `read_bounded_interpreter` | `typed` |
-| `src/discovery/engine.rs:14851,31936` | `loader_state_address(&snapshot)` | `_r_debug` + ABI offset, overflow-checked | `ElfSnapshot::loader_state_address` | `same` behavior, method shape |
-| `src/fanotify.rs:296` | `elf_may_export_entry_points(file)` | Certain-negative strtab prefilter; doubts fall through | `may_export_names(file, names)` | `different` (names injected; the entry-point vocabulary stays in the app) |
-| `src/run.rs:520` | `is_elf_launch(file)` | 20-byte structural sniff past the launch cap | `is_conventional_elf` | `same` |
+- **D1** (prose exclusion): reason strings naming `PT_INTERP`/
+  `DT_NEEDED`/etc. are not readers; the code view (byte strings kept,
+  plain strings blanked) drops them before records exist.
+- **D2** (free-vs-method): `elf.foo(` records only the method kind;
+  path calls (`a::foo(`) keep the free kind.
+- **D3** (imports): a `use` counts through its terminating `;`, so
+  multi-line import continuations never row.
+- **D4** (helpers): manifest-internal helpers ported as module
+  internals ride `port:` to the feature's primary public entry (the
+  differential test in the PORTED note covers them through it).
+- **D5** (collisions OUT): `Hooks::abi(name)`, retained-state
+  `.abi()` accessors, `PreparedExecutable` stored accessors, libc
+  `st_size` fields, render-Evidence `.table_entries()`, fixture ELF
+  writers, and the fanotify caller pre-sniff stay out with owners.
+- **D6** (mixed line): `src/discovery/engine.rs:31923` carries a real
+  snapshot call plus a stored-field call; the row is IN with a note.
+- **D7** (R3 edges): renamed refusal predicates, manifest helpers
+  reached from `identity.rs` (d6 proves the composition), and every
+  moved-type mention ride the R3 allowlist to the named target.
+- **D8** (corpus edges): `src`-private consumers cite the recorded
+  suite whose oracle shim drives the same old entry; layout `r6`
+  skips environmental `Budget`/`Unstable` arms.
+- **D9** (MUST_SWITCH): only calls to the project's own served ELF
+  entries must switch; shapes, types, method calls, and direct
+  `object`/`memmap2` uses are case-by-case (all live direct uses are
+  ELF and ride `port:` or R3 today).
+- **D10** (lane rows): `:self` rows are the port's own working calls;
+  they need no switch-over. Oracle shims row as `:self` consumers of
+  the old entries they record.
 
-## 3. Production type threaders (import swap at the switch-over)
+Port deltas (crate-vs-old differences; mirror-check `deltas` cite
+these ids; the uniform `String`-to-`ElfError` error-type swap and the
+module-path moves apply everywhere and are not cited per row):
 
-These sites store, pass or compare `ElfAbi`/`SymbolFact`/facts without
-parsing bytes. No logic changes; the `use` lines move.
+- **P1**: `LayoutError` is new stable vocabulary; the in-tree probe
+  collapses every defect to `Unreadable`.
+- **P2**: `symbol_file_offset` is absorbed into
+  `ElfSnapshot::defined_symbol` (d5 proves the composition).
+- **P3**: `is_*_reason` free functions are renamed `ElfError`
+  methods (`is_table_cap`, `is_format_refusal`, `is_gate_refusal`).
+- **P4**: `from_data`/`read` constructors are absorbed into
+  `ElfSnapshot::from_vec`.
+- **P5**: internal helpers are restructured under their feature's
+  primary public entry (same behavior, proven through it).
+- **P6**: hand-rolled ELF constants are absorbed into their port
+  (`may_export_names` owns the `PT_`/`DT_` values now).
+- **P7**: `ElfNeeded`/`ElfReadFailure` are renamed
+  `NeededFacts`/`NeededError`.
+- **P8**: the `_in_object` helpers are absorbed into the
+  `ValidatedObject::parse` composition (d6 proves it end-to-end).
 
-| File | Sites | What it threads |
-|---|---|---|
-| `src/attach.rs:36,3156-11195` | `target_abi` params, `BTreeMap<u32, (PathBuf, ElfAbi)>` targets, `abi_for` closures, `Lp64` gates (`:3167,:4706,:5688`) | Attach-target ABIs end to end |
-| `src/attach/counter_banks.rs:1565,1595,1651,2179` | `abi_for(..) != Some(Lp64)` gates | Counter attach restricted to Lp64 |
-| `src/attach/global_retirement.rs:176` | `abi_for(..) == Some(retired.target.abi)` | Retirement ABI match |
-| `src/attach/inventory/activation.rs:20,47,128,501-504` | `abi` field, `object_abi`, `p11_*_entry_{lp64,ia32}` selection | Per-object ABI + entry program |
-| `src/attach/inventory/capture.rs:2879-2898` | `entry_program`, `info_entry_program`, `entry_program_for` | ABI → BPF entry program name |
-| `src/discovery/identity.rs:23,685-748,778,859-908,1021` | Pin `abi`/`function_starts`/`exports` fields, `abi()`, executable-offset filtering | Pinned-object ELF facts |
-| `src/discovery/loader.rs:8,110` | `hook: SymbolFact` field | Loader hook record |
-| `src/discovery/loader_lifetime.rs:25,153-154` | `hook: SymbolFact`, `abi: ElfAbi` fields | Loader context record |
-| `src/discovery/inventory_attach_set.rs:51,164` | `abi: ElfAbi` field | Attach-set verdict record |
-| `src/discovery/scan.rs:35,253-258,1876-1898` | `target_layout`, `LoaderFactsKey`, `LoaderElfFacts { abi, hook, state_address }`, `ElfExportFacts` | Scan-side ELF records |
-| `src/discovery/engine.rs:89,14805,14829,31558` | `loader_state_address`, `loader_elf_facts` key/cache, ABI equality gates | Loader facts plumbing |
-| `src/run.rs:308` | `PreparedExecutable.abi` | Launch ABI record |
-| `src/discovery/elf_needed.rs:983-995` | `ElfNeeded`, `ElfReadFailure` (ported, §2) | Needed-facts records |
 
-## 4. Test-only users (import swap; behavior already covered here)
+## 7. Ported items
 
-`ElfSnapshot::read`, `defined_symbol`, `is_executable_offset`,
-`exports_matching`, `ElfAbi`/`SymbolFact` literals in:
-`src/attach.rs` (tests mod `:24889,:24957,:25546,:25625` + `ElfAbi`
-literals `:13624-13739`),
-`src/attach/async_value_flags_tests.rs`,
-`src/attach/instance_tests.rs`,
-`src/attach/lifecycle_tests.rs` (+`exec_tests.rs`),
-`src/attach/inventory/activation/tests.rs` +
-`privileged_tests.rs` (`inspect_file` + snapshot + `defined_symbol`
-alias pairs),
-`src/attach/inventory/capture/tests.rs` + `privileged_tests.rs`,
-`src/attach/native_retirement_fixture.rs` (cfg(test) module:
-`inspect_file` + `exports_matching` assertions),
-`src/attach/image_bank_proof.rs` (cfg(test) module:
-`fixture_symbol_file_offset`, a readelf-shaped symtab helper used at
-`:1706,:1797,:1881,:5652,5693`),
-`src/discovery/engine_tests.rs`, `engine_counter_tests.rs`,
-`export_linkage_tests.rs` (`exports_matching` ×5),
-`publication_tests.rs`, `pressure_native_tests.rs`,
-`carried_fix3_tests.rs`, `async_global_tests.rs`,
-`src/discovery/scan.rs` tests, `src/discovery/elf_needed.rs` tests
-(30 `elf_needed_*` cases over `read_elf_needed`),
-`src/discovery/identity.rs` tests (`for_test`, `:3099,:11847`),
-`src/fanotify.rs` tests (`prove_with_loader` `:2704`,
-`check_elf_provider` `:3545-3642`),
-`src/run.rs` tests (`classify_launch_file` `:22752`,
-`is_elf_launch` sniff vectors),
-`src/doctor.rs` tests (static-ELF fixture `:4892-4931`,
-`interpreter() == None` `:4941`),
-`src/metrics/counter_reader.rs` tests (`:2857,:4274,:5053`),
-`src/metrics/counter_projection.rs`, `src/metrics.rs`,
-`src/inspect.rs`, `src/plan.rs`, `src/render.rs`,
-`src/inventory/*tests*.rs` + `present/reload_disclosure_*` tests
-(`decoder_abi`/`abi` literals),
-`crates/manifest/tests/elf.rs` (~50 cases, mirrored in §8),
-`crates/manifest/tests/identity.rs` (`:272-284` export oracle).
+| Site | Notes | Disposition |
+|------|-------|-------------|
+| `crates/manifest/src/elf.rs:656` `ElfAbi` | moved type | PORTED (`classify::ElfAbi`) |
+| `crates/manifest/src/elf.rs:683` `ElfSnapshot` | moved type | PORTED (`snapshot::ElfSnapshot`) |
+| `crates/manifest/src/elf.rs:953` `ElfSnapshot::abi` | d3 | PORTED (`snapshot::ElfSnapshot::abi`) |
+| `crates/manifest/src/elf.rs:969` `ElfSnapshot::defined_symbol` | d3/d5 | PORTED (`snapshot::ElfSnapshot::defined_symbol`) |
+| `crates/manifest/src/elf.rs:998` `ElfSnapshot::defined_symbol_virtual_address` | d3 | PORTED (`snapshot::ElfSnapshot::defined_symbol_virtual_address`) |
+| `crates/manifest/src/elf.rs:1036` `ElfSnapshot::exports_matching` | d3/d5 | PORTED (`snapshot::ElfSnapshot::exports_matching`) |
+| `crates/manifest/src/elf.rs:936` `ElfSnapshot::from_data` | absorbed by from_vec (d3) | PORTED (`snapshot::ElfSnapshot::from_vec`) |
+| `crates/manifest/src/elf.rs:1043` `ElfSnapshot::raw_scan_facts` | d3 | PORTED (`snapshot::ElfSnapshot::raw_scan_facts`) |
+| `crates/manifest/src/elf.rs:959` `ElfSnapshot::table_bounds` | d3 | PORTED (`snapshot::ElfSnapshot::table_bounds`) |
+| `crates/manifest/src/elf.rs:50` `ElfTableBounds` | moved type | PORTED (`bounds::ElfTableBounds`) |
+| `crates/manifest/src/elf.rs:96` `ElfTableBounds::span_refusal` | d1 | PORTED (`bounds::ElfTableBounds::span_refusal`) |
+| `crates/manifest/src/elf.rs:1307` `ExportWalk` | moved type | PORTED (`exports::ExportWalk`) |
+| `crates/manifest/src/elf.rs:664` `RawScanElfFacts` | moved type | PORTED (`exports::RawScanElfFacts`) |
+| `crates/manifest/src/elf.rs:650` `SymbolFact` | moved type | PORTED (`classify::SymbolFact`) |
+| `crates/manifest/src/elf.rs:739` `classified_object` | absorbed by from_vec (d3/d5/d6) | PORTED (`snapshot::ElfSnapshot::from_vec`) |
+| `crates/manifest/src/elf.rs:809` `classified_validated_object` | absorbed by parse (d6) | PORTED (`classify::ValidatedObject`) |
+| `crates/manifest/src/elf.rs:468` `dyn_span_sizes` | helper, covered through d1/d2 | PORTED (`bounds::read_table_bounds_with`) |
+| `crates/manifest/src/elf.rs:1385` `eh_frame_hdr_starts` | helper, covered through d6 | PORTED (`classify::ValidatedObject::function_starts`) |
+| `crates/manifest/src/elf.rs:1749` `entry_file_offset` | d5 | PORTED (`snapshot::ElfSnapshot::entry_file_offset`) |
+| `crates/manifest/src/elf.rs:826` `executable_file_offset` | helper, covered through d6 | PORTED (`classify::ValidatedObject::function_starts`) |
+| `crates/manifest/src/elf.rs:1607` `export_facts_from_mmap` | d4 | PORTED (`mapped::read_export_facts`) |
+| `crates/manifest/src/elf.rs:1561` `export_table_bytes` | helper, covered through d4 | PORTED (`mapped::read_export_facts`) |
+| `crates/manifest/src/elf.rs:1679` `exports_matching` | free fn absorbed by method (d5) | PORTED (`snapshot::ElfSnapshot::exports_matching`) |
+| `crates/manifest/src/elf.rs:1313` `exports_matching_in_object` | d6 | PORTED (`classify::ValidatedObject::export_walk`) |
+| `crates/manifest/src/elf.rs:817` `file_offset` | helper, covered through d3 | PORTED (`snapshot::ElfSnapshot::defined_symbol`) |
+| `crates/manifest/src/elf.rs:1358` `function_starts_in_object` | d6 | PORTED (`classify::ValidatedObject::function_starts`) |
+| `crates/manifest/src/elf.rs:699` `gate_table_bounds` | helper, covered through d3 | PORTED (`snapshot::ElfSnapshot::from_vec`) |
+| `crates/manifest/src/elf.rs:876` `interpreter` | free fn absorbed by from_vec (d3) | PORTED (`snapshot::ElfSnapshot::from_vec`) |
+| `crates/manifest/src/elf.rs:170` `is_format_refusal_reason` | renamed method (d6) | PORTED (`error::ElfError::is_format_refusal`) |
+| `crates/manifest/src/elf.rs:180` `is_gate_refusal_reason` | renamed method (d6) | PORTED (`error::ElfError::is_gate_refusal`) |
+| `crates/manifest/src/elf.rs:157` `is_table_cap_reason` | renamed method (d6) | PORTED (`error::ElfError::is_table_cap`) |
+| `crates/manifest/src/elf.rs:852` `load_memory_contains` | helper, covered through d3 | PORTED (`snapshot::ElfSnapshot::defined_symbol_virtual_address`) |
+| `crates/manifest/src/elf.rs:1692` `needed_libraries` | d5/d8 | PORTED (`mapped::needed_libraries`) |
+| `crates/manifest/src/elf.rs:1702` `needed_libraries_from_mmap` | d5 | PORTED (`mapped::needed_libraries`) |
+| `crates/manifest/src/elf.rs:1707` `needed_libraries_in_object` | d5 | PORTED (`mapped::needed_libraries`) |
+| `crates/manifest/src/elf.rs:764` `parse` | helper, covered through d3 | PORTED (`snapshot::ElfSnapshot::defined_symbol`) |
+| `crates/manifest/src/elf.rs:1120` `raw_scan_facts_from_bytes` | d4 | PORTED (`mapped::read_raw_scan_facts_bounded`) |
+| `crates/manifest/src/elf.rs:1627` `read_export_facts` | d4/d7/d8 | PORTED (`mapped::read_export_facts`) |
+| `crates/manifest/src/elf.rs:1652` `read_export_facts_bounded` | d4 | PORTED (`mapped::read_export_facts_bounded`) |
+| `crates/manifest/src/elf.rs:1279` `read_raw_scan_facts_bounded` | d4 | PORTED (`mapped::read_raw_scan_facts_bounded`) |
+| `crates/manifest/src/elf.rs:585` `read_table_bounds` | d2/d8 | PORTED (`bounds::read_table_bounds`) |
+| `crates/manifest/src/elf.rs:595` `read_table_bounds_with` | d2 | PORTED (`bounds::read_table_bounds_with`) |
+| `crates/manifest/src/elf.rs:552` `section_table_range` | helper, covered through d1/d2 | PORTED (`bounds::read_table_bounds_with`) |
+| `crates/manifest/src/elf.rs:1738` `symbol_file_offset` | absorbed by method (d5) | PORTED (`snapshot::ElfSnapshot::defined_symbol`) |
+| `crates/manifest/src/elf.rs:254` `table_bounds_from_header` | d1/d7/d8 | PORTED (`bounds::table_bounds_from_header`) |
+| `crates/manifest/src/elf.rs:830` `translate_file_offset` | helper, covered through d3 | PORTED (`snapshot::ElfSnapshot::defined_symbol`) |
+| `crates/manifest/src/elf.rs:773` `validated_segment_ranges` | helper, covered through d3/d6 | PORTED (`snapshot::ElfSnapshot::from_vec`) |
+| `src/discovery/elf_needed.rs:983` `ElfNeeded` | moved type | PORTED (`needed::NeededFacts`) |
+| `src/discovery/elf_needed.rs:991` `ElfReadFailure` | moved type | PORTED (`needed::NeededError`) |
+| `src/discovery/elf_needed.rs:1050` `read_elf_needed` | r1 | PORTED (`needed::read_needed`) |
+| `src/discovery/engine.rs:14805` `loader_state_address` | r5 | PORTED (`snapshot::ElfSnapshot::loader_state_address`) |
+| `src/discovery/engine.rs:14719` `read_bounded_interpreter` | r2 | PORTED (`interp::read_bounded_interpreter`) |
+| `src/discovery/engine.rs:30018` `read_process_table_layout` | probe tail ported (r6) | PORTED (`layout::conventional_layout`) |
+| `src/fanotify.rs:331` `elf_may_export_entry_points` | r3; 4 hand consts absorbed (P6) | PORTED (`strtab::may_export_names`) |
+| `src/run.rs:484` `is_elf_launch` | r4 | PORTED (`classify::is_conventional_elf`) |
 
-## 5. Out of scope (grep hits that are not this job)
+## 8. Switch-over notes
 
-| Hit | Why it stays out |
-|---|---|
-| `crates/ebpf/src/image_bank_proof.rs`, `crates/ebpf/src/main.rs` (`bp_vaddr`) | BPF/kernel side, separate workspace; `bp_vaddr` is a probe address, not ELF parsing |
-| `crates/ebpf-common/src/lib.rs` (image-identity words) | Wire layouts, not parsing |
-| `crates/manifest/src/validate.rs:46` (`invalid GNU build-id`) | Manifest schema text validation (P tier), not byte parsing |
-| `build_id` fields (`caller_registry.rs`, `identity.rs`, `engine.rs` rows) | `Option<String>` payload threading + rendering, not parsing |
-| `src/discovery/caller_registry.rs:445` `read_exe_identity` | `/proc/<pid>/exe` metadata + link text (identity job), no ELF bytes |
-| `run.rs:22623`, `engine.rs:31880` `prepared_executable.interpreter()` | `PreparedExecutable` field accessor (app type), not the ELF parse |
-| `src/fanotify.rs:254` `check_elf_provider` | cfg(test) wrapper over `prove_with_loader`; served via §2 |
-| `src/fanotify.rs:312` `exports_entry_point` | PKCS#11 entry-point predicate (names stay in the app); orchestration stays |
-| `src/fanotify.rs:270` `prove_with_loader` body | Metadata/type gate, `O_NONBLOCK` fcntl, 64-byte magic pread: drain policy, stays; calls §2 + manifest inspect |
-| `crates/discover/src/discover.rs:42-110` sibling policy | `is_bare_library_name`, `sibling_is_usable`, fixpoint preload loop: loader policy, stays; calls §1 |
-| `src/discovery/elf_needed.rs` analysis | `ExtensiveState`, `StaticHint`, `WalkProof`, resolution, verdicts: hint policy, stays; calls §2 |
-| `src/discovery/engine.rs:14825` `loader_elf_facts` body | Pin-keyed cache + `CaptureWorkBudget` + pin discipline: policy, stays; calls §1–§2 |
-| `src/discovery/scan.rs:272` budget adapter | Deadline/`allowed_io`/window charging adapter: policy, stays; feeds §1 |
-| `src/discovery/scan.rs:8042` facts cache | Pin-bracketed facts/refusal cache: policy, stays; uses §1 predicates |
-| `crates/manifest/src/identity.rs` inspect policy | Digest streaming, `ObjectIdentity` kinds, notes, `hex`, opens: manifest/heldfile jobs; calls §1 at its switch-over |
-| `is_script_launch`, `LaunchKind`, `FileIdentity` (`run.rs`) | Shebang sniff + launch policy, not ELF |
-| `read_object_bytes(_with)` (`manifest/src/identity.rs`) | Whole-file read core: `scopekit-heldfile` owns it (sibling lane) |
-| `hex` (`manifest/src/identity.rs`) | Heldfile's `hex` (sibling lane) |
-| `e_type`/`REL`/`CORE` comments, `ET_DYN` mentions in docs | Comments only |
-| `native_retirement_fixture.rs:971`, `doctor.rs:4906`, `inventory_coordinator.rs:25566`, `run.rs:19263-32389` byte builders | Test fixture ELF *writers*, not parsers |
+Manifest consumers (section 1): replace the `p11scope_manifest::elf`
+call or query with the row's crate target; the cited differential
+test pins the behavior. `ElfSnapshot::read` call sites switch to
+`snapshot::ElfSnapshot::from_vec` (d3 covers the constructor change).
+Retained-state `.abi()` accessors and `Hooks::abi(name)` stay (D5).
 
-## 6. API coverage (every public item has a caller)
+`src`-private consumers (section 2): replace with the row's target;
+the cited corpus replay pins byte-level behavior. The fanotify
+pre-sniff retires with its call (D5).
 
-| Public item | Serves |
-|---|---|
-| `ElfSnapshot::from_vec` | §1 `read`/`read_with_reader` sites via `composed`; §4 tests |
-| `ElfSnapshot::{abi, table_bounds, interpreter, defined_symbol, defined_symbol_virtual_address, is_executable_offset, exports_matching}` | §1 query table, 1:1 |
-| `ElfSnapshot::raw_scan_facts` | `scan.rs:386` + `scan.rs:437` path |
-| `ElfSnapshot::loader_state_address` | `engine.rs:14851,31936`, `doctor.rs:1393` |
-| `read_table_bounds(_with)` | `scan.rs:412` (+ probe-byte charging) |
-| `table_bounds_from_header` | Gate core + manifest tests; `ElfTableBounds::{table_bytes, table_entries, span_refusal}` → `scan.rs:382,424,428-434` |
-| `MAX_PROGRAM_TABLE_BYTES`, `MAX_SECTION_TABLE_BYTES` | Contract bounds (no external caller; pinned by tests) |
-| `read_export_facts(_bounded)` | Frozen API (§1); demand-paged path |
-| `read_raw_scan_facts_bounded` | `scan.rs:437` |
-| `needed_libraries` | `discover.rs:116` |
-| `ValidatedObject::{parse, abi, executable_ranges, export_walk, function_starts, needed_libraries, build_id}` | Manifest inspect (`identity.rs:300-336`) |
-| `ExportWalk`, `RawScanElfFacts`, `ElfAbi`, `SymbolFact`, `ElfTableBounds` | §1 + §3 record types |
-| `ElfError::{reason, is_table_cap, is_format_refusal, is_gate_refusal}` | `scan.rs:8050` + every `typed` site |
-| `read_needed`, `NeededFacts`, `NeededError`, `NeededLimits` | `elf_needed.rs:408,799,867` |
-| `read_bounded_interpreter` | `engine.rs:19519` |
-| `may_export_names` | `fanotify.rs:296` |
-| `is_conventional_elf` | `run.rs:520` |
+Layout (section 3): the engine probe call switches to
+`layout::conventional_layout` on the 20-byte header the caller
+already brackets; brackets, budget, opens, pins, and the `LinuxLayout`
+mapping stay engine-side (r6 + unit decision tables).
 
-## 7. What the later switch-over needs per call site
+Type mentions (section 4): re-point the `use` at the row's crate
+item; no behavior change (moved types, same shape).
 
-- §1 `composed` rows: replace `ElfSnapshot::read(file)` with
-  `ElfSnapshot::from_vec(scopekit_heldfile::read_object_bytes(file)?)`;
-  replace the `scan.rs:283` reader closure with the same budget adapter
-  over heldfile's `read_object_bytes_with` (identical closure shape),
-  then `from_vec`. `symbol_file_offset`/`entry_file_offset`/
-  free-`exports_matching` become `from_vec` + the same-named query.
-- §1 `different` rows: pass the observer's presence names
-  (`C_GetInterface`, `C_GetInterfaceList`) to `raw_scan_facts` /
-  `read_raw_scan_facts_bounded` / `export_walk`; replace
-  `is_gate_refusal_reason(&reason)` with `error.is_gate_refusal()`
-  (the budget wrapper returns `ElfError` there); replace the
-  doctor `:1393` composition with `loader_state_address()`.
-- §2 rows: `read_elf_needed` → `read_needed` with
-  `NeededLimits { max_analysis_bytes: HINT_MAX_BYTES_PER_ANALYSIS,
-  max_capture_bytes: HINT_MAX_BYTES_PER_CAPTURE, max_name_bytes:
-  HINT_MAX_NEEDED_NAME_BYTES }` (consts stay in `elf_needed.rs`);
-  `elf_may_export_entry_points(file)` →
-  `may_export_names(file, &[b"C_GetFunctionList", b"C_GetInterface",
-  b"C_GetInterfaceList"])`.
-- §3 rows: import swap `p11scope_manifest::elf::…` →
-  `scopekit_elf::…`; `LoaderElfFacts.hook/state_address` become
-  `Result<_, ElfError>`.
-- Manifest `identity.rs:300-336`: one `ValidatedObject::parse(&data)`
-  replaces `classified_validated_object`; `build_id()` replaces
-  `object.build_id()` (prefix `build-id read failed: ` on `Err`);
-  `export_walk(wanted, PRESENCE)` replaces the walk (keeping the
-  `wanted.is_empty()` skip at the call site); `function_starts()`
-  replaces the proof walk. No behavior change: same parse, same walks.
-- No caller needs a second copy: every `P` row maps to exactly one
-  item above, and every public item maps back to at least one row.
+Shape mentions (section 5): ported-body rows move with their PORTED
+item; OUT rows (fixtures, stat fields, macro-adjacent prose) stay.
 
-## 8. Bounds, flags and refusals (mutation-kill index)
-
-Every bound below has a killing test in `MUTATION.md` (name in
-parentheses); the differential suites replay the in-tree edge corpus
-(`crates/manifest/tests/elf.rs`, `elf_needed.rs` tests, fanotify/engine
-sniff tests) against both implementations.
-
-- `MAX_PROGRAM_TABLE_BYTES` = 64 KiB, `MAX_SECTION_TABLE_BYTES` = 1 MiB
-  (at-cap parses, one-entry-over refuses, 32/64-bit, extended counts).
-- Dynamic spans sized, never refused in-crate; `span_refusal` order
-  (dynsym → dynstr → dynamic → total) against the caller window.
-- `MAX_INTERPRETER_BYTES` = 4096 (snapshot) and the retained
-  `2..=4096` length window (empty/relative/embedded-NUL/unterminated).
-- `is_conventional_elf`: 20-byte short-read refusal, class/endianness/
-  machine gates.
-- `may_export_names`: REL/CORE negatives, `MAX_PHNUM`/`MAX_DYNAMIC`/
-  `MAX_STRTAB` fall-throughs, delimiter rule (`NUL`/`@`/end).
-- `NeededLimits`: analysis/capture/name caps, `phnum == 0` honest-empty,
-  `PN_XNUM` malformed, strtab translation checks.
-- Retained interpreter: class/machine/canonical-layout gates,
-  `count == 0/0xffff`, 64 KiB table cap, out-of-bounds spans.
-- `loader_state_address`: 24/12 offsets, `+4` size, `u64` overflow.
-- Getter/presence bit: ifunc/absolute presence without definition;
-  `witness_fault` on unreadable names and untranslatable definitions.
-- `is_gate_refusal`: every reason re-classified by the in-tree
-  predicates over the full refusal corpus (both directions agree).
-
+The lane's own `:self` rows and the oracle shims need no switching.

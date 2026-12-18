@@ -19,6 +19,7 @@ source and never edited into `src/`. To re-apply, run
 | `src/oracle_fixture.rs` (copied from `tests/support/fixture.rs`) | `src/lib.rs` | `#[cfg(test)] mod oracle_fixture;` |
 | `src/oracle_elf_needed.rs` | `src/lib.rs` | `#[cfg(test)] mod oracle_elf_needed;` |
 | `src/discovery/oracle_engine_elf.rs` | `src/discovery/engine.rs` | `#[cfg(test)] #[path = "oracle_engine_elf.rs"] mod oracle_engine_elf;` |
+| `src/discovery/oracle_engine_layout.rs` | `src/discovery/engine.rs` | `#[cfg(test)] #[path = "oracle_engine_layout.rs"] mod oracle_engine_layout;` |
 | `src/oracle_fanotify_elf.rs` | `src/fanotify.rs` | `#[cfg(test)] #[path = "oracle_fanotify_elf.rs"] mod oracle_fanotify_elf;` |
 | `src/oracle_run_elf.rs` | `src/run.rs` | `#[cfg(test)] #[path = "oracle_run_elf.rs"] mod oracle_run_elf;` |
 
@@ -27,7 +28,7 @@ source and never edited into `src/`. To re-apply, run
    truncated the stream tail):
    `cargo test -p p11scope --lib oracle_elf_ -- --nocapture`,
    three times; the sorted `ORACLE|` lines must be byte-identical
-   (120 lines: 35 + 34 + 30 + 13 + 8).
+   (123 lines: 35 + 34 + 30 + 13 + 8 + 3).
 4. That sorted output, split per suite with its header, is the
    committed `tests/corpus/*.txt`.
    `ORACLE_RESUME=1` reruns the capture loop against an existing

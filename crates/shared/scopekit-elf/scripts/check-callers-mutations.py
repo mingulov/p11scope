@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+"""Mutation sweep for check-callers.py (fix round 1).
+
+Each mutant breaks one checker rule in a *copy* of the checker (no
+tree churn; safe to run any time) and runs the checker's own
+`--self-test` against the copy. Killed = self-test fails (the
+built-in fixture green/reds and real-tree assertions catch the
+breakage). Survived = self-test still passes (a real gap).
+
+Usage (from the worktree root):
+  python3 -I crates/shared/scopekit-elf/scripts/check-callers-mutations.py [--list]
+Exit 0 all killed, 1 survivors or internal error.
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+LANE_DIR = "crates/shared/scopekit-elf"
+CHECKER = f"{LANE_DIR}/scripts/check-callers.py"
+
+# (id, description, old, new): exactly one occurrence of `old` must
+# exist in the checker; the mutant replaces it with `new`.
+MUTANTS = [
+    ("C1", "drop emitted-minus-rowed arm (missed rows pass)",
+     "    for key in sorted(emitted - rowed):\n        fail(f\"missing row for record {key}\")",
+     "    for key in sorted(set()):\n        fail(f\"missing row for record {key}\")"),
+    ("C2", "drop rowed-minus-emitted arm (phantom rows pass)",
+     "    for key in sorted(rowed - emitted):\n        fail(f\"row without record {key}\")",
+     "    for key in sorted(set()):\n        fail(f\"row without record {key}\")"),
+    ("C3", "accept unknown linkage tests",
+     "                if pairs is None:\n                    fail(f\"CALLERS.md:{rowno}: unknown linkage test {test!r}\")\n                    continue",
+     "                if pairs is None:\n                    pairs = {(old, short)}"),
+    ("C4", "skip test-body reference check",
+     "                if old not in body or short not in body:\n                    fail(f\"CALLERS.md:{rowno}: test {test!r} must reference {old} + {short}\")",
+     "                if False:\n                    fail(f\"CALLERS.md:{rowno}: test {test!r} must reference {old} + {short}\")"),
+    ("C5", "accept unknown corpus suites",
+     "                if CORPUS_TEST.get(suite) != test:",
+     "                if False and CORPUS_TEST.get(suite) != test:"),
+    ("C6", "skip port-target equality",
+     "                if want is None or target != want.strip(\"`\"):",
+     "                if want is None and target != want:"),
+    ("C7", "skip R3 gate (any target rides `-`)",
+     "                if target not in allowed and not is_self:",
+     "                if False and target not in allowed and not is_self:"),
+    ("C8", "allow MUST_SWITCH kinds OUT",
+     "            if base_kind in MUST_SWITCH:",
+     "            if False and base_kind in MUST_SWITCH:"),
+    ("C9", "accept any OUT owner",
+     "            if owner not in OWNERS:",
+     "            if False and owner not in OWNERS:"),
+    ("C10", "skip base pin",
+     "    if base != BASE_WANT:",
+     "    if False and base != BASE_WANT:"),
+    ("C11", "drop nested-def parent coverage (consts need own rows)",
+     "        if (path, parent) in ported_shorts or (path, sym) in ported:\n            continue",
+     "        if False:\n            continue"),
+    ("C12", "drop PORTED staleness (ghost rows pass)",
+     "        if (path, short) not in def_pairs and (path, short) not in port_refs:",
+     "        if False:"),
+    ("C13", "skip TEST blanket requirement",
+     "        if not any(fnmatch.fnmatch(path, pat) or path == pat for pat in test_pats):",
+     "        if False:"),
+    ("C14", "skip disposition hygiene",
+     "            if first in DISPOSITION_WORDS and not is_disp_cell:",
+     "            if False:"),
+    ("C15", "skip symbol recomputation",
+     "        if sym != model.enclosing_symbol(lno):",
+     "        if False and sym != model.enclosing_symbol(lno):"),
+    ("C16", "resolve switch targets against all items (private targets pass)",
+     "            pool = crate_all if is_self else crate_pub",
+     "            pool = crate_all"),
+    ("C17", "drop code-view survival (prose rows return)",
+     "        def survives(start, end):\n            # A match inside a plain string/char is prose, not code.\n            # Byte strings survive (ELF magic lives in them).\n            return bool(code[start:end].strip())",
+     "        def survives(start, end):\n            return True"),
+    ("C18", "drop free-vs-method dot guard (double rows)",
+     "                    and masked[match.start() - 1] == \".\"",
+     "                    and False"),
+    ("C19", "single-line fns lose spans (<top> everywhere)",
+     "                single_line = \"{\" in stripped and (\n                    stripped.count(\"{\") == stripped.count(\"}\")\n                )",
+     "                single_line = False"),
+    ("C20", "drop API-over-exact overlap (double rows)",
+     "                if any(s < span[1] and e > span[0] for _, s, e in api_matches):\n                    continue",
+     "                if False:\n                    continue"),
+]
+
+
+def repo_root():
+    out = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        capture_output=True, text=True, check=True,
+    )
+    return out.stdout.strip()
+
+
+def run_one(root, checker_copy, ident):
+    proc = subprocess.run(
+        [sys.executable, "-I", checker_copy, "--self-test"],
+        cwd=root, capture_output=True, text=True,
+    )
+    return proc.returncode, proc.stdout + proc.stderr
+
+
+def main(argv):
+    if "--list" in argv:
+        for ident, desc, _old, _new in MUTANTS:
+            print(f"{ident}: {desc}")
+        return 0
+    root = repo_root()
+    with open(os.path.join(root, CHECKER), encoding="utf-8") as handle:
+        pristine = handle.read()
+    # Every mutant pattern must match exactly once.
+    for ident, _desc, old, _new in MUTANTS:
+        count = pristine.count(old)
+        if count != 1:
+            print(f"FATAL: mutant {ident} matches {count}x (want 1)")
+            return 2
+    survivors = []
+    with tempfile.TemporaryDirectory(prefix="elf-checkermut-") as tmp:
+        checker_copy = os.path.join(tmp, "check-callers.py")
+        for ident, desc, old, new in MUTANTS:
+            with open(checker_copy, "w", encoding="utf-8") as handle:
+                handle.write(pristine.replace(old, new))
+            code, output = run_one(root, checker_copy, ident)
+            verdict = "SURVIVED" if code == 0 else "killed"
+            print(f"{ident} {verdict}: {desc}")
+            if code == 0:
+                survivors.append(ident)
+                tail = "\n".join(output.splitlines()[-5:])
+                print(f"  self-test passed under mutant; tail:\n  {tail}")
+    if survivors:
+        print(f"check-callers-mutations: {len(survivors)} SURVIVORS: {survivors}")
+        return 1
+    print(f"check-callers-mutations: all {len(MUTANTS)} killed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

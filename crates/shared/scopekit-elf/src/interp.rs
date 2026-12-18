@@ -9,6 +9,7 @@ use std::os::unix::fs::FileExt as _;
 use std::path::PathBuf;
 
 use crate::ElfError;
+use crate::bytes::{le_u16, le_u32, le_u64};
 use crate::classify::ElfAbi;
 
 const MAX_PROGRAM_HEADER_TABLE_BYTES: usize = 64 * 1024;
@@ -33,18 +34,6 @@ fn read_exact_at(file: &std::fs::File, bytes: &mut [u8], offset: u64) -> Result<
     Ok(())
 }
 
-fn little_u16(bytes: &[u8]) -> u16 {
-    u16::from_le_bytes(bytes.try_into().expect("a two-byte ELF field"))
-}
-
-fn little_u32(bytes: &[u8]) -> u32 {
-    u32::from_le_bytes(bytes.try_into().expect("a four-byte ELF field"))
-}
-
-fn little_u64(bytes: &[u8]) -> u64 {
-    u64::from_le_bytes(bytes.try_into().expect("an eight-byte ELF field"))
-}
-
 /// The retained executable's interpreter: `(path, abi)` for a direct
 /// conventional x86 ELF with one same-ABI absolute `PT_INTERP`, `(None,
 /// abi)` for a statically linked one. `size` is the caller-known file
@@ -67,22 +56,22 @@ pub fn read_bounded_interpreter(
     if &header[..4] != b"\x7fELF"
         || header[5] != 1
         || header[6] != 1
-        || !matches!(little_u16(&header[16..18]), 2 | 3)
-        || little_u16(&header[18..20]) != machine
-        || little_u32(&header[20..24]) != 1
+        || !matches!(le_u16(&header[16..18]), 2 | 3)
+        || le_u16(&header[18..20]) != machine
+        || le_u32(&header[20..24]) != 1
     {
         return Err(ElfError::RetainedUnsupportedElf);
     }
     let (table_offset, ehsize_at, phentsize_at, phnum_at) = match abi {
-        ElfAbi::Lp64 => (little_u64(&header[32..40]), 52, 54, 56),
-        ElfAbi::Ilp32 => (u64::from(little_u32(&header[28..32])), 40, 42, 44),
+        ElfAbi::Lp64 => (le_u64(&header[32..40]), 52, 54, 56),
+        ElfAbi::Ilp32 => (u64::from(le_u32(&header[28..32])), 40, 42, 44),
     };
-    if little_u16(&header[ehsize_at..ehsize_at + 2]) as usize != header_bytes
-        || little_u16(&header[phentsize_at..phentsize_at + 2]) as usize != program_bytes
+    if le_u16(&header[ehsize_at..ehsize_at + 2]) as usize != header_bytes
+        || le_u16(&header[phentsize_at..phentsize_at + 2]) as usize != program_bytes
     {
         return Err(ElfError::RetainedNoncanonicalLayout);
     }
-    let count = little_u16(&header[phnum_at..phnum_at + 2]);
+    let count = le_u16(&header[phnum_at..phnum_at + 2]);
     if count == 0 || count == 0xffff {
         return Err(ElfError::RetainedNoPhdrTable);
     }
@@ -99,7 +88,7 @@ pub fn read_bounded_interpreter(
 
     let mut interpreter = None;
     for program in table.chunks_exact(program_bytes) {
-        if little_u32(&program[..4]) != 3 {
+        if le_u32(&program[..4]) != 3 {
             continue;
         }
         if interpreter.is_some() {
@@ -107,14 +96,14 @@ pub fn read_bounded_interpreter(
         }
         let (offset, length) = match abi {
             ElfAbi::Lp64 => (
-                little_u64(&program[8..16]),
-                little_u64(&program[32..40])
+                le_u64(&program[8..16]),
+                le_u64(&program[32..40])
                     .try_into()
                     .map_err(|_| ElfError::InterpLengthTooBig)?,
             ),
             ElfAbi::Ilp32 => (
-                u64::from(little_u32(&program[4..8])),
-                little_u32(&program[16..20]) as usize,
+                u64::from(le_u32(&program[4..8])),
+                le_u32(&program[16..20]) as usize,
             ),
         };
         if !(2..=MAX_INTERPRETER_BYTES).contains(&length) {

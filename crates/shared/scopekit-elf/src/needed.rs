@@ -9,6 +9,8 @@
 use std::fs::File;
 use std::os::unix::fs::FileExt as _;
 
+use crate::bytes::{le_u16, le_u32, le_u64};
+
 /// The `DT_NEEDED` names and optional `DT_SONAME` of one object, as raw
 /// bytes (no UTF-8 requirement: the analysis name-tests bytes).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,20 +86,6 @@ impl BoundedReader<'_> {
             .map_err(|_| NeededError::Malformed)?;
         Ok(buf)
     }
-}
-
-fn le_u16(bytes: &[u8]) -> u16 {
-    u16::from_le_bytes([bytes[0], bytes[1]])
-}
-
-fn le_u32(bytes: &[u8]) -> u32 {
-    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
-}
-
-fn le_u64(bytes: &[u8]) -> u64 {
-    u64::from_le_bytes([
-        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-    ])
 }
 
 /// Read one object's `DT_NEEDED` names and optional `DT_SONAME`
@@ -328,6 +316,29 @@ mod tests {
         assert_eq!(facts.needed, vec![b"libfoo.so.1".to_vec()]);
         assert_eq!(facts.soname, Some(b"libself.so.0".to_vec()));
         assert_eq!(charge, 64 + 2 * 32 + 48 + 26);
+    }
+
+    #[test]
+    fn stripped_section_headers_still_parse_via_program_headers() {
+        // The walk is program-header based, not section based: a binary
+        // with stripped section headers still yields its DT_NEEDED,
+        // where a section-based dynamic-table lookup finds nothing.
+        let dir = fixture::unique_dir("needed-stripped");
+        let bytes = std::fs::read(fixture::gcc_libc_provider(&dir, "libcuser")).unwrap();
+        let mut patched = bytes.clone();
+        fixture::put_u16(&mut patched, 60, 0); // e_shnum = 0
+        fixture::put_u64(&mut patched, 40, 0); // e_shoff = 0
+        let path = fixture::write_file(&dir, "stripped.so", &patched);
+        let file = File::open(&path).unwrap();
+        assert_eq!(
+            p11scope_manifest::elf::needed_libraries(&file).unwrap(),
+            Vec::<String>::new(),
+            "section-based lookup finds no dynamic table"
+        );
+        let mut charge = 0;
+        let facts = read_needed(&file, &mut charge, 0, &limits()).unwrap();
+        assert_eq!(facts.needed, vec![b"libc.so.6".to_vec()]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

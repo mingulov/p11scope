@@ -291,3 +291,40 @@ fn r5_loader_state_matches_recorded_outcomes() {
         }
     }
 }
+
+/// R6: the acquired-table layout probe against the recorded in-tree
+/// outcomes. The port refines the in-tree `Unreadable` refusal into
+/// stable per-defect reasons; replay maps every port error back to
+/// `Unreadable` and compares ABI names on the `Ok` arm. `Budget` and
+/// `Unstable` are environmental (not byte-determined) and skip.
+#[test]
+fn r6_layout_matches_recorded_outcomes() {
+    let mut checked = 0usize;
+    for line in load("layout") {
+        // ORACLE|layout|<case>||<hex20>|OK|<Ilp32|Lp64>
+        // ORACLE|layout|<case>||<hex20>|ERR|<Refusal>
+        let head: Vec<&str> = line.splitn(6, '|').collect();
+        assert_eq!(head.len(), 6, "layout line head: {line:.80}");
+        let (case, hex) = (head[2], head[4]);
+        let tail: Vec<&str> = head[5].split('|').collect();
+        assert_eq!(tail.len(), 2, "{case}: layout tail");
+        if tail[0] == "ERR" && (tail[1] == "Budget" || tail[1] == "Unstable") {
+            continue;
+        }
+        let bytes = fx::unhex(hex);
+        let outcome = scopekit_elf::conventional_layout(&bytes);
+        match tail[0] {
+            "OK" => {
+                let abi = outcome.unwrap_or_else(|e| panic!("{case}: expected Ok, got {e:?}"));
+                assert_eq!(format!("{abi:?}"), tail[1], "{case}: abi");
+            }
+            "ERR" => {
+                assert_eq!(tail[1], "Unreadable", "{case}: refusal");
+                assert!(outcome.is_err(), "{case}: expected Err, got {outcome:?}");
+            }
+            other => panic!("{case}: bad outcome {other}"),
+        }
+        checked += 1;
+    }
+    assert!(checked >= 1, "layout: no byte-determined case replayed");
+}

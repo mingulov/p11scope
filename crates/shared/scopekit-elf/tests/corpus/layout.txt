@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# suite: layout; base: 85a4fb307
+# gcc: gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+# cases: 3
+ORACLE|layout|self-exe||7f454c4602010100000000000000000003003e00|OK|Lp64
+ORACLE|layout|sleeper32||7f454c4601010100000000000000000003000300|OK|Ilp32
+ORACLE|layout|sleeper64||7f454c4602010100000000000000000003003e00|OK|Lp64

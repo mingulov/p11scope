@@ -15,8 +15,11 @@ test (`test_item_span_on_real_doctor`).
 
 import os
 import sys
+import subprocess
 import tempfile
+import tomllib
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -552,6 +555,55 @@ class SplitsourcesTests(unittest.TestCase):
         with self.assertRaises(splitsources.ChildGraphError) as ctx:
             splitsources.validate_child_graph("src/bad.rs")
         self.assertEqual(ctx.exception.kind, "missing_child")
+
+
+class ToolCostTests(unittest.TestCase):
+    """The query tool must never cold-build the product library.
+
+    `cargo test --test split_sources_tool` compiled the whole p11scope
+    library and every dev-dependency before the first query (a cold
+    worktree exceeded the 600 s tool timeout). The tool is a detached
+    crate that builds syn and serde only.
+    """
+
+    MANIFEST = ROOT / "crates" / "devtools" / "split-tool" / "Cargo.toml"
+
+    def setUp(self):
+        splitsources._reset_for_tests()
+        self.addCleanup(splitsources._reset_for_tests)
+
+    def test_command_runs_the_detached_manifest_only(self):
+        seen = {}
+
+        def fake_run(command, **kwargs):
+            seen["command"] = command
+            return subprocess.CompletedProcess(
+                command, 0, stdout=b"SPLIT-TOOL 2\nok", stderr=b"")
+
+        with mock.patch.object(splitsources.subprocess, "run", fake_run):
+            self.assertEqual(splitsources._run_rust_tool("read", "src/x.rs", None), "ok")
+        command = seen["command"]
+        self.assertEqual(command[0], str(ROOT / "scripts" / "cargo.sh"))
+        self.assertEqual(command[1:3], ["+1.99.1", "run"])
+        self.assertIn("--locked", command)
+        index = command.index("--manifest-path")
+        self.assertEqual(command[index + 1], str(self.MANIFEST))
+        for forbidden in ("test", "--test", "--workspace", "-p", "--package"):
+            self.assertNotIn(forbidden, command)
+
+    def test_tool_manifest_is_detached_and_library_free(self):
+        manifest = tomllib.loads(self.MANIFEST.read_text(encoding="utf-8"))
+        self.assertEqual(manifest["workspace"], {})
+        self.assertEqual(manifest["package"]["name"], "p11scope-split-tool")
+        self.assertEqual(
+            sorted(manifest["dependencies"]),
+            ["proc-macro2", "serde", "serde_json", "syn"])
+        for name, spec in manifest["dependencies"].items():
+            version = spec if isinstance(spec, str) else spec["version"]
+            self.assertTrue(version.startswith("="), f"{name} must pin an exact version")
+            self.assertFalse(isinstance(spec, dict) and "path" in spec, name)
+        self.assertEqual([b["name"] for b in manifest["bin"]], ["split-tool"])
+        self.assertTrue((self.MANIFEST.parent / "Cargo.lock").is_file())
 
 
 if __name__ == "__main__":

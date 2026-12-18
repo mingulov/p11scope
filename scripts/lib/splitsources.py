@@ -11,8 +11,8 @@ or an unresolvable `#[path]` raises `ChildGraphError` naming its
 kind. `read_ordered` and `production_ordered` concatenate in
 declaration order instead: the defined cross-file order for
 positional consumers. `production` and `item_body` answer from the
-same Rust `syn` implementation by shelling out to the
-`split_sources_tool` test target: one parser authority, exact spans
+same Rust `syn` implementation by shelling out to the detached
+`crates/devtools/split-tool` binary: one parser authority, exact spans
 including visibility and attributes. This module performs no Rust
 parsing of its own.
 
@@ -47,6 +47,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 _TOOL_TIMEOUT_SECONDS = 600
+# Detached tool crate: builds syn + serde_json only, never the product
+# library (the old `cargo test --test split_sources_tool` cold-built it).
+_TOOL_MANIFEST = ROOT / "crates" / "devtools" / "split-tool" / "Cargo.toml"
 _HEADER_SCAN_BYTES = 4096
 _HEADER_SCAN_LINES = 10
 
@@ -342,8 +345,9 @@ def read(path: str) -> str:
 def _run_rust_tool(op: str, path: str, item: str | None) -> str:
     """Answer one `production`/`item_body`/`validate` query from the Rust tool.
 
-    Runs `tests/split_sources_tool.rs` (`print_split_tool`, ignored)
-    with the request in the environment and the resolved source root
+    Runs the detached `crates/devtools/split-tool` binary (the same
+    dispatch as `tests/split_sources_tool.rs`) with the request in
+    the environment and the resolved source root
     made explicit, then slices the length-delimited payload out of
     its stdout. Any failure (cargo errors, timeouts, missing or
     truncated payloads) raises `AssertionError`; a tool-reported
@@ -363,15 +367,11 @@ def _run_rust_tool(op: str, path: str, item: str | None) -> str:
     command = [
         str(ROOT / "scripts" / "cargo.sh"),
         "+1.99.1",
-        "test",
+        "run",
         "--locked",
-        "--test",
-        "split_sources_tool",
-        "print_split_tool",
-        "--",
-        "--exact",
-        "--ignored",
-        "--nocapture",
+        "--quiet",
+        "--manifest-path",
+        str(_TOOL_MANIFEST),
     ]
     try:
         proc = subprocess.run(

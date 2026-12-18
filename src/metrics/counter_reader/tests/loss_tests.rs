@@ -4,6 +4,37 @@
 
 use super::*;
 
+impl crate::metrics::ConsumerFixture {
+    /// Exercise the reader's actual zero placeholder and error flags.
+    pub(in crate::metrics) fn quiet_read(
+        plan: &AttachPlan,
+        generation: NonZeroU64,
+        limits: CounterLimits,
+        reserve: &SemanticResourceReserver,
+        fault: Option<crate::metrics::PrearmFault>,
+    ) -> Result<CounterRead, ReadStage> {
+        let mut source = Scripted::sample(CounterMode::Counts, false);
+        source.stats = plan
+            .slots
+            .iter()
+            .map(|slot| (slot.index, vec![SlotStats::ZERO; 2]))
+            .collect();
+        source.rvs.clear();
+        use crate::metrics::PrearmFault;
+        match fault {
+            None => {}
+            Some(PrearmFault::Stats) => source.fail = Some(ReadStage::Stats),
+            Some(PrearmFault::Health) => source.fail = Some(ReadStage::Health),
+            Some(PrearmFault::Kernel) => source.fail = Some(ReadStage::KernelEvidence),
+            Some(PrearmFault::Rvs) => {
+                source.fault_bits = crate::attach::counter_banks::BANK_RV_FAULT
+            }
+            Some(PrearmFault::Internal) => panic!("unexpected counter fault"),
+        }
+        acquire(&source, generation, plan, limits, reserve)
+    }
+}
+
 #[test]
 fn counter_kernel_read_failure_marks_every_cell_unknown() {
     let pool = test_pool();

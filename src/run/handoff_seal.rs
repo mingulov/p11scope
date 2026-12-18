@@ -204,19 +204,13 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
     }
     let mut collection =
         metrics::CaptureCollection::new(counter_inputs_for_capture(context.policy, context.engine));
-    let mut snapshot_opt = None;
-    let (reports, kernel_evidence) = match collection.terminal(
+    let snapshot_opt = match collection.terminal(
         context.session,
         context.engine.plan(),
         context.engine.pinned(),
         profile,
     ) {
-        Ok(snapshot) => {
-            let kernel = snapshot.kernel_evidence();
-            let reports = snapshot.reports().to_vec();
-            snapshot_opt = Some(snapshot);
-            (reports, kernel)
-        }
+        Ok(snapshot) => Some(snapshot),
         Err(error) => {
             emit_capture_diagnostic(&format!(
                 "p11scope: terminal counter read failed; sealing the report from partial \
@@ -227,9 +221,14 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
                 name: HANDOFF_GAP_COUNTER_COLLECTION.to_string(),
                 reason: HANDOFF_REASON_COUNTER.to_string(),
             });
-            (Vec::new(), metrics::KernelEvidence::default())
+            None
         }
     };
+    let read = metrics::PrearmRead::from_snapshot(snapshot_opt.as_ref());
+    let kernel_evidence = read.kernel;
+    let reports = snapshot_opt
+        .as_ref()
+        .map_or(&[][..], metrics::CaptureSnapshot::reports);
     let (prearm_hold, prearm_owned_run, prearm_release_ns) =
         owned_prearm_hold(Some(&*context.owned));
     finish_prearm_terminal(
@@ -237,8 +236,7 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
         &*context.session,
         context.session.attach_failures(),
         CaptureEnd::Error,
-        &reports,
-        &kernel_evidence,
+        read,
         malformed_records,
         None,
         prearm_hold,
@@ -272,7 +270,7 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
         context.session.attach_backend_evidence(),
         context.session.object_capture_evidence(),
         context.session.attach_failures(),
-        &reports,
+        reports,
         kernel_evidence,
         tracker.evidence(),
         malformed_records,
@@ -335,7 +333,7 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
     };
     let facts = context.engine.capture_facts();
     let frame = render::live_scoped_with_caller_and_internal(
-        &reports,
+        reports,
         &ev,
         context.wall_start.elapsed().unwrap_or(Duration::ZERO),
         &facts.heading(),
@@ -399,7 +397,7 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
                 None,
             );
             let streamed = render::StreamedProfileReport::new(
-                &reports,
+                reports,
                 &ev,
                 &envelope,
                 &state,
@@ -416,7 +414,7 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
                 None,
             );
             let streamed = render::StreamedMetricsReport::new(
-                &reports,
+                reports,
                 &ev,
                 &envelope,
                 &capture,
@@ -694,9 +692,8 @@ pub(super) fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Re
                     reason: HANDOFF_REASON_IDENTITY.to_string(),
                 });
             }
-            let reports = match metrics::read(context.session, context.engine.plan()) {
-                Ok(reports) => reports,
-                Err(error) => {
+            let reports =
+                metrics::read(context.session, context.engine.plan()).inspect_err(|error| {
                     emit_capture_diagnostic(&format!(
                         "p11scope: terminal counter read failed; sealing the handoff trace from \
                  partial state: {}",
@@ -706,12 +703,9 @@ pub(super) fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Re
                         name: HANDOFF_GAP_COUNTER_COLLECTION.to_string(),
                         reason: HANDOFF_REASON_COUNTER.to_string(),
                     });
-                    Vec::new()
-                }
-            };
-            let kernel_evidence = match metrics::kernel_evidence(context.session) {
-                Ok(kernel) => kernel,
-                Err(error) => {
+                });
+            let (kernel_evidence, _) =
+                seal_trace_kernel(metrics::kernel_evidence(context.session), |error| {
                     emit_capture_diagnostic(&format!(
                         "p11scope: terminal kernel evidence read failed; sealing the handoff trace \
                  from partial state: {}",
@@ -721,9 +715,7 @@ pub(super) fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Re
                         name: HANDOFF_GAP_KERNEL_EVIDENCE.to_string(),
                         reason: HANDOFF_REASON_KERNEL.to_string(),
                     });
-                    metrics::KernelEvidence::default()
-                }
-            };
+                });
             let (prearm_hold, prearm_owned_run, prearm_release_ns) =
                 owned_prearm_hold(Some(&*context.owned));
             finish_prearm_terminal(
@@ -731,14 +723,14 @@ pub(super) fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Re
                 &*context.session,
                 context.session.attach_failures(),
                 CaptureEnd::Error,
-                &reports,
-                &kernel_evidence,
+                metrics::PrearmRead::trace(&reports, kernel_evidence),
                 malformed_records,
                 None,
                 prearm_hold,
                 prearm_owned_run,
                 prearm_release_ns,
             );
+            let reports = reports.unwrap_or_default();
             context.engine.settle_terminal_drain();
             scheduling.note_terminal(
                 kernel_evidence.ring_loss,

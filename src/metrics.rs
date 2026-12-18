@@ -44,10 +44,14 @@ mod k0_live_cells;
 #[cfg(test)]
 mod nest_evidence_tests;
 
-pub(crate) use counter_projection::{CaptureCollection, CaptureSnapshot, CounterCaptureInputs};
+pub(crate) use counter_projection::{
+    CaptureCollection, CaptureSnapshot, CounterCaptureInputs, PrearmRead,
+};
 
 #[cfg(test)]
-pub(crate) use counter_projection::tests::{ConsumerFault, ConsumerFixture};
+pub(crate) use counter_projection::tests::{
+    ConsumerFault, ConsumerFixture, prearm_read::PrearmFault,
+};
 
 use crate::attach::Session;
 use crate::plan::{AttachPlan, ModuleId};
@@ -601,6 +605,16 @@ pub struct KernelEvidence {
     /// Bitmask of cells that read 0 as unknown, not exact (see
     /// [`LEGACY_UNKNOWN_CELLS`]). Zero when every cell read cleanly.
     pub unknown_cells: u64,
+}
+
+impl KernelEvidence {
+    /// A failed strict read leaves every evidence and control cell unread.
+    pub(crate) fn unknown() -> Self {
+        Self {
+            unknown_cells: LEGACY_UNKNOWN_ALL,
+            ..Self::default()
+        }
+    }
 }
 
 /// Strict exact read: every EVIDENCE and control cell must read, or the

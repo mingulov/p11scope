@@ -29,7 +29,7 @@ fn finish(engine: &mut Engine, session: &ScriptedSession, owned_run: bool) {
     engine.finish_prearm_capture(
         session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -971,7 +971,7 @@ fn module_only_never_mapped_but_used_files_named_partial_gap() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &used,
+        Some(&used),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),

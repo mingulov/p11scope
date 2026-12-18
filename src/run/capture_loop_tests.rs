@@ -9,6 +9,10 @@ mod terminal_seal;
 
 #[path = "capture_loop_tests/loss_tests.rs"]
 mod loss_tests;
+#[path = "capture_loop_tests/prearm_tests.rs"]
+mod prearm_tests;
+#[path = "capture_loop_tests/prearm_wiring.rs"]
+mod prearm_wiring;
 
 #[test]
 fn profile_counter_consumers_share_collection_at_both_terminal_paths() {

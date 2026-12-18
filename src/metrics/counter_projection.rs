@@ -16,7 +16,9 @@ use p11scope_ebpf_common::CounterMode;
 use std::mem::size_of;
 use std::num::NonZeroU64;
 mod legacy_read;
-use legacy_read::{LegacyReadStep, all_unknown_kernel_evidence};
+mod prearm;
+use legacy_read::LegacyReadStep;
+pub(crate) use prearm::PrearmRead;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,6 +192,7 @@ impl CounterCaptureInputs {
 
 #[derive(Debug, Clone)]
 enum CaptureData {
+    EventsOnly,
     Legacy(Vec<SlotReport>, KernelEvidence, LegacyReadGaps),
     Counter(CounterSnapshot),
 }
@@ -219,21 +222,12 @@ impl Clone for CaptureSnapshot {
 }
 
 impl CaptureSnapshot {
-    /// The events-only terminal seal: empty aggregate reports with default
-    /// (unknown) kernel evidence and clean read gaps, for a terminal that
-    /// never acquired a snapshot. The caller files its named gap and keeps
-    /// the acquisition error for the nonzero exit; this is never a fresh
-    /// acquisition.
+    /// No aggregate or kernel sample exists. The caller files the gap and
+    /// keeps the error for the nonzero exit.
     pub(crate) fn empty() -> Self {
         Self {
-            data: CaptureData::Legacy(
-                Vec::new(),
-                KernelEvidence::default(),
-                LegacyReadGaps::default(),
-            ),
+            data: CaptureData::EventsOnly,
             new_acquisition: false,
-            // The caller files the events-only gap and keeps the error;
-            // this seal names no degraded read of its own.
             snapshot_failure: None,
             terminal_error: None,
         }
@@ -297,10 +291,7 @@ impl CaptureSnapshot {
         Self {
             data: CaptureData::Legacy(
                 Vec::new(),
-                KernelEvidence {
-                    unknown_cells: super::LEGACY_UNKNOWN_ALL,
-                    ..Default::default()
-                },
+                KernelEvidence::unknown(),
                 LegacyReadGaps {
                     slots: super::LegacySlotGaps {
                         unread_stats: 0,
@@ -320,24 +311,34 @@ impl CaptureSnapshot {
     fn counter(&self) -> Option<&CounterSnapshot> {
         match &self.data {
             CaptureData::Counter(snapshot) => Some(snapshot),
-            CaptureData::Legacy(..) => None,
+            CaptureData::EventsOnly | CaptureData::Legacy(..) => None,
         }
     }
 
     pub(crate) fn reports(&self) -> &[SlotReport] {
         match &self.data {
+            CaptureData::EventsOnly => &[],
             CaptureData::Legacy(reports, _, _) => reports,
             CaptureData::Counter(snapshot) => snapshot.reports(),
         }
     }
 
-    pub(crate) fn kernel_evidence(&self) -> KernelEvidence {
+    fn observed_kernel(&self) -> Option<KernelEvidence> {
         match &self.data {
-            CaptureData::Legacy(_, kernel, _) => *kernel,
-            CaptureData::Counter(snapshot) => snapshot
-                .kernel_evidence()
-                .expect("a presented counter snapshot retains actual kernel evidence"),
+            CaptureData::EventsOnly => None,
+            CaptureData::Legacy(_, kernel, _) => Some(*kernel),
+            CaptureData::Counter(snapshot) => Some(
+                snapshot
+                    .kernel_evidence()
+                    .expect("a presented counter snapshot retains actual kernel evidence"),
+            ),
         }
+    }
+
+    /// Numeric report projection. An events-only report retains its zero
+    /// display values beside the named gap. Watch decisions use PrearmRead.
+    pub(crate) fn kernel_evidence(&self) -> KernelEvidence {
+        self.observed_kernel().unwrap_or_default()
     }
 
     pub(crate) fn has_counter_gap(&self) -> bool {
@@ -356,7 +357,7 @@ impl CaptureSnapshot {
     fn legacy_gaps(&self) -> Option<&LegacyReadGaps> {
         match &self.data {
             CaptureData::Legacy(_, _, gaps) => Some(gaps),
-            CaptureData::Counter(_) => None,
+            CaptureData::EventsOnly | CaptureData::Counter(_) => None,
         }
     }
 
@@ -576,7 +577,7 @@ impl CaptureCollection {
             .unwrap_or(("unavailable", None));
         let kernel = attempted
             .or_else(|| kernel().ok())
-            .unwrap_or_else(all_unknown_kernel_evidence);
+            .unwrap_or_else(KernelEvidence::unknown);
         CaptureSnapshot::degraded_counter(failure, kernel, message)
     }
 
@@ -1060,6 +1061,8 @@ impl std::error::Error for LegacyReadFailure {
 pub(super) mod tests {
     #[path = "loss_tests.rs"]
     mod loss_tests;
+    #[path = "prearm_read.rs"]
+    pub(in crate::metrics) mod prearm_read;
 
     use super::{
         CaptureCollection, CaptureSnapshot, CounterCapture, CounterCaptureInputs, CounterFailure,

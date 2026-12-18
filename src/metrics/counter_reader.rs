@@ -364,10 +364,7 @@ fn acquire(
         Ok(kernel) => kernel,
         Err(_) => {
             gaps.kernel_failed = true;
-            KernelEvidence {
-                unknown_cells: super::LEGACY_UNKNOWN_ALL,
-                ..KernelEvidence::default()
-            }
+            KernelEvidence::unknown()
         }
     };
     let rows = source.routing()?.map_or(rows, Err);

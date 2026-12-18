@@ -129,12 +129,9 @@ pub(super) fn seal_terminal_or_last_good<T: Clone>(
     }
 }
 
-/// Seals the profile/metrics terminal snapshot: a failed terminal read
-/// seals stale from the last good snapshot when one exists, and
-/// events-only (empty reports, unknown kernel evidence) when none was
-/// ever acquired. Both fallbacks name the failure for the caller's gap
-/// and keep the error for the nonzero exit — a run that collected data
-/// always writes its report (data-always).
+/// Keep the failure for the named gap and nonzero exit. Both the
+/// last-good clone and the events-only seal lack a new acquisition, so
+/// neither can prove a quiet watch through the stop.
 pub(super) fn seal_terminal_snapshot(
     last_good: Option<&metrics::CaptureSnapshot>,
     acquired: Result<metrics::CaptureSnapshot>,
@@ -152,6 +149,21 @@ pub(super) fn seal_terminal_snapshot(
                 crate::render::escape_controls(&format!("{error:#}")),
             ));
             (metrics::CaptureSnapshot::empty(), Some(error))
+        }
+    }
+}
+
+/// Both trace health samples and the owned handoff use strict reads.
+/// Keep the error for the gap and mark all cells unknown on failure.
+pub(super) fn seal_trace_kernel(
+    acquired: Result<metrics::KernelEvidence>,
+    diagnose: impl FnOnce(&anyhow::Error),
+) -> (metrics::KernelEvidence, Option<anyhow::Error>) {
+    match acquired {
+        Ok(kernel) => (kernel, None),
+        Err(error) => {
+            diagnose(&error);
+            (metrics::KernelEvidence::unknown(), Some(error))
         }
     }
 }

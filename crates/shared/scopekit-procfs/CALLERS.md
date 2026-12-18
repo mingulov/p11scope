@@ -1529,8 +1529,8 @@ owning lane with a reason.
 | `src/run/account_metrics.rs:400` | `read_exe_observation_with` | `call:libc-fstat:unknown` | identity exe identity via held fd; identity lane | - | OUT |  |
 | `src/run/account_metrics.rs:406` | `read_exe_observation_with` | `call:read_link:bound` | identity exe link for observation identity | - | OUT |  |
 | `src/run/account_tick.rs:495` | `wait_until_ready` | `call:libc-poll:unknown` | product readiness poll (wait until ready) | - | OUT |  |
-| `src/run/capture_profile.rs:1579` | `run_terminal` | `call:read_to_string:literal` | product kernel facts; hostenv candidacy | - | OUT |  |
-| `src/run/capture_trace.rs:1025` | `capture_trace` | `call:unresolved:unknown` | product in-memory metrics read | - | OUT | module-path metrics::read (unresolved root, rowed fail-closed); reads session metrics, never files |
+| `src/run/capture_profile.rs:1578` | `run_terminal` | `call:read_to_string:literal` | product kernel facts; hostenv candidacy | - | OUT |  |
+| `src/run/capture_trace.rs:1022` | `capture_trace` | `call:unresolved:unknown` | product in-memory metrics read | - | OUT | module-path metrics::read (unresolved root, rowed fail-closed); reads session metrics, never files |
 | `src/run/child.rs:104` | `spawn_prepared` | `call:unresolved:unknown` | product launch/resolve opens | - | OUT | File::open via `use super::*`; single-file extractor, fail-closed |
 | `src/run/child.rs:189` | `spawn_prepared` | `call:libc-fork:unknown` | product process spawn, no file contact | - | OUT |  |
 | `src/run/child.rs:223` | `spawn_prepared` | `call:libc-sigaction:unknown` | product signal disposition install, no file contact | - | OUT |  |
@@ -1556,9 +1556,9 @@ owning lane with a reason.
 | `src/run/child.rs:932` | `reap_fork_child` | `call:libc-waitpid:unknown` | product child reap by pid, no file contact | - | OUT |  |
 | `src/run/child.rs:955` | `signal_group` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
 | `src/run/child_exec.rs:90` | `drain_exec_with` | `call:unresolved:unknown` | product exec-drain byte seam | - | OUT | injected `read` FnMut param (unresolved, rowed fail-closed); exec bytes, no /proc at this site |
-| `src/run/handoff.rs:1108` | `open_capture_stdout` | `call:unresolved:unknown` | product capture-stdout sink seam | - | OUT | injected `open` FnOnce param (unresolved, rowed fail-closed); sink open, no /proc at this site |
-| `src/run/handoff_seal.rs:373` | `seal_owned_handoff_profile` | `call:read_to_string:literal` | product kernel facts; hostenv candidacy | - | OUT |  |
-| `src/run/handoff_seal.rs:697` | `seal_owned_handoff_trace` | `call:unresolved:unknown` | product in-memory metrics read | - | OUT | module-path metrics::read (unresolved root, rowed fail-closed); reads session metrics, never files |
+| `src/run/handoff.rs:1107` | `open_capture_stdout` | `call:unresolved:unknown` | product capture-stdout sink seam | - | OUT | injected `open` FnOnce param (unresolved, rowed fail-closed); sink open, no /proc at this site |
+| `src/run/handoff_seal.rs:371` | `seal_owned_handoff_profile` | `call:read_to_string:literal` | product kernel facts; hostenv candidacy | - | OUT |  |
+| `src/run/handoff_seal.rs:696` | `seal_owned_handoff_trace` | `call:unresolved:unknown` | product in-memory metrics read | - | OUT | module-path metrics::read (unresolved root, rowed fail-closed); reads session metrics, never files |
 | `src/run/launch_env.rs:79` | `for_run_selection` | `call:libc-getresuid:unknown` | product ruid identity query, no file contact | - | OUT |  |
 | `src/run/launch_env.rs:80` | `for_run_selection` | `call:libc-getresgid:unknown` | product rgid identity query, no file contact | - | OUT |  |
 | `src/run/launch_env.rs:354` | `production_passwd_lookup` | `call:libc-getpwuid_r:unknown` | product passwd lookup by uid (userdb) | - | OUT |  |
@@ -1622,7 +1622,7 @@ owning lane with a reason.
 | `src/run/root_fence_runtime.rs:178` | `document` | `call:unresolved:unknown` | product in-memory metrics read | - | OUT | module-path metrics::read (unresolved root, rowed fail-closed); reads session metrics, never files |
 | `src/run/root_fence_runtime.rs:245` | `document` | `call:read_to_string:literal` | product kernel-facts reads; hostenv candidacy | - | OUT |  |
 | `src/run/root_fence_runtime.rs:333` | `scenario` | `call:unresolved:unknown` | product process-view opener | - | OUT | glob-imported ProcessView::open root (unresolved, rowed fail-closed); view open stays, no port |
-| `src/run/seal.rs:589` | `report_trace_loss_with` | `call:unresolved:unknown` | product trace-loss evidence seam | - | OUT | injected `read` FnOnce param (unresolved, rowed fail-closed); evidence struct, no /proc at this site |
+| `src/run/seal.rs:601` | `report_trace_loss_with` | `call:unresolved:unknown` | product trace-loss evidence seam | - | OUT | injected `read` FnOnce param (unresolved, rowed fail-closed); evidence struct, no /proc at this site |
 | `src/scope.rs:128` | `place` | `call:read_to_string:literal` | cgroup cgroup read for placement; cgroup lane (uses extraction) | - | OUT |  |
 | `src/scope.rs:146` | `survivors_excluding` | `call:read_to_string:unknown` | cgroup cgroup.procs member read; cgroup lane | - | OUT |  |
 | `src/scope.rs:172` | `retention_notice` | `call:read_to_string:unknown` | cgroup cgroup.procs member read; cgroup lane | - | OUT |  |

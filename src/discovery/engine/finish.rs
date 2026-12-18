@@ -825,7 +825,8 @@ impl Engine {
     /// (armed + clean terminal observation/scope/link health + no observed
     /// use), the end for `cause`, and the evidence-assembly merge of attach
     /// keys from real session stamps. `used` names modules with observed
-    /// calls; `attach_failures` are the session's `(slot, reason)` failures
+    /// calls, or is absent when the terminal read cannot prove no use.
+    /// `attach_failures` are the session's `(slot, reason)` failures
     /// for per-module health; `kernel`/`malformed_records` are the terminal
     /// call-observation health the run path sampled beside the reports.
     #[allow(clippy::too_many_arguments)]
@@ -833,7 +834,7 @@ impl Engine {
         &mut self,
         session: &impl EngineSession,
         cause: crate::render::PrearmWatchEnd,
-        used: &BTreeSet<plan::ModuleId>,
+        used: Option<&BTreeSet<plan::ModuleId>>,
         attach_failures: &[(u32, String)],
         now: Option<u64>,
         kernel: &crate::metrics::KernelEvidence,
@@ -870,29 +871,6 @@ impl Engine {
             for (id, object) in &objects {
                 module_of.insert(*object, *id);
             }
-            let mut health_by_object: BTreeMap<
-                PinnedObjectId,
-                (crate::prearm_module::PrearmHealth, bool),
-            > = BTreeMap::new();
-            for (object, module) in &module_of {
-                let own_failed = self.plan.slots.iter().any(|slot| {
-                    slot.module_ids.contains(module) && failed_slots.contains(&slot.index)
-                });
-                let health = crate::prearm_module::PrearmHealth {
-                    discovery_ring_loss: self.counter_snapshot.ring_loss,
-                    discovery_state_failures: self.counter_snapshot.export_state_failures,
-                    discovery_read_failures: self.counter_snapshot.export_bounded_read_failures,
-                    discovery_truncated: self.discovery_truncated,
-                    malformed_discovery: self.malformed_discovery,
-                    discovery_abi_refusals: self.counter_snapshot.abi_refusals,
-                    kernel: *kernel,
-                    malformed_records,
-                    link_gap,
-                    own_attach_failures: own_failed,
-                };
-                let health_clean = crate::prearm_module::idle_health_clean(&health);
-                health_by_object.insert(*object, (health, health_clean));
-            }
             let global_health = crate::prearm_module::PrearmHealth {
                 discovery_ring_loss: self.counter_snapshot.ring_loss,
                 discovery_state_failures: self.counter_snapshot.export_state_failures,
@@ -901,27 +879,32 @@ impl Engine {
                 malformed_discovery: self.malformed_discovery,
                 discovery_abi_refusals: self.counter_snapshot.abi_refusals,
                 kernel: *kernel,
+                use_counts_known: used.is_some(),
                 malformed_records,
                 link_gap,
                 own_attach_failures: false,
             };
             let global_clean = crate::prearm_module::idle_health_clean(&global_health);
-            let gate: BTreeMap<PinnedObjectId, bool> = health_by_object
-                .iter()
-                .map(|(object, (_, clean))| (*object, *clean))
-                .collect();
-            self.refresh_prearm_liveness_gated(session, now, &gate, global_clean);
+            let mut gate = BTreeMap::new();
             for (object, module) in &module_of {
-                let (health, health_clean) = &health_by_object[object];
-                if let Some(watch) = self.prearm.get_mut(*object) {
-                    watch.evaluate_idle(used.contains(module), *health_clean);
-                    // A health-dirty armed watch truncates at its last
-                    // proven-clean bound instead of riding to the natural end.
-                    if !health_clean
-                        && watch.render().state == crate::render::PrearmWatchState::Armed
-                    {
-                        watch.end(crate::prearm_module::prearm_loss_cause(health), now);
-                    }
+                let health = crate::prearm_module::PrearmHealth {
+                    own_attach_failures: self.plan.slots.iter().any(|slot| {
+                        slot.module_ids.contains(module) && failed_slots.contains(&slot.index)
+                    }),
+                    ..global_health
+                };
+                gate.insert(*object, crate::prearm_module::idle_health_clean(&health));
+            }
+            self.refresh_prearm_liveness_gated(session, now, &gate, global_clean);
+            for (object, watch) in self.prearm.watches_mut() {
+                // Use the same gate for verification and truncation, including
+                // a retained watch with no current module in the plan.
+                let clean = gate.get(object).copied().unwrap_or(global_clean);
+                if let Some(module) = module_of.get(object) {
+                    watch.evaluate_idle(used.is_some_and(|ids| ids.contains(module)), clean);
+                }
+                if !clean && watch.render().state == crate::render::PrearmWatchState::Armed {
+                    watch.end(crate::prearm_module::prearm_loss_cause(&global_health), now);
                 }
             }
             self.prearm.end_all(cause, now);

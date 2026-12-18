@@ -9951,19 +9951,19 @@ fn prearm_used_modules_counts_attributed_and_inflight() {
         prearm_test_report(Some(ModuleId(7)), 0, 0, 0),
     ];
     assert_eq!(
-        prearm_used_modules(&reports, &plan, &pins),
+        prearm_used_modules(Some(&reports), &plan, &pins).unwrap(),
         BTreeSet::from([ModuleId(3)]),
     );
     // Entered-but-unreturned calls still count as observed use.
     let reports = vec![prearm_test_report(Some(ModuleId(7)), 0, 0, 2)];
     assert_eq!(
-        prearm_used_modules(&reports, &plan, &pins),
+        prearm_used_modules(Some(&reports), &plan, &pins).unwrap(),
         BTreeSet::from([ModuleId(7)]),
     );
     // Error rows count too: the endpoint was reached.
     let reports = vec![prearm_test_report(Some(ModuleId(7)), 0, 1, 0)];
     assert_eq!(
-        prearm_used_modules(&reports, &plan, &pins),
+        prearm_used_modules(Some(&reports), &plan, &pins).unwrap(),
         BTreeSet::from([ModuleId(7)]),
     );
 }
@@ -9983,12 +9983,12 @@ fn prearm_used_modules_fails_closed_on_unattributable() {
         sha256: None,
     });
     assert_eq!(
-        prearm_used_modules(&[report], &plan, &pins),
+        prearm_used_modules(Some(&[report]), &plan, &pins).unwrap(),
         BTreeSet::from([ModuleId(3), ModuleId(7)]),
     );
     let report = prearm_test_report(None, 4, 0, 0);
     assert_eq!(
-        prearm_used_modules(&[report], &plan, &pins),
+        prearm_used_modules(Some(&[report]), &plan, &pins).unwrap(),
         BTreeSet::from([ModuleId(3), ModuleId(7)]),
     );
     assert!(prearm_report_owners(&prearm_test_report(None, 4, 0, 0), &plan, &pins).is_empty());
@@ -10065,8 +10065,7 @@ fn prearm_terminal_freezes_watches_at_stop_not_publication() {
             &session,
             &[],
             end,
-            &reports,
-            &metrics::KernelEvidence::default(),
+            metrics::PrearmRead::trace(&Ok(reports), metrics::KernelEvidence::default()),
             0,
             Some(1000),
             None,
@@ -10300,8 +10299,7 @@ fn prearm_terminal_pause_hold_empties_windows() {
         &session,
         &[],
         CaptureEnd::DurationExpired,
-        &reports,
-        &metrics::KernelEvidence::default(),
+        metrics::PrearmRead::trace(&Ok(reports), metrics::KernelEvidence::default()),
         0,
         Some(5000),
         Some(crate::discovery::pause::PauseGateHold {
@@ -10398,8 +10396,7 @@ fn prearm_terminal_pause_hold_post_release_stamp_withholds_proof() {
         &session,
         &[],
         CaptureEnd::DurationExpired,
-        &reports,
-        &metrics::KernelEvidence::default(),
+        metrics::PrearmRead::trace(&Ok(reports), metrics::KernelEvidence::default()),
         0,
         Some(5000),
         Some(crate::discovery::pause::PauseGateHold {
@@ -10493,8 +10490,7 @@ fn prearm_terminal_pause_hold_missing_release_withholds_proof() {
         &session,
         &[],
         CaptureEnd::DurationExpired,
-        &reports,
-        &metrics::KernelEvidence::default(),
+        metrics::PrearmRead::trace(&Ok(reports), metrics::KernelEvidence::default()),
         0,
         Some(5000),
         Some(crate::discovery::pause::PauseGateHold {

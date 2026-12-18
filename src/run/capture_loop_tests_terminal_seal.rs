@@ -26,7 +26,7 @@ fn prearm_nesting_uncertainty_preserves_the_observed_use_decision() {
         engine.finish_prearm_capture(
             &session,
             PrearmWatchEnd::ScopeEnd,
-            &used,
+            Some(&used),
             &[],
             Some(5000),
             &crate::metrics::KernelEvidence {

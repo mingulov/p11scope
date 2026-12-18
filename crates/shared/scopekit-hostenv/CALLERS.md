@@ -1685,9 +1685,9 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/main.rs:128` | && let Some(effective) = p11scope::caps::read_effective() | cap-read-eff,caps-path | prod | SERVED (path swap) |
 | `src/main.rs:130` | p11scope::caps::set_invoking_effective(effective); | cap-set-invoking,caps-path | prod | STAYS (app startup wiring) |
 | `src/main.rs:137` | p11scope::caps::drop_unneeded_for_command(command) | cap-drop-cmd,caps-path | prod | STAYS (app startup wiring) |
-| `src/metrics/counter_reader.rs:5939` | crate::test_support::isolation::FdLimitGuard::current().rlim_cur as u64 | rlimit-cur | test |  |
-| `src/metrics/counter_reader.rs:5944` | crate::test_support::isolation::FdLimitGuard::current().rlim_max as u64 | rlimit-max | test |  |
-| `src/metrics/counter_reader.rs:6129` | #[ignore = "requires LP64 counter-bank-growth fixtures, authorized native Multi staging as root, and a high hard RLIMIT_NOFILE: soft-1024 start raises through the Engine path"] | rlimit-nofile | test |  |
+| `src/metrics/counter_reader.rs:5936` | crate::test_support::isolation::FdLimitGuard::current().rlim_cur as u64 | rlimit-cur | test |  |
+| `src/metrics/counter_reader.rs:5941` | crate::test_support::isolation::FdLimitGuard::current().rlim_max as u64 | rlimit-max | test |  |
+| `src/metrics/counter_reader.rs:6126` | #[ignore = "requires LP64 counter-bank-growth fixtures, authorized native Multi staging as root, and a high hard RLIMIT_NOFILE: soft-1024 start raises through the Engine path"] | rlimit-nofile | test |  |
 | `src/output.rs:1696` | trace -o links its file through /proc/self/fd, so mount a procfs of this \\ | fd-self-fd | prod | STAYS (message text) |
 | `src/process.rs:37` | const RESERVED_FDS: usize = 64; | fd-reserved-test | test | TEST (stays with its constructor) |
 | `src/process.rs:94` | let limit = raise_nofile().unwrap_or(RESERVED_FDS); | fd-raise,fd-reserved-test | test | TEST (only `#[cfg(test)]` constructor; same path swap) |
@@ -1860,7 +1860,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/run/tests.rs:3398` | code = match close_inherited_descriptors(keep, false) { | close-inherited | test |  |
 | `src/run/tests.rs:3517` | k: libc::SYS_close_range as u32, | close-sys | test |  |
 | `src/run/tests.rs:3563` | report[1] = match close_inherited_descriptors(keep, true) { | close-inherited | test |  |
-| `src/run/tests.rs:17947` | if let Err(errno) = unsafe { close_inherited_descriptors([writer.as_raw_fd()], true) } { | close-inherited | test |  |
+| `src/run/tests.rs:17943` | if let Err(errno) = unsafe { close_inherited_descriptors([writer.as_raw_fd()], true) } { | close-inherited | test |  |
 | `src/scope/inventory_cgroup.rs:303` | return Err(incomplete(CgroupIncomplete::FdLimit)); | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
 | `src/scope/inventory_cgroup.rs:352` | FdLimit, | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
 | `src/scope/inventory_cgroup.rs:1027` | Some(CgroupIncomplete::FdLimit) | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |

@@ -52,15 +52,15 @@ impl CaptureEnd {
 /// counts for every owner the target resolves to; truly unresolvable use
 /// counts for every module — a quiet claim needs proven no-use, and
 /// unknown association never proves it (physical counts are still
-/// preserved in the reports themselves).
+/// preserved in the reports themselves). Absent counts yield no use verdict.
 pub(super) fn prearm_used_modules(
-    reports: &[crate::metrics::SlotReport],
+    reports: Option<&[crate::metrics::SlotReport]>,
     plan: &crate::plan::AttachPlan,
     pinned: &crate::discovery::identity::PinnedObjects,
-) -> BTreeSet<crate::plan::ModuleId> {
+) -> Option<BTreeSet<crate::plan::ModuleId>> {
     let mut used = BTreeSet::new();
     let mut unattributable = false;
-    for report in reports {
+    for report in reports? {
         if report.calls == 0 && report.errors == 0 && report.in_flight == 0 {
             continue;
         }
@@ -81,7 +81,7 @@ pub(super) fn prearm_used_modules(
     if unattributable {
         used.extend(plan.modules.iter().map(|module| module.id));
     }
-    used
+    Some(used)
 }
 
 /// Owner modules of one ownerless report, resolved through its recorded
@@ -183,8 +183,7 @@ pub(super) fn finish_prearm_terminal(
     session: &impl EngineSession,
     attach_failures: &[(u32, String)],
     end: CaptureEnd,
-    reports: &[metrics::SlotReport],
-    kernel: &metrics::KernelEvidence,
+    read: metrics::PrearmRead<'_>,
     malformed_records: u64,
     stop_ns: Option<u64>,
     hold: Option<crate::discovery::pause::PauseGateHold>,
@@ -192,17 +191,17 @@ pub(super) fn finish_prearm_terminal(
     release_ns: Option<u64>,
 ) {
     let used = if engine.has_prearm_watches() {
-        prearm_used_modules(reports, engine.plan(), engine.pinned())
+        prearm_used_modules(read.reports, engine.plan(), engine.pinned())
     } else {
-        BTreeSet::new()
+        None
     };
     engine.finish_prearm_capture(
         session,
         end.prearm_end_cause(),
-        &used,
+        used.as_ref(),
         attach_failures,
         stop_ns,
-        kernel,
+        &read.kernel,
         malformed_records,
         hold,
         owned_run,

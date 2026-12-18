@@ -18592,7 +18592,7 @@ fn prearm_finish_closes_watches_and_merges_assembly_keys() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         None,
         &crate::metrics::KernelEvidence::default(),
@@ -18644,7 +18644,7 @@ fn finish_prearm_terminal_health(
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &kernel,
@@ -18732,7 +18732,7 @@ fn prearm_scope_identity_refusal_ends_scope_uncertain() {
     engine.finish_prearm_capture(
         &session,
         crate::render::PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -18785,7 +18785,7 @@ fn prearm_link_gaps_refuse_idle() {
     engine.finish_prearm_capture(
         &unlinked,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -18855,7 +18855,7 @@ fn prearm_object_change_detected_after_stop_never_exceeds_first_stop() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(1000),
         &crate::metrics::KernelEvidence::default(),
@@ -18940,7 +18940,7 @@ fn prearm_unknown_first_stop_keeps_end_unknown_after_object_change() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         None,
         &crate::metrics::KernelEvidence::default(),
@@ -18989,7 +18989,7 @@ fn prearm_unknown_first_stop_healthy_watch_ends_unknown() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         None,
         &crate::metrics::KernelEvidence::default(),
@@ -19050,7 +19050,7 @@ fn prearm_unknown_first_stop_preserves_pre_stop_close() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         None,
         &crate::metrics::KernelEvidence::default(),
@@ -19121,7 +19121,7 @@ fn generic_terminal_assembly_discloses_late_discovery_window() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -19348,7 +19348,7 @@ fn prearm_pause_hold_across_window_empties_windows() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -19371,7 +19371,7 @@ fn prearm_pause_hold_gap_keeps_window() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -19395,7 +19395,7 @@ fn prearm_pause_hold_released_before_last_stamp_keeps_window() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -19424,7 +19424,7 @@ fn prearm_pause_hold_missing_clock_keeps_window() {
         engine.finish_prearm_capture(
             &session,
             PrearmWatchEnd::ScopeEnd,
-            &BTreeSet::new(),
+            Some(&BTreeSet::new()),
             &[],
             Some(5000),
             &crate::metrics::KernelEvidence::default(),
@@ -19457,7 +19457,7 @@ fn prearm_pause_hold_unstamped_member_discloses_nothing() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -19483,7 +19483,7 @@ fn prearm_no_pause_hold_keeps_window() {
         engine.finish_prearm_capture(
             &session,
             PrearmWatchEnd::ScopeEnd,
-            &BTreeSet::new(),
+            Some(&BTreeSet::new()),
             &[],
             Some(5000),
             &crate::metrics::KernelEvidence::default(),
@@ -19587,7 +19587,7 @@ fn prearm_pause_hold_late_start_keeps_window() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -19612,7 +19612,7 @@ fn prearm_non_run_scope_with_hold_keeps_window() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -19638,7 +19638,7 @@ fn prearm_pause_hold_post_release_stamp_keeps_window() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -19663,7 +19663,7 @@ fn prearm_release_equal_to_stamp_still_proves() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -19737,7 +19737,7 @@ fn prearm_pause_hold_missing_release_keeps_window() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -101216,7 +101216,7 @@ fn learned_terminal_record_publishes_unserviced_file() {
     engine.finish_prearm_capture(
         &session,
         crate::render::PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         None,
         &crate::metrics::KernelEvidence::default(),
@@ -129578,3 +129578,6 @@ fn removal_settles_a_held_record_by_the_views_exit_proof() {
     assert_eq!(alive.scan_unavailable_now(), Some("gone"));
     drop(live_child);
 }
+
+#[path = "engine_tests/prearm_health.rs"]
+mod prearm_health;

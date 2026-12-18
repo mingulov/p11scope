@@ -2440,6 +2440,16 @@ _LAYER_TOTAL_FRAGMENT = {
         "in_flight": _U64_FRAGMENT,
     },
 }
+# Suppressed same-provider firings carry no error or in-flight
+# accounting: their opted-in total is exactly one u64 call count.
+_LAYER_INTERNAL_TOTAL_FRAGMENT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["calls"],
+    "properties": {
+        "calls": _U64_FRAGMENT,
+    },
+}
 _LAYER_TOTALS_FRAGMENT = {
     "type": "object",
     "additionalProperties": False,
@@ -2447,6 +2457,7 @@ _LAYER_TOTALS_FRAGMENT = {
     "properties": {
         "logical": _LAYER_TOTAL_FRAGMENT,
         "forwarding": _LAYER_TOTAL_FRAGMENT,
+        "internal": _LAYER_INTERNAL_TOTAL_FRAGMENT,
     },
 }
 
@@ -2654,13 +2665,15 @@ _TRACE_KEY_NAMES = frozenset(
 # U64 ceiling paths: every pre-fix5 u64 leaf the committed
 # product schema types as an integer without a maximum ("[]" steps
 # every list item, "{}" every map value; the inventory test pins both
-# directions against the committed schema). Derived from the pre-fix5
-# evidence_types u64 twins; product-maxed and stale leaves are listed
-# in the boundary suite inventory test, not here.
+# directions against the committed schema), plus the exact overlay-only
+# producer surfaces the boundary suite names separately. Derived from
+# the pre-fix5 evidence_types u64 twins; product-maxed and stale leaves
+# are listed in the boundary suite inventory test, not here.
 _U64_CEILING_PATHS = (
     ('capture', 'drain_interval_ms'),  # capture twin
     ('capture', 'ring_bytes'),  # capture twin
     ('functions', '[]', 'internal_calls'),
+    ('layer_totals', 'internal', 'calls'),
     ('evidence', 'abi_refusals'),
     ('evidence', 'active_slots'),
     ('evidence', 'async_duplicates'),

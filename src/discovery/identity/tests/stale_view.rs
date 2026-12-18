@@ -2,7 +2,10 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Both custody decisions must run even on a nested build host.
 
-use super::*;
+use super::{
+    PathBuf, ProcessView, ProcessViewId, Skipped, manifest_for_files,
+    pin_manifest_objects_deferred_in_views,
+};
 use crate::fixture_guard::DieWithParent as _;
 use crate::pidns::test_seam::{initial, nested, with_numbering};
 

@@ -840,6 +840,145 @@ fn interrupt_storm_stops_at_the_bound_on_both_sides() {
     );
 }
 
+/// A reader with scripted phases: 70 `Interrupted`s, one data byte
+/// (progress resets the consecutive-interrupt count), 70 more
+/// `Interrupted`s, then the rest of the target. 140 interrupts in
+/// total but never 101 running: both sides must return the key, while
+/// a counter without the reset gives up at 101 and returns `None`.
+struct FlakyRead {
+    interrupts: u32,
+    data: Vec<u8>,
+    pos: usize,
+    phase: u8,
+}
+
+impl std::io::Read for FlakyRead {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        match self.phase {
+            0 => {
+                self.interrupts += 1;
+                if self.interrupts >= 70 {
+                    self.phase = 1;
+                }
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "flaky",
+                ))
+            }
+            1 => {
+                out[0] = self.data[0];
+                self.pos = 1;
+                self.phase = 2;
+                self.interrupts = 0;
+                Ok(1)
+            }
+            2 => {
+                self.interrupts += 1;
+                if self.interrupts >= 70 {
+                    self.phase = 3;
+                }
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Interrupted,
+                    "flaky",
+                ))
+            }
+            _ => {
+                if self.pos >= self.data.len() {
+                    return Ok(0);
+                }
+                let n = (self.data.len() - self.pos).min(out.len());
+                out[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+                self.pos += n;
+                Ok(n)
+            }
+        }
+    }
+}
+
+#[test]
+fn scattered_interrupts_reset_the_bound_on_both_sides() {
+    let target = maps_line(0x1000, 0x2000, "00", "23", 45598);
+    let mut budget = UnboundedProbeBudget;
+    let mut oracle_budget = oracle::UnboundedProbeBudget;
+    let mut reader = FlakyRead {
+        interrupts: 0,
+        data: target.clone(),
+        pos: 0,
+        phase: 0,
+    };
+    let mut oracle_reader = FlakyRead {
+        interrupts: 0,
+        data: target.clone(),
+        pos: 0,
+        phase: 0,
+    };
+    let got = read_self_maps_key_for_reader(0x1500, &mut budget, &mut reader);
+    let want = oracle::read_self_maps_key_for_reader(0x1500, &mut oracle_budget, &mut oracle_reader);
+    assert_eq!(
+        got.map(|key| (key.dev.major, key.dev.minor, key.ino)),
+        want.map(|key| (key.device.major, key.device.minor, key.inode)),
+        "crate vs oracle"
+    );
+    assert_eq!(
+        got.map(|key| (key.dev.major, key.dev.minor, key.ino)),
+        Some((0, 0x23, 45598)),
+        "expected"
+    );
+}
+
+/// A reader that reports more bytes than offered: the implementations
+/// clamp to the offered slice instead of panicking.
+struct LyingRead {
+    data: Vec<u8>,
+    lied: bool,
+}
+
+impl std::io::Read for LyingRead {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.data.is_empty() {
+            return Ok(0);
+        }
+        if !self.lied {
+            self.lied = true;
+            let n = self.data.len().min(out.len());
+            out[..n].copy_from_slice(&self.data[..n]);
+            self.data.drain(..n);
+            return Ok(out.len() + 7000);
+        }
+        let n = self.data.len().min(out.len());
+        out[..n].copy_from_slice(&self.data[..n]);
+        self.data.drain(..n);
+        Ok(n)
+    }
+}
+
+#[test]
+fn over_reported_reads_are_clamped_on_both_sides() {
+    let target = maps_line(0x1000, 0x2000, "00", "23", 45598);
+    let mut budget = UnboundedProbeBudget;
+    let mut oracle_budget = oracle::UnboundedProbeBudget;
+    let mut reader = LyingRead {
+        data: target.clone(),
+        lied: false,
+    };
+    let mut oracle_reader = LyingRead {
+        data: target.clone(),
+        lied: false,
+    };
+    let got = read_self_maps_key_for_reader(0x1500, &mut budget, &mut reader);
+    let want = oracle::read_self_maps_key_for_reader(0x1500, &mut oracle_budget, &mut oracle_reader);
+    assert_eq!(
+        got.map(|key| (key.dev.major, key.dev.minor, key.ino)),
+        want.map(|key| (key.device.major, key.device.minor, key.inode)),
+        "crate vs oracle"
+    );
+    assert_eq!(
+        got.map(|key| (key.dev.major, key.dev.minor, key.ino)),
+        Some((0, 0x23, 45598)),
+        "expected"
+    );
+}
+
 #[test]
 fn interrupt_bound_matches_the_manifest_loop_bound() {
     assert_eq!(
@@ -1095,6 +1234,12 @@ fn stat_failure_is_inconclusive_on_both_sides() {
     // Close the fd out from under the `File`: metadata and fstatfs
     // both fail, so the membership answers are untrustworthy and the
     // decision is disclosed inconclusive, never a silent agree.
+    // `ManuallyDrop` (never dropped): if an assert below fails, the
+    // unwind must not drop a `File` whose fd is already closed.
+    // Residual race, documented: another thread opening a file in the
+    // microseconds between the close and the two calls below could
+    // recycle the fd number and flip the expected verdict.
+    let file = std::mem::ManuallyDrop::new(file);
     unsafe {
         libc::close(file.as_raw_fd());
     }
@@ -1111,7 +1256,6 @@ fn stat_failure_is_inconclusive_on_both_sides() {
         oracle::self_mapped_fallback_detailed(&file, to_oracle(fd), &mut oracle_budget, &oracle_probe),
         oracle::SelfMappedFallback::Inconclusive
     );
-    std::mem::forget(file);
     std::fs::remove_file(&path).ok();
 }
 

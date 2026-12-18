@@ -133,10 +133,6 @@ rows name a bare owner plus a reason. TEST blanket rows keep the
 | `src/attach/inventory/activation.rs:451` | `validate_entry` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
 | `src/attach/native_retirement.rs:171` | `NativeRetirement::begin_with` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
 | `src/attach/native_retirement.rs:1169` | `held_target_valid_without_copy` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
-| `src/attach/native_retirement_fixture.rs:53` | `RetirementFixture::new` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
-| `src/attach/native_retirement_fixture.rs:1029` | `exported_owner_case` | `call:ElfSnapshot_read` | `snapshot::ElfSnapshot::from_vec` | `test:d3_snapshot_queries_agree` | IN | constructor call |
-| `src/attach/native_retirement_fixture.rs:1031` | `exported_owner_case` | `call:m.exports_matching` | `snapshot::ElfSnapshot::exports_matching` | `test:d3_snapshot_queries_agree` | IN | consumer query |
-| `src/attach/native_retirement_fixture.rs:1037` | `exported_owner_case` | `call:m.exports_matching` | `snapshot::ElfSnapshot::exports_matching` | `test:d3_snapshot_queries_agree` | IN | consumer query |
 | `src/attach/pid_continuity.rs:372` | `PairBook::seal` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
 | `src/attach/pid_continuity.rs:431` | `PairBook::stamp_for` | `call:m.abi` | product retained-state accessor returning stored ElfAbi, not an ELF read | - | OUT | - |
 | `src/discovery/engine/loader.rs:1261` | `broad_fixed_pool_module` | `call:m.defined_symbol_virtual_address` | `snapshot::ElfSnapshot::defined_symbol_virtual_address` | `test:d3_snapshot_queries_agree` | IN | consumer query |
@@ -193,6 +189,8 @@ rows name a bare owner plus a reason. TEST blanket rows keep the
 | `src/attach/image_bank_proof.rs` | cfg-gated BPF-proof test support | TEST |
 | `crates/manifest/src/*_tests.rs` | manifest unit tests split into cfg(test) child files | TEST |
 | `src/attach/inventory/activation/owned_ids.rs` | cfg(test) activation census module | TEST |
+| `src/attach/global_retirement_fixture.rs` | cfg(test) `#[path]` fixture module | TEST |
+| `src/attach/native_retirement_fixture.rs` | cfg(test) `#[path]` fixture module | TEST |
 
 ## 2. src-private parser call sites
 
@@ -223,7 +221,6 @@ rows name a bare owner plus a reason. TEST blanket rows keep the
 | `crates/shared/scopekit-elf/src/layout.rs:59` | `conventional_layout` | `exact:elf-magic:self` | `layout::conventional_layout` | - | IN | lane-internal mention |
 | `crates/shared/scopekit-elf/src/needed.rs:115` | `read_needed` | `exact:elf-magic:self` | `needed::read_needed` | - | IN | lane-internal mention |
 | `crates/shared/scopekit-elf/src/strtab.rs:45` | `may_export_names` | `exact:elf-magic:self` | `strtab::may_export_names` | - | IN | lane-internal mention |
-| `src/attach/native_retirement_fixture.rs:971` | `exported_owner_case` | `exact:elf-magic` | product fixture ELF writer/blob, test support, not a reader | - | OUT | - |
 | `src/discovery/elf_needed.rs:1061` | `read_elf_needed` | `exact:elf-magic` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
 | `src/discovery/engine.rs:4980` | `lower_heap_publication_record` | `call:read_process_table_layout` | `layout::conventional_layout` | `corpus:layout:r6_layout_matches_recorded_outcomes` | IN | consumer of recorded entry |
 | `src/discovery/engine/loader.rs:1540` | `read_bounded_interpreter` | `exact:elf-magic` | `interp::read_bounded_interpreter` | `port:read_bounded_interpreter` | IN | inside ported item |
@@ -274,8 +271,9 @@ rows name a bare owner plus a reason. TEST blanket rows keep the
 | `src/attach/probes_single.rs:100` | `entry_program` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 | `src/attach/probes_single.rs:111` | `entry_program` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 | `src/attach/probes_single.rs:129` | `downgrade_entry_program` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
-| `src/attach.rs:3465` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
-| `src/attach.rs:4556` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach/links.rs:181` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach/snapshot.rs:133` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/attach/global_retirement.rs:78` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention (field added after 85a4fb307) |
 | `src/attach/snapshot.rs:146` | `FrozenObjectTable::eligible_slot_with` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 | `src/attach/links.rs:210` | `retain_from_successful` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 | `src/attach/probes_multi.rs:283` | `group_static_slots_with_roots` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
@@ -338,10 +336,10 @@ rows name a bare owner plus a reason. TEST blanket rows keep the
 | `src/discovery/engine/loader_arm.rs:457` | `loader_state_address` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot::loader_state_address` | `port:loader_state_address` | IN | inside ported item |
 | `src/discovery/engine/loader_arm.rs:460` | `loader_state_address` | `exact:ElfAbi` | `snapshot::ElfSnapshot::loader_state_address` | `port:loader_state_address` | IN | inside ported item |
 | `src/discovery/engine/loader_arm.rs:461` | `loader_state_address` | `exact:ElfAbi` | `snapshot::ElfSnapshot::loader_state_address` | `port:loader_state_address` | IN | inside ported item |
-| `src/discovery/engine.rs:15014` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/discovery/engine/loader_arm.rs:538` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 | `src/discovery/engine/getter.rs:1412` | `Engine::retiring_loader_context` | `exact:SymbolFact` | `classify::SymbolFact` | - | IN | moved-type mention |
-| `src/discovery/identity.rs:685` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
-| `src/discovery/identity.rs:746` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/discovery/identity/retained.rs:35` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/discovery/identity/retained.rs:97` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 | `src/discovery/identity/retained.rs:343` | `RetainedInventoryTarget::abi` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 | `src/discovery/identity/pins_views.rs:111` | `PinnedObjects::abi_for` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 | `src/discovery/inventory_attach_set.rs:164` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
@@ -354,12 +352,12 @@ rows name a bare owner plus a reason. TEST blanket rows keep the
 | `src/discovery/scan/cache.rs:18` | `read_elf_snapshot` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot` | - | IN | moved-type mention |
 | `src/discovery/scan/cache.rs:32` | `read_elf_snapshot_with` | `exact:ElfSnapshot` | `snapshot::ElfSnapshot` | - | IN | moved-type mention |
 | `src/discovery/scan.rs:746` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
-| `src/discovery/scan.rs:1889` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/discovery/scan/cache.rs:510` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 | `src/discovery/scan/cache.rs:541` | `<top>` | `exact:SymbolFact` | `classify::SymbolFact` | - | IN | moved-type mention |
-| `src/discovery/scan.rs:4076` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/discovery/scan/cache.rs:540` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 | `src/doctor.rs:1409` | `loader_sample_at` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 | `src/doctor.rs:1410` | `loader_sample_at` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
-| `src/run.rs:308` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
+| `src/run/launch_exec.rs:15` | `<top>` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 | `src/run/launch_exec.rs:115` | `PreparedExecutable::abi` | `exact:ElfAbi` | `classify::ElfAbi` | - | IN | moved-type mention |
 
 ## 5. Hand-rolled shape mentions

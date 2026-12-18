@@ -369,11 +369,16 @@ class FileModel:
         lines = self.span_lines
         depth = 0
         pending_attrs = []
+        # Raw attribute text, for `#[path = "..."]` only: the span view
+        # blanks string contents, so a path read from it is lost and a
+        # cfg(test) `#[path]` child was scanned as product code.
+        pending_raw = []
         stack = []  # [kind, name, start_depth, start0, is_test, opened]
         for idx, line in enumerate(lines):
             stripped = line.strip()
             if stripped.startswith("#["):
                 pending_attrs.append(stripped)
+                pending_raw.append(self.raw_lines[idx].strip())
             elif stripped == "":
                 pass  # blank lines keep pending attributes
             else:
@@ -406,7 +411,7 @@ class FileModel:
                         stack.append(["mod", mmod.group(1), depth, idx, is_test, False])
                 elif mmod and mmod.group(2) != "{" and is_test:
                     path_attr = None
-                    for attr in pending_attrs:
+                    for attr in pending_raw:
                         mpath = re.search(r"#\[\s*path\s*=\s*\"([^\"]+)\"", attr)
                         if mpath:
                             path_attr = mpath.group(1)
@@ -426,6 +431,7 @@ class FileModel:
                             ["impl", mimpl.group(1).split("<")[0], depth, idx, False, False]
                         )
                 pending_attrs = []
+                pending_raw = []
             opens = line.count("{") - line.count("}")
             depth += opens
             for entry in stack:
@@ -1855,6 +1861,22 @@ def run_self_tests():
         "fn after() -> bool {\n"
         "    read_elf_needed()\n"
         "}\n"
+    )
+    # 2e. A cfg(test) `#[path]` child keeps its path (the span view
+    # blanks the string; the raw attribute is read instead).
+    path_model = FileModel(
+        "src/attach/w.rs",
+        '#[cfg(test)]\n#[path = "w_fixture.rs"]\npub(crate) mod fixture;\n'
+        '#[path = "w_prod.rs"]\nmod prod;\n',
+    )
+    check(
+        path_model.test_file_mods == [("fixture", "w_fixture.rs")],
+        f"cfg(test) #[path] child keeps its path ({path_model.test_file_mods})",
+    )
+    check(
+        resolve_mod_file("/nonexistent", "src/attach/w.rs", "fixture", "w_fixture.rs")
+        == "src/attach/w_fixture.rs",
+        "#[path] child resolves beside its parent",
     )
     use_model = FileModel("v.rs", use_snippet)
     check(use_model.use_lines == {1, 2, 3, 4}, "use range spans continuations")

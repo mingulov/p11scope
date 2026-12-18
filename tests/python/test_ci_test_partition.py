@@ -238,9 +238,12 @@ class SelfPinGuardTests(unittest.TestCase):
         self.assertNotIn("scanner limit", source)
         manifest = splitsources.read("crates/manifest/src/identity.rs")
         self.assertNotIn("MAX_OBJECT_BYTES", manifest)
-        self.assertIn("no per-object size cap", manifest)
+        # Whole-object retention has a 1 GiB backstop now; the caller's
+        # reader still applies its tighter time/progress allowance first.
+        self.assertIn("MAX_RETAINED_OBJECT_BYTES: u64 = 1024 * 1024 * 1024", manifest)
+        self.assertIn("consulted before any byte is retained", manifest)
         self.assertIn("read_object_bytes_with_digest(file, reader)?", manifest)
-        self.assertIn("time/progress\n//! budget with a named gap", manifest)
+        self.assertIn("The reader enforces allowances incrementally", manifest)
         discovery_id = splitsources.read("src/discovery/identity.rs")
         self.assertIn("budget.check_deadline_now()", discovery_id)
         # Structural (not exact text): the identity hash charge calls

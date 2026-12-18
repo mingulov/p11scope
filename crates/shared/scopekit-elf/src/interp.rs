@@ -1,0 +1,366 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! The retained executable's bounded interpreter read: a conventional
+//! x86 ELF check plus one absolute `PT_INTERP` path, all through
+//! bounded positional reads against the caller-known file size.
+
+use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::fs::FileExt as _;
+use std::path::PathBuf;
+
+use crate::ElfError;
+use crate::classify::ElfAbi;
+
+const MAX_PROGRAM_HEADER_TABLE_BYTES: usize = 64 * 1024;
+const MAX_INTERPRETER_BYTES: usize = 4096;
+
+fn read_exact_at(file: &std::fs::File, bytes: &mut [u8], offset: u64) -> Result<(), ElfError> {
+    let mut done = 0usize;
+    while done < bytes.len() {
+        let at = offset
+            .checked_add(done as u64)
+            .ok_or(ElfError::BoundedPreadOffsetOverflow)?;
+        let read =
+            file.read_at(&mut bytes[done..], at)
+                .map_err(|error| ElfError::BoundedPreadFailed {
+                    detail: error.to_string(),
+                })?;
+        if read == 0 {
+            return Err(ElfError::BoundedPreadShort);
+        }
+        done += read;
+    }
+    Ok(())
+}
+
+fn little_u16(bytes: &[u8]) -> u16 {
+    u16::from_le_bytes(bytes.try_into().expect("a two-byte ELF field"))
+}
+
+fn little_u32(bytes: &[u8]) -> u32 {
+    u32::from_le_bytes(bytes.try_into().expect("a four-byte ELF field"))
+}
+
+fn little_u64(bytes: &[u8]) -> u64 {
+    u64::from_le_bytes(bytes.try_into().expect("an eight-byte ELF field"))
+}
+
+/// The retained executable's interpreter: `(path, abi)` for a direct
+/// conventional x86 ELF with one same-ABI absolute `PT_INTERP`, `(None,
+/// abi)` for a statically linked one. `size` is the caller-known file
+/// size every span is bounded against; every read is positional and
+/// bounded, so a hostile or truncated file refuses with a named error
+/// instead of over-reading.
+pub fn read_bounded_interpreter(
+    file: &std::fs::File,
+    size: u64,
+) -> Result<(Option<PathBuf>, ElfAbi), ElfError> {
+    let mut ident = [0u8; 16];
+    read_exact_at(file, &mut ident, 0)?;
+    let (abi, header_bytes, program_bytes, machine) = match ident[4] {
+        1 => (ElfAbi::Ilp32, 52, 32, 3),
+        2 => (ElfAbi::Lp64, 64, 56, 62),
+        _ => return Err(ElfError::RetainedUnsupportedClass),
+    };
+    let mut header = vec![0u8; header_bytes];
+    read_exact_at(file, &mut header, 0)?;
+    if &header[..4] != b"\x7fELF"
+        || header[5] != 1
+        || header[6] != 1
+        || !matches!(little_u16(&header[16..18]), 2 | 3)
+        || little_u16(&header[18..20]) != machine
+        || little_u32(&header[20..24]) != 1
+    {
+        return Err(ElfError::RetainedUnsupportedElf);
+    }
+    let (table_offset, ehsize_at, phentsize_at, phnum_at) = match abi {
+        ElfAbi::Lp64 => (little_u64(&header[32..40]), 52, 54, 56),
+        ElfAbi::Ilp32 => (u64::from(little_u32(&header[28..32])), 40, 42, 44),
+    };
+    if little_u16(&header[ehsize_at..ehsize_at + 2]) as usize != header_bytes
+        || little_u16(&header[phentsize_at..phentsize_at + 2]) as usize != program_bytes
+    {
+        return Err(ElfError::RetainedNoncanonicalLayout);
+    }
+    let count = little_u16(&header[phnum_at..phnum_at + 2]);
+    if count == 0 || count == 0xffff {
+        return Err(ElfError::RetainedNoPhdrTable);
+    }
+    let table_len = usize::from(count)
+        .checked_mul(program_bytes)
+        .filter(|length| *length <= MAX_PROGRAM_HEADER_TABLE_BYTES)
+        .ok_or(ElfError::RetainedPhdrTooLarge)?;
+    table_offset
+        .checked_add(table_len as u64)
+        .filter(|end| *end <= size)
+        .ok_or(ElfError::RetainedPhdrOutOfBounds)?;
+    let mut table = vec![0u8; table_len];
+    read_exact_at(file, &mut table, table_offset)?;
+
+    let mut interpreter = None;
+    for program in table.chunks_exact(program_bytes) {
+        if little_u32(&program[..4]) != 3 {
+            continue;
+        }
+        if interpreter.is_some() {
+            return Err(ElfError::RetainedMultipleInterp);
+        }
+        let (offset, length) = match abi {
+            ElfAbi::Lp64 => (
+                little_u64(&program[8..16]),
+                little_u64(&program[32..40])
+                    .try_into()
+                    .map_err(|_| ElfError::InterpLengthTooBig)?,
+            ),
+            ElfAbi::Ilp32 => (
+                u64::from(little_u32(&program[4..8])),
+                little_u32(&program[16..20]) as usize,
+            ),
+        };
+        if !(2..=MAX_INTERPRETER_BYTES).contains(&length) {
+            return Err(ElfError::RetainedInterpLength);
+        }
+        offset
+            .checked_add(length as u64)
+            .filter(|end| *end <= size)
+            .ok_or(ElfError::RetainedInterpOutOfBounds)?;
+        let mut bytes = vec![0u8; length];
+        read_exact_at(file, &mut bytes, offset)?;
+        let Some(path) = bytes.strip_suffix(&[0]) else {
+            return Err(ElfError::InterpUnterminated);
+        };
+        if path.is_empty() || path.contains(&0) || path[0] != b'/' {
+            return Err(ElfError::RetainedInterpNotAbsolute);
+        }
+        interpreter = Some(PathBuf::from(std::ffi::OsStr::from_bytes(path)));
+    }
+    Ok((interpreter, abi))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixture;
+
+    fn read(bytes: &[u8], size: Option<u64>) -> Result<(Option<PathBuf>, ElfAbi), ElfError> {
+        let dir = fixture::unique_dir("interp");
+        let path = fixture::write_file(&dir, "case", bytes);
+        let file = std::fs::File::open(&path).unwrap();
+        let outcome = read_bounded_interpreter(&file, size.unwrap_or(bytes.len() as u64));
+        let _ = std::fs::remove_dir_all(&dir);
+        outcome
+    }
+
+    #[test]
+    fn reads_the_absolute_interp_path_and_abi() {
+        let file = fixture::interp_fixture(b"/lib64/ld-linux-x86-64.so.2\0");
+        let (interp, abi) = read(&file, None).unwrap();
+        assert_eq!(interp, Some(PathBuf::from("/lib64/ld-linux-x86-64.so.2")));
+        assert_eq!(abi, ElfAbi::Lp64);
+        let file = fixture::interp32_fixture(b"/lib/ld-linux.so.2\0");
+        let (interp, abi) = read(&file, None).unwrap();
+        assert_eq!(interp, Some(PathBuf::from("/lib/ld-linux.so.2")));
+        assert_eq!(abi, ElfAbi::Ilp32);
+        // Statically linked: no INTERP is None, not an error.
+        let mut file = fixture::interp_fixture(b"/lib64/ld-linux-x86-64.so.2\0");
+        fixture::put_u32(&mut file, 120, 1); // retag INTERP as LOAD
+        let (interp, abi) = read(&file, None).unwrap();
+        assert_eq!(interp, None);
+        assert_eq!(abi, ElfAbi::Lp64);
+    }
+
+    #[test]
+    fn structural_gates_refuse_with_named_errors() {
+        let good = fixture::interp_fixture(b"/lib64/ld-linux-x86-64.so.2\0");
+        let mut bad_class = good.clone();
+        bad_class[4] = 3;
+        let mut bad_magic = good.clone();
+        bad_magic[0] = 0;
+        let mut big_endian = good.clone();
+        big_endian[5] = 2;
+        let mut bad_version = good.clone();
+        bad_version[6] = 2;
+        let mut bad_type = good.clone();
+        fixture::put_u16(&mut bad_type, 16, 1); // ET_REL
+        let mut bad_machine = good.clone();
+        fixture::put_u16(&mut bad_machine, 18, 3); // EM_386 on a 64-bit header
+        let mut bad_ehsize = good.clone();
+        fixture::put_u16(&mut bad_ehsize, 52, 65);
+        let mut bad_phentsize = good.clone();
+        fixture::put_u16(&mut bad_phentsize, 54, 57);
+        let mut no_table = good.clone();
+        fixture::put_u16(&mut no_table, 56, 0);
+        let mut xnum = good.clone();
+        fixture::put_u16(&mut xnum, 56, 0xffff);
+        let mut too_big = good.clone();
+        fixture::put_u16(&mut too_big, 56, 2000); // 2000 * 56 > 64 KiB
+        let cases: Vec<(&str, Vec<u8>, ElfError)> = vec![
+            ("bad-class", bad_class, ElfError::RetainedUnsupportedClass),
+            ("bad-magic", bad_magic, ElfError::RetainedUnsupportedElf),
+            ("big-endian", big_endian, ElfError::RetainedUnsupportedElf),
+            ("bad-version", bad_version, ElfError::RetainedUnsupportedElf),
+            ("bad-type", bad_type, ElfError::RetainedUnsupportedElf),
+            ("bad-machine", bad_machine, ElfError::RetainedUnsupportedElf),
+            (
+                "bad-ehsize",
+                bad_ehsize,
+                ElfError::RetainedNoncanonicalLayout,
+            ),
+            (
+                "bad-phentsize",
+                bad_phentsize,
+                ElfError::RetainedNoncanonicalLayout,
+            ),
+            ("no-table", no_table, ElfError::RetainedNoPhdrTable),
+            ("xnum", xnum, ElfError::RetainedNoPhdrTable),
+            ("too-big", too_big, ElfError::RetainedPhdrTooLarge),
+        ];
+        for (case, bytes, expected) in cases {
+            assert_eq!(read(&bytes, None).unwrap_err(), expected, "{case}");
+        }
+        // ET_DYN is accepted like ET_EXEC.
+        let mut dynfile = good.clone();
+        fixture::put_u16(&mut dynfile, 16, 3);
+        assert!(read(&dynfile, None).is_ok());
+    }
+
+    #[test]
+    fn interp_length_window_is_2_to_4096() {
+        // Length 1 (bare NUL) is outside the window.
+        let file = fixture::interp_fixture(b"\0");
+        assert_eq!(
+            read(&file, None).unwrap_err(),
+            ElfError::RetainedInterpLength
+        );
+        // Length 2 ("/" + NUL) is the smallest accepted path.
+        let file = fixture::interp_fixture(b"/\0");
+        assert_eq!(read(&file, None).unwrap().0, Some(PathBuf::from("/")));
+        // Length 4096 accepted, 4097 refused.
+        let mut path4096 = vec![b'/'; 4095];
+        path4096[0] = b'/';
+        path4096.push(0);
+        assert_eq!(path4096.len(), 4096);
+        let file = fixture::interp_fixture(&path4096);
+        assert!(read(&file, None).is_ok());
+        let mut path4097 = vec![b'a'; 4096];
+        path4097[0] = b'/';
+        path4097.push(0);
+        let file = fixture::interp_fixture(&path4097);
+        assert_eq!(
+            read(&file, None).unwrap_err(),
+            ElfError::RetainedInterpLength
+        );
+    }
+
+    #[test]
+    fn interp_path_must_be_absolute_terminated_and_flat() {
+        let good = b"/lib64/ld-linux-x86-64.so.2\0".to_vec();
+        let unterminated = b"/lib64/ld-linux-x86-64.so.2".to_vec();
+        let empty = b"\0".to_vec();
+        let relative = b"lib/ld.so\0".to_vec();
+        let mut embedded = b"/lib\0/ld.so\0".to_vec();
+        assert_eq!(
+            read(&fixture::interp_fixture(&unterminated), None).unwrap_err(),
+            ElfError::InterpUnterminated
+        );
+        // Empty and relative paths share one refusal.
+        assert_eq!(
+            read(&fixture::interp_fixture(&empty), None).unwrap_err(),
+            ElfError::RetainedInterpLength,
+            "length 1 never reaches the path check"
+        );
+        assert_eq!(
+            read(&fixture::interp_fixture(&relative), None).unwrap_err(),
+            ElfError::RetainedInterpNotAbsolute
+        );
+        assert_eq!(
+            read(&fixture::interp_fixture(&embedded), None).unwrap_err(),
+            ElfError::RetainedInterpNotAbsolute
+        );
+        assert!(read(&fixture::interp_fixture(&good), None).is_ok());
+        embedded[0] = b'x';
+        assert_eq!(
+            read(&fixture::interp_fixture(&embedded), None).unwrap_err(),
+            ElfError::RetainedInterpNotAbsolute
+        );
+    }
+
+    #[test]
+    fn program_table_cap_is_64kib() {
+        // 1,170 entries (65,520 bytes) admit; the table read needs the
+        // bytes present.
+        let mut file = vec![0u8; 64 + 1170 * 56];
+        file[0..4].copy_from_slice(b"\x7fELF");
+        file[4] = 2;
+        file[5] = 1;
+        file[6] = 1;
+        fixture::put_u16(&mut file, 16, 2);
+        fixture::put_u16(&mut file, 18, 62);
+        fixture::put_u32(&mut file, 20, 1);
+        fixture::put_u64(&mut file, 32, 64);
+        fixture::put_u16(&mut file, 52, 64);
+        fixture::put_u16(&mut file, 54, 56);
+        fixture::put_u16(&mut file, 56, 1170);
+        let (interp, abi) = read(&file, None).unwrap();
+        assert_eq!(interp, None, "null table names no interpreter");
+        assert_eq!(abi, ElfAbi::Lp64);
+    }
+
+    #[test]
+    fn table_end_at_size_admits() {
+        // A table ending exactly at the known size is in bounds.
+        let mut file = vec![0u8; 64 + 2 * 56];
+        file[0..4].copy_from_slice(b"\x7fELF");
+        file[4] = 2;
+        file[5] = 1;
+        file[6] = 1;
+        fixture::put_u16(&mut file, 16, 2);
+        fixture::put_u16(&mut file, 18, 62);
+        fixture::put_u32(&mut file, 20, 1);
+        fixture::put_u64(&mut file, 32, 64);
+        fixture::put_u16(&mut file, 52, 64);
+        fixture::put_u16(&mut file, 54, 56);
+        fixture::put_u16(&mut file, 56, 2);
+        let (interp, _) = read(&file, Some(64 + 2 * 56)).unwrap();
+        assert_eq!(interp, None);
+    }
+
+    #[test]
+    fn interp_end_at_size_admits() {
+        // An interpreter ending exactly at the known size is in bounds.
+        let bytes = fixture::interp_fixture(b"/lib64/ld-linux-x86-64.so.2\0");
+        let (interp, _) = read(&bytes, Some(0x200 + 28)).unwrap();
+        assert_eq!(interp, Some(PathBuf::from("/lib64/ld-linux-x86-64.so.2")));
+    }
+
+    #[test]
+    fn two_interps_and_out_of_bounds_spans_refuse() {
+        // A second INTERP program header.
+        let mut file = fixture::interp_fixture(b"/lib64/ld-linux-x86-64.so.2\0");
+        fixture::put_u16(&mut file, 56, 3);
+        let interp = file[120..176].to_vec();
+        file[176..232].copy_from_slice(&interp);
+        assert_eq!(
+            read(&file, None).unwrap_err(),
+            ElfError::RetainedMultipleInterp
+        );
+        // Table past the known size.
+        let file = fixture::interp_fixture(b"/lib64/ld-linux-x86-64.so.2\0");
+        assert_eq!(
+            read(&file, Some(100)).unwrap_err(),
+            ElfError::RetainedPhdrOutOfBounds
+        );
+        // INTERP past the known size.
+        assert_eq!(
+            read(&file, Some(0x200)).unwrap_err(),
+            ElfError::RetainedInterpOutOfBounds
+        );
+        // Truncated file under an admitting size: the positional read
+        // ends early. (With the truncated size the span gate refuses
+        // first — see the case above.)
+        assert_eq!(
+            read(&file[..100], Some(0x400)).unwrap_err(),
+            ElfError::BoundedPreadShort
+        );
+    }
+}

@@ -2,8 +2,11 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Decisions shared by both readers, including the refusal branches
 //! which cannot be exercised on an ordinary linker-produced library.
-use super::*;
-use crate::elf::file_build::fixture::{Model, SECTIONS};
+use super::{
+    MAX_INTERPRETER_BYTES, Part, RANGED_DYNAMIC_BYTES, RangedElf, RangedTable, Tables, classify,
+    elf,
+};
+use crate::ranged::request_fixture::{Model, SECTIONS};
 
 fn tables(wide: bool) -> Tables {
     let model = Model::new(wide, false, false);
@@ -216,7 +219,7 @@ fn caps_select_their_own_part_and_only_represented_bytes_can_finish() {
             assert_eq!(plan(t).unwrap().interp.len(), n as usize);
         }
     }
-    use Part::*;
+    use Part::{Dynamic, Dynstr, Dynsym, Interpreter, Strings, Symtab};
     for cut in [Dynsym, Dynstr, Symtab, Strings, Dynamic] {
         let mut t = tables(false);
         while let Some((part, span)) = t.next().unwrap() {

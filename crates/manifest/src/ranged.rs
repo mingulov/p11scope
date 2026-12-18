@@ -17,6 +17,8 @@
 // fields stay unit-tested until the defined-side dispatch lands.
 #![allow(dead_code)]
 
+#[cfg(test)]
+pub(crate) mod request_fixture;
 pub(crate) mod requests;
 
 use crate::elf::{

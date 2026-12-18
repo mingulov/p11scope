@@ -343,7 +343,7 @@ impl Tables {
     }
 
     pub(crate) fn next(&mut self) -> Result<Option<(Part, Span)>, String> {
-        use Part::*;
+        use Part::{Dynamic, Dynstr, Dynsym, Interpreter, Names, Strings, Symtab};
         while let Some(&part) =
             [Dynsym, Dynstr, Symtab, Strings, Names, Dynamic, Interpreter].get(self.pieces.len())
         {

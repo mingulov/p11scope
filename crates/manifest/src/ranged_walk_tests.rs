@@ -672,7 +672,7 @@ fn whitelist_classifier_admits_only_plain_entry_points() {
 fn span_selection_keeps_both_classes_and_every_payload_distinct() {
     for wide in [false, true] {
         for extended in [false, true] {
-            use crate::elf::file_build::fixture::{Model, NAMES, SECTIONS};
+            use crate::ranged::request_fixture::{Model, NAMES, SECTIONS};
             let ph = if wide { 56 } else { 32 };
             let sh = if wide { 64 } else { 40 };
             let sym = if wide { 24 } else { 16 };

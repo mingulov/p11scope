@@ -379,6 +379,32 @@ def _layer_with(**overrides):
     return document
 
 
+def _boundary_validation_errors(module, document):
+    """The exact v3 schema+overlay result, for typed path assertions."""
+    validators = module._boundary_setup()
+    errors = validators["v3"].validate(document)
+    errors += module._overlay_document_errors(validators, document)
+    return errors
+
+
+_INTERNAL_TOTAL_DEFAULT = object()
+
+
+def _count_internal_document(internal=_INTERNAL_TOTAL_DEFAULT,
+                             row_internal_calls=0):
+    """The producer's complete --count-internal-calls JSON surface."""
+    if internal is _INTERNAL_TOTAL_DEFAULT:
+        internal = {"calls": 0}
+    document = profile_with_row(internal_calls=row_internal_calls)
+    row_calls = document["functions"][0]["calls"]
+    document["layer_totals"] = {
+        "logical": {"calls": row_calls, "errors": 0, "in_flight": 0},
+        "forwarding": {"calls": 0, "errors": 0, "in_flight": 0},
+        "internal": internal,
+    }
+    return document
+
+
 def _object_with(**overrides):
     row = dict(profile_doc()["evidence"]["discovery"][0]["objects"][0])
     row.update(overrides)
@@ -731,6 +757,21 @@ OVERLAY_NEGATIVES = [
      lambda: _layer_with(forwarding="x")),
     ("layer_totals", "extra-key",
      lambda: _layer_with(note="x")),
+    ("layer_totals", "internal-missing-calls",
+     lambda: _count_internal_document(internal={})),
+    ("layer_totals", "internal-calls-str",
+     lambda: _count_internal_document(internal={"calls": "0"})),
+    ("layer_totals", "internal-calls-over-u64",
+     lambda: _count_internal_document(internal={"calls": 1 << 64})),
+    ("layer_totals", "internal-errors-extra",
+     lambda: _count_internal_document(
+         internal={"calls": 0, "errors": 0})),
+    ("layer_totals", "internal-in-flight-extra",
+     lambda: _count_internal_document(
+         internal={"calls": 0, "in_flight": 0})),
+    ("layer_totals", "internal-extra-key",
+     lambda: _count_internal_document(
+         internal={"calls": 0, "zz_extra": 1})),
     ("uretprobe_override", "uretprobe-extra-key",
      lambda: _uretprobe_with(
          {"flag": CHECKER.URETPROBE_OVERRIDE_FLAG,
@@ -750,10 +791,10 @@ OVERLAY_NEGATIVES = [
 
 # Overlay mutants: neutering an overlay validator (allow-lists
 # intact) must flip its negatives to accept — each negative is the
-# killing test for its overlay. The schema-twinned missings and
-# closings are the exception: the product schema requires or closes
-# those nodes too, so they hold under the mutant (belt-and-braces
-# twin, asserted below).
+# killing test for its overlay. The schema/ceiling-twinned missings,
+# closings and ceilings are the exception: the product schema or the
+# u64 ceiling table refuses those nodes too, so they hold under the
+# mutant (belt-and-braces twin, asserted below).
 OVERLAY_MUTANTS = (
     "function_row",
     "capture_module",
@@ -775,6 +816,7 @@ NON_FLIP_NEGATIVES = {
                      "target-object-extra-key",
                      "ordinals-item-extra-key"},
     "manifest_replacement": {"replacement-missing"},
+    "layer_totals": {"internal-calls-over-u64"},
     "uretprobe_override": {"uretprobe-flag-wrong",
                            "uretprobe-reason-empty",
                            "uretprobe-flag-missing",
@@ -812,6 +854,7 @@ class OverlayTests(unittest.TestCase):
         CHECKER.require_typed_entry(nulled)
         CHECKER.require_typed_entry(_fallback_with())
         CHECKER.require_typed_entry(_layer_with())
+        CHECKER.require_typed_entry(_count_internal_document())
         annotated = profile_with_row(
             unnamed_reasons=["heuristic_table"],
             initialization={"outcome": "ok"})
@@ -858,7 +901,7 @@ class OverlayTests(unittest.TestCase):
                       "counters", "truncated"},
             "manifest_replacement": {"replacement"},
             "layer_totals": {"calls", "logical", "forwarding",
-                             "extra-key"},
+                             "internal", "extra-key"},
             "uretprobe_override": {"flag", "reason", "extra-key"},
         }
         for overlay, wanted in stems.items():
@@ -928,6 +971,144 @@ class OverlayTests(unittest.TestCase):
             frozenset(key for key, forms, _, _, _
                       in CHECKER._BOUNDARY_ADDITIVE
                       if "terminal" in forms))
+
+
+class InternalCountBoundaryTests(unittest.TestCase):
+    def test_internal_fragment_is_optional_closed_and_u64(self):
+        fragment = CHECKER._LAYER_TOTALS_FRAGMENT
+        self.assertEqual(fragment["required"], ["logical", "forwarding"])
+        self.assertEqual(
+            set(fragment["properties"]),
+            {"logical", "forwarding", "internal"})
+        self.assertFalse(fragment["additionalProperties"])
+        self.assertEqual(
+            fragment["properties"]["internal"],
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["calls"],
+                "properties": {"calls": CHECKER._U64_FRAGMENT},
+            })
+
+    def test_producer_count_internal_document_is_exactly_clean(self):
+        document = _count_internal_document()
+        self.assertEqual(document["functions"][0]["internal_calls"], 0)
+        self.assertEqual(document["layer_totals"]["internal"]["calls"], 0)
+        self.assertEqual(_boundary_validation_errors(CHECKER, document), [])
+        self.assertIsNone(CHECKER.require_typed_entry(document))
+
+    def test_internal_negative_twins_have_exact_error_paths(self):
+        over = 1 << 64
+        maximum = (1 << 64) - 1
+        cases = (
+            ("missing-calls", {},
+             ["$.layer_totals.internal: required property 'calls' is missing"]),
+            ("calls-str", {"calls": "0"},
+             ["$.layer_totals.internal.calls: is string, expected integer"]),
+            ("calls-bool", {"calls": True},
+             [f"$.layer_totals.internal.calls: want u64, got {True!r}",
+              "$.layer_totals.internal.calls: is boolean, expected integer"]),
+            ("calls-negative", {"calls": -1},
+             [f"$.layer_totals.internal.calls: want u64, got {-1!r}",
+              "$.layer_totals.internal.calls: is below minimum 0"]),
+            ("calls-over-u64", {"calls": over},
+             [f"$.layer_totals.internal.calls: want u64, got {over!r}",
+              f"$.layer_totals.internal.calls: exceeds maximum {maximum}"]),
+            ("errors-extra", {"calls": 0, "errors": 0},
+             ["$.layer_totals.internal: additional property 'errors' is not allowed"]),
+            ("in-flight-extra", {"calls": 0, "in_flight": 0},
+             ["$.layer_totals.internal: additional property 'in_flight' is not allowed"]),
+            ("extra-key", {"calls": 0, "zz_extra": 1},
+             ["$.layer_totals.internal: additional property 'zz_extra' is not allowed"]),
+            ("internal-list", [],
+             ["$.layer_totals.internal: is array, expected object"]),
+            ("internal-null", None,
+             ["$.layer_totals.internal: is null, expected object"]),
+        )
+        for label, internal, expected in cases:
+            with self.subTest(case=label):
+                document = _count_internal_document(internal=internal)
+                self.assertEqual(
+                    _boundary_validation_errors(CHECKER, document), expected)
+                with self.assertRaises(AssertionError) as raised:
+                    CHECKER.require_typed_entry(document)
+                self.assertEqual(
+                    str(raised.exception),
+                    "evidence-boundary: " + "; ".join(expected))
+
+    def test_row_internal_ceiling_has_exact_error_path(self):
+        over = 1 << 64
+        document = _count_internal_document(row_internal_calls=over)
+        expected = [
+            f"$.functions[0].internal_calls: want u64, got {over!r}"]
+        self.assertEqual(
+            _boundary_validation_errors(CHECKER, document), expected)
+        with self.assertRaises(AssertionError) as raised:
+            CHECKER.require_typed_entry(document)
+        self.assertEqual(
+            str(raised.exception),
+            "evidence-boundary: " + "; ".join(expected))
+
+    def test_row_admission_removal_refuses_the_producer_shape(self):
+        module = load_checker("check_capture_evidence_row_admission")
+        without = tuple(
+            row for row in module._FUNCTION_ROW_OVERLAY_FIELDS
+            if row[0] != "internal_calls")
+        self.assertEqual(
+            len(without), len(module._FUNCTION_ROW_OVERLAY_FIELDS) - 1)
+        document = _count_internal_document()
+        expected = [
+            "$.functions[0]: additional property 'internal_calls' is not allowed"]
+        with mutant_tables(
+                module, _FUNCTION_ROW_OVERLAY_FIELDS=without):
+            self.assertEqual(
+                _boundary_validation_errors(module, document), expected)
+            with self.assertRaises(AssertionError) as raised:
+                module.require_typed_entry(document)
+            self.assertEqual(
+                str(raised.exception),
+                "evidence-boundary: " + "; ".join(expected))
+
+    def test_total_admission_removal_refuses_the_producer_shape(self):
+        module = load_checker("check_capture_evidence_total_admission")
+        fragment = copy.deepcopy(module._LAYER_TOTALS_FRAGMENT)
+        self.assertIn("internal", fragment["properties"])
+        del fragment["properties"]["internal"]
+        document = _count_internal_document()
+        expected = [
+            "$.layer_totals: additional property 'internal' is not allowed"]
+        with mutant_tables(module, _LAYER_TOTALS_FRAGMENT=fragment):
+            self.assertEqual(
+                _boundary_validation_errors(module, document), expected)
+            with self.assertRaises(AssertionError) as raised:
+                module.require_typed_entry(document)
+            self.assertEqual(
+                str(raised.exception),
+                "evidence-boundary: " + "; ".join(expected))
+
+    def test_internal_ceiling_row_is_visible_in_typed_errors(self):
+        path = ("layer_totals", "internal", "calls")
+        self.assertIn(path, CHECKER._U64_CEILING_PATHS)
+        over = 1 << 64
+        document = _count_internal_document(internal={"calls": over})
+        overlay_error = (
+            f"$.layer_totals.internal.calls: exceeds maximum {(1 << 64) - 1}")
+        ceiling_error = (
+            f"$.layer_totals.internal.calls: want u64, got {over!r}")
+        self.assertEqual(
+            _boundary_validation_errors(CHECKER, document),
+            [ceiling_error, overlay_error])
+        module = load_checker("check_capture_evidence_internal_ceiling")
+        without = tuple(
+            item for item in module._U64_CEILING_PATHS if item != path)
+        self.assertEqual(
+            len(without), len(module._U64_CEILING_PATHS) - 1)
+        with mutant_tables(module, _U64_CEILING_PATHS=without):
+            self.assertEqual(
+                _boundary_validation_errors(module, document),
+                [overlay_error])
+            with self.assertRaises(AssertionError):
+                module.require_typed_entry(document)
 
 
 class FormTests(unittest.TestCase):
@@ -1273,6 +1454,9 @@ def _ceiling_base_document():
         "replacement": dict(IDENTITY)}]
     evidence["interface_selection"]["providers"] = [
         {"module": 0, "coverage": "observed"}]
+    for row in base["functions"]:
+        row["internal_calls"] = 0
+    base["layer_totals"]["internal"] = {"calls": 0}
     return base
 
 
@@ -1313,11 +1497,15 @@ class CeilingTests(unittest.TestCase):
         cls.base = _ceiling_base_document()
 
     def test_ceiling_base_document_passes(self):
+        self.assertTrue(self.base["functions"])
+        for row in self.base["functions"]:
+            self.assertEqual(row["internal_calls"], 0)
+        self.assertEqual(self.base["layer_totals"]["internal"]["calls"], 0)
         self.assertIsNone(
             CHECKER.require_typed_entry(copy.deepcopy(self.base)))
 
     def test_every_ceiling_path_refuses_overflow(self):
-        self.assertEqual(len(CHECKER._U64_CEILING_PATHS), 219)
+        self.assertEqual(len(CHECKER._U64_CEILING_PATHS), 220)
         for path in CHECKER._U64_CEILING_PATHS:
             bad = copy.deepcopy(self.base)
             rendered = _set_ceiling_leaf(bad, path, 1 << 64)
@@ -1367,6 +1555,15 @@ STRUCTURALLY_COVERED = (
     ("functions", "[]", "target", "object", "ino"),
     ("functions", "[]", "target", "file_offset"),
     ("functions", "[]", "ordinals", "[]", "table_file_offset"),
+)
+
+# Ceiling rows whose producer surface is deliberately absent from the
+# machine schema. docs/schema/observed-profile-v3.md states that even
+# logical/forwarding layer_totals are prose-only there; the closed
+# layer-totals overlay is their structural authority. These rows are
+# exact and complete: another unresolved table path fails the inventory.
+OVERLAY_ONLY_CEILING_PATHS = (
+    ("layer_totals", "internal", "calls"),
 )
 
 # Unbounded product integers enforced nowhere: must stay empty. A new
@@ -1461,8 +1658,8 @@ def _expand_table_path(schema, path):
 class CeilingInventoryTests(unittest.TestCase):
     def test_ceiling_table_is_shaped(self):
         paths = CHECKER._U64_CEILING_PATHS
-        self.assertEqual(len(paths), 219)
-        self.assertEqual(len(set(paths)), 219)
+        self.assertEqual(len(paths), 220)
+        self.assertEqual(len(set(paths)), 220)
         for path in paths:
             self.assertIsInstance(path, tuple)
             self.assertTrue(path)
@@ -1486,9 +1683,21 @@ class CeilingInventoryTests(unittest.TestCase):
     def test_every_table_path_hits_an_unbounded_product_integer(self):
         schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
         unbounded = set(_product_unbounded_integers(schema))
+        paths = set(CHECKER._U64_CEILING_PATHS)
+        overlay_only = set(OVERLAY_ONLY_CEILING_PATHS)
+        self.assertEqual(
+            len(overlay_only), len(OVERLAY_ONLY_CEILING_PATHS))
+        self.assertTrue(
+            overlay_only <= paths,
+            "the exact overlay-only ceiling rows must be present")
         for path in CHECKER._U64_CEILING_PATHS:
             with self.subTest(path=path):
                 concrete = _expand_table_path(schema, path)
+                if path in overlay_only:
+                    self.assertEqual(
+                        concrete, [],
+                        f"{path} unexpectedly entered the machine schema")
+                    continue
                 self.assertTrue(
                     concrete, f"{path} resolves nowhere")
                 for resolved in concrete:

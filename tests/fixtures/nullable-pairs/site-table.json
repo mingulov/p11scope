@@ -5213,7 +5213,8 @@
         "metrics-k0-refused.json",
         "metrics-legacy.json",
         "metrics-none.json",
-        "metrics-stale.json"
+        "metrics-stale.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:caller",
       "outcome": "kill",
@@ -5300,7 +5301,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:child_still_running",
       "outcome": "kill",
@@ -5331,7 +5333,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:counter_collection",
       "outcome": "kill",
@@ -5354,7 +5357,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:discovery_mode",
       "outcome": "kill",
@@ -5377,7 +5381,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:deep_scan_selection",
       "outcome": "kill",
@@ -5400,7 +5405,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:exit_rescan_processes",
       "outcome": "kill",
@@ -5423,7 +5429,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:exit_rescan_calls",
       "outcome": "kill",
@@ -5446,7 +5453,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:exit_rescan_list",
       "outcome": "kill",
@@ -5469,7 +5477,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:exit_rescan_list_dropped",
       "outcome": "kill",
@@ -5492,7 +5501,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:discovery_retry_classes",
       "outcome": "kill",
@@ -5515,7 +5525,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:gap_exe_hints",
       "outcome": "kill",
@@ -5538,7 +5549,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:gap_exit_mappings",
       "outcome": "kill",
@@ -5573,7 +5585,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:nest_suppressed",
       "outcome": "kill",
@@ -5587,7 +5600,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:nest_untracked",
       "outcome": "kill",
@@ -5610,7 +5624,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:excluded_modules",
       "outcome": "kill",
@@ -5633,7 +5648,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:unmatched_excludes",
       "outcome": "kill",
@@ -5656,7 +5672,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:unmatched_forwarding",
       "outcome": "kill",
@@ -5679,7 +5696,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:unmatched_modules",
       "outcome": "kill",
@@ -5702,7 +5720,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:pause_refused",
       "outcome": "kill",
@@ -5725,7 +5744,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:pin_omission_notes",
       "outcome": "kill",
@@ -5748,7 +5768,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:run_tree_handed_back",
       "outcome": "kill",
@@ -5771,7 +5792,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:snapshot_failure",
       "outcome": "kill",
@@ -5794,7 +5816,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:target_exec_hints",
       "outcome": "kill",
@@ -5811,7 +5834,8 @@
         "metrics-some.json",
         "metrics-stale.json",
         "tests/fixtures/upgrade/v071-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-metrics.json"
+        "tests/fixtures/upgrade/v072-observed-metrics.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:interface_selection",
       "outcome": "kill",
@@ -5828,7 +5852,8 @@
         "metrics-some.json",
         "metrics-stale.json",
         "tests/fixtures/upgrade/v071-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-metrics.json"
+        "tests/fixtures/upgrade/v072-observed-metrics.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:attach_mechanisms",
       "outcome": "kill",
@@ -5947,11 +5972,28 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:selected_detail",
       "outcome": "kill",
       "pointer": "/properties/evidence",
+      "schema": "observed-profile-v3.schema.json"
+    },
+    {
+      "id": "observed-profile-v3.schema.json::/properties/evidence/then::require:legacy_collection",
+      "killers": [
+        "metrics-k0-latency.json",
+        "metrics-k0-refused.json",
+        "metrics-none.json",
+        "metrics-some.json",
+        "metrics-stale.json",
+        "profile-none.json",
+        "profile-some.json"
+      ],
+      "op": "require:legacy_collection",
+      "outcome": "kill",
+      "pointer": "/properties/evidence/then",
       "schema": "observed-profile-v3.schema.json"
     },
     {
@@ -5967,7 +6009,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -6133,7 +6176,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -6150,6 +6194,16 @@
       "schema": "observed-profile-v3.schema.json"
     },
     {
+      "id": "observed-profile-v3.schema.json::/properties/evidence/properties/legacy_collection::require:unread_internal",
+      "killers": [
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
+      ],
+      "op": "require:unread_internal",
+      "outcome": "kill",
+      "pointer": "/properties/evidence/properties/legacy_collection",
+      "schema": "observed-profile-v3.schema.json"
+    },
+    {
       "id": "observed-profile-v3.schema.json::/properties/evidence/properties/p11scope_env/items/properties/value::drop-null-type",
       "killers": [
         "metrics-k0-refused.json",
@@ -6162,7 +6216,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -6180,7 +6235,8 @@
         "metrics-stale.json",
         "profile-legacy.json",
         "profile-none.json",
-        "profile-some.json"
+        "profile-some.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:discovery",
       "outcome": "kill",
@@ -6200,7 +6256,8 @@
         "profile-none.json",
         "profile-some.json",
         "tests/fixtures/upgrade/v071-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-metrics.json"
+        "tests/fixtures/upgrade/v072-observed-metrics.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "require:events",
       "outcome": "kill",
@@ -6223,7 +6280,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -6241,7 +6299,8 @@
         "metrics-stale.json",
         "profile-legacy.json",
         "profile-none.json",
-        "profile-some.json"
+        "profile-some.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -6259,7 +6318,8 @@
         "metrics-stale.json",
         "profile-legacy.json",
         "profile-none.json",
-        "profile-some.json"
+        "profile-some.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -6277,7 +6337,8 @@
         "metrics-stale.json",
         "profile-legacy.json",
         "profile-none.json",
-        "profile-some.json"
+        "profile-some.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -6295,7 +6356,8 @@
         "metrics-stale.json",
         "profile-legacy.json",
         "profile-none.json",
-        "profile-some.json"
+        "profile-some.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -6313,7 +6375,8 @@
         "metrics-stale.json",
         "profile-legacy.json",
         "profile-none.json",
-        "profile-some.json"
+        "profile-some.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-enum",
       "outcome": "kill",
@@ -6331,7 +6394,8 @@
         "metrics-stale.json",
         "profile-legacy.json",
         "profile-none.json",
-        "profile-some.json"
+        "profile-some.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -6349,7 +6413,8 @@
         "metrics-stale.json",
         "profile-legacy.json",
         "profile-none.json",
-        "profile-some.json"
+        "profile-some.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -6369,7 +6434,8 @@
         "profile-none.json",
         "profile-some.json",
         "tests/fixtures/upgrade/v071-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-metrics.json"
+        "tests/fixtures/upgrade/v072-observed-metrics.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -6389,7 +6455,8 @@
         "profile-none.json",
         "profile-some.json",
         "tests/fixtures/upgrade/v071-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-metrics.json"
+        "tests/fixtures/upgrade/v072-observed-metrics.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -6409,7 +6476,8 @@
         "profile-none.json",
         "profile-some.json",
         "tests/fixtures/upgrade/v071-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-metrics.json"
+        "tests/fixtures/upgrade/v072-observed-metrics.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -6432,7 +6500,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -6455,7 +6524,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -6478,7 +6548,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -6501,7 +6572,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -6516,7 +6588,8 @@
         "metrics-none.json",
         "metrics-stale.json",
         "profile-legacy.json",
-        "profile-none.json"
+        "profile-none.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -6539,7 +6612,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -6573,7 +6647,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -6591,7 +6666,8 @@
         "metrics-stale.json",
         "profile-legacy.json",
         "profile-none.json",
-        "profile-some.json"
+        "profile-some.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-enum",
       "outcome": "kill",
@@ -6614,7 +6690,8 @@
         "tests/fixtures/upgrade/v071-observed-profile-signer.json",
         "tests/fixtures/upgrade/v071-observed-profile.json",
         "tests/fixtures/upgrade/v072-observed-metrics.json",
-        "tests/fixtures/upgrade/v072-observed-profile.json"
+        "tests/fixtures/upgrade/v072-observed-profile.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-enum",
       "outcome": "kill",
@@ -7101,7 +7178,8 @@
         "metrics-none.json",
         "metrics-stale.json",
         "profile-legacy.json",
-        "profile-none.json"
+        "profile-none.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -7116,7 +7194,8 @@
         "metrics-none.json",
         "metrics-stale.json",
         "profile-legacy.json",
-        "profile-none.json"
+        "profile-none.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -7131,7 +7210,8 @@
         "metrics-none.json",
         "metrics-stale.json",
         "profile-legacy.json",
-        "profile-none.json"
+        "profile-none.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -7146,7 +7226,8 @@
         "metrics-none.json",
         "metrics-stale.json",
         "profile-legacy.json",
-        "profile-none.json"
+        "profile-none.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",
@@ -7161,7 +7242,8 @@
         "metrics-none.json",
         "metrics-stale.json",
         "profile-legacy.json",
-        "profile-none.json"
+        "profile-none.json",
+        "tests/fixtures/upgrade/v081-metrics-legacy.json"
       ],
       "op": "drop-null-type",
       "outcome": "kill",

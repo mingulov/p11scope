@@ -559,6 +559,7 @@ class SchemaOracleAgreement(unittest.TestCase):
             {"unread_stats": 1, "rv_failed": False, "unread_internal": 0,
              "unknown_evidence": "ring_loss"},
             {"unread_stats": 1, "rv_failed": False, "unread_internal": 0},
+            {"unread_stats": 1, "rv_failed": False, "unknown_evidence": []},
             {"unread_stats": 1, "rv_failed": False, "unread_internal": -1,
              "unknown_evidence": []},
         ]
@@ -570,7 +571,17 @@ class SchemaOracleAgreement(unittest.TestCase):
                     CHECKER["exact_metrics_schema"](document)
 
     def test_legacy_collection_schema_matches_oracle_shape(self):
-        legacy = evidence_schema()["properties"]["legacy_collection"]
+        evidence = evidence_schema()
+        legacy = copy.deepcopy(evidence["properties"]["legacy_collection"])
+        self.assertEqual(
+            set(legacy["required"]), {"unread_stats", "rv_failed", "unknown_evidence"})
+        # Current producers emit both nesting counters. Check the effective
+        # requirements for their documents against the strict capture oracle.
+        self.assertEqual(evidence["if"], {"anyOf": [
+            {"required": ["nest_suppressed"]}, {"required": ["nest_untracked"]}]})
+        nesting = evidence["then"]["properties"]["legacy_collection"]
+        self.assertEqual(nesting, {"required": ["unread_internal"]})
+        legacy["required"].extend(nesting["required"])
         self.assertEqual(
             set(legacy["required"]), set(CHECKER["LEGACY_COLLECTION_KEYS"]))
         self.assertEqual(

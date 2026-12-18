@@ -88,7 +88,10 @@ or one kernel-evidence cell, its evidence also contains an optional additive
 `unread_stats` (how many slots read zero as unknown), `rv_failed` (whether
 the return-value table read failed), `unread_internal` (how many slots'
 `internal_calls` read zero as unknown), and `unknown_evidence` (finite names of
-the unread evidence cells). Zeros in the rows are unknown, not exact,
+the unread evidence cells). Documents written before nesting support
+can omit `unread_internal`. When either nesting counter is present,
+`legacy_collection` must include `unread_internal`, even when it is zero.
+Zeros in the rows are unknown, not exact,
 whenever this object is present. Like `counter_collection`, it adds
 `legacy_collection` to the observation gap causes and requires `PARTIAL`
 with `verdict_detail: "concrete_gap"`. This is a v3-additive disclosure

@@ -34,6 +34,12 @@
     "evidence": {
       "type": "object",
       "additionalProperties": false,
+      "if": {
+        "anyOf": [{"required": ["nest_suppressed"]}, {"required": ["nest_untracked"]}]
+      },
+      "then": {
+        "properties": {"legacy_collection": {"required": ["unread_internal"]}}
+      },
       "dependentRequired": {
         "exit_rescan_processes": ["exit_rescan_calls", "exit_rescan_list", "exit_rescan_list_dropped"],
         "exit_rescan_calls": ["exit_rescan_processes", "exit_rescan_list", "exit_rescan_list_dropped"],
@@ -328,7 +334,7 @@
           "description": "Optional legacy gap disclosure, present only when the legacy aggregate read was partial.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["unread_stats", "rv_failed", "unread_internal", "unknown_evidence"],
+          "required": ["unread_stats", "rv_failed", "unknown_evidence"],
           "properties": {
             "unread_stats": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
             "rv_failed": {"type": "boolean"},

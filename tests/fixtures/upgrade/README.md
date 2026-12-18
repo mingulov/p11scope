@@ -45,6 +45,9 @@ Files:
   existing unit tests.
 - `v071-observed-profile-v3.schema.json`: frozen copy of the schema
   at tag `v0.7.1` (blob `250a88da2eadacc1fee792ecb57a657c1e8c773a`).
+- `v081-metrics-legacy.json` is the renderer fixture from
+  `tests/fixtures/nullable-pairs/metrics-legacy.json` at `e5fbd2183`.
+  It exercises a partial legacy read before nesting counters were added.
 - `tools/`: the regeneration helpers (`sanitize.py`, the
   `capture-*.sh` capture scripts, and the `creator.c` /
   `steady-keys.c` workload-helper sources).

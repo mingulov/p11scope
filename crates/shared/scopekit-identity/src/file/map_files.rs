@@ -298,7 +298,8 @@ pub fn restated_fd_key(file: &std::fs::File) -> std::io::Result<crate::file::key
 /// Merges the three in-tree guards (`SelfMapping` in
 /// `src/discovery/identity/file_proofs_keys.rs`, `MappedProbe` in
 /// `crates/manifest/src/identity/mapping.rs`, and the test-only
-/// `PaddedProbeMapping`): all three map one `PROT_READ`/`MAP_PRIVATE`
+/// `PaddedProbeMapping` in `src/discovery/identity.rs`): all three map
+/// one `PROT_READ`/`MAP_PRIVATE`
 /// page and `munmap` exactly it on drop. Internal to the two probes
 /// ([`self_mapped_file`] here,
 /// [`kernel_maps_key_for`](crate::file::probe::kernel_maps_key_for));

@@ -83,6 +83,15 @@ Row grammar:
     - glob: backticked path glob covering >= 1 test record. A blanket
       never excuses a production row.
 
+The file universe (module `file`) runs the same closure on its own
+patterns, sections and verdict: `FILE_PATTERNS` (ported nouns plus
+each `fn` definition and every `name(` call, with the three
+broad spellings scoped to the files that can carry them), `## File
+site inventory` / `## File test blankets` sections with the same
+row grammar (targets are `file::Item` or `file::sub::Item`), and
+the `ok-file` verdict with its own four counts. `MIRRORS.toml`
+cross-checks PORTED/SHAPE definition rows from both universes.
+
 MIRRORS.toml cross-check: PORTED rows whose marker sits at an item
 declaration must equal the `MIRRORS.toml` rows both ways (same rule as
 `scripts/dev/mirror-check.py`), the named old/copy items must resolve
@@ -155,6 +164,131 @@ DYNAMIC_LIBC_KINDS = frozenset(
     + [f"suspect-{name}" for name in LIBC_CONVERSIONS]
 )
 CALL_KIND_LABELS = PATTERN_LABELS | DYNAMIC_LIBC_KINDS
+
+FILE_SITE_SECTION = "File site inventory"
+FILE_BLANKET_SECTION = "File test blankets"
+
+
+def _verb(name):
+    """A ported verb: its `fn` definition plus every `name(` call."""
+    return re.compile(rf"\bfn\s+{name}\b|\b{name}\s*\(")
+
+
+# File universe: (label, regex, paths-or-None). `paths` scopes spellings
+# too broad to match everywhere (`fn open`, `fn identity`, `.identity(`)
+# to the files that can carry the ported item; None matches everywhere.
+# Noun-closure safety: `MapFilesDir` is named in exactly
+# file_proofs_keys.rs, sweep_attribution.rs and tests, so a new naming
+# file reds the noun universe first and the scope extends with it.
+FILE_PATTERNS = [
+    # Nouns: the ported shapes and their quota of carriers.
+    ("file-identity", re.compile(r"\bFileIdentity\b"), None),
+    ("mapped-file", re.compile(r"\bMappedFile\b"), None),
+    ("allowlist", re.compile(r"\bKEY_IS_IDENTITY_FILESYSTEMS\b"), None),
+    ("map-files-dir", re.compile(r"\bMapFilesDir\b"), None),
+    ("self-mapping", re.compile(r"\bSelfMapping\b"), None),
+    ("probe-trait", re.compile(r"\bSelfMappingProbe\b"), None),
+    ("kernel-probe", re.compile(r"\bKernelSelfMappingProbe\b"), None),
+    ("probe-budget", re.compile(r"\bProbeBudget\b"), None),
+    ("unbounded-budget", re.compile(r"\bUnboundedProbeBudget\b"), None),
+    ("fallback-enum", re.compile(r"\bSelfMappedFallback\b"), None),
+    ("map-refusal", re.compile(r"\bMapFilesRefusal\b"), None),
+    ("pin-refusal", re.compile(r"\bPinMapFilesRefusal\b"), None),
+    ("range-verdict", re.compile(r"\bRangeProofVerdict\b"), None),
+    ("guard-outcome", re.compile(r"\bGuardOutcome\b"), None),
+    ("mapped-probe", re.compile(r"\bMappedProbe\b"), None),
+    ("mapping-key", re.compile(r"\bMappingFileKey\b"), None),
+    ("bpf-member-key", re.compile(r"\bMemberFileKey\b"), None),
+    ("bpf-instance-key", re.compile(r"\bInstanceFileKey\b"), None),
+    ("inspected-key", re.compile(r"\bInspectedFileKey\b"), None),
+    ("hint-identity", re.compile(r"\bOpenedHintIdentity\b"), None),
+    ("file-pin", re.compile(r"\bPin\b"), None),
+    # Verbs: definitions plus calls.
+    ("key_is_identity", _verb("key_is_identity"), None),
+    ("may_retain", _verb("may_retain"), None),
+    ("is_overlay_or_unproven", _verb("is_overlay_or_unproven"), None),
+    ("map_files_identity", _verb("map_files_identity"), None),
+    ("map_files_entry_identity", _verb("map_files_entry_identity"), None),
+    ("map_files_entry_file", _verb("map_files_entry_file"), None),
+    ("write_map_files_name", _verb("write_map_files_name"), None),
+    ("self_mapped_file", _verb("self_mapped_file"), None),
+    ("self_mapped_identity", _verb("self_mapped_identity"), None),
+    ("check_same_scanned_file", _verb("check_same_scanned_file"), None),
+    ("pin_of", _verb("pin_of"), None),
+    ("pin_of_fd", _verb("pin_of_fd"), None),
+    ("pin_from_stat", _verb("pin_from_stat"), None),
+    ("pin_from_metadata", _verb("pin_from_metadata"), None),
+    ("fd_is_on_overlayfs", _verb("fd_is_on_overlayfs"), None),
+    ("fd_is_on_btrfs", _verb("fd_is_on_btrfs"), None),
+    ("fd_fstatfs_type", _verb("fd_fstatfs_type"), None),
+    ("fstatfs_failed", _verb("fstatfs_failed"), None),
+    ("has_mappable_bytes", _verb("has_mappable_bytes"), None),
+    ("kernel_maps_key_for", _verb("kernel_maps_key_for"), None),
+    ("kernel_maps_key", _verb("kernel_maps_key"), None),
+    ("read_self_maps_key_for", _verb("read_self_maps_key_for"), None),
+    ("read_self_maps_key_for_reader", _verb("read_self_maps_key_for_reader"), None),
+    ("opened_file_matches_maps", _verb("opened_file_matches_maps"), None),
+    ("unresolved_fd_matches_maps", _verb("unresolved_fd_matches_maps"), None),
+    ("self_mapped_fallback_detailed", _verb("self_mapped_fallback_detailed"), None),
+    ("self_mapped_fallback_key", _verb("self_mapped_fallback_key"), None),
+    ("check_opened_key", _verb("check_opened_key"), None),
+    ("check_unresolved_key", _verb("check_unresolved_key"), None),
+    ("opened_key_mismatch", _verb("opened_key_mismatch"), None),
+    ("restated_fd_key", _verb("restated_fd_key"), None),
+    ("learned_retry_maps_key", _verb("learned_retry_maps_key"), None),
+    ("map_files_open_proven", _verb("map_files_open_proven"), None),
+    ("open_object_with_map_files_fallback", _verb("open_object_with_map_files_fallback"), None),
+    ("map_files_fallback_triggered", _verb("map_files_fallback_triggered"), None),
+    ("pin_map_files_fallback_triggered", _verb("pin_map_files_fallback_triggered"), None),
+    ("pin_map_files_fallback", _verb("pin_map_files_fallback"), None),
+    ("pin_proof_outcome", _verb("pin_proof_outcome"), None),
+    ("pin_proof_assembly", _verb("pin_proof_assembly"), None),
+    ("pin_proof_ranges", _verb("pin_proof_ranges"), None),
+    ("pin_fallback_ranges", _verb("pin_fallback_ranges"), None),
+    ("path_is_deleted_marker", _verb("path_is_deleted_marker"), None),
+    ("entry_is_deleted_marker", _verb("entry_is_deleted_marker"), None),
+    ("range_proof_verdict", _verb("range_proof_verdict"), None),
+    ("mapped_file_guard", _verb("mapped_file_guard"), None),
+    ("original_file_witness_required", _verb("original_file_witness_required"), None),
+    ("same_kernel_file", _verb("same_kernel_file"), None),
+    ("ordinary_identity_equal", _verb("ordinary_identity_equal"), None),
+    ("same_open_file", _verb("same_open_file"), None),
+    ("overlay_identity_equal", _verb("overlay_identity_equal"), None),
+    ("parse_probed_maps_line", _verb("parse_probed_maps_line"), None),
+    ("split_field", _verb("split_field"), None),
+    ("parse_hex_field", _verb("parse_hex_field"), None),
+    ("parse_decimal_field", _verb("parse_decimal_field"), None),
+    ("file_inodes_are_unique", _verb("file_inodes_are_unique"), None),
+    ("filesystem_without_unique_inodes", _verb("filesystem_without_unique_inodes"), None),
+    ("from_metadata", _verb("from_metadata"), None),
+    ("directory_metadata", _verb("directory_metadata"), None),
+    ("opened_hint_identity", _verb("opened_hint_identity"), None),
+    ("probe_expired", _verb("probe_expired"), None),
+    ("probe_allowed_io", _verb("probe_allowed_io"), None),
+    ("probe_spend", _verb("probe_spend"), None),
+    ("probe_record_io", _verb("probe_record_io"), None),
+    # Scoped spellings (see the note above).
+    (
+        "map-files-open-def",
+        re.compile(r"\bfn\s+open\s*\("),
+        ["src/discovery/identity/file_proofs_keys.rs"],
+    ),
+    (
+        "map-files-identity-def",
+        re.compile(r"\bfn\s+identity\s*\("),
+        ["src/discovery/identity/file_proofs_keys.rs"],
+    ),
+    (
+        "map-files-identity-call",
+        re.compile(r"\.identity\s*\("),
+        [
+            "src/discovery/identity.rs",
+            "src/discovery/sweep_attribution.rs",
+        ],
+    ),
+    ("file-of-def", re.compile(r"\bfn\s+of\s*\("), None),
+]
+FILE_PATTERN_LABELS = {label for label, _, _ in FILE_PATTERNS}
 
 ATTR_CFG_TEST = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)")
 ATTR_TEST = re.compile(r"#\s*\[\s*test\s*[\]\)]")
@@ -1803,6 +1937,14 @@ def scan_file(root, rel):
             if label == "kdev-encode-cont" and not ENCODE_CONT_WORDS.search(blank):
                 continue
             kinds.append(label)
+        # File universe: the beside-port nouns and verbs, on the same
+        # scrubbed line (imports stay blanked: a use line never
+        # records). Scoped spellings match only in their listed files.
+        for label, regex, paths in FILE_PATTERNS:
+            if paths is not None and not any(fnmatch.fnmatch(rel, pat) for pat in paths):
+                continue
+            if regex.search(blank):
+                kinds.append(label)
         # Qualified occurrences, call or value use (same line).
         for qmatch in QUALIFIED_NAME_RE.finditer(blank):
             kind = _route_qualified(
@@ -1977,10 +2119,13 @@ def split_row(text):
 
 
 def parse_callers(text):
-    """(site_rows, blanket_rows, problems). Site row: (lineno, path, line,
-    symbol, kind, target, disposition, notes). Blanket: (lineno, glob, reason)."""
+    """(site_rows, blanket_rows, file_site_rows, file_blanket_rows, problems).
+    Site row: (lineno, path, line, symbol, kind, target, disposition, notes).
+    Blanket: (lineno, glob, reason)."""
     site_rows = []
     blanket_rows = []
+    file_site_rows = []
+    file_blanket_rows = []
     problems = []
     section = None
     for lineno, raw in enumerate(text.splitlines(), start=1):
@@ -1990,7 +2135,12 @@ def parse_callers(text):
             continue
         if not stripped.startswith("|"):
             continue
-        if section not in ("Site inventory", "Test blankets"):
+        if section not in (
+            "Site inventory",
+            "Test blankets",
+            FILE_SITE_SECTION,
+            FILE_BLANKET_SECTION,
+        ):
             problems.append(f"line {lineno}: table row outside the inventory sections")
             continue
         cells = split_row(stripped)
@@ -2000,7 +2150,7 @@ def parse_callers(text):
         structural = "`" not in stripped and not any(
             DISP_RE.match(cell) or re.match(r"^TEST\b", cell.strip()) for cell in cells
         )
-        if section == "Site inventory":
+        if section in ("Site inventory", FILE_SITE_SECTION):
             if structural:
                 continue
             if len(cells) != 6:
@@ -2021,10 +2171,14 @@ def parse_callers(text):
             if not kind.startswith("exact:"):
                 problems.append(f"line {lineno}: kind cell must be `exact:<label>`")
                 continue
-            site_rows.append(
-                (lineno, markers[0][0], int(markers[0][1]), symbol.strip("`"),
-                 kind, cells[3].strip(), cells[4].strip(), cells[5])
+            row = (
+                lineno, markers[0][0], int(markers[0][1]), symbol.strip("`"),
+                kind, cells[3].strip(), cells[4].strip(), cells[5]
             )
+            if section == "Site inventory":
+                site_rows.append(row)
+            else:
+                file_site_rows.append(row)
         else:
             if structural:
                 continue
@@ -2038,26 +2192,38 @@ def parse_callers(text):
             if not (glob.startswith("`") and glob.endswith("`")):
                 problems.append(f"line {lineno}: blanket glob must be backticked")
                 continue
-            blanket_rows.append((lineno, glob.strip("`"), cells[1].strip()))
-    return site_rows, blanket_rows, problems
+            row = (lineno, glob.strip("`"), cells[1].strip())
+            if section == "Test blankets":
+                blanket_rows.append(row)
+            else:
+                file_blanket_rows.append(row)
+    return site_rows, blanket_rows, file_site_rows, file_blanket_rows, problems
 
 
 def crate_api(root):
-    """`dev::Name` items exported by this crate (parsed `pub` items)."""
+    """`dev::Name` / `file::Name` / `file::sub::Name` items exported by
+    this crate (parsed `pub` items, including type aliases and traits)."""
     api = set()
     src = os.path.join(root, CRATE_SRC)
+    item_re = re.compile(
+        r"pub\s+(?:struct|enum|fn|const|type|trait)\s+([A-Za-z_][A-Za-z0-9_]*)"
+    )
     for name in sorted(os.listdir(src)):
-        if not name.endswith(".rs") or name == "lib.rs":
-            continue
-        module = name[:-3]
-        with open(os.path.join(src, name), encoding="utf-8") as handle:
-            text = handle.read()
-        for match in re.finditer(
-            r"pub\s+(?:struct|enum|fn|const)\s+([A-Za-z_][A-Za-z0-9_]*)", text
-        ):
-            api.add(f"{module}::{match.group(1)}")
-        for match in re.finditer(r"pub\s+fn\s+([A-Za-z_][A-Za-z0-9_]*)", text):
-            api.add(f"{module}::{match.group(1)}")
+        path = os.path.join(src, name)
+        if name.endswith(".rs") and name != "lib.rs" and os.path.isfile(path):
+            module = name[:-3]
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+            for match in item_re.finditer(text):
+                api.add(f"{module}::{match.group(1)}")
+        elif os.path.isdir(path) and name != "target":
+            for sub in sorted(os.listdir(path)):
+                if not sub.endswith(".rs") or sub == "mod.rs":
+                    continue
+                with open(os.path.join(path, sub), encoding="utf-8") as handle:
+                    text = handle.read()
+                for match in item_re.finditer(text):
+                    api.add(f"{name}::{sub[:-3]}::{match.group(1)}")
     # Re-exported root names resolve to their module items; record both.
     with open(os.path.join(src, "lib.rs"), encoding="utf-8") as handle:
         lib = handle.read()
@@ -2067,15 +2233,34 @@ def crate_api(root):
             piece = piece.strip()
             if piece:
                 api.add(f"{module}::{piece}")
+    file_mod = os.path.join(src, "file", "mod.rs")
+    if os.path.isfile(file_mod):
+        with open(file_mod, encoding="utf-8") as handle:
+            mod_text = handle.read()
+        for match in re.finditer(
+            r"pub\s+use\s+([a-z_]+)::(\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)", mod_text
+        ):
+            module, names = match.group(1), match.group(2)
+            for piece in names.strip("{}").split(","):
+                piece = piece.strip()
+                if piece:
+                    api.add(f"file::{piece}")
     return api
 
 
 def normalize_tokens(text):
-    """Token stream minus comments/whitespace/visibility (mirror rule)."""
+    """Token stream minus comments/whitespace/visibility (mirror rule).
+
+    The char-literal alternative never spans a newline: a `'` that
+    opens a lifetime (`&'a`) must not swallow the tokens up to the
+    next quote, or a reindented generic item (`pin_proof_assembly<'a>`)
+    compares different from itself. A real char literal never
+    contains a newline, so narrowing changes no legitimate token.
+    """
     blanked = blank_code(text)
     tokens = re.findall(
         r"[A-Za-z_][A-Za-z0-9_]*|#[A-Za-z_][A-Za-z0-9_]*|0x[0-9a-fA-F_]+|\d[\d_]*|"
-        r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|::|->|=>|==|!=|<=|>=|&&|\|\||"
+        r"\"(?:[^\"\\]|\\.)*\"|'(?:\\.|[^'\\\n])'|::|->|=>|==|!=|<=|>=|&&|\|\||"
         r"<<|>>|[{}()\[\];,.:=+\-*/%&|^!<>?@]",
         blanked,
     )
@@ -2447,61 +2632,14 @@ def declaration_at(text, line):
     return (kind, first[0][1], first[0][2])
 
 
-def main(argv):
-    parser = argparse.ArgumentParser(description="scopekit-identity CALLERS.md closure check")
-    parser.add_argument("--root", default=None)
-    parser.add_argument("--emit-records", action="store_true")
-    args = parser.parse_args(argv)
-    if args.root:
-        root = args.root
-    else:
-        here = os.path.dirname(os.path.abspath(__file__))
-        root = os.path.abspath(os.path.join(here, "..", "..", "..", ".."))
+def check_universe(records, site_rows, blanket_rows, labels, api):
+    """Closure problems for one universe (dev or file)."""
     problems = []
-    records = {}  # (rel, line, kind) -> (symbol, is_test)
-    files, shared_crates = iter_rs_files(root)
-    for rel in files:
-        file_records, import_refusals = scan_file(root, rel)
-        for line, symbol, kind, is_test in file_records:
-            records[(rel, line, kind)] = (symbol, is_test)
-        for _, refusal in import_refusals:
-            problems.append(refusal)
-    # Every scanned sibling tree must be an enumerated workspace
-    # member (exact Path equality): unlisted code under crates/shared
-    # is either mid-join (finish the members line in the same commit)
-    # or sneaked past the workspace, and both red here with the typed
-    # refusal.
-    members = workspace_members(root)
-    for crate in shared_crates:
-        if not is_listed_shared_tree(f"crates/shared/{crate}", members):
-            problems.append(
-                f"unlisted shared tree: crates/shared/{crate} holds scanned .rs files "
-                f"but is not a workspace member"
-            )
-    if args.emit_records:
-        for (rel, line, kind) in sorted(records):
-            symbol, is_test = records[(rel, line, kind)]
-            print(f"{rel}\t{line}\t{symbol}\t{kind}\t{'test' if is_test else 'prod'}")
-        if problems:
-            # Refusals and unlisted trees are verdicts, not rows: the
-            # TSV still prints (evidence stays complete) but the exit
-            # code refuses, like the closure path below.
-            print(f"{len(problems)} problem(s):", file=sys.stderr)
-            for problem in sorted(problems):
-                print(f"  - {problem}", file=sys.stderr)
-            return 1
-        return 0
-    with open(os.path.join(root, CALLERS), encoding="utf-8") as handle:
-        callers_text = handle.read()
-    site_rows, blanket_rows, parse_problems = parse_callers(callers_text)
-    problems.extend(parse_problems)
-    api = crate_api(root)
-    # Site rows: match live records exactly.
     seen = set()
     prod_records = {key for key, (_, is_test) in records.items() if not is_test}
     for lineno, rel, line, symbol, kind, target, disp, _ in site_rows:
         label = kind[len("exact:"):] if kind.startswith("exact:") else kind
-        if label not in CALL_KIND_LABELS:
+        if label not in labels:
             problems.append(f"line {lineno}: unknown kind {kind}")
             continue
         key = (rel, line, label)
@@ -2546,7 +2684,78 @@ def main(argv):
         covered_all |= {key for key in test_records if fnmatch.fnmatch(key[0], glob)}
     for rel, line, kind in sorted(test_records - covered_all):
         problems.append(f"uncovered test record: {rel}:{line} ({kind})")
-    problems.extend(check_mirrors(root, site_rows))
+    return problems
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description="scopekit-identity CALLERS.md closure check")
+    parser.add_argument("--root", default=None)
+    parser.add_argument("--emit-records", action="store_true")
+    parser.add_argument("--universe", default="both", choices=("dev", "file", "both"))
+    args = parser.parse_args(argv)
+    if args.root:
+        root = args.root
+    else:
+        here = os.path.dirname(os.path.abspath(__file__))
+        root = os.path.abspath(os.path.join(here, "..", "..", "..", ".."))
+    problems = []
+    records = {}  # (rel, line, kind) -> (symbol, is_test)
+    files, shared_crates = iter_rs_files(root)
+    for rel in files:
+        file_records, import_refusals = scan_file(root, rel)
+        for line, symbol, kind, is_test in file_records:
+            records[(rel, line, kind)] = (symbol, is_test)
+        for _, refusal in import_refusals:
+            problems.append(refusal)
+    # Every scanned sibling tree must be an enumerated workspace
+    # member (exact Path equality): unlisted code under crates/shared
+    # is either mid-join (finish the members line in the same commit)
+    # or sneaked past the workspace, and both red here with the typed
+    # refusal.
+    members = workspace_members(root)
+    for crate in shared_crates:
+        if not is_listed_shared_tree(f"crates/shared/{crate}", members):
+            problems.append(
+                f"unlisted shared tree: crates/shared/{crate} holds scanned .rs files "
+                f"but is not a workspace member"
+            )
+    dev_records = {key: value for key, value in records.items() if key[2] in CALL_KIND_LABELS}
+    file_records = {
+        key: value for key, value in records.items() if key[2] in FILE_PATTERN_LABELS
+    }
+    if args.emit_records:
+        wanted = set()
+        if args.universe in ("dev", "both"):
+            wanted |= CALL_KIND_LABELS
+        if args.universe in ("file", "both"):
+            wanted |= FILE_PATTERN_LABELS
+        for (rel, line, kind) in sorted(records):
+            if kind not in wanted:
+                continue
+            symbol, is_test = records[(rel, line, kind)]
+            print(f"{rel}\t{line}\t{symbol}\t{kind}\t{'test' if is_test else 'prod'}")
+        if problems:
+            # Refusals and unlisted trees are verdicts, not rows: the
+            # TSV still prints (evidence stays complete) but the exit
+            # code refuses, like the closure path below.
+            print(f"{len(problems)} problem(s):", file=sys.stderr)
+            for problem in sorted(problems):
+                print(f"  - {problem}", file=sys.stderr)
+            return 1
+        return 0
+    with open(os.path.join(root, CALLERS), encoding="utf-8") as handle:
+        callers_text = handle.read()
+    site_rows, blanket_rows, file_site_rows, file_blanket_rows, parse_problems = parse_callers(
+        callers_text
+    )
+    problems.extend(parse_problems)
+    api = crate_api(root)
+    # Site rows: match live records exactly, per universe.
+    problems.extend(check_universe(dev_records, site_rows, blanket_rows, CALL_KIND_LABELS, api))
+    problems.extend(
+        check_universe(file_records, file_site_rows, file_blanket_rows, FILE_PATTERN_LABELS, api)
+    )
+    problems.extend(check_mirrors(root, site_rows + file_site_rows))
     problems.extend(check_fragments(root))
     # Sibling shared crates actually scanned (derived from the walk;
     # this crate itself is the only exclusion). A sibling conversion
@@ -2564,11 +2773,20 @@ def main(argv):
             fragment_rows = len(tomllib.load(handle).get("fragments", []))
     except Exception:  # noqa: BLE001 - already reported above
         pass
+    dev_prod = {key for key, (_, is_test) in dev_records.items() if not is_test}
+    dev_test = {key for key, (_, is_test) in dev_records.items() if is_test}
+    file_prod = {key for key, (_, is_test) in file_records.items() if not is_test}
+    file_test = {key for key, (_, is_test) in file_records.items() if is_test}
     print(
-        f"ok: {len(prod_records)} production records rowed, "
-        f"{len(test_records)} test records blanket-covered, "
+        f"ok: {len(dev_prod)} production records rowed, "
+        f"{len(dev_test)} test records blanket-covered, "
         f"{len(site_rows)} site rows, {len(blanket_rows)} blankets, "
         f"{fragment_rows} fragment row{'s' if fragment_rows != 1 else ''}"
+    )
+    print(
+        f"ok-file: {len(file_prod)} production records rowed, "
+        f"{len(file_test)} test records blanket-covered, "
+        f"{len(file_site_rows)} site rows, {len(file_blanket_rows)} blankets"
     )
     return 0
 

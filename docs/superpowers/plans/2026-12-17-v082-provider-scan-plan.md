@@ -409,7 +409,7 @@ facts transfer in `D/inventory_coordinator/window.rs:665–745` and
 Replace the demand of each phase once, clamp only available space and
 require both the issuing owner and the still-current job for leases.
 
-**Gate I design.** Keep continuity opt-in until 7.3. A coordinator
+**Answer to Gate I.** Keep continuity opt-in until 7.3. A coordinator
 that opts in owns one table beside its retained facts. Take both only
 after scope and policy validation. Move the table into the same worker
 closure as the request. The worker uses that table for count and member

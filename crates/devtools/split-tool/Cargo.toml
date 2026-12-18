@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+[package]
+name = "p11scope-split-tool"
+version = "0.8.1"
+authors = ["Denis Mingulov <denis@mingulov.com>"]
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/mingulov/p11scope"
+description = "Development-only syn query tool behind scripts/lib/splitsources.py (builds in seconds, without the product library)"
+publish = false
+
+# Detached workspace: this tool crate must not touch the root Cargo.toml /
+# Cargo.lock. It carries its own Cargo.lock. Direct dependencies pin the
+# exact versions already in the root lock (same recipe as movecheck and
+# cutscan), so that a plain root `cargo fetch` primes everything this crate
+# needs offline. Re-check that alignment after any `cargo update` of this
+# lockfile.
+#
+# Why a separate crate: `cargo test --test split_sources_tool` in the root
+# package first builds the whole product library and every dev-dependency
+# (a cold build exceeds the 600 s tool timeout of splitsources.py). The
+# query needs only `src/test_support/split_sources.rs`, syn and serde_json.
+[workspace]
+
+[[bin]]
+name = "split-tool"
+path = "src/main.rs"
+
+[dependencies]
+syn = { version = "=2.0.119", features = ["full", "parsing", "visit", "extra-traits"] }
+proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.157"

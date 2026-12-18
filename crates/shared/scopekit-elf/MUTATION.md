@@ -103,6 +103,41 @@ gates against the stale mutant binary.
 | M108 | type check after span reads | same (REL + garbage arm) |
 | M109/M110 | predicate arm / `||` → `&&` | `lib error::tests::refusal_predicates_match_legacy_prefixes` |
 
+## Shared readers and layout probe (M114-M127)
+
+| # | Site | Mutant | Killing test | Result |
+|---|---|---|---|---|
+| M114 | `bytes.rs le_u16` | LE decode -> BE | `lib bytes::tests::decodes_little_endian_fields` | killed |
+| M115 | `bytes.rs le_u32` | LE decode -> BE | `lib bytes::tests::decodes_little_endian_fields` | killed |
+| M116 | `bytes.rs le_u64` | LE decode -> BE | `lib bytes::tests::decodes_little_endian_fields` | killed |
+| M117 | `bytes.rs le_u16 panic text` | expect text changed | `lib bytes::tests::short_slices_panic_loudly_u16` | killed |
+| M118 | `layout.rs class/machine pairs` | `(1,3)` yields Lp64 | `lib layout::tests::classifies_both_conventional_pairs` | killed |
+| M119 | `layout.rs class/machine pairs` | `(2,62)` yields Ilp32 | `lib layout::tests::classifies_both_conventional_pairs` | killed |
+| M120 | `layout.rs short gate` | `len < 20` -> `< 19` | `lib layout::tests::refuses_each_defect_with_its_reason` | killed |
+| M121 | `layout.rs magic gate` | magic `!=` -> `==` | `lib layout::tests::refuses_each_defect_with_its_reason` | killed |
+| M122 | `layout.rs endianness gate` | `header[5] != 1` -> `== 1` | `lib layout::tests::refuses_each_defect_with_its_reason` | killed |
+| M123 | `layout.rs version gate` | `header[6] != 1` -> `== 1` | `lib layout::tests::refuses_each_defect_with_its_reason` | killed |
+| M124 | `layout.rs class/machine pairs` | `(1,3)` -> `(1,4)` | `lib layout::tests::classifies_both_conventional_pairs` | killed |
+| M125 | `layout.rs class/machine pairs` | `(2,62)` -> `(2,63)` | `lib layout::tests::classifies_both_conventional_pairs` | killed |
+| M126 | `layout.rs reason text` | Short reason text changed | `lib layout::tests::reasons_are_stable_text` | killed |
+| M127 | `layout.rs class/machine pairs` | M119 swap via r6 replay | `recorded r6_layout_matches_recorded_outcomes` | killed |
+
+Per-site totals (from the sweep log above):
+
+- `bytes.rs le_u16`: 1/1 killed
+- `bytes.rs le_u32`: 1/1 killed
+- `bytes.rs le_u64`: 1/1 killed
+- `bytes.rs le_u16 panic text`: 1/1 killed
+- `layout.rs class/machine pairs`: 5/5 killed
+- `layout.rs short gate`: 1/1 killed
+- `layout.rs magic gate`: 1/1 killed
+- `layout.rs endianness gate`: 1/1 killed
+- `layout.rs version gate`: 1/1 killed
+- `layout.rs reason text`: 1/1 killed
+- **Total M114-M127: 14/14 killed**
+
+_Generated from `scripts/mutation-sweep.py` (`/tmp/elf-gen-mutation-table.py` in the fix3 report run); results parsed from the delta sweep log._
+
 ## Deliberately not swept
 
 - `M22` gate-before-parse order: outcome-equivalent (the gate refuses

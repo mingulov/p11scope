@@ -98,6 +98,9 @@ MUTANTS = [
     ("C24", "drop mirror-row PORTED justification (mirror-only rows go stale)",
      "                and (path, item) not in mirror_keys:\n",
      "                and True:\n"),
+    ("C25", "drop cfg(all(test)) gating (gated file rows as product)",
+     "    if expr.startswith(\"all(\") and expr.endswith(\")\"):",
+     "    if False:"),
 ]
 
 

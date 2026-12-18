@@ -18,7 +18,9 @@ Layers:
   Exact mentions: ELF byte/layout vocabulary (magic spellings,
   PT_/DT_/ET_/EI_ constants, section/symbol/program field and table
   names) and moved type names. `use` lines are noise (use-sites carry
-  rows); comments are noise.
+  rows); comments are noise. Test code (`#[test]`, `#[cfg(test)]`,
+  `#[cfg(all(test, ...))]` spans and file modules) is exempt with
+  blanket rows and tallies; `any(...)`/`not(...)` gates still count.
 
 Row grammar (strict, site sections only, exactly 7 cells):
   | `path:line` | `symbol` | `kind` | target-or-owner |
@@ -208,7 +210,7 @@ ZERO_OK = frozenset({
     "ET_DYN", "ET_EXEC", "ET_REL", "ET_CORE",
     "EI_CLASS", "EI_DATA", "EI_VERSION",
     "STT_FUNC", "STT_OBJECT", "STT_GNU_IFUNC",
-    "sh_link", "sh_info",
+    "sh_link", "sh_info", "sh_offset",
     "st_value", "st_name",
     # Served queries with no live caller today (lane unit tests
     # exercise them); a future product caller gets a row automatically.
@@ -385,8 +387,9 @@ class FileModel:
                 )
                 mimpl = re.match(r"impl(?=[\s<])(?:\s*<[^>]*>)?\s*([A-Za-z_][A-Za-z0-9_:]*)", stripped)
                 is_test = any(
-                    "cfg(test)" in a or a.startswith("#[test") for a in pending_attrs
-                ) or ("#[test" in stripped or "#[cfg(test)]" in stripped)
+                    _cfg_requires_test(a) or a.startswith("#[test")
+                    for a in pending_attrs
+                ) or ("#[test" in stripped or _cfg_requires_test(stripped))
                 # Bodiless declarations (`fn x();`, `mod x;`, `impl` is
                 # impossible) never open a span. A cfg(test) file-module
                 # marks its whole target file as test code. A balanced
@@ -606,6 +609,62 @@ def blank_code_strings(text):
     return _blank(text, "bytes")
 
 
+def _split_top_args(inner):
+    """Split a cfg(...) arg list on top-level commas."""
+    parts, depth, current = [], 0, []
+    for ch in inner:
+        if ch == "(":
+            depth += 1
+            current.append(ch)
+        elif ch == ")":
+            depth -= 1
+            current.append(ch)
+        elif ch == "," and depth == 0:
+            parts.append("".join(current))
+            current = []
+        else:
+            current.append(ch)
+    parts.append("".join(current))
+    return parts
+
+
+def _cfg_requires_test(attr):
+    """Whether an attribute line gates test-only code.
+
+    `cfg(test)` and `cfg(all(..., test, ...))` (with `test` a
+    top-level arg, recursively through `all`) build only under test.
+    `cfg(any(...))` builds without test and anything under `not(...)`
+    is excluded, so neither counts.
+    """
+    for match in re.finditer(r"cfg\s*\(", attr):
+        start = match.start()
+        if start > 0 and (attr[start - 1].isalnum() or attr[start - 1] == "_"):
+            continue
+        depth = 0
+        for pos in range(match.end() - 1, len(attr)):
+            if attr[pos] == "(":
+                depth += 1
+            elif attr[pos] == ")":
+                depth -= 1
+                if depth == 0:
+                    if _cfg_expr_requires_test(attr[match.end():pos]):
+                        return True
+                    break
+    return False
+
+
+def _cfg_expr_requires_test(expr):
+    expr = expr.strip()
+    if expr == "test":
+        return True
+    if expr.startswith("all(") and expr.endswith(")"):
+        return any(
+            _cfg_expr_requires_test(part)
+            for part in _split_top_args(expr[4:-1])
+        )
+    return False
+
+
 # #: PORTED_ENCLOSING: files whose top-level items may be replaced.
 # Def-line skips are only valid for (file, item) pairs with a PORTED
 # row (loaded from CALLERS.md section 7); anything else shaped like a
@@ -681,10 +740,21 @@ def is_test_file(path):
 
 
 def resolve_mod_file(src_dir, current, modname, path_attr):
+    """Resolve `mod name;` to its file, following Rust's rules.
+
+    Inside `mod.rs`/`lib.rs`/`main.rs` children sit beside the file;
+    inside any other `foo.rs` they sit under `foo/`. A `#[path]`
+    attribute wins over both.
+    """
     if path_attr:
         return os.path.normpath(os.path.join(os.path.dirname(current), path_attr))
-    sibling = os.path.join(os.path.dirname(current), modname + ".rs")
-    nested = os.path.join(os.path.dirname(current), modname, "mod.rs")
+    base = os.path.basename(current)
+    if base in ("mod.rs", "lib.rs", "main.rs"):
+        moddir = os.path.dirname(current)
+    else:
+        moddir = os.path.join(os.path.dirname(current), base[:-3])
+    sibling = os.path.join(moddir, modname + ".rs")
+    nested = os.path.join(moddir, modname, "mod.rs")
     if os.path.exists(os.path.join(src_dir, sibling)):
         return sibling
     return nested
@@ -1362,7 +1432,12 @@ def main(argv):
             )
 
     # TEST blankets: every test file with hits needs one; stale fail.
-    hit_files = {path for path, _lno in test_hits if is_test_file(path)}
+    # cfg-gated file modules count as test files even without a
+    # test-shaped name; product files with inline spans stay exempt.
+    hit_files = {
+        path for path, _lno in test_hits
+        if is_test_file(path) or path in extra_test_files
+    }
     for path in sorted(hit_files):
         if not any(fnmatch.fnmatch(path, pat) or path == pat for pat in test_pats):
             fail(f"test file {path} has hits but no TEST blanket")
@@ -1580,6 +1655,23 @@ def run_self_tests():
     check(_old_name("call:m.abi", "x") == "abi", "old strips m.")
     check(_old_name("call:read_elf_needed", "x") == "read_elf_needed", "old keeps free")
     check(_old_name("exact:ElfAbi", "T::f") == "f", "old is enclosing")
+    # 2b. cfg test gates: `test` and `all(test, ...)` count; `any`
+    # and `not` do not.
+    check(_cfg_requires_test("#[cfg(test)]"), "cfg(test) gates")
+    check(
+        _cfg_requires_test("#[cfg(all(test, p11scope_image_bank_proof))]"),
+        "cfg(all(test, ...)) gates",
+    )
+    check(
+        _cfg_requires_test('#[cfg(all(test, not(feature = "x")))]'),
+        "cfg(all(test, not(...))) gates",
+    )
+    check(not _cfg_requires_test("#[cfg(any(test, x))]"), "cfg(any) builds")
+    check(not _cfg_requires_test("#[cfg(not(test))]"), "cfg(not) builds")
+    check(
+        not _cfg_requires_test("#[cfg(all(not(test), x))]"),
+        "cfg(all(not)) builds",
+    )
 
     # 2b. Blanker alignment: a string continuation must not merge span
     # lines (regression: engine.rs lost 33 newlines and every later
@@ -1734,6 +1826,22 @@ def run_self_tests():
         )
         with open(os.path.join(root, "src", "a_tests.rs"), "w") as handle:
             handle.write(testfile)
+        gated = "fn g() { let _ = ElfAbi::Lp64; }\n"
+        for name in ("gated_all.rs", "gated_any.rs", "plain.rs"):
+            with open(os.path.join(root, "src", name), "w") as handle:
+                handle.write(gated)
+        # Module decls live in a crate-root-shaped file so plain
+        # `mod x;` resolves beside it, as in real crates.
+        decls = (
+            "#[cfg(all(test, feature = \"x\"))]\n"
+            "mod gated_all;\n"
+            "#[cfg(any(test, feature = \"x\"))]\n"
+            "mod gated_any;\n"
+            "#[cfg(not(test))]\n"
+            "mod plain;\n"
+        )
+        with open(os.path.join(root, "src", "lib.rs"), "w") as handle:
+            handle.write(decls)
         crate_lib = (
             "pub mod mapped;\n"
             "pub mod needed;\n"
@@ -1859,7 +1967,10 @@ Fixture.
 | `src/a.rs:29` | `build_it` | `call:ElfSnapshot_read_with_reader` | `snapshot::ElfSnapshot::from_vec` | - | IN | fixture ctor reader |
 | `crates/shared/scopekit-elf/src/mapped.rs:3` | `read_export_facts` | `call:object-parse:self` | `mapped::read_export_facts` | - | IN | fixture self |
 | `crates/shared/scopekit-elf/oracle/src/o.rs:2` | `o` | `call:read_elf_needed:self` | `needed::read_needed` | - | IN | fixture shim |
+| `src/gated_any.rs:1` | `g` | `exact:ElfAbi` | manifest fixture-owned vocabulary stays put | - | OUT | fixture any-gate rows |
+| `src/plain.rs:1` | `g` | `exact:ElfAbi` | manifest fixture-owned vocabulary stays put | - | OUT | fixture not-gate rows |
 | `src/a_tests.rs` | fixture whole file | TEST |
+| `src/gated_all.rs` | fixture cfg-all gated file | TEST |
 | `crates/shared/scopekit-elf/tests/*` | fixture lane tests | TEST |
 
 ## 2. src-private parser call sites

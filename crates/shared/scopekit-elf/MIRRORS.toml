@@ -5,6 +5,11 @@
 # task/v073-mirror-check until it lands; this file plus CALLERS.md
 # section 7 are the committed mirror rows meanwhile).
 #
+# INTEGRATION DEPENDENCY: the `::`-anchored rows below verify only
+# under the unlanded `::`-anchor schema patch (see the fix2 report
+# appendix). Do not treat this file as a permanent CI drift control
+# until the mirror lane lands that patch or an equivalent encoding.
+#
 # Live rows pin presence; the d1-d8 differential tests call that live
 # old code, so behavior drift fails there. Recorded rows pin the old
 # item's tokens plus the replay corpus. Uniform port-wide changes

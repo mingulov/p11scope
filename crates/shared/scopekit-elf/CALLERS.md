@@ -28,7 +28,8 @@ plain strings are noise; byte strings count (magic lives in them).
 A def line of a ported item is a definition, not a call: it needs a
 PORTED row in section 7, and mentions inside ported bodies ride
 `port:` to that row's target. Test files keep blanket rows; inline
-`#[cfg(test)]` spans are exempt with a printed tally.
+`#[cfg(test)]` and `#[cfg(all(test, ...))]` spans are exempt with a
+printed tally (`any(...)`/`not(...)` gates still count).
 
 Row grammar (site sections 1-5, exactly 7 cells):
 
@@ -189,6 +190,7 @@ rows name a bare owner plus a reason. TEST blanket rows keep the
 | `src/*tests*.rs` | whole-file test code | TEST |
 | `crates/*/tests/*.rs` | manifest and discover test suites | TEST |
 | `crates/shared/scopekit-elf/tests/*` | lane differential and support tests | TEST |
+| `src/attach/image_bank_proof.rs` | cfg-gated BPF-proof test support | TEST |
 
 ## 2. src-private parser call sites
 
@@ -219,9 +221,6 @@ rows name a bare owner plus a reason. TEST blanket rows keep the
 | `crates/shared/scopekit-elf/src/layout.rs:59` | `conventional_layout` | `exact:elf-magic:self` | `layout::conventional_layout` | - | IN | lane-internal mention |
 | `crates/shared/scopekit-elf/src/needed.rs:115` | `read_needed` | `exact:elf-magic:self` | `needed::read_needed` | - | IN | lane-internal mention |
 | `crates/shared/scopekit-elf/src/strtab.rs:45` | `may_export_names` | `exact:elf-magic:self` | `strtab::may_export_names` | - | IN | lane-internal mention |
-| `src/attach/image_bank_proof.rs:1139` | `fixture_symbol_file_offset` | `exact:elf-magic` | product fixture ELF writer/blob, test support, not a reader | - | OUT | - |
-| `src/attach/image_bank_proof.rs:2594` | `call_edges` | `exact:elf-magic` | product fixture ELF writer/blob, test support, not a reader | - | OUT | - |
-| `src/attach/image_bank_proof.rs:2700` | `map_edges` | `exact:elf-magic` | product fixture ELF writer/blob, test support, not a reader | - | OUT | - |
 | `src/attach/native_retirement_fixture.rs:971` | `exported_owner_case` | `exact:elf-magic` | product fixture ELF writer/blob, test support, not a reader | - | OUT | - |
 | `src/discovery/elf_needed.rs:1061` | `read_elf_needed` | `exact:elf-magic` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
 | `src/discovery/engine.rs:13739` | `lower_heap_publication_record` | `call:read_process_table_layout` | `layout::conventional_layout` | `corpus:layout:r6_layout_matches_recorded_outcomes` | IN | consumer of recorded entry |
@@ -527,10 +526,6 @@ rows name a bare owner plus a reason. TEST blanket rows keep the
 | `crates/shared/scopekit-elf/src/strtab.rs:85` | `may_export_names` | `exact:PT_DYNAMIC:self` | `strtab::may_export_names` | - | IN | lane-internal mention |
 | `crates/shared/scopekit-elf/src/strtab.rs:118` | `may_export_names` | `exact:DT_STRTAB:self` | `strtab::may_export_names` | - | IN | lane-internal mention |
 | `crates/shared/scopekit-elf/src/strtab.rs:120` | `may_export_names` | `exact:DT_STRSZ:self` | `strtab::may_export_names` | - | IN | lane-internal mention |
-| `src/attach/image_bank_proof.rs:1175` | `fixture_symbol_file_offset` | `exact:sh_addr` | product fixture section-header writer, test support | - | OUT | - |
-| `src/attach/image_bank_proof.rs:1176` | `fixture_symbol_file_offset` | `exact:sh_offset` | product fixture section-header writer, test support | - | OUT | - |
-| `src/attach/image_bank_proof.rs:1178` | `fixture_symbol_file_offset` | `exact:sh_addr` | product fixture section-header writer, test support | - | OUT | - |
-| `src/attach/image_bank_proof.rs:1179` | `fixture_symbol_file_offset` | `exact:sh_offset` | product fixture section-header writer, test support | - | OUT | - |
 | `src/discovery/d4_zombie_cells.rs:400` | `d4_zombie_helper_main` | `exact:st_size` | product libc stat field, not an ELF section size | - | OUT | - |
 | `src/discovery/elf_needed.rs:1104` | `read_elf_needed` | `exact:p_filesz` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
 | `src/discovery/elf_needed.rs:1104` | `read_elf_needed` | `exact:p_offset` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |

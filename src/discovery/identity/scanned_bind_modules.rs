@@ -812,7 +812,7 @@ pub(super) fn prove_scanned_file(
     scanned: Option<FileIdentity>,
     pinned_identity: ReadPinnedIdentity<'_>,
     budget: &mut CaptureWorkBudget,
-    original: Option<Pin>,
+    original: Option<Original<'_>>,
 ) -> Result<ProvedEntry, PinOutcome> {
     // On pre-6.8 kernels an overlayfs fd and its mappings legitimately carry
     // different keys (overlay vs backing device); the self-mapping probe
@@ -836,10 +836,19 @@ pub(super) fn prove_scanned_file(
             object_key(found),
         ));
     }
-    let before = pin_of(&file).map_err(PinOutcome::for_fstat_error)?;
-    if original.is_some_and(|pin| pin != before) {
-        return Err(PinOutcome::for_changed_mid_read());
-    }
+    let (before, inspection) = match original {
+        Some(Original {
+            pin,
+            inspection: Some(checked),
+        }) => (pin, Some(checked)),
+        original => {
+            let before = pin_of(&file).map_err(PinOutcome::for_fstat_error)?;
+            if original.is_some_and(|held| held.pin != before) {
+                return Err(PinOutcome::for_changed_mid_read());
+            }
+            (before, None)
+        }
+    };
     let mapped = budget
         .retained_mapped_identity(&file)
         .map(Ok)
@@ -864,6 +873,39 @@ pub(super) fn prove_scanned_file(
     // partial digest is never trusted.
     #[cfg(test)]
     tests::run_before_hash_test_hook(budget);
+    // The metered pin already owns a complete inspection of this open.
+    // Keep manifest offsets and unrelated file receipts independent.
+    if let Some(inspection) = inspection {
+        use p11scope_manifest::elf::file_build::{Fault, Stop};
+        use std::os::fd::AsFd as _;
+        let verified_ns = crate::attach::monotonic_ns();
+        let inspected = inspection
+            .value
+            .checked(file.as_fd(), budget, inspection.current)
+            .map_err(|stop| match stop {
+                Stop::Refused(Fault::Changed) => PinOutcome::for_changed_mid_read(),
+                Stop::Yield(reason) | Stop::Refused(Fault::Denied(reason)) => PinOutcome::unproven(
+                    if reason == COLLECTION_STOP_REASON {
+                        UnprovenCause::CollectionStopped
+                    } else {
+                        UnprovenCause::InspectFailed
+                    },
+                    reason.into(),
+                ),
+                _ => PinOutcome::for_fstat_error("held file identity unconfirmed".into()),
+            })?;
+        return ProvedEntry::prove(
+            file,
+            before,
+            raw.path.clone(),
+            &inspected,
+            raw,
+            found,
+            mapped,
+            verified_ns,
+        )
+        .map_err(PinOutcome::for_prove_error);
+    }
     // A repeat pin of the unchanged file reuses the cached inspection with zero
     // reads. The key's (device, inode) is the mountinfo-validated identity above.
     let validated = object_key(found);

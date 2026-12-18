@@ -788,6 +788,36 @@ pub(crate) fn pin_selected_file(
     mounts: &mut MountTableCache,
     budget: &mut CaptureWorkBudget,
 ) -> Result<ProvedEntry, PinOutcome> {
+    pin_held_file(
+        view,
+        module,
+        selected,
+        pinned_identity,
+        mounts,
+        budget,
+        None,
+    )
+}
+
+pub(crate) struct HeldInspection<'a> {
+    pub(crate) value: Box<crate::discovery::scan::file_input::Inspection>,
+    pub(crate) current: &'a dyn Fn() -> bool,
+}
+
+pub(super) struct Original<'a> {
+    pub(super) pin: Pin,
+    pub(super) inspection: Option<HeldInspection<'a>>,
+}
+
+pub(crate) fn pin_held_file(
+    view: &ProcessView,
+    module: &ScannedModule,
+    selected: SelectedFile,
+    pinned_identity: ReadPinnedIdentity<'_>,
+    mounts: &mut MountTableCache,
+    budget: &mut CaptureWorkBudget,
+    inspection: Option<HeldInspection<'_>>,
+) -> Result<ProvedEntry, PinOutcome> {
     let proof = (|| {
         let SelectedFile { file, pin, lower } = selected;
         let raw =
@@ -804,14 +834,17 @@ pub(crate) fn pin_selected_file(
             identity_in_cached_table(view, &file, first, mounts, budget)
                 .map_err(|error| PinOutcome::for_view_error(view, error))?
         };
+        let witness = lower
+            .filter(|_| inspection.is_some())
+            .map(|(_, mapped)| mapped);
         prove_scanned_file(
             file,
             found,
             raw,
             module.mapped_identity,
-            pinned_identity,
+            &|file| witness.map_or_else(|| pinned_identity(file), Ok),
             budget,
-            Some(pin),
+            Some(Original { pin, inspection }),
         )
     })();
     classify_scan_proof(view, budget, proof)

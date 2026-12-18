@@ -207,3 +207,15 @@ impl Loan {
         self.begin(work, &[], &Default::default())
     }
 }
+
+#[cfg(test)]
+impl CgroupCollection {
+    pub(crate) fn file_inputs_for_test(
+        &mut self,
+    ) -> (&mut HandleTable, &mut super::CaptureWorkBudget) {
+        (
+            self.files.as_mut().unwrap().table(),
+            &mut self.collection.as_mut().unwrap().budget,
+        )
+    }
+}

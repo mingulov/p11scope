@@ -78,7 +78,7 @@ impl HandleTable {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::HandleTable;
     use crate::discovery::handle_table::{AcquireOutcome, DeferredReason, RowId};
     use crate::discovery::identity::ProvedEntry;
 

@@ -2728,12 +2728,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // A replaced input set returns its unfiled share first, so
         // repeated setters never strand reservation rows.
         let old = self.semantic_inputs.take_reserved_rows();
-        self.engine.handle_table_mut().release_rows(old);
+        let table = self.engine.handle_table_mut();
+        table.release_rows(old);
         // Count the trusted reservation rows (manifests parsed without
         // views, no opens) and hold them aside for the memoized load,
         // which releases its share when it files.
-        let reserved = self.engine.handle_table_mut()
-            .reserve_manifest_rows(count_trusted_reservation_rows(&manifests, &[]));
+        let reserved = table.reserve_manifest_rows(count_trusted_reservation_rows(&manifests, &[]));
         self.semantic_inputs = semantics::SemanticInputs::new(manifests);
         self.semantic_inputs.set_reserved_rows(reserved);
         // A fresh input set keeps the retained pre-arm charge whatever the
@@ -2762,10 +2762,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // good pins continue. Reserve this phase's share around the
         // filing (no scan interleaves, so the window is uniform rather
         // than load-bearing).
-        let pinning = self.engine.handle_table_mut().with_prearm_hold(
-            proved.proved.len(),
-            |table| crate::discovery::identity::file_prearm_proved(proved, table),
-        );
+        let table = self.engine.handle_table_mut();
+        let pinning = table.with_prearm_hold(proved.proved.len(), |table| {
+            crate::discovery::identity::file_prearm_proved(proved, table)
+        });
         let usage = (
             pinning.pins.pinned().count(),
             pinning.pins.pinned_object_bytes(),

@@ -4,7 +4,10 @@
 //! empty membership file so only the fixture's own open and manifest file.
 
 use super::tests::boxed_cgroup_coordinator;
-use super::*;
+use super::{
+    Cell, CgroupCollection, CgroupWalkLimits, CgroupWalkState, CollectionControl,
+    InventoryCoordinator, ScopedCollectionOutcome,
+};
 use crate::discovery::caller_registry::OsProcessSource;
 use crate::discovery::handle_table::{
     AcquireOutcome, DeferredReason, Filing, HandleTable, TableStats,
@@ -732,4 +735,67 @@ fn shared_owners_debit_only_the_original_filing_in_each_pass() {
     let ret = run(&mut c);
     assert_eq!(publish(&mut c, ret), ScopedCollectionOutcome::Complete);
     check(&c, 0, stats(0, 0, 1, 0), &[]);
+}
+
+#[test]
+fn the_worker_returns_the_partial_parser_and_its_charge_together() {
+    use crate::discovery::handle_table::pending::input::ReadStep;
+    use crate::discovery::scan::{
+        IO_CEILING_REASON, InventoryWindowLimits, WindowId, file_input::Purpose,
+    };
+    use crate::process::metered_io::syscall_test;
+    let a = Subject::new(1);
+    std::fs::copy("/bin/sh", a.file.path()).unwrap();
+    let (_dir, mut c, _) = scene(&[], 0);
+    let mut previous = None;
+    for part in 0..3 {
+        let mut result = run(&mut c);
+        let (table, budget) = result.file_inputs_for_test();
+        let token = budget
+            .begin_window_with_limits(
+                WindowId::new(2),
+                InventoryWindowLimits::new(13, 1000, 1, 1, 1).unwrap(),
+                u64::MAX,
+            )
+            .unwrap();
+        let scan = budget.checkpoint(token.clone()).unwrap();
+        let req = a.request();
+        let lease = table.next_pending();
+        let mut files = Filing::Acquire(table, DeferredReason::Live)
+            .scan_files(None, 0)
+            .unwrap();
+        syscall_test::trace_reads();
+        let outcome = match previous.take() {
+            None => {
+                assert!(lease.is_none());
+                files.begin_input(req, budget, Purpose::Raw, || {
+                    let file = a.file.reopen().unwrap();
+                    file.try_lock().unwrap();
+                    a.opens.set(a.opens.get() + 1);
+                    Ok(file)
+                })
+            }
+            Some(cursor) => files.resume_input(lease.unwrap(), &cursor, req, budget, Purpose::Raw),
+        };
+        let ReadStep::Parked {
+            reason,
+            cursor,
+            ledger,
+        } = outcome.unwrap()
+        else {
+            panic!()
+        };
+        previous = Some(cursor);
+        assert_eq!(reason, IO_CEILING_REASON);
+        assert_eq!(syscall_test::take_reads(), [(part * 13, 13, Some(13))]);
+        assert_eq!(ledger.moved, (part + 1) * 13);
+        budget.finish_scan(scan).unwrap();
+        let receipt = budget.finish_window(token).unwrap();
+        assert_eq!((receipt.io_bytes(), receipt.work_units()), (13, 2));
+        assert_eq!(publish(&mut c, result), ScopedCollectionOutcome::Complete);
+        check(&c, 0, stats(1, u64::from(part == 0), 0, 0), &[]);
+        a.check(1, 0);
+    }
+    drop(c);
+    a.check(1, 1);
 }

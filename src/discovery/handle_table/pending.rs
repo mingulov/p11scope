@@ -5,7 +5,9 @@
 //! every exit. A copied cursor retains neither the lease nor the file.
 
 mod collector;
+pub(crate) mod input;
 pub(crate) use collector::CancelledRow;
+use input::Source;
 
 use super::{
     AcquireOutcome, DeferredReason, EntryMeta, Filing, HandleTable, Held, MappedFile, ObjectKey,
@@ -80,6 +82,7 @@ pub(crate) enum Loss {
     Selection,
     Unparked,
     Busy,
+    Input(p11scope_manifest::elf::file_build::Fault),
 }
 
 #[derive(Clone, Copy)]
@@ -128,13 +131,14 @@ struct Row {
     issuer: Issuer,
     key: ObjectKey,
     path: String,
-    selected: SelectedFile,
+    source: Source,
 }
 
 impl Row {
     fn check(&self, req: Request<'_>) -> Result<(), Loss> {
         req.check()?;
-        if pin_of(&self.selected.file).ok() != Some(self.selected.pin) {
+        let selected = self.source.plain()?;
+        if pin_of(&selected.file).ok() != Some(selected.pin) {
             return Err(Loss::Changed);
         }
         Ok(())
@@ -145,7 +149,7 @@ impl Row {
             && module.mount_namespace == self.issuer.namespace
             && module.key == self.key
             && module.path == self.path
-            && match self.selected.lower {
+            && match self.source.lower() {
                 None => module.pre_copy_up.is_none(),
                 Some((index, mapped)) => {
                     module.pre_copy_up == Some(index)
@@ -239,6 +243,7 @@ impl Input<'_> {
 pub(crate) struct Closed<'a> {
     lease: Lease,
     module: &'a ScannedModule,
+    inspection: Option<Box<crate::discovery::scan::file_input::Inspection>>,
 }
 
 pub(crate) struct Unpaid<'a> {
@@ -323,13 +328,26 @@ impl ScanFiles<'_> {
         self.table.check_job()?;
         req.check()?;
         let pin = pin_of(&file).map_err(|_| Loss::Changed)?;
+        self.store(
+            generation,
+            req,
+            Source::Plain(SelectedFile { file, pin, lower }),
+        )
+    }
+
+    fn store(
+        &mut self,
+        generation: RowId,
+        req: Request<'_>,
+        source: Source,
+    ) -> Result<Lease, Loss> {
         let row = Row {
             reason: self.reason,
             scan_cap: self.table.scan_cap(),
             issuer: req.view.into(),
             key: req.key,
             path: req.path.to_owned(),
-            selected: SelectedFile { file, pin, lower },
+            source,
         };
         let pool = self.table.pending.get_or_insert_with(Default::default);
         pool.live
@@ -343,18 +361,22 @@ impl ScanFiles<'_> {
         }))
     }
 
-    pub(crate) fn begin_pending(
-        &mut self,
-        req: Request<'_>,
-        open: impl FnOnce() -> Result<File, PinOutcome>,
-    ) -> Result<Lease, Loss> {
+    fn reserve(&mut self, req: Request<'_>) -> Result<RowId, Loss> {
         self.table.check_job()?;
         req.check()?;
         self.check_fd(req)?;
         if !self.table.make_room(self.reason) {
             return Err(self.stop(WaitCause::BudgetStop, PIN_BUDGET_STOP_DETAIL));
         }
-        let id = self.table.try_row().ok_or(Loss::Exhausted)?;
+        self.table.try_row().ok_or(Loss::Exhausted)
+    }
+
+    pub(crate) fn begin_pending(
+        &mut self,
+        req: Request<'_>,
+        open: impl FnOnce() -> Result<File, PinOutcome>,
+    ) -> Result<Lease, Loss> {
+        let id = self.reserve(req)?;
         let file = open().map_err(Loss::Pin)?;
         self.insert(id, req, file, None)
     }
@@ -376,7 +398,7 @@ impl ScanFiles<'_> {
         Ok(())
     }
 
-    fn checked(
+    fn scoped(
         &mut self,
         lease: &Lease,
         cursor: &Cursor,
@@ -412,12 +434,26 @@ impl ScanFiles<'_> {
                 return Err(Loss::LostReservation);
             }
         }
+        Ok(row)
+    }
+
+    fn checked(
+        &mut self,
+        lease: &Lease,
+        cursor: &Cursor,
+        req: Request<'_>,
+    ) -> Result<Arc<Row>, Loss> {
+        let row = self.scoped(lease, cursor, req)?;
         row.check(req)?;
         Ok(row)
     }
 
     pub(crate) fn park(&mut self, lease: Lease, req: Request<'_>) -> Result<(), Loss> {
         self.checked(&lease, &lease.0, req)?;
+        self.queue(lease)
+    }
+
+    fn queue(&mut self, lease: Lease) -> Result<(), Loss> {
         if self.reason == DeferredReason::Inspect {
             return Err(Loss::OneShot);
         }
@@ -434,7 +470,7 @@ impl ScanFiles<'_> {
         read: impl FnOnce(Input<'_>) -> Result<T, Loss>,
     ) -> Result<(Arc<Row>, T), Loss> {
         let row = self.checked(lease, cursor, req)?;
-        let value = read(Input(&row.selected))?;
+        let value = read(Input(row.source.plain()?))?;
         self.table.check_job()?;
         row.check(req)?;
         Ok((row, value))
@@ -461,7 +497,7 @@ impl ScanFiles<'_> {
         select: impl FnOnce() -> Result<LowerProof, PinOutcome>,
     ) -> Result<Lease, Loss> {
         let row = self.checked(&lease, cursor, req)?;
-        if row.selected.lower.is_some() {
+        if row.source.lower().is_some() {
             return Err(Loss::Selection);
         }
         self.check_fd(req)?;
@@ -489,7 +525,11 @@ impl ScanFiles<'_> {
         if !row.accepts(module) {
             return Err(Loss::Selection);
         }
-        Ok(Closed { lease, module })
+        Ok(Closed {
+            lease,
+            module,
+            inspection: None,
+        })
     }
 
     pub(crate) fn promote(
@@ -502,6 +542,9 @@ impl ScanFiles<'_> {
     ) -> Result<(EntryMeta, Held), Loss> {
         #[cfg(not(test))]
         let mapped = &crate::discovery::identity::self_mapped_file;
+        if closed.inspection.is_some() {
+            return self.promote_input(closed, req, mounts, budget, mapped);
+        }
         self.promote_with(closed, req, |file, module| {
             pin_selected_file(req.view, module, file, mapped, mounts, budget)
         })
@@ -513,20 +556,32 @@ impl ScanFiles<'_> {
         req: Request<'_>,
         prove: impl FnOnce(SelectedFile, &ScannedModule) -> Result<ProvedEntry, PinOutcome>,
     ) -> Result<(EntryMeta, Held), Loss> {
-        let Closed { lease, module } = closed;
+        let Closed { lease, module, .. } = closed;
         let row = self.checked(&lease, &lease.0, req)?;
         let id = lease.0.generation;
         // The exclusive table loan reserves this seat through proof.
         // Removal consumes the winner. No other request can enter here.
         drop(lease);
         let row = Arc::into_inner(row).ok_or(Loss::Stale)?;
-        let stamp = row.selected.pin;
-        let ProvedEntry { file, meta } = prove(row.selected, module).map_err(Loss::Pin)?;
+        let Source::Plain(selected) = row.source else {
+            return Err(Loss::Selection);
+        };
+        let stamp = selected.pin;
+        let ProvedEntry { file, meta } = prove(selected, module).map_err(Loss::Pin)?;
         self.table.check_job()?;
         req.check()?;
         if stamp != meta.pin || pin_of(&file).ok() != Some(stamp) {
             return Err(Loss::Changed);
         }
+        self.file_paid(id, file, meta)
+    }
+
+    fn file_paid(
+        &mut self,
+        id: RowId,
+        file: File,
+        meta: EntryMeta,
+    ) -> Result<(EntryMeta, Held), Loss> {
         match self
             .table
             .file_or_defer(Arc::new(file), &meta, Seat::Paid(id))

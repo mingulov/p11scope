@@ -1400,8 +1400,9 @@ pub(super) mod tests {
                         Ok(read)
                     }
                     Some(ConsumerFault::RvLowerBound) => {
-                        // The real kernel pairing: the RV bit always comes
-                        // with its loss cell, never alone.
+                        // The quiescent kernel pairing: the RV bit comes
+                        // with its loss cell. The bit-only write window is
+                        // pinned at the counter-reader acquisition seam.
                         let mut read = read_with_health(
                             plan,
                             mode,

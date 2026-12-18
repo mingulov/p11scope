@@ -26,8 +26,8 @@ impl crate::metrics::ConsumerFixture {
             Some(PrearmFault::Stats) => source.fail = Some(ReadStage::Stats),
             Some(PrearmFault::Health) => source.fail = Some(ReadStage::Health),
             Some(PrearmFault::Kernel) => source.fail = Some(ReadStage::KernelEvidence),
-            // The kernel sets the bank RV fault bit together with the
-            // shared EVIDENCE `rv_update_failures` cell, never alone.
+            // The quiescent kernel pairing carries the bank RV fault bit
+            // with the shared EVIDENCE `rv_update_failures` cell.
             Some(PrearmFault::Rvs) => {
                 source.fault_bits = crate::attach::counter_banks::BANK_RV_FAULT;
                 source.kernel = KernelEvidence {

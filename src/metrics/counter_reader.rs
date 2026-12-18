@@ -368,6 +368,12 @@ fn acquire(
         }
     };
     let rows = source.routing()?.map_or(rows, Err);
+    // The bank writes the sticky RV fault bit before bumping the shared
+    // evidence cell, but those are separate map writes; userspace samples
+    // the cell in kernel() above and the bit here. A bit-only sample is
+    // therefore a possible write-window read, never clean evidence: the
+    // bit alone must close the RV table as unproven. The pairing is a
+    // logical/quiescent invariant, not an atomic snapshot.
     // An RV-only fault is not a routing failure: the endpoint counts stay
     // exact while the RV table is a lower bound, published as such.
     let rv_lower_bound = source.rv_exhausted()?;
@@ -4089,8 +4095,8 @@ mod tests {
         let last_stats = first.stats.remove(&1).unwrap();
         first.stats.insert(2, last_stats);
         first.rvs.push((key(2, 0x1_0000_0204), [1, 0]));
-        // The kernel always sets the RV bit together with its loss cell;
-        // no test models one without the other.
+        // The quiescent kernel pairing carries the RV bit and its loss
+        // cell together; the bit-only write-window read is pinned below.
         first.fault_bits = BANK_RV_FAULT;
         first.kernel.rv_update_failures = 1;
         first.published = Some(snapshot);
@@ -4150,6 +4156,37 @@ mod tests {
             }
             other => panic!("exhaustion must not stop existing keys: {other:?}"),
         }
+    }
+
+    #[test]
+    fn counter_rv_fault_bit_without_loss_cell_is_unproven() {
+        use crate::attach::counter_banks::BANK_RV_FAULT;
+        let limits = CounterLimits {
+            rows: 3,
+            rv_keys: 12,
+        };
+        let generation = NonZeroU64::new(41).unwrap();
+        let (_dir, history, snapshot, pool) =
+            crate::attach::counter_banks::tests::growth_snapshot_fixture(false);
+        let mut source = Scripted::sample(CounterMode::Counts, false);
+        let last_stats = source.stats.remove(&1).unwrap();
+        source.stats.insert(2, last_stats);
+        source.fault_bits = BANK_RV_FAULT;
+        source.published = Some(snapshot);
+        assert_eq!(
+            source.kernel.rv_update_failures, 0,
+            "this read shows the bit before its separately written loss cell"
+        );
+        let read = acquire(&source, generation, &history, limits, &pool.reserver()).unwrap();
+        assert!(
+            read.view().rows.is_ok(),
+            "the bit-only write-window read must not void endpoint rows"
+        );
+        assert_eq!(read.view().kernel.rv_update_failures, 0);
+        assert!(
+            read.view().rv_lower_bound,
+            "the bit alone closes the RV table as unproven, never clean"
+        );
     }
 
     #[test]

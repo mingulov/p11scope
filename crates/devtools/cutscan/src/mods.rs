@@ -1206,10 +1206,12 @@ fn use_tree_include_path(tree: &syn::UseTree) -> Option<String> {
 // ---------------------------------------------------------------------------
 
 /// Evaluate `#[cfg(...)]` predicate tokens against active flags.
-/// Grammar: `flag | not(p) | all(p,...) | any(p,...)` with optional
-/// trailing commas. ANYTHING else (unknown operators, target
-/// predicates, malformed shapes) is conservative-true: the item is
-/// kept, and a real mismatch surfaces as a dep-info diff refusal.
+/// Grammar: `flag | feature = "name" | not(p) | all(p,...) |
+/// any(p,...)`, with optional trailing commas. Feature predicates
+/// are passed to `is_active` in rustc's canonical `feature="name"`
+/// spelling. ANYTHING else (unknown operators, target predicates,
+/// malformed shapes) is conservative-true: the item is kept, and a
+/// real mismatch surfaces as a dep-info diff refusal.
 pub fn cfg_tokens_active(
     tokens: &proc_macro2::TokenStream,
     is_active: &dyn Fn(&str) -> bool,
@@ -1245,6 +1247,15 @@ fn cfg_predicate(
     if name == "any" {
         let list = cfg_predicate_list(trees, pos, is_active)?;
         return Some(list.into_iter().any(|value| value));
+    }
+    if name == "feature"
+        && let Some(proc_macro2::TokenTree::Punct(equal)) = trees.get(*pos)
+        && equal.as_char() == '='
+        && let Some(tree) = trees.get(*pos + 1)
+        && let Some(feature) = lit_str_value(tree)
+    {
+        *pos += 2;
+        return Some(is_active(&format!("feature={feature:?}")));
     }
     Some(is_active(&name.to_string()))
 }

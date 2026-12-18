@@ -314,6 +314,18 @@
       "reason": "generates a progress-line expr via format! only (reviewed: no include/mod expansion)"
     },
     {
+      "site": "src/manifest_getter_read_producers_tests.rs:609",
+      "kind": "macro-def",
+      "detail": "boundary",
+      "reason": "generates syntax pins via parse_quote!/assert macros only (reviewed: no include/mod expansion)"
+    },
+    {
+      "site": "src/manifest_getter_read_producers_tests.rs:69",
+      "kind": "macro-def",
+      "detail": "producer",
+      "reason": "generates expected syntax rows via parse_quote!/stringify!/vec! only (reviewed: no include/mod expansion)"
+    },
+    {
       "site": "src/metrics.rs",
       "kind": "include_str",
       "detail": "../crates/ebpf/native/task_owner.h",

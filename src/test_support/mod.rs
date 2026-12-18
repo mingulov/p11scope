@@ -41,6 +41,105 @@ mod depcheck_twin_tests {
         false
     }
 
+    fn feature_flag_active(flag: &str) -> Option<bool> {
+        match flag {
+            "feature=\"default\"" => Some(cfg!(feature = "default")),
+            "feature=\"wide-detailed-2112\"" => Some(cfg!(feature = "wide-detailed-2112")),
+            "feature=\"unsafe-unvalidated-metadata\"" => {
+                Some(cfg!(feature = "unsafe-unvalidated-metadata"))
+            }
+            "feature=\"stub-object-attributes\"" => Some(cfg!(feature = "stub-object-attributes")),
+            "feature=\"skip-attribution\"" => Some(cfg!(feature = "skip-attribution")),
+            "feature=\"h6-reexec-diagnostic\"" => Some(cfg!(feature = "h6-reexec-diagnostic")),
+            "feature=\"getter-read-sites\"" => Some(cfg!(feature = "getter-read-sites")),
+            _ => None,
+        }
+    }
+
+    fn known_feature_flag_active(flag: &str) -> bool {
+        feature_flag_active(flag).unwrap_or_else(|| panic!("unknown feature cfg flag {flag:?}"))
+    }
+
+    fn walker_flag_active(flag: &str) -> bool {
+        if flag.starts_with("feature=") {
+            return known_feature_flag_active(flag);
+        }
+        flag == "test"
+            || flag == "p11scope_journal_roots" && journal_roots_active()
+            || flag == "p11scope_image_bank_proof" && image_bank_proof_active()
+    }
+
+    fn cfg_predicate_tokens(text: &str) -> proc_macro2::TokenStream {
+        text.parse().expect("cfg predicate tokens lex")
+    }
+
+    #[test]
+    fn cfg_feature_key_values_compose() {
+        let active = |flag: &str| flag == "test" || flag == "feature=\"enabled\"";
+        assert!(super::split_sources::cfg_tokens_active(
+            &cfg_predicate_tokens(r#"feature = "enabled""#),
+            &active
+        ));
+        assert!(!super::split_sources::cfg_tokens_active(
+            &cfg_predicate_tokens(r#"feature = "disabled""#),
+            &active
+        ));
+        assert!(super::split_sources::cfg_tokens_active(
+            &cfg_predicate_tokens(r#"all(test, feature = "enabled",)"#),
+            &active
+        ));
+        assert!(!super::split_sources::cfg_tokens_active(
+            &cfg_predicate_tokens(r#"not(feature = "enabled")"#),
+            &active
+        ));
+    }
+
+    #[test]
+    fn cfg_unknown_key_values_stay_conservative() {
+        let inactive = |_: &str| false;
+        assert!(super::split_sources::cfg_tokens_active(
+            &cfg_predicate_tokens(r#"target_os = "linux""#),
+            &inactive
+        ));
+        assert!(super::split_sources::cfg_tokens_active(
+            &cfg_predicate_tokens(r#"feature = 1"#),
+            &inactive
+        ));
+    }
+
+    #[test]
+    fn feature_flags_follow_this_units_compilation() {
+        assert_eq!(
+            feature_flag_active("feature=\"default\""),
+            Some(cfg!(feature = "default"))
+        );
+        assert_eq!(
+            feature_flag_active("feature=\"wide-detailed-2112\""),
+            Some(cfg!(feature = "wide-detailed-2112"))
+        );
+        assert_eq!(
+            feature_flag_active("feature=\"unsafe-unvalidated-metadata\""),
+            Some(cfg!(feature = "unsafe-unvalidated-metadata"))
+        );
+        assert_eq!(
+            feature_flag_active("feature=\"stub-object-attributes\""),
+            Some(cfg!(feature = "stub-object-attributes"))
+        );
+        assert_eq!(
+            feature_flag_active("feature=\"skip-attribution\""),
+            Some(cfg!(feature = "skip-attribution"))
+        );
+        assert_eq!(
+            feature_flag_active("feature=\"h6-reexec-diagnostic\""),
+            Some(cfg!(feature = "h6-reexec-diagnostic"))
+        );
+        assert_eq!(
+            feature_flag_active("feature=\"getter-read-sites\""),
+            Some(cfg!(feature = "getter-read-sites"))
+        );
+        assert_eq!(feature_flag_active("feature=\"mystery\""), None);
+    }
+
     /// Healthy twin (round 5): the real lib crate passes the
     /// cross-check. Lib-unit only (integration units compile different
     /// roots): the dep-info unit is selected deterministically as the
@@ -77,11 +176,7 @@ mod depcheck_twin_tests {
             }
         }
         out_dirs.sort();
-        let active = |flag: &str| {
-            flag == "test"
-                || flag == "p11scope_journal_roots" && journal_roots_active()
-                || flag == "p11scope_image_bank_proof" && image_bank_proof_active()
-        };
+        let active = walker_flag_active;
         let allow = read_committed_allowlist(&manifest);
         let count = super::split_sources::depcheck(
             &manifest,
@@ -197,6 +292,7 @@ mod depcheck_twin_tests {
             "test" => true,
             "p11scope_journal_roots" => journal_roots_active(),
             "p11scope_image_bank_proof" => image_bank_proof_active(),
+            _ if flag.starts_with("feature=") => known_feature_flag_active(flag),
             unknown => panic!("dep-info leg: unknown cfg flag {unknown:?}"),
         }
     }
@@ -228,11 +324,7 @@ mod depcheck_twin_tests {
     #[test]
     fn real_tree_scanner_census_complete() {
         let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let active = |flag: &str| {
-            flag == "test"
-                || flag == "p11scope_journal_roots" && journal_roots_active()
-                || flag == "p11scope_image_bank_proof" && image_bank_proof_active()
-        };
+        let active = walker_flag_active;
         super::split_sources::check_scanner_census(&manifest, "src/lib.rs", &active)
             .expect("real-tree census complete");
     }
@@ -244,11 +336,7 @@ mod depcheck_twin_tests {
     #[test]
     fn real_tree_include_shapes_modeled() {
         let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let active = |flag: &str| {
-            flag == "test"
-                || flag == "p11scope_journal_roots" && journal_roots_active()
-                || flag == "p11scope_image_bank_proof" && image_bank_proof_active()
-        };
+        let active = walker_flag_active;
         let allow = read_committed_allowlist(&manifest);
         super::split_sources::check_include_shapes(&manifest, "src/lib.rs", &active, &allow)
             .expect("real-tree include shapes modeled");

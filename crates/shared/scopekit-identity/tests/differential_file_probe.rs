@@ -913,7 +913,8 @@ fn scattered_interrupts_reset_the_bound_on_both_sides() {
         phase: 0,
     };
     let got = read_self_maps_key_for_reader(0x1500, &mut budget, &mut reader);
-    let want = oracle::read_self_maps_key_for_reader(0x1500, &mut oracle_budget, &mut oracle_reader);
+    let want =
+        oracle::read_self_maps_key_for_reader(0x1500, &mut oracle_budget, &mut oracle_reader);
     assert_eq!(
         got.map(|key| (key.dev.major, key.dev.minor, key.ino)),
         want.map(|key| (key.device.major, key.device.minor, key.inode)),
@@ -966,7 +967,8 @@ fn over_reported_reads_are_clamped_on_both_sides() {
         lied: false,
     };
     let got = read_self_maps_key_for_reader(0x1500, &mut budget, &mut reader);
-    let want = oracle::read_self_maps_key_for_reader(0x1500, &mut oracle_budget, &mut oracle_reader);
+    let want =
+        oracle::read_self_maps_key_for_reader(0x1500, &mut oracle_budget, &mut oracle_reader);
     assert_eq!(
         got.map(|key| (key.dev.major, key.dev.minor, key.ino)),
         want.map(|key| (key.device.major, key.device.minor, key.inode)),
@@ -1253,7 +1255,12 @@ fn stat_failure_is_inconclusive_on_both_sides() {
         SelfMappedFallback::Inconclusive
     );
     assert_eq!(
-        oracle::self_mapped_fallback_detailed(&file, to_oracle(fd), &mut oracle_budget, &oracle_probe),
+        oracle::self_mapped_fallback_detailed(
+            &file,
+            to_oracle(fd),
+            &mut oracle_budget,
+            &oracle_probe
+        ),
         oracle::SelfMappedFallback::Inconclusive
     );
     std::fs::remove_file(&path).ok();

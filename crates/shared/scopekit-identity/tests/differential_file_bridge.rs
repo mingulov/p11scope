@@ -209,6 +209,10 @@ mod oracle {
     const MAP_FILES_NAME_LEN: usize = 16 + 1 + 16 + 1;
 
     /// Copy of `write_map_files_name` (`src/discovery/identity/file_proofs_keys.rs:257`).
+    // `rustfmt::skip`: the in-app signature is multi-line (its longer
+    // visibility prefix exceeds the width); the skip keeps this copy
+    // token-identical to it, trailing comma included.
+    #[rustfmt::skip]
     pub fn write_map_files_name(
         start: u64,
         end: u64,

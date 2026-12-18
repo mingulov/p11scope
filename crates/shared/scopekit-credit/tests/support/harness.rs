@@ -281,9 +281,9 @@ impl RecoveryT {
     }
 }
 
-// --- D7: HolderScanBudget (`inventory_coordinator.rs:1783-1908`) ----------------
+// --- D7: HolderScanBudget (`inventory_coordinator.rs:1780-1905`) ----------------
 ///
-/// Transcribed from `HolderScanBudget::{try_charge, try_charge_front, charge_against, note_deferral, note_reserved_hold}` (`:1831-1879`)
+/// Transcribed from `HolderScanBudget::{try_charge, try_charge_front, charge_against, note_deferral, note_reserved_hold}` (`:1828-1876`)
 /// with limit `RESIGHT_VISITS_PER_PASS(1024) *
 /// HOLDER_SCAN_UNITS_PER_VISIT(64) = 65536`
 /// (`src/discovery/native_binding.rs:651-658`). `Cell`s become plain
@@ -341,10 +341,10 @@ impl HolderT {
 // --- D8/D9: FoldStride + cert_unit -------------------------------------------
 ///
 /// `FoldStride::{new, spend_within, unit}`
-/// (`src/discovery/inventory_coordinator.rs:2360-2388`) and `cert_unit`
+/// (`src/discovery/inventory_coordinator.rs:2357-2385`) and `cert_unit`
 /// (`src/inventory/dashboard_run.rs:605-611`), minus the test-hook fire (the
 /// hook has its own tests; the stride tests run without the
-/// `test-hook` feature). `FOLD_PLAN_STRIDE = 64` (`src/discovery/inventory_coordinator.rs:2355`).
+/// `test-hook` feature). `FOLD_PLAN_STRIDE = 64` (`src/discovery/inventory_coordinator.rs:2352`).
 #[derive(Debug, Clone, Copy)]
 pub struct FoldT {
     pub used: u64,
@@ -467,9 +467,9 @@ pub fn accept_debit_t(budget: &mut usize, cost: usize) -> bool {
     true
 }
 
-// --- D14: ScanPassOwner Detailed counter core (`scan_pass.rs:2359-2381`) --------
+// --- D14: ScanPassOwner Detailed counter core (`scan_pass.rs:2361-2383`) --------
 /// The `DetailedLegacy` arm of `charge_work` plus the sticky stop
-/// latch (`set_scan_stop`, `:2251-2260`), minus windows, collection
+/// latch (`set_scan_stop`, `:2253-2262`), minus windows, collection
 /// checkpoint and deadlines (policy that stays in the owner).
 #[derive(Debug, Clone, Copy)]
 pub struct ScanT {
@@ -581,13 +581,13 @@ impl FoldStepT {
     }
 }
 
-// --- D16: find_line admit model (`metered_io.rs:274-329`) --------------------------
+// --- D16: find_line admit model (`metered_io.rs:307-362`) --------------------------
 /// The admit sequence of `find_line` over a fixture file of `total`
 /// fixed-length rows (`ROW_LEN` bytes each, newline-terminated): the
 /// open buys 2 units, each 4 KiB chunk read buys 1 (including the final
 /// empty read, which can still refuse), and every 64 examined rows buy
 /// 1 (`rows += 1; if rows % 64 == 0 && !admit() { refuse }`,
-/// `:305-308`). Runs against the shared `budget`; returns (completed,
+/// `:338-341`). Runs against the shared `budget`; returns (completed,
 /// rows examined, admitted). A refusal stops immediately with what was
 /// examined so far.
 pub const FIND_ROW_LEN: usize = 16;
@@ -633,7 +633,7 @@ pub fn rows_admit_t(budget: &mut usize, total: u64) -> (bool, u64, u64) {
     (true, examined, admitted)
 }
 
-// --- D17: UnboundedProbeBudget (manifest `crates/manifest/src/identity.rs:1219-1236`) ------------------
+// --- D17: UnboundedProbeBudget (manifest `crates/manifest/src/identity.rs:1216-1233`) ------------------
 /// Transcribed verdicts: never expires, always spends.
 pub struct UnboundedT;
 
@@ -723,7 +723,7 @@ pub fn reclaim_t(work: usize) -> Option<usize> {
 }
 
 /// `quantum = work.min(STRIDE)` slicing
-/// (`inventory_coordinator.rs:3045/3072`, `machine.rs:3023/...`).
+/// (`inventory_coordinator.rs:3038/3065`, `machine.rs:3023/...`).
 pub fn quantum_t(work: usize, stride: usize) -> usize {
     work.min(stride)
 }

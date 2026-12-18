@@ -24,7 +24,7 @@ CALLERS.md	37	:327-331	2	0	lo	gate.remaining() == 0
 CALLERS.md	37	:327-331	2	0	hi	return (false, spent);
 CALLERS.md	37	:335	3	0	lo	try_charge
 CALLERS.md	37	:397	4	0	lo	try_charge
-CALLERS.md	37	inventory_coordinator.rs:3961	1	0	lo	poll_staged_disposal
+CALLERS.md	37	inventory_coordinator.rs:3954	1	0	lo	poll_staged_disposal
 CALLERS.md	38	src/semantics_edge.rs:2500	1	0	lo	fn poll_invalidation_step
 CALLERS.md	38	:2792	1	0	lo	fn poll_retire_step
 CALLERS.md	38	:3507	2	0	lo	fn poll_pending_admission_step
@@ -96,33 +96,33 @@ CALLERS.md	46	machine.rs:5218-5223	1	0	hi	}
 CALLERS.md	47	src/inventory/diff/input.rs:623	1	0	lo	struct ParseBudget
 CALLERS.md	47	:628	1	0	lo	fn node<E
 CALLERS.md	47	:635	2	0	lo	fn string
-CALLERS.md	48	src/discovery/scan_pass.rs:2314	1	0	lo	fn charge_work
-CALLERS.md	48	:66	1	0	lo	enum ChargeOutcome
-CALLERS.md	48	:2391	2	0	lo	fn charge
-CALLERS.md	48	:2396	3	0	lo	fn spend(&mut self, units
+CALLERS.md	48	src/discovery/scan_pass.rs:2316	1	0	lo	fn charge_work
+CALLERS.md	48	:62	1	0	lo	enum ChargeOutcome
+CALLERS.md	48	:2393	2	0	lo	fn charge
+CALLERS.md	48	:2398	3	0	lo	fn spend(&mut self, units
 CALLERS.md	48	scan/budget.rs:33	1	0	lo	const DEFAULT_WORK_CEILING
 CALLERS.md	48	scan/budget.rs:506	2	0	lo	fn spend(&mut self, units
-CALLERS.md	48	scan/budget.rs:1501	3	0	lo	work_units
-CALLERS.md	48	:1445	4	0	lo	struct BudgetConsumption
-CALLERS.md	48	scan/budget.rs:1466	4	0	lo	fn shard_shadow
-CALLERS.md	48	scan/budget.rs:1466	5	0	lo	fn shard_shadow
+CALLERS.md	48	scan/budget.rs:1499	3	0	lo	work_units
+CALLERS.md	48	:1443	4	0	lo	struct BudgetConsumption
+CALLERS.md	48	scan/budget.rs:1464	4	0	lo	fn shard_shadow
+CALLERS.md	48	scan/budget.rs:1464	5	0	lo	fn shard_shadow
 CALLERS.md	49	src/scope/inventory_cgroup.rs:234	1	0	lo	fn charge_work
 CALLERS.md	49	:371	1	0	lo	fn checkpoint
 CALLERS.md	49	:330	2	0	lo	fn charge
 CALLERS.md	49	:344	3	0	lo	enum CgroupIncomplete
 CALLERS.md	49	:150-179	4	0	lo	struct CgroupWalkLimits
 CALLERS.md	49	:150-179	4	0	hi	}
-CALLERS.md	50	src/inspect_system/inventory_cgroup.rs:195	1	0	lo	fn try_charge
+CALLERS.md	50	src/inspect_system/inventory_cgroup.rs:196	1	0	lo	fn try_charge
 CALLERS.md	50	inventory_coordinator/exec_stash.rs:243-279	1	0	lo	try_charge
 CALLERS.md	50	inventory_coordinator/exec_stash.rs:243-279	1	0	hi	&mut || work.try_charge(1),
-CALLERS.md	51	src/discovery/inventory_coordinator.rs:1783	1	0	lo	struct HolderScanBudget
+CALLERS.md	51	src/discovery/inventory_coordinator.rs:1780	1	0	lo	struct HolderScanBudget
 CALLERS.md	51	native_binding.rs:651-658	1	0	lo	const RESIGHT_VISITS_PER_PASS
 CALLERS.md	51	native_binding.rs:651-658	1	0	hi	pub(crate) const HOLDER_SCAN_UNITS_PER_VISIT: u64 = 64;
-CALLERS.md	51	src/discovery/inventory_coordinator.rs:1831	2	0	lo	fn try_charge
-CALLERS.md	51	src/discovery/inventory_coordinator.rs:1838	3	0	lo	fn try_charge_front
-CALLERS.md	51	src/discovery/inventory_coordinator.rs:1863-1871	4	0	lo	fn note_deferral
-CALLERS.md	51	src/discovery/inventory_coordinator.rs:1863-1871	4	0	hi	}
-CALLERS.md	51	src/discovery/inventory_coordinator.rs:2194	5	0	lo	try_charge
+CALLERS.md	51	src/discovery/inventory_coordinator.rs:1828	2	0	lo	fn try_charge
+CALLERS.md	51	src/discovery/inventory_coordinator.rs:1835	3	0	lo	fn try_charge_front
+CALLERS.md	51	src/discovery/inventory_coordinator.rs:1860-1868	4	0	lo	fn note_deferral
+CALLERS.md	51	src/discovery/inventory_coordinator.rs:1860-1868	4	0	hi	}
+CALLERS.md	51	src/discovery/inventory_coordinator.rs:2191	5	0	lo	try_charge
 CALLERS.md	51	notes.rs:326-337	1	0	lo	holder_pool.reset()
 CALLERS.md	51	notes.rs:326-337	1	0	hi	self.record_holder_pool_exhaustion();
 CALLERS.md	51	notes.rs:1220-1234	2	0	lo	fn note_leader_exit_witness
@@ -131,15 +131,15 @@ CALLERS.md	52	plan/conservative_drain.rs:44	1	0	lo	fn reclaim(&mut self, work: u
 CALLERS.md	52	identity/conservative_copy/cursor_reclaim.rs:262	1	0	lo	fn reclaim
 CALLERS.md	52	identity/conservative_copy/scanned_rebind/rebind_reclaim.rs:10/94	1	0	lo	fn reclaim
 CALLERS.md	52	identity/conservative_copy/scanned_rebind/rebind_reclaim.rs:10/94	1	1	lo	fn reclaim_installed
-CALLERS.md	52	inventory_coordinator.rs:3045/3202	1	0	lo	GRAPH_STRIDE
-CALLERS.md	52	inventory_coordinator.rs:3045/3202	1	1	lo	GRAPH_STRIDE
+CALLERS.md	52	inventory_coordinator.rs:3038/3195	1	0	lo	GRAPH_STRIDE
+CALLERS.md	52	inventory_coordinator.rs:3038/3195	1	1	lo	GRAPH_STRIDE
 CALLERS.md	52	src/inventory/semantics.rs:4652	1	0	lo	fn service_linked_live_discovery
 CALLERS.md	52	semantic_capture.rs:2496/2508	1	0	lo	work: usize
 CALLERS.md	52	semantic_capture.rs:2496/2508	1	1	lo	work: usize
 CALLERS.md	52	semantic_capture.rs:2516	2	0	lo	work <= crate::discovery::engine::LIVE_DISCOVERY_DRAIN_QUANTUM
 CALLERS.md	52	process.rs:193	1	0	lo	budget
 CALLERS.md	52	history.rs:632	1	0	lo	fn retire_exits_due
-CALLERS.md	52	src/discovery/inventory_coordinator.rs:3959	1	0	lo	fn poll_staged_disposal
+CALLERS.md	52	src/discovery/inventory_coordinator.rs:3952	1	0	lo	fn poll_staged_disposal
 CALLERS.md	53	inventory_coordinator/semantics/joint.rs:247/272/298	1	0	lo	remaining
 CALLERS.md	53	inventory_coordinator/semantics/joint.rs:247/272/298	1	1	lo	remaining
 CALLERS.md	53	inventory_coordinator/semantics/joint.rs:247/272/298	1	2	lo	remaining
@@ -191,15 +191,15 @@ CALLERS.md	62	src/discovery/identity/conservative_copy/retire.rs:106	1	0	lo	fn p
 CALLERS.md	62	src/discovery/identity/conservative_copy/scanned_rebind/rebind_drains.rs:12	1	0	lo	fn poll_scanned_rebind
 CALLERS.md	62	src/discovery/identity/conservative_copy/scanned_rebind/rebind_reclaim.rs:10	1	0	lo	fn reclaim
 CALLERS.md	62	:94	1	0	lo	fn reclaim_installed
-CALLERS.md	63	src/discovery/inventory_coordinator.rs:3013	1	0	lo	fn service_collected_finish_discovery
-CALLERS.md	63	:3171	1	0	lo	fn service_collected_finish_session
+CALLERS.md	63	src/discovery/inventory_coordinator.rs:3006	1	0	lo	fn service_collected_finish_discovery
+CALLERS.md	63	:3164	1	0	lo	fn service_collected_finish_session
 CALLERS.md	64	src/discovery/inventory_coordinator/semantics/joint.rs:240/267/291	1	0	lo	fn commit_joint_batch
 CALLERS.md	64	src/discovery/inventory_coordinator/semantics/joint.rs:240/267/291	1	1	lo	fn commit_joint_batch_with_io
 CALLERS.md	64	src/discovery/inventory_coordinator/semantics/joint.rs:240/267/291	1	2	lo	fn commit_joint_finish_batch_with_io
 CALLERS.md	65	src/discovery/caller_registry/instance_input.rs:173	1	0	lo	fn deliver_joint_seal
 CALLERS.md	65	src/discovery/caller_registry/instance_input/joint_delivery.rs:12	1	0	lo	fn deliver_joint_failure
 CALLERS.md	65	src/discovery/caller_registry/instance_input/staged_disposal.rs:310	1	0	lo	fn poll_staged_disposal
-CALLERS.md	65	src/discovery/inventory_coordinator.rs:3959	1	0	lo	fn poll_staged_disposal
+CALLERS.md	65	src/discovery/inventory_coordinator.rs:3952	1	0	lo	fn poll_staged_disposal
 CALLERS.md	66	src/inventory/semantics.rs:2969	1	0	lo	fn service_take_refresh_sweep
 CALLERS.md	66	:4652	1	0	lo	fn service_linked_live_discovery
 CALLERS.md	68	src/plan/plan_conservative.rs:12	1	0	lo	fn poll_conservative_rebuild
@@ -262,11 +262,11 @@ CALLERS.md	92	engine/learn.rs:365	1	0	lo	GRAPH_STRIDE
 CALLERS.md	92	src/discovery/engine/tick.rs:2840	1	0	lo	GRAPH_STRIDE
 CALLERS.md	92	src/discovery/engine/tick.rs:2927-3139	2	0	lo	GRAPH_STRIDE
 CALLERS.md	92	src/discovery/engine/tick.rs:2927-3139	2	0	hi	for _ in 0..GRAPH_STRIDE {
-CALLERS.md	93	src/discovery/inventory_coordinator.rs:2360	1	0	lo	struct FoldStride
-CALLERS.md	93	:2372	1	0	lo	fn spend_within
-CALLERS.md	93	:2382	2	0	lo	fn unit
-CALLERS.md	93	:2355	3	0	lo	const FOLD_PLAN_STRIDE
-CALLERS.md	93	window.rs:841	1	0	lo	fn drain_close_queue
+CALLERS.md	93	src/discovery/inventory_coordinator.rs:2357	1	0	lo	struct FoldStride
+CALLERS.md	93	:2369	1	0	lo	fn spend_within
+CALLERS.md	93	:2379	2	0	lo	fn unit
+CALLERS.md	93	:2352	3	0	lo	const FOLD_PLAN_STRIDE
+CALLERS.md	93	window.rs:840	1	0	lo	fn drain_close_queue
 CALLERS.md	93	fold.rs:970	1	0	lo	fn retire_inner
 CALLERS.md	94	src/inventory/dashboard_run.rs:605	1	0	lo	fn cert_unit
 CALLERS.md	94	:608	1	0	lo	test_visit_hook::fire
@@ -296,29 +296,29 @@ CALLERS.md	99	:1634	1	0	lo	const REFRESH_ACCEPT_CREDITS
 CALLERS.md	99	:3428	2	0	lo	REFRESH_STRIDE
 CALLERS.md	100	src/attach/inventory/capture.rs:2055	1	0	lo	const INFO_RETURN_RETRY_PER_EXTEND
 CALLERS.md	101	src/semantics_objects/journal/ingest.rs:727	1	0	lo	const SCOPED_RECOVERY_SLICE
-CALLERS.md	102	src/discovery/scan_pass.rs:80	1	0	lo	const HASH_RESUME_CAP
+CALLERS.md	102	src/discovery/scan_pass.rs:76	1	0	lo	const HASH_RESUME_CAP
 CALLERS.md	103	src/discovery/native_binding.rs:658	1	0	lo	const HOLDER_SCAN_UNITS_PER_VISIT
-CALLERS.md	104	src/process/metered_io.rs:306	1	0	lo	is_multiple_of
-CALLERS.md	105	inventory_coordinator.rs:2399	1	0	lo	mod test_visit_hook
-CALLERS.md	105	:2385	1	0	lo	test_visit_hook
+CALLERS.md	104	src/process/metered_io.rs:339	1	0	lo	is_multiple_of
+CALLERS.md	105	inventory_coordinator.rs:2396	1	0	lo	mod test_visit_hook
+CALLERS.md	105	:2382	1	0	lo	test_visit_hook
 CALLERS.md	105	inventory/dashboard_run.rs:608	1	0	lo	test_visit_hook
-CALLERS.md	105	src/discovery/inventory_coordinator.rs:20877/20979	1	0	lo	test_visit_hook
-CALLERS.md	105	src/discovery/inventory_coordinator.rs:20877/20979	1	1	lo	test_visit_hook
+CALLERS.md	105	src/discovery/inventory_coordinator.rs:20872/20974	1	0	lo	test_visit_hook
+CALLERS.md	105	src/discovery/inventory_coordinator.rs:20872/20974	1	1	lo	test_visit_hook
 CALLERS.md	105	edge_stream_tests.rs:2202	1	0	lo	test_visit_hook
-CALLERS.md	111	:175/196	1	0	lo	fn open
-CALLERS.md	111	:175/196	1	1	lo	fn directory
-CALLERS.md	111	:218	2	0	lo	fn getdents
-CALLERS.md	111	:236	3	0	lo	fn read(
-CALLERS.md	111	:274	4	0	lo	fn find_line
-CALLERS.md	111	:336	5	0	lo	fn read_record
-CALLERS.md	111	:374	6	0	lo	fn readlink_once
-CALLERS.md	111	:402	7	0	lo	fn poll_ready_once
-CALLERS.md	111	:429	8	0	lo	fn fstat(fd
-CALLERS.md	111	:450	9	0	lo	fn pread_once
-CALLERS.md	111	:474	10	0	lo	fn fstatfs
-CALLERS.md	111	:494	11	0	lo	fn stat_path
-CALLERS.md	111	:555	12	0	lo	fn statx_path
-CALLERS.md	111	:613	13	0	lo	fn pid_absent
+CALLERS.md	111	:208/229	1	0	lo	fn open
+CALLERS.md	111	:208/229	1	1	lo	fn directory
+CALLERS.md	111	:251	2	0	lo	fn getdents
+CALLERS.md	111	:269	3	0	lo	fn read(
+CALLERS.md	111	:307	4	0	lo	fn find_line
+CALLERS.md	111	:369	5	0	lo	fn read_record
+CALLERS.md	111	:407	6	0	lo	fn readlink_once
+CALLERS.md	111	:435	7	0	lo	fn poll_ready_once
+CALLERS.md	111	:462	8	0	lo	fn fstat(fd
+CALLERS.md	111	:483	9	0	lo	fn pread_once
+CALLERS.md	111	:517	10	0	lo	fn fstatfs
+CALLERS.md	111	:537	11	0	lo	fn stat_path
+CALLERS.md	111	:598	12	0	lo	fn statx_path
+CALLERS.md	111	:656	13	0	lo	fn pid_absent
 CALLERS.md	111	scan/tests.rs:17330	1	0	lo	fn resume_io_sites_admit_every_syscall
 CALLERS.md	112	identity/file_proofs_identity.rs:111	1	0	lo	fstatfs
 CALLERS.md	112	:159	1	0	lo	metered_io::fstat(
@@ -329,21 +329,21 @@ CALLERS.md	112	scan/cache.rs:1457	1	0	lo	metered_io::fstat(
 CALLERS.md	112	scan/acquire.rs:1132	1	0	lo	pread_once
 CALLERS.md	112	:1236	3	0	lo	readlink_once
 CALLERS.md	112	scan/tests.rs:779	1	0	lo	readlink_once
-CALLERS.md	112	scan_pass.rs:1374	1	0	lo	admit_resume_syscall
+CALLERS.md	112	scan_pass.rs:1370	1	0	lo	admit_resume_syscall
 CALLERS.md	112	fanotify.rs:1924	1	0	lo	MeteredFile
 CALLERS.md	112	process.rs:1148	1	0	lo	stat_path
 CALLERS.md	112	:1377	4	0	lo	read_record
 CALLERS.md	112	:1393-1401	5	0	lo	fn metered_pid_generation
 CALLERS.md	112	:1393-1401	5	0	hi	Err(_) => match metered_io::pid_absent(pid, admit)? {
 CALLERS.md	112	:2087	6	0	lo	poll_ready_once
-CALLERS.md	113	src/discovery/scan_pass.rs:1351	1	0	lo	fn admit_resume_syscall
-CALLERS.md	115	crates/manifest/src/identity.rs:1203	1	0	lo	trait ProbeBudget
-CALLERS.md	115	:1219	1	0	lo	struct UnboundedProbeBudget
+CALLERS.md	113	src/discovery/scan_pass.rs:1347	1	0	lo	fn admit_resume_syscall
+CALLERS.md	115	crates/manifest/src/identity.rs:1200	1	0	lo	trait ProbeBudget
+CALLERS.md	115	:1216	1	0	lo	struct UnboundedProbeBudget
 CALLERS.md	115	identity/file_proofs_identity.rs:318	1	0	lo	struct BudgetAdapter
 CALLERS.md	115	crates/manifest/src/identity/tests.rs:298	1	0	lo	struct CountingBudget
 CALLERS.md	115	crates/manifest/src/identity/tests.rs:322	2	0	lo	struct RefusingBudget
-CALLERS.md	115	crates/manifest/src/identity.rs:1203-1236	2	0	lo	trait ProbeBudget
-CALLERS.md	115	crates/manifest/src/identity.rs:1203-1236	2	0	hi	}
+CALLERS.md	115	crates/manifest/src/identity.rs:1200-1233	2	0	lo	trait ProbeBudget
+CALLERS.md	115	crates/manifest/src/identity.rs:1200-1233	2	0	hi	}
 CALLERS.md	125	caller_registry.rs:278-287	1	0	lo	struct CallerRegistry
 CALLERS.md	125	caller_registry.rs:278-287	1	0	hi	edges: BTreeMap<(CallerId, ModuleId), EdgeRecord>,
 CALLERS.md	125	instance_input/instance_state.rs:161	1	0	lo	struct StagedDisposalCursor
@@ -351,7 +351,7 @@ CALLERS.md	125	caller_registry.rs:513-518	2	0	lo	joint_keyuse
 CALLERS.md	125	caller_registry.rs:513-518	2	0	hi	assoc_fallback: crate::semantics_objects::journal::StagingLedger,
 CALLERS.md	126	provider_info.rs:515-522	1	0	lo	fold_queue
 CALLERS.md	126	provider_info.rs:515-522	1	0	hi	fold_pending: BTreeSet<CallerId>,
-CALLERS.md	126	src/discovery/inventory_coordinator/window.rs:841	1	0	lo	fn drain_close_queue
+CALLERS.md	126	src/discovery/inventory_coordinator/window.rs:840	1	0	lo	fn drain_close_queue
 CALLERS.md	127	engine/views.rs:126	1	0	lo	rposition(|id| !self.held_view_ids.contains(id))
 CALLERS.md	128	reservations.rs:382	1	0	lo	struct ReservationTable
 CALLERS.md	128	journal/ledger.rs:76	1	0	lo	struct StagingLedger
@@ -399,15 +399,15 @@ CALLERS.md	150	scan/acquire.rs:13-15	1	0	lo	const MAX_MOUNTINFO_BYTES
 CALLERS.md	150	scan/acquire.rs:13-15	1	0	hi	pub(super) const MAX_MOUNTINFO_ENTRIES: usize = 1_048_576;
 CALLERS.md	150	:9	2	0	lo	const MAX_MAPS_BYTES
 CALLERS.md	150	:11	3	0	lo	const MAX_MAP_ENTRIES
-CALLERS.md	150	scan_pass.rs:99	1	0	lo	const MAX_DECODE_CURSORS
+CALLERS.md	150	scan_pass.rs:95	1	0	lo	const MAX_DECODE_CURSORS
 CALLERS.md	150	scan/decode.rs:26	1	0	lo	const MAX_DECODED_TABLE_ENTRIES
 CALLERS.md	150	src/inventory/capture.rs:4039	1	0	lo	ReadWindow
 CALLERS.md	150	inventory/event_identity.rs:201	1	0	lo	struct EncodedBudget
 CALLERS.md	150	diff/input.rs:635	1	0	lo	fn string
-CALLERS.md	151	src/discovery/scan_pass.rs:2505	1	0	lo	fn admit_table_decode
-CALLERS.md	151	:2535	1	0	lo	fn admit_interface_decode
-CALLERS.md	151	:240	2	0	lo	struct DecodeCursor
-CALLERS.md	151	:699	3	0	lo	struct DecodeCursorStore
+CALLERS.md	151	src/discovery/scan_pass.rs:2496	1	0	lo	fn admit_table_decode
+CALLERS.md	151	:2526	1	0	lo	fn admit_interface_decode
+CALLERS.md	151	:236	2	0	lo	struct DecodeCursor
+CALLERS.md	151	:695	3	0	lo	struct DecodeCursorStore
 CALLERS.md	151	scan/decode.rs:28	1	0	lo	const MAX_INTERFACE_RECORDS
 CALLERS.md	152	:222	1	0	lo	struct CounterBudget
 CALLERS.md	152	:284	2	0	lo	struct InventoryBudget
@@ -428,17 +428,17 @@ CALLERS.md	156	src/inventory/semantics.rs:1173	1	0	lo	const JOINT_FINISH_NO_PROG
 CALLERS.md	156	machine.rs:313-324	1	0	lo	const JOINT_FINISH_NO_PROGRESS_TIMEOUT
 CALLERS.md	156	machine.rs:313-324	1	0	hi	Duration::from_millis(10 * (JOINT_FINISH_NO_PROGRESS_LIMIT as u64) * 2 + 1000);
 CALLERS.md	157	src/discovery/scan/budget.rs:105	1	0	lo	struct CollectionWork
-CALLERS.md	157	scan_pass.rs:2103	1	0	lo	fn collection_checkpoint
+CALLERS.md	157	scan_pass.rs:2099	1	0	lo	fn collection_checkpoint
 CALLERS.md	158	src/discovery/scan/acquire.rs:988	1	0	lo	trait MapsReadBudget
 CALLERS.md	158	:1025	1	0	lo	struct MapsShadowBudget
-CALLERS.md	158	src/discovery/scan/budget.rs:1499	1	0	lo	struct ConfirmMark
-CALLERS.md	158	src/discovery/scan.rs:990	1	0	lo	struct MapsSweepBudgetState
+CALLERS.md	158	src/discovery/scan/budget.rs:1497	1	0	lo	struct ConfirmMark
+CALLERS.md	158	src/discovery/scan.rs:988	1	0	lo	struct MapsSweepBudgetState
 CALLERS.md	158	src/discovery/confirm_shards.rs:414	1	0	lo	struct BudgetJournal
 CALLERS.md	159	attach/counter_banks/budgets.rs:355	1	0	lo	struct CounterBudgets
 CALLERS.md	159	key_operation_projection.rs:886	1	0	lo	struct ObsBudgets
 CALLERS.md	159	inventory/present/snapshot.rs:505	1	0	lo	struct BudgetView
-CALLERS.md	159	scan/budget.rs:1445	1	0	lo	struct BudgetConsumption
-CALLERS.md	159	src/discovery/scan.rs:524	1	0	lo	struct BudgetRetainedCounts
+CALLERS.md	159	scan/budget.rs:1443	1	0	lo	struct BudgetConsumption
+CALLERS.md	159	src/discovery/scan.rs:522	1	0	lo	struct BudgetRetainedCounts
 CALLERS.md	159	caller_registry/gaps_retirement.rs:56	1	0	lo	struct BudgetRefusal
 CALLERS.md	159	machine.rs:898	1	0	lo	struct CollectedBudgets
 CALLERS.md	159	semantic_capture.rs:1725	1	0	lo	struct TakeRefreshCounts
@@ -472,7 +472,7 @@ CALLERS.md	164	exit_rescan.rs:45	1	0	lo	const EXIT_RESCAN_LIMIT
 CALLERS.md	164	:49	1	0	lo	const LOADER_WITNESS_LIMIT
 CALLERS.md	164	:54	2	0	lo	const EXIT_TALLY_LIMIT
 CALLERS.md	164	history.rs:115	1	0	lo	const UNADMITTED_CALL_PIDS_LIMIT
-CALLERS.md	165	scan_pass.rs:66	1	0	lo	enum ChargeOutcome
+CALLERS.md	165	scan_pass.rs:62	1	0	lo	enum ChargeOutcome
 CALLERS.md	165	src/scope/inventory_cgroup.rs:344	1	0	lo	enum CgroupIncomplete
 CALLERS.md	165	identity/conservative_copy/selection.rs:12-19	1	0	lo	enum GraphStep
 CALLERS.md	165	identity/conservative_copy/selection.rs:12-19	1	0	hi	pub(crate) enum GraphRefusal {
@@ -494,14 +494,14 @@ CALLERS.md	179	src/discovery/member_stop.rs:763-767	1	0	hi	pending.sort_by_key(|
 CALLERS.md	180	src/discovery/member_stop.rs:1607-1614	1	0	lo	fn resolve_member_holds
 CALLERS.md	180	src/discovery/member_stop.rs:1607-1614	1	0	hi	for tgid in tgids {
 CALLERS.md	181	engine/learn.rs:1352	1	0	lo	fn service_learned_files_inner
-CALLERS.md	181	inventory_coordinator/window.rs:1275	1	0	lo	fn drain_deferred_hooks
+CALLERS.md	181	inventory_coordinator/window.rs:1274	1	0	lo	fn drain_deferred_hooks
 CALLERS.md	225	src/process/leader_exit.rs:45	1	0	lo	fn spend
 CALLERS.md	226	src/attach/inventory/capture.rs:2084	1	0	lo	fn poll
 CALLERS.md	235	terminal.rs:1396/1400	1	0	lo	budget.remaining_actions -= work
 CALLERS.md	235	terminal.rs:1396/1400	1	1	lo	budget.remaining_actions -= work
 CALLERS.md	239	src/discovery/inventory_count_eligibility.rs:160-170	1	0	lo	fn spend
 CALLERS.md	239	src/discovery/inventory_count_eligibility.rs:160-170	1	0	hi	}
-CALLERS.md	255	scan/budget.rs:1466	1	0	lo	fn shard_shadow
+CALLERS.md	255	scan/budget.rs:1464	1	0	lo	fn shard_shadow
 ORACLE.md	65	activation.rs:743	1	0	lo	budget.ops_remaining == 0
 ORACLE.md	79	src/inventory/capture.rs:4068-4073	1	0	lo	while budget.remaining_actions > 0
 ORACLE.md	79	src/inventory/capture.rs:4068-4073	1	0	hi	budget.remaining_actions -= 1;
@@ -510,7 +510,7 @@ ORACLE.md	80	semantic_capture.rs:3433-3437	1	0	hi	*budget -= cost;
 ORACLE.md	81	src/discovery/member_stop.rs:784-789	1	0	lo	.take(cap)
 ORACLE.md	81	src/discovery/member_stop.rs:784-789	1	0	hi	}
 ORACLE.md	82	plan/conservative_drain.rs:44	1	0	lo	fn reclaim(&mut self, work: usize)
-ORACLE.md	82	src/discovery/inventory_coordinator.rs:3045	1	0	lo	work.min(crate::discovery::engine::GRAPH_STRIDE)
+ORACLE.md	82	src/discovery/inventory_coordinator.rs:3038	1	0	lo	work.min(crate::discovery::engine::GRAPH_STRIDE)
 ORACLE.md	82	semantic_capture.rs:2516	1	0	lo	work <= crate::discovery::engine::LIVE_DISCOVERY_DRAIN_QUANTUM
 tests/support/harness.rs	17	reservations.rs:246-295	1	0	lo	struct LeafBudget
 tests/support/harness.rs	17	reservations.rs:246-295	1	0	hi	}
@@ -539,17 +539,17 @@ tests/support/harness.rs	232	inventory_count_eligibility.rs:141-181	1	0	lo	struc
 tests/support/harness.rs	232	inventory_count_eligibility.rs:141-181	1	0	hi	}
 tests/support/harness.rs	234	:146-181	1	0	lo	impl RecoveryWorkBudget
 tests/support/harness.rs	234	:146-181	1	0	hi	}
-tests/support/harness.rs	284	inventory_coordinator.rs:1783-1908	1	0	lo	struct HolderScanBudget
-tests/support/harness.rs	284	inventory_coordinator.rs:1783-1908	1	0	hi	}
-tests/support/harness.rs	286	:1831-1879	1	0	lo	fn try_charge(
-tests/support/harness.rs	286	:1831-1879	1	0	hi	}
+tests/support/harness.rs	284	inventory_coordinator.rs:1780-1905	1	0	lo	struct HolderScanBudget
+tests/support/harness.rs	284	inventory_coordinator.rs:1780-1905	1	0	hi	}
+tests/support/harness.rs	286	:1828-1876	1	0	lo	fn try_charge(
+tests/support/harness.rs	286	:1828-1876	1	0	hi	}
 tests/support/harness.rs	289	src/discovery/native_binding.rs:651-658	1	0	lo	const RESIGHT_VISITS_PER_PASS
 tests/support/harness.rs	289	src/discovery/native_binding.rs:651-658	1	0	hi	pub(crate) const HOLDER_SCAN_UNITS_PER_VISIT: u64 = 64;
-tests/support/harness.rs	344	src/discovery/inventory_coordinator.rs:2360-2388	1	0	lo	struct FoldStride
-tests/support/harness.rs	344	src/discovery/inventory_coordinator.rs:2360-2388	1	0	hi	}
+tests/support/harness.rs	344	src/discovery/inventory_coordinator.rs:2357-2385	1	0	lo	struct FoldStride
+tests/support/harness.rs	344	src/discovery/inventory_coordinator.rs:2357-2385	1	0	hi	}
 tests/support/harness.rs	345	src/inventory/dashboard_run.rs:605-611	1	0	lo	fn cert_unit
 tests/support/harness.rs	345	src/inventory/dashboard_run.rs:605-611	1	0	hi	}
-tests/support/harness.rs	347	src/discovery/inventory_coordinator.rs:2355	1	0	lo	const FOLD_PLAN_STRIDE
+tests/support/harness.rs	347	src/discovery/inventory_coordinator.rs:2352	1	0	lo	const FOLD_PLAN_STRIDE
 tests/support/harness.rs	379	machine.rs:347-358	1	0	lo	struct JointWorkBudget
 tests/support/harness.rs	379	machine.rs:347-358	1	0	hi	}
 tests/support/harness.rs	382	src/inventory/semantics/joint/machine.rs:351-358	1	0	lo	impl JointWorkBudget
@@ -567,18 +567,18 @@ tests/support/harness.rs	449	src/scope/inventory_cgroup.rs:330-341	1	0	hi	}
 tests/support/harness.rs	458	semantic_capture.rs:3433-3437	1	0	lo	*budget < cost
 tests/support/harness.rs	458	semantic_capture.rs:3433-3437	1	0	hi	*budget -= cost;
 tests/support/harness.rs	461	:3218	1	0	lo	attachment_readback_stride(next, len, service_deadline)
-tests/support/harness.rs	470	scan_pass.rs:2359-2381	1	0	lo	if self.work_ceiling == 0
-tests/support/harness.rs	470	scan_pass.rs:2359-2381	1	0	hi	ChargeOutcome::Admitted
-tests/support/harness.rs	472	:2251-2260	1	0	lo	fn set_scan_stop
-tests/support/harness.rs	472	:2251-2260	1	0	hi	}
+tests/support/harness.rs	470	scan_pass.rs:2361-2383	1	0	lo	if self.work_ceiling == 0
+tests/support/harness.rs	470	scan_pass.rs:2361-2383	1	0	hi	ChargeOutcome::Admitted
+tests/support/harness.rs	472	:2253-2262	1	0	lo	fn set_scan_stop
+tests/support/harness.rs	472	:2253-2262	1	0	hi	}
 tests/support/harness.rs	511	provider_info.rs:637-736	1	0	lo	fn fold_step
 tests/support/harness.rs	511	provider_info.rs:637-736	1	0	hi	self.fold_cursor.is_some() || !self.fold_queue.is_empty()
-tests/support/harness.rs	584	metered_io.rs:274-329	1	0	lo	fn find_line
-tests/support/harness.rs	584	metered_io.rs:274-329	1	0	hi	}
-tests/support/harness.rs	590	:305-308	1	0	lo	rows += 1
-tests/support/harness.rs	590	:305-308	1	0	hi	}
-tests/support/harness.rs	636	crates/manifest/src/identity.rs:1219-1236	1	0	lo	pub struct UnboundedProbeBudget
-tests/support/harness.rs	636	crates/manifest/src/identity.rs:1219-1236	1	0	hi	}
+tests/support/harness.rs	584	metered_io.rs:307-362	1	0	lo	fn find_line
+tests/support/harness.rs	584	metered_io.rs:307-362	1	0	hi	}
+tests/support/harness.rs	590	:338-341	1	0	lo	rows += 1
+tests/support/harness.rs	590	:338-341	1	0	hi	}
+tests/support/harness.rs	636	crates/manifest/src/identity.rs:1216-1233	1	0	lo	pub struct UnboundedProbeBudget
+tests/support/harness.rs	636	crates/manifest/src/identity.rs:1216-1233	1	0	hi	}
 tests/support/harness.rs	650	diff/input.rs:628-634	1	0	lo	fn node
 tests/support/harness.rs	650	diff/input.rs:628-634	1	0	hi	}
 tests/support/harness.rs	652	src/inventory/diff/input.rs:628-634	1	0	lo	fn node
@@ -595,7 +595,7 @@ tests/support/harness.rs	714	src/plan/conservative_drain.rs:44-59	1	0	lo	fn recl
 tests/support/harness.rs	714	src/plan/conservative_drain.rs:44-59	1	0	hi	}
 tests/support/harness.rs	715	src/discovery/identity/conservative_copy/cursor_reclaim.rs:262-295	1	0	lo	fn reclaim
 tests/support/harness.rs	715	src/discovery/identity/conservative_copy/cursor_reclaim.rs:262-295	1	0	hi	}
-tests/support/harness.rs	726	inventory_coordinator.rs:3045/3072	1	0	lo	quantum
-tests/support/harness.rs	726	inventory_coordinator.rs:3045/3072	1	1	lo	quantum
+tests/support/harness.rs	726	inventory_coordinator.rs:3038/3065	1	0	lo	quantum
+tests/support/harness.rs	726	inventory_coordinator.rs:3038/3065	1	1	lo	quantum
 tests/support/harness.rs	726	machine.rs:3023/...	1	0	lo	quantum
 tests/support/harness.rs	732	semantic_capture.rs:2516	1	0	lo	work <= crate::discovery::engine::LIVE_DISCOVERY_DRAIN_QUANTUM

@@ -845,14 +845,14 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/engine_tests.rs:103512` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
 | `src/discovery/engine_tests.rs:103579` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
 | `src/discovery/engine_tests.rs:103733` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
-| `src/discovery/handle_table.rs:441` | && crate::fd_budget::library_handle_budget_defers_next_new( | fd-handle-defers,fd-path | prod | SERVED (path swap) |
-| `src/discovery/handle_table.rs:475` | if !crate::fd_budget::library_handle_budget_exhausted(self.len(), self.scan_cap()) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
-| `src/discovery/handle_table.rs:479` | if !crate::fd_budget::library_handle_budget_exhausted(self.len(), self.scan_cap()) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
-| `src/discovery/handle_table/pending.rs:39` | if library_handle_budget_exhausted(self.len(), limit) { | fd-handle-exhausted | prod | SERVED (path swap) |
-| `src/discovery/handle_table/pending.rs:41` | if library_handle_budget_exhausted(self.len(), limit) { | fd-handle-exhausted | prod | SERVED (path swap) |
-| `src/discovery/handle_table/pending.rs:244` | sample: Option<&'a FdReserveTick>, | fd-tick | prod | SERVED (type re-point) |
-| `src/discovery/handle_table/pending.rs:254` | sample: Option<&'a FdReserveTick>, | fd-tick | prod | SERVED (type re-point) |
-| `src/discovery/handle_table/pending.rs:293` | if reserve_defers_next_open(self.sample, opens) { | fd-defers-next | prod | SHAPE (pass `FD_RESERVE`, S2) |
+| `src/discovery/handle_table.rs:430` | && crate::fd_budget::library_handle_budget_defers_next_new( | fd-handle-defers,fd-path | prod | SERVED (path swap) |
+| `src/discovery/handle_table.rs:464` | if !crate::fd_budget::library_handle_budget_exhausted(self.len(), self.scan_cap()) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
+| `src/discovery/handle_table.rs:468` | if !crate::fd_budget::library_handle_budget_exhausted(self.len(), self.scan_cap()) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
+| `src/discovery/handle_table/pending.rs:44` | if library_handle_budget_exhausted(self.len(), limit) { | fd-handle-exhausted | prod | SERVED (path swap) |
+| `src/discovery/handle_table/pending.rs:46` | if library_handle_budget_exhausted(self.len(), limit) { | fd-handle-exhausted | prod | SERVED (path swap) |
+| `src/discovery/handle_table/pending.rs:266` | sample: Option<&'a FdReserveTick>, | fd-tick | prod | SERVED (type re-point) |
+| `src/discovery/handle_table/pending.rs:276` | sample: Option<&'a FdReserveTick>, | fd-tick | prod | SERVED (type re-point) |
+| `src/discovery/handle_table/pending.rs:315` | if reserve_defers_next_open(self.sample, opens) { | fd-defers-next | prod | SHAPE (pass `FD_RESERVE`, S2) |
 | `src/discovery/identity.rs:1035` | reserve: Option<&crate::fd_budget::FdReserveTick>, | fd-path,fd-tick | test |  |
 | `src/discovery/identity.rs:20528` | current.rlim_max >= 64, | rlimit-max | test |  |
 | `src/discovery/identity.rs:20590` | let tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
@@ -908,9 +908,9 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/identity/scanned_bind.rs:211` | if crate::fd_budget::reserve_defers_next_open( | fd-defers-next,fd-path | prod | SHAPE (pass `FD_RESERVE`, S2) |
 | `src/discovery/identity/scanned_bind.rs:526` | .is_some_and(crate::fd_budget::is_handle_exhaustion_errno) | fd-is-exhaustion-errno,fd-path | prod | SERVED (errno core re-points at switch-over) |
 | `src/discovery/identity/scanned_bind.rs:591` | .is_some_and(crate::fd_budget::is_handle_exhaustion_errno) | fd-is-exhaustion-errno,fd-path | prod | SERVED (errno core re-points at switch-over) |
-| `src/discovery/inventory_coordinator.rs:14633` | current.rlim_cur >= 48, | rlimit-cur | test |  |
-| `src/discovery/inventory_coordinator.rs:14636` | let marker = current.rlim_cur.saturating_sub(8).min(512) as libc::c_int; | rlimit-cur | test |  |
-| `src/discovery/inventory_coordinator.rs:15207` | crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild::harden_spawn( | close-harden-spawn | test |  |
+| `src/discovery/inventory_coordinator.rs:14627` | current.rlim_cur >= 48, | rlimit-cur | test |  |
+| `src/discovery/inventory_coordinator.rs:14630` | let marker = current.rlim_cur.saturating_sub(8).min(512) as libc::c_int; | rlimit-cur | test |  |
+| `src/discovery/inventory_coordinator.rs:15201` | crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild::harden_spawn( | close-harden-spawn | test |  |
 | `src/discovery/inventory_workload.rs:424` | std::fs::read_dir("/proc/self/fd") | fd-self-fd | prod | STAYS (test-support census, production-compiled; leak-delta shape differs from the reserve count) |
 | `src/discovery/inventory_workload.rs:425` | .expect("/proc/self/fd is readable") | fd-self-fd | prod | STAYS (test-support census, production-compiled; leak-delta shape differs from the reserve count) |
 | `src/discovery/inventory_workload.rs:455` | for entry in std::fs::read_dir("/proc/self/fd") | fd-self-fd | prod | STAYS (test-support census, production-compiled; leak-delta shape differs from the reserve count) |
@@ -1121,6 +1121,8 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/scan/tests/file_input.rs:411` | Some(FdReserveTick::from_counts(1, FD_RESERVE + 1)), | fd-reserve-const,fd-tick,fd-tick-from | test |  |
 | `src/discovery/scan/tests/file_input.rs:776` | let sample = FdReserveTick::from_counts(1, FD_RESERVE + 100); | fd-reserve-const,fd-tick,fd-tick-from | test |  |
 | `src/discovery/scan/tests/file_input.rs:844` | let tick = FdReserveTick::from_counts(1, FD_RESERVE + 2); | fd-reserve-const,fd-tick,fd-tick-from | test |  |
+| `src/discovery/scan/tests/file_input/leased.rs:306` | let tick = FdReserveTick::from_counts(1, FD_RESERVE + 1); | fd-reserve-const,fd-tick,fd-tick-from | test |  |
+| `src/discovery/scan/tests/file_input/leased.rs:391` | let tick = FdReserveTick::from_counts(1, FD_RESERVE + if case == 0 { 2 } else { 3 }); | fd-reserve-const,fd-tick,fd-tick-from | test |  |
 | `src/discovery/scan/tests/file_input/selection.rs:79` | let mut tick = FdReserveTick::from_counts(1, FD_RESERVE + if mode == 0 { 2 } else { 3 }); | fd-reserve-const,fd-tick,fd-tick-from | test |  |
 | `src/discovery/scan/tests/file_input/selection.rs:100` | tick.note_opened_n(table.stats().admits); | fd-tick-note-n | test |  |
 | `src/discovery/scan/tests/file_input/selection.rs:101` | assert_eq!(tick.opened_for_test(), 2); | fd-opened-test | test |  |
@@ -1605,8 +1607,8 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/fd_budget.rs:867` | MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles | test |  |
 | `src/fd_budget.rs:869` | assert!(library_handle_budget_defers_next_new( | fd-handle-defers | test |  |
 | `src/inspect.rs:737` | let mut handles = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES); | fd-max-handles,fd-path | prod | STAYS (reserve constant) |
-| `src/inspect_system.rs:173` | census: Result<SegmentPolicy, String>, | fd-segment-policy | test |  |
-| `src/inspect_system.rs:174` | ) -> Result<SegmentPolicy, String> { | fd-segment-policy | test |  |
+| `src/inspect_system.rs:172` | census: Result<SegmentPolicy, String>, | fd-segment-policy | test |  |
+| `src/inspect_system.rs:173` | ) -> Result<SegmentPolicy, String> { | fd-segment-policy | test |  |
 | `src/inspect_system.rs:578` | subject: crate::process_access::CHECK_NAME.into(), | label-check-name,label-path | test | TEST (test fixture) |
 | `src/inspect_system.rs:688` | crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES, | fd-max-handles,fd-path | test |  |
 | `src/inspect_system.rs:701` | crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES - 1, | fd-max-handles,fd-path | test |  |
@@ -1631,9 +1633,9 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/inspect_system.rs:6737` | let mut policy = SegmentPolicy::from_headroom(headroom, 4, sweep.len()); | fd-from-headroom,fd-segment-policy | test |  |
 | `src/inspect_system.rs:6746` | let owner = ReservationOwner::new(policy); | fd-new,fd-reservation | test |  |
 | `src/inspect_system.rs:7977` | held.owner.examined_capacity(), | fd-capacity-call | test |  |
-| `src/inspect_system/assemble.rs:1343` | .any(\|gap\| gap.subject == crate::process_access::CHECK_NAME) | label-check-name,label-path | prod | STAYS (gap vocabulary) |
-| `src/inspect_system/assemble.rs:1706` | .any(\|gap\| gap.subject == crate::process_access::CHECK_NAME) | label-check-name,label-path | prod | STAYS (gap vocabulary) |
-| `src/inspect_system/assemble.rs:1711` | crate::process_access::FIX | label-fix,label-path | prod | STAYS (gap vocabulary) |
+| `src/inspect_system/assemble.rs:1342` | .any(\|gap\| gap.subject == crate::process_access::CHECK_NAME) | label-check-name,label-path | prod | STAYS (gap vocabulary) |
+| `src/inspect_system/assemble.rs:1705` | .any(\|gap\| gap.subject == crate::process_access::CHECK_NAME) | label-check-name,label-path | prod | STAYS (gap vocabulary) |
+| `src/inspect_system/assemble.rs:1710` | crate::process_access::FIX | label-fix,label-path | prod | STAYS (gap vocabulary) |
 | `src/inspect_system/collect.rs:577` | match SegmentPolicy::try_snapshot(0, 0) { | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
 | `src/inspect_system/collect.rs:578` | Ok(policy) => ExaminedCustody::new(ReservationOwner::for_examined(policy, cap), callers), | fd-for-examined,fd-reservation | prod | SHAPE (build `LeasePolicy` from the policy fields; census derivation + `IMMEDIATE_FDS` stay app-side per S6) |
 | `src/inspect_system/collect.rs:581` | ReservationOwner::for_examined(SegmentPolicy::from_headroom(0, 0, 0), 0), | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | prod | SHAPE (build `LeasePolicy` from the policy fields; census derivation + `IMMEDIATE_FDS` stay app-side per S6) |
@@ -1669,7 +1671,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/inspect_system/identity.rs:1362` | pools: ProofPools<'_>, | fd-proof-pools | prod | STAYS (inspect confirmation policy) |
 | `src/inspect_system/identity.rs:1557` | policy: SegmentPolicy, | fd-segment-policy | prod | STAYS (inspect confirmation policy) |
 | `src/inspect_system/identity.rs:1558` | owner: &ReservationOwner, | fd-reservation | prod | STAYS (inspect confirmation policy) |
-| `src/inspect_system/inventory_cgroup.rs:1155` | let mut handles = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES); | fd-max-handles,fd-path | prod | STAYS (reserve constant) |
+| `src/inspect_system/inventory_cgroup.rs:1143` | let mut local = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES); | fd-max-handles,fd-path | prod |  |
 | `src/inventory/capture.rs:939` | fd_exhausted, | fd-exhausted-flag | prod | STAYS (capture policy flag) |
 | `src/inventory/capture.rs:975` | buffer.fd_exhausted \|= fd_exhausted; | fd-exhausted-flag | prod | STAYS (capture policy flag) |
 | `src/inventory/capture.rs:1019` | fd_exhausted: _fd_exhausted, | fd-exhausted-flag | prod | STAYS (capture policy flag) |

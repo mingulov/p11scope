@@ -215,59 +215,59 @@ crates/discover/tests/softhsm.rs:9 [comment]
 crates/discover/tests/softhsm.rs:96 [test-caller]
 crates/manifest/src/elf_exports.rs:537 [different-shape]
 crates/manifest/src/elf_needed.rs:39 [different-shape]
-crates/manifest/src/elf_rawscan.rs:660 [different-shape]
+crates/manifest/src/elf_rawscan.rs:674 [different-shape]
 crates/manifest/src/elf_snapshot.rs:20 [import]
 crates/manifest/src/elf_snapshot.rs:222 [port-caller]
 crates/manifest/src/elf_snapshot.rs:230 [port-caller]
 crates/manifest/src/elf_snapshot.rs:255 [different-shape]
 crates/manifest/src/elf_snapshot.rs:358 [different-shape]
-crates/manifest/src/identity.rs:102 [different-shape]
-crates/manifest/src/identity.rs:103 [different-shape]
-crates/manifest/src/identity.rs:1071 [donor-def]
-crates/manifest/src/identity.rs:1075 [donor-def]
-crates/manifest/src/identity.rs:1083 [donor-def]
-crates/manifest/src/identity.rs:1087 [donor-def]
-crates/manifest/src/identity.rs:1095 [donor-def]
-crates/manifest/src/identity.rs:1162 [donor-def]
-crates/manifest/src/identity.rs:1203 [donor-def]
+crates/manifest/src/identity.rs:100 [different-shape]
+crates/manifest/src/identity.rs:1068 [donor-def]
+crates/manifest/src/identity.rs:1072 [donor-def]
+crates/manifest/src/identity.rs:1080 [donor-def]
+crates/manifest/src/identity.rs:1084 [donor-def]
+crates/manifest/src/identity.rs:1092 [donor-def]
+crates/manifest/src/identity.rs:1159 [donor-def]
+crates/manifest/src/identity.rs:1200 [donor-def]
+crates/manifest/src/identity.rs:1216 [donor-def]
 crates/manifest/src/identity.rs:1219 [donor-def]
-crates/manifest/src/identity.rs:1222 [donor-def]
-crates/manifest/src/identity.rs:1265 [identity]
-crates/manifest/src/identity.rs:1294 [identity]
-crates/manifest/src/identity.rs:162 [donor-def]
-crates/manifest/src/identity.rs:168 [donor-def]
-crates/manifest/src/identity.rs:169 [donor-def]
-crates/manifest/src/identity.rs:175 [donor-def]
-crates/manifest/src/identity.rs:176 [donor-def]
-crates/manifest/src/identity.rs:177 [donor-def]
-crates/manifest/src/identity.rs:203 [identity]
-crates/manifest/src/identity.rs:267 [donor-def]
-crates/manifest/src/identity.rs:268 [donor-def]
+crates/manifest/src/identity.rs:1262 [identity]
+crates/manifest/src/identity.rs:1291 [identity]
+crates/manifest/src/identity.rs:159 [donor-def]
+crates/manifest/src/identity.rs:165 [donor-def]
+crates/manifest/src/identity.rs:166 [donor-def]
+crates/manifest/src/identity.rs:172 [donor-def]
+crates/manifest/src/identity.rs:173 [donor-def]
+crates/manifest/src/identity.rs:174 [donor-def]
+crates/manifest/src/identity.rs:200 [identity]
+crates/manifest/src/identity.rs:264 [donor-def]
+crates/manifest/src/identity.rs:265 [donor-def]
+crates/manifest/src/identity.rs:271 [donor-def]
 crates/manifest/src/identity.rs:274 [donor-def]
-crates/manifest/src/identity.rs:277 [donor-def]
-crates/manifest/src/identity.rs:279 [donor-def]
-crates/manifest/src/identity.rs:283 [donor-def]
-crates/manifest/src/identity.rs:288 [donor-def]
-crates/manifest/src/identity.rs:296 [donor-def]
-crates/manifest/src/identity.rs:297 [donor-def]
-crates/manifest/src/identity.rs:304 [different-shape]
-crates/manifest/src/identity.rs:305 [different-shape]
-crates/manifest/src/identity.rs:310 [different-shape]
-crates/manifest/src/identity.rs:314 [different-shape]
-crates/manifest/src/identity.rs:338 [different-shape]
-crates/manifest/src/identity.rs:363 [different-shape]
-crates/manifest/src/identity.rs:377 [different-shape]
-crates/manifest/src/identity.rs:381 [different-shape]
-crates/manifest/src/identity.rs:603 [different-shape]
-crates/manifest/src/identity.rs:653 [different-shape]
-crates/manifest/src/identity.rs:835 [donor-def]
-crates/manifest/src/identity.rs:836 [donor-def]
-crates/manifest/src/identity.rs:883 [comment]
-crates/manifest/src/identity.rs:890 [different-shape]
-crates/manifest/src/identity.rs:895 [different-shape]
-crates/manifest/src/identity.rs:903 [different-shape]
-crates/manifest/src/identity.rs:908 [different-shape]
-crates/manifest/src/identity.rs:955 [different-shape]
+crates/manifest/src/identity.rs:276 [donor-def]
+crates/manifest/src/identity.rs:280 [donor-def]
+crates/manifest/src/identity.rs:285 [donor-def]
+crates/manifest/src/identity.rs:293 [donor-def]
+crates/manifest/src/identity.rs:294 [donor-def]
+crates/manifest/src/identity.rs:301 [different-shape]
+crates/manifest/src/identity.rs:302 [different-shape]
+crates/manifest/src/identity.rs:307 [different-shape]
+crates/manifest/src/identity.rs:311 [different-shape]
+crates/manifest/src/identity.rs:335 [different-shape]
+crates/manifest/src/identity.rs:360 [different-shape]
+crates/manifest/src/identity.rs:367 [different-shape]
+crates/manifest/src/identity.rs:378 [different-shape]
+crates/manifest/src/identity.rs:600 [different-shape]
+crates/manifest/src/identity.rs:650 [different-shape]
+crates/manifest/src/identity.rs:832 [donor-def]
+crates/manifest/src/identity.rs:833 [donor-def]
+crates/manifest/src/identity.rs:880 [comment]
+crates/manifest/src/identity.rs:887 [different-shape]
+crates/manifest/src/identity.rs:892 [different-shape]
+crates/manifest/src/identity.rs:900 [different-shape]
+crates/manifest/src/identity.rs:905 [different-shape]
+crates/manifest/src/identity.rs:952 [different-shape]
+crates/manifest/src/identity.rs:99 [different-shape]
 crates/manifest/src/identity/mapping.rs:117 [identity]
 crates/manifest/src/identity/mapping.rs:129 [identity]
 crates/manifest/src/identity/mapping.rs:201 [identity]
@@ -656,8 +656,8 @@ src/discovery/identity/file_proofs_open.rs:30 [port-caller]
 src/discovery/identity/file_proofs_open.rs:46 [no-change]
 src/discovery/identity/manifest_pin.rs:169 [port-caller]
 src/discovery/identity/manifest_pin.rs:98 [string-ref]
-src/discovery/identity/manifest_pin_read.rs:141 [different-shape]
-src/discovery/identity/manifest_pin_read.rs:309 [different-shape]
+src/discovery/identity/manifest_pin_read.rs:143 [different-shape]
+src/discovery/identity/manifest_pin_read.rs:311 [different-shape]
 src/discovery/identity/pins_views.rs:52 [attach-path]
 src/discovery/identity/prearm_pin.rs:285 [discovery]
 src/discovery/identity/prearm_pin.rs:382 [different-shape]
@@ -666,13 +666,14 @@ src/discovery/identity/scanned_bind.rs:198 [comment]
 src/discovery/identity/scanned_bind.rs:523 [port-caller]
 src/discovery/identity/scanned_bind_modules.rs:768 [port-caller]
 src/discovery/identity/scanned_bind_modules.rs:776 [no-change]
-src/discovery/identity/scanned_bind_modules.rs:899 [different-shape]
-src/discovery/inventory_coordinator.rs:14586 [test-only]
-src/discovery/inventory_coordinator.rs:14674 [test-only]
-src/discovery/inventory_coordinator.rs:14716 [test-only]
-src/discovery/inventory_coordinator.rs:6325 [test-only]
-src/discovery/inventory_coordinator.rs:6367 [test-only]
-src/discovery/inventory_coordinator.rs:7595 [test-only]
+src/discovery/identity/scanned_bind_modules.rs:941 [different-shape]
+src/discovery/identity/tests/stale_view.rs:22 [test-only]
+src/discovery/inventory_coordinator.rs:14580 [test-only]
+src/discovery/inventory_coordinator.rs:14668 [test-only]
+src/discovery/inventory_coordinator.rs:14710 [test-only]
+src/discovery/inventory_coordinator.rs:6318 [test-only]
+src/discovery/inventory_coordinator.rs:6360 [test-only]
+src/discovery/inventory_coordinator.rs:7588 [test-only]
 src/discovery/inventory_coordinator/semantics.rs:10618 [import]
 src/discovery/inventory_coordinator/semantics.rs:10620 [test-caller]
 src/discovery/inventory_coordinator/semantics.rs:10621 [test-caller]
@@ -712,8 +713,8 @@ src/discovery/scan/acquire.rs:1178 [no-change]
 src/discovery/scan/acquire.rs:1633 [port-caller]
 src/discovery/scan/bracket.rs:1224 [no-change]
 src/discovery/scan/bracket.rs:1227 [local-scan-fn]
-src/discovery/scan/cache.rs:346 [discovery]
-src/discovery/scan/cache.rs:347 [discovery]
+src/discovery/scan/cache.rs:349 [discovery]
+src/discovery/scan/cache.rs:350 [discovery]
 src/discovery/scan/tests.rs:13239 [test-caller]
 src/discovery/scan/tests.rs:13275 [test-caller]
 src/discovery/scan/tests.rs:13378 [test-caller]
@@ -740,6 +741,12 @@ src/discovery/scan/tests.rs:8045 [no-change]
 src/discovery/scan/tests.rs:8053 [no-change]
 src/discovery/scan/tests.rs:8190 [test-caller]
 src/discovery/scan/tests.rs:8199 [test-caller]
+src/discovery/scan/tests/file_input/leased.rs:42 [test-caller]
+src/discovery/scan/tests/file_input/reads.rs:17 [import]
+src/discovery/scan/tests/file_input/reads.rs:36 [test-caller]
+src/discovery/scan/tests/file_input/retention.rs:27 [test-caller]
+src/discovery/scan/tests/file_input/screens.rs:404 [test-only]
+src/discovery/scan/tests/file_input/screens.rs:405 [test-only]
 src/discovery/scan/tests/resume_matrix.rs:929 [test-only]
 src/discovery/scan/witness.rs:619 [local-scan-fn]
 src/discovery/scan/witness.rs:653 [port-caller]
@@ -995,8 +1002,8 @@ src/process/leader_exit.rs:534 [comment]
 src/process/leader_exit.rs:548 [procfs]
 src/process/leader_exit.rs:551 [procfs]
 src/process/leader_exit.rs:561 [comment]
-src/process/metered_io.rs:189 [procfs]
-src/process/metered_io.rs:210 [procfs]
+src/process/metered_io.rs:222 [procfs]
+src/process/metered_io.rs:243 [procfs]
 src/process/view_filesystem.rs:1001 [orchestration-stays]
 src/process/view_filesystem.rs:1005 [orchestration-stays]
 src/process/view_filesystem.rs:1020 [orchestration-stays]
@@ -1168,42 +1175,42 @@ tests/hostile_inputs_manifest.rs:46 [test-caller]
 tests/hostile_inputs_manifest.rs:53 [test-caller]
 tests/identity_guards.rs:23 [import]
 tests/identity_guards.rs:414 [test-caller]
-tests/manifest_pinning.rs:1067 [test-caller]
-tests/manifest_pinning.rs:1079 [test-caller]
-tests/manifest_pinning.rs:1080 [test-caller]
-tests/manifest_pinning.rs:1087 [test-caller]
-tests/manifest_pinning.rs:1088 [test-caller]
-tests/manifest_pinning.rs:1170 [test-only]
-tests/manifest_pinning.rs:1430 [test-only]
-tests/manifest_pinning.rs:1456 [test-only]
+tests/manifest_pinning.rs:1068 [test-caller]
+tests/manifest_pinning.rs:1069 [test-caller]
+tests/manifest_pinning.rs:1076 [test-caller]
+tests/manifest_pinning.rs:1077 [test-caller]
+tests/manifest_pinning.rs:1159 [test-only]
+tests/manifest_pinning.rs:1421 [test-only]
+tests/manifest_pinning.rs:1447 [test-only]
+tests/manifest_pinning.rs:1463 [test-only]
+tests/manifest_pinning.rs:1469 [test-only]
+tests/manifest_pinning.rs:1470 [test-only]
+tests/manifest_pinning.rs:1471 [test-only]
 tests/manifest_pinning.rs:1472 [test-only]
+tests/manifest_pinning.rs:1474 [test-only]
+tests/manifest_pinning.rs:1475 [test-only]
+tests/manifest_pinning.rs:1476 [test-only]
+tests/manifest_pinning.rs:1477 [test-only]
 tests/manifest_pinning.rs:1478 [test-only]
-tests/manifest_pinning.rs:1479 [test-only]
-tests/manifest_pinning.rs:1480 [test-only]
-tests/manifest_pinning.rs:1481 [test-only]
-tests/manifest_pinning.rs:1483 [test-only]
-tests/manifest_pinning.rs:1484 [test-only]
-tests/manifest_pinning.rs:1485 [test-only]
-tests/manifest_pinning.rs:1486 [test-only]
-tests/manifest_pinning.rs:1487 [test-only]
-tests/manifest_pinning.rs:1502 [test-only]
-tests/manifest_pinning.rs:1513 [test-only]
-tests/manifest_pinning.rs:1520 [test-only]
-tests/manifest_pinning.rs:1530 [test-only]
-tests/manifest_pinning.rs:1531 [test-only]
-tests/manifest_pinning.rs:1532 [test-only]
+tests/manifest_pinning.rs:1493 [test-only]
+tests/manifest_pinning.rs:1504 [test-only]
+tests/manifest_pinning.rs:1511 [test-only]
+tests/manifest_pinning.rs:1521 [test-only]
+tests/manifest_pinning.rs:1522 [test-only]
+tests/manifest_pinning.rs:1523 [test-only]
+tests/manifest_pinning.rs:1524 [test-only]
 tests/manifest_pinning.rs:1533 [test-only]
-tests/manifest_pinning.rs:1542 [test-only]
-tests/manifest_pinning.rs:1559 [test-only]
-tests/manifest_pinning.rs:1590 [test-only]
+tests/manifest_pinning.rs:1550 [test-only]
+tests/manifest_pinning.rs:1581 [test-only]
 tests/manifest_pinning.rs:1653 [test-only]
 tests/manifest_pinning.rs:2046 [test-caller]
 tests/manifest_pinning.rs:2047 [test-caller]
 tests/manifest_pinning.rs:2167 [test-only]
 tests/manifest_pinning.rs:2339 [test-only]
 tests/manifest_pinning.rs:2416 [test-only]
-tests/manifest_pinning.rs:458 [test-caller]
-tests/manifest_pinning.rs:465 [test-caller]
+tests/manifest_pinning.rs:461 [test-caller]
+tests/manifest_pinning.rs:468 [test-caller]
+tests/manifest_pinning/fixture_keys.rs:10 [test-caller]
 tests/output_recovery_process.rs:117 [test-only]
 tests/prearm_watch_intervals.rs:129 [test-caller]
 tests/prearm_watch_intervals.rs:611 [test-only]
@@ -1351,7 +1358,7 @@ tests/support/object_owner_fixture.rs:119 [test-only]
 | Site | Enclosing function | What it needs |
 |---|---|---|
 | `src/discovery/identity/manifest_pin.rs:155` | `open_manifest_locator` | Open-or-classify: `Stale` on missing, `Opened(file)` on success, `Fatal` message otherwise |
-| `src/discovery/identity/scanned_bind_modules.rs:723` | `pin_scanned_object_inner` | `open_object_errno` + `PinOutcome::for_open_object_error` (errno → handle-exhaustion wait; dead view → gone) |
+| `src/discovery/identity/scanned_bind_modules.rs:768` | `pin_scanned_object_inner` | `open_object_errno` + `PinOutcome::for_open_object_error` (errno → handle-exhaustion wait; dead view → gone) |
 | `src/discovery/scan/witness.rs:652` | `hint_identity` | `.ok()?` then `(ino, len)` of a `--module` hint |
 | `src/discovery/scan/witness.rs:708` | `hint_gate` | Open + `map_err` context for the inode-alias gate |
 | `src/discovery/scan/acquire.rs:1589` | `ProcScanIo::open_lower_candidate` | Return the open directly as `Result<File, String>` |
@@ -1367,8 +1374,8 @@ tests/support/object_owner_fixture.rs:119 [test-only]
 |---|---|---|
 | `src/cli.rs:1302` | `manifest_attested_paths` | `let Ok(file) else return Vec::new()` (fail-closed conflict check) |
 | `src/manifest_input.rs:26` | `read_manifest` | Open, then `fstat` length + `read_bounded` + UTF-8 |
-| `src/inspect_system/assemble.rs:368` | `read_count_manifest_file` | Open + budgeted manifest read |
-| `src/inspect_system/assemble.rs:403` | `count_manifest_objects_for_reservation` | `let Ok(file) else return 0` (advisory count) |
+| `src/inspect_system/assemble.rs:373` | `read_count_manifest_file` | Open + budgeted manifest read |
+| `src/inspect_system/assemble.rs:408` | `count_manifest_objects_for_reservation` | `let Ok(file) else return 0` (advisory count) |
 | `src/discovery/elf_needed.rs:538` | `analyze_executable` | FIFO-safe open + `identity_of` (dev, ino) check |
 | `src/discovery/elf_needed.rs:630` | learned-path check | Same open + identity check, boolean outcome |
 | `src/discovery/elf_needed.rs:778` | object analysis loop | Same, with `proof.clean = false` on refusal |
@@ -1403,9 +1410,9 @@ Mirror/delta rows for the read core (the bounded-read contract):
 The new functions are public with the identical reader seam
 (`FnMut(&File, &mut [u8], u64) -> io::Result<usize>`), so every
 existing reader closure (the `read_hash_chunk_with_resume` adapters at
-`src/discovery/identity/manifest_pin_read.rs:141/309`,
+`src/discovery/identity/manifest_pin_read.rs:143/311`,
 `src/discovery/identity/prearm_pin.rs:382`,
-`src/discovery/identity/scanned_bind_modules.rs:899`; the
+`src/discovery/identity/scanned_bind_modules.rs:941`; the
 `batch_byte_allowance` closures, `budgeted_reader_for` in
 `crates/discover/src/discover.rs`, `read_elf_snapshot_with` in
 `src/discovery/scan/cache.rs:26`, the fanotify pass-through) moves
@@ -1421,8 +1428,8 @@ bare donor-local in manifest):
 | `crates/discover/src/discover.rs:476,482` | Raw mapped-path bytes in unusable-mapping errors |
 | `crates/discover/src/discover.rs:2145,2162` | Raw interface/vendor names (`raw_name_hex` evidence) |
 | `crates/discover/src/discover.rs:2342` | Raw path bytes (`path_hex` evidence) |
-| `crates/manifest/src/identity.rs:301` | SHA-256 digest of the inspected bytes (donor-local call inside the `inspect_file*` composition) |
-| `crates/manifest/src/identity.rs:308` | GNU build-id bytes, same composition |
+| `crates/manifest/src/identity.rs:378` | SHA-256 digest of the inspected bytes (donor-local call inside the `inspect_file*` composition) |
+| `crates/manifest/src/identity.rs:335` | GNU build-id bytes, same composition |
 
 ### `ProbeBudget` / `UnboundedProbeBudget` (same names, shape `same`)
 
@@ -1460,7 +1467,7 @@ is public because the pin-then-replace proof needs it.
 | Site | What it needs |
 |---|---|
 | `src/discovery/identity/file_proofs_open.rs:36` | `open_view_rooted_object_cached`: `filesystem.open_mapped(path)` (target→host fallback, plain) |
-| `src/discovery/identity/scanned_bind_modules.rs:723` | `pin_scanned_object_inner`: `filesystem.open_mapped_object(...)` (target→host fallback, object) |
+| `src/discovery/identity/scanned_bind_modules.rs:776` | `pin_scanned_object_inner`: `filesystem.open_mapped_object(...)` (target→host fallback, object) |
 | `src/discovery/scan/acquire.rs:1138` | `ProcScanIo::open_mapped_object`: `filesystem.open_mapped_object(...)` (production `ScanIo`) |
 | `src/discovery/scan/bracket.rs:1239` | Scan pass via the `ScanIo` trait (dispatches to the above) |
 
@@ -1510,11 +1517,16 @@ the error type change. Production sites:
 | Site | Call | What it needs beyond bytes+digest |
 |---|---|---|
 | `src/fanotify.rs:300` | `inspect_file_with_reader_exporting(file, read_at, standard_function_names())` | `exports` for the entry-point proof |
-| `src/discovery/identity/manifest_pin_read.rs:141` | `inspect_file_with_reader_exporting` + resume reader | identity, exports, ranges, `function_starts` |
-| `src/discovery/identity/manifest_pin_read.rs:309` | same + batch-allowance reader | same |
+| `src/discovery/identity/manifest_pin_read.rs:143` | `inspect_file_with_reader_exporting` + resume reader | identity, exports, ranges, `function_starts` |
+| `src/discovery/identity/manifest_pin_read.rs:311` | same + batch-allowance reader | same |
 | `src/discovery/identity/prearm_pin.rs:382` | same + batch-allowance reader (phase 2) | same |
-| `src/discovery/identity/scanned_bind_modules.rs:899` | same + resume reader | same |
+| `src/discovery/identity/scanned_bind_modules.rs:941` | same + resume reader | same |
 | `crates/discover/src/discover.rs:817` | `inspect_file_with_reader_exporting(file, reader, &[])` | `.identity` only |
+
+The staged provider reader supplies its completed bytes and digest to
+`crates/manifest/src/identity.rs:372` from `elf/file_build/parse.rs:117`.
+It owns the continuation and uses `scan/cache/file_input/grant.rs:98,154`
+for one paid file operation per attempt. It keeps manifest batch reads separate.
 
 ## Everything else (machine-classified)
 
@@ -1548,7 +1560,7 @@ The scan covers all three ported implementations plus every raw
 open-family site:
 
 - Plain `O_PATH` pin + same-inode `/proc/self/fd` reopen:
-  `crates/manifest/src/identity.rs:230-264` (+ `:131-145` twin).
+  `crates/manifest/src/identity.rs:271-298` (object check at `:172-178`).
 - Rooted `openat2` (`RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS`) pin +
   same-inode reopen: `src/process/view_filesystem.rs:1126-1227`
   (entries `:955-976`).

@@ -359,8 +359,8 @@ the switch-over lane rules on each):
 | `crates/discover/src/discover.rs:1939` | `stable_selection_maps_with_probe` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `crates/discover/src/discover.rs:1949` | `stable_selection_maps_with_probe` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `crates/discover/src/maps.rs:7` | `<top>` | `exact:maps-reexport` | product (re-export re-points) | - | OUT | re-export of manifest maps |
-| `crates/manifest/src/identity.rs:1203` | `<top>` | `exact:maps-budget-types-def` | `maps_read::ProbeBudget` | - | IN | probe budget trait |
-| `crates/manifest/src/identity.rs:1219` | `<top>` | `exact:maps-budget-types-def` | `maps_read::UnboundedProbeBudget` | - | IN | maps-budget-types-def \| maps_read::* (same item) |
+| `crates/manifest/src/identity.rs:1200` | `<top>` | `exact:maps-budget-types-def` | `maps_read::ProbeBudget` | - | IN | probe budget trait |
+| `crates/manifest/src/identity.rs:1216` | `<top>` | `exact:maps-budget-types-def` | `maps_read::UnboundedProbeBudget` | - | IN | maps-budget-types-def \| maps_read::* (same item) |
 | `crates/manifest/src/identity/mapping.rs:91` | `kernel_maps_key_for` | `exact:read_self_maps_key_for` | `maps_read::read_self_maps_key_for` | - | IN | key read via the ported reader |
 | `crates/manifest/src/identity/mapping.rs:117` | `read_self_maps_key_for` | `exact:read_self_maps_key_for` | `maps_read::read_self_maps_key_for` | - | IN | stop-at-match key read over own maps |
 | `crates/manifest/src/identity/mapping.rs:119` | `read_self_maps_key_for` | `exact:read_self_maps_key_for_reader` | `maps_read::read_self_maps_key_for_reader` | - | IN | delegate to the reader core (part of the port) |
@@ -448,7 +448,7 @@ the switch-over lane rules on each):
 | `src/doctor.rs:1559` | `static_probe_anchor` | `exact:parse_maps` | `maps::parse_maps` | `parse_maps_matches_the_oracle:oracle::parse_maps:procfs::parse_maps` | IN | parse_maps \| maps::parse_maps |
 | `src/doctor.rs:1590` | `assess_target_readability` | `exact:parse_maps` | `maps::parse_maps` | `parse_maps_matches_the_oracle:oracle::parse_maps:procfs::parse_maps` | IN | parse_maps \| maps::parse_maps |
 | `src/doctor.rs:1591` | `assess_target_readability` | `exact:MapIndex::new` | `maps::MapIndex::new` | - | IN | MapIndex::new \| maps::MapIndex::new |
-| `src/inspect_system/assemble.rs:703` | `retain_refused_to_unselected` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
+| `src/inspect_system/assemble.rs:702` | `retain_refused_to_unselected` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `src/inspect_system/collect.rs:740` | `collect_members_identity` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `src/inventory/dashboard_run.rs:1896` | `module_json` | `exact:Device::from_kdev` | `maps::Device::from_kdev` | - | IN | Device::from_kdev \| maps::Device::from_kdev |
 | `src/inventory/present/rows.rs:441` | `unknown_exe_label` | `exact:Device::from_kdev` | `maps::Device::from_kdev` | - | IN | Device::from_kdev \| maps::Device::from_kdev |
@@ -463,7 +463,7 @@ the switch-over lane rules on each):
 |------|--------|------|---------------|------------|---------|-------|
 
 
-| `crates/manifest/src/identity.rs:200` | `fd_mount_id` | `exact:fd_mount_id` | `fdinfo::fdinfo_mnt_id_text` | `fdinfo_matches_strict_and_pins_the_trim_delta:oracle::fd_mount_id_text:fdinfofs::fdinfo_mnt_id_text` | IN | trim in-tree; strict target agrees on kernel text (delta D2) |
+| `crates/manifest/src/identity.rs:197` | `fd_mount_id` | `exact:fd_mount_id` | `fdinfo::fdinfo_mnt_id_text` | `fdinfo_matches_strict_and_pins_the_trim_delta:oracle::fd_mount_id_text:fdinfofs::fdinfo_mnt_id_text` | IN | trim in-tree; strict target agrees on kernel text (delta D2) |
 | `src/attach/prearm_witness.rs:680` | `calibration_backing_accepted_with` | `exact:upper_rooted_candidate_from_mountinfo` | `mountinfo::upper_rooted_candidate_from_mountinfo` | `pure_lookups_match_the_oracle:oracle_pure::upper_rooted_candidate_from_mountinfo:procfs::upper_rooted_candidate_from_mountinfo` | IN | upper_rooted_candidate_from_mountinfo \| mountinfo::upper_rooted_candidate_from_mountinfo |
 | `src/attach/prearm_witness.rs:691` | `calibration_backing_accepted_with` | `exact:lower_rooted_candidates_from_mountinfo` | `mountinfo::lower_rooted_candidates_from_mountinfo` | `pure_lookups_match_the_oracle:oracle_pure::lower_rooted_candidates_from_mountinfo:procfs::lower_rooted_candidates_from_mountinfo` | IN | lower_rooted_candidates_from_mountinfo \| mountinfo::lower_rooted_candidates_from_mountinfo |
 | `src/attach/prearm_witness.rs:906` | `start_with` | `exact:read_mountinfo` | `mountinfo::read_mountinfo` | - | IN | read_mountinfo \| mountinfo::read_mountinfo |
@@ -477,7 +477,7 @@ the switch-over lane rules on each):
 | `src/discovery/identity/file_proofs_open.rs:122` | `identity_in_cached_table` | `exact:read_mountinfo` | `mountinfo::read_mountinfo` | - | IN | read_mountinfo \| mountinfo::read_mountinfo |
 | `src/discovery/identity/file_proofs_open.rs:232` | `learned_retry_maps_key` | `exact:read_mountinfo` | `mountinfo::read_mountinfo` | - | IN | read_mountinfo \| mountinfo::read_mountinfo |
 | `src/discovery/identity/manifest_pin.rs:246` | `identity_of_in_loader_table_with_verifier` | `exact:read_mountinfo` | `mountinfo::read_mountinfo` | - | IN | read_mountinfo \| mountinfo::read_mountinfo |
-| `src/discovery/identity/manifest_pin_read.rs:262` | `pin_manifest_objects_with_read_policy` | `exact:read_mountinfo` | `mountinfo::read_mountinfo` | - | IN | read_mountinfo \| mountinfo::read_mountinfo |
+| `src/discovery/identity/manifest_pin_read.rs:264` | `pin_manifest_objects_with_read_policy` | `exact:read_mountinfo` | `mountinfo::read_mountinfo` | - | IN | read_mountinfo \| mountinfo::read_mountinfo |
 | `src/discovery/identity/prearm_pin.rs:21` | `read_mountinfo_for_prearm` | `exact:read_mountinfo` | `mountinfo::read_mountinfo` | - | IN | read_mountinfo \| mountinfo::read_mountinfo |
 | `src/discovery/identity/scanned_bind_modules.rs:749` | `pin_scanned_object_inner` | `exact:lower_candidates_from_mountinfo` | `mountinfo::lower_candidates_from_mountinfo` | `pure_lookups_match_the_oracle:oracle_pure::lower_candidates_from_mountinfo:procfs::lower_candidates_from_mountinfo` | IN | lower_candidates_from_mountinfo \| mountinfo::lower_candidates_from_mountinfo |
 | `src/discovery/scan/acquire.rs:13` | `<top>` | `exact:mountinfo-consts-def` | `mountinfo::MAX_MOUNTINFO_BYTES` | - | IN | bounds, strides, ceiling texts |
@@ -571,6 +571,8 @@ the switch-over lane rules on each):
 | `src/discovery/scan/bracket.rs:294` | `resume_view_exec` | `exact:LinkRead-variant` | `metered::LinkRead` | - | IN | LinkRead-variant \| metered::LinkRead |
 | `src/discovery/scan/bracket.rs:295` | `resume_view_exec` | `exact:LinkRead-variant` | `metered::LinkRead` | - | IN | LinkRead-variant \| metered::LinkRead |
 | `src/discovery/scan/cache.rs:1457` | `cursor_file_key_for` | `exact:metered-fstat` | `metered::fstat` | - | IN | metered-fstat \| metered::fstat |
+| `src/discovery/scan/cache/file_input/grant.rs:178` | `once` | `exact:pread_once` | `metered::pread_once` | - | IN | pread_once \| metered::pread_once |
+| `src/discovery/scan/cache/file_input/grant.rs:105` | `stamp` | `exact:metered-fstat` | `metered::fstat` | - | IN | metered-fstat \| metered::fstat |
 | `src/fanotify.rs:1924` | `read_mount_table` | `exact:MeteredFile-open` | `metered::MeteredFile::open` | - | IN | MeteredFile-open \| metered::MeteredFile::open/directory |
 | `src/process.rs:1148` | `metered_closing_proof` | `exact:stat_path` | `metered::stat_path` | - | IN | metered ns stat |
 | `src/process.rs:1154` | `metered_closing_proof` | `exact:Unproven-routing` | `metered::Unproven::entry_absent` | - | IN | Unproven-routing \| error::ProcError::entry_absent/denied |
@@ -581,60 +583,60 @@ the switch-over lane rules on each):
 | `src/process.rs:1398` | `metered_pid_generation` | `exact:metered_start_time` | `metered::metered_start_time` | - | IN | metered_start_time \| metered::metered_start_time |
 | `src/process.rs:1401` | `metered_pid_generation` | `exact:pid_absent` | `metered::pid_absent` | - | IN | pid_absent \| metered::pid_absent |
 | `src/process.rs:2087` | `metered_generation` | `exact:poll_ready_once` | `metered::poll_ready_once` | - | IN | poll_ready_once \| metered::poll_ready_once |
-| `src/process/metered_io.rs:144` | `native` | `exact:metered-native` | product dispatch dissolved into per-primitive errno handling; recording moves to cfg(test) hooks — no single replacement item | - | OUT | metered-native \| errno core inlined per primitive; recording via metered::syscall_test::issue |
-| `src/process/metered_io.rs:162` | `c_path` | `exact:c_path-def` | product private helper mirrored by the crate's private copy; not a switch-over site | - | OUT | c_path-def \| metered::c_path (private) |
-| `src/process/metered_io.rs:163` | `c_path` | `exact:Unproven-ctor` | `metered::Unproven` | - | IN | Unproven::invalid construction (part of the port) |
-| `src/process/metered_io.rs:188` | `open` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
-| `src/process/metered_io.rs:188` | `open` | `exact:metered-native` | `metered::MeteredFile::open` | - | IN | dispatch part of the ported open |
-| `src/process/metered_io.rs:209` | `directory` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
-| `src/process/metered_io.rs:209` | `directory` | `exact:metered-native` | `metered::MeteredFile::directory` | - | IN | dispatch part of the ported directory open |
-| `src/process/metered_io.rs:229` | `getdents` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
-| `src/process/metered_io.rs:229` | `getdents` | `exact:metered-native` | `metered::MeteredFile::getdents` | - | IN | dispatch part of the ported getdents |
-| `src/process/metered_io.rs:246` | `read` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
-| `src/process/metered_io.rs:246` | `read` | `exact:metered-native` | `metered::MeteredFile::read` | - | IN | dispatch part of the ported read |
-| `src/process/metered_io.rs:259` | `drop` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
-| `src/process/metered_io.rs:259` | `drop` | `exact:metered-native` | `metered::MeteredFile` | - | IN | close-on-drop part of the ported type |
-| `src/process/metered_io.rs:264` | `<top>` | `exact:MAX_ROW_BYTES-def` | `metered::MAX_ROW_BYTES` | - | IN | MAX_ROW_BYTES-def \| metered::MAX_ROW_BYTES |
-| `src/process/metered_io.rs:274` | `find_line` | `exact:find_line` | `metered::find_line` | - | IN | find_line \| metered::find_line |
-| `src/process/metered_io.rs:279` | `find_line` | `exact:MeteredFile-open` | `metered::MeteredFile::open` | - | IN | MeteredFile-open \| metered::MeteredFile::open/directory (part of the port) |
-| `src/process/metered_io.rs:303` | `find_line` | `exact:Unproven-ctor` | `metered::Unproven` | - | IN | Unproven::invalid construction (part of the port) |
-| `src/process/metered_io.rs:310` | `find_line` | `exact:Unproven-ctor` | `metered::Unproven` | - | IN | Unproven::invalid construction (part of the port) |
-| `src/process/metered_io.rs:326` | `find_line` | `exact:Unproven-ctor` | `metered::Unproven` | - | IN | Unproven::invalid construction (part of the port) |
-| `src/process/metered_io.rs:336` | `read_record` | `exact:read_record` | `metered::read_record` | - | IN | read_record \| metered::read_record |
-| `src/process/metered_io.rs:341` | `read_record` | `exact:MeteredFile-open` | `metered::MeteredFile::open` | - | IN | MeteredFile-open \| metered::MeteredFile::open/directory (part of the port) |
-| `src/process/metered_io.rs:356` | `read_record` | `exact:Unproven-ctor` | `metered::Unproven` | - | IN | Unproven::invalid construction (part of the port) |
-| `src/process/metered_io.rs:374` | `readlink_once` | `exact:readlink_once` | `metered::readlink_once` | - | IN | readlink_once \| metered::readlink_once |
-| `src/process/metered_io.rs:376` | `readlink_once` | `exact:LinkRead-variant` | `metered::LinkRead` | - | IN | LinkRead-variant \| metered::LinkRead (part of the port) |
-| `src/process/metered_io.rs:385` | `readlink_once` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
-| `src/process/metered_io.rs:385` | `readlink_once` | `exact:metered-native` | `metered::readlink_once` | - | IN | dispatch part of the port |
-| `src/process/metered_io.rs:389` | `readlink_once` | `exact:LinkRead-variant` | `metered::LinkRead` | - | IN | LinkRead-variant \| metered::LinkRead (part of the port) |
-| `src/process/metered_io.rs:393` | `readlink_once` | `exact:LinkRead-variant` | `metered::LinkRead` | - | IN | LinkRead-variant \| metered::LinkRead (part of the port) |
-| `src/process/metered_io.rs:396` | `readlink_once` | `exact:LinkRead-variant` | `metered::LinkRead` | - | IN | LinkRead-variant \| metered::LinkRead (part of the port) |
-| `src/process/metered_io.rs:402` | `poll_ready_once` | `exact:poll_ready_once` | `metered::poll_ready_once` | - | IN | poll_ready_once \| metered::poll_ready_once |
-| `src/process/metered_io.rs:416` | `poll_ready_once` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
-| `src/process/metered_io.rs:416` | `poll_ready_once` | `exact:metered-native` | `metered::poll_ready_once` | - | IN | dispatch part of the port |
-| `src/process/metered_io.rs:429` | `fstat` | `exact:metered-fstat` | `metered::fstat` | - | IN | metered-fstat \| metered::fstat |
-| `src/process/metered_io.rs:438` | `fstat` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
-| `src/process/metered_io.rs:438` | `fstat` | `exact:metered-native` | `metered::fstat` | - | IN | dispatch part of the port |
-| `src/process/metered_io.rs:450` | `pread_once` | `exact:pread_once` | `metered::pread_once` | - | IN | pread_once \| metered::pread_once |
-| `src/process/metered_io.rs:457` | `pread_once` | `exact:Unproven-ctor` | `metered::Unproven` | - | IN | Unproven::invalid construction (part of the port) |
-| `src/process/metered_io.rs:467` | `pread_once` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
-| `src/process/metered_io.rs:467` | `pread_once` | `exact:metered-native` | `metered::pread_once` | - | IN | dispatch part of the port |
-| `src/process/metered_io.rs:474` | `fstatfs` | `exact:fstatfs` | `metered::fstatfs` | - | IN | fstatfs \| metered::fstatfs |
-| `src/process/metered_io.rs:483` | `fstatfs` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
-| `src/process/metered_io.rs:483` | `fstatfs` | `exact:metered-native` | `metered::fstatfs` | - | IN | dispatch part of the port |
-| `src/process/metered_io.rs:494` | `stat_path` | `exact:stat_path` | `metered::stat_path` | - | IN | stat_path \| metered::stat_path |
-| `src/process/metered_io.rs:505` | `stat_path` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
-| `src/process/metered_io.rs:505` | `stat_path` | `exact:metered-native` | `metered::stat_path` | - | IN | dispatch part of the port |
-| `src/process/metered_io.rs:529` | `<top>` | `exact:Statx-def` | `metered::Statx` | - | IN | Statx-def \| metered::Statx |
-| `src/process/metered_io.rs:555` | `statx_path` | `exact:statx_path` | `metered::statx_path` | - | IN | statx_path \| metered::statx_path |
-| `src/process/metered_io.rs:568` | `statx_path` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
-| `src/process/metered_io.rs:568` | `statx_path` | `exact:metered-native` | `metered::statx_path` | - | IN | dispatch part of the port |
-| `src/process/metered_io.rs:587` | `dirent_names` | `exact:dirent_names` | `metered::dirent_names` | - | IN | dirent_names \| metered::dirent_names |
-| `src/process/metered_io.rs:613` | `pid_absent` | `exact:pid_absent` | `metered::pid_absent` | - | IN | pid_absent \| metered::pid_absent |
-| `src/process/metered_io.rs:618` | `pid_absent` | `exact:Unproven-ctor` | `metered::Unproven` | - | IN | Unproven::invalid construction (part of the port) |
-| `src/process/metered_io.rs:624` | `pid_absent` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
-| `src/process/metered_io.rs:624` | `pid_absent` | `exact:metered-native` | `metered::pid_absent` | - | IN | dispatch part of the port |
+| `src/process/metered_io.rs:177` | `native` | `exact:metered-native` | product dispatch dissolved into per-primitive errno handling; recording moves to cfg(test) hooks — no single replacement item | - | OUT | metered-native \| errno core inlined per primitive; recording via metered::syscall_test::issue |
+| `src/process/metered_io.rs:195` | `c_path` | `exact:c_path-def` | product private helper mirrored by the crate's private copy; not a switch-over site | - | OUT | c_path-def \| metered::c_path (private) |
+| `src/process/metered_io.rs:196` | `c_path` | `exact:Unproven-ctor` | `metered::Unproven` | - | IN | Unproven::invalid construction (part of the port) |
+| `src/process/metered_io.rs:221` | `open` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
+| `src/process/metered_io.rs:221` | `open` | `exact:metered-native` | `metered::MeteredFile::open` | - | IN | dispatch part of the ported open |
+| `src/process/metered_io.rs:242` | `directory` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
+| `src/process/metered_io.rs:242` | `directory` | `exact:metered-native` | `metered::MeteredFile::directory` | - | IN | dispatch part of the ported directory open |
+| `src/process/metered_io.rs:262` | `getdents` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
+| `src/process/metered_io.rs:262` | `getdents` | `exact:metered-native` | `metered::MeteredFile::getdents` | - | IN | dispatch part of the ported getdents |
+| `src/process/metered_io.rs:279` | `read` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
+| `src/process/metered_io.rs:279` | `read` | `exact:metered-native` | `metered::MeteredFile::read` | - | IN | dispatch part of the ported read |
+| `src/process/metered_io.rs:292` | `drop` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
+| `src/process/metered_io.rs:292` | `drop` | `exact:metered-native` | `metered::MeteredFile` | - | IN | close-on-drop part of the ported type |
+| `src/process/metered_io.rs:297` | `<top>` | `exact:MAX_ROW_BYTES-def` | `metered::MAX_ROW_BYTES` | - | IN | MAX_ROW_BYTES-def \| metered::MAX_ROW_BYTES |
+| `src/process/metered_io.rs:307` | `find_line` | `exact:find_line` | `metered::find_line` | - | IN | find_line \| metered::find_line |
+| `src/process/metered_io.rs:312` | `find_line` | `exact:MeteredFile-open` | `metered::MeteredFile::open` | - | IN | MeteredFile-open \| metered::MeteredFile::open/directory (part of the port) |
+| `src/process/metered_io.rs:336` | `find_line` | `exact:Unproven-ctor` | `metered::Unproven` | - | IN | Unproven::invalid construction (part of the port) |
+| `src/process/metered_io.rs:343` | `find_line` | `exact:Unproven-ctor` | `metered::Unproven` | - | IN | Unproven::invalid construction (part of the port) |
+| `src/process/metered_io.rs:359` | `find_line` | `exact:Unproven-ctor` | `metered::Unproven` | - | IN | Unproven::invalid construction (part of the port) |
+| `src/process/metered_io.rs:369` | `read_record` | `exact:read_record` | `metered::read_record` | - | IN | read_record \| metered::read_record |
+| `src/process/metered_io.rs:374` | `read_record` | `exact:MeteredFile-open` | `metered::MeteredFile::open` | - | IN | MeteredFile-open \| metered::MeteredFile::open/directory (part of the port) |
+| `src/process/metered_io.rs:389` | `read_record` | `exact:Unproven-ctor` | `metered::Unproven` | - | IN | Unproven::invalid construction (part of the port) |
+| `src/process/metered_io.rs:407` | `readlink_once` | `exact:readlink_once` | `metered::readlink_once` | - | IN | readlink_once \| metered::readlink_once |
+| `src/process/metered_io.rs:409` | `readlink_once` | `exact:LinkRead-variant` | `metered::LinkRead` | - | IN | LinkRead-variant \| metered::LinkRead (part of the port) |
+| `src/process/metered_io.rs:418` | `readlink_once` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
+| `src/process/metered_io.rs:418` | `readlink_once` | `exact:metered-native` | `metered::readlink_once` | - | IN | dispatch part of the port |
+| `src/process/metered_io.rs:422` | `readlink_once` | `exact:LinkRead-variant` | `metered::LinkRead` | - | IN | LinkRead-variant \| metered::LinkRead (part of the port) |
+| `src/process/metered_io.rs:426` | `readlink_once` | `exact:LinkRead-variant` | `metered::LinkRead` | - | IN | LinkRead-variant \| metered::LinkRead (part of the port) |
+| `src/process/metered_io.rs:429` | `readlink_once` | `exact:LinkRead-variant` | `metered::LinkRead` | - | IN | LinkRead-variant \| metered::LinkRead (part of the port) |
+| `src/process/metered_io.rs:435` | `poll_ready_once` | `exact:poll_ready_once` | `metered::poll_ready_once` | - | IN | poll_ready_once \| metered::poll_ready_once |
+| `src/process/metered_io.rs:449` | `poll_ready_once` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
+| `src/process/metered_io.rs:449` | `poll_ready_once` | `exact:metered-native` | `metered::poll_ready_once` | - | IN | dispatch part of the port |
+| `src/process/metered_io.rs:462` | `fstat` | `exact:metered-fstat` | `metered::fstat` | - | IN | metered-fstat \| metered::fstat |
+| `src/process/metered_io.rs:471` | `fstat` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
+| `src/process/metered_io.rs:471` | `fstat` | `exact:metered-native` | `metered::fstat` | - | IN | dispatch part of the port |
+| `src/process/metered_io.rs:483` | `pread_once` | `exact:pread_once` | `metered::pread_once` | - | IN | pread_once \| metered::pread_once |
+| `src/process/metered_io.rs:490` | `pread_once` | `exact:Unproven-ctor` | `metered::Unproven` | - | IN | Unproven::invalid construction (part of the port) |
+| `src/process/metered_io.rs:500` | `pread_once` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
+| `src/process/metered_io.rs:500` | `pread_once` | `exact:metered-native` | `metered::pread_once` | - | IN | dispatch part of the port |
+| `src/process/metered_io.rs:517` | `fstatfs` | `exact:fstatfs` | `metered::fstatfs` | - | IN | fstatfs \| metered::fstatfs |
+| `src/process/metered_io.rs:526` | `fstatfs` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
+| `src/process/metered_io.rs:526` | `fstatfs` | `exact:metered-native` | `metered::fstatfs` | - | IN | dispatch part of the port |
+| `src/process/metered_io.rs:537` | `stat_path` | `exact:stat_path` | `metered::stat_path` | - | IN | stat_path \| metered::stat_path |
+| `src/process/metered_io.rs:548` | `stat_path` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
+| `src/process/metered_io.rs:548` | `stat_path` | `exact:metered-native` | `metered::stat_path` | - | IN | dispatch part of the port |
+| `src/process/metered_io.rs:572` | `<top>` | `exact:Statx-def` | `metered::Statx` | - | IN | Statx-def \| metered::Statx |
+| `src/process/metered_io.rs:598` | `statx_path` | `exact:statx_path` | `metered::statx_path` | - | IN | statx_path \| metered::statx_path |
+| `src/process/metered_io.rs:611` | `statx_path` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
+| `src/process/metered_io.rs:611` | `statx_path` | `exact:metered-native` | `metered::statx_path` | - | IN | dispatch part of the port |
+| `src/process/metered_io.rs:630` | `dirent_names` | `exact:dirent_names` | `metered::dirent_names` | - | IN | dirent_names \| metered::dirent_names |
+| `src/process/metered_io.rs:656` | `pid_absent` | `exact:pid_absent` | `metered::pid_absent` | - | IN | pid_absent \| metered::pid_absent |
+| `src/process/metered_io.rs:661` | `pid_absent` | `exact:Unproven-ctor` | `metered::Unproven` | - | IN | Unproven::invalid construction (part of the port) |
+| `src/process/metered_io.rs:667` | `pid_absent` | `exact:NativeOp-variant` | `metered::NativeOp` | - | IN | NativeOp-variant \| metered::NativeOp (part of the port) |
+| `src/process/metered_io.rs:667` | `pid_absent` | `exact:metered-native` | `metered::pid_absent` | - | IN | dispatch part of the port |
 | `src/process/view_filesystem.rs:241` | `metered_task_ids` | `exact:MeteredFile-open` | `metered::MeteredFile::directory` | - | IN | MeteredFile::directory of task dir |
 | `src/process/view_filesystem.rs:270` | `metered_task_ids` | `exact:dirent_names` | `metered::dirent_names` | - | IN | dirent_names \| metered::dirent_names |
 | `src/process/view_filesystem.rs:379` | `metered_cold_closing_proof` | `exact:stat_path` | `metered::stat_path` | - | IN | stat_path \| metered::stat_path |
@@ -645,8 +647,8 @@ the switch-over lane rules on each):
 | Site | Symbol | Kind | Target-or-owner | Test-or-dash | IN-or-OUT | Notes |
 |------|--------|------|---------------|------------|---------|-------|
 
-| `crates/manifest/src/identity.rs:207` | `fd_mount_id` | `exact:fdinfo-mntid-strict` | `fdinfo::fdinfo_mnt_id_text` | `fdinfo_matches_strict_and_pins_the_trim_delta:oracle::fd_mount_id_text:fdinfofs::fdinfo_mnt_id_text` | IN | fdinfo-mntid-strict \| fdinfo::fdinfo_mnt_id_text |
-| `crates/manifest/src/identity.rs:225` | `mapping_file_key_in_mountinfo` | `exact:fd_mount_id` | `fdinfo::fdinfo_mnt_id_text` | `fdinfo_matches_strict_and_pins_the_trim_delta:oracle::fd_mount_id_text:fdinfofs::fdinfo_mnt_id_text` | IN | trim call; strict target agrees on kernel text (delta D2) |
+| `crates/manifest/src/identity.rs:204` | `fd_mount_id` | `exact:fdinfo-mntid-strict` | `fdinfo::fdinfo_mnt_id_text` | `fdinfo_matches_strict_and_pins_the_trim_delta:oracle::fd_mount_id_text:fdinfofs::fdinfo_mnt_id_text` | IN | fdinfo-mntid-strict \| fdinfo::fdinfo_mnt_id_text |
+| `crates/manifest/src/identity.rs:222` | `mapping_file_key_in_mountinfo` | `exact:fd_mount_id` | `fdinfo::fdinfo_mnt_id_text` | `fdinfo_matches_strict_and_pins_the_trim_delta:oracle::fd_mount_id_text:fdinfofs::fdinfo_mnt_id_text` | IN | trim call; strict target agrees on kernel text (delta D2) |
 | `crates/shared/scopekit-cgroup/oracle/src/mem_area.rs:313` | `run_retained` | `exact:cgroup-0sep` | cgroup oracle fixture synthetic cgroup text (stays in oracle harness) | - | OUT | cgroup-0sep \| oracle fixture write |
 | `src/app_hint.rs:574` | `cgroup_hint` | `exact:cgroup-0sep` | `cgroup::cgroup_v2_path` | `cgroup_bounded_shape_matches_and_agrees_unbounded_when_small:oracle::cgroup_v2_line:cgroupfs::cgroup_v2_path` | IN | first `0::` line, verbatim |
 | `src/app_hint.rs:762` | `read_cgroup_text` | `exact:read_cgroup_text` | `cgroup::read_cgroup_text` | - | IN | `take(65536)` bounded text; restructured pid-based to reader-based |
@@ -765,17 +767,17 @@ owning lane with a reason.
 | `crates/discover/src/main.rs:602` | `write_private_atomically_with` | `call:libc-fstat:unknown` | product discover-private fd/plumbing (temp-file fstat) | - | OUT |  |
 | `crates/discover/src/main.rs:625` | `write_private_atomically_with` | `call:libc-renameat:unknown` | product discover-private atomic rename (mutation, never a read) | - | OUT |  |
 | `crates/discover/src/main.rs:640` | `write_private_atomically_with` | `call:libc-unlinkat:unknown` | product discover-private temp cleanup (mutation, never a read) | - | OUT |  |
-| `crates/manifest/src/elf_rawscan.rs:140` | `raw_scan_facts_from_bytes_with_names` | `call:opaque:unknown` | product ELF metadata template over parsed bytes | - | OUT | macro_rules template; `metadata` is an in-memory binding, never fs::metadata (opaque, judged by reading the template) |
-| `crates/manifest/src/identity.rs:103` | `identify` | `call:open_object:unknown` | product object open via staying wrapper | - | OUT |  |
-| `crates/manifest/src/identity.rs:169` | `open_object` | `call:open_object_errno:unknown` | product manifest object open via staying wrapper | - | OUT | inner call of staying wrapper open_object |
-| `crates/manifest/src/identity.rs:176` | `open_object_errno` | `call:open_regular_errno:unknown` | product manifest object open via staying wrapper | - | OUT | inner call of staying delegator open_object_errno |
-| `crates/manifest/src/identity.rs:189` | `mapping_file_key` | `call:read_to_string:literal` | `mountinfo::read_mountinfo` | - | IN | mountinfo text read switches to the bounded crate reader; custom mapping-key parse stays |
-| `crates/manifest/src/identity.rs:203` | `fd_mount_id` | `call:read_to_string:literal` | product fdinfo text read stays; strict parse switches (exact row) | - | OUT |  |
-| `crates/manifest/src/identity.rs:268` | `open_regular` | `call:open_regular_errno:unknown` | product manifest object open via staying wrapper | - | OUT | inner call of staying delegator open_regular |
-| `crates/manifest/src/identity.rs:278` | `open_regular_errno` | `call:open:unknown` | product plain path open inside staying wrapper open_regular_errno | - | OUT |  |
-| `crates/manifest/src/identity.rs:287` | `open_regular_errno` | `call:is_file:unknown` | heldfile regularity check inside heldfile-lane opener (pure FileType predicate, no I/O) | - | OUT |  |
-| `crates/manifest/src/identity.rs:296` | `open_regular_errno` | `call:open:literal` | heldfile pinned-fd reopen is heldfile-lane mechanism | - | OUT |  |
-| `crates/manifest/src/identity.rs:591` | `inspect_file_with_reader_bounded` | `call:is_file:unknown` | product object regularity gate (pure FileType predicate on held metadata, no I/O) | - | OUT |  |
+| `crates/manifest/src/elf_rawscan.rs:154` | `raw_scan_facts_from_bytes_with_names` | `call:opaque:unknown` | product ELF metadata template over parsed bytes | - | OUT | macro_rules template; `metadata` is an in-memory binding, never fs::metadata (opaque, judged by reading the template) |
+| `crates/manifest/src/identity.rs:100` | `identify` | `call:open_object:unknown` | product object open via staying wrapper | - | OUT |  |
+| `crates/manifest/src/identity.rs:166` | `open_object` | `call:open_object_errno:unknown` | product manifest object open via staying wrapper | - | OUT | inner call of staying wrapper open_object |
+| `crates/manifest/src/identity.rs:173` | `open_object_errno` | `call:open_regular_errno:unknown` | product manifest object open via staying wrapper | - | OUT | inner call of staying delegator open_object_errno |
+| `crates/manifest/src/identity.rs:186` | `mapping_file_key` | `call:read_to_string:literal` | `mountinfo::read_mountinfo` | - | IN | mountinfo text read switches to the bounded crate reader; custom mapping-key parse stays |
+| `crates/manifest/src/identity.rs:200` | `fd_mount_id` | `call:read_to_string:literal` | product fdinfo text read stays; strict parse switches (exact row) | - | OUT |  |
+| `crates/manifest/src/identity.rs:265` | `open_regular` | `call:open_regular_errno:unknown` | product manifest object open via staying wrapper | - | OUT | inner call of staying delegator open_regular |
+| `crates/manifest/src/identity.rs:275` | `open_regular_errno` | `call:open:unknown` | product plain path open inside staying wrapper open_regular_errno | - | OUT |  |
+| `crates/manifest/src/identity.rs:284` | `open_regular_errno` | `call:is_file:unknown` | heldfile regularity check inside heldfile-lane opener (pure FileType predicate, no I/O) | - | OUT |  |
+| `crates/manifest/src/identity.rs:293` | `open_regular_errno` | `call:open:literal` | heldfile pinned-fd reopen is heldfile-lane mechanism | - | OUT |  |
+| `crates/manifest/src/identity.rs:588` | `inspect_file_with_reader_bounded` | `call:is_file:unknown` | product object regularity gate (pure FileType predicate on held metadata, no I/O) | - | OUT |  |
 | `crates/manifest/src/identity/mapping.rs:26` | `fd_fstatfs_type` | `call:libc-fstatfs:unknown` | identity overlay fstype check; identity lane | - | OUT | fail-closed overlay question via the held fd |
 | `crates/manifest/src/identity/mapping.rs:73` | `kernel_maps_key_for` | `call:libc-sysconf:unknown` | identity system configuration query, no file contact; identity lane | - | OUT |  |
 | `crates/manifest/src/identity/mapping.rs:78` | `kernel_maps_key_for` | `call:libc-mmap:unknown` | identity maps-key file mapping (MAP_PRIVATE off held fd); identity lane | - | OUT |  |
@@ -1112,10 +1114,10 @@ owning lane with a reason.
 | `src/discovery/identity/manifest_pin.rs:156` | `open_manifest_locator` | `call:try_exists:unknown` | product manifest locator existence probe via staying wrapper | - | OUT |  |
 | `src/discovery/identity/manifest_pin.rs:169` | `open_manifest_locator` | `call:open_object:unknown` | product inner call of staying wrapper open_manifest_locator | - | OUT |  |
 | `src/discovery/identity/manifest_pin.rs:244` | `identity_of_in_loader_table_with_verifier` | `call:File-open:literal` | product mountinfo open stays; caller served | - | OUT |  |
-| `src/discovery/identity/manifest_pin_read.rs:205` | `pin_manifest_objects_with_read_policy` | `call:try_exists:bound` | product manifest pin existence probe | - | OUT |  |
-| `src/discovery/identity/manifest_pin_read.rs:221` | `pin_manifest_objects_with_read_policy` | `call:open_manifest_locator:bound` | product locator open via staying wrapper | - | OUT |  |
-| `src/discovery/identity/manifest_pin_read.rs:233` | `pin_manifest_objects_with_read_policy` | `call:open_manifest_locator:bound` | product locator open via staying wrapper | - | OUT |  |
-| `src/discovery/identity/manifest_pin_read.rs:260` | `pin_manifest_objects_with_read_policy` | `call:File-open:literal` | product mountinfo open stays; callers served | - | OUT |  |
+| `src/discovery/identity/manifest_pin_read.rs:207` | `pin_manifest_objects_with_read_policy` | `call:try_exists:bound` | product manifest pin existence probe | - | OUT |  |
+| `src/discovery/identity/manifest_pin_read.rs:223` | `pin_manifest_objects_with_read_policy` | `call:open_manifest_locator:bound` | product locator open via staying wrapper | - | OUT |  |
+| `src/discovery/identity/manifest_pin_read.rs:235` | `pin_manifest_objects_with_read_policy` | `call:open_manifest_locator:bound` | product locator open via staying wrapper | - | OUT |  |
+| `src/discovery/identity/manifest_pin_read.rs:262` | `pin_manifest_objects_with_read_policy` | `call:File-open:literal` | product mountinfo open stays; callers served | - | OUT |  |
 | `src/discovery/identity/pins_table.rs:32` | `pin_of_fd` | `call:libc-fstat:unknown` | identity identity pin from held fd; identity lane | - | OUT |  |
 | `src/discovery/identity/prearm_pin.rs:313` | `prove_prearm_requests_in_views` | `call:open_manifest_locator:unknown` | product locator open via staying wrapper | - | OUT |  |
 | `src/discovery/identity/prearm_pin.rs:325` | `prove_prearm_requests_in_views` | `call:open_manifest_locator:unknown` | product locator open via staying wrapper | - | OUT |  |
@@ -1173,12 +1175,12 @@ owning lane with a reason.
 | `src/discovery/scan/bracket.rs:216` | `startup_exclude_conflict` | `call:canonicalize:unknown` | product startup exclude checks | - | OUT |  |
 | `src/discovery/scan/bracket.rs:293` | `resume_view_exec` | `call:unresolved:unknown` | product exe-link read seam | - | OUT | injected `read` FnOnce param returning LinkRead (unresolved, rowed fail-closed); target proven at the seam callers |
 | `src/discovery/scan/bracket.rs:971` | `scan_view_examined_mode` | `call:metadata:unknown` | product examined-mode check | - | OUT |  |
-| `src/discovery/scan/cache.rs:285` | `preopen_target_fs` | `call:libc-statfs:unknown` | product preopen fs-magic gate | - | OUT |  |
-| `src/discovery/scan/cache.rs:296` | `preopen_target_fs` | `call:libc-statvfs:unknown` | product preopen read-only gate | - | OUT |  |
-| `src/discovery/scan/cache.rs:314` | `preopen_same_mount_ns` | `call:metadata:literal` | product identity numbering | - | OUT |  |
-| `src/discovery/scan/cache.rs:327` | `preopen_roots_match` | `call:metadata:unknown` | product preopen root checks | - | OUT |  |
-| `src/discovery/scan/cache.rs:328` | `preopen_roots_match` | `call:metadata:unknown` | product preopen root checks | - | OUT |  |
-| `src/discovery/scan/cache.rs:469` | `preopen_consult` | `call:metadata:unknown` | product preopen root checks | - | OUT |  |
+| `src/discovery/scan/cache.rs:288` | `preopen_target_fs` | `call:libc-statfs:unknown` | product preopen fs-magic gate | - | OUT |  |
+| `src/discovery/scan/cache.rs:299` | `preopen_target_fs` | `call:libc-statvfs:unknown` | product preopen read-only gate | - | OUT |  |
+| `src/discovery/scan/cache.rs:317` | `preopen_same_mount_ns` | `call:metadata:literal` | product identity numbering | - | OUT |  |
+| `src/discovery/scan/cache.rs:330` | `preopen_roots_match` | `call:metadata:unknown` | product preopen root checks | - | OUT |  |
+| `src/discovery/scan/cache.rs:331` | `preopen_roots_match` | `call:metadata:unknown` | product preopen root checks | - | OUT |  |
+| `src/discovery/scan/cache.rs:472` | `preopen_consult` | `call:metadata:unknown` | product preopen root checks | - | OUT |  |
 | `src/discovery/scan/witness.rs:367` | `target_maps_now_empty` | `call:File-open:literal` | product one-byte maps emptiness probe stays; no crate equivalent | - | OUT |  |
 | `src/discovery/scan/witness.rs:524` | `map_files_open_proven` | `call:is_file:unknown` | identity map_files regularity gate; identity lane (pure predicate on held metadata, no I/O) | - | OUT |  |
 | `src/discovery/scan/witness.rs:653` | `hint_identity` | `call:open_object:unknown` | product object open via staying wrapper | - | OUT |  |
@@ -1308,8 +1310,8 @@ owning lane with a reason.
 | `src/inspect_system/identity.rs:599` | `create_at` | `call:libc-rmdir:unknown` | product output-staging directory plumbing (mutation, never a read) | - | OUT |  |
 | `src/inspect_system/identity.rs:629` | `owns` | `call:libc-lstat:unknown` | product output-staging ownership check (lstat identity compare) | - | OUT |  |
 | `src/inspect_system/identity.rs:661` | `drop` | `call:libc-unlinkat:unknown` | product output-staging entry cleanup (mutation, never a read) | - | OUT |  |
-| `src/inspect_system/inventory_cgroup.rs:1129` | `collect_with` | `call:File-open:literal` | product census closures | - | OUT |  |
-| `src/inspect_system/inventory_cgroup.rs:1144` | `collect_with` | `call:read_to_string:literal` | product census closures | - | OUT |  |
+| `src/inspect_system/inventory_cgroup.rs:1119` | `collect_with` | `call:File-open:literal` | product census closures | - | OUT |  |
+| `src/inspect_system/inventory_cgroup.rs:1134` | `collect_with` | `call:read_to_string:literal` | product census closures | - | OUT |  |
 | `src/inventory/cbom/input.rs:40` | `read_input` | `call:read_bounded_value:unknown` | product input value via staying wrapper read_bounded_value | - | OUT |  |
 | `src/inventory/cbom/mod.rs:176` | `check_output_alias` | `call:metadata:unknown` | product output bookkeeping | - | OUT |  |
 | `src/inventory/dashboard.rs:336` | `from_fd` | `call:libc-ioctl:unknown` | product terminal-size query on held fd (TIOCGWINSZ) | - | OUT |  |
@@ -1461,21 +1463,21 @@ owning lane with a reason.
 | `src/process/leader_exit.rs:525` | `read_relative_io` | `call:libc-openat:unknown` | `proc_dir::read_limited_text` | - | IN | part of the port |
 | `src/process/leader_exit.rs:548` | `open_task_dir` | `call:libc-openat:unknown` | `proc_dir::ProcDir::open_entry` | - | IN | task-dir open without O_DIRECTORY; faithful flags (SERVED) |
 | `src/process/leader_exit.rs:602` | `open_member` | `call:open_task_dir:wrapper` | product task dir open via staying wrapper | - | OUT |  |
-| `src/process/metered_io.rs:189` | `open` | `call:libc-open:unknown` | `metered::MeteredFile::open` | - | IN | part of the port |
-| `src/process/metered_io.rs:210` | `directory` | `call:libc-open:unknown` | `metered::MeteredFile::directory` | - | IN | part of the port |
-| `src/process/metered_io.rs:230` | `getdents` | `call:libc-syscall-getdents64:unknown` | `metered::MeteredFile::getdents` | - | IN | part of the port |
-| `src/process/metered_io.rs:247` | `read` | `call:libc-read:unknown` | product held-fd read (metered native) | - | OUT |  |
-| `src/process/metered_io.rs:259` | `drop` | `call:libc-close:unknown` | product held-fd close (metered native) | - | OUT |  |
-| `src/process/metered_io.rs:386` | `readlink_once` | `call:libc-readlink:unknown` | `metered::readlink_once` | - | IN | part of the port |
-| `src/process/metered_io.rs:417` | `poll_ready_once` | `call:libc-poll:unknown` | product readiness poll (metered native) | - | OUT |  |
-| `src/process/metered_io.rs:439` | `fstat` | `call:libc-fstat:unknown` | `metered::fstat` | - | IN | part of the port |
-| `src/process/metered_io.rs:456` | `pread_once` | `call:libc-off_t-try_from:unknown` | product integer conversion, no syscall | - | OUT |  |
-| `src/process/metered_io.rs:468` | `pread_once` | `call:libc-pread:unknown` | `metered::pread_once` | - | IN | part of the port |
-| `src/process/metered_io.rs:484` | `fstatfs` | `call:libc-fstatfs:unknown` | `metered::fstatfs` | - | IN | part of the port |
-| `src/process/metered_io.rs:506` | `stat_path` | `call:libc-stat:unknown` | `metered::stat_path` | - | IN | part of the port |
-| `src/process/metered_io.rs:569` | `statx_path` | `call:libc-syscall-statx:unknown` | `metered::statx_path` | - | IN | part of the port |
-| `src/process/metered_io.rs:614` | `pid_absent` | `call:libc-pid_t-try_from:unknown` | product integer conversion, no syscall | - | OUT |  |
-| `src/process/metered_io.rs:624` | `pid_absent` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
+| `src/process/metered_io.rs:222` | `open` | `call:libc-open:unknown` | `metered::MeteredFile::open` | - | IN | part of the port |
+| `src/process/metered_io.rs:243` | `directory` | `call:libc-open:unknown` | `metered::MeteredFile::directory` | - | IN | part of the port |
+| `src/process/metered_io.rs:263` | `getdents` | `call:libc-syscall-getdents64:unknown` | `metered::MeteredFile::getdents` | - | IN | part of the port |
+| `src/process/metered_io.rs:280` | `read` | `call:libc-read:unknown` | product held-fd read (metered native) | - | OUT |  |
+| `src/process/metered_io.rs:292` | `drop` | `call:libc-close:unknown` | product held-fd close (metered native) | - | OUT |  |
+| `src/process/metered_io.rs:419` | `readlink_once` | `call:libc-readlink:unknown` | `metered::readlink_once` | - | IN | part of the port |
+| `src/process/metered_io.rs:450` | `poll_ready_once` | `call:libc-poll:unknown` | product readiness poll (metered native) | - | OUT |  |
+| `src/process/metered_io.rs:472` | `fstat` | `call:libc-fstat:unknown` | `metered::fstat` | - | IN | part of the port |
+| `src/process/metered_io.rs:489` | `pread_once` | `call:libc-off_t-try_from:unknown` | product integer conversion, no syscall | - | OUT |  |
+| `src/process/metered_io.rs:505` | `pread_once` | `call:libc-pread:unknown` | `metered::pread_once` | - | IN | part of the port |
+| `src/process/metered_io.rs:527` | `fstatfs` | `call:libc-fstatfs:unknown` | `metered::fstatfs` | - | IN | part of the port |
+| `src/process/metered_io.rs:549` | `stat_path` | `call:libc-stat:unknown` | `metered::stat_path` | - | IN | part of the port |
+| `src/process/metered_io.rs:612` | `statx_path` | `call:libc-syscall-statx:unknown` | `metered::statx_path` | - | IN | part of the port |
+| `src/process/metered_io.rs:657` | `pid_absent` | `call:libc-pid_t-try_from:unknown` | product integer conversion, no syscall | - | OUT |  |
+| `src/process/metered_io.rs:667` | `pid_absent` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
 | `src/process/view_filesystem.rs:67` | `snapshot_leader_is_zombie` | `call:File-open:literal` | product advisory stat open+read stays; framing switches (exact row) | - | OUT |  |
 | `src/process/view_filesystem.rs:89` | `with_cold_snapshot_filesystem` | `call:unresolved:unknown` | product pidfd custody opener | - | OUT | glob-imported PidPin::open root (unresolved, rowed fail-closed); pid custody open stays, no pidfd port |
 | `src/process/view_filesystem.rs:92` | `with_cold_snapshot_filesystem` | `call:unresolved:unknown` | product cold-snapshot filesystem probe | - | OUT | param closure shadows the read name (ambiguous resolution, rowed fail-closed); calls the injected reader |
@@ -1707,9 +1709,9 @@ owning lane with a reason.
 | `crates/manifest/src/elf_snapshot.rs:327` | `read_bounded` | `call:read_retained:wrapper` | elf bounded-retention entry over the held file; elf lane composition stays | - | OUT | ElfSnapshot retained-bytes entry, not the process read_retained wrapper |
 | `crates/manifest/src/elf_snapshot.rs:344` | `read_retained` | `call:is_file:unknown` | elf retained-read regularity gate (pure FileType predicate on held metadata, no I/O) | - | OUT |  |
 | `crates/manifest/src/elf_tables.rs:923` | `entry_file_offset` | `call:read_retained:wrapper` | elf entry-offset snapshot over the held file; elf lane composition stays | - | OUT |  |
-| `crates/manifest/src/identity.rs:968` | `read_object_bytes_capped_inner` | `call:is_file:unknown` | product object regularity gate (pure FileType predicate on held metadata, no I/O) | - | OUT |  |
-| `crates/manifest/src/identity.rs:1103` | `read_object_bytes_with_inner` | `call:is_file:unknown` | product object regularity gate (pure FileType predicate on held metadata, no I/O) | - | OUT |  |
-| `crates/manifest/src/ranged.rs:323` | `open` | `call:is_file:unknown` | elf ranged-open regularity gate (pure FileType predicate on held metadata, no I/O) | - | OUT |  |
+| `crates/manifest/src/identity.rs:965` | `read_object_bytes_capped_inner` | `call:is_file:unknown` | product object regularity gate (pure FileType predicate on held metadata, no I/O) | - | OUT |  |
+| `crates/manifest/src/identity.rs:1100` | `read_object_bytes_with_inner` | `call:is_file:unknown` | product object regularity gate (pure FileType predicate on held metadata, no I/O) | - | OUT |  |
+| `crates/manifest/src/ranged.rs:296` | `open` | `call:is_file:unknown` | elf ranged-open regularity gate (pure FileType predicate on held metadata, no I/O) | - | OUT |  |
 | `crates/shared/scopekit-heldfile/src/open.rs:103` | `open_regular` | `call:open:unknown` | heldfile pinned open of the caller path; heldfile lane | - | OUT | beside-port opener body (O_PATH pin) |
 | `crates/shared/scopekit-heldfile/src/open.rs:112` | `open_regular` | `call:is_file:unknown` | heldfile regularity check inside heldfile-lane opener (pure FileType predicate, no I/O) | - | OUT |  |
 | `crates/shared/scopekit-heldfile/src/open.rs:130` | `reopen_pinned` | `call:open:literal` | heldfile reopen of the pinned inode via /proc/self/fd; heldfile lane | - | OUT |  |

@@ -40,12 +40,16 @@ import copy
 import importlib.util
 import inspect
 import json
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECKER_PATH = ROOT / "scripts" / "check-capture-evidence.py"
+FIPS_INTERNAL_CHECKS_PATH = (
+    ROOT / "scripts" / "ci" / "fips_internal_checks.py")
 SCHEMA_PATH = ROOT / "docs" / "schema" / "observed-profile-v3.schema.json"
 
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -55,6 +59,14 @@ import json_schema  # noqa: E402
 
 def load_checker(name="check_capture_evidence_boundary"):
     spec = importlib.util.spec_from_file_location(name, CHECKER_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def load_fips_internal_checks(name="fips_internal_checks"):
+    spec = importlib.util.spec_from_file_location(
+        name, FIPS_INTERNAL_CHECKS_PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -1285,6 +1297,133 @@ class InternalCountBoundaryTests(unittest.TestCase):
             self.assertEqual(
                 _boundary_validation_errors(module, document), [])
             self.assertIsNone(module.require_typed_entry(document))
+
+
+class FipsInternalProducerTests(unittest.TestCase):
+    """The one real `--count-internal-calls` producer lane.
+
+    The Fedora FIPS cell is the only shell capture lane using the flag.
+    Its judge must pass the produced document through the same typed
+    capture-evidence boundary before accepting the internal-count split;
+    these tests use synthetic producer-shaped documents because the real
+    capture needs the privileged Fedora cell.
+    """
+
+    def _producer_document(self, row_internal=2, total=2):
+        document = _count_internal_document(
+            row_internal_calls=row_internal)
+        document["layer_totals"]["internal"]["calls"] = total
+        return document
+
+    def test_helper_calls_the_boundary_before_accepting_the_split(self):
+        helper = load_fips_internal_checks()
+        document = self._producer_document()
+        seen = []
+
+        def boundary(candidate):
+            seen.append(copy.deepcopy(candidate))
+
+        passed, detail = helper.judge_internal_split(
+            document, boundary=boundary)
+        self.assertTrue(passed, detail)
+        self.assertEqual(detail, "evidence boundary, internal=2")
+        self.assertEqual(
+            seen, [document],
+            "the producer document must pass through the checker exactly once")
+
+    def test_helper_real_boundary_refuses_an_over_u64_producer_row(self):
+        helper = load_fips_internal_checks()
+        document = self._producer_document(row_internal=1 << 64)
+        passed, detail = helper.judge_internal_split(document)
+        self.assertFalse(passed)
+        self.assertIn("capture evidence boundary: ", detail)
+        self.assertIn("$.functions[0].internal_calls: want u64", detail)
+        self.assertNotIn("rows sum", detail)
+
+    def test_helper_split_negatives_are_exact(self):
+        helper = load_fips_internal_checks()
+
+        def boundary(document):
+            return None
+
+        cases = []
+
+        missing = self._producer_document()
+        del missing["functions"][0]["internal_calls"]
+        cases.append(("missing-row", missing,
+                      "1/1 rows lack internal_calls; "
+                      "layer_totals.internal.calls=2, rows sum to 0; "
+                      "no internal calls observed: nesting not provable"))
+
+        missing_layer = self._producer_document()
+        del missing_layer["layer_totals"]["internal"]
+        cases.append(("missing-layer", missing_layer,
+                      "layer_totals.internal.calls missing"))
+
+        mismatch = self._producer_document(total=3)
+        cases.append(("mismatch", mismatch,
+                      "layer_totals.internal.calls=3, rows sum to 2"))
+
+        zero = self._producer_document(row_internal=0, total=0)
+        cases.append(("zero", zero,
+                      "no internal calls observed: nesting not provable"))
+
+        for label, document, expected in cases:
+            with self.subTest(case=label):
+                passed, detail = helper.judge_internal_split(
+                    document, boundary=boundary)
+                self.assertFalse(passed)
+                self.assertEqual(detail, expected)
+
+    def test_boundary_detail_stays_json_record_safe(self):
+        helper = load_fips_internal_checks()
+        detail = helper._one_line('bad "quoted" \\ path\nnext')
+        self.assertNotIn("\n", detail)
+        self.assertEqual(
+            json.loads('"' + detail + '"'), 'bad "quoted" \\ path next')
+
+    def test_only_fips_lane_is_wired_through_the_helper(self):
+        lanes = []
+        for path in sorted((ROOT / "scripts").rglob("*.sh")):
+            if "--count-internal-calls" in path.read_text(encoding="utf-8"):
+                lanes.append(path.relative_to(ROOT).as_posix())
+        self.assertEqual(lanes, ["scripts/fips-double-count-cell.sh"])
+        script = (ROOT / lanes[0]).read_text(encoding="utf-8")
+        invocation = ('if split=$(python3 -I scripts/ci/'
+                      'fips_internal_checks.py --judge "$out" 2>&1); then')
+        self.assertIn(invocation, script)
+        self.assertNotIn("judge_internal()", script)
+
+    def test_helper_cli_accepts_and_refuses_typed_documents(self):
+        with tempfile.TemporaryDirectory(
+                prefix="p11scope-fips-internal-checks-") as temporary:
+            directory = Path(temporary)
+            valid = directory / "valid.json"
+            valid.write_text(
+                json.dumps(self._producer_document()), encoding="utf-8")
+            invalid = directory / "invalid.json"
+            bad_document = self._producer_document(row_internal=1 << 64)
+            invalid.write_text(json.dumps(bad_document), encoding="utf-8")
+            command = [sys.executable, "-I", str(FIPS_INTERNAL_CHECKS_PATH),
+                       "--judge"]
+            positive = subprocess.run(
+                command + [str(valid)], capture_output=True, text=True,
+                timeout=30)
+            self.assertEqual(positive.returncode, 0, positive.stderr)
+            self.assertEqual(
+                positive.stdout, "PASS (evidence boundary, internal=2)\n")
+            self.assertEqual(positive.stderr, "")
+            negative = subprocess.run(
+                command + [str(invalid)], capture_output=True, text=True,
+                timeout=30)
+            self.assertEqual(negative.returncode, 1)
+            self.assertTrue(
+                negative.stdout.startswith(
+                    "FAIL: capture evidence boundary: "),
+                negative.stdout)
+            self.assertIn("$.functions[0].internal_calls: want u64",
+                          negative.stdout)
+            self.assertEqual(negative.stderr, "")
 
 
 class FormTests(unittest.TestCase):

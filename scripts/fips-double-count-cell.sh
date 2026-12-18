@@ -22,8 +22,9 @@
 #                     exactness assertions apply to the attempted calls.
 #   fips-internal-split
 #                     FC-table driver rerun with --count-internal-calls:
-#                     LEDGER totals unchanged (the option never enters
-#                     them), every row carries internal_calls,
+#                     the report passes the typed capture-evidence
+#                     boundary, LEDGER totals unchanged (the option never
+#                     enters them), every row carries internal_calls,
 #                     layer_totals.internal.calls equals the rows' sum,
 #                     and the total is nonzero (nesting provable).
 #   fips-certutil     certutil -K (FIPS login+list) run over a DB with
@@ -199,30 +200,6 @@ print("PASS")
 EOF
 }
 
-judge_internal() { # report.json
-  python3 - "$1" <<'EOF'
-import json, sys
-report = json.load(open(sys.argv[1]))
-problems = []
-rows = report.get("functions", [])
-missing = [i for i, row in enumerate(rows) if "internal_calls" not in row]
-if missing:
-    problems.append("%d/%d rows lack internal_calls" % (len(missing), len(rows)))
-total = sum(row.get("internal_calls", 0) for row in rows)
-layer = report.get("layer_totals", {}).get("internal", {}).get("calls")
-if layer is None:
-    problems.append("layer_totals.internal.calls missing")
-elif layer != total:
-    problems.append("layer_totals.internal.calls=%d, rows sum to %d" % (layer, total))
-if total == 0:
-    problems.append("no internal calls observed: nesting not provable")
-if problems:
-    print("FAIL: " + "; ".join(problems))
-    sys.exit(1)
-print("PASS (internal=%d)" % (total,))
-EOF
-}
-
 run_failed_detail() { # ledger_out: p11scope passes the child status
   # through, so a nonzero run is the child's failure when the
   # workload says so and the observer's otherwise.
@@ -269,7 +246,7 @@ else
   if [ -z "$ledger" ]; then
     record fips-internal-split false failed "workload printed no LEDGER"
   elif result=$(judge_driver "$out" "$ledger" 0 2>&1); then
-    if split=$(judge_internal "$out" 2>&1); then
+    if split=$(python3 -I scripts/ci/fips_internal_checks.py --judge "$out" 2>&1); then
       record fips-internal-split true qualified "$ledger ($split)"
     else
       record fips-internal-split false failed "$split ($ledger)"

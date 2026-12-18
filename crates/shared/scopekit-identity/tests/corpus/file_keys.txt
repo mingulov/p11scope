@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Recorded file-key shapes: one record per line, `#` comments.
+# `stat <dev_word> <ino> <fs> <provenance...>`: fstat (st_dev, st_ino).
+# `makedev <major> <minor> <ino> <fs> <provenance...>`: st_dev built live
+#   with libc::makedev (the glibc layout is not hardcoded here).
+# `kernel <dev_word> <major> <minor> <ino> <fs> <provenance...>`: kernel
+#   s_dev word + ino with the expected decoded pair (the test asserts
+#   the word decodes to the pair, so a mislabeled word fails).
+# `row <major> <minor> <ino> <fs> <provenance...>`: a maps-rendered pair.
+# Provenance: `live:` captured on the lane host 2026-12-12, `test:`
+# transcribed from the in-app test named, `docs:` from in-tree docs.
+# Words and pairs are decimal; maps pairs are the parsed hex values.
+
+# btrfs: fstat reports the subvolume anon device (0:37 here), maps
+# renders the filesystem device (00:23 = 0:35). Live on this host.
+stat 37 377877934 btrfs live:host-subvol-file
+row 0 35 377877934 btrfs live:host-maps-line-for-the-same-file
+kernel 35 0 35 377877934 btrfs live:s_dev-word-for-maps-0-35
+# The guard twins' pinned shape (same anon dev, small ino).
+stat 37 9 btrfs test:scan.rs+identity.rs-guard-twins
+stat 47 9 btrfs test:scan.rs-pin-stranger-same-ino
+row 0 35 45598 btrfs docs:identity.rs-FileIdentity-two-files-one-key
+
+# ext4: one device both sides; the allowlist test's key.
+makedev 8 1 42 ext4 test:identity.rs-key_is_identity-same
+row 8 1 42 ext4 test:identity.rs-key_is_identity-key
+kernel 8388609 8 1 42 ext4 test:derived-8-shift-20-or-1
+
+# overlayfs: pre-6.8 the fd key (overlay 41) splits from the maps
+# rendering (backing 0:21 = 00:15). Transcribed, no overlay on host.
+row 0 41 56317450 overlay test:manifest-FakeSelfMappingProbe-fd-key
+row 0 21 56317450 overlay test:manifest-backing_key-measured-6.1
+
+# tmpfs: one device both sides (00:1b = 0:27). Live on this host.
+stat 27 219 tmpfs live:dev-shm-file
+row 0 27 219 tmpfs live:dev-shm-maps-line

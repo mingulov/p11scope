@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Recorded change-detector shapes: `pin <ino> <size> <ctime_sec>
+# <ctime_nsec> <fs> <provenance...>` round-trips through Pin, and
+# `rotation <ino> <size> <sec0> <nsec0> <sec1> <nsec1> <provenance...>`
+# is the copy-up race shape (same file, stepped ctime) that must
+# compare unequal. Provenance as in file_keys.txt; `edge:` rows are
+# constructed boundaries, not captures.
+
+pin 377877934 15 1797055193 633283630 btrfs live:host-subvol-file
+pin 219 11 1797055193 0 tmpfs live:dev-shm-file
+pin 9 1024 1700000000 123 edge small-ino-shape
+pin 0 0 0 0 edge zero
+pin 18446744073709551615 18446744073709551615 9223372036854775807 999999999 edge max
+rotation 377877934 15 1797055193 100 1797055193 200 live-shape copy-up-nsec-step
+rotation 9 1024 100 0 101 0 test-shape copy-up-sec-step

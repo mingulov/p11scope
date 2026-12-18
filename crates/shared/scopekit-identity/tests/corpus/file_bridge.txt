@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Recorded bridge shapes: the maps-key bridge, the retain and
+# overlay gates, single-range verdicts and fallback triggers.
+# Magics are hex (`none` = unreadable statfs); `true`/`false` is the
+# expected answer. Provenance as in file_keys.txt.
+#
+# bridge <kmajor> <kminor> <kino> <makedev|word> <a> <b> <sino>
+#   <magic|none> <expected> <prov...>: the maps key (k*), the held
+#   stat identity (makedev a b + sino, or raw word a + sino), the
+#   held magic, and whether the key is the file's identity.
+# retain <magic|none> <expected> <prov...>: may_retain.
+# unproven <magic|none> <expected> <prov...>: is_overlay_or_unproven.
+# verdict <hdev> <hino> <hmagic|none> <caller:0|1> <mok|merr>
+#   <mdev|merrno> <mino|-> <expected> <prov...>: one range verdict
+#   (mok mdev mino = Ok identity; merr EACCES|EPERM|EIO|ENOENT).
+# trigger <errno|none> <foreign:0|1> <expected> <prov...>.
+
+# The allowlist matrix: (8,1,42) is its file on exactly the four.
+bridge 8 1 42 makedev 8 1 42 0xef53 true test:identity.rs-key_is_identity
+bridge 8 1 42 makedev 8 1 42 0x58465342 true test:identity.rs-key_is_identity-xfs
+bridge 8 1 42 makedev 8 1 42 0x73717368 true test:identity.rs-key_is_identity-squashfs
+bridge 8 1 42 makedev 8 1 42 0xe0f5e1e2 true test:identity.rs-key_is_identity-erofs
+bridge 8 1 42 makedev 8 1 42 0x01021994 false test:identity.rs-key_is_identity-tmpfs
+bridge 8 1 42 makedev 8 1 42 0x9123683e false test:identity.rs-key_is_identity-btrfs
+bridge 8 1 42 makedev 8 1 42 0x794c7630 false test:identity.rs-key_is_identity-overlay
+bridge 8 1 42 makedev 8 1 42 0xca451a4e false test:identity.rs-key_is_identity-bcachefs
+bridge 8 1 42 makedev 8 1 42 0x65735546 false test:identity.rs-key_is_identity-fuse
+bridge 8 1 42 makedev 8 1 42 0x6969 false test:identity.rs-key_is_identity-nfs
+bridge 8 1 42 makedev 8 1 42 0x12345678 false test:identity.rs-key_is_identity-unknown
+bridge 8 1 42 makedev 8 1 42 none false test:identity.rs-key_is_identity-unreadable
+# The identity must be the key: another device or inode proves.
+bridge 8 1 42 word 37 - 42 0xef53 false test:identity.rs-key_is_identity-other-device
+bridge 8 1 42 makedev 8 1 43 0xef53 false test:identity.rs-key_is_identity-other-ino
+# A pair too wide for u32 never bridges (major checked first).
+bridge 4294967296 1 42 makedev 8 1 42 0xef53 false edge:major-past-u32
+bridge 8 4294967296 42 makedev 8 1 42 0xef53 false edge:minor-past-u32
+bridge 18446744073709551615 18446744073709551615 42 makedev 8 1 42 0xef53 false edge:pair-max
+
+# Retain gate: btrfs + the four keep the probe.
+retain 0x9123683e true test:identity.rs-may_retain-btrfs
+retain 0xef53 true test:identity.rs-may_retain-ext4
+retain 0x58465342 true test:identity.rs-may_retain-xfs
+retain 0x73717368 true test:identity.rs-may_retain-squashfs
+retain 0xe0f5e1e2 true test:identity.rs-may_retain-erofs
+retain 0x794c7630 false test:identity.rs-may_retain-overlay
+retain 0x01021994 false test:identity.rs-may_retain-tmpfs
+retain none false test:identity.rs-may_retain-unreadable
+
+# Overlay gate: overlay or unproven needs the kernel proof.
+unproven 0x794c7630 true test:overlay_witness-shape
+unproven none true test:overlay_witness-shape-unreadable
+unproven 0xef53 false test:overlay_witness-shape-ext4
+unproven 0x9123683e false test:overlay_witness-shape-btrfs
+unproven 0x01021994 false test:overlay_witness-shape-tmpfs
+
+# Single-range verdicts: held (37,9).
+verdict 37 9 0xef53 0 mok 37 9 proven test:scan.rs-guard-equal-data
+verdict 37 9 0xef53 1 mok 37 9 proven test:scan.rs-guard-equal-caller-ext4
+verdict 37 9 0x794c7630 1 mok 37 9 needs test:scan.rs-guard-equal-caller-overlay
+verdict 37 9 none 1 mok 37 9 needs test:scan.rs-guard-equal-caller-unproven
+verdict 37 9 0x794c7630 0 mok 37 9 proven test:scan.rs-guard-equal-data-overlay
+verdict 37 9 0xef53 1 mok 47 9 stranger test:scan.rs-guard-stranger
+verdict 37 9 0xef53 1 mok 37 10 stranger test:scan.rs-guard-stranger-ino
+verdict 37 9 0xef53 1 merr EACCES - skipped test:scan.rs-guard-skip-caps
+verdict 37 9 0xef53 1 merr EPERM - skipped test:scan.rs-guard-skip-caps
+verdict 37 9 0xef53 1 merr EIO - skipped test:scan.rs-guard-skip-io
+verdict 37 9 0xef53 1 merr ENOENT - skipped test:scan.rs-guard-skip-raced
+
+# Triggers: unreachable roots and foreign invisibility only.
+trigger ESRCH 0 true test:identity.rs-pin-trigger-esrch
+trigger ESRCH 1 true test:identity.rs-pin-trigger-esrch-foreign
+trigger ENOENT 1 true test:identity.rs-pin-trigger-foreign-enoent
+trigger ENOENT 0 false test:identity.rs-pin-trigger-own-enoent
+trigger EACCES 1 false test:identity.rs-pin-trigger-eacces
+trigger EPERM 1 false test:identity.rs-pin-trigger-eperm
+trigger EIO 1 false test:identity.rs-pin-trigger-eio
+trigger none 1 false test:identity.rs-pin-trigger-no-errno
+trigger none 0 false test:identity.rs-pin-trigger-no-errno-own

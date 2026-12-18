@@ -42,6 +42,7 @@ Usage (from the worktree root):
   python3 -I crates/shared/scopekit-elf/scripts/check-callers.py [--emit-records] [--self-test]
 Exit 0 green, 1 red (any failure below), 2 internal error.
 """
+import collections
 import fnmatch
 import os
 import re
@@ -52,7 +53,7 @@ LANE_DIR = "crates/shared/scopekit-elf"
 CALLERS = f"{LANE_DIR}/CALLERS.md"
 CRATE_SRC = f"{LANE_DIR}/src"
 MIRRORS = f"{LANE_DIR}/MIRRORS.toml"
-BASE_WANT = "85a4fb307"
+BASE_WANT = "aa0b9aaf8"
 
 # Site-row sections parsed by this script. Section 6 (deltas, list),
 # 7 (PORTED rows for mirror-check) and 8+ (prose) are not site rows.
@@ -451,6 +452,46 @@ class FileModel:
             if start0 <= idx <= end1:
                 return f"{typ}::{best[1]}"
         return best[1]
+
+    def held_symbols(self):
+        """Every enclosing symbol this file can yield, plus `<top>`.
+
+        Computed with `enclosing_symbol` itself, so a row's symbol is
+        held exactly when some line of the file resolves to it.
+        """
+        held = {"<top>"}
+        for start0, _end1, _name, _test in self.fn_spans:
+            held.add(self.enclosing_symbol(start0 + 1))
+        return held
+
+    def top_level_defs(self):
+        """Names of items defined at brace depth 0 (free items)."""
+        names = set()
+        depth = 0
+        for line in self.span_lines:
+            if depth == 0:
+                for match in re.finditer(
+                    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+|unsafe\s+|const\s+|extern\s+)?"
+                    r"(?:fn|struct|enum|const|static|type|trait|union)\s+"
+                    r"([A-Za-z_][A-Za-z0-9_]*)",
+                    line,
+                ):
+                    names.add(match.group(1))
+            depth += line.count("{") - line.count("}")
+        return names
+
+    def holds_item(self, item):
+        """Whether this file holds a mirror/PORTED item identity.
+
+        `Type::method` names a fn inside an `impl Type` block;
+        `::name` names a free item at depth 0; a bare `Name` names a
+        free item at depth 0 (types, free fns, consts).
+        """
+        if item.startswith("::"):
+            return item[2:] in self.top_level_defs()
+        if "::" in item:
+            return item in self.held_symbols()
+        return item in self.top_level_defs()
 
     def is_test_line(self, lno1):
         idx = lno1 - 1
@@ -1155,6 +1196,71 @@ def parse_site_rows(callers_text):
     return site_rows, test_pats
 
 
+def anchor_sites(models, needle):
+    """(path, line) of every non-lane line holding `needle`, sorted."""
+    sites = []
+    for path, model in sorted(models.items()):
+        if path.startswith(LANE_DIR + "/"):
+            continue
+        for index, line in enumerate(model.raw_lines):
+            if needle in line:
+                sites.append((path, index + 1))
+    return sites
+
+
+def check_item_anchors(root, models, ported):
+    """Every MIRRORS.toml row and every PORTED row resolves by item.
+
+    A row whose file is missing, or does not hold the named item
+    (`Type::method`, `::free`, or a bare free item), fails closed:
+    a stale anchor never passes on a moved or deleted item.
+    """
+    import tomllib
+
+    try:
+        with open(os.path.join(root, MIRRORS), "rb") as handle:
+            rows = tomllib.load(handle).get("mirrors", [])
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        fail(f"MIRRORS.toml unreadable: {error}")
+        return
+    if not isinstance(rows, list) or not rows:
+        fail("MIRRORS.toml has no [[mirrors]] rows")
+        return
+    identity = {}  # (old_file, short name) -> full mirror item
+    for index, row in enumerate(rows, start=1):
+        old_file = row.get("old_file") if isinstance(row, dict) else None
+        item = row.get("item") if isinstance(row, dict) else None
+        if not isinstance(old_file, str) or not isinstance(item, str):
+            fail(f"MIRRORS.toml row {index}: old_file and item must be strings")
+            continue
+        identity.setdefault((old_file, item.split("::")[-1]), set()).add(item)
+        model = models.get(old_file)
+        if model is None:
+            fail(f"MIRRORS.toml row {index}: no file {old_file} for {item}")
+        elif not model.holds_item(item):
+            fail(f"MIRRORS.toml row {index}: {old_file} does not hold item {item!r}")
+    for (path, item), _target in sorted(ported.items()):
+        # A PORTED short name (`read_process_table_layout`) resolves
+        # through its same-file mirror row's full identity
+        # (`Engine::read_process_table_layout`), never by suffix: a
+        # same-named method of another type must not stand in for it.
+        candidates = identity.get((path, item.split("::")[-1]), set())
+        if item in candidates or f"::{item}" in candidates:
+            full = item if item in candidates else f"::{item}"
+        elif len(candidates) == 1:
+            full = next(iter(candidates))
+        elif candidates:
+            fail(f"PORTED {path} {item}: ambiguous mirror identity {sorted(candidates)}")
+            continue
+        else:
+            full = item
+        model = models.get(path)
+        if model is None:
+            fail(f"PORTED {path} {item}: no such file")
+        elif not model.holds_item(full):
+            fail(f"PORTED {path} does not hold item {full!r}")
+
+
 def check_reexports(root):
     """No `pub use` re-export may smuggle ELF vocabulary (staleness)."""
     args = ["grep", "-rEn", "--include=*.rs", r"pub\s+use\b", "src", "crates"]
@@ -1164,9 +1270,11 @@ def check_reexports(root):
         return
     # NOTE: no LinuxLayout (application layout vocabulary, not an
     # ELF-reader signal; see the EXACT_PATTERNS note).
+    # Each term must start a word: `self::`, `first_` and `OPT_` are
+    # not ELF vocabulary (`elf` inside `self` was a false positive).
     vocab = re.compile(
-        r"elf|Elf|ELF|object::|memmap2|goblin|"
-        r"PT_|DT_|ET_|EI_|SHT_|STT_|e_ph|e_sh|sh_|st_|p_vaddr|p_filesz|p_memsz"
+        r"(?<![A-Za-z0-9])(?:elf|Elf|ELF|object::|memmap2|goblin|"
+        r"PT_|DT_|ET_|EI_|SHT_|STT_|e_ph|e_sh|sh_|st_|p_vaddr|p_filesz|p_memsz)"
     )
     for line in proc.stdout.split("\n"):
         if not line or ".rs-" in line:
@@ -1271,11 +1379,11 @@ def main(argv):
         if model is None:
             fail(f"CALLERS.md:{rowno}: unknown file {path}")
             continue
-        if sym != model.enclosing_symbol(lno):
-            fail(
-                f"CALLERS.md:{rowno}: symbol {sym!r} != recomputed "
-                f"{model.enclosing_symbol(lno)!r}"
-            )
+        # Item identity, not line: the `path:line` cell is a hint
+        # (ruling R1); the row's file must hold its symbol, or the row
+        # names a file without the item and fails closed.
+        if sym not in model.held_symbols():
+            fail(f"CALLERS.md:{rowno}: {path} does not hold item {sym!r}")
         base_kind = kind[:-5] if kind.endswith(":self") else kind
         is_self = kind.endswith(":self")
         if is_self and not path.startswith(LANE_DIR + "/"):
@@ -1451,13 +1559,20 @@ def main(argv):
     for path, count in sorted(inline_tally.items()):
         print(f"inline test spans exempt in {path}: {count} hits")
 
-    # Strict equality both ways.
-    emitted = {(p, l, s, k) for p, l, s, k in records}
-    rowed = {(p, l, s, k) for p, l, s, k, _t, _tc, _d, _r in site_rows}
-    for key in sorted(emitted - rowed):
-        fail(f"missing row for record {key}")
-    for key in sorted(rowed - emitted):
-        fail(f"row without record {key}")
+    # Strict multiset equality both ways, keyed by item identity
+    # (file, enclosing item, kind): line moves inside a file never
+    # turn a row red, while a lost, added or relocated site does.
+    emitted = collections.Counter((p, s, k) for p, _l, s, k in records)
+    rowed = collections.Counter(
+        (p, s, k) for p, _l, s, k, _t, _tc, _d, _r in site_rows
+    )
+    for key, count in sorted((emitted - rowed).items()):
+        fail(f"missing row for record {key} x{count}")
+    for key, count in sorted((rowed - emitted).items()):
+        fail(f"row without record {key} x{count}")
+
+    # Mirror and PORTED rows name the file that holds the item today.
+    check_item_anchors(root, models, ported)
 
     # Re-export staleness + pattern coverage + pattern fire.
     check_reexports(root)
@@ -1760,18 +1875,23 @@ def run_self_tests():
     # lines emit (kills prose-inclusion and emission-loss mutants).
     _models, live_records, _t, _i, _d, _e = emit_records(real_root)
     keyed = {(p, l) for p, l, _s, _k in live_records}
-    for path, lno in [
-        ("src/discovery/engine.rs", 14857),  # reason-string prose
-        ("src/discovery/engine.rs", 14902),  # reason-string prose
-        ("src/discovery/loader_outcome.rs", 211),  # reason fragment table
+    # Anchors by content, not line: each needle must sit on exactly
+    # one non-lane line of the tree (zero or several fail closed), so
+    # a moved or split file re-resolves and a deleted anchor is red.
+    for needle, want in [
+        ('"PT_INTERP has no usable executable loader mapping"', False),
+        ('"PT_INTERP mapping identity has more than one usable path"', False),
+        ('"during PT_INTERP",', False),  # reason fragment table
+        ("object::FileKind::parse(header)", True),
+        ("if is_elf_launch(launch_file)", True),
+        ("Engine::read_process_table_layout(view, budget)", True),
     ]:
-        check((path, lno) not in keyed, f"prose emits nothing: {path}:{lno}")
-    for path, lno in [
-        ("crates/manifest/src/elf.rs", 270),  # object::File::parse call
-        ("src/run.rs", 520),  # is_elf_launch call
-        ("src/discovery/engine.rs", 13739),  # layout probe call
-    ]:
-        check((path, lno) in keyed, f"code emits: {path}:{lno}")
+        sites = anchor_sites(live_models, needle)
+        check(len(sites) == 1, f"anchor resolves once: {needle} ({sites[:3]})")
+        for site in sites[:1]:
+            emits = site in keyed
+            label = "code emits" if want else "prose emits nothing"
+            check(emits == want, f"{label}: {needle} at {site[0]}:{site[1]}")
     FAILURES = []
     _check_pattern_fires(live_models, live_extra)
     check(len(FAILURES) == 0, f"patterns fire live in real tree ({FAILURES[:5]})")
@@ -1817,9 +1937,15 @@ def run_self_tests():
             "}\n"
             "\n"
             "pub fn helper_plain(x: u32) -> u32 { x + 1 }\n"
+            "\n"
+            "const MAGIC: &[u8] = b\"\\x7fELF\";\n"
         )
         with open(os.path.join(root, "src", "a.rs"), "w") as handle:
             handle.write(prod)
+        # A same-named method of another type: a PORTED short name
+        # must never resolve to it by suffix.
+        with open(os.path.join(root, "src", "other.rs"), "w") as handle:
+            handle.write("pub struct Other;\nimpl Other {\n    pub fn helper_plain() {}\n}\n")
         testfile = (
             "use p11scope_manifest::elf::read_export_facts;\n"
             "fn t() { read_export_facts(); }\n"
@@ -1928,6 +2054,48 @@ def run_self_tests():
         FAILURES = []
         code = main([])
         check(code == 0, f"fixture green (failures: {FAILURES[:3]})")
+        # Positive control: a hint-only line shift inside the same
+        # item stays green (rows are keyed by item, not line).
+        with open(os.path.join(root, CALLERS), "w") as handle:
+            handle.write(callers.replace("`src/a.rs:6`", "`src/a.rs:60`"))
+        FAILURES = []
+        code = main([])
+        check(code == 0, f"hint-only line shift stays green ({FAILURES[:3]})")
+        with open(os.path.join(root, CALLERS), "w") as handle:
+            handle.write(callers)
+        mirrors_path = os.path.join(root, LANE_DIR, "MIRRORS.toml")
+        mirrors_green = open(mirrors_path, encoding="utf-8").read()
+        for name, text, fragment in _selftest_mirror_reds(mirrors_green):
+            with open(mirrors_path, "w") as handle:
+                handle.write(text)
+            FAILURES = []
+            code = main([])
+            hit = any(fragment in f for f in FAILURES)
+            check(code == 1 and hit, f"red demo: {name}")
+        with open(mirrors_path, "w") as handle:
+            handle.write(mirrors_green)
+        FAILURES = []
+        check(main([]) == 0, f"fixture green after mirror reds ({FAILURES[:3]})")
+        # Re-export vocabulary: `self::` is no ELF word, `elf_` is.
+        reexport_path = os.path.join(root, "src", "reexp.rs")
+        for body, want_red in [
+            ("pub use self::child::*;\n", False),
+            ("pub use crate::elf_snapshot::classified_object;\n", True),
+        ]:
+            with open(reexport_path, "w") as handle:
+                handle.write(body)
+            for args in (["add", "-A"], ["-c", "user.email=t@t", "-c", "user.name=t",
+                                         "commit", "-qm", "reexport"]):
+                subprocess.run(["git", *args], cwd=root, capture_output=True)
+            FAILURES = []
+            code = main([])
+            hit = any("ELF re-export needs a row" in f for f in FAILURES)
+            check(hit == want_red and (code == 1) == want_red,
+                  f"re-export vocabulary: {body.strip()} -> red={want_red}")
+        os.remove(reexport_path)
+        for args in (["add", "-A"], ["-c", "user.email=t@t", "-c", "user.name=t",
+                                     "commit", "-qm", "reexport gone"]):
+            subprocess.run(["git", *args], cwd=root, capture_output=True)
         reds = _selftest_reds(callers)
         for name, text, fragment in reds:
             with open(os.path.join(root, CALLERS), "w") as handle:
@@ -1948,7 +2116,7 @@ def _selftest_callers():
     return """<!-- test fixture -->
 # Caller inventory for `scopekit-elf`
 
-Base: `85a4fb307` (fixture base).
+Base: `aa0b9aaf8` (fixture base).
 
 ## Method
 
@@ -1969,6 +2137,7 @@ Fixture.
 | `crates/shared/scopekit-elf/oracle/src/o.rs:2` | `o` | `call:read_elf_needed:self` | `needed::read_needed` | - | IN | fixture shim |
 | `src/gated_any.rs:1` | `g` | `exact:ElfAbi` | manifest fixture-owned vocabulary stays put | - | OUT | fixture any-gate rows |
 | `src/plain.rs:1` | `g` | `exact:ElfAbi` | manifest fixture-owned vocabulary stays put | - | OUT | fixture not-gate rows |
+| `src/a.rs:34` | `<top>` | `exact:elf-magic` | manifest fixture top-level magic stays put | - | OUT | fixture top-level row |
 | `src/a_tests.rs` | fixture whole file | TEST |
 | `src/gated_all.rs` | fixture cfg-all gated file | TEST |
 | `crates/shared/scopekit-elf/tests/*` | fixture lane tests | TEST |
@@ -2010,12 +2179,89 @@ Fixture prose.
 """
 
 
+def _selftest_mirror_reds(mirrors):
+    """MIRRORS.toml rows that name a file without the item (fail closed)."""
+    return [
+        (
+            "mirror row names a file without the item",
+            mirrors.replace('old_file = "src/a.rs"', 'old_file = "src/plain.rs"'),
+            "MIRRORS.toml row 1: src/plain.rs does not hold item 'helper_plain'",
+        ),
+        (
+            "mirror row names a missing file",
+            mirrors.replace('old_file = "src/a.rs"', 'old_file = "src/gone.rs"'),
+            "MIRRORS.toml row 1: no file src/gone.rs for helper_plain",
+        ),
+        (
+            "mirror method identity on a free item",
+            mirrors.replace('item = "helper_plain"', 'item = "Ty::helper_plain"'),
+            "does not hold item 'Ty::helper_plain'",
+        ),
+        (
+            "mirror top-level identity on a nested helper",
+            mirrors.replace('item = "helper_plain"', 'item = "::t"'),
+            "does not hold item '::t'",
+        ),
+        (
+            "PORTED bare name with two method identities is ambiguous",
+            mirrors.replace('item = "helper_plain"', 'item = "A::helper_plain"')
+            + '\n[[mirrors]]\nold_file = "src/a.rs"\nitem = "B::helper_plain"\n'
+            'live = true\nstate = "mirrored"\n',
+            "ambiguous mirror identity ['A::helper_plain', 'B::helper_plain']",
+        ),
+        (
+            "mirror file without rows",
+            'schema = 1\ncrate = "scopekit-elf"\n',
+            "MIRRORS.toml has no [[mirrors]] rows",
+        ),
+    ]
+
+
 def _selftest_reds(callers):
     reds = []
     reds.append((
-        "line drift",
-        callers.replace("`src/a.rs:6`", "`src/a.rs:60`"),
-        "row without record",
+        "file drift (row names a file without its item)",
+        callers.replace("`src/a.rs:6`", "`src/plain.rs:6`"),
+        "does not hold item",
+    ))
+    reds.append((
+        "relocated site (same item, other file)",
+        callers.replace(
+            "| `src/plain.rs:1` | `g` | `exact:ElfAbi` |",
+            "| `src/gated_any.rs:9` | `g` | `exact:ElfAbi` |",
+        ),
+        "row without record ('src/gated_any.rs', 'g', 'exact:ElfAbi') x1",
+    ))
+    reds.append((
+        "compensating duplicate (count, not presence)",
+        callers.replace(
+            "| `src/a.rs:6` | `read_export_facts` | `call:read_export_facts` | "
+            "`mapped::read_export_facts` | `test:d4_mapped_entries_agree` | "
+            "IN | fixture api |\n",
+            "| `src/a.rs:6` | `read_export_facts` | `call:read_export_facts` | "
+            "`mapped::read_export_facts` | `test:d4_mapped_entries_agree` | "
+            "IN | fixture api |\n"
+            "| `src/a.rs:61` | `read_export_facts` | `call:read_export_facts` | "
+            "`mapped::read_export_facts` | `test:d4_mapped_entries_agree` | "
+            "IN | fixture api twin |\n",
+        ),
+        "row without record ('src/a.rs', 'read_export_facts', 'call:read_export_facts') x1",
+    ))
+    reds.append((
+        "PORTED short name never resolves by method suffix",
+        callers.replace(
+            "| `src/a.rs:32` `helper_plain` |",
+            "| `src/other.rs:3` `helper_plain` |",
+        ),
+        "PORTED src/other.rs does not hold item 'helper_plain'",
+    ))
+    reds.append((
+        "PORTED marker in a file without the item",
+        callers.replace(
+            "| `src/a.rs:11` `read_elf_needed` |",
+            "| `src/plain.rs:11` `read_elf_needed` |",
+        ),
+        "PORTED src/plain.rs does not hold item 'read_elf_needed'",
     ))
     reds.append((
         "missing row",
@@ -2033,7 +2279,7 @@ def _selftest_reds(callers):
             "| `read_export_facts` | `call:read_export_facts`",
             "| `nope` | `call:read_export_facts`",
         ),
-        "!= recomputed",
+        "src/a.rs does not hold item 'nope'",
     ))
     reds.append((
         "bad target",
@@ -2058,7 +2304,7 @@ def _selftest_reds(callers):
     ))
     reds.append((
         "bad base",
-        callers.replace("`85a4fb307`", "`000000000`"),
+        callers.replace("`aa0b9aaf8`", "`000000000`"),
         "Base must be",
     ))
     reds.append((

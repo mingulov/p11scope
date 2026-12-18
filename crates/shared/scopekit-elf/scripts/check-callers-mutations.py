@@ -10,7 +10,7 @@ built-in fixture green/reds and real-tree assertions catch the
 breakage). Survived = self-test still passes (a real gap).
 
 Usage (from the worktree root):
-  python3 -I crates/shared/scopekit-elf/scripts/check-callers-mutations.py [--list]
+  python3 -I crates/shared/scopekit-elf/scripts/check-callers-mutations.py [--list] [--only=C1,C2]
 Exit 0 all killed, 1 survivors or internal error.
 """
 import os
@@ -26,11 +26,11 @@ CHECKER = f"{LANE_DIR}/scripts/check-callers.py"
 # exist in the checker; the mutant replaces it with `new`.
 MUTANTS = [
     ("C1", "drop emitted-minus-rowed arm (missed rows pass)",
-     "    for key in sorted(emitted - rowed):\n        fail(f\"missing row for record {key}\")",
-     "    for key in sorted(set()):\n        fail(f\"missing row for record {key}\")"),
+     "    for key, count in sorted((emitted - rowed).items()):",
+     "    for key, count in sorted({}.items()):"),
     ("C2", "drop rowed-minus-emitted arm (phantom rows pass)",
-     "    for key in sorted(rowed - emitted):\n        fail(f\"row without record {key}\")",
-     "    for key in sorted(set()):\n        fail(f\"row without record {key}\")"),
+     "    for key, count in sorted((rowed - emitted).items()):",
+     "    for key, count in sorted({}.items()):"),
     ("C3", "accept unknown linkage tests",
      "                if pairs is None:\n                    fail(f\"CALLERS.md:{rowno}: unknown linkage test {test!r}\")\n                    continue",
      "                if pairs is None:\n                    pairs = {(old, short)}"),
@@ -68,9 +68,9 @@ MUTANTS = [
     ("C14", "skip disposition hygiene",
      "            if first in DISPOSITION_WORDS and not is_disp_cell:",
      "            if False:"),
-    ("C15", "skip symbol recomputation",
-     "        if sym != model.enclosing_symbol(lno):",
-     "        if False and sym != model.enclosing_symbol(lno):"),
+    ("C15", "skip the row-file-holds-item check (stale anchors pass)",
+     "        if sym not in model.held_symbols():",
+     "        if False:"),
     ("C16", "resolve switch targets against all items (private targets pass)",
      "            pool = crate_all if is_self else crate_pub",
      "            pool = crate_all"),
@@ -101,6 +101,55 @@ MUTANTS = [
     ("C25", "drop cfg(all(test)) gating (gated file rows as product)",
      "    if expr.startswith(\"all(\") and expr.endswith(\")\"):",
      "    if False:"),
+    # Item-identity anchoring (v0.8.1 re-anchor).
+    ("C26", "row multiset collapses to a set (compensating duplicates pass)",
+     "    rowed = collections.Counter(\n        (p, s, k) for p, _l, s, k, _t, _tc, _d, _r in site_rows\n    )",
+     "    rowed = collections.Counter(\n        set((p, s, k) for p, _l, s, k, _t, _tc, _d, _r in site_rows)\n    )"),
+    ("C27", "equality key drops the file (relocated sites pass)",
+     "    emitted = collections.Counter((p, s, k) for p, _l, s, k in records)\n"
+     "    rowed = collections.Counter(\n        (p, s, k) for p, _l, s, k, _t, _tc, _d, _r in site_rows\n    )",
+     "    emitted = collections.Counter((s, k) for p, _l, s, k in records)\n"
+     "    rowed = collections.Counter(\n        (s, k) for p, _l, s, k, _t, _tc, _d, _r in site_rows\n    )"),
+    ("C28", "drop the mirror/PORTED anchor pass",
+     "    check_item_anchors(root, models, ported)\n",
+     "    pass\n"),
+    ("C29", "mirror rows skip the holds-item test",
+     "        elif not model.holds_item(item):\n            fail(f\"MIRRORS.toml row",
+     "        elif False:\n            fail(f\"MIRRORS.toml row"),
+    ("C30", "mirror rows naming a missing file pass",
+     "            fail(f\"MIRRORS.toml row {index}: no file {old_file} for {item}\")",
+     "            continue"),
+    ("C31", "an empty mirror table passes",
+     "    if not isinstance(rows, list) or not rows:",
+     "    if not isinstance(rows, list):"),
+    ("C32", "PORTED rows skip the holds-item test",
+     "        elif not model.holds_item(full):",
+     "        elif False:"),
+    ("C33", "PORTED short names resolve by method suffix",
+     "        elif not model.holds_item(full):",
+     "        elif not (model.holds_item(full) or any(\n"
+     "            h.endswith(f\"::{item}\") for h in model.held_symbols())):"),
+    ("C34", "ambiguous PORTED identity picks nothing and passes",
+     "            fail(f\"PORTED {path} {item}: ambiguous mirror identity {sorted(candidates)}\")",
+     "            pass"),
+    ("C35", "`::name` resolves at any depth",
+     "            return item[2:] in self.top_level_defs()",
+     "            return item[2:] in {s.split('::')[-1] for s in self.held_symbols()}"),
+    ("C36", "`Type::method` resolves to a free item of the same name",
+     "            return item in self.held_symbols()",
+     "            return item.split('::')[-1] in self.top_level_defs()"),
+    ("C37", "top-level defs ignore brace depth",
+     "            if depth == 0:\n                for match in re.finditer(",
+     "            if True:\n                for match in re.finditer("),
+    ("C38", "held symbols lose `<top>`",
+     "        held = {\"<top>\"}",
+     "        held = set()"),
+    ("C39", "re-export vocabulary matches inside words (`self::`)",
+     "        r\"(?<![A-Za-z0-9])(?:elf|Elf|ELF|",
+     "        r\"(?:elf|Elf|ELF|"),
+    ("C40", "content anchors count lane copies (lane needles leak in)",
+     "        if path.startswith(LANE_DIR + \"/\"):\n            continue\n        for index, line in enumerate(model.raw_lines):",
+     "        for index, line in enumerate(model.raw_lines):"),
 ]
 
 
@@ -134,10 +183,19 @@ def main(argv):
         if count != 1:
             print(f"FATAL: mutant {ident} matches {count}x (want 1)")
             return 2
+    selected = MUTANTS
+    for arg in argv:
+        if arg.startswith("--only="):
+            wanted = set(arg[len("--only="):].split(","))
+            selected = [m for m in MUTANTS if m[0] in wanted]
+            unknown = wanted - {m[0] for m in MUTANTS}
+            if unknown or not selected:
+                print(f"FATAL: unknown or empty --only selection: {sorted(unknown)}")
+                return 2
     survivors = []
     with tempfile.TemporaryDirectory(prefix="elf-checkermut-") as tmp:
         checker_copy = os.path.join(tmp, "check-callers.py")
-        for ident, desc, old, new in MUTANTS:
+        for ident, desc, old, new in selected:
             with open(checker_copy, "w", encoding="utf-8") as handle:
                 handle.write(pristine.replace(old, new))
             code, output = run_one(root, checker_copy, ident)
@@ -150,7 +208,7 @@ def main(argv):
     if survivors:
         print(f"check-callers-mutations: {len(survivors)} SURVIVORS: {survivors}")
         return 1
-    print(f"check-callers-mutations: all {len(MUTANTS)} killed")
+    print(f"check-callers-mutations: all {len(selected)} killed")
     return 0
 
 

@@ -15,6 +15,15 @@
 # item's tokens plus the replay corpus. Uniform port-wide changes
 # (String-to-ElfError, module paths) are not cited per row; see the
 # P-items in CALLERS.md section 6.
+#
+# Anchors (v0.8.1, aa0b9aaf8): `old_file` names the file that holds the
+# item today, resolved by item identity (`Type::method`, `::free`, bare
+# free item), never by line. scripts/check-callers.py fails closed on a
+# row whose file is missing or does not hold the item. The rows for
+# executable_file_offset, export_facts_from_mmap, file_offset,
+# needed_libraries_from_mmap and translate_file_offset name items the
+# old owner removed after 85a4fb307; they stay red until the drift is
+# ruled (ported, re-extracted, or retired).
 
 schema = 1
 crate = "scopekit-elf"
@@ -32,82 +41,82 @@ live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_snapshot.rs"
 item = "ElfSnapshot::abi"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_snapshot.rs"
 item = "ElfSnapshot::defined_symbol"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_snapshot.rs"
 item = "ElfSnapshot::defined_symbol_virtual_address"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_snapshot.rs"
 item = "ElfSnapshot::exports_matching"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_snapshot.rs"
 item = "ElfSnapshot::from_data"
 live = true
 deltas = ["P4"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_snapshot.rs"
 item = "ElfSnapshot::interpreter"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_snapshot.rs"
 item = "ElfSnapshot::raw_scan_facts"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_snapshot.rs"
 item = "ElfSnapshot::read"
 live = true
 deltas = ["P4"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_snapshot.rs"
 item = "ElfSnapshot::read_with_reader"
 live = true
 deltas = ["P4"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_snapshot.rs"
 item = "ElfSnapshot::table_bounds"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_tables.rs"
 item = "ElfTableBounds"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_tables.rs"
 item = "ElfTableBounds::span_refusal"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_exports.rs"
 item = "ExportWalk"
 live = true
 state = "mirrored"
@@ -125,35 +134,35 @@ live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_snapshot.rs"
 item = "classified_object"
 live = true
 deltas = ["P5"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_snapshot.rs"
 item = "classified_validated_object"
 live = true
 deltas = ["P8"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_tables.rs"
 item = "dyn_span_sizes"
 live = true
 deltas = ["P5"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_exports.rs"
 item = "eh_frame_hdr_starts"
 live = true
 deltas = ["P5"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_tables.rs"
 item = "entry_file_offset"
 live = true
 state = "mirrored"
@@ -173,21 +182,21 @@ deltas = ["P5"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_exports.rs"
 item = "export_table_bytes"
 live = true
 deltas = ["P5"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_exports.rs"
 item = "::exports_matching"
 live = true
 deltas = ["P5"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_exports.rs"
 item = "exports_matching_in_object"
 live = true
 deltas = ["P8"]
@@ -201,21 +210,21 @@ deltas = ["P5"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_exports.rs"
 item = "function_starts_in_object"
 live = true
 deltas = ["P8"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_snapshot.rs"
 item = "gate_table_bounds"
 live = true
 deltas = ["P5"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_snapshot.rs"
 item = "::interpreter"
 live = true
 deltas = ["P5"]
@@ -243,14 +252,14 @@ deltas = ["P3"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_snapshot.rs"
 item = "load_memory_contains"
 live = true
 deltas = ["P5"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_needed.rs"
 item = "needed_libraries"
 live = true
 state = "mirrored"
@@ -263,72 +272,72 @@ deltas = ["P5"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_needed.rs"
 item = "needed_libraries_in_object"
 live = true
 deltas = ["P5"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_snapshot.rs"
 item = "parse"
 live = true
 deltas = ["P5"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_tables.rs"
 item = "raw_scan_facts_from_bytes"
 live = true
 deltas = ["P5"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_exports.rs"
 item = "read_export_facts"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_exports.rs"
 item = "read_export_facts_bounded"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_rawscan.rs"
 item = "read_raw_scan_facts_bounded"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_tables.rs"
 item = "read_table_bounds"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_tables.rs"
 item = "read_table_bounds_with"
 live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_tables.rs"
 item = "section_table_range"
 live = true
 deltas = ["P5"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_tables.rs"
 item = "symbol_file_offset"
 live = true
 deltas = ["P2"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_tables.rs"
 item = "table_bounds_from_header"
 live = true
 state = "mirrored"
@@ -341,7 +350,7 @@ deltas = ["P5"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/elf.rs"
+old_file = "crates/manifest/src/elf_snapshot.rs"
 item = "validated_segment_ranges"
 live = true
 deltas = ["P5"]
@@ -369,21 +378,21 @@ pinned = "sha256:c62664832f9969d73a5044c8a8b58005fd06fcb868e08ef4328913ce67add01
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/engine.rs"
+old_file = "src/discovery/engine/loader_arm.rs"
 item = "loader_state_address"
 recorded = "tests/corpus/loader_state.txt"
 pinned = "sha256:7d4ebcdd1d5fbb7fae3e203bdcb510edfa0f8b5473034817c3766a2bf14a386e"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/engine.rs"
+old_file = "src/discovery/engine/loader.rs"
 item = "read_bounded_interpreter"
 recorded = "tests/corpus/interp.txt"
 pinned = "sha256:4e1c8a7374daa227d0912b19367a41086b1ff136aaab1bebf39165680b7653ff"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/discovery/engine.rs"
+old_file = "src/discovery/engine/selection.rs"
 item = "Engine::read_process_table_layout"
 recorded = "tests/corpus/layout.txt"
 pinned = "sha256:e54d3fb2fd5296a1ec40f2bf2e8ee58c033a7c6cfcd1b0231b6eded16936d308"
@@ -399,7 +408,7 @@ deltas = ["P6"]
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/run.rs"
+old_file = "src/run/launch_exec.rs"
 item = "is_elf_launch"
 recorded = "tests/corpus/launch.txt"
 pinned = "sha256:f70f0b984cf05f41c682f3881581a800f09fea550224416e24d1c2c1ef51c9cd"

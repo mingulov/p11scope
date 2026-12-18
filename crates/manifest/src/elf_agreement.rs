@@ -160,7 +160,7 @@ pub(crate) fn dynamic_symbol_views_agree(
     // The section count must AGREE with the table count, not merely
     // cover it: trailing entries the table never reaches are
     // outside the plain case.
-    if dynsym_span.1 % stride != 0 {
+    if !dynsym_span.1.is_multiple_of(stride) {
         return false;
     }
     count.saturating_mul(stride) == dynsym_span.1

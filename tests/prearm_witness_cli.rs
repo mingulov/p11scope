@@ -828,16 +828,21 @@ fn ledger_file_reader_waits_for_a_complete_write() {
     );
 }
 
-/// The exact KI-46 Keep/withheld-proof record: zero-length `health_loss`
-/// watch, withheld (`null`) windows, prearm-only sources.
-fn ki46_exact_record() -> serde_json::Value {
+/// The exact KI-46 Keep/withheld-proof record shape: a zero-length
+/// ended watch, withheld (`null`) windows, prearm-only sources.
+fn ki46_exact_record_with_end(ended_by: &str) -> serde_json::Value {
     serde_json::json!({
         "path": "/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so",
         "watch": {"since_ns": 1000, "state": "ended", "until_ns": 1000,
-                  "ended_by": "health_loss"},
+                  "ended_by": ended_by},
         "unobserved_windows": null,
         "sources": ["prearm"],
     })
+}
+
+/// The original KI-46 shape, whose zero-length watch ended by health loss.
+fn ki46_exact_record() -> serde_json::Value {
+    ki46_exact_record_with_end("health_loss")
 }
 
 /// Matching observed/ledger counts for the KI-46 shape tests.
@@ -879,6 +884,39 @@ fn ki46_exact_shape_reports_the_committed_signature() {
         ki46_keep_signature(&record, &observed, &ledger),
         Some(committed_ki46_signature())
     );
+}
+
+#[test]
+fn ki46_committed_signature_names_exactly_the_two_end_causes() {
+    let signature = committed_ki46_signature();
+    assert_eq!(
+        signature.get("ended_by_one_of"),
+        Some(&serde_json::json!(["health_loss", "scope_uncertain"]))
+    );
+    assert!(signature.get("ended_by").is_none());
+}
+
+#[test]
+fn ki46_scope_uncertain_shape_reports_the_committed_signature() {
+    let record = ki46_exact_record_with_end("scope_uncertain");
+    let (observed, ledger) = ki46_exact_counts();
+    assert_eq!(
+        ki46_keep_signature(&record, &observed, &ledger),
+        Some(committed_ki46_signature())
+    );
+}
+
+#[test]
+fn ki46_other_end_causes_stay_unmatched() {
+    let (observed, ledger) = ki46_exact_counts();
+    for ended_by in ["scope_end", "object_changed", "health_losses"] {
+        let record = ki46_exact_record_with_end(ended_by);
+        assert_eq!(
+            ki46_keep_signature(&record, &observed, &ledger),
+            None,
+            "{ended_by} must stay outside the widened shape"
+        );
+    }
 }
 
 /// The real serializer's prearm-only record reaches the committed

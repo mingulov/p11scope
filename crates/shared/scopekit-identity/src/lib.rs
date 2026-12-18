@@ -22,6 +22,8 @@
 
 pub mod dev;
 pub mod error;
+pub mod file;
 
 pub use dev::{KernelDev, MapsDev, StatDev};
 pub use error::DevError;
+pub use file::{KernelFileId, MapsFileKey, StatFileId};

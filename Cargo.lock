@@ -604,6 +604,7 @@ dependencies = [
  "p11scope-bpf-multi",
  "p11scope-discover",
  "p11scope-ebpf-common",
+ "p11scope-layeredges",
  "p11scope-manifest",
  "pkcs11-module",
  "pkcs11-types",
@@ -644,6 +645,16 @@ version = "0.0.0"
 dependencies = [
  "aya",
  "pkcs11-module",
+]
+
+[[package]]
+name = "p11scope-layeredges"
+version = "0.8.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "syn 2.0.119",
+ "toml",
 ]
 
 [[package]]

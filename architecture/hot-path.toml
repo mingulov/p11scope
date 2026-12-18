@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Hot-path file list and dyn/generic ratchet (plan row E4; lane 81-T3).
+#
+# Listed files run for every captured event (or every drain/output write
+# on its path): per-record decode, per-drain ring accounting, per-event
+# semantic projection, and the bounded output sink. `dyn` counts `dyn
+# Trait` type sites; `generics` counts generic parameters on items;
+# `impl Trait` in argument position counts as neither (see
+# `crates/devtools/layeredges` docs). Checked by
+# `tests/layer_contracts.rs`.
+#
+# Ratchet semantics (mode = "ratchet"; deny arrives with 85-D1): growth
+# past the recorded bound is red; a listed file missing from the tree is
+# red (lower the ratchet by removing it); counts below the bound pass.
+
+mode = "ratchet"
+
+[files]
+"src/events.rs" = { dyn = 0, generics = 27 }
+"src/ring_accounting.rs" = { dyn = 0, generics = 0 }
+"src/semantic_capture.rs" = { dyn = 4, generics = 10 }
+"src/sink.rs" = { dyn = 5, generics = 3 }

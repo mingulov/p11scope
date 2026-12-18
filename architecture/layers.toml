@@ -1,0 +1,184 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Module-layer map and edge ratchet (plan rows E3, E4; lane 81-T3).
+#
+# Levels rise from the bottom (0 = foundation) to the top (6 = tests).
+# Downward edges are the legal direction; upward edges (low level using a
+# higher one) are recorded here as ratcheted exceptions and may never grow
+# without a conscious edit of this file. Checked by
+# `tests/layer_contracts.rs` through `crates/devtools/layeredges`.
+#
+# Ratchet semantics (mode = "ratchet"; deny arrives with 85-D1):
+# - an observed inter-layer edge missing here is red (a new upward edge is
+#   always red);
+# - an observed count above the recorded bound is red;
+# - a recorded edge with nothing observed is red: a removed edge may (and
+#   must) lower the ratchet by editing this file;
+# - counts below the bound pass (upper bounds, not pins);
+# - same-layer edges are not recorded (a layer is a trust domain);
+# - a top-level module with no layer is red.
+#
+# Counting: `crates/devtools/layeredges` scans `use` leaves and qualified
+# paths per top-level module. Glob imports and macro invocation paths count
+# at the use site; `macro_rules!` bodies are skipped; `#[cfg]`-gated code
+# is included. See that crate's docs for the full limitation list.
+
+mode = "ratchet"
+
+[[layers]]
+name = "foundation"
+level = 0
+modules = [
+    "allocator",
+    "capacity",
+    "caps",
+    "fixture_guard",
+    "first_use_probe",
+    "kinds",
+    "shapes",
+    "sink",
+    "test_alloc",
+    "test_support",
+    "timing",
+]
+
+[[layers]]
+name = "platform"
+level = 1
+modules = [
+    "app_hint",
+    "cgroup_stop_acceptance",
+    "fd_budget",
+    "keymeta",
+    "manifest_input",
+    "mechanism_names",
+    "memory_counters",
+    "observer_fatal",
+    "pidns",
+    "process",
+    "process_access",
+    "userns",
+    "vendor_mechanisms",
+]
+
+[[layers]]
+name = "capture"
+level = 2
+modules = [
+    "attach",
+    "caller_metadata",
+    "discovery",
+    "events",
+    "fanotify",
+    "inspect_identity",
+    "inventory",
+    "inventory_capture",
+    "inventory_cbom",
+    "inventory_dashboard",
+    "inventory_diagnostics",
+    "inventory_diagnostics_output",
+    "inventory_diff",
+    "inventory_event_identity",
+    "inventory_events",
+    "inventory_output",
+    "inventory_present",
+    "inventory_promotion",
+    "inventory_provider_info",
+    "inventory_semantics",
+    "metrics",
+    "prearm_module",
+    "ring_accounting",
+    "scope",
+    "semantic_capture",
+    "trace",
+    "trace_identity",
+    "uretprobe_hazard",
+]
+
+[[layers]]
+name = "interpret"
+level = 3
+modules = [
+    "history",
+    "key_operation_projection",
+    "plan",
+    "records",
+    "semantics",
+    "semantics_edge",
+    "semantics_key_use",
+    "semantics_objects",
+]
+
+[[layers]]
+name = "present"
+level = 4
+modules = [
+    "doctor",
+    "inspect",
+    "inspect_system",
+    "output",
+    "render",
+]
+
+[[layers]]
+name = "command"
+level = 5
+modules = [
+    "cli",
+    "cli_validation",
+    "longrun",
+    "root",
+    "run",
+]
+
+[[layers]]
+name = "tests"
+level = 6
+modules = [
+    "compat_v071_tests",
+    "key_operation_tests",
+    "manifest_getter_failure_records",
+    "manifest_getter_privileged_tests",
+    "regress071_privileged_tests",
+    "run_learned_tables_privileged_tests",
+    "s1_tests",
+    "s2s3_tests",
+]
+
+[edges]
+"capture -> command" = 2144
+"capture -> foundation" = 1220
+"capture -> interpret" = 4901
+"capture -> platform" = 1391
+"capture -> present" = 1302
+"command -> capture" = 1106
+"command -> foundation" = 372
+"command -> interpret" = 398
+"command -> platform" = 191
+"command -> present" = 393
+"foundation -> capture" = 25
+"foundation -> command" = 128
+"foundation -> interpret" = 14
+"foundation -> platform" = 9
+"foundation -> present" = 6
+"interpret -> capture" = 754
+"interpret -> command" = 40
+"interpret -> foundation" = 332
+"interpret -> platform" = 281
+"interpret -> present" = 33
+"platform -> capture" = 85
+"platform -> command" = 11
+"platform -> foundation" = 24
+"platform -> interpret" = 24
+"platform -> present" = 8
+"present -> capture" = 799
+"present -> command" = 334
+"present -> foundation" = 115
+"present -> interpret" = 250
+"present -> platform" = 126
+"tests -> capture" = 341
+"tests -> command" = 49
+"tests -> foundation" = 845
+"tests -> interpret" = 844
+"tests -> platform" = 33
+"tests -> present" = 43

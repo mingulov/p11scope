@@ -1095,6 +1095,7 @@ class InternalCountBoundaryTests(unittest.TestCase):
         calls = {
             "type": "integer",
             "minimum": 0,
+            "maximum": CHECKER.U64_MAX,
         }
         internal = fragment["properties"]["internal"]
         self.assertEqual(
@@ -1105,9 +1106,9 @@ class InternalCountBoundaryTests(unittest.TestCase):
                 "required": ["calls"],
                 "properties": {"calls": calls},
             })
-        self.assertNotIn(
-            "maximum", internal["properties"]["calls"],
-            "the ceiling table owns the upper bound")
+        self.assertEqual(
+            internal["properties"]["calls"], calls,
+            "the internal-total fragment owns its u64 upper bound")
 
     def test_producer_count_internal_document_is_exactly_clean(self):
         document = _count_internal_document()
@@ -1130,7 +1131,9 @@ class InternalCountBoundaryTests(unittest.TestCase):
              [f"$.layer_totals.internal.calls: want u64, got {-1!r}",
               "$.layer_totals.internal.calls: is below minimum 0"]),
             ("calls-over-u64", {"calls": over},
-             [f"$.layer_totals.internal.calls: want u64, got {over!r}"]),
+             [f"$.layer_totals.internal.calls: want u64, got {over!r}",
+              "$.layer_totals.internal.calls: exceeds maximum "
+              f"{CHECKER.U64_MAX}"]),
             ("errors-extra", {"calls": 0, "errors": 0},
              ["$.layer_totals.internal: additional property 'errors' is not allowed"]),
             ("in-flight-extra", {"calls": 0, "in_flight": 0},
@@ -1228,22 +1231,57 @@ class InternalCountBoundaryTests(unittest.TestCase):
                 str(raised.exception),
                 "evidence-boundary: " + "; ".join(expected))
 
-    def test_internal_ceiling_row_is_visible_in_typed_errors(self):
+    def test_internal_total_maximum_survives_ceiling_row_removal(self):
         path = ("layer_totals", "internal", "calls")
         self.assertIn(path, CHECKER._U64_CEILING_PATHS)
         over = 1 << 64
         document = _count_internal_document(internal={"calls": over})
         ceiling_error = (
             f"$.layer_totals.internal.calls: want u64, got {over!r}")
+        maximum_error = (
+            "$.layer_totals.internal.calls: exceeds maximum "
+            f"{CHECKER.U64_MAX}")
         self.assertEqual(
             _boundary_validation_errors(CHECKER, document),
-            [ceiling_error])
+            [ceiling_error, maximum_error])
         module = load_checker("check_capture_evidence_internal_ceiling")
         without = tuple(
             item for item in module._U64_CEILING_PATHS if item != path)
         self.assertEqual(
             len(without), len(module._U64_CEILING_PATHS) - 1)
         with mutant_tables(module, _U64_CEILING_PATHS=without):
+            self.assertEqual(
+                _boundary_validation_errors(module, document),
+                [maximum_error])
+            with self.assertRaises(AssertionError) as raised:
+                module.require_typed_entry(document)
+            self.assertEqual(
+                str(raised.exception),
+                "evidence-boundary: " + maximum_error)
+
+    def test_internal_total_ceiling_remains_a_backup_twin(self):
+        path = ("layer_totals", "internal", "calls")
+        module = load_checker("check_capture_evidence_internal_backup")
+        fragment = copy.deepcopy(module._LAYER_TOTALS_FRAGMENT)
+        calls = fragment["properties"]["internal"]["properties"]["calls"]
+        self.assertEqual(calls["maximum"], module.U64_MAX)
+        del calls["maximum"]
+        over = 1 << 64
+        document = _count_internal_document(internal={"calls": over})
+        ceiling_error = (
+            f"$.layer_totals.internal.calls: want u64, got {over!r}")
+        with mutant_tables(module, _LAYER_TOTALS_FRAGMENT=fragment):
+            self.assertEqual(
+                _boundary_validation_errors(module, document),
+                [ceiling_error])
+            with self.assertRaises(AssertionError):
+                module.require_typed_entry(document)
+        without = tuple(
+            item for item in module._U64_CEILING_PATHS if item != path)
+        with mutant_tables(
+                module,
+                _LAYER_TOTALS_FRAGMENT=fragment,
+                _U64_CEILING_PATHS=without):
             self.assertEqual(
                 _boundary_validation_errors(module, document), [])
             self.assertIsNone(module.require_typed_entry(document))
@@ -1652,15 +1690,23 @@ class CeilingTests(unittest.TestCase):
                         AssertionError, "evidence-boundary: "):
                     CHECKER.require_typed_entry(bad)
 
-    def test_ceiling_mutant_flips_every_overflow(self):
+    def test_ceiling_mutant_flips_schema_owned_overflows(self):
         module = load_checker("check_capture_evidence_ceilings")
+        internal_total = ("layer_totals", "internal", "calls")
         with mutant_tables(module, _U64_CEILING_PATHS=()):
             for path in CHECKER._U64_CEILING_PATHS:
                 bad = copy.deepcopy(self.base)
                 rendered = _set_ceiling_leaf(bad, path, 1 << 64)
                 with self.subTest(path=rendered):
-                    self.assertIsNone(
-                        module.require_typed_entry(bad))
+                    if path == internal_total:
+                        # The layer-total overlay owns that maximum too;
+                        # emptying the ceiling table must not weaken it.
+                        with self.assertRaisesRegex(
+                                AssertionError, "evidence-boundary: "):
+                            module.require_typed_entry(bad)
+                    else:
+                        self.assertIsNone(
+                            module.require_typed_entry(bad))
 
     def test_ceiling_nullable_paths_keep_nulls(self):
         paths = (

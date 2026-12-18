@@ -2442,13 +2442,14 @@ _LAYER_TOTAL_FRAGMENT = {
 }
 # Suppressed same-provider firings carry no error or in-flight
 # accounting: their opted-in total is exactly one u64 call count. The
-# ceiling table owns the upper bound so removing that row stays visible.
+# fragment owns the upper bound; the ceiling-table row is a
+# defense-in-depth twin, never the only authority.
 _LAYER_INTERNAL_TOTAL_FRAGMENT = {
     "type": "object",
     "additionalProperties": False,
     "required": ["calls"],
     "properties": {
-        "calls": {"type": "integer", "minimum": 0},
+        "calls": _U64_FRAGMENT,
     },
 }
 _LAYER_TOTALS_FRAGMENT = {

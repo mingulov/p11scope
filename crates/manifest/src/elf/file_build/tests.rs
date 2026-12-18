@@ -845,3 +845,73 @@ fn hash_reads_require_matching_file_headers() {
         assert_eq!(g.ledger.calls, before_hash);
     }
 }
+
+#[test]
+fn hash_sections_the_dynamic_view_never_names_are_never_candidates() {
+    use object::elf;
+    for wide in [false, true] {
+        let word = if wide { 8 } else { 4 };
+        let sh = if wide { 64 } else { 40 };
+        let sysv_offset = SECTIONS + 6 * sh + 8 + 2 * word;
+        // The SysV section claims bytes past end of file (4077 + 20).
+        // Only when `DT_HASH` selects it is that claim a range fault;
+        // without the tag (or with a GNU tag and no GNU section) the
+        // section is not the loader's table: no range check, no read.
+        // A claim ending exactly at end of file is in range, and its
+        // tag mismatch then refuses without reading; so does an empty
+        // claim past it, as every empty range does.
+        for (tag, offset, size, expected) in [
+            (
+                elf::DT_HASH as u64,
+                4077u64,
+                20u64,
+                Fault::Range(Site::Hash),
+            ),
+            (elf::DT_HASH as u64, 4076, 20, Fault::Hash),
+            (elf::DT_HASH as u64, 5000, 0, Fault::Hash),
+            (elf::DT_DEBUG as u64, 4077, 20, Fault::Hash),
+            (elf::DT_GNU_HASH as u64, 4077, 20, Fault::Hash),
+        ] {
+            let (mut b, mut r, mut g) = open(Model::new(wide, false, false), Goal::Raw);
+            let at = 1200 + 6 * word;
+            r.model.data[at..at + word].copy_from_slice(&tag.to_le_bytes()[..word]);
+            r.model.data[sysv_offset..sysv_offset + word]
+                .copy_from_slice(&offset.to_le_bytes()[..word]);
+            r.model.data[sysv_offset + word..sysv_offset + 2 * word]
+                .copy_from_slice(&size.to_le_bytes()[..word]);
+            assert_eq!(
+                b.advance(&mut r, &mut g).unwrap_err(),
+                Stop::Refused(expected),
+                "wide {wide} tag {tag} offset {offset}"
+            );
+            assert!(!g.ledger.calls.iter().any(|(s, ..)| *s == Site::Hash));
+            assert_eq!(b.proof(), ProofSpend::default());
+            assert_eq!(b.moved(), g.ledger.moved());
+        }
+    }
+}
+
+#[test]
+fn hash_reads_require_the_exact_loader_string_range() {
+    for wide in [false, true] {
+        let word = if wide { 8 } else { 4 };
+        let set_tag_word = |model: &mut Model, i: usize, n: u64| {
+            let at = 1200 + i * word;
+            model.data[at..at + word].copy_from_slice(&n.to_le_bytes()[..word]);
+        };
+        // `DT_STRTAB` one past the section start with `DT_STRSZ` one
+        // shorter ends where the section ends: only the start check
+        // separates it from the section's string range.
+        let strings = b"\0C_GetFunctionList\0".len() as u64;
+        let (mut b, mut r, mut g) = open(Model::new(wide, false, false), Goal::Raw);
+        set_tag_word(&mut r.model, 3, 801);
+        set_tag_word(&mut r.model, 5, strings - 1);
+        assert_eq!(
+            b.advance(&mut r, &mut g).unwrap_err(),
+            Stop::Refused(Fault::Hash)
+        );
+        assert!(!g.ledger.calls.iter().any(|(s, ..)| *s == Site::Hash));
+        assert_eq!(b.proof(), ProofSpend::default());
+        assert_eq!(b.moved(), g.ledger.moved());
+    }
+}

@@ -160,16 +160,28 @@ impl FileBuild {
         {
             return self.fallback(ranged);
         }
-        let (offset, size) = if self.wanted.is_empty() {
-            (0, 0)
+        let staged = if self.wanted.is_empty() {
+            None
         } else {
-            crate::ranged_walk::hash_span(&ranged).unwrap_or_default()
+            crate::ranged_walk::staged_hash(&ranged)
         };
+        let (offset, size) = staged.map_or((0, 0), |staged| staged.span);
         // One selected hash span, not every hash alias. An over-cap
         // section cannot use the staged range representation.
         if size > ranged::RANGED_SYMBOL_SPAN_BYTES {
             return self.fallback(ranged);
         }
+        // An impossible section claim faults before any attempt.
+        // Otherwise hash bytes are read only when the file headers
+        // match: a mismatch reads nothing and the proof refuses.
+        if size != 0 && offset.checked_add(size).is_none_or(|end| end > self.length) {
+            return Err(Fault::Range(Site::Hash));
+        }
+        let size = if staged.is_some_and(|staged| staged.read) {
+            size
+        } else {
+            0
+        };
         self.need(
             Phase::Hash(Box::new(ranged), offset),
             Site::Hash,

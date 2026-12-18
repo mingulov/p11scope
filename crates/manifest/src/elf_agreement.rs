@@ -139,76 +139,20 @@ pub(crate) fn dynamic_symbol_views_agree(
     class64: bool,
     src: &mut HashReads<'_>,
 ) -> bool {
-    let SymbolViewSpans {
-        dynsym: dynsym_span,
-        strtab: strtab_span,
-        hash: hash_span,
-        gnu_hash: gnu_span,
-    } = spans;
+    let dynsym_span = spans.dynsym;
     let stride = if class64 { 24u64 } else { 16u64 };
     let Some(tags) = parse_dynamic_tags(dynamic, class64) else {
         return false;
     };
-    let DynamicTags {
-        symtab,
-        strtab,
-        strsz,
-        hash,
-        gnu_hash,
-        syment,
-    } = tags;
-    // Every loader-visible extent the proof reads translates through
-    // the one loader view, whole: the symbol table, the loader's
-    // string range, and (below) the chosen hash span.
-    let (Some(symtab_off), Some(strtab_off)) = (
-        loader.file_offset(symtab, dynsym_span.1),
-        loader.file_offset(strtab, strsz),
-    ) else {
-        return false;
-    };
-    if symtab_off != dynsym_span.0 || strtab_off != strtab_span.0 {
-        return false;
-    }
-    let Some(strtab_end) = strtab_off.checked_add(strsz) else {
-        return false;
-    };
-    let Some(section_strtab_end) = strtab_span.0.checked_add(strtab_span.1) else {
-        return false;
-    };
-    // The loader's string range is exactly the section span: a
-    // smaller `DT_STRSZ` leaves slack the walks could read names
-    // from outside loader memory, a larger one reads past it.
-    if strtab_end != section_strtab_end {
-        return false;
-    }
-    if syment.is_some_and(|syment| syment != stride) {
-        return false;
-    }
-    // The loader reads GNU when its tag is present, else SysV:
-    // exactly that table must agree and validate. The unchosen
-    // table is never consulted, however valid or broken.
-    let (tag, span, gnu) = match (gnu_hash, hash) {
-        (Some(tag), _) => (tag, gnu_span, true),
-        (None, Some(tag)) => (tag, hash_span, false),
-        (None, None) => return false,
-    };
-    // The chosen table's whole span translates through the one
-    // loader view onto its section start: one check for both styles.
-    let Some(span) = span else {
-        return false;
-    };
-    if loader.file_offset(tag, span.1) != Some(span.0) {
-        return false;
-    }
-    let Some(hash_end) = span.0.checked_add(span.1) else {
+    let Some(ChosenHash { off, end, gnu }) = chosen_loader_hash(loader, spans, &tags, class64)
+    else {
         return false;
     };
     let count = if gnu {
-        parse_gnu_table(span.0, hash_end, class64, src)
+        parse_gnu_table(off, end, class64, src)
             .and_then(|mut parsed| gnu_count_from_parsed(&mut parsed, src))
     } else {
-        parse_sysv_table(span.0, hash_end, src)
-            .and_then(|parsed| sysv_count_from_parsed(&parsed, src))
+        parse_sysv_table(off, end, src).and_then(|parsed| sysv_count_from_parsed(&parsed, src))
     };
     let Some(count) = count else {
         return false;
@@ -270,76 +214,123 @@ pub(crate) fn found_names_resolve(
         dynsym,
         dynstr,
     } = *views;
-    let SymbolViewSpans {
-        dynsym: dynsym_span,
-        strtab: strtab_span,
-        hash: hash_span,
-        gnu_hash: gnu_span,
-    } = spans;
-    let stride = if class64 { 24u64 } else { 16u64 };
     let Some(tags) = parse_dynamic_tags(dynamic, class64) else {
         return false;
-    };
-    let (Some(symtab_off), Some(strtab_off)) = (
-        loader.file_offset(tags.symtab, dynsym_span.1),
-        loader.file_offset(tags.strtab, tags.strsz),
-    ) else {
-        return false;
-    };
-    if symtab_off != dynsym_span.0 || strtab_off != strtab_span.0 {
-        return false;
-    }
-    let Some(strtab_end) = strtab_off.checked_add(tags.strsz) else {
-        return false;
-    };
-    let Some(section_strtab_end) = strtab_span.0.checked_add(strtab_span.1) else {
-        return false;
-    };
-    if strtab_end != section_strtab_end {
-        return false;
-    }
-    if tags.syment.is_some_and(|syment| syment != stride) {
-        return false;
-    }
-    let form_span = |tag: Option<u64>, span: Option<(u64, u64)>| {
-        let (Some(addr), Some(span)) = (tag, span) else {
-            return None;
-        };
-        if loader.file_offset(addr, span.1)? != span.0 {
-            return None;
-        }
-        let end = span.0.checked_add(span.1)?;
-        Some((span.0, end))
     };
     // GNU when its tag is present, else SysV — the loader's choice;
     // a missing or disagreeing chosen span doubts outright. One
     // parse serves every unique name; twins never re-walk.
+    let Some(ChosenHash { off, end, gnu }) = chosen_loader_hash(loader, spans, &tags, class64)
+    else {
+        return false;
+    };
     let mut unique: Vec<&str> = names.to_vec();
     unique.sort_unstable();
     unique.dedup();
-    if tags.gnu_hash.is_some() {
-        let Some((off, end)) = form_span(tags.gnu_hash, gnu_span) else {
-            return false;
-        };
+    if gnu {
         let Some(mut parsed) = parse_gnu_table(off, end, class64, src) else {
             return false;
         };
         unique
             .iter()
             .all(|name| gnu_resolve_from_parsed(&mut parsed, dynsym, dynstr, name, src))
-    } else if tags.hash.is_some() {
-        let Some((off, end)) = form_span(tags.hash, hash_span) else {
-            return false;
-        };
+    } else {
         let Some(parsed) = parse_sysv_table(off, end, src) else {
             return false;
         };
         unique
             .iter()
             .all(|name| sysv_resolve_from_parsed(&parsed, dynsym, dynstr, class64, name, src))
-    } else {
-        false
     }
+}
+
+/// The one hash table the loader reads, chosen and checked from the
+/// file headers alone, before any of its bytes are read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ChosenHash {
+    /// File offset of the chosen section start.
+    pub off: u64,
+    /// File offset one past the chosen section's declared end.
+    pub end: u64,
+    /// GNU (`DT_GNU_HASH`) rather than SysV (`DT_HASH`).
+    pub gnu: bool,
+}
+
+/// The loader's hash choice before any header check: the chosen
+/// tag's address, the section span of the same style (if any) and
+/// whether it is GNU.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LoaderHash {
+    pub tag: u64,
+    pub span: Option<(u64, u64)>,
+    pub gnu: bool,
+}
+
+/// The loader's rule, owned once: `DT_GNU_HASH` selects the GNU
+/// section, else `DT_HASH` the SysV section, else there is no table.
+/// A section the dynamic view never names is never selected.
+pub(crate) fn loader_hash_choice(tags: &DynamicTags, spans: SymbolViewSpans) -> Option<LoaderHash> {
+    match (tags.gnu_hash, tags.hash) {
+        (Some(tag), _) => Some(LoaderHash {
+            tag,
+            span: spans.gnu_hash,
+            gnu: true,
+        }),
+        (None, Some(tag)) => Some(LoaderHash {
+            tag,
+            span: spans.hash,
+            gnu: false,
+        }),
+        (None, None) => None,
+    }
+}
+
+/// The hash table the loader reads — GNU when `DT_GNU_HASH` is
+/// present, else SysV when `DT_HASH` is, else none — when every file
+/// header both proofs check agrees: `DT_SYMTAB`/`DT_STRTAB` translate
+/// through the one loader view onto their section starts, the
+/// loader's string range ends exactly at the section's end, the
+/// symbol stride matches the class, and the chosen tag's address
+/// translates (whole span) onto its section start. `None` means the
+/// proofs doubt before any hash byte is read: a section-only table
+/// the dynamic view never names is never a candidate, and the
+/// unchosen table is never consulted. Both proofs and the staged
+/// reader's single hash read select through this one function.
+pub(crate) fn chosen_loader_hash(
+    loader: &LoaderView,
+    spans: SymbolViewSpans,
+    tags: &DynamicTags,
+    class64: bool,
+) -> Option<ChosenHash> {
+    let stride = if class64 { 24u64 } else { 16u64 };
+    // Every loader-visible extent the proof reads translates through
+    // the one loader view, whole: the symbol table, the loader's
+    // string range, and (below) the chosen hash span.
+    let symtab_off = loader.file_offset(tags.symtab, spans.dynsym.1)?;
+    let strtab_off = loader.file_offset(tags.strtab, tags.strsz)?;
+    if symtab_off != spans.dynsym.0 || strtab_off != spans.strtab.0 {
+        return None;
+    }
+    // The loader's string range is exactly the section span: a
+    // smaller `DT_STRSZ` leaves slack the walks could read names
+    // from outside loader memory, a larger one reads past it.
+    let strtab_end = strtab_off.checked_add(tags.strsz)?;
+    let section_strtab_end = spans.strtab.0.checked_add(spans.strtab.1)?;
+    if strtab_end != section_strtab_end {
+        return None;
+    }
+    if tags.syment.is_some_and(|syment| syment != stride) {
+        return None;
+    }
+    let LoaderHash { tag, span, gnu } = loader_hash_choice(tags, spans)?;
+    // The chosen table's whole span translates through the one
+    // loader view onto its section start: one check for both styles.
+    let (off, len) = span?;
+    if loader.file_offset(tag, len)? != off {
+        return None;
+    }
+    let end = off.checked_add(len)?;
+    Some(ChosenHash { off, end, gnu })
 }
 
 /// The symbol views a retained prefix (or whole bytes) holds: the

@@ -337,28 +337,49 @@ fn ranged_symbol_view_inputs(
     )
 }
 
-/// Select the same loader table for the probe and the file extent check.
-fn chosen_hash(ranged: &RangedElf, spans: &SymbolViewSpans) -> Option<(u64, u64)> {
+/// The section span of the hash table the loader selects
+/// ([`crate::elf_agreement::loader_hash_choice`]: `DT_GNU_HASH` picks
+/// the GNU section, else `DT_HASH` the SysV one), as the section
+/// header declares it, before any header agreement. No hash tag, or
+/// no section of the chosen style, is `None`: a section the dynamic
+/// view never names is never a candidate.
+fn declared_hash(ranged: &RangedElf, spans: SymbolViewSpans) -> Option<(u64, u64)> {
     let tags = crate::elf_agreement::parse_dynamic_tags(&ranged.dynamic_bytes, ranged.class64)?;
-    if tags.gnu_hash.is_some() {
-        spans.gnu_hash
-    } else {
-        spans.hash
-    }
+    crate::elf_agreement::loader_hash_choice(&tags, spans)?.span
 }
 
-pub(crate) fn hash_span(ranged: &RangedElf) -> Option<(u64, u64)> {
-    chosen_hash(ranged, &ranged_symbol_view_inputs(ranged).1)
+/// The staged reader's one hash read: the declared span of the
+/// loader-selected table, and whether its bytes may be read. They
+/// may only when every file header both agreement proofs check
+/// matches ([`crate::elf_agreement::chosen_loader_hash`]); otherwise
+/// the proofs doubt before reading, so the reader reads no hash
+/// byte. The declared span still decides range and representability
+/// first, so an impossible section claim faults as before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StagedHash {
+    pub span: (u64, u64),
+    pub read: bool,
+}
+
+pub(crate) fn staged_hash(ranged: &RangedElf) -> Option<StagedHash> {
+    let (loads, spans) = ranged_symbol_view_inputs(ranged);
+    let span = declared_hash(ranged, spans)?;
+    let read = crate::elf_agreement::parse_dynamic_tags(&ranged.dynamic_bytes, ranged.class64)
+        .and_then(|tags| {
+            crate::elf_agreement::chosen_loader_hash(&loads, spans, &tags, ranged.class64)
+        })
+        .is_some();
+    Some(StagedHash { span, read })
 }
 
 /// The chosen hash section's declared span must lie inside the
 /// file: a section claiming bytes past end of file is outside the
 /// whitelist even when its readable prefix parses and counts agree
 /// (the prefix path admits spans only inside the retained data).
-/// An unparseable dynamic array doubts through the agreement
-/// itself, so it passes here.
-fn chosen_hash_within_file(ranged: &RangedElf, spans: &SymbolViewSpans) -> bool {
-    match chosen_hash(ranged, spans) {
+/// No chosen table (an unparseable dynamic array or no hash tag)
+/// doubts through the agreement itself, so it passes here.
+fn chosen_hash_within_file(ranged: &RangedElf, spans: SymbolViewSpans) -> bool {
+    match declared_hash(ranged, spans) {
         Some((off, len)) => off
             .checked_add(len)
             .is_some_and(|end| end <= ranged.file_len),
@@ -373,7 +394,7 @@ fn chosen_hash_within_file(ranged: &RangedElf, spans: &SymbolViewSpans) -> bool 
 /// the walk separately, so the agreement compares claims to claims.
 pub(crate) fn ranged_dynamic_agreement(ranged: &RangedElf, src: &mut HashReads<'_>) -> bool {
     let (loads, spans) = ranged_symbol_view_inputs(ranged);
-    if !chosen_hash_within_file(ranged, &spans) {
+    if !chosen_hash_within_file(ranged, spans) {
         return false;
     }
     dynamic_symbol_views_agree(&loads, spans, &ranged.dynamic_bytes, ranged.class64, src)
@@ -390,7 +411,7 @@ pub(crate) fn ranged_found_exports_resolve(
     src: &mut HashReads<'_>,
 ) -> bool {
     let (loads, spans) = ranged_symbol_view_inputs(ranged);
-    if !chosen_hash_within_file(ranged, &spans) {
+    if !chosen_hash_within_file(ranged, spans) {
         return false;
     }
     let views = SymbolViews {

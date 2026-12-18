@@ -2496,6 +2496,9 @@ _FUNCTION_ROW_OVERLAY_FIELDS = (
      "conditional (unknown rows only); shape stays product-typed"),
     ("initialization", True, False,
      "conditional (C_Initialize rows only); shape stays product-typed"),
+    ("internal_calls", True, False,
+     "conditional (--count-internal-calls only); never added into calls; "
+     "u64 by the ceiling table"),
 )
 
 # capture.modules[] overlay: (field, fragment, required, reason).
@@ -2657,6 +2660,7 @@ _TRACE_KEY_NAMES = frozenset(
 _U64_CEILING_PATHS = (
     ('capture', 'drain_interval_ms'),  # capture twin
     ('capture', 'ring_bytes'),  # capture twin
+    ('functions', '[]', 'internal_calls'),
     ('evidence', 'abi_refusals'),
     ('evidence', 'active_slots'),
     ('evidence', 'async_duplicates'),
@@ -2690,6 +2694,8 @@ _U64_CEILING_PATHS = (
     ('evidence', 'module_ambiguous'),
     ('evidence', 'module_unresolved_slots'),
     ('evidence', 'multi_rebuild_gaps'),
+    ('evidence', 'nest_suppressed'),
+    ('evidence', 'nest_untracked'),
     ('evidence', 'operation_state_imports'),
     ('evidence', 'orphan_ops'),
     ('evidence', 'pause_attempts'),

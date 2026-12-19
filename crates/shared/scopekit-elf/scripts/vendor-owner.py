@@ -455,6 +455,9 @@ def self_test():
         red("copy newline style changed (raw bytes compared)",
             lambda: write_bytes(f"{LANE}/src/owner/walk.rs", copy.replace("\n", "\r\n").encode()),
             lambda: write(f"{LANE}/src/owner/walk.rs", copy))
+        red("partial copy newline style changed (no twin to catch it)",
+            lambda: write_bytes(f"{LANE}/src/owner/part.rs", part.replace("\n", "\r\n").encode()),
+            lambda: write(f"{LANE}/src/owner/part.rs", part))
         red("copy encoding changed (non-UTF-8 byte)",
             lambda: write_bytes(f"{LANE}/src/owner/walk.rs", copy.encode() + b"// \xff\n"),
             lambda: write(f"{LANE}/src/owner/walk.rs", copy))

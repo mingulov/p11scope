@@ -968,8 +968,15 @@ impl Session {
         cookie: u64,
         objects: &PinnedObjects,
     ) -> std::result::Result<bool, DynamicLoaderAttachFailure> {
+        // Per-member attach gate: only the linked object's pin is
+        // re-proved here. The engine's pre-attach guard already proved
+        // this same object moments ago and the static preflight still
+        // sweeps the whole set at plan time; re-sweeping every pinned
+        // file on every arm would re-fstat the whole pin set per
+        // member. Other objects are proved by their own attaches,
+        // which refuse the same way.
         if !objects
-            .check_unchanged()
+            .check_object_unchanged(object)
             .map_err(|error| DynamicLoaderAttachFailure::Provenance(anyhow!(error)))?
         {
             return Err(DynamicLoaderAttachFailure::Provenance(anyhow!(
@@ -1071,7 +1078,13 @@ impl Session {
     ) -> Result<(bool, Option<u64>)> {
         self.require_return_probe_admission()?;
         let (object, file_offset) = target;
-        if !objects.check_unchanged().map_err(anyhow::Error::msg)? {
+        // Same per-object scope as the loader gate above: the export
+        // attach re-proves only its target instead of re-sweeping the
+        // whole pin set on every member.
+        if !objects
+            .check_object_unchanged(object)
+            .map_err(anyhow::Error::msg)?
+        {
             bail!("a pinned export object changed before dynamic attach");
         }
         let (entry_program, return_program) = export_programs(abi);

@@ -962,7 +962,9 @@ fn associate_birth_origins(
             .count();
         let (same, tail) = rest.split_at_mut(span);
         let matches = same.iter().filter(|link| link.entry.is_some()).count();
-        if matches > 1 {
+        // A repeated key needs exactly one admissible original. No
+        // match cannot authorize several independent birth re-offers.
+        if span > 1 && matches != 1 {
             return Err(RawQuantumRefusal::Admission);
         }
         if matches == 1 {
@@ -1014,6 +1016,19 @@ mod birth_origin_association_tests {
             receipts[1].matched_sibling,
             "an unmatched sibling cannot evict the uniquely matched feed"
         );
+    }
+
+    #[test]
+    fn repeated_unmatched_origins_do_not_open_two_reoffers() {
+        let mut receipts = [receipt(0, 7), receipt(1, 8)];
+        assert!(matches!(
+            associate_birth_origins(&mut receipts, std::iter::empty()),
+            Err(RawQuantumRefusal::Admission)
+        ));
+        let mut single = [receipt(0, 7)];
+        associate_birth_origins(&mut single, std::iter::empty())
+            .expect("preserve the existing single no-admission retry");
+        assert!(!single[0].matched_sibling);
     }
 
     #[test]

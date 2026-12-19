@@ -1080,6 +1080,13 @@ jobs:
       # Private TMPDIR on the runner disk: /tmp is a small tmpfs and the test
       # trees exceed its quota (EDQUOT); later steps inherit this via the env.
       - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
+      # Catch stale source pins and runner input declarations before setup.
+      # These narrow source-only tests do not replace the complete suites below.
+      - name: Check pinned offline inputs and release runner inputs
+        shell: bash
+        run: |
+          python3 -IB tests/python/test_offline_dependencies.py OfflineDependenciesTests.test_maintained_recipe_matches_repository_inputs_and_both_shared_lock_identities
+          python3 -IB tests/python/test_release_matrix_contract.py MatrixContract.test_every_runner_mode_declares_exactly_what_it_reads
       - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 python3-yaml rpm shellcheck softhsm2
       - name: Check CI routing, check names and exact-SHA deduplication
         run: |

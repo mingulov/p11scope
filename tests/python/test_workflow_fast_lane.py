@@ -13,6 +13,7 @@ SHA. This suite pins every trigger, gate expression and the summary shape,
 so a dropped exclusion, gate or summary line fails here rather than
 silently restoring the flood or hiding a skip.
 """
+import ast
 import os
 import re
 import subprocess
@@ -254,6 +255,34 @@ def check_concurrency(name, group, cancel):
     return problems
 
 
+EARLY_SOURCE_STEP = "Check pinned offline inputs and release runner inputs"
+EARLY_SOURCE_TESTS = (
+    ("tests/python/test_offline_dependencies.py",
+     "OfflineDependenciesTests.test_maintained_recipe_matches_repository_inputs_and_both_shared_lock_identities"),
+    ("tests/python/test_release_matrix_contract.py",
+     "MatrixContract.test_every_runner_mode_declares_exactly_what_it_reads"),
+)
+
+
+def early_source_check_problems(steps):
+    found = [i for i, step in enumerate(steps) if step.get("name") == EARLY_SOURCE_STEP]
+    if len(found) != 1:
+        return ["expected exactly one early release-input check"]
+    index = found[0]
+    if (index != 3 or not steps[0].get("uses", "").startswith("actions/checkout@")
+            or "## UNRUN lanes" not in steps[1].get("run", "")
+            or '>>"$GITHUB_ENV"' not in steps[2].get("run", "")
+            or 'TMPDIR=$RUNNER_TEMP/private-tmp' not in steps[2].get("run", "")):
+        return ["early release-input check must immediately follow checkout, scope and private TMPDIR"]
+    step = steps[index]
+    if step.get("shell") != "bash" or "if" in step or "continue-on-error" in step:
+        return ["early release-input check must fail on both FAST and FULL with bash"]
+    wanted = [f"python3 -IB {file} {selector}" for file, selector in EARLY_SOURCE_TESTS]
+    if step.get("run", "").strip().splitlines() != wanted:
+        return ["early release-input check must use both exact nonempty test selectors"]
+    return []
+
+
 class FastLaneTests(unittest.TestCase):
     def test_push_branches_exclude_split_and_task(self):
         for name in ("ci.yml", "privileged-tests.yml", "bpf-kernels.yml",
@@ -331,6 +360,39 @@ class FastLaneTests(unittest.TestCase):
             with self.subTest(job=job):
                 self.assertEqual(
                     check_job_spans_fast_if("privileged-tests.yml", job), [])
+
+    def test_scripts_preflights_two_exact_tests_before_setup(self):
+        steps = load("ci.yml")["jobs"]["scripts"]["steps"]
+        self.assertEqual(early_source_check_problems(steps), [])
+        for file, selector in EARLY_SOURCE_TESTS:
+            with self.subTest(selector=selector):
+                case, method = selector.split(".")
+                source = ast.parse((ROOT / file).read_text(encoding="utf-8"))
+                methods = [node for cls in source.body
+                           if isinstance(cls, ast.ClassDef) and cls.name == case
+                           for node in cls.body
+                           if isinstance(node, ast.FunctionDef) and node.name == method]
+                self.assertEqual(len(methods), 1, f"selector {selector} must name one real test")
+
+    def test_scripts_preflight_refuses_missing_late_or_empty_checks(self):
+        steps = load("ci.yml")["jobs"]["scripts"]["steps"]
+        self.assertEqual(early_source_check_problems(steps), [])
+        index = 3
+        step = steps[index]
+        first, second = step["run"].strip().splitlines()
+        for name, mutant, reason in (
+            ("removed", steps[:index] + steps[index + 1:], "exactly one"),
+            ("after setup", steps[:index] + steps[index + 1:index + 2]
+             + [step] + steps[index + 2:], "immediately follow"),
+            ("typo", steps[:index] + [{**step, "run": f"{first}X\n{second}"}]
+             + steps[index + 1:], "both exact nonempty"),
+            ("empty selector", steps[:index] + [{**step, "run": f"{first.rsplit(' ', 1)[0]}\n{second}"}]
+             + steps[index + 1:], "both exact nonempty"),
+            ("full-only", steps[:index] + [{**step, "if": CI_FULL_IF}]
+             + steps[index + 1:], "both FAST and FULL"),
+        ):
+            with self.subTest(change=name):
+                self.assertIn(reason, "\n".join(early_source_check_problems(mutant)))
 
     def test_shell_self_test_steps_are_gated(self):
         steps = load("ci.yml")["jobs"]["scripts"]["steps"]

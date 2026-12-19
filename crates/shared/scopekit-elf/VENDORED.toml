@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+#
+# The ELF owner re-extracted into scopekit-elf. scripts/vendor-owner.py
+# generates every src/owner/ file from these sources at `base` with the
+# rewrites below; `--check` proves the copy against `base` and against
+# the working-tree owner (owner drift after `base` fails until the crate
+# is re-vendored). Nothing under src/owner/ is edited by hand, except the
+# one wiring file below, pinned by the sha256 of its exact bytes. Every
+# generated file carries the source file's own SPDX lines (copied by the
+# generator); `--check` refuses any file, directory or link under
+# src/owner/ that this file does not declare.
+
+base = "aa0b9aaf8"
+
+# Owner module paths re-rooted under crate::owner.
+[[rewrite]]
+pattern = '\bcrate::(elf_agreement|elf_exports|elf_hash|elf_needed|elf_rawscan|elf_snapshot|elf_tables|elf|loader_view|ranged_walk|ranged|io_capped|identity)\b'
+replacement = 'crate::owner::\1'
+
+# The owner proves presence for the two 3.x getter names; the crate
+# names no PKCS#11 symbol and takes the presence names from its caller
+# (`ExportWalk::presence_present`). The one predicate both walks share
+# becomes the caller-scoped list in src/presence.rs, exactly twice.
+[[rewrite]]
+pattern = 'name == "C_GetInterface" \|\| name == "C_GetInterfaceList"'
+replacement = 'crate::presence::named(name)'
+count = 2
+
+# Crate-visible snapshot constructor: the owner builds snapshots from
+# bytes only inside its module; the crate's `ElfSnapshot::from_vec`
+# takes bytes the caller already read. Visibility only, exactly once.
+[[rewrite]]
+pattern = '(?m)^    fn from_data\(data: Vec<u8>\) -> Result<Self, String> \{'
+replacement = '    pub(crate) fn from_data(data: Vec<u8>) -> Result<Self, String> {'
+count = 1
+
+# The manifest gates these reads behind its `identify` feature; the
+# crate has no features and always builds them.
+[[rewrite]]
+pattern = '(?m)^#\[cfg\(feature = "identify"\)\]\n'
+replacement = ''
+
+# The single hand-written file under src/owner/: the module wiring.
+[wiring]
+dest = "src/owner/mod.rs"
+sha256 = "c7b840152dc0635532b5c2b5bba2d90f0a8faebd69882ccb234ca3a2c2da5d29"
+
+[[file]]
+source = "crates/manifest/src/elf.rs"
+dest = "src/owner/elf.rs"
+test_modules = 0
+
+[[file]]
+source = "crates/manifest/src/elf_agreement.rs"
+dest = "src/owner/elf_agreement.rs"
+test_modules = 1
+
+[[file]]
+source = "crates/manifest/src/elf_exports.rs"
+dest = "src/owner/elf_exports.rs"
+test_modules = 1
+
+[[file]]
+source = "crates/manifest/src/elf_hash.rs"
+dest = "src/owner/elf_hash.rs"
+test_modules = 1
+
+[[file]]
+source = "crates/manifest/src/elf_needed.rs"
+dest = "src/owner/elf_needed.rs"
+test_modules = 0
+
+[[file]]
+source = "crates/manifest/src/elf_rawscan.rs"
+dest = "src/owner/elf_rawscan.rs"
+test_modules = 0
+
+[[file]]
+source = "crates/manifest/src/elf_snapshot.rs"
+dest = "src/owner/elf_snapshot.rs"
+test_modules = 0
+
+[[file]]
+source = "crates/manifest/src/elf_tables.rs"
+dest = "src/owner/elf_tables.rs"
+test_modules = 1
+
+[[file]]
+source = "crates/manifest/src/loader_view.rs"
+dest = "src/owner/loader_view.rs"
+test_modules = 1
+
+[[file]]
+source = "crates/manifest/src/ranged.rs"
+dest = "src/owner/ranged.rs"
+test_modules = 0
+
+[[file]]
+source = "crates/manifest/src/ranged_walk.rs"
+dest = "src/owner/ranged_walk.rs"
+test_modules = 1
+
+[[file]]
+source = "crates/manifest/src/io_capped.rs"
+dest = "src/owner/io_capped.rs"
+test_modules = 1
+
+# The bounded whole-object reads the ELF owner calls (the rest of
+# identity.rs is not ELF parsing and stays out).
+[[file]]
+source = "crates/manifest/src/identity.rs"
+dest = "src/owner/identity.rs"
+prelude = """//! The bounded whole-object reads of `crates/manifest/src/identity.rs`
+//! that the ELF owner calls, extracted item by item.
+
+use sha2::{Digest as _, Sha256};
+use std::os::unix::fs::FileExt as _;
+
+use crate::io_capped::{MAX_CONSECUTIVE_INTERRUPTED_READS, loop_read_capped_at};
+"""
+items = [
+    "read_object_bytes",
+    "MAX_RETAINED_OBJECT_BYTES",
+    "CappedRead",
+    "read_object_bytes_capped",
+    "read_pin",
+    "overcap_head_intact",
+    "read_object_bytes_capped_inner",
+    "read_object_bytes_with",
+    "read_object_bytes_with_inner",
+]
+
+# The owner's private `.eh_frame_hdr` decoders, kept in src/exports.rs as
+# test-only twins for its decoder tests; each must equal the owner text.
+[[twin]]
+crate_file = "src/exports.rs"
+owner_file = "src/owner/elf_exports.rs"
+items = ["eh_pe_skip", "eh_pe_read"]

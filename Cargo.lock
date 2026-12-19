@@ -896,6 +896,16 @@ name = "scopekit-credit"
 version = "0.0.0"
 
 [[package]]
+name = "scopekit-elf"
+version = "0.0.0"
+dependencies = [
+ "object",
+ "p11scope-manifest",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "scopekit-heldfile"
 version = "0.0.0"
 dependencies = [

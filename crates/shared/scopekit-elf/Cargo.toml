@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+[package]
+name = "scopekit-elf"
+version = "0.0.0"
+authors = ["Denis Mingulov <denis@mingulov.com>"]
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/mingulov/p11scope"
+description = "ELF facts from bounded readers: classification, exports, offsets, build-id, needed libraries, loader symbols"
+publish = false
+
+[dependencies]
+object = { version = "0.39", default-features = false, features = ["read"] }
+sha2 = "=0.11.0"
+
+[dev-dependencies]
+p11scope-manifest = { version = "0.0.0", path = "../../manifest", features = ["identify"] }
+tempfile = "3"

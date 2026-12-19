@@ -9,7 +9,11 @@
 //! drift, a counted rewrite that misses, a test-module count, a twin, a
 //! stray or missing file, and a one-byte change inside a str, raw str,
 //! byte str, char and byte-char literal in the copy, the owner, the twin
-//! and a copy re-vendored from a drifted owner) and requires the refusal.
+//! and a copy re-vendored from a drifted owner; a copy that loses or
+//! changes an owner SPDX line; a CRLF or non-UTF-8 byte; an edited,
+//! missing or unpinned `mod.rs`; a nested stray file, an empty
+//! directory, a link or a non-`.rs` payload under `src/owner/`; a source
+//! without SPDX lines) and requires the refusal.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -63,6 +67,6 @@ fn vendor_check_refuses_every_planted_defect() {
         .lines()
         .filter(|line| line.starts_with("PASS "))
         .count();
-    assert_eq!(passes, 57, "every planted defect is refused:\n{text}");
+    assert_eq!(passes, 88, "every planted defect is refused:\n{text}");
     assert!(text.contains("vendor-owner self-test: green"));
 }

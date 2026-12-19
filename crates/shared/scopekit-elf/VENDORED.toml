@@ -5,7 +5,11 @@
 # generates every src/owner/ file from these sources at `base` with the
 # rewrites below; `--check` proves the copy against `base` and against
 # the working-tree owner (owner drift after `base` fails until the crate
-# is re-vendored). Nothing under src/owner/ is edited by hand.
+# is re-vendored). Nothing under src/owner/ is edited by hand, except the
+# one wiring file below, pinned by the sha256 of its exact bytes. Every
+# generated file carries the source file's own SPDX lines (copied by the
+# generator); `--check` refuses any file, directory or link under
+# src/owner/ that this file does not declare.
 
 base = "aa0b9aaf8"
 
@@ -36,6 +40,11 @@ count = 1
 [[rewrite]]
 pattern = '(?m)^#\[cfg\(feature = "identify"\)\]\n'
 replacement = ''
+
+# The single hand-written file under src/owner/: the module wiring.
+[wiring]
+dest = "src/owner/mod.rs"
+sha256 = "c7b840152dc0635532b5c2b5bba2d90f0a8faebd69882ccb234ca3a2c2da5d29"
 
 [[file]]
 source = "crates/manifest/src/elf.rs"

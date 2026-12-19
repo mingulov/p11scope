@@ -1034,6 +1034,24 @@ def load_vendored(root):
     return out
 
 
+def load_vendored_dests(root):
+    """Crate-relative-to-root paths of the generated owner files."""
+    import tomllib
+
+    path = os.path.join(root, LANE_DIR, "VENDORED.toml")
+    try:
+        with open(path, "rb") as handle:
+            spec = tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        fail(f"VENDORED.toml unreadable: {error}")
+        return set()
+    return {
+        f"{LANE_DIR}/{entry['dest']}".replace("//", "/")
+        for entry in spec.get("file", [])
+        if isinstance(entry.get("dest"), str)
+    }
+
+
 def vendored_covers(vendored, path, sym):
     """The vendored module holding `path`'s item `sym`, else None."""
     entry = vendored.get(path)
@@ -1438,8 +1456,12 @@ def main(argv):
     vendored = vendored_copy_proven(root)
     vendored_spec = load_vendored(root) if vendored else {}
     if vendored:
-        exempt = {r for r in records if r[0].startswith(VENDORED_DIR)}
-        exempt_defs = {d for d in def_hits if d[0].startswith(VENDORED_DIR)}
+        # Only the files vendor-owner.py proved (VENDORED.toml dests)
+        # are exempt; anything else under src/owner/ stays a hit that
+        # needs a row (the proof also refuses such a file outright).
+        proven = load_vendored_dests(root)
+        exempt = {r for r in records if r[0] in proven}
+        exempt_defs = {d for d in def_hits if d[0] in proven}
         records -= exempt
         def_hits = def_hits - exempt_defs
         print(
@@ -2348,6 +2370,20 @@ def run_self_tests():
             code = main([])
             hit = any(fragment in f for f in FAILURES)
             check(code == 1 and hit, f"red demo: {name}")
+        # An undeclared file under src/owner/ is not a proven file: its
+        # hits are not exempt even while the proof stub says green.
+        set_vendor(True, vendored_whole)
+        with open(os.path.join(root, CALLERS), "w") as handle:
+            handle.write(vend_callers)
+        extra = os.path.join(root, VENDORED_DIR, "extra.rs")
+        with open(extra, "w") as handle:
+            handle.write(owned_src)
+        commit_all("undeclared owner file")
+        FAILURES = []
+        code = main([])
+        hit = any(f"missing row for record ('{VENDORED_DIR}extra.rs'" in f for f in FAILURES)
+        check(code == 1 and hit, "red demo: an undeclared file under src/owner keeps its hits")
+        os.remove(extra)
         for path in (os.path.join(root, "crates", "manifest", "src", "owned.rs"),
                      os.path.join(root, VENDORED_DIR, "owned.rs"), stub, vendored_path):
             os.remove(path)

@@ -317,14 +317,24 @@ while [ "$i" -le "$N_DRIVERS" ]; do
                 sed -n 's/^verify_signature=//p' | tail -n 1)
             multi=$(printf '%s' "$ledger" | tr ' ' '\n' |
                 sed -n 's/^verify_signature_final=//p' | tail -n 1)
-            case "$n:$single:$multi" in
-            :*|*::*|*:|*[!0-9:]*)
+            n_init=$(printf '%s' "$ledger" | tr ' ' '\n' |
+                sed -n 's/^verify_recover_init=//p' | tail -n 1)
+            # The product counts operations (one per Init + terminal);
+            # a recover without its own Init is an orphan terminal, so
+            # the expectation is only valid when every recover has an Init.
+            case "$n:$single:$multi:$n_init" in
+            :*|*::*|*:*:|*[!0-9:]*|*:)
                 say "driver $i LEDGER names no verify_recover/verify_signature/verify_signature_final count"
                 driver_fail=$((driver_fail + 1)) ;;
             *)
+              if [ "$n" != "$n_init" ]; then
+                say "driver $i LEDGER verify_recover=$n but verify_recover_init=$n_init: orphan terminals are not operations"
+                driver_fail=$((driver_fail + 1))
+              else
                 spawned=$((spawned + 1))
                 EXPECTED=$((EXPECTED + n))
-                EXPECTED_SIG=$((EXPECTED_SIG + single + multi)) ;;
+                EXPECTED_SIG=$((EXPECTED_SIG + single + multi))
+              fi ;;
             esac
         else
             say "driver $i printed no LEDGER"

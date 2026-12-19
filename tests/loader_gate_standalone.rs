@@ -480,6 +480,56 @@ fn loader_gate_harness_hit_successor_race() {
     );
 }
 
+/// Path-1 twin: a hit that loses its claim to a reclaiming peer claims
+/// the settled empty row instead of refusing.
+#[test]
+fn loader_gate_harness_hit_successor_reclaim_transient() {
+    drive_gate_hook(
+        "hit-successor-reclaim-transient",
+        &[
+            "ASSERT hold_tail_entry_reached",
+            "ASSERT transient_peer_reclaimed",
+            "ASSERT transient_loser_claims",
+            "ASSERT transient_admitted_once",
+            "ASSERT transient_reclaim_once",
+            "ASSERT transient_no_refusals",
+        ],
+    );
+}
+
+/// Path-2 twin: an acknowledgement that loses its reclaim CAS to a
+/// successor claim supersedes to success instead of a counted refusal.
+#[test]
+fn loader_gate_harness_hit_successor_ack_superseded() {
+    drive_gate_hook(
+        "hit-successor-ack-superseded",
+        &[
+            "ASSERT hold_ack_pre_cas_reached",
+            "ASSERT superseded_loser_resolves",
+            "ASSERT superseded_peer_acked",
+            "ASSERT superseded_stale_acked",
+            "ASSERT superseded_no_refusals",
+        ],
+    );
+}
+
+/// Path-3 twin: an acknowledgement that observes a peer pre-clear
+/// reports success while the peer reclaim is still in flight.
+#[test]
+fn loader_gate_harness_ack_reclaim_precleared() {
+    drive_gate_hook(
+        "ack-reclaim-precleared",
+        &[
+            "ASSERT hold_ack_pre_cas_reached",
+            "ASSERT precleared_second_ack_zero",
+            "ASSERT precleared_peer_still_held",
+            "ASSERT precleared_peer_acked",
+            "ASSERT precleared_reclaim_once",
+            "ASSERT precleared_no_refusals",
+        ],
+    );
+}
+
 /// Ordered admission/reclaim crossings: the peak equals the true
 /// maximum live count in both orders.
 #[test]

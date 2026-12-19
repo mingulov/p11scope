@@ -20,6 +20,13 @@ extern long p11_loader_gate_cutover_latched(void) __attribute__((weak));
 #ifdef GATE_HOST_CAS_HOOK
 extern int gate_cas_fail_all;
 extern int gate_fallback_interleave_drop;
+extern volatile int gate_hold_tail_entry;
+extern volatile int gate_hold_ack_pre_cas;
+extern volatile int gate_hold_ack_settle;
+extern volatile int gate_hook_tail_held;
+extern volatile int gate_hook_ack_held;
+extern volatile int gate_hook_ack_settle_held;
+extern volatile unsigned long long gate_hold_exempt;
 #endif
 
 unsigned char LOADER_GATE, LOADER_GATE_CTL;
@@ -908,6 +915,161 @@ static int quarantine_retained(const char *scenario)
 }
 
 #ifdef GATE_HOST_CAS_HOOK
+/* Direct-ack thread for the successor-race twins: records its own
+ * verdict slot (joined before any read, so no atomics). */
+struct ack_thread_arg {
+    u64 cookie;
+    long result;
+};
+
+static void *ack_thread(void *arg_raw)
+{
+    struct ack_thread_arg *arg = arg_raw;
+    arg->result = p11_loader_gate_ack(arg->cookie);
+    return 0;
+}
+
+/* Wait for a staging hold to engage (bounded, host only): the twin
+ * fails closed when the peer never reaches its interleaving point. */
+static int wait_hold(volatile int *marker, const char *scenario, const char *point)
+{
+    unsigned long spins = 0;
+
+    while (!*marker && spins < 200000000UL)
+        spins++;
+    if (!*marker) {
+        printf("SCENARIO %s FAIL hold_%s_never_reached\n", scenario, point);
+        return 1;
+    }
+    printf("ASSERT hold_%s_reached\n", point);
+    return 0;
+}
+
+/* Path-1 twin: the loser loses its claim against generation 1 and waits
+ * at the tail while the orchestrator performs the peer reclaim. The
+ * loser must then claim the settled empty row: exactly one admission
+ * and one reclaim, refusals and losses zero. */
+static int successor_reclaim_transient(const char *scenario)
+{
+    pthread_barrier_t barrier;
+    pthread_t loser;
+    struct hit_thread_arg arg;
+
+    gate_reset();
+    CHECK(p11_loader_gate_cutover() == 0, "cutover_zero");
+    CHECK(p11_loader_gate_hit(13, 1) == 13, "transient_seed_admits");
+    CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 13), 0) == 0,
+          "transient_seed_retires");
+    gate_rows[13].acked = 1;
+    gate_hold_exempt = (unsigned long long)pthread_self();
+    gate_hold_tail_entry = 1;
+    gate_hook_tail_held = 0;
+    CHECK(pthread_barrier_init(&barrier, 0, 1) == 0, "barrier_init");
+    arg.slot = 13;
+    arg.gen = 2;
+    arg.result = -99;
+    arg.barrier = &barrier;
+    CHECK(pthread_create(&loser, 0, hit_thread, &arg) == 0, "thread_spawn");
+    if (wait_hold(&gate_hook_tail_held, scenario, "tail_entry")) {
+        gate_hold_tail_entry = 0;
+        (void)pthread_join(loser, 0);
+        return 1;
+    }
+    CHECK(p11_loader_gate_ack(TOKEN(1, 13)) == 0, "transient_peer_reclaimed");
+    gate_hold_tail_entry = 0;
+    CHECK(pthread_join(loser, 0) == 0, "thread_join");
+    CHECK(pthread_barrier_destroy(&barrier) == 0, "barrier_destroy");
+    CHECK(arg.result == 13, "transient_loser_claims");
+    CHECK(gate_ctl.admitted == 2, "transient_admitted_once");
+    CHECK(gate_ctl.reclaims == 1, "transient_reclaim_once");
+    CHECK(gate_ctl.refusals == 0, "transient_no_refusals");
+    CHECK(gate_ctl.update_losses == 0, "transient_no_loss");
+    gate_hook_tail_held = 0;
+    return 0;
+}
+
+/* Path-2 twin: the peer pre-clears its ack and waits before its reclaim
+ * CAS while the orchestrator reclaims and admits the successor. The
+ * released peer loses its CAS and must supersede to success instead of
+ * a counted refusal; a later duplicate ack for the predecessor
+ * supersedes the same way. Both sides resolve, one admission and one
+ * reclaim. */
+static int successor_ack_superseded(const char *scenario)
+{
+    pthread_t peer;
+    struct ack_thread_arg arg;
+    long hit_result;
+
+    gate_reset();
+    CHECK(p11_loader_gate_cutover() == 0, "cutover_zero");
+    CHECK(p11_loader_gate_hit(13, 1) == 13, "superseded_seed_admits");
+    CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 13), 0) == 0,
+          "superseded_seed_retires");
+    gate_rows[13].acked = 1;
+    gate_hold_exempt = (unsigned long long)pthread_self();
+    gate_hold_ack_pre_cas = 1;
+    gate_hook_ack_held = 0;
+    arg.cookie = TOKEN(1, 13);
+    arg.result = -99;
+    CHECK(pthread_create(&peer, 0, ack_thread, &arg) == 0, "thread_spawn");
+    if (wait_hold(&gate_hook_ack_held, scenario, "ack_pre_cas")) {
+        gate_hold_ack_pre_cas = 0;
+        (void)pthread_join(peer, 0);
+        return 1;
+    }
+    hit_result = p11_loader_gate_hit(13, 2);
+    CHECK(hit_result == 13, "superseded_loser_resolves");
+    gate_hold_ack_pre_cas = 0;
+    CHECK(pthread_join(peer, 0) == 0, "thread_join");
+    CHECK(arg.result == 0, "superseded_peer_acked");
+    CHECK(p11_loader_gate_ack(TOKEN(1, 13)) == 0, "superseded_stale_acked");
+    CHECK(gate_ctl.admitted == 2, "superseded_admitted_once");
+    CHECK(gate_ctl.reclaims == 1, "superseded_reclaim_once");
+    CHECK(gate_ctl.refusals == 0, "superseded_no_refusals");
+    CHECK(gate_ctl.update_losses == 0, "superseded_no_loss");
+    gate_hook_ack_held = 0;
+    return 0;
+}
+
+/* Path-3 twin: the peer pre-clears and waits before its reclaim CAS
+ * while this thread acks the same generation. The cleared words must
+ * report success, never -1 or -2, while the hold is still engaged. */
+static int ack_reclaim_precleared(const char *scenario)
+{
+    pthread_t peer;
+    struct ack_thread_arg arg;
+    long second;
+
+    gate_reset();
+    CHECK(p11_loader_gate_cutover() == 0, "cutover_zero");
+    CHECK(p11_loader_gate_hit(13, 1) == 13, "precleared_seed_admits");
+    CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 13), 0) == 0,
+          "precleared_seed_retires");
+    gate_rows[13].acked = 1;
+    gate_hold_exempt = (unsigned long long)pthread_self();
+    gate_hold_ack_pre_cas = 1;
+    gate_hook_ack_held = 0;
+    arg.cookie = TOKEN(1, 13);
+    arg.result = -99;
+    CHECK(pthread_create(&peer, 0, ack_thread, &arg) == 0, "thread_spawn");
+    if (wait_hold(&gate_hook_ack_held, scenario, "ack_pre_cas")) {
+        gate_hold_ack_pre_cas = 0;
+        (void)pthread_join(peer, 0);
+        return 1;
+    }
+    second = p11_loader_gate_ack(TOKEN(1, 13));
+    CHECK(second == 0, "precleared_second_ack_zero");
+    CHECK(gate_hold_ack_pre_cas == 1, "precleared_peer_still_held");
+    gate_hold_ack_pre_cas = 0;
+    CHECK(pthread_join(peer, 0) == 0, "thread_join");
+    CHECK(arg.result == 0, "precleared_peer_acked");
+    CHECK(gate_ctl.reclaims == 1, "precleared_reclaim_once");
+    CHECK(gate_ctl.refusals == 0, "precleared_no_refusals");
+    CHECK(gate_ctl.update_losses == 0, "precleared_no_loss");
+    gate_hook_ack_held = 0;
+    return 0;
+}
+
 /* Exhaustion twin: with every saturating-counter CAS forced to fail,
  * settled updates still land through the fallback, and every
  * unsettled update reports through update_losses instead of wrapping
@@ -1002,6 +1164,9 @@ int main(int argc, char **argv)
 #ifdef GATE_HOST_CAS_HOOK
         { "cas-exhaustion-counts", cas_exhaustion_counts },
         { "retained-fallback-interleave", retained_fallback_interleave },
+        { "hit-successor-reclaim-transient", successor_reclaim_transient },
+        { "hit-successor-ack-superseded", successor_ack_superseded },
+        { "ack-reclaim-precleared", ack_reclaim_precleared },
 #endif
     };
     unsigned i;

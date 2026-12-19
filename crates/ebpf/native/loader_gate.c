@@ -26,6 +26,26 @@ int gate_cas_fail_all = 0;
  * understate the peak. Single-threaded and deterministic; never defined
  * for BPF. */
 int gate_fallback_interleave_drop = 0;
+/* Host-only staging hooks for the successor-race twins: each holds one
+ * thread at an exact interleaving point while the orchestrating thread
+ * drives the peer side, so every losing path is forced deterministically
+ * instead of sampled. The matching gate_hook_* marker is set while a
+ * hold is active so the orchestrator can order on it. Never defined
+ * for BPF. */
+volatile int gate_hold_tail_entry = 0;
+volatile int gate_hold_ack_pre_cas = 0;
+volatile int gate_hold_ack_settle = 0;
+volatile int gate_hook_tail_held = 0;
+volatile int gate_hook_ack_held = 0;
+volatile int gate_hook_ack_settle_held = 0;
+/* The orchestrating thread registers here so staging holds pause only
+ * the peer: the orchestrator's own hit/ack path passes every hold. */
+#include <pthread.h>
+volatile unsigned long long gate_hold_exempt = 0;
+static __always_inline int gate_hold_mine(void)
+{
+    return (unsigned long long)pthread_self() != gate_hold_exempt;
+}
 static __always_inline u64 gate_sat_cas(u64 *ptr, u64 old, u64 desired)
 {
     if (gate_cas_fail_all)
@@ -398,6 +418,10 @@ __attribute__((noinline)) long p11_loader_gate_ack(u64 cookie)
      * point of the reclaim. */
     row->disposition = LOADER_GATE_DISP_NONE;
     row->acked = 0;
+#ifdef GATE_HOST_CAS_HOOK
+    while (gate_hold_ack_pre_cas && gate_hold_mine())
+        gate_hook_ack_held = 1;
+#endif
     if (__sync_val_compare_and_swap(&row->generation, generation, 0) != generation) {
         gen = *(volatile u64 *)&row->generation;
         state = *(volatile u64 *)&row->state;
@@ -482,7 +506,12 @@ static __always_inline long gate_hit_tail(struct loader_gate_control *ctl,
                                           struct loader_gate_row *row, u32 slot,
                                           u64 gen, int allow_reuse)
 {
-    u64 g = *(volatile u64 *)&row->generation;
+    u64 g;
+#ifdef GATE_HOST_CAS_HOOK
+    while (gate_hold_tail_entry && gate_hold_mine())
+        gate_hook_tail_held = 1;
+#endif
+    g = *(volatile u64 *)&row->generation;
     u64 st = *(volatile u64 *)&row->state;
     u32 last = *(volatile u32 *)&row->last_gen;
     u64 pred;

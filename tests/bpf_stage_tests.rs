@@ -148,6 +148,27 @@ fn source_symlinks_are_refused() {
 }
 
 #[test]
+fn declared_crate_root_symlink_refuses_with_or_without_a_cached_stage() {
+    for name in ["ebpf", "ebpf-common"] {
+        let manifest_holder = tempfile::tempdir().expect("manifest parent");
+        let manifest = fake_manifest(manifest_holder.path());
+        let (_warm_holder, warm_root) = stage_root("warm");
+        let (_cold_holder, cold_root) = stage_root("cold");
+        drop(bpf_stage::stage_with_root(&manifest, &warm_root).expect("ordinary first stage"));
+        let declared = manifest.join("crates").join(name);
+        let moved = declared.with_file_name("moved-source");
+        std::fs::rename(&declared, &moved).expect("move the private fixture crate");
+        std::os::unix::fs::symlink(&moved, &declared).expect("use a symlink as the crate root");
+        for (root, label) in [(&cold_root, "cold"), (&warm_root, "warm")] {
+            match bpf_stage::stage_with_root(&manifest, root) {
+                Err(StageError::SourceSymlink { path }) => assert_eq!(Path::new(&path), declared),
+                other => panic!("{label} {name} must refuse a symlinked root: {other:?}"),
+            }
+        }
+    }
+}
+
+#[test]
 fn staged_symlink_triggers_rebuild() {
     let manifest_holder = tempfile::tempdir().expect("manifest parent");
     let manifest = fake_manifest(manifest_holder.path());

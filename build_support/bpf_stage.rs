@@ -379,7 +379,18 @@ fn hash_sources(manifest_dir: &Path) -> Result<String, StageError> {
     let mut hasher = Sha256::new();
     for crate_name in STAGED_CRATES {
         let root = manifest_dir.join("crates").join(crate_name);
-        if !root.is_dir() {
+        let file_type = std::fs::symlink_metadata(&root)
+            .map_err(|error| StageError::SourceUnreadable {
+                path: root.display().to_string(),
+                reason: os_error_reason(&error),
+            })?
+            .file_type();
+        if file_type.is_symlink() {
+            return Err(StageError::SourceSymlink {
+                path: root.display().to_string(),
+            });
+        }
+        if !file_type.is_dir() {
             return Err(StageError::SourceUnreadable {
                 path: root.display().to_string(),
                 reason: "not a directory".to_string(),

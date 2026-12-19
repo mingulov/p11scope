@@ -16,7 +16,7 @@ env:
 jobs:
   guard-sweep:
     runs-on: ubuntu-26.04
-    timeout-minutes: 150
+    timeout-minutes: 200
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,4 +47,9 @@ jobs:
         run: cargo +"$(cat .release-rust-version)" install bpf-linker --version "$CI_TOOL_BPF_LINKER" --locked
       - name: Reconstruct pinned dependency sources
         run: python3 -I scripts/prepare-dependencies.py
-      - run: python3 -I scripts/run-python-suites.py test_guard_removal_sweep.py
+      # The runner's 900 s per-suite default cannot hold a full sweep; its
+      # own override raises the bound for this one step, and the job
+      # timeout-minutes above still bounds the whole run.
+      - env:
+          P11SCOPE_PYTHON_SUITE_TIMEOUT: "9000"
+        run: python3 -I scripts/run-python-suites.py test_guard_removal_sweep.py

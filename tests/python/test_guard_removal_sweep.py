@@ -1795,6 +1795,22 @@ class LegClassificationTests(unittest.TestCase):
         self.assertIn("CI_TOOL_BPF_LINKER: 0.10.4", text)
         self.assertNotIn("P11SCOPE_SPLIT_TOOL", text)
 
+    def test_nightly_sweep_step_outlasts_the_runner_default_timeout(self):
+        # The full sweep exceeds the runner's 900 s per-suite default
+        # (run 50439594992 died there): the sweep step carries its own
+        # override, below the job timeout, and the runner default stays.
+        text = (ROOT / ".github" / "workflows"
+                / "guard-sweep-nightly.yml").read_text(encoding="utf-8")
+        step = re.search(
+            r'- env:\n\s+P11SCOPE_PYTHON_SUITE_TIMEOUT: "(\d+)"\n'
+            r'\s+run: python3 -I scripts/run-python-suites.py '
+            r'test_guard_removal_sweep.py\n', text)
+        self.assertIsNotNone(step)
+        job = re.search(r"timeout-minutes: (\d+)", text)
+        self.assertIsNotNone(job)
+        self.assertGreater(int(step.group(1)), 900)
+        self.assertLess(int(step.group(1)), int(job.group(1)) * 60)
+
     def test_run_suites_raises_on_error_legs(self):
         for legs in ([(1, "Traceback:\nModuleNotFoundError\n")],
                       [(0, "Ran 0 tests in 0.0s\n\nOK\n")],

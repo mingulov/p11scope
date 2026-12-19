@@ -125,6 +125,15 @@ class ReproducibilityCheckTests(unittest.TestCase):
         self.assertNotIn("summary", record)
         self.assertNotIn("container_only", record)
 
+    def test_equal_invalid_bytes_at_distinct_paths_are_refused(self):
+        for content in (b"not an ELF object", build_object(BASE_SECTIONS)[:64]):
+            with self.subTest(content=content[:4]):
+                left = self.write("invalid-a.o", content)
+                right = self.write("invalid-b.o", content)
+                code, record = self.run_check(left, right)
+                self.assertEqual(code, 2)
+                self.assertEqual(record["verdict"], "refused")
+
     def test_planted_layout_variant_is_red(self):
         """The stash/relay shape: same opcodes, one moved jump target."""
         left = self.write("a.o", build_object(BASE_SECTIONS))

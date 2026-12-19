@@ -192,10 +192,12 @@ def compare(left_path: Path, right_path: Path) -> dict:
         "left": {"path": str(left_path), "sha256": hashlib.sha256(left_bytes).hexdigest()},
         "right": {"path": str(right_path), "sha256": hashlib.sha256(right_bytes).hexdigest()},
     }
+    # Invalid inputs cannot qualify even when the bytes match. Equal
+    # bytes need only one parse; the two file identities differ above.
+    left_order, left_sections, left_meta = read_sections(left_bytes, left_path)
     if left_bytes == right_bytes:
         record["verdict"] = "exact"
         return record
-    left_order, left_sections, left_meta = read_sections(left_bytes, left_path)
     right_order, right_sections, right_meta = read_sections(right_bytes, right_path)
     if left_order != right_order or set(left_sections) != set(right_sections):
         record.update({

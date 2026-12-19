@@ -1,15 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 name: daily-full-dispatch
-# ci-speed approach B: the daily full tier for dev/v0.7.3. GitHub schedules
-# fire only from the default branch's files, so THIS FILE MUST LAND ON main
-# TO FIRE (during the split it merges there out of band; the per-workflow
-# schedules in ci.yml, bpf-kernels.yml and upgrade-cells.yml cover main
-# post-merge instead). Each run dispatches ci, bpf-kernels and upgrade-cells
-# with full=true on ref dev/v0.7.3. privileged-tests needs no dispatch (it
-# runs fully on every dev push) and package-preview needs manual inputs.
-# Retire this file (or retarget the ref) when dev/v0.7.3 is gone; until then
-# a missing ref ends the run green with a notice instead of failing it.
+# Default-branch schedule for the current rolling development ref. Main has
+# its own schedules. Retarget the P11SCOPE_DEV_REF repository variable when
+# the train moves; a retired or missing ref is reported, not dispatched.
 on:
   schedule:
     - cron: '30 3 * * *'
@@ -26,12 +20,17 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
+      DEV_REF: ${{ vars.P11SCOPE_DEV_REF || 'dev/v0.8.2' }}
     steps:
-      - name: Dispatch the full tier on dev/v0.7.3
+      - name: Dispatch the full tier on the rolling development ref
         shell: bash
         run: |
           set -euo pipefail
-          ref=dev/v0.7.3
+          ref=$DEV_REF
+          if [[ ! "$ref" =~ ^dev/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'daily-full-dispatch: expected a dev/vMAJOR.MINOR.PATCH ref' >&2
+            exit 1
+          fi
           probe_err="$RUNNER_TEMP/ref-probe.err"
           if sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$ref" --jq .object.sha 2>"$probe_err"); then
             echo "daily-full-dispatch: ref $ref at $sha; dispatching the full tier"

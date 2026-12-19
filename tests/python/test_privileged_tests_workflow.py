@@ -1185,18 +1185,11 @@ class PrivilegedTestsWorkflowTests(unittest.TestCase):
         self.assertIn("0|2) ;;", main.group(1))
         self.assertNotIn("0|1|2", main.group(1))
 
-    def test_workflow_cancels_superseded_runs(self):
-        # One group per commit: push and pull_request runs on the same
-        # head SHA cancel each other instead of doubling the campaign.
-        # Manual dispatches (campaigns, FULL pkcs11-check) run in their
-        # own run-id group, so a push to the same branch never cancels
-        # a running FULL dispatch. Pinned as exact text, not a live run.
+    def test_full_runs_use_isolated_concurrency_groups(self):
         expected = (
             "concurrency:\n"
-            "  group: privileged-tests-${{ github.event_name == "
-            "'workflow_dispatch' && github.run_id || "
-            "github.event.pull_request.head.sha || github.sha }}\n"
-            "  cancel-in-progress: true\n"
+            "  group: privileged-tests-${{ github.run_id }}\n"
+            "  cancel-in-progress: false\n"
         )
         self.assertEqual(self.yml.count(expected), 1)
         self.assertEqual(self.yml.count("concurrency:"), 1)

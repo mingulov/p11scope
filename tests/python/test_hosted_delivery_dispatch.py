@@ -34,7 +34,8 @@ def workflow(name="ci"):
 
 
 class DispatchTests(unittest.TestCase):
-    def dedupe(self, event="workflow_dispatch", task="checks", prior="none"):
+    def dedupe(self, event="workflow_dispatch", task="checks", prior="none",
+               ref="refs/heads/main", full=False):
         with tempfile.TemporaryDirectory(prefix="delivery-dispatch-") as directory:
             base = Path(directory)
             tools = base / "tools"
@@ -52,11 +53,20 @@ endpoint=args[1]
 if endpoint.endswith('/runs/42'):
     value={'workflow_id':71}
 elif '/workflows/71/runs?' in endpoint:
-    rows=[] if os.environ['PRIOR']=='none' else [{'id':1,'status':'completed','conclusion':'success','event':'workflow_dispatch'}]
+    scenario = os.environ['PRIOR']
+    rows=[] if scenario=='none' else [{'id':1, 'status':'in_progress' if scenario.startswith('active') else 'completed',
+        'conclusion':'success', 'event':'push' if scenario in ('active-fast', 'fast') else 'workflow_dispatch',
+        'head_branch':'dev/v0.8.2' if scenario in ('active-fast', 'fast') else 'main'}]
     value={'workflow_runs':rows}
 elif endpoint.endswith('/runs/1/jobs?per_page=100'):
-    names=['lint','coverage-report','bpf-noninterference'] if os.environ['PRIOR']=='ordinary' else ['dedupe','package-delivery / validate','package-delivery / package-full']
-    value={'jobs':[{'name':name,'conclusion':'success'} for name in names]}
+    scenario = os.environ['PRIOR']
+    if scenario == 'delivery':
+        names = ['dedupe', 'package-delivery / validate', 'package-delivery / package-full']
+    else:
+        names = ['lint', 'bpf-noninterference', 'coverage-report']
+    if scenario == 'fast-other-name':
+        names[-1] = 'coverage-report (not run)'
+    value={'jobs':[{'name':name,'conclusion':'skipped' if scenario=='fast' and name=='coverage-report' else 'success'} for name in names]}
 else: sys.exit(91)
 query=args[args.index('--jq')+1]
 answer=subprocess.run(['jq','-r',query],input=json.dumps(value),text=True,capture_output=True,check=True)
@@ -66,7 +76,8 @@ sys.stdout.write(answer.stdout)
             output, summary = base / "output", base / "summary"
             env = os.environ | {"PATH": str(tools) + os.pathsep + os.environ["PATH"],
                 "STUB_API": str(base), "PRIOR": prior, "DELIVERY_TASK": task,
-                "GITHUB_EVENT_NAME": event, "GITHUB_REPOSITORY": "mingulov/p11scope",
+                "GITHUB_EVENT_NAME": event, "GITHUB_REF": ref, "FULL_REQUESTED": str(full).lower(),
+                "GITHUB_REPOSITORY": "mingulov/p11scope",
                 "GITHUB_RUN_ID": "42", "GITHUB_SHA": "a" * 40,
                 "GITHUB_SERVER_URL": "https://github.com", "GITHUB_OUTPUT": str(output),
                 "GITHUB_STEP_SUMMARY": str(summary)}
@@ -79,7 +90,7 @@ sys.stdout.write(answer.stdout)
 
     def test_dispatch_defaults_preserve_checks_and_legacy_manual_options(self):
         data = workflow()
-        self.assertEqual(set(data["on"]), {"push", "pull_request", "schedule", "workflow_dispatch"})
+        self.assertEqual(set(data["on"]), {"push", "pull_request", "merge_group", "schedule", "workflow_dispatch"})
         inputs = data["on"]["workflow_dispatch"]["inputs"]
         self.assertIn("delivery_task", inputs)
         self.assertEqual(inputs["delivery_task"]["options"], ["checks", "packages", "docker", "kubernetes"])
@@ -137,7 +148,7 @@ sys.stdout.write(answer.stdout)
             with self.subTest(task=task):
                 result, output, summary, calls = self.dedupe(task=task)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(output, {"run": "false"})
+                self.assertEqual(output, {"run": "false", "tier": "delivery"})
                 self.assertIn(task, summary)
                 self.assertNotIn("passed", summary)
                 self.assertEqual(calls, [])
@@ -148,12 +159,12 @@ sys.stdout.write(answer.stdout)
             with self.subTest(event=event, task=task):
                 result, output, _, _ = self.dedupe(event=event, task=task)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(output, {"run": "true"})
+                self.assertEqual(output, {"run": "true", "tier": "full"})
 
     def test_green_delivery_run_cannot_dedupe_push_checks(self):
         result, output, summary, calls = self.dedupe(event="push", prior="delivery")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(output, {"run": "true"})
+        self.assertEqual(output, {"run": "true", "tier": "full"})
         self.assertNotIn("already passed", summary)
         self.assertEqual(len(calls), 3)
 
@@ -162,27 +173,67 @@ sys.stdout.write(answer.stdout)
         # non-push event: no earlier-run probe, the matrix just runs.
         result, output, summary, calls = self.dedupe(event="schedule")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(output, {"run": "true"})
+        self.assertEqual(output, {"run": "true", "tier": "full"})
         self.assertIn("schedule run: the check matrix runs", summary)
         self.assertEqual(calls, [])
 
     def test_successful_ordinary_checks_still_dedupe_and_api_errors_run_checks(self):
         result, output, summary, _ = self.dedupe(event="push", prior="ordinary")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(output, {"run": "false"})
+        self.assertEqual(output, {"run": "false", "tier": "full"})
         self.assertIn("already passed the full check matrix", summary)
         result, output, _, _ = self.dedupe(event="push", prior="error")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(output, {"run": "true"})
+        self.assertEqual(output, {"run": "true", "tier": "full"})
 
     def test_legacy_manual_jobs_cannot_run_alongside_delivery(self):
         jobs = workflow()["jobs"]
         # ci-speed B narrows release-preview further (off on dev fast-lane
         # runs); the delivery-exclusion shape stays exact for both jobs.
-        fast_lane = " && (github.ref != 'refs/heads/dev/v0.7.3' || inputs.full == true)"
+        fast_lane = " && (!startsWith(github.ref, 'refs/heads/dev/v') || inputs.full == true)"
         for identifier, flag, extra in (("release-preview", "release_preview", fast_lane), ("privileged-e2e", "privileged_e2e", "")):
             with self.subTest(identifier=identifier):
                 self.assertEqual(jobs[identifier]["if"], "${{ github.event_name == 'workflow_dispatch' && inputs.delivery_task == 'checks' && inputs." + flag + extra + " }}")
+
+    def test_event_routes_using_the_actual_dedupe_step(self):
+        cases = (
+            ("push", "refs/heads/dev/v0.8.2", False, "fast"),
+            ("push", "refs/heads/dev/v0.9.0", False, "fast"),
+            ("push", "refs/heads/DEV/v0.9.0", False, "fast"),
+            ("workflow_dispatch", "refs/heads/dev/v0.8.2", False, "fast"),
+            ("workflow_dispatch", "refs/heads/dev/v0.8.2", True, "full"),
+            ("push", "refs/heads/main", False, "full"),
+            ("push", "refs/heads/rc/v0.8.2", False, "full"),
+            ("push", "refs/heads/test/v082-exact", False, "full"),
+            ("pull_request", "refs/pull/42/merge", False, "full"),
+            ("merge_group", "refs/heads/gh-readonly-queue/main/pr-42", False, "full"),
+            ("schedule", "refs/heads/main", False, "full"),
+        )
+        for event, ref, full, tier in cases:
+            with self.subTest(event=event, ref=ref, full=full):
+                result, output, summary, calls = self.dedupe(event=event, ref=ref, full=full)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output, {"tier": tier, "run": "true"})
+                self.assertIn(tier.upper(), summary)
+                if tier == "fast" or event != "push":
+                    self.assertEqual(calls, [])
+
+    def test_fast_skipped_coverage_cannot_dedupe_full_push(self):
+        for prior in ("fast", "fast-other-name"):
+            with self.subTest(prior=prior):
+                result, output, summary, _ = self.dedupe(event="push", prior=prior)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output, {"run": "true", "tier": "full"})
+                self.assertNotIn("already passed", summary)
+
+    def test_full_push_does_not_wait_on_active_fast_or_ambiguous_dispatch(self):
+        for prior in ("active-fast", "active-manual"):
+            with self.subTest(prior=prior):
+                result, output, summary, calls = self.dedupe(event="push", prior=prior)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output, {"run": "true", "tier": "full"})
+                self.assertNotIn("already passed", summary)
+                self.assertEqual(len(calls), 2)
 
     def test_invalid_manual_delivery_choice_fails_without_side_effects(self):
         result, output, _, calls = self.dedupe(task="other")

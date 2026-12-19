@@ -17,7 +17,8 @@ name: split-proof
 on:
   push:
     # task/** lanes get the same light gate: their pushes never start the
-    # full workflows (ci-speed approach B). test/** keeps the full tier.
+    # full workflows. integration/** uses its PR; rc/** and test/**
+    # pushes request full exact-source qualification.
     branches:
       - 'split/**'
       - 'task/**'

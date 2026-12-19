@@ -6574,39 +6574,31 @@ class UpgradeWorkflowVersionPinTests(unittest.TestCase):
     def test_no_stale_new_side_minor_version(self):
         workflow = (ROOT / ".github/workflows/upgrade-cells.yml").read_text(
             encoding="utf-8")
-        # dev/v0.7.3 branch guards are branch names, not version pins;
-        # the exact new-side pins are covered by
-        # test_new_side_artifacts_match_cargo_version.
-        unbranched = workflow.replace("dev/v0.7.3", "dev/BRANCH")
-        seen = set(re.findall(r"0\.7\.\d+", unbranched))
+        seen = set(re.findall(r"0\.7\.\d+", workflow))
         self.assertEqual(seen, {"0.7.1"})
         # The new side is on the 0.8 line now: an earlier 0.8 new-side
         # pin left behind beside the current one fails here too.
-        seen_new_line = set(re.findall(r"0\.8\.\d+", unbranched))
+        seen_new_line = set(re.findall(r"0\.8\.\d+", workflow))
         self.assertEqual(seen_new_line, {self.tree_version()})
 
 
 class UpgradeWorkflowConcurrencyTests(unittest.TestCase):
-    """The upgrade-cells workflow dedupes push and PR runs per commit.
+    """Keep exact-source, merge, dispatch and scheduled results isolated."""
 
-    One group per head SHA, so the second of a push/pull_request pair
-    cancels the first instead of doubling the package build. Manual
-    dispatches run in their own run-id group, so a push never cancels
-    a running dispatch. Pinned as exact text, not a live run.
-    """
-
-    def test_concurrency_dedupes_push_and_pr_per_sha(self):
+    def test_full_runs_use_isolated_concurrency_groups(self):
         workflow = (ROOT / ".github/workflows/upgrade-cells.yml").read_text(
             encoding="utf-8")
         expected = (
             "concurrency:\n"
-            "  group: upgrade-cells-${{ github.event_name == "
-            "'workflow_dispatch' && github.run_id || "
-            "github.event.pull_request.head.sha || github.sha }}\n"
-            "  cancel-in-progress: true\n"
+            "  group: upgrade-cells-${{ github.event_name == 'push' && "
+            "startsWith(github.ref, 'refs/heads/dev/v') && "
+            "format('work-{0}', github.ref) || format('run-{0}', github.run_id) }}\n"
+            "  cancel-in-progress: ${{ github.event_name == 'push' && "
+            "startsWith(github.ref, 'refs/heads/dev/v') }}\n"
         )
         self.assertEqual(workflow.count(expected), 1)
         self.assertEqual(workflow.count("concurrency:"), 1)
+
 
 
 if __name__ == "__main__":

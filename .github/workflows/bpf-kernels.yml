@@ -43,9 +43,13 @@ on:
       - '**'
       - '!split/**'
       - '!task/**'
+      # Updates to an open integration PR are qualified by that PR, once.
+      - '!integration/**'
     tags-ignore:
       - '**'
   pull_request:
+  merge_group:
+    types: [checks_requested]
   # Daily full tier (ci-speed approach B). Schedules run only on the
   # default branch, so until these files merge there this fires post-merge;
   # during the split the daily full runs via workflow_dispatch full=true.
@@ -54,18 +58,16 @@ on:
   workflow_dispatch:
     inputs:
       full:
-        description: Run the full tier even on dev/v0.7.3 (daily/checkpoint)
+        description: Run the full tier even on a working dev/v* branch
         type: boolean
         default: false
 permissions:
   contents: read
-# One group per commit: push and pull_request runs on the same head SHA
-# share it, so the second cancels the first instead of doubling the
-# kernel matrix. This workflow has no dispatch trigger, so the group
-# needs no dispatch split.
+# Supersede only disposable working pushes to the same dev/v* ref.
+# PRs test a synthetic merge; exact-ref, nightly and manual runs are separate.
 concurrency:
-  group: bpf-kernels-${{ github.event.pull_request.head.sha || github.sha }}
-  cancel-in-progress: true
+  group: bpf-kernels-${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/dev/v') && format('work-{0}', github.ref) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/dev/v') }}
 # Tool versions, read by both the install step and the cache key (as in
 # ci.yml), so a version bump can never be served an older binary.
 env:
@@ -343,12 +345,14 @@ jobs:
           retention-days: 1
   # One kernel per job. A guest that cannot boot or a missing table is a
   # FAIL, never a skip: the driver exits nonzero and the step has no
-  # guard that could swallow it.
-  bpf-load-kernels:
+  # guard that could swallow it. Explicit full display names retain the
+  # historical expanded checks; fallback IDs never look like full checks.
+  guest-load-checks:
+    name: ${{ matrix.denial_branch && format('bpf-load-kernels ({0}, true, {1})', matrix.kernel, matrix.denial_branch) || (matrix.refusal_control || matrix.rocky) && format('bpf-load-kernels ({0}, true)', matrix.kernel) || matrix.kernel && format('bpf-load-kernels ({0})', matrix.kernel) || 'guest-load-checks (not requested)' }}
     needs: bpf-load-build
-    # ci-speed B: dev/v0.7.3 fast-lane runs (pushes and default dispatches)
+    # ci-speed B: dev/v* fast-lane runs (pushes and default dispatches)
     # skip the guest matrix; schedule, full=true and other refs run it.
-    if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+    if: ${{ !startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     strategy:
@@ -527,9 +531,10 @@ jobs:
   # target cache key from the gate-0 build above: the two jobs run on
   # different runners, and the key must never serve a gate-0 target
   # tree (or vice versa) as a warm cache.
-  bpf-load-gate1-build:
+  gate1-build-check:
+    name: ${{ (!startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true))) && 'bpf-load-gate1-build' || 'gate1-build-check (not requested)' }}
     # ci-speed B: feeds only the gate1 guest matrix, skipped with it.
-    if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+    if: ${{ !startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     env:
@@ -700,10 +705,11 @@ jobs:
   # an exact-refusal control when the build omits it. A guest
   # that cannot boot, a refused load, a missing table or a nonzero
   # doctor exit is a FAIL, never a skip.
-  bpf-load-gate1-kernels:
-    needs: bpf-load-gate1-build
-    # ci-speed B: dev/v0.7.3 fast-lane runs skip the guest matrix.
-    if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+  gate1-kernel-checks:
+    name: ${{ matrix.kernel && format('bpf-load-gate1-kernels ({0})', matrix.kernel) || 'gate1-kernel-checks (not requested)' }}
+    needs: gate1-build-check
+    # ci-speed B: dev/v* fast-lane runs skip the guest matrix.
+    if: ${{ !startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     strategy:
@@ -854,10 +860,11 @@ jobs:
   # Multi cells, the identity iterator, counter readers and the uretprobe
   # hazard probe (scripts/ci/lib-cells-vng.sh). One guest per kernel; the
   # script judges every cell and exits nonzero on any failure.
-  lib-cells-kernels:
+  lib-kernel-cells:
+    name: ${{ matrix.kernel && format('lib-cells-kernels ({0})', matrix.kernel) || 'lib-kernel-cells (not requested)' }}
     needs: bpf-load-build
-    # ci-speed B: dev/v0.7.3 fast-lane runs skip the guest matrix.
-    if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+    # ci-speed B: dev/v* fast-lane runs skip the guest matrix.
+    if: ${{ !startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     strategy:

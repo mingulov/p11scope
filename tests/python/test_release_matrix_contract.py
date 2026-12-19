@@ -906,7 +906,8 @@ class MatrixContract(unittest.TestCase):
                          + INPUTS["CANARY_PRODUCER_SOURCES"])
         canary = lambda runner: everything if runner == "scripts/qualify-release-matrix.sh" else set()
         # The producer receipt binds the crate's build inputs and the wrapper that builds it.
-        self.assertLessEqual({"build.rs", "src/lib.rs", "scripts/cargo.sh", ".release-rust-version"},
+        self.assertLessEqual({"build.rs", "build_support/member_stop.rs", "src/lib.rs",
+                              "scripts/cargo.sh", ".release-rust-version"},
                              set(INPUTS["CANARY_PRODUCER_SOURCES"]))
         # hungerg/spark r11e: no mode (input-free ones included) can drop out
         # of the declaration, and no exemption outlives its mode.
@@ -1309,7 +1310,8 @@ class MatrixContract(unittest.TestCase):
         sources = ("scripts/fixtures/canary_workload.c", "crates/discover/tests/fixture/version_matrix.c",
                    "scripts/build-task-storage-reader.sh", "scripts/native/dump-task-storage.c", "scripts/native/dump-task-storage.bpf.c")
         producer_sources = ("scripts/verify-canaries.sh", "scripts/product-build.sh", "scripts/cargo.sh",
-                            "scripts/release-matrix-contract.py", ".release-rust-version", "build.rs", "src/lib.rs")
+                            "scripts/release-matrix-contract.py", ".release-rust-version", "build.rs",
+                            "build_support/member_stop.rs", "src/lib.rs")
         facts = {"producer": "verify-canaries.sh --prepare-object-inputs", "source_root": str(ROOT),
             "source_revision": "a" * 40, "source_tree": "b" * 40, "source_clean": True,
             "capture_mode": mode, "target_bits": bits, "build_mode": "ordinary", "prepared_tools": {},
@@ -2107,6 +2109,25 @@ class MatrixContract(unittest.TestCase):
                 verify = command(sys.executable, "-I", str(CHECKER), "--verify-inputs", str(stage),
                     "--contract", str(stage / "contract.json"))
                 self.assertEqual(verify.returncode, 0, verify.stdout + verify.stderr)
+
+                member_stop = "build_support/member_stop.rs"
+                member_stop_binding = f"artifacts/canary-source/{mode}-{bits}/{member_stop}"
+                original = (ROOT / member_stop).read_bytes()
+                self.assertEqual(contract["bindings"].get(member_stop_binding), hashlib.sha256(original).hexdigest())
+                staged_member_stop = stage / member_stop_binding
+                self.assertEqual(staged_member_stop.read_bytes(), original)
+                staged_member_stop.write_bytes(original + b"\n")
+                changed = command(sys.executable, "-I", str(CHECKER), "--verify-inputs", str(stage),
+                                  "--contract", str(stage / "contract.json"))
+                self.assertEqual(changed.returncode, 1, changed.stdout + changed.stderr)
+                self.assertIn("stale artifact hash: " + member_stop_binding, changed.stdout + changed.stderr)
+                staged_member_stop.unlink()
+                absent = command(sys.executable, "-I", str(CHECKER), "--verify-inputs", str(stage),
+                                 "--contract", str(stage / "contract.json"))
+                self.assertEqual(absent.returncode, 1, absent.stdout + absent.stderr)
+                self.assertIn(member_stop_binding, absent.stdout + absent.stderr)
+                staged_member_stop.write_bytes(original)
+
                 missing = contract["bindings"].pop("artifacts/source/scripts/lane-lib-oracle-1.py")
                 (stage / "contract.json").write_text(json.dumps(contract))
                 self.assertEqual(command(sys.executable, "-I", str(CHECKER), "--verify-inputs", str(stage),
@@ -2689,8 +2710,10 @@ class MatrixContract(unittest.TestCase):
     def test_object_input_mutations_refuse_before_contract_publication(self):
         bundle, original = self.canary_inputs()
         original_payloads = {name: (bundle / name).read_bytes() for name in original["artifacts"]}
+        member_stop = "build_support/member_stop.rs"
         cases = ("missing", "untrusted", "symlink", "opposite_mode", "wrong_abi", "wrong_bpf", "mixed_bpf",
-                 "failed_build", "boolean_exit", "duplicate_embedding", "wrong_features", "stale_source", "source_tree", "declaration", "duplicate")
+                 "failed_build", "boolean_exit", "duplicate_embedding", "wrong_features", "stale_source",
+                 "missing_member_stop", "stale_member_stop", "source_tree", "declaration", "duplicate")
         for case in cases:
             with self.subTest(case=case):
                 for name, content in original_payloads.items():
@@ -2719,6 +2742,8 @@ class MatrixContract(unittest.TestCase):
                     facts["artifacts"]["p11scope"]["sha256"] = hashlib.sha256(value).hexdigest()
                 elif case == "wrong_features": facts["builds"][0]["argv"][2:2] = ["--features", "stub-object-attributes"]
                 elif case == "stale_source": facts["runtime_sources"]["scripts/fixtures/canary_workload.c"] = "0" * 64
+                elif case == "missing_member_stop": facts["producer_sources"].pop(member_stop, None)
+                elif case == "stale_member_stop": facts["producer_sources"][member_stop] = "0" * 64
                 elif case == "source_tree": facts["source_tree"] = "c" * 40
                 elif case == "declaration": facts["producer"] = "user-declaration"
                 (bundle / "canary-build.json").write_text(json.dumps(facts))
@@ -2727,6 +2752,10 @@ class MatrixContract(unittest.TestCase):
                 result = self.prepare_object_inputs(stage, cells)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertFalse((stage / "contract.json").exists())
+                if case == "missing_member_stop":
+                    self.assertIn("missing canary source closure: producer_sources", result.stdout + result.stderr)
+                elif case == "stale_member_stop":
+                    self.assertIn("compiled canary source changed: " + member_stop, result.stdout + result.stderr)
 
     def test_object_input_overlap_refuses_aliases_before_writes(self):
         def snapshot(root):

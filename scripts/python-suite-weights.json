@@ -8,6 +8,7 @@
     "test_bpf_kernels_omission.py": 9,
     "test_bpf_load_report.py": 8,
     "test_bpf_noninterference.py": 87,
+    "test_bpf_reproducibility.py": 4,
     "test_browser_cells.py": 24,
     "test_canary_evidence.py --target-bits 32": 38,
     "test_canary_evidence.py --target-bits 64": 38,

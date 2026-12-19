@@ -82,7 +82,7 @@ CANARY_SOURCE_FILES = ("scripts/verify-canaries.sh", "scripts/product-build.sh",
 CANARY_RUNTIME_SOURCES = ("scripts/fixtures/canary_workload.c", "crates/discover/tests/fixture/version_matrix.c",
     "scripts/build-task-storage-reader.sh", "scripts/native/dump-task-storage.c", "scripts/native/dump-task-storage.bpf.c")
 CANARY_PRODUCER_SOURCES = ("scripts/verify-canaries.sh", "scripts/product-build.sh", "scripts/cargo.sh",
-    "scripts/release-matrix-contract.py", ".release-rust-version", "build.rs", "src/lib.rs")
+    "scripts/release-matrix-contract.py", ".release-rust-version", "build.rs", "build_support/member_stop.rs", "src/lib.rs")
 _CANARY = CANARY_SOURCE_FILES + CANARY_RUNTIME_SOURCES + CANARY_PRODUCER_SOURCES
 # The compiler pin, the candidate build and its fixture.
 _MATRIX_HOST = (".release-rust-version", "scripts/cargo.sh", "scripts/prepare-dependencies.py",

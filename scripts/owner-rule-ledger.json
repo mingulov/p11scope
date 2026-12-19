@@ -3585,8 +3585,8 @@
    "triggers": [
     "run"
    ],
-   "sentence": "If the view is still live and the retry has not run by capture end, the discovery engine records an internal partial-coverage reason.",
-   "sha256": "8aa1ce621192b60eb015ae95d680a3d12cef213d18caeedc23df757d4f1eb9b8",
+   "sentence": "If a retained view is not known to be exiting and the retry has not run by capture end, discovery records an unresolved coverage gap.",
+   "sha256": "b49466f694c07759bf7ac1f48d3c0e7aea6cee66117ee06a5db36fb6c3d5d8fe",
    "category": "known-issue-fact",
    "reason": "states the KI-54 capture-end coverage boundary",
    "count": 1

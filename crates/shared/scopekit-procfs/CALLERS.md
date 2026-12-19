@@ -1523,8 +1523,8 @@ owning lane with a reason.
 | `src/process_access.rs:76` | `own_label` | `call:read_to_string:literal` | hostenv LSM label fallback read; hostenv lane | - | OUT | same hostenv-owned label as the primary path above |
 | `src/process_access.rs:151` | `live_has_maps` | `call:File-open:literal` | product detection policy | - | OUT |  |
 | `src/process_access.rs:163` | `live_open_mem` | `call:File-open:literal` | mem mem mechanism open stays per owner | - | OUT |  |
-| `src/render/discovery.rs:662` | `match_forwarding_inputs_counted` | `call:metadata:unknown` | product render input checks | - | OUT |  |
-| `src/render/discovery.rs:731` | `match_module_inputs` | `call:metadata:unknown` | product render input checks | - | OUT |  |
+| `src/render/discovery.rs:666` | `match_forwarding_inputs_counted` | `call:metadata:unknown` | product render input checks | - | OUT |  |
+| `src/render/discovery.rs:735` | `match_module_inputs` | `call:metadata:unknown` | product render input checks | - | OUT |  |
 | `src/run/account_metrics.rs:389` | `read_exe_observation_with` | `call:libc-open:unknown` | identity exe observation open for identity | - | OUT |  |
 | `src/run/account_metrics.rs:400` | `read_exe_observation_with` | `call:libc-fstat:unknown` | identity exe identity via held fd; identity lane | - | OUT |  |
 | `src/run/account_metrics.rs:406` | `read_exe_observation_with` | `call:read_link:bound` | identity exe link for observation identity | - | OUT |  |

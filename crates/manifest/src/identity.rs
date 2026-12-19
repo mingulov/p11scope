@@ -6,8 +6,13 @@
 //! retained as producer-supplied evidence. Non-ELF/unreadable input is
 //! explicitly not reusable.
 //!
-//! Use the same settled bytes for identity and parsing. Watched files
-//! must not be mapped. The reader enforces allowances incrementally.
+//! v0.8.0: no per-object size cap remains. Identity reads the file once
+//! through the caller's reader and parses from those bytes (never a
+//! mapping: watched files must not be mapped); any remaining allowance
+//! is enforced incrementally by the caller's reader as a time/progress
+//! budget with a named gap, never as a size refusal. The retained-bytes
+//! backstop below only fails a runaway read; it is not an identity
+//! size cap.
 
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "identify")]

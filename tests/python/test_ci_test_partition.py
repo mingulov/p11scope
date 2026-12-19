@@ -243,7 +243,9 @@ class SelfPinGuardTests(unittest.TestCase):
         self.assertIn("MAX_RETAINED_OBJECT_BYTES: u64 = 1024 * 1024 * 1024", manifest)
         self.assertIn("consulted before any byte is retained", manifest)
         self.assertIn("read_object_bytes_with_digest(file, reader)?", manifest)
-        self.assertIn("The reader enforces allowances incrementally", manifest)
+        self.assertIn(
+            "time/progress\n//! budget with a named gap, never as a size refusal", manifest)
+        self.assertIn("catchable error, never SIGBUS", manifest)
         discovery_id = splitsources.read("src/discovery/identity.rs")
         self.assertIn("budget.check_deadline_now()", discovery_id)
         # Structural (not exact text): the identity hash charge calls

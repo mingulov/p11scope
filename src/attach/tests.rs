@@ -15281,6 +15281,48 @@ fn journal_length_grouping_keeps_conflicting_alias_on_base_multi() {
 /// Singles routing twin (§8.6): the same conflicting alias keeps
 /// the base pair in the per-slot link plan with the flag on,
 /// while the single-name slot substitutes the length pair.
+/// A dynamic attach re-proves exactly the object it links, never the whole
+/// pin set: the loader and export attach gates run per member, so an
+/// all-objects re-verification would re-fstat every pinned file on every
+/// arm. The attached object's own pin is still proved fresh on every
+/// attach (fail closed); other objects are proved by their own attaches.
+#[test]
+fn dynamic_attaches_reverify_only_the_attached_object() {
+    fn body<'a>(source: &'a str, signature: &str) -> &'a str {
+        source
+            .split_once(signature)
+            .unwrap()
+            .1
+            .split_once("\n    }")
+            .unwrap()
+            .0
+    }
+    fn contract(text: &str) -> bool {
+        text.contains("check_object_unchanged(object)")
+            && !text.contains("objects.check_unchanged()")
+    }
+    let source = crate::test_support::split_sources::read("src/attach.rs");
+    for signature in [
+        "    pub(crate) fn attach_dynamic_loader(",
+        "    pub(crate) fn attach_dynamic_export(",
+    ] {
+        let text = body(source, signature);
+        assert!(contract(text), "unscoped pin re-proof in {signature}");
+        let start = source.find(signature).unwrap();
+        let widened =
+            source[start..].replacen("check_object_unchanged(object)", "check_unchanged()", 1);
+        assert!(
+            !contract(&format!("{}{}", &source[..start], widened)),
+            "widened the re-proof in {signature}"
+        );
+        let dropped = source[start..].replacen("check_object_unchanged(object)", "Ok(true)", 1);
+        assert!(
+            !contract(&format!("{}{}", &source[..start], dropped)),
+            "dropped the re-proof in {signature}"
+        );
+    }
+}
+
 #[test]
 fn journal_length_link_plan_keeps_conflicting_alias_on_base_singles() {
     use super::journal::{LENGTH_PROGRAMS, PROGRAMS};

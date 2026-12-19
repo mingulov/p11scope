@@ -51113,6 +51113,56 @@ fn manifest_and_pins_for(object_path: &str) -> (Manifest, PinnedObjects) {
     (manifest, pins)
 }
 
+/// The pin gate's scoping oracle for the per-attach re-proof: with two
+/// pinned files, modifying one in place leaves the other's per-object
+/// proof clean while the whole-set proof refuses and latches. The
+/// dynamic attach gates consult exactly the attached object's proof, so
+/// this behavior is what lets them skip the whole-set re-verification.
+#[test]
+fn scoped_pin_reproof_ignores_other_objects_but_still_fails_closed() {
+    let first = crate::discovery::identity::test_fixture::small_owned_object();
+    let dir = tempfile::tempdir().unwrap();
+    let second_path = dir.path().join("second-owned-object.so");
+    std::fs::copy(first, &second_path).unwrap();
+    let mut pins = pin_as_manifest_object(first.to_str().unwrap());
+    let other = pin_as_manifest_object(second_path.to_str().unwrap());
+    let absorbed = pins.absorb(other);
+    assert!(absorbed.is_empty(), "merging two clean pins skips nothing");
+    let mut ids: Vec<_> = pins.pinned().map(|summary| summary.id).collect();
+    ids.sort();
+    assert_eq!(ids.len(), 2, "both fixture files pin");
+    // Modify the second file in place (size change): its pin no longer matches.
+    std::fs::write(&second_path, b"changed-bytes-for-pin-reproof-test").unwrap();
+    let changed: Vec<_> = pins
+        .pinned()
+        .filter(|summary| summary.path == second_path.to_str().unwrap())
+        .map(|summary| summary.id)
+        .collect();
+    assert_eq!(changed.len(), 1);
+    let changed = changed[0];
+    let clean = if ids[0] == changed { ids[1] } else { ids[0] };
+    assert_eq!(
+        pins.check_object_unchanged(clean),
+        Ok(true),
+        "the untouched object's proof stays clean"
+    );
+    assert_eq!(
+        pins.check_object_unchanged(changed),
+        Ok(false),
+        "the modified object still refuses"
+    );
+    assert_eq!(
+        pins.check_unchanged(),
+        Ok(false),
+        "the whole-set proof still refuses"
+    );
+    assert!(pins.provider_changed(), "the refusal latches");
+    assert!(
+        pins.change_bracket(changed).is_some(),
+        "the modified object carries its bracket"
+    );
+}
+
 fn entry(name: &'static str, object: ObjectKey, file_offset: u64) -> ScannedEntry {
     ScannedEntry {
         name,

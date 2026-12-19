@@ -110,8 +110,8 @@ vng_disk_create() {
         return 1
     }
     VNG_DISK_NBD=$(vng_disk_attach "$_vng_img") || return 1
-    if ! sudo -n mkfs.ext4 -q -F "$VNG_DISK_NBD" 2>/dev/null; then
-        echo "vng-disk-transport: disk mkfs failed: $_vng_img" >&2
+    if ! _vng_err=$(sudo -n mkfs.ext4 -q -F "$VNG_DISK_NBD" 2>&1); then
+        echo "vng-disk-transport: disk mkfs failed: $_vng_img ($VNG_DISK_NBD: $_vng_err)" >&2
         vng_disk_cleanup
         return 1
     fi

@@ -7,6 +7,8 @@
 #[cfg(test)]
 mod fixture;
 mod names;
+#[cfg(test)]
+mod pairing_tests;
 mod parse;
 mod retained;
 #[cfg(test)]

@@ -1328,6 +1328,17 @@ and attempt/stop/finished decisions through reconciliation.
   host prerequisite cannot pass a positive.
   Run `scan_batch` and the design's busy-host comparison. Require
   independent x86 review before taking this as the port baseline.
+- [ ] Intentional x86 corrections to carry in the activation record,
+  apart from the ARM port and the neutral swaps. Corrupt section-name
+  table: the staged file reader refuses the object with the typed name
+  fault (a name table that is not a string table, a name index past the
+  table, an unterminated name, a final byte outside the file), where the
+  synchronous reader accepts or declines into a contiguous parse that
+  accepts. `staged_refuses_a_corrupt_name_table_that_the_synchronous_reader_accepts`
+  (`crates/manifest/src/elf/file_build/pairing_tests.rs`) pins every case of
+  both sides. At the switch either keep this refusal as the one rule and
+  update that table, or restore the synchronous behaviour; the choice
+  is recorded here, never left as drift.
 
 ## Round 8 — Selectively port the native ARM64 boundary
 

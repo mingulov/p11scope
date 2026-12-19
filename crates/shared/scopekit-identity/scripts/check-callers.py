@@ -220,6 +220,9 @@ FILE_PATTERNS = [
     ("pin_from_metadata", _verb("pin_from_metadata"), None),
     ("fd_is_on_overlayfs", _verb("fd_is_on_overlayfs"), None),
     ("fd_is_on_btrfs", _verb("fd_is_on_btrfs"), None),
+    ("fd_is_on_overlayfs_checked", _verb("fd_is_on_overlayfs_checked"), None),
+    ("fd_is_on_btrfs_checked", _verb("fd_is_on_btrfs_checked"), None),
+    ("on_overlayfs", _verb("on_overlayfs"), None),
     ("fd_fstatfs_type", _verb("fd_fstatfs_type"), None),
     ("fstatfs_failed", _verb("fstatfs_failed"), None),
     ("has_mappable_bytes", _verb("has_mappable_bytes"), None),
@@ -1046,6 +1049,9 @@ GLOB_ALLOWLIST = {
 }
 
 
+RAW_OPEN_RE = re.compile(r'b?r(#*)"')
+
+
 def blank_code(text):
     """Blank strings, chars and comments; keep newlines and braces."""
     out = []
@@ -1066,6 +1072,20 @@ def blank_code(text):
                 depth = 1
                 out.append("  ")
                 i += 2
+            elif (c == "r" or (c == "b" and nxt == "r")) and not (
+                i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_")
+            ) and (raw_open := RAW_OPEN_RE.match(text, i)):
+                # Raw (byte) string: no escapes, closed only by a quote
+                # plus the same number of hashes. The content is
+                # blanked (newlines kept) and the delimiters stay, like
+                # an ordinary string, so brace counting never sees it.
+                closer = '"' + "#" * len(raw_open.group(1))
+                end = text.find(closer, raw_open.end())
+                end = n if end == -1 else end
+                out.append(text[i:raw_open.end()])
+                out.append("".join("\n" if ch == "\n" else " " for ch in text[raw_open.end():end]))
+                out.append(text[end:end + len(closer)])
+                i = end + len(closer)
             elif c == '"':
                 state = "str"
                 out.append(c)
@@ -2248,42 +2268,140 @@ def crate_api(root):
     return api
 
 
+TOKEN_RE = re.compile(
+    r"[A-Za-z_][A-Za-z0-9_]*|0x[0-9a-fA-F_]+|\d[\d_]*|"
+    r"::|->|=>|==|!=|<=|>=|&&|\|\||<<|>>|[{}()\[\];,.:=+\-*/%&|^!<>?@#$~\\]"
+)
+RAW_STRING_RE = re.compile(r'(?:b?r)(#*)"')
+IDENT_CHAR_RE = re.compile(r"[A-Za-z0-9_]")
+
+
+def _quoted_end(text, start, quote):
+    """Index just past the closing `quote` of a literal opened at `start`.
+
+    `start` is the index of the opening quote; a backslash escapes the
+    next character (so `\\"` and `\\'` never close). Unterminated input
+    ends at EOF: the literal then carries the rest, never nothing.
+    """
+    i = start + 1
+    n = len(text)
+    while i < n:
+        if text[i] == "\\":
+            i += 2
+        elif text[i] == quote:
+            return i + 1
+        else:
+            i += 1
+    return n
+
+
+def lex_rust(text):
+    """Token stream with every literal kept as ONE token of exact bytes.
+
+    Comments (line, nested block) and whitespace are dropped. Ordinary,
+    byte and raw (byte) strings, char and byte-char literals are single
+    tokens holding their exact source text (escapes, raw hashes and the
+    `b`/`r` prefix included), so a one-byte literal drift changes the
+    stream. A quote is a char literal only for `'x'` and `'\\...'`
+    shapes; otherwise it is a lifetime, which is kept as `'` plus its
+    name. Both mirror sides pass through this one function.
+    """
+    toks = []
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if c.isspace():
+            i += 1
+        elif c == "/" and nxt == "/":
+            end = text.find("\n", i)
+            i = n if end == -1 else end
+        elif c == "/" and nxt == "*":
+            depth = 1
+            i += 2
+            while i < n and depth:
+                if text.startswith("/*", i):
+                    depth += 1
+                    i += 2
+                elif text.startswith("*/", i):
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+        elif (
+            c in "rb"
+            and not (i > 0 and IDENT_CHAR_RE.match(text[i - 1]))
+            and (raw := RAW_STRING_RE.match(text, i))
+        ):
+            closer = '"' + "#" * len(raw.group(1))
+            end = text.find(closer, raw.end())
+            end = n if end == -1 else end + len(closer)
+            toks.append(text[i:end])
+            i = end
+        elif c == '"' or (c == "b" and nxt == '"' and not (i > 0 and IDENT_CHAR_RE.match(text[i - 1]))):
+            start = i if c == '"' else i + 1
+            end = _quoted_end(text, start, '"')
+            toks.append(text[i:end])
+            i = end
+        elif c == "'" or (c == "b" and nxt == "'" and not (i > 0 and IDENT_CHAR_RE.match(text[i - 1]))):
+            q = i if c == "'" else i + 1
+            after = text[q + 1] if q + 1 < n else ""
+            after2 = text[q + 2] if q + 2 < n else ""
+            if after == "\\" or after2 == "'":
+                end = _quoted_end(text, q, "'")
+                toks.append(text[i:end])
+                i = end
+            else:
+                # Lifetime (or label): `'` plus the identifier.
+                toks.append("'")
+                i = q + 1
+        else:
+            m = TOKEN_RE.match(text, i)
+            if m:
+                toks.append(m.group(0))
+                i = m.end()
+            else:
+                # Any other character (non-ASCII outside literals, `` ` ``)
+                # is its own token: never dropped.
+                toks.append(c)
+                i += 1
+    return toks
+
+
 def normalize_tokens(text):
     """Token stream minus comments/whitespace/visibility (mirror rule).
 
-    The char-literal alternative never spans a newline: a `'` that
-    opens a lifetime (`&'a`) must not swallow the tokens up to the
-    next quote, or a reindented generic item (`pin_proof_assembly<'a>`)
-    compares different from itself. A real char literal never
-    contains a newline, so narrowing changes no legitimate token.
+    Literals keep their exact bytes (see `lex_rust`); visibility
+    (`pub`, `pub(...)`) and trailing commas before a closer are dropped. `text` must be the item's RAW
+    source, never `blank_code` output (that erases literal contents).
     """
-    blanked = blank_code(text)
-    tokens = re.findall(
-        r"[A-Za-z_][A-Za-z0-9_]*|#[A-Za-z_][A-Za-z0-9_]*|0x[0-9a-fA-F_]+|\d[\d_]*|"
-        r"\"(?:[^\"\\]|\\.)*\"|'(?:\\.|[^'\\\n])'|::|->|=>|==|!=|<=|>=|&&|\|\||"
-        r"<<|>>|[{}()\[\];,.:=+\-*/%&|^!<>?@]",
-        blanked,
-    )
-    # Drop visibility: `pub`, `pub(...)`.
+    tokens = lex_rust(text)
     out = []
-    skip_restricted = False
-    for token in tokens:
-        if token == "pub":
-            skip_restricted = True
+    i = 0
+    while i < len(tokens):
+        if tokens[i] != "pub":
+            out.append(tokens[i])
+            i += 1
             continue
-        if skip_restricted:
-            if token.startswith("(") or token == "(":
-                # `pub(crate)` tokenizes as pub,(,crate,) — skip through `)`.
-                skip_restricted = "paren"
-                continue
-            skip_restricted = False
-            # Bare `pub` already dropped; this token is real.
-        if skip_restricted == "paren":
-            if token == ")":
-                skip_restricted = False
-            continue
-        out.append(token)
-    return out
+        # Drop `pub` and an optional balanced `( ... )` scope.
+        i += 1
+        if i < len(tokens) and tokens[i] == "(":
+            depth = 0
+            while i < len(tokens):
+                depth += tokens[i] == "("
+                depth -= tokens[i] == ")"
+                i += 1
+                if depth == 0:
+                    break
+    # A trailing comma before a closer is a rustfmt rewrap (one line vs
+    # one field per line), never a token of meaning; applied to both
+    # sides, and never to a comma inside a literal (those are single tokens).
+    return [
+        token
+        for k, token in enumerate(out)
+        if not (token == "," and k + 1 < len(out) and out[k + 1] in (")", "]", "}"))
+    ]
 
 
 def extract_item_body(text, scope, name):
@@ -2335,9 +2453,121 @@ def extract_item_body(text, scope, name):
     if open_idx == -1:
         raise ValueError(f"no body for {name}")
     close_idx = _balanced_close_offset(blanked, open_idx, name)
-    # The signature (through the body open brace) plus the balanced body.
-    sig = text[fn_start:open_idx]
-    return sig + blanked[open_idx:close_idx + 1]
+    # The RAW source from `fn` through the balanced close: `blanked` has
+    # the same length and offsets as `text`, so the offsets carry over,
+    # and literal contents stay exact for the mirror comparison.
+    return text[fn_start:close_idx + 1]
+
+
+ITEM_KINDS = ("trait", "impl", "struct", "enum", "const", "static", "type", "union")
+BLOCK_KINDS = ("trait", "impl", "struct", "enum", "union")
+KIND_PREFIX_RE = re.compile(r"^(trait|impl|struct|enum|const|static|type|union)\s+(.+)$")
+
+
+def split_item_kind(item):
+    """(kind, rest) for a row item spelled `trait X` / `impl A for B` / ..., else None."""
+    match = KIND_PREFIX_RE.match(item.strip())
+    return (match.group(1), match.group(2).strip()) if match else None
+
+
+def extract_kind_item(text, kind, spec):
+    """RAW source of one non-fn item, or raise ValueError unless exactly one.
+
+    `spec` is the header text after the keyword (`SelfMappingProbe`,
+    `ProbeBudget for UnboundedProbeBudget`, `MAX_X: u32`'s name only
+    for consts): the declaration must start with `<kind> <spec>` after
+    optional visibility, matched on whitespace-normalized blanked text
+    followed by a non-identifier character. The item runs through its
+    balanced `{...}` (block kinds) or the `;` at depth zero. Contiguous
+    attribute lines directly above that are not `cfg`/`allow`/`expect`/
+    doc attributes (derives, repr, must_use, non_exhaustive, ...) are
+    part of the item, so a dropped `Copy`/`Eq` derive is drift.
+    """
+    blanked = blank_code(text)
+    words = spec.split()
+    header = r"\s+".join(re.escape(word) for word in words)
+    pattern = re.compile(
+        rf"(?m)^[ \t]*(?:pub(?:[ \t]*\([^)]*\))?[ \t]+)?{re.escape(kind)}\s+{header}(?![A-Za-z0-9_])"
+    )
+    hits = list(pattern.finditer(blanked))
+    if len(hits) != 1:
+        raise ValueError(f"expected 1 {kind} {spec}, found {len(hits)}")
+    start = hits[0].start()
+    depth = 0
+    end = None
+    i = hits[0].end()
+    while i < len(blanked):
+        ch = blanked[i]
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth -= 1
+        elif ch == "{":
+            if depth == 0 and kind in BLOCK_KINDS:
+                end = _balanced_close_offset(blanked, i, spec) + 1
+                break
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        elif ch == ";" and depth == 0:
+            end = i + 1
+            break
+        i += 1
+    if end is None:
+        raise ValueError(f"unterminated {kind} {spec}")
+    # Walk up over directly preceding attribute lines.
+    lines = text[:start].split("\n")
+    keep = []
+    idx = len(lines) - 2  # lines[-1] is the partial line before the keyword
+    raw_lines = lines
+    blank_lines = blanked[:start].split("\n")
+    while idx >= 0:
+        stripped = blank_lines[idx].strip()
+        if stripped.startswith("#[") or stripped.startswith("#!["):
+            attr = stripped
+            if re.match(r"#!?\[\s*(cfg|allow|expect|doc)\b", attr):
+                idx -= 1
+                continue
+            keep.append(raw_lines[idx])
+            idx -= 1
+            continue
+        if stripped == "":
+            # A comment/doc line blanks to empty; a blank line ends the block
+            # only when the raw line is truly empty.
+            if raw_lines[idx].strip() == "":
+                break
+            idx -= 1
+            continue
+        break
+    attrs = "\n".join(reversed(keep))
+    return (attrs + "\n" if attrs else "") + text[start:end]
+
+
+def apply_renames(tokens, renames):
+    """Replace declared token sequences in `tokens` (the copy side only).
+
+    `renames` is a list of `from=to` strings; each side is lexed with
+    `lex_rust`. Applied left to right, longest match first at each
+    position, so a declared type-carrier swap (`MapsFileKey=ObjectKey`)
+    is explicit in the row instead of hidden in the comparison.
+    """
+    rules = []
+    for rule in renames:
+        left, _, right = rule.partition("=")
+        rules.append((lex_rust(left), lex_rust(right)))
+    rules.sort(key=lambda pair: -len(pair[0]))
+    out = []
+    i = 0
+    while i < len(tokens):
+        for left, right in rules:
+            if left and tokens[i:i + len(left)] == left:
+                out.extend(right)
+                i += len(left)
+                break
+        else:
+            out.append(tokens[i])
+            i += 1
+    return out
 
 
 def _balanced_close_offset(blanked, open_idx, name):
@@ -2411,7 +2641,7 @@ def check_mirrors(root, site_rows):
     rows = data.get("mirrors", [])
     if not isinstance(rows, list):
         return problems + [f"{MIRRORS}: mirrors must be a list"]
-    allowed = {"old_file", "item", "copy_file", "copy_item", "live", "deltas", "state"}
+    allowed = {"old_file", "item", "copy_file", "copy_item", "live", "deltas", "rename", "state"}
     # PORTED definition rows: recompute declarations like mirror-check.
     ported = set()
     for lineno, rel, line, _, kind, _, disp, _ in site_rows:
@@ -2455,7 +2685,8 @@ def check_mirrors(root, site_rows):
         if not old_file or not item:
             problems.append(f"{MIRRORS}: row needs old_file and item: {row!r}")
             continue
-        mirrored.add((old_file, item))
+        if split_item_kind(item) is None:
+            mirrored.add((old_file, item))
         if live:
             continue
         copy_file = row.get("copy_file")
@@ -2471,21 +2702,92 @@ def check_mirrors(root, site_rows):
         except FileNotFoundError as error:
             problems.append(f"{MIRRORS}: row {item}: missing file: {error.filename}")
             continue
+        renames = row.get("rename", [])
+        if not isinstance(renames, list) or not all(
+            isinstance(rule, str) and "=" in rule for rule in renames
+        ):
+            problems.append(f"{MIRRORS}: row {item}: rename must be a list of 'from=to' strings")
+            continue
         try:
-            old_scope, _, old_name = item.rpartition("::")
-            old_body = extract_item_body(old_text, old_scope, old_name or item)
-            copy_scope, _, copy_name = copy_item.rpartition("::")
-            # The copy scope's last segment is the impl/struct scope.
-            copy_body = extract_item_body(copy_text, copy_scope.split("::")[-1], copy_name)
+            old_kind = split_item_kind(item)
+            copy_kind = split_item_kind(copy_item)
+            if (old_kind is None) != (copy_kind is None):
+                raise ValueError("item and copy_item must be the same kind of item")
+            if old_kind is not None:
+                if old_kind[0] != copy_kind[0]:
+                    raise ValueError("item and copy_item must be the same kind of item")
+                old_body = extract_kind_item(old_text, *old_kind)
+                copy_body = extract_kind_item(copy_text, *copy_kind)
+            else:
+                old_scope, _, old_name = item.rpartition("::")
+                old_body = extract_item_body(old_text, old_scope, old_name or item)
+                copy_scope, _, copy_name = copy_item.rpartition("::")
+                # The copy scope's last segment is the impl/struct scope.
+                copy_body = extract_item_body(copy_text, copy_scope.split("::")[-1], copy_name)
         except ValueError as error:
             problems.append(f"{MIRRORS}: row {item}: {error}")
             continue
-        if normalize_tokens(old_body) != normalize_tokens(copy_body):
-            problems.append(f"{MIRRORS}: row {item}: frozen copy differs from the old item")
+        old_tokens = normalize_tokens(old_body)
+        copy_tokens = apply_renames(normalize_tokens(copy_body), renames)
+        if old_tokens != copy_tokens:
+            diverge = next(
+                (k for k, pair in enumerate(zip(old_tokens, copy_tokens)) if pair[0] != pair[1]),
+                min(len(old_tokens), len(copy_tokens)),
+            )
+            problems.append(
+                f"{MIRRORS}: row {item}: frozen copy differs from the old item "
+                f"(first divergence at token {diverge}: "
+                f"{old_tokens[diverge:diverge + 3]!r} vs {copy_tokens[diverge:diverge + 3]!r})"
+            )
     for rel, item in sorted(ported - mirrored):
         problems.append(f"{MIRRORS}: ported item {rel}::{item} has no row")
     for rel, item in sorted(mirrored - ported):
         problems.append(f"{MIRRORS}: row {rel}::{item} is not a PORTED definition row")
+    return problems
+
+
+COPY_OF_RE = re.compile(r"Copy of\s+`([^`]+)`\s*(?:\n\s*///\s*)?\(`([^`:]+\.rs):(\d+)`\)")
+
+
+def check_copy_anchors(root):
+    """Every `Copy of `Item` (`file:line`)` anchor names a real declaration.
+
+    The comment is documentation, but a wrong anchor misleads a reviewer
+    into diffing the wrong item (a copy was once anchored to the wrong
+    file). The item's last path segment must be declared (`fn`, `struct`,
+    `enum`, `trait`, `const`, `type`) in that file within two lines of the
+    cited line (doc and attribute lines sit between the line the anchor
+    names and the keyword). Line numbers drift with edits; this keeps them
+    honest instead of trusted.
+    """
+    problems = []
+    base = os.path.join(root, LANE_DIR, "tests")
+    for dirpath, _, names in os.walk(base):
+        for name in sorted(names):
+            if not name.endswith(".rs"):
+                continue
+            path = os.path.join(dirpath, name)
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+            for match in COPY_OF_RE.finditer(text):
+                item, old_rel, line = match.group(1), match.group(2), int(match.group(3))
+                last = item.split("::")[-1].split()[-1]
+                try:
+                    with open(os.path.join(root, old_rel), encoding="utf-8") as handle:
+                        old_lines = blank_code(handle.read()).split("\n")
+                except FileNotFoundError:
+                    problems.append(f"{rel}: Copy of `{item}`: cited file {old_rel} does not exist")
+                    continue
+                decl = re.compile(
+                    rf"\b(?:fn|struct|enum|trait|const|static|type|union)\s+{re.escape(last)}(?![A-Za-z0-9_])"
+                )
+                hits = [i + 1 for i, content in enumerate(old_lines) if decl.search(content)]
+                if not any(abs(hit - line) <= 2 for hit in hits):
+                    problems.append(
+                        f"{rel}: Copy of `{item}` cites {old_rel}:{line}, "
+                        f"which declares no `{last}` there (declared at {hits or 'nowhere'})"
+                    )
     return problems
 
 
@@ -2757,6 +3059,7 @@ def main(argv):
     )
     problems.extend(check_mirrors(root, site_rows + file_site_rows))
     problems.extend(check_fragments(root))
+    problems.extend(check_copy_anchors(root))
     # Sibling shared crates actually scanned (derived from the walk;
     # this crate itself is the only exclusion). A sibling conversion
     # is a record above, never a blind spot. Printed on both paths so

@@ -359,3 +359,202 @@ item = "opened_key_mismatch"
 copy_file = "tests/differential_file_probe.rs"
 copy_item = "oracle::opened_key_mismatch"
 state = "mirrored"
+
+# Supporting shapes (traits, structs, enums, consts, aliases): whole-item rows
+# like the fn rows, spelled `trait X` / `impl A for B` / `struct X` /
+# `enum X` / `const X` / `type X` (derive attributes are part of the
+# item). `rename` declares the copy-side token swaps a typed carrier needs
+# (the crate's `MapsFileKey` for the owner's `ObjectKey`, `StatFileId` for
+# `FileIdentity`); the owner side is never rewritten. These rows are the
+# mechanical proof that the crate surface (not only the oracle) follows
+# the v0.8.1 owner: a missing trait method, variant, field, derive or
+# constant value reds the checker.
+
+[[mirrors]]
+old_file = "crates/manifest/src/identity.rs"
+item = "trait ProbeBudget"
+copy_file = "src/file/probe.rs"
+copy_item = "trait ProbeBudget"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/identity.rs"
+item = "trait ProbeBudget"
+copy_file = "tests/probe_fixtures/mod.rs"
+copy_item = "trait ProbeBudget"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/identity.rs"
+item = "struct UnboundedProbeBudget"
+copy_file = "src/file/probe.rs"
+copy_item = "struct UnboundedProbeBudget"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/identity.rs"
+item = "struct UnboundedProbeBudget"
+copy_file = "tests/probe_fixtures/mod.rs"
+copy_item = "struct UnboundedProbeBudget"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/identity.rs"
+item = "impl ProbeBudget for UnboundedProbeBudget"
+copy_file = "src/file/probe.rs"
+copy_item = "impl ProbeBudget for UnboundedProbeBudget"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/identity.rs"
+item = "impl ProbeBudget for UnboundedProbeBudget"
+copy_file = "tests/probe_fixtures/mod.rs"
+copy_item = "impl ProbeBudget for UnboundedProbeBudget"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/identity.rs"
+item = "trait SelfMappingProbe"
+copy_file = "src/file/probe.rs"
+copy_item = "trait SelfMappingProbe"
+rename = ["MapsFileKey=ObjectKey"]
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/identity.rs"
+item = "trait SelfMappingProbe"
+copy_file = "tests/probe_fixtures/mod.rs"
+copy_item = "trait SelfMappingProbe"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/identity.rs"
+item = "struct KernelSelfMappingProbe"
+copy_file = "src/file/probe.rs"
+copy_item = "struct KernelSelfMappingProbe"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/identity.rs"
+item = "struct KernelSelfMappingProbe"
+copy_file = "tests/probe_fixtures/mod.rs"
+copy_item = "struct KernelSelfMappingProbe"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/identity.rs"
+item = "impl SelfMappingProbe for KernelSelfMappingProbe"
+copy_file = "src/file/probe.rs"
+copy_item = "impl SelfMappingProbe for KernelSelfMappingProbe"
+rename = ["MapsFileKey=ObjectKey"]
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/identity.rs"
+item = "impl SelfMappingProbe for KernelSelfMappingProbe"
+copy_file = "tests/probe_fixtures/mod.rs"
+copy_item = "impl SelfMappingProbe for KernelSelfMappingProbe"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/identity/mapping.rs"
+item = "enum SelfMappedFallback"
+copy_file = "src/file/probe.rs"
+copy_item = "enum SelfMappedFallback"
+rename = ["MapsFileKey=ObjectKey"]
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/io_capped.rs"
+item = "const MAX_CONSECUTIVE_INTERRUPTED_READS"
+copy_file = "src/file/probe.rs"
+copy_item = "const MAX_CONSECUTIVE_INTERRUPTED_READS"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/identity.rs"
+item = "const OVERLAYFS_SUPER_MAGIC"
+copy_file = "src/file/allowlist.rs"
+copy_item = "const OVERLAYFS_SUPER_MAGIC"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "crates/manifest/src/identity.rs"
+item = "const BTRFS_SUPER_MAGIC"
+copy_file = "src/file/allowlist.rs"
+copy_item = "const BTRFS_SUPER_MAGIC"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/identity/file_proofs_identity.rs"
+item = "const TMPFS_SUPER_MAGIC"
+copy_file = "src/file/allowlist.rs"
+copy_item = "const TMPFS_SUPER_MAGIC"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/identity/file_proofs_keys.rs"
+item = "const KEY_IS_IDENTITY_FILESYSTEMS"
+copy_file = "src/file/allowlist.rs"
+copy_item = "const KEY_IS_IDENTITY_FILESYSTEMS"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan/witness.rs"
+item = "enum RangeProofVerdict"
+copy_file = "src/file/guard.rs"
+copy_item = "enum RangeProofVerdict"
+rename = ["StatFileId=FileIdentity"]
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/scan/witness.rs"
+item = "enum GuardOutcome"
+copy_file = "src/file/guard.rs"
+copy_item = "enum GuardOutcome"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/identity/file_proofs_keys.rs"
+item = "enum PinMapFilesRefusal"
+copy_file = "src/file/map_files.rs"
+copy_item = "enum MapFilesRefusal"
+rename = ["MapFilesRefusal=PinMapFilesRefusal"]
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/identity/file_proofs_keys.rs"
+item = "struct MapFilesDir"
+copy_file = "src/file/map_files.rs"
+copy_item = "struct MapFilesDir"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/identity/file_proofs_keys.rs"
+item = "const MAP_FILES_NAME_LEN"
+copy_file = "src/file/map_files.rs"
+copy_item = "const MAP_FILES_NAME_LEN"
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/identity/file_proofs_keys.rs"
+item = "struct MappedFile"
+copy_file = "src/file/mapped.rs"
+copy_item = "struct MappedFile"
+rename = ["StatFileId=FileIdentity"]
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/identity/file_proofs_keys.rs"
+item = "type PinProof<'a>"
+copy_file = "src/file/guard.rs"
+copy_item = "type PinProof<'a, T>"
+rename = ["StatFileId=FileIdentity", "<'a, T>=<'a>", "&'a T=&'a MapEntry"]
+state = "mirrored"
+
+[[mirrors]]
+old_file = "src/discovery/identity/pins_table.rs"
+item = "struct Pin"
+copy_file = "src/file/change.rs"
+copy_item = "struct Pin"
+state = "mirrored"

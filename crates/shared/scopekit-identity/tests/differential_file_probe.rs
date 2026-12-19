@@ -383,7 +383,7 @@ fn probe_tempfile(name: &str) -> (std::path::PathBuf, std::fs::File) {
 
 mod probe_fixtures;
 
-use probe_fixtures::FakeProbe;
+use probe_fixtures::{ErrProbe, FakeProbe};
 
 fn to_oracle(key: MapsFileKey) -> oracle::ObjectKey {
     oracle::ObjectKey {
@@ -815,10 +815,19 @@ fn reader_refusals_and_interrupt_match_oracle() {
 
 /// A reader that reports `Interrupted` on every read: the signal
 /// storm (or hostile reader) the consecutive-interrupt bound stops.
-struct StormRead;
+/// It counts its reads and panics past a hard stop, so a removed or
+/// inflated bound fails the test instead of hanging it.
+struct StormRead {
+    reads: u32,
+}
 
 impl std::io::Read for StormRead {
     fn read(&mut self, _out: &mut [u8]) -> std::io::Result<usize> {
+        self.reads += 1;
+        assert!(
+            self.reads <= 10_000,
+            "the interrupt bound never stopped the reader"
+        );
         Err(std::io::Error::new(
             std::io::ErrorKind::Interrupted,
             "storm",
@@ -828,16 +837,23 @@ impl std::io::Read for StormRead {
 
 #[test]
 fn interrupt_storm_stops_at_the_bound_on_both_sides() {
+    // `interrupted > BOUND` returns on the (BOUND + 1)th report: exactly
+    // that many reads, no more (a larger bound), no fewer (an off-by-one).
+    let expected = MAX_CONSECUTIVE_INTERRUPTED_READS + 1;
     let mut budget = UnboundedProbeBudget;
     let mut oracle_budget = oracle::UnboundedProbeBudget;
+    let mut storm = StormRead { reads: 0 };
     assert_eq!(
-        read_self_maps_key_for_reader(0x1500, &mut budget, &mut StormRead),
+        read_self_maps_key_for_reader(0x1500, &mut budget, &mut storm),
         None
     );
+    assert_eq!(storm.reads, expected, "crate read count");
+    let mut oracle_storm = StormRead { reads: 0 };
     assert_eq!(
-        oracle::read_self_maps_key_for_reader(0x1500, &mut oracle_budget, &mut StormRead),
+        oracle::read_self_maps_key_for_reader(0x1500, &mut oracle_budget, &mut oracle_storm),
         None
     );
+    assert_eq!(oracle_storm.reads, expected, "oracle read count");
 }
 
 /// A reader with scripted phases: 70 `Interrupted`s, one data byte
@@ -1231,20 +1247,21 @@ fn fallback_matrix_matches_oracle() {
 
 #[test]
 fn stat_failure_is_inconclusive_on_both_sides() {
-    use std::os::fd::AsRawFd as _;
-    let (path, file) = probe_tempfile("fallback-stat-fail");
-    // Close the fd out from under the `File`: metadata and fstatfs
-    // both fail, so the membership answers are untrustworthy and the
-    // decision is disclosed inconclusive, never a silent agree.
-    // `ManuallyDrop` (never dropped): if an assert below fails, the
-    // unwind must not drop a `File` whose fd is already closed.
-    // Residual race, documented: another thread opening a file in the
-    // microseconds between the close and the two calls below could
-    // recycle the fd number and flip the expected verdict.
-    let file = std::mem::ManuallyDrop::new(file);
-    unsafe {
-        libc::close(file.as_raw_fd());
-    }
+    // A descriptor number far above any limit this process can open
+    // (RLIMIT_NOFILE bounds fd allocation), so `metadata` and `fstatfs`
+    // fail with EBADF deterministically and no concurrent test can
+    // recycle the number (the earlier close-under-the-`File` shape could).
+    // `ManuallyDrop` keeps the never-owned fd from being closed.
+    use std::os::fd::FromRawFd as _;
+    const NEVER_OPEN_FD: i32 = 900_000;
+    // SAFETY: only an F_GETFD probe and the two failing stat calls read it;
+    // the wrapper is never dropped.
+    assert_eq!(
+        unsafe { libc::fcntl(NEVER_OPEN_FD, libc::F_GETFD) },
+        -1,
+        "the chosen fd must not be open"
+    );
+    let file = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(NEVER_OPEN_FD) });
     let fd = MapsFileKey::from_row(0, 41, 100);
     let probe = FakeProbe::new(true, false, None);
     let oracle_probe = FakeProbe::new(true, false, None);
@@ -1263,7 +1280,6 @@ fn stat_failure_is_inconclusive_on_both_sides() {
         ),
         oracle::SelfMappedFallback::Inconclusive
     );
-    std::fs::remove_file(&path).ok();
 }
 
 #[test]
@@ -1378,4 +1394,168 @@ fn live_manifest_agrees_on_probe_outcomes() {
         &p11scope_manifest::identity::KernelSelfMappingProbe,
     ));
     std::fs::remove_file(&path).ok();
+}
+
+// --- the checked membership methods (v0.8.1 `2dd604d02`) --------------
+
+use scopekit_identity::file::probe::{KernelSelfMappingProbe, SelfMappingProbe, fd_fstatfs_type};
+
+const NEVER_OPEN_FD_CHECKED: i32 = 900_001;
+
+/// A `File` over a descriptor number no one can have open (see the
+/// stat-failure test); never dropped, so nothing is closed.
+fn never_open_file() -> std::mem::ManuallyDrop<std::fs::File> {
+    use std::os::fd::FromRawFd as _;
+    // SAFETY: only failing stat calls read it and it is never dropped.
+    assert_eq!(
+        unsafe { libc::fcntl(NEVER_OPEN_FD_CHECKED, libc::F_GETFD) },
+        -1,
+        "the chosen fd must not be open"
+    );
+    std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(NEVER_OPEN_FD_CHECKED) })
+}
+
+#[test]
+fn checked_defaults_delegate_to_the_plain_answers_and_count_one_consultation() {
+    let (path, file) = probe_tempfile("checked-default");
+    for (overlay, btrfs) in [(true, false), (false, true), (false, false), (true, true)] {
+        let probe = FakeProbe::new(overlay, btrfs, None);
+        let oracle_probe = FakeProbe::new(overlay, btrfs, None);
+        assert_eq!(probe.fd_is_on_overlayfs_checked(&file), Ok(overlay));
+        assert_eq!(probe.fd_is_on_btrfs_checked(&file), Ok(btrfs));
+        assert_eq!(
+            oracle::SelfMappingProbe::fd_is_on_overlayfs_checked(&oracle_probe, &file),
+            Ok(overlay)
+        );
+        assert_eq!(
+            oracle::SelfMappingProbe::fd_is_on_btrfs_checked(&oracle_probe, &file),
+            Ok(btrfs)
+        );
+        // One plain consultation behind each default, both sides.
+        assert_eq!(probe.counts(), (2, 0), "crate default consultations");
+        assert_eq!(
+            oracle_probe.counts(),
+            (2, 0),
+            "oracle default consultations"
+        );
+    }
+    std::fs::remove_file(&path).ok();
+}
+
+#[test]
+fn a_scripted_error_is_not_a_scripted_negative_on_both_sides() {
+    let (path, file) = probe_tempfile("checked-err");
+    // The plain answers are the collapse the fix removed: false.
+    assert!(!SelfMappingProbe::fd_is_on_overlayfs(&ErrProbe, &file));
+    assert!(!SelfMappingProbe::fd_is_on_btrfs(&ErrProbe, &file));
+    // The checked answers keep the error, crate and oracle alike.
+    assert_eq!(
+        SelfMappingProbe::fd_is_on_overlayfs_checked(&ErrProbe, &file),
+        Err("scripted overlay failure".to_string())
+    );
+    assert_eq!(
+        SelfMappingProbe::fd_is_on_btrfs_checked(&ErrProbe, &file),
+        Err("scripted btrfs failure".to_string())
+    );
+    assert_eq!(
+        oracle::SelfMappingProbe::fd_is_on_overlayfs_checked(&ErrProbe, &file),
+        Err("scripted overlay failure".to_string())
+    );
+    assert_eq!(
+        oracle::SelfMappingProbe::fd_is_on_btrfs_checked(&ErrProbe, &file),
+        Err("scripted btrfs failure".to_string())
+    );
+    std::fs::remove_file(&path).ok();
+}
+
+#[test]
+fn kernel_checked_answers_are_the_fstatfs_magic_comparisons() {
+    use p11scope_manifest::identity::{BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC};
+    let (path, file) = probe_tempfile("checked-kernel");
+    let magic = fd_fstatfs_type(&file).expect("fstatfs on a real file");
+    let live = p11scope_manifest::identity::KernelSelfMappingProbe;
+    let overlay = Ok(magic == OVERLAYFS_SUPER_MAGIC);
+    let btrfs = Ok(magic & 0xffff_ffff == BTRFS_SUPER_MAGIC);
+    // crate kernel probe, oracle kernel probe, live owner probe: one answer.
+    assert_eq!(
+        KernelSelfMappingProbe.fd_is_on_overlayfs_checked(&file),
+        overlay
+    );
+    assert_eq!(KernelSelfMappingProbe.fd_is_on_btrfs_checked(&file), btrfs);
+    assert_eq!(
+        oracle::SelfMappingProbe::fd_is_on_overlayfs_checked(
+            &oracle::KernelSelfMappingProbe,
+            &file
+        ),
+        overlay
+    );
+    assert_eq!(
+        oracle::SelfMappingProbe::fd_is_on_btrfs_checked(&oracle::KernelSelfMappingProbe, &file),
+        btrfs
+    );
+    assert_eq!(
+        p11scope_manifest::identity::SelfMappingProbe::fd_is_on_overlayfs_checked(&live, &file),
+        overlay
+    );
+    assert_eq!(
+        p11scope_manifest::identity::SelfMappingProbe::fd_is_on_btrfs_checked(&live, &file),
+        btrfs
+    );
+    // The plain answers agree with the checked ones on a healthy fd.
+    assert_eq!(
+        KernelSelfMappingProbe.fd_is_on_overlayfs(&file),
+        overlay.clone().unwrap()
+    );
+    assert_eq!(
+        KernelSelfMappingProbe.fd_is_on_btrfs(&file),
+        btrfs.clone().unwrap()
+    );
+    std::fs::remove_file(&path).ok();
+}
+
+#[test]
+fn kernel_checked_answers_propagate_the_fstatfs_error_while_plain_answers_collapse_it() {
+    let file = never_open_file();
+    let live = p11scope_manifest::identity::KernelSelfMappingProbe;
+    let want = fd_fstatfs_type(&file).expect_err("EBADF");
+    assert!(want.starts_with("fstatfs failed"), "{want}");
+    // Checked: the error, on the crate, oracle and owner probes alike.
+    for (side, answer) in [
+        (
+            "crate overlay",
+            KernelSelfMappingProbe.fd_is_on_overlayfs_checked(&file),
+        ),
+        (
+            "crate btrfs",
+            KernelSelfMappingProbe.fd_is_on_btrfs_checked(&file),
+        ),
+        (
+            "oracle overlay",
+            oracle::SelfMappingProbe::fd_is_on_overlayfs_checked(
+                &oracle::KernelSelfMappingProbe,
+                &file,
+            ),
+        ),
+        (
+            "oracle btrfs",
+            oracle::SelfMappingProbe::fd_is_on_btrfs_checked(
+                &oracle::KernelSelfMappingProbe,
+                &file,
+            ),
+        ),
+        (
+            "owner overlay",
+            p11scope_manifest::identity::SelfMappingProbe::fd_is_on_overlayfs_checked(&live, &file),
+        ),
+        (
+            "owner btrfs",
+            p11scope_manifest::identity::SelfMappingProbe::fd_is_on_btrfs_checked(&live, &file),
+        ),
+    ] {
+        let error = answer.expect_err(side);
+        assert!(error.starts_with("fstatfs failed"), "{side}: {error}");
+    }
+    // Plain: the collapse to a proven negative the checked methods exist to avoid.
+    assert!(!KernelSelfMappingProbe.fd_is_on_overlayfs(&file));
+    assert!(!KernelSelfMappingProbe.fd_is_on_btrfs(&file));
 }

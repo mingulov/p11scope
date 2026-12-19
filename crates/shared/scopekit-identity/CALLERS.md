@@ -291,12 +291,11 @@ Deliberately outside, with their owners:
   `crates/devtools/movecheck`): same name, unrelated domain. Rowed
   OUT so the broad verb pattern stays closed.
 - The `fd_is_on_overlayfs_checked`/`fd_is_on_btrfs_checked` probe
-  methods are newer in-app surface the beside port predates: their
-  bodies consult the ported free predicates (rowed SERVED), while
-  the checked methods themselves produce no file-universe records
-  and stay app-side. A later lane may extend the port to cover
-  them; until then the probe-use sites are rowed and this note
-  records the gap.
+  methods (v0.8.1 `2dd604d02`, fail pre-exec keys closed on `fstatfs`
+  errors) are part of the crate trait and its kernel probe: the trait,
+  the kernel impl and their fixture copies are whole-item rows in
+  MIRRORS.toml, so a missing method reds the checker. Their definitions
+  and the pre-exec use sites are rowed here (SERVED).
 
 ## File API and deliberate shape notes
 
@@ -337,7 +336,9 @@ most items out of the old `identity.rs`/`scan.rs` monoliths into
   share one template; the opened-VMA refusal shares another.
   Choice: port each template once per function (verbatim); the
   absolute text is pinned via the `pin_proof_outcome` oracle, and
-  a crate-consistency test ties the guard's copy to it.
+  the guard's own stranger text is pinned by its own prefix assertion
+  (`guard_outcomes_cover_none_stranger_and_witness`), not tied to the
+  pin oracle's template.
 - `kernel_maps_key_for` (maps-parse proof) vs `self_mapped_file`
   (`map_files`-stat proof): different proofs sharing one mmap
   guard shape. Choice: port both; merge the three guards
@@ -367,6 +368,20 @@ most items out of the old `identity.rs`/`scan.rs` monoliths into
 - `pin_proof_assembly` is generic over the entry type (only
   pointer identity and order matter); `pin_proof_outcome` takes
   extracted `PinProofRange`/`PinRaw` rows.
+- Y1 switch checklist (driver duties the crate cannot enforce, because
+  it takes pre-read inputs): (1) the short-batch refusal of the app
+  guard (`scan/witness.rs` `mapped_file_guard`: refuse when the
+  identity batch and the range list differ in length, "joining fewer
+  ranges than the group holds would skip proof") stays in the driver
+  and must be carried verbatim; (2) the `PinProofRange.deleted_marker`
+  / `is_caller` / `PinRaw.path_deleted` bits must be computed in one
+  place with the exported byte predicates
+  (`path_is_deleted_marker`, `range_path_is_deleted_marker`), never
+  passed as literals; a wrong bool turns a replaced-file refusal into
+  a proof. (3) `on_overlayfs` (`identity/file_proofs_identity.rs`,
+  entry construction, reports an `fstatfs` error as `Err`) stays
+  app-side; its crate counterpart for "could not ask" is
+  `fd_fstatfs_type` / the checked probe methods.
 - Errors stay `String`/`bool`/`Option`-shaped (no new error
   enums): the typed `IdentityUnknown` arrives at the switch (Y1),
   not in the beside port.
@@ -451,6 +466,8 @@ The file universe rows every production file-identity line: 43 ported definition
 | `crates/manifest/src/identity.rs:1239` | `<top>` | `exact:probe-trait` | `file::probe::SelfMappingProbe` | SERVED | definition; switch: use the crate shape |
 | `crates/manifest/src/identity.rs:1241` | `fd_is_on_overlayfs` | `exact:fd_is_on_overlayfs` | - | OUT trait method declaration, not ported logic | the crate carries its own probe trait; the free fn below is PORTED |
 | `crates/manifest/src/identity.rs:1246` | `fd_is_on_btrfs` | `exact:fd_is_on_btrfs` | - | OUT trait method declaration, not ported logic | the crate carries its own probe trait; the free fn below is PORTED |
+| `crates/manifest/src/identity.rs:1251` | `fd_is_on_overlayfs_checked` | `exact:fd_is_on_overlayfs_checked` | `file::probe::SelfMappingProbe` | SERVED | trait default method (checked answer); crate trait carries it, row `trait SelfMappingProbe` in MIRRORS.toml |
+| `crates/manifest/src/identity.rs:1255` | `fd_is_on_btrfs_checked` | `exact:fd_is_on_btrfs_checked` | `file::probe::SelfMappingProbe` | SERVED | trait default method (checked answer); crate trait carries it, row `trait SelfMappingProbe` in MIRRORS.toml |
 | `crates/manifest/src/identity.rs:1252` | `fd_is_on_overlayfs_checked` | `exact:fd_is_on_overlayfs` | `file::probe::fd_is_on_overlayfs` | SERVED | checked-method body consults the ported predicate; switch: call the crate item |
 | `crates/manifest/src/identity.rs:1256` | `fd_is_on_btrfs_checked` | `exact:fd_is_on_btrfs` | `file::probe::fd_is_on_btrfs` | SERVED | checked-method body consults the ported predicate; switch: call the crate item |
 | `crates/manifest/src/identity.rs:1262` | `kernel_maps_key` | `exact:kernel_maps_key` | `file::probe::SelfMappingProbe` | SERVED seam | thin seam; pinned by differential tests (no whole-item mirror) |
@@ -462,6 +479,8 @@ The file universe rows every production file-identity line: 43 ported definition
 | `crates/manifest/src/identity.rs:1276` | `fd_is_on_overlayfs` | `exact:fd_is_on_overlayfs` | `file::probe::fd_is_on_overlayfs` | SERVED | switch: call the crate item |
 | `crates/manifest/src/identity.rs:1279` | `fd_is_on_btrfs` | `exact:fd_is_on_btrfs` | `file::probe::fd_is_on_btrfs` | SERVED | one-line impl forward; switch: call the crate free fn |
 | `crates/manifest/src/identity.rs:1280` | `fd_is_on_btrfs` | `exact:fd_is_on_btrfs` | `file::probe::fd_is_on_btrfs` | SERVED | switch: call the crate item |
+| `crates/manifest/src/identity.rs:1283` | `fd_is_on_overlayfs_checked` | `exact:fd_is_on_overlayfs_checked` | `file::probe::SelfMappingProbe` | SERVED | kernel override (fstatfs magic, `Err` kept); crate kernel probe carries it, row `impl SelfMappingProbe for KernelSelfMappingProbe` |
+| `crates/manifest/src/identity.rs:1287` | `fd_is_on_btrfs_checked` | `exact:fd_is_on_btrfs_checked` | `file::probe::SelfMappingProbe` | SERVED | kernel override (fstatfs magic, `Err` kept); crate kernel probe carries it, row `impl SelfMappingProbe for KernelSelfMappingProbe` |
 | `crates/manifest/src/identity.rs:1284` | `fd_is_on_overlayfs_checked` | `exact:fd_fstatfs_type` | `file::probe::fd_fstatfs_type` | SERVED | switch: call the crate item |
 | `crates/manifest/src/identity.rs:1288` | `fd_is_on_btrfs_checked` | `exact:fd_fstatfs_type` | `file::probe::fd_fstatfs_type` | SERVED | switch: call the crate item |
 | `crates/manifest/src/identity.rs:1291` | `kernel_maps_key` | `exact:kernel_maps_key` | `file::probe::SelfMappingProbe` | SERVED seam | thin seam; pinned by differential tests (no whole-item mirror) |
@@ -732,6 +751,8 @@ The file universe rows every production file-identity line: 43 ported definition
 | `src/discovery/handle_table.rs:555` | `<top>` | `exact:mapped-file` | `file::mapped::MappedFile` | SERVED | switch: use the crate item |
 | `src/discovery/handle_table.rs:562` | `lookup_share` | `exact:key_is_identity` | `file::mapped::MappedFile` | SERVED | switch: call the crate item |
 | `src/discovery/identity.rs:130` | `<top>` | `exact:file-pin` | `file::change::Pin` | SERVED | switch: use file::change::Pin |
+| `src/discovery/identity/file_proofs_identity.rs:12` | `on_overlayfs` | `exact:on_overlayfs` | - | OUT app entry classification (reports `fstatfs` errors as `Err`) | boundary: see File boundary; the crate's `fd_fstatfs_type` and checked probe methods answer the same question |
+| `src/discovery/identity/retained.rs:143` | `prove` | `exact:on_overlayfs` | - | OUT app entry classification use | boundary: see File boundary |
 | `src/discovery/identity/file_proofs_identity.rs:98` | `filesystem_without_unique_inodes` | `exact:filesystem_without_unique_inodes` | - | OUT X3 mount classification | boundary: see File boundary |
 | `src/discovery/identity/file_proofs_identity.rs:202` | `file_inodes_are_unique` | `exact:file_inodes_are_unique` | - | OUT X3 mount classification | boundary: see File boundary |
 | `src/discovery/identity/file_proofs_identity.rs:203` | `file_inodes_are_unique` | `exact:filesystem_without_unique_inodes` | - | OUT X3 mount classification | boundary: see File boundary |
@@ -851,6 +872,8 @@ The file universe rows every production file-identity line: 43 ported definition
 | `src/discovery/identity/file_proofs_open.rs:106` | `<top>` | `exact:mapping-key` | - | OUT X3 mount resolution; file-key half is file::keys::MapsFileKey | boundary: see File boundary |
 | `src/discovery/identity/file_proofs_open.rs:162` | `preexec_object_key` | `exact:kernel-probe` | `file::probe::KernelSelfMappingProbe` | SERVED | switch: use the crate item |
 | `src/discovery/identity/file_proofs_open.rs:169` | `<top>` | `exact:probe-trait` | `file::probe::SelfMappingProbe` | SERVED | impl block; switch: use the crate item |
+| `src/discovery/identity/file_proofs_open.rs:175` | `preexec_object_key_with` | `exact:fd_is_on_overlayfs_checked` | `file::probe::SelfMappingProbe` | SERVED | fail-closed pre-exec use (`Ok(false)` from both authorizes the plain key); switch: call the crate trait method |
+| `src/discovery/identity/file_proofs_open.rs:176` | `preexec_object_key_with` | `exact:fd_is_on_btrfs_checked` | `file::probe::SelfMappingProbe` | SERVED | fail-closed pre-exec use; switch: call the crate trait method |
 | `src/discovery/identity/file_proofs_open.rs:181` | `preexec_object_key_with` | `exact:kernel_maps_key` | `file::probe::SelfMappingProbe` | SERVED | switch: call the crate item |
 | `src/discovery/identity/file_proofs_open.rs:199` | `object_key` | `exact:mapping-key` | - | OUT X3 mount resolution; file-key half is file::keys::MapsFileKey | boundary: see File boundary |
 | `src/discovery/identity/file_proofs_open.rs:217` | `learned_retry_maps_key` | `exact:learned_retry_maps_key` | - | OUT X3 mount driver (derived leg served by file::keys::MapsFileKey::from_stat) | boundary: see File boundary |
@@ -1452,7 +1475,6 @@ covering no test record fails, as does a test record no blanket covers.
 | `src/discovery/handle_table.rs` | TEST twins and fixtures in mod tests; also has production rows above, blankets never excuse them | |
 | `src/discovery/identity.rs` | TEST twins and fixtures in mod tests; also has production rows above, blankets never excuse them | |
 | `src/discovery/identity/conservative_copy.rs` | TEST fixtures | |
-| `src/discovery/identity/conservative_copy.rs` | TEST fixtures | |
 | `src/discovery/identity/file_proofs_keys.rs` | TEST fixtures in mod tests; also has production rows above, blankets never excuse them | |
 | `src/discovery/identity/retained.rs` | TEST twins and fixtures in mod tests; also has production rows above, blankets never excuse them | |
 | `src/discovery/inventory_coordinator.rs` | TEST twins and fixtures in mod tests; also has production rows above, blankets never excuse them | |
@@ -1490,4 +1512,3 @@ covering no test record fails, as does a test record no blanket covers.
 | `tests/bpf_atomic_scrub_contracts/confine.rs` | TEST fixtures | |
 | `tests/bpf_atomic_scrub_contracts/counted_bodies.rs` | TEST fixtures | |
 | `tests/identity_guards.rs` | TEST twins and fixtures in mod tests | |
-| `tests/object_producer_owner_store.rs` | TEST twins and fixtures in mod tests | |

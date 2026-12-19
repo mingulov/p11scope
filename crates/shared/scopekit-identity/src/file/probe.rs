@@ -4,7 +4,9 @@
 //! The self-mapping probe: how the kernel renders one held fd in maps.
 //!
 //! Ports the `SelfMappingProbe` trait, `KernelSelfMappingProbe`,
-//! `ProbeBudget`, `UnboundedProbeBudget`, `fd_fstatfs_type`,
+//! `ProbeBudget`, `UnboundedProbeBudget` (and the two checked
+//! `fd_is_on_*_checked` methods of the trait and the kernel probe),
+//! `fd_fstatfs_type`,
 //! `fd_is_on_overlayfs`, `fd_is_on_btrfs`, `fstatfs_failed`,
 //! `has_mappable_bytes`, `kernel_maps_key_for`,
 //! `read_self_maps_key_for`, `opened_file_matches_maps`,
@@ -73,6 +75,17 @@ pub trait SelfMappingProbe {
     /// mount-table device can differ from the maps rendering, so the same
     /// proof applies.
     fn fd_is_on_btrfs(&self, file: &std::fs::File) -> bool;
+    /// The checked overlay answer: `Err` when the membership could
+    /// not be asked, so callers that must not mistake "could not
+    /// ask" for "not overlay" fail closed. Defaults to the plain
+    /// answer; the kernel probe asks for real.
+    fn fd_is_on_overlayfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
+        Ok(self.fd_is_on_overlayfs(file))
+    }
+    /// The checked btrfs answer, like the overlay one.
+    fn fd_is_on_btrfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
+        Ok(self.fd_is_on_btrfs(file))
+    }
     /// How the kernel renders `file` in `/proc` maps: one private read-only
     /// page of the fd, then its own maps line. `None` is inconclusive and
     /// always refuses. The read is charged to `budget` and stops at the
@@ -94,6 +107,14 @@ impl SelfMappingProbe for KernelSelfMappingProbe {
 
     fn fd_is_on_btrfs(&self, file: &std::fs::File) -> bool {
         fd_is_on_btrfs(file)
+    }
+
+    fn fd_is_on_overlayfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
+        fd_fstatfs_type(file).map(|magic| magic == OVERLAYFS_SUPER_MAGIC)
+    }
+
+    fn fd_is_on_btrfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
+        fd_fstatfs_type(file).map(|magic| magic & 0xffff_ffff == BTRFS_SUPER_MAGIC)
     }
 
     fn kernel_maps_key(

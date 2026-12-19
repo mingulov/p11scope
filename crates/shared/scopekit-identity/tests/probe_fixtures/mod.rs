@@ -10,6 +10,10 @@
 //! and test fakes); the mirrored copies live in the probe test file,
 //! which re-exports these shapes under its `oracle` module.
 
+use crate::oracle::{
+    ObjectKey, fd_fstatfs_type, fd_is_on_btrfs, fd_is_on_overlayfs, kernel_maps_key_for,
+};
+use p11scope_manifest::identity::{BTRFS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC};
 use scopekit_identity::file::keys::MapsFileKey;
 use scopekit_identity::file::probe::SelfMappingProbe as CrateProbe;
 
@@ -48,11 +52,17 @@ impl ProbeBudget for UnboundedProbeBudget {
 pub trait SelfMappingProbe {
     fn fd_is_on_overlayfs(&self, file: &std::fs::File) -> bool;
     fn fd_is_on_btrfs(&self, file: &std::fs::File) -> bool;
+    fn fd_is_on_overlayfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
+        Ok(self.fd_is_on_overlayfs(file))
+    }
+    fn fd_is_on_btrfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
+        Ok(self.fd_is_on_btrfs(file))
+    }
     fn kernel_maps_key(
         &self,
         file: &std::fs::File,
         budget: &mut dyn ProbeBudget,
-    ) -> Option<crate::oracle::ObjectKey>;
+    ) -> Option<ObjectKey>;
 }
 
 /// Copy of `KernelSelfMappingProbe`
@@ -62,19 +72,27 @@ pub struct KernelSelfMappingProbe;
 
 impl SelfMappingProbe for KernelSelfMappingProbe {
     fn fd_is_on_overlayfs(&self, file: &std::fs::File) -> bool {
-        crate::oracle::fd_is_on_overlayfs(file)
+        fd_is_on_overlayfs(file)
     }
 
     fn fd_is_on_btrfs(&self, file: &std::fs::File) -> bool {
-        crate::oracle::fd_is_on_btrfs(file)
+        fd_is_on_btrfs(file)
+    }
+
+    fn fd_is_on_overlayfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
+        fd_fstatfs_type(file).map(|magic| magic == OVERLAYFS_SUPER_MAGIC)
+    }
+
+    fn fd_is_on_btrfs_checked(&self, file: &std::fs::File) -> Result<bool, String> {
+        fd_fstatfs_type(file).map(|magic| magic & 0xffff_ffff == BTRFS_SUPER_MAGIC)
     }
 
     fn kernel_maps_key(
         &self,
         file: &std::fs::File,
         budget: &mut dyn ProbeBudget,
-    ) -> Option<crate::oracle::ObjectKey> {
-        crate::oracle::kernel_maps_key_for(file, budget)
+    ) -> Option<ObjectKey> {
+        kernel_maps_key_for(file, budget)
     }
 }
 
@@ -169,14 +187,64 @@ impl SelfMappingProbe for FakeProbe {
         &self,
         _file: &std::fs::File,
         _budget: &mut dyn ProbeBudget,
-    ) -> Option<crate::oracle::ObjectKey> {
+    ) -> Option<ObjectKey> {
         self.render_calls.set(self.render_calls.get() + 1);
-        self.key.map(|key| crate::oracle::ObjectKey {
+        self.key.map(|key| ObjectKey {
             device: crate::oracle::Device {
                 major: key.dev.major,
                 minor: key.dev.minor,
             },
             inode: key.ino,
         })
+    }
+}
+
+/// A probe whose plain answers say "not on that filesystem" while the
+/// checked answers report the failed `fstatfs`: the shape the fix keeps
+/// apart. Implements the crate trait and the oracle (verbatim owner)
+/// trait with the same script.
+pub struct ErrProbe;
+
+impl CrateProbe for ErrProbe {
+    fn fd_is_on_overlayfs(&self, _file: &std::fs::File) -> bool {
+        false
+    }
+    fn fd_is_on_btrfs(&self, _file: &std::fs::File) -> bool {
+        false
+    }
+    fn fd_is_on_overlayfs_checked(&self, _file: &std::fs::File) -> Result<bool, String> {
+        Err("scripted overlay failure".to_string())
+    }
+    fn fd_is_on_btrfs_checked(&self, _file: &std::fs::File) -> Result<bool, String> {
+        Err("scripted btrfs failure".to_string())
+    }
+    fn kernel_maps_key(
+        &self,
+        _file: &std::fs::File,
+        _budget: &mut dyn scopekit_identity::file::probe::ProbeBudget,
+    ) -> Option<MapsFileKey> {
+        None
+    }
+}
+
+impl SelfMappingProbe for ErrProbe {
+    fn fd_is_on_overlayfs(&self, _file: &std::fs::File) -> bool {
+        false
+    }
+    fn fd_is_on_btrfs(&self, _file: &std::fs::File) -> bool {
+        false
+    }
+    fn fd_is_on_overlayfs_checked(&self, _file: &std::fs::File) -> Result<bool, String> {
+        Err("scripted overlay failure".to_string())
+    }
+    fn fd_is_on_btrfs_checked(&self, _file: &std::fs::File) -> Result<bool, String> {
+        Err("scripted btrfs failure".to_string())
+    }
+    fn kernel_maps_key(
+        &self,
+        _file: &std::fs::File,
+        _budget: &mut dyn ProbeBudget,
+    ) -> Option<ObjectKey> {
+        None
     }
 }

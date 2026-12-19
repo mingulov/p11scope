@@ -346,6 +346,7 @@ fn production_counter_bank_timing_helpers() {
         "bank_timing_ts_before_remove",
         "bank_timing_enter_writes_no_buckets",
         "bank_timing_enter_stores_clock",
+        "bank_timing_enter_count_only_opens_no_start",
     ] {
         let output = Command::new(&binary).arg(selector).output().unwrap();
         assert!(

@@ -50,13 +50,14 @@ __attribute__((noinline)) u32 p11_owner_start_aggregate(const struct owner_start
 # The R4 timing suites, mirrored from the LATENCY driver
 # (`production_counter_bank_timing_helpers` in
 # tests/task_owner_contracts.rs); the timestamps build below runs the same
-# five against the timestamps producer.
+# six against the timestamps producer.
 R4_TIMING_SUITES = [
     "bank_timing_add_saturates",
     "bank_timing_max_exact_eight_and_contention",
     "bank_timing_ts_before_remove",
     "bank_timing_enter_writes_no_buckets",
     "bank_timing_enter_stores_clock",
+    "bank_timing_enter_count_only_opens_no_start",
 ]
 
 # Map shapes for the growth proof, as the production bank objects carry
@@ -70,7 +71,7 @@ PROOF_MAPS = {
     "COUNTER_BANK_FAULT": (6, 4, 8, 1),
     "COUNTER_HEALTH": (6, 4, 8, 2),
     "RV_COUNTS": (5, 16, 8, 65536),
-    "EVIDENCE": (6, 4, 8, 11),
+    "EVIDENCE": (6, 4, 8, 13),
     "START": (1, 16, 288, 16384),
 }
 PROOF_MODES = (("TIMESTAMPS", "timestamps"), ("LATENCY", "latency"))
@@ -159,11 +160,29 @@ class TimingObjectProofTests(unittest.TestCase):
 
     def test_entry_bridge_is_accepted_writing_entered_only(self):
         scalar = self.checker["scalar"]
-        arguments = [scalar(0, 0xffffffff), scalar(), scalar(), None, None]
+        arguments = [scalar(0, 0xffffffff), scalar(), scalar(), scalar(), None]
         for mode, _ in PROOF_MODES:
             with self.subTest(mode=mode):
                 spans = self.prove(mode, "p11_bank_enter_timed", list(arguments))
                 self.assertEqual(spans, [(0, 0)], f"{mode} entry writes")
+
+
+class BankEvidenceTests(unittest.TestCase):
+    def test_bridge_sees_but_cannot_write_nesting_evidence(self):
+        checker = runpy.run_path(str(CHECKER))
+        for growth, mode in ((False, "counts"), (True, "counts"),
+                             (True, "timestamps"), (True, "latency")):
+            with self.subTest(growth=growth, mode=mode):
+                vm = checker["BankExecution"](None, growth=growth, mode=mode)
+                self.assertEqual(vm.evidence(), (0,) * PROOF_MAPS["EVIDENCE"][3])
+                for index in (1, 2, 3):
+                    address = vm.cells["EVIDENCE", index.to_bytes(4, "little")]
+                    vm.write(address, 8, 1, 0, "bridge", 0, 0)
+                for index in (11, 12):
+                    address = vm.cells["EVIDENCE", index.to_bytes(4, "little")]
+                    with self.assertRaisesRegex(RuntimeError, "writes evidence"):
+                        vm.write(address, 8, 1, 0, "bridge", 0, 0)
+                self.assertEqual(vm.evidence(), (0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 
 
 class TimestampsHarnessTests(unittest.TestCase):

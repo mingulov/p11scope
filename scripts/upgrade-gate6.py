@@ -420,6 +420,12 @@ B3_FIELDS = (
 # the accepted contract, coupled by dependentRequired (any one present
 # requires the other three).
 B3_COUPLED_FIELDS = frozenset(B3_FIELDS) | {"coverage_retired_slots"}
+# The v0.8.2 nesting evidence pair: optional, coupled to each other and
+# to the v0.7.2 four (each requires the other plus the four), while the
+# four never require the pair. Additive extension of the accepted B3
+# contract: the four rows are unchanged, so v0.7.2 documents (four, no
+# pair) still validate; the gate pins the six-key coupling exactly.
+B3_NESTING_FIELDS = ("nest_suppressed", "nest_untracked")
 BREAKING = ["departed_use", "live_joint_feed_absent", "profile_evidence_fields"]
 LIVE_JOINT_REASON = "live_joint_feed_absent"
 PROFILE_TEST_WINDOW = "2026-01-01T00:00:00Z..2026-01-01T00:00:01Z (capture wall clock)"
@@ -2158,6 +2164,10 @@ def run_gate(args, workdir: Path, result: dict) -> int:
         field: set(B3_COUPLED_FIELDS) - {field}
         for field in B3_COUPLED_FIELDS
     }
+    for field in B3_NESTING_FIELDS:
+        expected_coupling[field] = set(B3_COUPLED_FIELDS) | (
+            set(B3_NESTING_FIELDS) - {field}
+        )
     coupling_ok = coupling == expected_coupling
     check(
         result,
@@ -2247,8 +2257,9 @@ def run_gate(args, workdir: Path, result: dict) -> int:
         "schema: valid under the accepted optional coupled contract"
     )
     try:
+        enforced_fields = set(B3_COUPLED_FIELDS) | set(B3_NESTING_FIELDS)
         full_evidence = dict(profile_doc.get("evidence", {}))
-        for field in B3_COUPLED_FIELDS:
+        for field in enforced_fields:
             full_evidence[field] = 0
         full_errors = artifact_validation.json_schema.validate(
             dict(profile_doc, evidence=full_evidence),
@@ -2257,7 +2268,7 @@ def run_gate(args, workdir: Path, result: dict) -> int:
             strict=False,
         )
         unenforced = []
-        for field in sorted(B3_COUPLED_FIELDS):
+        for field in sorted(enforced_fields):
             single_evidence = dict(profile_doc.get("evidence", {}))
             single_evidence[field] = 0
             single_errors = artifact_validation.json_schema.validate(

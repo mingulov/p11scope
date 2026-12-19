@@ -375,6 +375,8 @@ _AUDIT_ONBOARD_LEAVES = [
     "p11_owner_current",
     "p11_journal_reserve",
     "p11_journal_submit",
+    "_RNvMs_Nt_20p11scope_ebpf_common4nestNt_9NestState8on_entry",
+    "_RNvMs_Nt_20p11scope_ebpf_common4nestNt_9NestState5drain",
 ]
 _AUDIT_ONBOARD_NESTED = [
     "p11_journal_settle_finish",
@@ -384,7 +386,30 @@ _AUDIT_ONBOARD_NESTED = [
     "p11_journal_returning",
     "p11_owner_start_remove_reason",
     "_RNv_13p11scope_ebpf15ordinary_return",
+    "_RNv_13p11scope_ebpf10nest_entry",
 ]
+# Curator pins: (table key, table name) pairs whose pinned value is
+# verified by a dedicated proof instead of the body re-derivation,
+# because the derivation is structurally over-conservative for them
+# (arg-generic dynamic extents for site-precise map-local writes).
+# Every pair needs a killing test below (flipping the pin must flip
+# a live proof) plus a soundness witness named in the reason.
+# Drift on any other pin still fails loudly.
+_AUDIT_CURATOR_PINS = {
+    # bounds (): nest_entry writes only its own frame plus the
+    # NEST/INTERNAL/EVIDENCE maps; no caller-memory pointer is
+    # passed at any call site (witness:
+    # test_nest_entry_passes_no_caller_memory). The derivation
+    # attributes (r2, r3, r4, 0, None) through value flow; pinning
+    # that would phantom-poison every live consumer.
+    ("_RNv_13p11scope_ebpf10nest_entry", "bounds"): "no caller-memory args",
+    # gated False: nest_entry writes no START row transitively
+    # (witness: test_listed_callees_write_no_start_transitively).
+    # The derivation reports True from the dynamic extent's
+    # may-alias-owned; pinning that would refuse every stored
+    # consumer calling it.
+    ("_RNv_13p11scope_ebpf10nest_entry", "gated"): "no START writes",
+}
 # Per-object presence pins: main-only keys derive here, never in
 # the journal suite; journal-only keys derive there, skipped
 # here. Drift fails loudly on both sides.
@@ -1586,15 +1611,25 @@ class EntryObjectTests(unittest.TestCase):
                     # (operands absent) kills the key/padding facts first and
                     # trips an earlier gate instead of the boundary it claims.
                     marker_call = next(pc for pc, target in consumer.calls.items() if target.endswith("object_marker_for"))
-                    pc, old = next((pc, text) for pc, text in reversed(insns)
-                                   if report["witness"] < pc < marker_call and re.fullmatch(r"r\d+ &= 0x4", text))
                     entry_pc = insns[0][0]
+                    # The last policy mask (FLAG_POLICY_ALLOWLISTED, 0x4)
+                    # between the witness and the marker call becomes the
+                    # null destination (`r1 = 0x0`), and the zero test that
+                    # consumes it becomes the helper: the pair is one
+                    # pre-construction policy test, adjacent, so r1 reaches
+                    # the probe intact by construction. The nesting entry
+                    # (one count-only read spilled across the nesting
+                    # check) sank the mask right below the instance-entry
+                    # witness call, which clobbers r1, so no earlier
+                    # definition can reach a probe at the mask itself.
                     setup, setup_old = next((at, text) for at, text in reversed(insns)
-                                            if at < pc and re.fullmatch(r"r8 = 0x[0-9a-f]+", text)
-                                            and CHECKER["_dominates"](consumer, entry_pc, at, pc))
-                    self.assertFalse(any(text.startswith("call ") or re.match(r"r1 (=|\+=)", text)
-                                         for other, text in insns if setup < other < pc),
-                                     f"{name}:{setup} flows r1 intact to the probe at {pc}")
+                                            if report["witness"] < at < marker_call
+                                            and re.fullmatch(r"r\d+ &= 0x4", text))
+                    masked = re.fullmatch(r"(r\d+) &= 0x4", setup_old)[1]
+                    pc, old = next((at, text) for at, text in insns if at > setup)
+                    self.assertRegex(old, rf"^if {masked} == 0x0 goto ",
+                                     f"{name}:{pc} is the policy mask's zero test")
+                    self.assertTrue(CHECKER["_dominates"](consumer, entry_pc, setup, pc))
                     changed = mutate(disassembly, name, setup, setup_old, "r1 = 0x0")
                     changed = mutate(changed, name, pc, old, "call 0x70", helper_call=True)
                     # Isolation preconditions, pinned loudly: the probe
@@ -3189,7 +3224,7 @@ class EntryObjectTests(unittest.TestCase):
             with self.subTest(variant=variant, group="targets"):
                 self.assertEqual(unresolved, [])
                 self.assertEqual(set(unlisted), pinned_unlisted)
-                self.assertEqual(len(table), {"default": 23, "unsafe": 28}[variant])
+                self.assertEqual(len(table), {"default": 24, "unsafe": 29}[variant])
         entries = {"default": ["p11_entry"],
                    "unsafe": ["p11_entry", "p11_entry_ia32",
                               "p11_entry_template", "p11_entry_template_pair",
@@ -3223,7 +3258,7 @@ class EntryObjectTests(unittest.TestCase):
                             stack, "unknown",
                             f"{variant} {name}@{pc}: unlisted frame-arg call must invalidate")
         self.assertGreater(total_sites, 0, "no call sites censused")
-        self.assertEqual(census, {"clean": 413, "forget": 123, "unknown": 62},
+        self.assertEqual(census, {"clean": 439, "forget": 123, "unknown": 54},
                          "stack-verdict census drift (pins recorded from the green run)")
         self.assertEqual(len(unlisted_frame_sites), 0,
                          "live consumers carry no unlisted frame-arg site")
@@ -3774,6 +3809,45 @@ class EntryObjectTests(unittest.TestCase):
                                 handoff_case(variant, "uretprobe", caller, call_pc,
                                              mutate(OBJECTS[variant], caller, key, key_old,
                                                     slot + " = " + key_new))
+                        facts = consumer.facts()
+                        credit = CHECKER["_nest_key_nest_loads"](
+                            consumer, facts, owner, handoff["handoff_key_base"] + 8,
+                            ("uretprobe", caller))
+                        self.assertGreater(len(credit), 0,
+                                           "the cascade credit loads exist")
+                        for load_pc in credit:
+                            load_old = consumer.text[load_pc]
+                            load = CHECKER["LOAD"].fullmatch(load_old)
+                            self.assertIsNotNone(load, "credit load shape")
+                            wide = ("r" + load[1][1:] + " = *(u64 *)(r" + load[3] +
+                                    " " + load[4] + " 0x" + load[5] + ")")
+                            with self.subTest(control="credit widened", load=load_pc), \
+                                    self.assertRaisesRegex(RuntimeError, "owner key carries"):
+                                handoff_case(variant, "uretprobe", caller, call_pc,
+                                             mutate(OBJECTS[variant], caller, load_pc, load_old,
+                                                    wide))
+                        # Deflecting every credit load at once must fail: the
+                        # walk is path-insensitive, so one surviving arm still
+                        # proves the mix (documented gap), but no arm may.
+                        broken = OBJECTS[variant]
+                        for load_pc in credit:
+                            load_old = consumer.text[load_pc]
+                            dst = CHECKER["LOAD"].fullmatch(load_old)[1]
+                            alt = ("w" if dst.startswith("w") else "r") + \
+                                ("9" if dst[1:] != "9" else "8")
+                            broken = mutate(broken, caller, load_pc, load_old,
+                                            alt + load_old[len(dst):])
+                        with self.subTest(control="credit deflected"), \
+                                self.assertRaisesRegex(RuntimeError, "owner key carries"):
+                            handoff_case(variant, "uretprobe", caller, call_pc, broken)
+                        sites = CHECKER["_nest_lookup_sites"](consumer, facts, ("uretprobe", caller))
+                        self.assertGreater(len(sites), 0, "the NEST site exists")
+                        for site in sites:
+                            with self.subTest(control="NEST site corrupted", site=site), \
+                                    self.assertRaisesRegex(RuntimeError, "owner key carries"):
+                                handoff_case(variant, "uretprobe", caller, call_pc,
+                                             mutate(OBJECTS[variant], caller, site, "call 0x1",
+                                                    "call 0x2"))
             if variant == "unsafe":
                 with self.subTest(variant=variant, consumer="p11_entry_template_second"):
                     split = CHECKER["sections"](OBJECTS[variant])
@@ -3955,13 +4029,131 @@ class EntryObjectTests(unittest.TestCase):
             first = next(iter(seen.values()))
             for variant, got in sorted(seen.items()):
                 self.assertEqual(got, first, f"{key}: cross-object drift in {variant}")
-            self.assertEqual(first[0], bounds[key], f"{key}: bounds drift")
-            self.assertEqual(first[1], taints[key], f"{key}: taint drift")
-            self.assertEqual(first[2], owners[key], f"{key}: owner drift")
-            self.assertEqual(first[3], shapes[key], f"{key}: shape drift")
-            self.assertEqual(first[4], gated[key], f"{key}: gated drift")
+            for got, want, table in (
+                    (first[0], bounds[key], "bounds"),
+                    (first[1], taints[key], "taints"),
+                    (first[2], owners[key], "owners"),
+                    (first[3], shapes[key], "shapes"),
+                    (first[4], gated[key], "gated")):
+                if (key, table) in _AUDIT_CURATOR_PINS:
+                    continue
+                self.assertEqual(got, want, f"{key}: {table} drift")
             (derived_bounds[key], derived_taints[key], derived_owners[key],
              derived_shapes[key], derived_gated[key]) = first
+
+    def test_nest_entry_body_writes_no_caller_memory(self):
+        """nest_entry's body never dereferences its arguments.
+
+        Soundness witness for the curator bounds () pin (and the
+        no-arg-deref half of gated False): in both objects'
+        nest_entry bodies, no memory operand addresses through a
+        register that may derive from the r1-r5 entry arguments
+        (kill-aware backward may-walk with call clobbers, memo,
+        and budget; unresolvable shapes taint fail-closed).
+        r1 carries the map and is only a helper argument; r2-r5
+        are values. Memory traffic is own-frame (r10), map
+        helpers and results, and the on_entry call (separately
+        and dynamically pinned).
+        """
+        self.assertTrue(OBJECTS, "witness needs paired objects")
+        for variant in OBJECTS:
+            bodies = _audit_bodies(
+                variant, "_RNv_13p11scope_ebpf10nest_entry")
+            self.assertEqual(len(bodies), 1, f"{variant}: one nest_entry body")
+            split = CHECKER["sections"](OBJECTS[variant])
+            lines = CHECKER["D"].function_blocks(split[".text"])[bodies[0]]
+            text = CHECKER["joined"](split, ".text")
+            calls = {p: t for c, _, p, t
+                     in CHECKER["D"].internal_call_targets(text)
+                     if c == bodies[0] and t is not None}
+            consumer = CHECKER["_SwitchConsumer"](
+                ".text", bodies[0], lines, calls, set(), (".text", bodies[0]))
+            writes, call_pcs = CHECKER["_nest_writes_by_reg"](consumer)
+            memo, visiting, budget = {}, set(), [4000]
+
+            def tainted(regname, pc):
+                regname = CHECKER["reg"](regname)
+                key = (regname, pc)
+                if key in memo:
+                    return memo[key]
+                if budget[0] <= 0 or key in visiting:
+                    return True
+                budget[0] -= 1
+                visiting.add(key)
+                reaching = CHECKER["_nest_reaching_writes"](
+                    consumer, writes, call_pcs, regname, pc)
+                if not reaching:
+                    memo[key] = regname in (
+                        "r1", "r2", "r3", "r4", "r5")
+                    visiting.discard(key)
+                    return memo[key]
+                out = False
+                for wpc in reaching:
+                    wtext = consumer.text[wpc] or ""
+                    if wpc in call_pcs:
+                        if wtext.startswith("call ") and wpc in calls:
+                            target = CHECKER["_normalize_callee"](
+                                calls[wpc])
+                            taints = CHECKER["_CALLEE_RETURN_TAINT"]
+                            if taints.get(target, True):
+                                out = True
+                        continue
+                    mov = re.fullmatch(r"([rw]\d+) = ([rw]\d+)", wtext)
+                    if mov:
+                        out = out or tainted(mov[2], wpc)
+                        continue
+                    if re.fullmatch(r"[rw]\d+ = -?0x[0-9a-f]+( ll)?", wtext):
+                        continue
+                    arith = re.fullmatch(r"(r\d+) ([+-])= (.*)", wtext)
+                    if arith:
+                        out = out or tainted(regname, wpc)
+                        operand = re.fullmatch(r"([rw]\d+)", arith[3].strip())
+                        if operand:
+                            out = out or tainted(operand[1], wpc)
+                        elif not re.fullmatch(r"-?0x[0-9a-f]+", arith[3].strip()):
+                            out = True
+                        continue
+                    load = CHECKER["LOAD"].fullmatch(wtext)
+                    if load:
+                        out = out or tainted("r" + load[3], wpc)
+                        continue
+                    out = True
+                visiting.discard(key)
+                memo[key] = out
+                return out
+
+            derefs = []
+            for pc, text in consumer.insns:
+                for base in re.findall(r"\(r(\d+) [+-]", text or ""):
+                    if tainted("r" + base, pc):
+                        derefs.append((pc, text))
+            with self.subTest(variant=variant):
+                self.assertEqual(derefs, [], f"arg dereference: {derefs[:3]}")
+
+    def test_curator_pins_pinned_and_sound(self):
+        """Curator pins hold their value and their soundness case.
+
+        Behavior half: bounds () flipped dynamic must drift the
+        call-effect coverage census (which pins ()-behavior); the
+        tables restore afterwards. Soundness half lives in the
+        dedicated witnesses (body writes for bounds, START
+        closure plus body r1-map-only for gated); gated False has
+        no live stored caller, so its value pin below is the
+        drift detector and the witnesses carry the truth.
+        """
+        self.assertTrue(OBJECTS, "pins need paired objects")
+        key = "_RNv_13p11scope_ebpf10nest_entry"
+        bounds, gated = CHECKER["_CALLEE_BOUNDS"], CHECKER["_CALLEE_GATED"]
+        self.assertEqual(bounds[key], (), "bounds curator drift")
+        self.assertEqual(gated[key], False, "gated curator drift")
+        saved = bounds[key]
+        try:
+            bounds[key] = (("r2", 0, None), ("r3", 0, None), ("r4", 0, None))
+            with self.assertRaises(AssertionError):
+                self.test_call_effect_coverage_pins_every_used_id()
+        finally:
+            bounds[key] = saved
+        self.assertEqual(bounds[key], saved, "bounds table restored")
 
     def test_bit_clearing_callee_mutant_killed(self):
         """A callee body clearing the gated word re-derives gated.
@@ -4122,20 +4314,22 @@ class CentralEffectSoundnessTests(unittest.TestCase):
         self.assertTrue(OBJECTS, "escape scan needs paired objects")
         pinned_sites = {
             "default": [
-                ("p11_instance_entry", 14339, "call 0x2"),
-                ("p11_instance_entry", 14399, "call 0x2"),
-                ("p11_instance_entry", 14859, "call 0x2"),
-                ("p11_owner_start_aggregate", 10206, "call 0x2"),
-                ("p11_owner_start_begin", 8894, "call 0x2"),
-                ("p11_owner_start_begin", 9640, "call 0x2"),
+                ("_RNvCsiYOWzrNkRfL_13p11scope_ebpf10nest_entry", 1675, "call 0x2"),
+                ("p11_instance_entry", 14641, "call 0x2"),
+                ("p11_instance_entry", 14701, "call 0x2"),
+                ("p11_instance_entry", 15161, "call 0x2"),
+                ("p11_owner_start_aggregate", 10508, "call 0x2"),
+                ("p11_owner_start_begin", 9196, "call 0x2"),
+                ("p11_owner_start_begin", 9942, "call 0x2"),
             ],
             "unsafe": [
-                ("p11_instance_entry", 14487, "call 0x2"),
-                ("p11_instance_entry", 14547, "call 0x2"),
-                ("p11_instance_entry", 15007, "call 0x2"),
-                ("p11_owner_start_aggregate", 10910, "call 0x2"),
-                ("p11_owner_start_begin", 9598, "call 0x2"),
-                ("p11_owner_start_begin", 10344, "call 0x2"),
+                ("_RNvCshnHsig4BEra_13p11scope_ebpf10nest_entry", 1922, "call 0x2"),
+                ("p11_instance_entry", 14789, "call 0x2"),
+                ("p11_instance_entry", 14849, "call 0x2"),
+                ("p11_instance_entry", 15309, "call 0x2"),
+                ("p11_owner_start_aggregate", 11212, "call 0x2"),
+                ("p11_owner_start_begin", 9900, "call 0x2"),
+                ("p11_owner_start_begin", 10646, "call 0x2"),
             ],
         }
         for variant in ("default", "unsafe"):
@@ -4151,19 +4345,19 @@ class CentralEffectSoundnessTests(unittest.TestCase):
                 # Unresolved payloads are refused clean status and
                 # pinned by count (drift fails loudly); they are
                 # never silently skipped nor assumed clean.
-                self.assertEqual(len(unresolved), 130,
+                self.assertEqual(len(unresolved), 194,
                                  f"unresolved drift: {unresolved[:4]}")
                 self.assertEqual(len(clean), 7, "clean-word drift")
                 self.assertEqual(len(dead), 58, "dead-word drift")
         with self.subTest(control="seeded escape flagged"):
             mutated = mutate(
-                OBJECTS["default"], "p11_instance_entry", 14289,
+                OBJECTS["default"], "p11_instance_entry", 14591,
                 "*(u64 *)(r10 - 0x40) = r1", "*(u64 *)(r10 - 0x40) = r10")
             sites, _, pointers, _, _ = CHECKER["escape_inventory"](
                 mutated, ["p11_entry"])
             self.assertTrue(
                 [(caller, pc) for caller, pc, _, _ in pointers
-                 if caller == "p11_instance_entry" and pc == 14339],
+                 if caller == "p11_instance_entry" and pc == 14641],
                 f"seeded escape not flagged: sites={sites} pointers={pointers}")
 
     def test_listed_callees_write_no_start_transitively(self):
@@ -4238,38 +4432,38 @@ class CentralEffectSoundnessTests(unittest.TestCase):
         """
         self.assertTrue(OBJECTS, "lookup inventory needs paired objects")
         pinned = frozenset({
-            ("default", "p11_owner_start_get", 7922),
-            ("default", "p11_owner_start_get", 8016),
-            ("default", "p11_owner_start_remove", 8066),
-            ("default", "p11_owner_start_remove", 8168),
-            ("default", "p11_owner_start_begin", 8720),
-            ("default", "p11_owner_start_begin", 8907),
-            ("default", "p11_owner_start_begin", 8912),
-            ("default", "p11_owner_start_begin", 8935),
-            ("default", "p11_owner_start_aggregate", 10016),
-            ("default", "p11_owner_start_aggregate", 10219),
-            ("default", "p11_owner_start_aggregate", 10224),
-            ("default", "p11_owner_start_aggregate", 10247),
-            ("default", "p11_object_side_get", 11086),
-            ("default", "owner_cleanup_start_callback", 12169),
-            ("default", "owner_cleanup_start_callback", 12178),
-            ("default", "owner_cleanup_start_callback", 12190),
-            ("unsafe", "p11_owner_start_get", 8623),
-            ("unsafe", "p11_owner_start_get", 8720),
-            ("unsafe", "p11_owner_start_remove", 8770),
-            ("unsafe", "p11_owner_start_remove", 8872),
-            ("unsafe", "p11_owner_start_begin", 9424),
-            ("unsafe", "p11_owner_start_begin", 9611),
-            ("unsafe", "p11_owner_start_begin", 9616),
-            ("unsafe", "p11_owner_start_begin", 9639),
-            ("unsafe", "p11_owner_start_aggregate", 10720),
-            ("unsafe", "p11_owner_start_aggregate", 10923),
-            ("unsafe", "p11_owner_start_aggregate", 10928),
-            ("unsafe", "p11_owner_start_aggregate", 10951),
-            ("unsafe", "p11_object_side_get", 11790),
-            ("unsafe", "owner_cleanup_start_callback", 12873),
-            ("unsafe", "owner_cleanup_start_callback", 12882),
-            ("unsafe", "owner_cleanup_start_callback", 12894),
+            ("default", "owner_cleanup_start_callback", 12471),
+            ("default", "owner_cleanup_start_callback", 12480),
+            ("default", "owner_cleanup_start_callback", 12492),
+            ("default", "p11_object_side_get", 11388),
+            ("default", "p11_owner_start_aggregate", 10318),
+            ("default", "p11_owner_start_aggregate", 10521),
+            ("default", "p11_owner_start_aggregate", 10526),
+            ("default", "p11_owner_start_aggregate", 10549),
+            ("default", "p11_owner_start_begin", 9022),
+            ("default", "p11_owner_start_begin", 9209),
+            ("default", "p11_owner_start_begin", 9214),
+            ("default", "p11_owner_start_begin", 9237),
+            ("default", "p11_owner_start_get", 8224),
+            ("default", "p11_owner_start_get", 8318),
+            ("default", "p11_owner_start_remove", 8368),
+            ("default", "p11_owner_start_remove", 8470),
+            ("unsafe", "owner_cleanup_start_callback", 13175),
+            ("unsafe", "owner_cleanup_start_callback", 13184),
+            ("unsafe", "owner_cleanup_start_callback", 13196),
+            ("unsafe", "p11_object_side_get", 12092),
+            ("unsafe", "p11_owner_start_aggregate", 11022),
+            ("unsafe", "p11_owner_start_aggregate", 11225),
+            ("unsafe", "p11_owner_start_aggregate", 11230),
+            ("unsafe", "p11_owner_start_aggregate", 11253),
+            ("unsafe", "p11_owner_start_begin", 9726),
+            ("unsafe", "p11_owner_start_begin", 9913),
+            ("unsafe", "p11_owner_start_begin", 9918),
+            ("unsafe", "p11_owner_start_begin", 9941),
+            ("unsafe", "p11_owner_start_get", 8925),
+            ("unsafe", "p11_owner_start_get", 9022),
+            ("unsafe", "p11_owner_start_remove", 9072),
+            ("unsafe", "p11_owner_start_remove", 9174),
         })
         sites = set()
         live_sections = set()
@@ -4322,12 +4516,12 @@ class CentralEffectSoundnessTests(unittest.TestCase):
                         census[kind] += 1
         self.assertGreater(total_sites, 0, "no call sites censused")
         self.assertEqual(
-            owned_census, {"clean": 534, "forget": 2, "unknown": 62},
+            owned_census, {"clean": 552, "forget": 10, "unknown": 54},
             "owned-verdict census drift (pins recorded from the green run: "
             "the 2 forgets are the async +0x100 table effect, the 62 "
             "unknowns are the unlisted/absent/unresolved sites)")
         self.assertEqual(
-            event_census, {"clean": 536, "forget": 0, "unknown": 62},
+            event_census, {"clean": 562, "forget": 0, "unknown": 54},
             "event-verdict census drift (pins recorded from the green run: "
             "no precise event write lives on entry paths)")
 

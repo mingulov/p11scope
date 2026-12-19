@@ -342,7 +342,8 @@ static INLINE struct bank_inner_value *route(u32 slot, u32 *inactive)
  * The existing owner constructor supplies all admission/rollback debt.
  * The clock value arrives as `ts` from the Rust roots, which own the
  * only clock read; this file performs none. */
-__attribute__((noinline)) u32 p11_bank_enter_timed(u32 slot, u64 pid_tgid, u64 ts)
+__attribute__((noinline)) u32 p11_bank_enter_timed(u32 slot, u64 pid_tgid, u64 ts,
+                                                   u32 open_start)
 {
     u32 inactive;
     struct bank_inner_value *stats = route(slot, &inactive);
@@ -354,6 +355,9 @@ __attribute__((noinline)) u32 p11_bank_enter_timed(u32 slot, u64 pid_tgid, u64 t
         return 0;
     }
     increment(&stats->entered);
+    /* An untracked tail-jump wrapper never returns: counted, no START. */
+    if (!open_start)
+        return 0;
     struct owner_start_key key = { .pid_tgid = pid_tgid, .slot = slot, .pad = 0 };
     if (p11_owner_start_aggregate(&key, ts) != 1)
         bump_evidence(BANK_EVIDENCE_START_INSERT_FAILURES);

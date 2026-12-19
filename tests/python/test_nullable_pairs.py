@@ -93,6 +93,7 @@ BONUS_PROFILE_FIXTURES = [
     "tests/fixtures/upgrade/v072-observed-profile.json",
     "tests/fixtures/upgrade/v072-observed-metrics.json",
     "tests/fixtures/upgrade/v071-observed-profile-signer.json",
+    "tests/fixtures/upgrade/v081-metrics-legacy.json",
 ]
 
 

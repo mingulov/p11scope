@@ -2769,7 +2769,7 @@ fn published_retire_folded(
         ring_bytes: p11scope_ebpf_common::RING_BYTES,
         drain_interval_ms: 1000,
     };
-    let document = crate::render::json(&[], &ev, &capture);
+    let document = crate::render::json(&[], &ev, &capture, false);
     let records = document["evidence"]["discovery"]
         .as_array()
         .expect("evidence.discovery is a list");
@@ -3398,7 +3398,7 @@ fn metrics_evidence(engine: &Engine) -> serde_json::Value {
         ring_bytes: p11scope_ebpf_common::RING_BYTES,
         drain_interval_ms: 1000,
     };
-    let document = crate::render::json(&[], &ev, &capture);
+    let document = crate::render::json(&[], &ev, &capture, false);
     assert_eq!(
         document["schema"], "p11scope/observed-profile/v3-metrics",
         "premise: the metrics schema"

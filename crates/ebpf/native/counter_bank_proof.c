@@ -185,8 +185,10 @@ static INLINE struct bank_counts *route(u32 slot, u32 *inactive)
 /* Scalar-only BTF boundary. Inactive staging (the attach-to-commit
  * window) counts one start-insert loss per call; it never calls START or
  * touches STATS. The existing owner constructor supplies all
- * admission/rollback debt. */
-__attribute__((noinline)) u32 p11_bank_enter(u32 slot, u64 pid_tgid)
+ * admission/rollback debt.
+ * `open_start` zero counts the entry without a START: an untracked tail-jump
+ * wrapper never returns, so its START could only orphan. */
+__attribute__((noinline)) u32 p11_bank_enter(u32 slot, u64 pid_tgid, u32 open_start)
 {
     u32 inactive;
     struct bank_counts *counts = route(slot, &inactive);
@@ -198,6 +200,8 @@ __attribute__((noinline)) u32 p11_bank_enter(u32 slot, u64 pid_tgid)
         return 0;
     }
     increment(&counts->entered);
+    if (!open_start)
+        return 0;
     struct owner_start_key key = { .pid_tgid = pid_tgid, .slot = slot, .pad = 0 };
     if (p11_owner_start_aggregate(&key, 0) != 1)
         bump_evidence(BANK_EVIDENCE_START_INSERT_FAILURES);

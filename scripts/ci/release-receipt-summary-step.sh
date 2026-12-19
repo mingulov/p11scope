@@ -76,7 +76,7 @@ PYTHON_SCRIPTS = {
 }
 COUNTERS = {
     "event_loss", "start_insert_failures", "unmatched_returns", "rv_update_failures",
-    "cgroup_scope_failures", "abi_refusals", "semantic_capture_failures",
+    "cgroup_scope_failures", "abi_refusals", "nest_untracked", "semantic_capture_failures",
     "unregistered_mechanisms", "unpublished_mechanisms", "template_tail_failures",
     "process_tracking_fallbacks", "process_tracking_failures", "process_tracking_evictions",
     "state_reconciliations", "session_cancel_ambiguities", "session_cancel_unknown_flags",

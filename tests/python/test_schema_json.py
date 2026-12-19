@@ -39,10 +39,12 @@ def evidence_schema():
 
 # Evidence fields the product always emits but the machine schema
 # leaves optional, so v0.7.1 documents (which predate them) validate
-# against it: one base counter plus three shared-lane fields (both
+# against it: three base counters plus three shared-lane fields (both
 # lanes since the v0.7.2 metrics disclosure).
 # The release oracle still requires them on current output.
-VERSION_TOLERANT_BASE_FIELDS = frozenset({"coverage_retired_slots"})
+VERSION_TOLERANT_BASE_FIELDS = frozenset({
+    "coverage_retired_slots", "nest_suppressed", "nest_untracked",
+})
 VERSION_TOLERANT_SHARED_FIELDS = frozenset({
     "member_stop_attached", "member_stop_unattached",
     "pid_descendant_gaps_admitted", "learned_proof_gaps",
@@ -110,7 +112,7 @@ class SchemaOracleAgreement(unittest.TestCase):
         return document
 
     def legacy_gaps_document(self, *, unread_stats=1, rv_failed=False,
-                             unknown_evidence=()):
+                             unread_internal=0, unknown_evidence=()):
         """A legacy (non-counter) document carrying the additive
         `legacy_collection` object. Any gap forces PARTIAL with the
         `legacy_collection` cause."""
@@ -119,6 +121,7 @@ class SchemaOracleAgreement(unittest.TestCase):
         evidence["legacy_collection"] = {
             "unread_stats": unread_stats,
             "rv_failed": rv_failed,
+            "unread_internal": unread_internal,
             "unknown_evidence": list(unknown_evidence),
         }
         evidence["completeness"] = "PARTIAL"
@@ -163,6 +166,7 @@ class SchemaOracleAgreement(unittest.TestCase):
             evidence["legacy_collection"] = {
                 "unread_stats": 0,
                 "rv_failed": True,
+                "unread_internal": 0,
                 "unknown_evidence": list(CHECKER["LEGACY_UNKNOWN_CELLS"]),
             }
             observation["causes"].append("legacy_collection")
@@ -506,6 +510,7 @@ class SchemaOracleAgreement(unittest.TestCase):
         `legacy_collection` cause, for slot, RV and evidence-cell gaps."""
         positives = [
             self.legacy_gaps_document(unread_stats=2),
+            self.legacy_gaps_document(unread_stats=0, unread_internal=3),
             self.legacy_gaps_document(unread_stats=0, rv_failed=True),
             self.legacy_gaps_document(
                 unread_stats=0, unknown_evidence=["ring_loss", "owner"]),
@@ -535,21 +540,28 @@ class SchemaOracleAgreement(unittest.TestCase):
         """Malformed `legacy_collection` objects are refused for their own
         shape: each case differs from an accepted positive by one field."""
         cases = [
-            {"unread_stats": 1, "rv_failed": False, "unknown_evidence": [],
-             "extra": 0},
-            {"unread_stats": -1, "rv_failed": False, "unknown_evidence": []},
-            {"unread_stats": True, "rv_failed": False, "unknown_evidence": []},
-            {"unread_stats": 1, "rv_failed": 1, "unknown_evidence": []},
-            {"unread_stats": 1, "rv_failed": False,
+            {"unread_stats": 1, "rv_failed": False, "unread_internal": 0,
+             "unknown_evidence": [], "extra": 0},
+            {"unread_stats": -1, "rv_failed": False, "unread_internal": 0,
+             "unknown_evidence": []},
+            {"unread_stats": True, "rv_failed": False, "unread_internal": 0,
+             "unknown_evidence": []},
+            {"unread_stats": 1, "rv_failed": 1, "unread_internal": 0,
+             "unknown_evidence": []},
+            {"unread_stats": 1, "rv_failed": False, "unread_internal": 0,
              "unknown_evidence": ["no_such_cell"]},
-            {"unread_stats": 0, "rv_failed": False,
+            {"unread_stats": 0, "rv_failed": False, "unread_internal": 0,
              "unknown_evidence": ["ring_loss", "ring_loss"]},
-            {"unread_stats": 0, "rv_failed": False,
+            {"unread_stats": 0, "rv_failed": False, "unread_internal": 0,
              "unknown_evidence": ["owner", "ring_loss"]},
-            {"unread_stats": 0, "rv_failed": False, "unknown_evidence": []},
-            {"unread_stats": 1, "rv_failed": False,
+            {"unread_stats": 0, "rv_failed": False, "unread_internal": 0,
+             "unknown_evidence": []},
+            {"unread_stats": 1, "rv_failed": False, "unread_internal": 0,
              "unknown_evidence": "ring_loss"},
-            {"unread_stats": 1, "rv_failed": False},
+            {"unread_stats": 1, "rv_failed": False, "unread_internal": 0},
+            {"unread_stats": 1, "rv_failed": False, "unknown_evidence": []},
+            {"unread_stats": 1, "rv_failed": False, "unread_internal": -1,
+             "unknown_evidence": []},
         ]
         for legacy in cases:
             with self.subTest(legacy=legacy):
@@ -559,7 +571,17 @@ class SchemaOracleAgreement(unittest.TestCase):
                     CHECKER["exact_metrics_schema"](document)
 
     def test_legacy_collection_schema_matches_oracle_shape(self):
-        legacy = evidence_schema()["properties"]["legacy_collection"]
+        evidence = evidence_schema()
+        legacy = copy.deepcopy(evidence["properties"]["legacy_collection"])
+        self.assertEqual(
+            set(legacy["required"]), {"unread_stats", "rv_failed", "unknown_evidence"})
+        # Current producers emit both nesting counters. Check the effective
+        # requirements for their documents against the strict capture oracle.
+        self.assertEqual(evidence["if"], {"anyOf": [
+            {"required": ["nest_suppressed"]}, {"required": ["nest_untracked"]}]})
+        nesting = evidence["then"]["properties"]["legacy_collection"]
+        self.assertEqual(nesting, {"required": ["unread_internal"]})
+        legacy["required"].extend(nesting["required"])
         self.assertEqual(
             set(legacy["required"]), set(CHECKER["LEGACY_COLLECTION_KEYS"]))
         self.assertEqual(
@@ -1338,7 +1360,7 @@ class SchemaOracleAgreement(unittest.TestCase):
         )
 
     def test_version_tolerant_fields_are_optional_but_shaped(self):
-        """The four fields v0.7.1 documents predate stay shaped but
+        """The six fields v0.7.1 documents predate stay shaped but
         leave `required`, so old documents validate against this
         schema while current documents (which the oracle still
         requires to carry them) are unchanged."""
@@ -1366,9 +1388,12 @@ class SchemaOracleAgreement(unittest.TestCase):
                 self.assertIn(field, CHECKER["METRICS_V3_FIELDS"])
 
     def test_version_tolerant_fields_are_all_or_none_in_profile_branch(self):
-        """The profile branch requires the four version-tolerant
-        fields all-or-none via dependentRequired (v0.7.1 documents
-        carry none, current documents carry all four)."""
+        """The profile branch layers the six version-tolerant
+        fields via dependentRequired: the v0.7.2 four stay
+        all-or-none, and each nesting field requires the other
+        nesting field and the v0.7.2 four (v0.7.1 documents carry
+        none, v0.7.2 documents carry the four, current documents
+        carry all six)."""
         branches = SCHEMA["allOf"]
         profile = next(
             b
@@ -1390,6 +1415,14 @@ class SchemaOracleAgreement(unittest.TestCase):
                 "pid_descendant_gaps_admitted": [
                     "coverage_retired_slots", "member_stop_attached",
                     "member_stop_unattached"],
+                "nest_suppressed": [
+                    "coverage_retired_slots", "member_stop_attached",
+                    "member_stop_unattached", "pid_descendant_gaps_admitted",
+                    "nest_untracked"],
+                "nest_untracked": [
+                    "coverage_retired_slots", "member_stop_attached",
+                    "member_stop_unattached", "pid_descendant_gaps_admitted",
+                    "nest_suppressed"],
             },
         )
 

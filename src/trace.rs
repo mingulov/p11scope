@@ -974,7 +974,12 @@ pub(crate) fn tracer_with_test_wall_anchor(
 }
 
 #[cfg(test)]
+#[path = "trace/tests/slot_report.rs"]
+mod slot_report;
+
+#[cfg(test)]
 mod tests {
+    use super::slot_report::slot_report;
     use super::*;
     use p11scope_ebpf_common::{MECH_NONE, USER_TYPE_NONE, capture, shape};
 
@@ -1239,29 +1244,6 @@ mod tests {
         assert_eq!(lost_line(42), Some("LOST 42 events".to_string()));
     }
 
-    fn slot_report(calls: u64, in_flight: u64) -> crate::metrics::SlotReport {
-        crate::metrics::SlotReport {
-            file_offset: 0,
-            target_object: None,
-            ordinals: Vec::new(),
-            unnamed_reasons: Vec::new(),
-            names: vec![],
-            aliased: false,
-            semantic_authorized: true,
-            module: None,
-            module_ambiguous: false,
-            module_unresolved: false,
-            mode: p11scope_ebpf_common::CounterMode::Latency,
-            calls,
-            errors: 0,
-            in_flight,
-            total_ns: 0,
-            max_ns: 0,
-            buckets: [0; p11scope_ebpf_common::LATENCY_BUCKETS],
-            rv_counts: Default::default(),
-        }
-    }
-
     #[test]
     fn count_evidence_line_has_exact_fields_and_derives_entered_calls() {
         let line = count_evidence_line(&[slot_report(3, 2), slot_report(4, 1)], 9);
@@ -1346,6 +1328,8 @@ mod tests {
             rv_update_failures: 0,
             cgroup_scope_failures: 0,
             abi_refusals: 0,
+            nest_suppressed: 0,
+            nest_untracked: 0,
             semantic_capture_failures: 0,
             unregistered_mechanisms: 0,
             unpublished_mechanisms: 0,

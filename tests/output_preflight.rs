@@ -64,6 +64,7 @@ fn untrusted_output_is_refused_before_the_discovery_scan() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let error = capture(&args).expect_err("untrusted output must fail the capture");
     let text = format!("{error:#}");
@@ -102,6 +103,7 @@ fn poisoned_profile_args(out: PathBuf) -> CaptureArgs {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     }
 }
 

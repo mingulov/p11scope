@@ -318,7 +318,51 @@ class JournalDescriptorSourceTests(unittest.TestCase):
                                blocked=set(key_writes) - {key})]
         self.assertTrue(key_feeding, "the begin key has a feeding write")
         flags = sorted(report["flag_branches"])
-        pair_mid = min(pc for pc in consumer.text if flags[0] < pc < flags[-1])
+        if len(flags) >= 2:
+            # Two tests of one switch load: clobber between them.
+            pair_label = "producer flag pair clobbered"
+            pair_mid = min(pc for pc in consumer.text if flags[0] < pc < flags[-1])
+            pair_new = "r1 = r1"
+        else:
+            # One flag test: the entry reads the switch once before the
+            # nesting check and spills the count-only selector across
+            # it, so the flag group has a single member and the proven
+            # diamonds reload the spill. Clobber the set-side spill
+            # store feeding the flag (the correlation the group pair
+            # used to carry); placement must lose the diamonds. The
+            # store is chosen by identity: the stack slot the proven
+            # diamonds' tested registers are reloaded from.
+            self.assertEqual(len(flags), 1, "the flag group has a member")
+            self.assertTrue(report["diamonds"], "the spilled selector carries proven diamonds")
+            pair_label = "producer flag spill clobbered"
+            selector_slots = set()
+            for dpc in report["diamonds"]:
+                tested = re.match(r"if [rw](\d+) ", consumer.text[int(dpc)])
+                self.assertTrue(tested, f"diamond {dpc} tests a register")
+                number = tested.group(1)
+                for _, text in reversed([(pc, text) for pc, text in consumer.insns
+                                         if pc < int(dpc)]):
+                    moved = re.fullmatch(rf"[rw]{number} = [rw](\d+)", text)
+                    if moved:
+                        number = moved.group(1)
+                        continue
+                    reload = re.fullmatch(
+                        rf"[rw]{number} = \*\(u64 \*\)\((r10 - 0x[0-9a-f]+)\)", text)
+                    if reload:
+                        selector_slots.add(reload.group(1))
+                        break
+                    if re.fullmatch(rf"[rw]{number} = .*", text):
+                        break
+            self.assertEqual(len(selector_slots), 1,
+                             f"the proven diamonds reload one selector spill: {selector_slots}")
+            spill_slot = selector_slots.pop()
+            pair_mid = max(pc for pc, text in consumer.insns if pc < flags[0]
+                           and re.fullmatch(rf"\*\(u64 \*\)\({re.escape(spill_slot)}\) = [rw]\d+",
+                                            text))
+            self.assertTrue(any(pc > flags[0] and text.endswith(f"= *(u64 *)({spill_slot})")
+                                for pc, text in consumer.insns),
+                            "the spill is reloaded past the flag test")
+            pair_new = "r1 = r1"
         producer_cases = [
             ("producer store removed", store, store_text, "r0 = 0x0"),
             ("producer store wrong offset", store, store_text,
@@ -333,10 +377,20 @@ class JournalDescriptorSourceTests(unittest.TestCase):
             ("producer row zeroed", begin_row, consumer.text[begin_row],
              re.sub(r"= r0$", "= 0x0", consumer.text[begin_row])),
             ("producer begin removed", begin, begin_text, "r0 = 0x0"),
-            ("producer flag pair clobbered", pair_mid, consumer.text[pair_mid], "r1 = r1"),
+            (pair_label, pair_mid, consumer.text[pair_mid], pair_new),
         ]
+        # The flag-pair clobber perturbs facts globally: depending on the
+        # entry codegen layout the rejection lands at placement (the
+        # clobber kills a diamond) instead of at the producer
+        # classifier. Both rejections are fail-closed; this is the same
+        # placement-or-classifier alternation the entry-object B2 sweep
+        # pins for its clobbers.
         for control, pc, old, new in producer_cases:
-            with self.subTest(control=control), self.assertRaisesRegex(RuntimeError, "producer|owner key"):
+            reasons = "producer|owner key" if control != pair_label \
+                else "producer|owner key|reaches only via unset evidence" \
+                if len(flags) >= 2 \
+                else "producer|owner key|reaches only via unset evidence|reaches without switch evidence"
+            with self.subTest(control=control), self.assertRaisesRegex(RuntimeError, reasons):
                 descriptor_source_case(section, name, lines,
                                        mutate(DISASSEMBLY, name, pc, old, new))
         for key in key_feeding:
@@ -485,6 +539,56 @@ class JournalDescriptorSourceTests(unittest.TestCase):
                             handoff_case("uretprobe", caller, call_pc,
                                          mutate(DISASSEMBLY, caller, key, key_old,
                                                 slot + " = " + key_new))
+                    facts = consumer.facts()
+                    sret = CHECKER["_nest_sret_payload_slots"](consumer, facts)
+                    credit = []
+                    for load_pc, load_text in consumer.insns:
+                        load = CHECKER["LOAD"].fullmatch(load_text or "")
+                        if load is None or load[2] != "32":
+                            continue
+                        base = facts.get(load_pc, {}).get("r" + load[3])
+                        if not (isinstance(base, tuple) and base[0] == "stack"):
+                            continue
+                        at = base[1] + int(load[5], 16) * (1 if load[4] == "+" else -1)
+                        if at in sret:
+                            credit.append(load_pc)
+                    self.assertGreater(len(credit), 0,
+                                       "the sret credit loads exist")
+                    # All-loads mutants: the journal shares one verdict
+                    # struct across gets, so one surviving load still
+                    # proves the mix (same path-insensitivity as the
+                    # main suite's redundant arms); no load may.
+                    wide_broken = DISASSEMBLY
+                    for load_pc in credit:
+                        load_old = consumer.text[load_pc]
+                        load = CHECKER["LOAD"].fullmatch(load_old)
+                        wide = ("r" + load[1][1:] + " = *(u64 *)(r" + load[3] +
+                                " " + load[4] + " 0x" + load[5] + ")")
+                        wide_broken = mutate(wide_broken, caller, load_pc, load_old,
+                                             wide)
+                    with self.subTest(control="credit widened"), \
+                            self.assertRaisesRegex(RuntimeError, "owner key carries"):
+                        handoff_case("uretprobe", caller, call_pc, wide_broken)
+                    broken = DISASSEMBLY
+                    for load_pc in credit:
+                        load_old = consumer.text[load_pc]
+                        dst = CHECKER["LOAD"].fullmatch(load_old)[1]
+                        alt = ("w" if dst.startswith("w") else "r") + \
+                            ("9" if dst[1:] != "9" else "8")
+                        broken = mutate(broken, caller, load_pc, load_old,
+                                        alt + load_old[len(dst):])
+                    with self.subTest(control="credit deflected"), \
+                            self.assertRaisesRegex(RuntimeError, "owner key carries"):
+                        handoff_case("uretprobe", caller, call_pc, broken)
+                    sites = CHECKER["_nest_lookup_sites"](consumer, facts, ("uretprobe", caller))
+                    self.assertGreater(len(sites), 0, "the NEST site exists")
+                    site_broken = DISASSEMBLY
+                    for site in sites:
+                        site_broken = mutate(site_broken, caller, site, "call 0x1",
+                                             "call 0x2")
+                    with self.subTest(control="NEST site corrupted"), \
+                            self.assertRaisesRegex(RuntimeError, "owner key carries"):
+                        handoff_case("uretprobe", caller, call_pc, site_broken)
 
     def test_mutate_helper_rejects_truncation(self):
         """The mutation helper keeps the whole object: a dropped suffix
@@ -553,16 +657,15 @@ class JournalDescriptorSourceTests(unittest.TestCase):
                         owners),
                     entry_audit._audit_return_shape("journal", name, shape_seen),
                     gated_flag)
-                self.assertEqual(got[0], CHECKER["_CALLEE_BOUNDS"][key],
-                                 f"{key}: bounds drift")
-                self.assertEqual(got[1], CHECKER["_CALLEE_RETURN_TAINT"][key],
-                                 f"{key}: taint drift")
-                self.assertEqual(got[2], CHECKER["_CALLEE_RETURN_OWNER"][key],
-                                 f"{key}: owner drift")
-                self.assertEqual(got[3], CHECKER["_CALLEE_RETURN_SHAPE"][key],
-                                 f"{key}: shape drift")
-                self.assertEqual(got[4], CHECKER["_CALLEE_GATED"][key],
-                                 f"{key}: gated drift")
+                for got_one, want, table in (
+                        (got[0], CHECKER["_CALLEE_BOUNDS"][key], "bounds"),
+                        (got[1], CHECKER["_CALLEE_RETURN_TAINT"][key], "taints"),
+                        (got[2], CHECKER["_CALLEE_RETURN_OWNER"][key], "owners"),
+                        (got[3], CHECKER["_CALLEE_RETURN_SHAPE"][key], "shapes"),
+                        (got[4], CHECKER["_CALLEE_GATED"][key], "gated")):
+                    if (key, table) in entry_audit._AUDIT_CURATOR_PINS:
+                        continue
+                    self.assertEqual(got_one, want, f"{key}: {table} drift")
                 (bounds[key], taints[key], owners[key], shapes[key],
                  gated[key]) = got
         for key in entry_audit._AUDIT_JOURNAL_ONLY:

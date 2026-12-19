@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
+use sha2::{Digest as _, Sha256};
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
@@ -76,7 +77,7 @@ pub(crate) fn innermost<T>(nodes: &[(Range<usize>, T)], at: usize) -> Option<&(R
         .min_by_key(|(range, _)| range.len())
 }
 
-/// One counter/flag map mention and its three candidate units.
+/// One pinned map mention and its three candidate units.
 #[derive(Clone, Debug)]
 pub(crate) struct Mention {
     pub(crate) map: String,
@@ -320,12 +321,37 @@ pub(crate) fn map_names(table: &Table) -> (BTreeSet<String>, BTreeSet<String>) {
     (pinned, other)
 }
 
+/// Thread-state pointers can outlive a statement. Bind every access to
+/// the complete normalized enclosing item and retain its multiplicity.
+fn state_items(map: &str, mentions: &[Mention]) -> Vec<String> {
+    let mut items = BTreeMap::new();
+    for mention in mentions.iter().filter(|m| m.map == map) {
+        let (_, _, text, _) = mention
+            .units
+            .iter()
+            .find(|(unit, ..)| *unit == Unit::Item)
+            .expect("a thread-state map mention needs an enclosing item");
+        let digest: String = Sha256::digest(text.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let key = (&mention.file, &mention.func, digest);
+        *items.entry(key).or_insert(0usize) += 1;
+    }
+    items
+        .into_iter()
+        .map(|((file, func, digest), count)| format!("{file}:{func}:{count}:{digest}"))
+        .collect()
+}
+
 /// The checker: every refusal for these sources under this table.
 pub(crate) fn check(files: &BTreeMap<String, String>, table: &Table) -> Vec<Refusal> {
     let (pinned, other) = map_names(table);
     let mut out = Vec::new();
     let mut all_mentions = Vec::new();
-    let mut statics: BTreeMap<(String, String), (String, Range<usize>)> = BTreeMap::new();
+    // Both slot widths declare INTERNAL under disjoint cfgs. Keep every
+    // declaration so that all heads and both item pins are checked.
+    let mut statics = BTreeSet::new();
     let mut op_defs: Vec<(String, String, String)> = Vec::new();
     for (path, text) in files {
         let file = short(path);
@@ -333,19 +359,28 @@ pub(crate) fn check(files: &BTreeMap<String, String>, table: &Table) -> Vec<Refu
         out.extend(scan.refusals);
         all_mentions.extend(scan.mentions);
         for (range, name, head) in scan.maps {
-            statics.insert((file.to_string(), name), (head, range));
+            statics.insert((file.to_string(), name, head, range.start));
         }
         for (name, text) in scan.op_defs {
             op_defs.push((file.to_string(), name, text));
         }
     }
     // Maps: exact set equality, and `other` stays out of the class.
-    let rows: BTreeMap<(String, String), &MapRow> = table
-        .maps
-        .iter()
-        .map(|map| ((map.file.clone(), map.name.clone()), map))
-        .collect();
-    for ((file, name), (head, _)) in &statics {
+    let mut rows = BTreeMap::new();
+    for row in &table.maps {
+        let key = (row.file.clone(), row.name.clone());
+        if rows.insert(key, row).is_some() {
+            out.push(refusal(
+                Reason::ClassViolation,
+                &row.file,
+                0,
+                &row.name,
+                "",
+                "duplicate map classification".into(),
+            ));
+        }
+    }
+    for (file, name, head, _) in &statics {
         match rows.get(&(file.clone(), name.clone())) {
             None => out.push(refusal(Reason::UnknownMap, file, 0, name, "", head.clone())),
             Some(row) if row.class == Class::Other && head.starts_with("PerCpu") => {
@@ -358,11 +393,29 @@ pub(crate) fn check(files: &BTreeMap<String, String>, table: &Table) -> Vec<Refu
                     format!("`other` map of type {head}"),
                 ))
             }
+            Some(row)
+                if row.class == Class::ThreadState
+                    && (head != "HashMap"
+                        || !matches!(name.as_str(), "NEST" | "EVIDENCE_START")) =>
+            {
+                out.push(refusal(
+                    Reason::ClassViolation,
+                    file,
+                    0,
+                    name,
+                    "",
+                    format!("unexpected thread-state map {name} of type {head}"),
+                ));
+            }
             Some(_) => {}
         }
     }
-    for key in rows.keys() {
-        if !statics.contains_key(key) {
+    let mut state_maps = BTreeSet::new();
+    for (key, row) in &rows {
+        if !statics
+            .iter()
+            .any(|(file, name, ..)| file == &key.0 && name == &key.1)
+        {
             out.push(refusal(
                 Reason::StaleMap,
                 &key.0,
@@ -370,6 +423,29 @@ pub(crate) fn check(files: &BTreeMap<String, String>, table: &Table) -> Vec<Refu
                 &key.1,
                 "",
                 String::new(),
+            ));
+        }
+        if row.class == Class::ThreadState {
+            state_maps.insert(row.name.as_str());
+            let actual = state_items(&row.name, &all_mentions);
+            if actual.is_empty() || actual != row.state_items {
+                out.push(refusal(
+                    Reason::UnpinnedUnit,
+                    &row.file,
+                    0,
+                    &row.name,
+                    "",
+                    format!("state_items = {actual:?}"),
+                ));
+            }
+        } else if !row.state_items.is_empty() {
+            out.push(refusal(
+                Reason::StalePin,
+                &row.file,
+                0,
+                &row.name,
+                "",
+                "state_items requires a thread-state map".into(),
             ));
         }
     }
@@ -426,6 +502,10 @@ pub(crate) fn check(files: &BTreeMap<String, String>, table: &Table) -> Vec<Refu
     let mut claims: Vec<BTreeSet<(String, usize)>> = vec![BTreeSet::new(); table.pins.len()];
     let mut let_units: Vec<bool> = vec![false; table.pins.len()];
     for mention in &all_mentions {
+        if state_maps.contains(mention.map.as_str()) {
+            // These have already been checked as whole items above.
+            continue;
+        }
         let claimed = mention
             .units
             .iter()
@@ -494,11 +574,11 @@ pub(crate) fn check(files: &BTreeMap<String, String>, table: &Table) -> Vec<Refu
             .iter()
             .find(|map| map.name == row.map && map.class != Class::Other);
         let decl_ok = row.unit == Unit::Item
-            && statics
-                .get(&(row.file.clone(), row.map.clone()))
-                .is_some_and(|(_, range)| {
-                    claims[index].iter().all(|(_, start)| *start == range.start)
-                });
+            && claims[index].iter().all(|(_, start)| {
+                statics
+                    .iter()
+                    .any(|(file, name, _, at)| file == &row.file && name == &row.map && start == at)
+            });
         for (reason, detail) in kind_faults(row, map, let_units[index], decl_ok) {
             out.push(refusal(reason, &row.file, 0, &row.map, &row.func, detail));
         }

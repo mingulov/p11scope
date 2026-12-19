@@ -75,6 +75,7 @@ fn engine_initial_discovery_preserves_plan() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = Scope::Pid(pid);
     let view = ProcessView::open(ProcessViewId(0), pid).unwrap();

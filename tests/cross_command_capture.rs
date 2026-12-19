@@ -34,6 +34,8 @@ fn evidence() -> Evidence {
         rv_update_failures: 0,
         cgroup_scope_failures: 0,
         abi_refusals: 0,
+        nest_suppressed: 0,
+        nest_untracked: 0,
         semantic_capture_failures: 0,
         unregistered_mechanisms: 0,
         unpublished_mechanisms: 0,
@@ -146,6 +148,7 @@ fn report(calls: u64, errors: u64, in_flight: u64) -> SlotReport {
         file_offset: 0,
         target_object: None,
         ordinals: vec![],
+        internal_calls: 0,
     }
 }
 
@@ -187,7 +190,7 @@ fn aggregate_scope_has_no_application_allocation() {
     ev.module_unresolved_slots = 1;
     ev.in_flight_at_end = 1;
     ev.verdict();
-    let json = render::json(&reports, &ev, &capture("system"));
+    let json = render::json(&reports, &ev, &capture("system"), false);
     assert_eq!(json["functions"][0]["calls"], 7);
     assert_eq!(json["functions"][0]["module_ambiguous"], true);
     assert_eq!(json["functions"][1]["module_unresolved"], true);
@@ -224,7 +227,7 @@ fn completed_entries_and_returns_are_distinct() {
     let mut ev = evidence();
     ev.in_flight_at_end = 3;
     ev.verdict();
-    let json = render::json(&reports, &ev, &capture("pid"));
+    let json = render::json(&reports, &ev, &capture("pid"), false);
     assert_eq!(json["functions"][0]["calls"], 24);
     assert_eq!(json["functions"][0]["errors"], 2);
     assert_eq!(json["functions"][1]["in_flight"], 2);
@@ -235,6 +238,7 @@ fn completed_entries_and_returns_are_distinct() {
         render::VersionedEvidence::wrap(&ev),
         &state,
         &capture("pid"),
+        false,
     );
     assert_eq!(profile["functions"], json["functions"]);
     let text = human(&reports, &ev);
@@ -257,7 +261,7 @@ fn loss_does_not_erase_map_counts() {
     let mut ev = evidence();
     ev.event_loss = 4;
     ev.verdict();
-    let metrics = render::json(&reports, &ev, &capture("system"));
+    let metrics = render::json(&reports, &ev, &capture("system"), false);
     assert_eq!(metrics["functions"][0]["calls"], 12);
     assert_eq!(metrics["evidence"]["event_loss"], 4);
     let line = trace::evidence_line(&ev, CapturePolicy::Allowlisted);
@@ -342,7 +346,7 @@ fn capture_labels_escape_controls_and_preserve_long_provider_text() {
         text.contains(&"long".repeat(1024)),
         "provider label silently shortened"
     );
-    let json = render::json(&[row], &ev, &capture("system"));
+    let json = render::json(&[row], &ev, &capture("system"), false);
     assert_eq!(json["functions"][0]["names"][0], label);
     let trace = trace::format_line(&Event::default(), 0, label, None);
     assert!(
@@ -385,7 +389,7 @@ fn scoped_renderer_uses_only_scope_kinds_and_keeps_legacy_consumer_valid() {
         );
         assert!(!text.contains("Scope: "), "{text}");
         assert_eq!(
-            render::json(&reports, &ev, &capture(kind))["capture"]["scope"],
+            render::json(&reports, &ev, &capture(kind), false)["capture"]["scope"],
             kind
         );
     }

@@ -906,6 +906,23 @@ class ReportTests(unittest.TestCase):
         self.assertIn("an -rc joins the defaults only when its final ships",
                       text)
 
+    def test_load_drivers_default_to_the_decided_kernels(self):
+        # Operative pin on the kernels and gate-1 drivers (the
+        # journal driver's own suite pins its identical line): the
+        # exact `set --` line names the decided local defaults (no
+        # -rc). A comment match cannot satisfy this; dropping or
+        # adding a kernel on the operative line reddens.
+        expected = ["set -- v6.6.157 v6.12.111 v6.18.58 v7.3.1"]
+        for name in ("check-bpf-load-kernels.sh",
+                     "check-bpf-load-gate1.sh"):
+            path = ROOT / "scripts" / name
+            self.assertTrue(path.is_file(), f"scripts/{name} is missing")
+            lines = [line.strip()
+                     for line in path.read_text(encoding="ascii").splitlines()
+                     if line.strip().startswith("set -- ")]
+            with self.subTest(driver=name):
+                self.assertEqual(lines, expected)
+
     def test_driver_scores_counter_loads_with_budgets(self):
         # Numeric bank budgets close the missing-program and growth gaps:
         # each mode scores against its counter object under the counter

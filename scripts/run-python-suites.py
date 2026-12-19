@@ -235,6 +235,7 @@ RUN = [
     ("test_mem_churn.py", []),
     ("test_merge_checksum_ledgers.py", []),
     ("test_narrow_scope_oracle.py", []),
+    ("test_nest_verify_keysize.py", []),
     ("test_nodata_matrix_oracle.py", []),
     ("test_noninterference_sigkill.py", []),
     ("test_nullable_pairs.py", []),

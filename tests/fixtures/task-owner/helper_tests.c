@@ -3021,7 +3021,7 @@ static void bank_timing_ts_before_remove(void)
     reset(); object_setup();
     scrub_start_on_delete = 1;
     bank_publish_route(7, 1, 0, 512);
-    assert(!p11_bank_enter_timed(7, pid_tgid(), 1000));
+    assert(!p11_bank_enter_timed(7, pid_tgid(), 1000, 1));
     struct owner_start_key key = start_key(7);
     assert(p11_owner_start_get(&key, 1));
     assert(bank_cell(7)->entered == 1);
@@ -3043,7 +3043,7 @@ static void bank_timing_ts_before_remove(void)
     u64 *rv_cell = lookup(&RV_COUNTS, &rv);
     assert(rv_cell && *rv_cell == 1);
     /* A backward clock saturates the delta instead of wrapping. */
-    assert(!p11_bank_enter_timed(7, pid_tgid(), 5000));
+    assert(!p11_bank_enter_timed(7, pid_tgid(), 5000, 1));
     assert(!p11_bank_complete_timed(7, pid_tgid(), 0x204, 1, 1000));
     assert(bank_cell(7)->returned == 2);
     assert(bank_cell(7)->errors == 0);
@@ -3059,7 +3059,7 @@ static void bank_timing_ts_before_remove(void)
     /* An unscouted return retires START, uncounted and unfaulted: with a
      * refused layout the roots already count the ABI refusal, so the
      * bridge must neither latch scope nor double-count it unmatched. */
-    assert(!p11_bank_enter_timed(7, pid_tgid(), 100));
+    assert(!p11_bank_enter_timed(7, pid_tgid(), 100, 1));
     assert(bank_cell(7)->entered == 3);
     assert(!p11_bank_complete_timed(7, pid_tgid(), 0, 0, 200));
     assert(!p11_owner_start_get(&key, 0));
@@ -3071,7 +3071,7 @@ static void bank_timing_ts_before_remove(void)
     reset(); object_setup();
     scrub_start_on_delete = 1;
     bank_publish_route(513, 2, 512, 1024);
-    assert(!p11_bank_enter_timed(513, pid_tgid(), 2000));
+    assert(!p11_bank_enter_timed(513, pid_tgid(), 2000, 1));
     key = start_key(513);
     assert(p11_owner_start_get(&key, 1));
     assert(bank_cell(513)->entered == 1);
@@ -3089,7 +3089,7 @@ static void bank_timing_ts_before_remove(void)
     reset(); object_setup();
     scrub_start_on_delete = 1;
     bank_publish_route(8191, 3, 7680, 8192);
-    assert(!p11_bank_enter_timed(8191, pid_tgid(), 2000));
+    assert(!p11_bank_enter_timed(8191, pid_tgid(), 2000, 1));
     key = start_key(8191);
     assert(p11_owner_start_get(&key, 1));
     assert(bank_cell(8191)->entered == 1);
@@ -3109,7 +3109,7 @@ static void bank_timing_enter_writes_no_buckets(void)
 {
     reset(); object_setup();
     bank_publish_route(7, 1, 0, 512);
-    assert(!p11_bank_enter_timed(7, pid_tgid(), 1000));
+    assert(!p11_bank_enter_timed(7, pid_tgid(), 1000, 1));
     assert(bank_cell(7)->entered == 1);
     assert(bank_cell(7)->returned == 0);
     assert(bank_cell(7)->total_ns == 0);
@@ -3126,11 +3126,31 @@ static void bank_timing_enter_stores_clock(void)
 {
     reset(); object_setup();
     bank_publish_route(7, 1, 0, 512);
-    assert(!p11_bank_enter_timed(7, pid_tgid(), 424242));
+    assert(!p11_bank_enter_timed(7, pid_tgid(), 424242, 1));
     struct owner_start_key key = start_key(7);
     unsigned char *row = p11_owner_start_get(&key, 1);
     assert(row);
     assert(*(u64 *)(row + OBJECT_CALL_START_TS_OFF) == 424242);
+}
+
+/* An untracked tail-jump wrapper (open_start 0) counts its entry and opens
+ * no START: its return never comes, and a later return at the slot finds
+ * nothing to complete. Twin: the same entry with open_start 1 does. */
+static void bank_timing_enter_count_only_opens_no_start(void)
+{
+    reset(); object_setup();
+    bank_publish_route(7, 1, 0, 512);
+    struct owner_start_key key = start_key(7);
+    assert(!p11_bank_enter_timed(7, pid_tgid(), 1000, 0));
+    assert(bank_cell(7)->entered == 1);
+    assert(!p11_owner_start_get(&key, 0));
+    assert(!p11_bank_complete_timed(7, pid_tgid(), 0, 1, 2000));
+    assert(bank_cell(7)->returned == 0);
+    assert(bank_cell(7)->total_ns == 0);
+    assert(bank_fault_cell == 0);
+    assert(!p11_bank_enter_timed(7, pid_tgid(), 3000, 1));
+    assert(bank_cell(7)->entered == 2);
+    assert(p11_owner_start_get(&key, 0));
 }
 
 /* A peer RV insert that lands between our lookup and our insert is not a
@@ -3141,7 +3161,7 @@ static void bank_timing_rv_insert_race_counts_into_peer_row(void)
     reset(); object_setup();
     scrub_start_on_delete = 1;
     bank_publish_route(7, 1, 0, 512);
-    assert(!p11_bank_enter_timed(7, pid_tgid(), 1000));
+    assert(!p11_bank_enter_timed(7, pid_tgid(), 1000, 1));
     struct bank_rv_key rv = { .slot = 7, .pad = 0, .rv = 0x600000001ULL };
     u64 peer = 5;
     assert(!update(&RV_COUNTS, &rv, &peer, 1));
@@ -3162,7 +3182,7 @@ static void bank_timing_rv_insert_failure_reports_loss(void)
     reset(); object_setup();
     scrub_start_on_delete = 1;
     bank_publish_route(7, 1, 0, 512);
-    assert(!p11_bank_enter_timed(7, pid_tgid(), 1000));
+    assert(!p11_bank_enter_timed(7, pid_tgid(), 1000, 1));
     fail_rv_insert = 1;
     assert(!p11_bank_complete_timed(7, pid_tgid(), 0x600000001ULL, 1, 2500));
     fail_rv_insert = 0;
@@ -3184,7 +3204,7 @@ static void bank_timing_unaccounted_scope_loss_counts_unmatched(void)
     reset(); object_setup();
     scrub_start_on_delete = 1;
     bank_publish_route(7, 1, 0, 512);
-    assert(!p11_bank_enter_timed(7, pid_tgid(), 1000));
+    assert(!p11_bank_enter_timed(7, pid_tgid(), 1000, 1));
     assert(!p11_bank_complete_timed(7, pid_tgid(), 0, 2, 2500));
     struct owner_start_key key = start_key(7);
     assert(!p11_owner_start_get(&key, 0));
@@ -3205,7 +3225,7 @@ static void bank_timing_start_admission_refusal_counts_per_item(void)
     bank_publish_route(7, 1, 0, 512);
     struct owner_start_key key = start_key(7);
     assert(p11_owner_start_aggregate(&key, 1000) == 1);
-    assert(!p11_bank_enter_timed(7, pid_tgid(), 2000));
+    assert(!p11_bank_enter_timed(7, pid_tgid(), 2000, 1));
     assert(bank_cell(7)->entered == 1);
     assert(bank_cell(7)->returned == 0);
     assert(bank_fault_cell == 0);
@@ -3228,7 +3248,7 @@ static void bank_timing_inactive_entry_counts_start_loss(void)
     };
     assert(!update(&COUNTER_BANK_META, &slot, &meta, 1));
     bank_inners[0].live = 1;
-    assert(!p11_bank_enter_timed(7, pid_tgid(), 1000));
+    assert(!p11_bank_enter_timed(7, pid_tgid(), 1000, 1));
     assert(bank_cell(7)->entered == 0);
     assert(bank_cell(7)->returned == 0);
     assert(bank_fault_cell == 0);
@@ -3252,7 +3272,7 @@ static void bank_timing_start_remove_failure_counts_unmatched(void)
     reset(); object_setup();
     scrub_start_on_delete = 1;
     bank_publish_route(7, 1, 0, 512);
-    assert(!p11_bank_enter_timed(7, pid_tgid(), 1000));
+    assert(!p11_bank_enter_timed(7, pid_tgid(), 1000, 1));
     fail_start_delete = 1;
     assert(!p11_bank_complete_timed(7, pid_tgid(), 0, 1, 2500));
     fail_start_delete = 0;
@@ -3779,6 +3799,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[1], "bank_timing_ts_before_remove")) bank_timing_ts_before_remove();
         else if (!strcmp(argv[1], "bank_timing_enter_writes_no_buckets")) bank_timing_enter_writes_no_buckets();
         else if (!strcmp(argv[1], "bank_timing_enter_stores_clock")) bank_timing_enter_stores_clock();
+        else if (!strcmp(argv[1], "bank_timing_enter_count_only_opens_no_start")) bank_timing_enter_count_only_opens_no_start();
         else if (!strcmp(argv[1], "bank_timing_rv_insert_race_counts_into_peer_row")) bank_timing_rv_insert_race_counts_into_peer_row();
         else if (!strcmp(argv[1], "bank_timing_rv_insert_failure_reports_loss")) bank_timing_rv_insert_failure_reports_loss();
         else if (!strcmp(argv[1], "bank_timing_unaccounted_scope_loss_counts_unmatched")) bank_timing_unaccounted_scope_loss_counts_unmatched();

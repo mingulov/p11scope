@@ -2016,7 +2016,7 @@ mod tests {
                 }
             };
             rows.push(
-                CounterRow::fold(slot, mode, cells, Vec::new(), limits_for(plan))
+                CounterRow::fold(slot, mode, cells, Vec::new(), limits_for(plan), 0)
                     .expect("explicit cells fold"),
             );
         }

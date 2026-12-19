@@ -3,6 +3,8 @@
 //! split-from: src/run.rs
 
 use super::*;
+mod quiesce_combine;
+pub(super) use quiesce_combine::combine_quiesce_failure;
 
 /// Seals the handoff partial report for the context's kind, from whatever
 /// the failure left behind. Drain and read failures become named gaps,
@@ -202,19 +204,13 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
     }
     let mut collection =
         metrics::CaptureCollection::new(counter_inputs_for_capture(context.policy, context.engine));
-    let mut snapshot_opt = None;
-    let (reports, kernel_evidence) = match collection.terminal(
+    let snapshot_opt = match collection.terminal(
         context.session,
         context.engine.plan(),
         context.engine.pinned(),
         profile,
     ) {
-        Ok(snapshot) => {
-            let kernel = snapshot.kernel_evidence();
-            let reports = snapshot.reports().to_vec();
-            snapshot_opt = Some(snapshot);
-            (reports, kernel)
-        }
+        Ok(snapshot) => Some(snapshot),
         Err(error) => {
             emit_capture_diagnostic(&format!(
                 "p11scope: terminal counter read failed; sealing the report from partial \
@@ -225,9 +221,14 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
                 name: HANDOFF_GAP_COUNTER_COLLECTION.to_string(),
                 reason: HANDOFF_REASON_COUNTER.to_string(),
             });
-            (Vec::new(), metrics::KernelEvidence::default())
+            None
         }
     };
+    let read = metrics::PrearmRead::from_snapshot(snapshot_opt.as_ref());
+    let kernel_evidence = read.kernel;
+    let reports = snapshot_opt
+        .as_ref()
+        .map_or(&[][..], metrics::CaptureSnapshot::reports);
     let (prearm_hold, prearm_owned_run, prearm_release_ns) =
         owned_prearm_hold(Some(&*context.owned));
     finish_prearm_terminal(
@@ -235,8 +236,7 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
         &*context.session,
         context.session.attach_failures(),
         CaptureEnd::Error,
-        &reports,
-        &kernel_evidence,
+        read,
         malformed_records,
         None,
         prearm_hold,
@@ -270,7 +270,7 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
         context.session.attach_backend_evidence(),
         context.session.object_capture_evidence(),
         context.session.attach_failures(),
-        &reports,
+        reports,
         kernel_evidence,
         tracker.evidence(),
         malformed_records,
@@ -332,8 +332,8 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
         _ => target_caller.clone(),
     };
     let facts = context.engine.capture_facts();
-    let frame = render::live_scoped_with_caller(
-        &reports,
+    let frame = render::live_scoped_with_caller_and_internal(
+        reports,
         &ev,
         context.wall_start.elapsed().unwrap_or(Duration::ZERO),
         &facts.heading(),
@@ -345,6 +345,7 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
         crate::cli::text_verbosity(),
         &state.sessions(),
         state.logins(),
+        context.count_internal_calls,
     );
     // The `-o` file is the report when one was given; the stdout frame is
     // display only then. Without `-o` the frame is the report, so its
@@ -396,7 +397,14 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
                 None,
             );
             let streamed = render::StreamedProfileReport::new(
-                &reports, &ev, &envelope, &state, &capture, None, false,
+                reports,
+                &ev,
+                &envelope,
+                &state,
+                &capture,
+                None,
+                false,
+                context.count_internal_calls,
             );
             write_streamed_report_with_recovery(out_file, &streamed)
         } else {
@@ -405,8 +413,15 @@ pub(super) fn seal_owned_handoff_profile(context: &mut HandoffReportContext) -> 
                 snapshot_opt.as_ref(),
                 None,
             );
-            let streamed =
-                render::StreamedMetricsReport::new(&reports, &ev, &envelope, &capture, None, false);
+            let streamed = render::StreamedMetricsReport::new(
+                reports,
+                &ev,
+                &envelope,
+                &capture,
+                None,
+                false,
+                context.count_internal_calls,
+            );
             write_streamed_report_with_recovery(out_file, &streamed)
         };
         let commit = written.and_then(|file| file.commit().map_err(anyhow::Error::msg));
@@ -677,9 +692,8 @@ pub(super) fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Re
                     reason: HANDOFF_REASON_IDENTITY.to_string(),
                 });
             }
-            let reports = match metrics::read(context.session, context.engine.plan()) {
-                Ok(reports) => reports,
-                Err(error) => {
+            let reports =
+                metrics::read(context.session, context.engine.plan()).inspect_err(|error| {
                     emit_capture_diagnostic(&format!(
                         "p11scope: terminal counter read failed; sealing the handoff trace from \
                  partial state: {}",
@@ -689,12 +703,9 @@ pub(super) fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Re
                         name: HANDOFF_GAP_COUNTER_COLLECTION.to_string(),
                         reason: HANDOFF_REASON_COUNTER.to_string(),
                     });
-                    Vec::new()
-                }
-            };
-            let kernel_evidence = match metrics::kernel_evidence(context.session) {
-                Ok(kernel) => kernel,
-                Err(error) => {
+                });
+            let (kernel_evidence, _) =
+                seal_trace_kernel(metrics::kernel_evidence(context.session), |error| {
                     emit_capture_diagnostic(&format!(
                         "p11scope: terminal kernel evidence read failed; sealing the handoff trace \
                  from partial state: {}",
@@ -704,9 +715,7 @@ pub(super) fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Re
                         name: HANDOFF_GAP_KERNEL_EVIDENCE.to_string(),
                         reason: HANDOFF_REASON_KERNEL.to_string(),
                     });
-                    metrics::KernelEvidence::default()
-                }
-            };
+                });
             let (prearm_hold, prearm_owned_run, prearm_release_ns) =
                 owned_prearm_hold(Some(&*context.owned));
             finish_prearm_terminal(
@@ -714,14 +723,14 @@ pub(super) fn seal_owned_handoff_trace(context: &mut HandoffReportContext) -> Re
                 &*context.session,
                 context.session.attach_failures(),
                 CaptureEnd::Error,
-                &reports,
-                &kernel_evidence,
+                metrics::PrearmRead::trace(&reports, kernel_evidence),
                 malformed_records,
                 None,
                 prearm_hold,
                 prearm_owned_run,
                 prearm_release_ns,
             );
+            let reports = reports.unwrap_or_default();
             context.engine.settle_terminal_drain();
             scheduling.note_terminal(
                 kernel_evidence.ring_loss,
@@ -837,35 +846,6 @@ pub(super) fn finish_capture_loop(
         }
     }
     Ok(end)
-}
-
-/// Settles a quiesce-block failure the way a capture-loop failure
-/// settles: the owned child still gets pause cleanup and policy
-/// settlement (with the loop's real end, so a `--duration` handoff
-/// survives a quiesce failure), producers still detach, and every error
-/// — quiesce, loop, settlement, detach — is retained. Settlement and
-/// detach run through context callbacks (like `finish_capture_with`) so
-/// ordinary tests drive the real combiner without an attach session.
-/// Combines a quiesce failure with the settlement, publication and detach
-/// outcomes behind it, in that order. A detached-abandon keeps its typed
-/// outer layer through `also_failed`, so the exit stays 130.
-pub(super) fn combine_quiesce_failure(
-    quiesce: anyhow::Error,
-    finish: Result<()>,
-    published: Option<Result<()>>,
-    detach: Result<()>,
-) -> anyhow::Error {
-    let mut capture = quiesce;
-    if let Err(error) = finish {
-        capture = also_failed(capture, error, "owned cleanup/settlement");
-    }
-    if let Some(Err(error)) = published {
-        capture = also_failed(capture, error, "terminal publication");
-    }
-    if let Err(error) = detach {
-        capture = also_failed(capture, error, "detaching capture producers");
-    }
-    capture
 }
 
 pub(super) fn finish_quiesce_error<C>(

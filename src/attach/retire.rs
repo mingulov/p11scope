@@ -3,6 +3,8 @@
 //! split-from: src/attach.rs
 
 use super::*;
+mod admission;
+pub(super) use admission::{is_quarantine_stopped, stopped_attachment_admission};
 
 /// Move-only terminal work, stored inside its original Session. Submission is
 /// not settlement; only the joined worker receipt can reach Complete.
@@ -432,25 +434,6 @@ pub(super) fn partition_slots(
 /// Whether the quarantine stops all future attachment: only a global
 /// quarantine does (unattributed failures keep the session-wide refusal);
 /// per-target Slot/Dynamic quarantines admit unrelated targets.
-pub(super) fn is_quarantine_stopped(quarantine: &BTreeSet<DetachQuarantine>) -> bool {
-    quarantine.contains(&DetachQuarantine::Global)
-}
-
-/// Refuse fresh attachment once the Session is stopping or detached: a
-/// post-terminal link would silently extend capture past the joined
-/// detach a saved completion attests. Refusal (never silent invalidation)
-/// is the codebase semantic — static attach inlines the same check, the
-/// group rebuild re-checks it after its baseline read, and a new Session
-/// is the recovery. Every path that adds a link past static attach
-/// funnels through here before touching BPF; idempotent no-ops
-/// (already-attached dedup) still succeed.
-pub(super) fn stopped_attachment_admission(mutation_stopped: bool, path: &str) -> Result<()> {
-    if mutation_stopped {
-        bail!("{path} attachment refused while Session is stopping or detached");
-    }
-    Ok(())
-}
-
 /// Retired slots whose probes are provably gone: `blocked` folds the
 /// Multi-only, native-retirement and group-deferral gates (see
 /// [`Session::revival_detached`]); a global detach quarantine clears
@@ -1317,9 +1300,17 @@ impl Session {
                 &excluded,
             );
             prune_linkless_retained(&mut self.retained_static, &self.links);
-            return detached.map(|()| DetachOutcome::default());
+            let outcome = detached.map(|()| DetachOutcome::default());
+            if outcome.is_ok() {
+                super::probes_single::clear_slot_objects(&mut self.ebpf, slots);
+            }
+            return outcome;
         };
-        self.rebuild_affected_groups(&requested, &affected, &excluded)
+        let outcome = self.rebuild_affected_groups(&requested, &affected, &excluded);
+        if outcome.is_ok() {
+            super::probes_single::clear_slot_objects(&mut self.ebpf, slots);
+        }
+        outcome
     }
 
     /// Explicit multi-group rebuild for a partially covered retirement:

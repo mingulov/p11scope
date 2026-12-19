@@ -59,13 +59,11 @@ BANK_PROFILE_MODES = {
     "timestamps-bank-growth-v2": "timestamps",
     "latency-bank-growth-v2": "latency",
 }
-# Kernel evidence cells the bank bridges count per-item losses into. One
-# constant, never a literal length: the nesting lane raises it to 13.
-EVIDENCE_CELLS = 11
-# Evidence indices a bank bridge may bump: 1 start_insert_failures, 2
-# unmatched_returns, 3 rv_update_failures. The nesting lane adds 11
-# (NEST_SUPPRESSED) and 12 (NEST_UNTRACKED) to this set; write() below
-# stays strict and the lane extends the set instead of loosening it.
+# Simulate the full kernel map so a bad lookup of either nesting cell
+# reaches the write guard. Only the Rust roots account for nesting.
+EVIDENCE_INDICES = range(MAPS.SAFE_MAPS["EVIDENCE"]["max_entries"])
+# The native bridges can bump start_insert_failures, unmatched_returns
+# and rv_update_failures, respectively.
 BANK_EVIDENCE_WRITE_INDICES = frozenset({1, 2, 3})
 
 
@@ -203,7 +201,15 @@ def bank_maps(graph, *, growth=False, mode="counts"):
         "COUNTER_BANK_META": (1, 4, 32 if growth else 24, 8192 if growth else 2, 128),
         "COUNTER_BANK_COMMIT": (1, 8, 16, 8192 if growth else 2, 128),
         "COUNTER_BANK_FAULT": (6, 4, 8, 1, 0),
+        "EVIDENCE": (6, 4, 8, len(EVIDENCE_INDICES), 0),
         "SLOT_FILE": (2, 4, 4, 8192 if growth else 512, 128),
+        # v081 nesting suppression: the dense object id covers the
+        # whole bank slot universe at compile time (counter sessions
+        # never resize); the nesting state is fixed. Suppressed
+        # firings count beside them for the internal-counts option.
+        "SLOT_OBJECT": (2, 4, 4, 8192, 0),
+        "NEST": (1, 8, 136, 4096, 0),
+        "INTERNAL": (6, 4, 8, 8192, 0),
     }
     for name, fields in expected.items():
         if name not in maps or tuple(maps[name][field] for field in
@@ -248,10 +254,10 @@ def bank_growth_record_layouts(graph):
 def bank_global_abi(graph, mode="counts"):
     if mode == "counts":
         expected = BANK_GLOBALS
-        shapes = (("p11_bank_enter", (4, 8)), ("p11_bank_complete", (4, 8, 8, 4)))
+        shapes = (("p11_bank_enter", (4, 8, 4)), ("p11_bank_complete", (4, 8, 8, 4)))
     elif mode in ("timestamps", "latency"):
         expected = BANK_TIMED_GLOBALS
-        shapes = (("p11_bank_enter_timed", (4, 8, 8)),
+        shapes = (("p11_bank_enter_timed", (4, 8, 8, 4)),
                   ("p11_bank_complete_timed", (4, 8, 8, 4, 8)))
     else:
         raise RuntimeError("unknown counter mode")
@@ -1804,7 +1810,7 @@ class BankExecution:
         self.set("COUNTER_BANK_FAULT", 0, bytes(8))
         for index in (0, 1):
             self.set("COUNTER_HEALTH", index, bytes(8))
-        for index in range(EVIDENCE_CELLS):
+        for index in EVIDENCE_INDICES:
             self.set("EVIDENCE", index, bytes(8))
 
     @staticmethod
@@ -1861,7 +1867,7 @@ class BankExecution:
 
     def evidence(self):
         return tuple(self.read(self.cells["EVIDENCE", index.to_bytes(4, "little")], 8)
-                     for index in range(EVIDENCE_CELLS))
+                     for index in EVIDENCE_INDICES)
 
     def start(self, slot, marker=0, ts=0):
         key = struct.pack("<QII", 9, slot, 0)
@@ -2186,6 +2192,13 @@ def bank_optional_start_get(graph):
     return lookups[0][1:3]
 
 
+def bank_expected_evidence(evidence):
+    """The bridge scenarios specify the original cells. Both nesting cells stay zero."""
+    if evidence is None:
+        return (0,) * len(EVIDENCE_INDICES)
+    return (*evidence, 0, 0)
+
+
 def bank_scenarios(graph, optional_get, optimized_aggregate):
     """Literal healthy/failure expectations over actual native bridge bodies."""
     reports, executions = {}, []
@@ -2202,7 +2215,7 @@ def bank_scenarios(graph, optional_get, optimized_aggregate):
                 if pad:
                     raise RuntimeError("bank RV key has nonzero padding")
                 actual_rv[slot, value] = vm.read(address, 8)
-        expected_evidence = (0,) * EVIDENCE_CELLS if evidence is None else evidence
+        expected_evidence = bank_expected_evidence(evidence)
         if (tuple(vm.row(slot) for slot in (0, 1)) != rows or vm.debt != debt
                 or vm.fault() != fault or len(vm.starts) > debt or actual_rv != (rv or {})
                 or vm.evidence() != expected_evidence):
@@ -2211,9 +2224,16 @@ def bank_scenarios(graph, optional_get, optimized_aggregate):
         executions.append(vm)
 
     zeros = ((0, 0, 0), (0, 0, 0))
+    # An untracked tail wrapper (open_start 0) counts and opens no START,
+    # so a later return at its slot completes nothing.
+    vm = new_vm()
+    vm.run("p11_bank_enter", (0, 9, 0))
+    check("count_only_entry", vm, ((1, 0, 0), (0, 0, 0)), 0)
+    vm.run("p11_bank_complete", (0, 9, 0, 1))
+    check("count_only_entry_completes_nothing", vm, ((1, 0, 0), (0, 0, 0)), 0)
     vm = new_vm()
     vm.delete("COUNTER_BANK_COMMIT", 1)
-    vm.run("p11_bank_enter", (0, 9))
+    vm.run("p11_bank_enter", (0, 9, 1))
     check("inactive_entry_counts_start_loss", vm, zeros, 0, evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
     vm.set("COUNTER_BANK_COMMIT", 1, struct.pack("<QQ", 1, BANK_CONFIG))
     vm.run("p11_bank_complete", (0, 9, 0x100000001, 1))
@@ -2229,9 +2249,9 @@ def bank_scenarios(graph, optional_get, optimized_aggregate):
     check("absent_return_preserves_lost_debt", vm, zeros, 1)
     vm = new_vm()
     vm.delete("COUNTER_BANK_COMMIT", 2)
-    vm.run("p11_bank_enter", (0, 9))
+    vm.run("p11_bank_enter", (0, 9, 1))
     vm.set("COUNTER_BANK_COMMIT", 2, struct.pack("<QQ", 2, BANK_CONFIG))
-    vm.run("p11_bank_enter", (1, 9))
+    vm.run("p11_bank_enter", (1, 9, 1))
     vm.run("p11_bank_complete", (0, 9, 0, 1))
     vm.run("p11_bank_complete", (1, 9, U64_MAX, 1))
     check("old_bank_keeps_original_transaction", vm, ((1, 1, 0), (1, 1, 1)), 0,
@@ -2239,7 +2259,7 @@ def bank_scenarios(graph, optional_get, optimized_aggregate):
     for slot in (0, 1):
         for missing in ("COUNTER_BANK_META", "COUNTER_BANKS", f"bank{slot}", "COUNTER_BANK_COMMIT"):
             vm = new_vm()
-            vm.run("p11_bank_enter", (slot, 9))
+            vm.run("p11_bank_enter", (slot, 9, 1))
             vm.delete(missing, slot if missing in ("COUNTER_BANK_META", "COUNTER_BANKS") else
                       slot + 1 if missing == "COUNTER_BANK_COMMIT" else 0)
             vm.run("p11_bank_complete", (slot, 9, 0, 1))
@@ -2254,32 +2274,32 @@ def bank_scenarios(graph, optional_get, optimized_aggregate):
         vm = new_vm()
         vm.set("COUNTER_BANK_META", 0, struct.pack("<QQII", transaction, 1, 0, 1))
         vm.set("COUNTER_BANK_COMMIT", transaction, struct.pack("<QQ", 1, BANK_CONFIG))
-        vm.run("p11_bank_enter", (0, 9))
+        vm.run("p11_bank_enter", (0, 9, 1))
         vm.run("p11_bank_complete", (0, 9, transaction, 1))
         check("full_width_transaction", vm, ((1, 1, 1), (0, 0, 0)), 0, rv={(0, transaction): 1})
     for slot in (2, 0xffffffff):
         vm = new_vm()
-        vm.run("p11_bank_enter", (slot, 9))
+        vm.run("p11_bank_enter", (slot, 9, 1))
         check("invalid_logical_slot", vm, zeros, 0, 1)
     for mask, configuration in ((2, BANK_CONFIG), (1, BANK_CONFIG + 1), (3, BANK_CONFIG)):
         vm = new_vm()
         vm.set("COUNTER_BANK_COMMIT", 1, struct.pack("<QQ", mask, configuration))
-        vm.run("p11_bank_enter", (0, 9))
+        vm.run("p11_bank_enter", (0, 9, 1))
         check("wrong_exact_set_or_config", vm, zeros, 0, 1)
     vm = new_vm()
     for slot in (0, 1):
         vm.set("COUNTER_BANK_META", slot, struct.pack("<QQII", 3, 3, slot, 1))
     vm.set("COUNTER_BANK_COMMIT", 3, struct.pack("<QQ", 3, BANK_CONFIG))
     for slot in (0, 1):
-        vm.run("p11_bank_enter", (slot, 9))
+        vm.run("p11_bank_enter", (slot, 9, 1))
         vm.run("p11_bank_complete", (slot, 9, 0, 1))
     check("complete_two_bank_union", vm, ((1, 1, 0), (1, 1, 0)), 0, rv={(0, 0): 1, (1, 0): 1})
     vm = new_vm()
-    vm.run("p11_bank_enter", (0, 9))
+    vm.run("p11_bank_enter", (0, 9, 1))
     vm.run("p11_bank_complete", (0, 9, 0, 0))
     check("scope_refusal_retires_without_credit", vm, ((1, 0, 0), (0, 0, 0)), 0, 0)
     vm = new_vm()
-    vm.run("p11_bank_enter", (1, 9))
+    vm.run("p11_bank_enter", (1, 9, 1))
     pointer = vm.starts[struct.pack("<QII", 9, 1, 0)]
     # CallStart.slot_id is neither a bank ID nor authoritative for Counts.
     for index, byte in enumerate(U64_MAX.to_bytes(8, "little")):
@@ -2288,39 +2308,39 @@ def bank_scenarios(graph, optional_get, optimized_aggregate):
     check("start_payload_does_not_route", vm, ((0, 0, 0), (1, 1, 0)), 0, rv={(1, 0): 1})
     vm = new_vm()
     vm.failed_admission = True
-    vm.run("p11_bank_enter", (0, 9))
+    vm.run("p11_bank_enter", (0, 9, 1))
     vm.run("p11_bank_complete", (0, 9, 0, 1))
     check("admission_failure_is_sticky", vm, ((1, 0, 0), (0, 0, 0)), 0, 2)
     vm = new_vm()
     for rv in (0x100000001, 0x100000001, U64_MAX):
-        vm.run("p11_bank_enter", (0, 9))
+        vm.run("p11_bank_enter", (0, 9, 1))
         vm.run("p11_bank_complete", (0, 9, rv, 1))
     check("rv_full_width_accumulates", vm, ((3, 3, 3), (0, 0, 0)), 0,
           rv={(0, 0x100000001): 2, (0, U64_MAX): 1})
     vm = new_vm()
-    vm.run("p11_bank_enter", (0, 9))
+    vm.run("p11_bank_enter", (0, 9, 1))
     vm.run("p11_bank_complete", (0, 9, 0x204, 1))
     check("pending_is_returned_without_error", vm, ((1, 1, 0), (0, 0, 0)), 0,
           rv={(0, 0x204): 1})
     vm = new_vm()
-    vm.run("p11_bank_enter", (0, 9))
+    vm.run("p11_bank_enter", (0, 9, 1))
     vm.run("p11_bank_complete", (0, 9, 0x100000204, 1))
     check("pending_high_alias_is_full_width_error", vm, ((1, 1, 1), (0, 0, 0)), 0,
           rv={(0, 0x100000204): 1})
     vm = new_vm()
     vm.failed_rv_insert = True
-    vm.run("p11_bank_enter", (0, 9))
+    vm.run("p11_bank_enter", (0, 9, 1))
     vm.run("p11_bank_complete", (0, 9, 0, 1))
     check("rv_failure_is_sticky", vm, ((1, 1, 0), (0, 0, 0)), 0, 4)
     vm = new_vm()
     vm.bank_storage[0] = vm.set("bank0", 0, struct.pack("<QQQ", U64_MAX, 0, 0))
-    vm.run("p11_bank_enter", (0, 9))
+    vm.run("p11_bank_enter", (0, 9, 1))
     check("entered_saturates_without_wrap", vm, ((U64_MAX, 0, 0), (0, 0, 0)), 1)
     if vm.health(0) != 1 or vm.health(1):
         raise RuntimeError("actual bank saturation has wrong health disposition")
     vm = new_vm()
     vm.contended.add("bank0")
-    vm.run("p11_bank_enter", (0, 9))
+    vm.run("p11_bank_enter", (0, 9, 1))
     check("bounded_contention_is_unhealthy", vm, ((8, 0, 0), (0, 0, 0)), 1)
     if vm.health(1) != 1 or vm.health(0) or vm.cas_attempts.get("bank0") != 8:
         raise RuntimeError("actual bank contention loses its eight-attempt/health bound")
@@ -2344,7 +2364,7 @@ def bank_growth_scenarios(graph, optional_get, optimized_aggregate):
                 if pad:
                     raise RuntimeError("format2 RV key has nonzero padding")
                 actual_rv[slot, value] = vm.read(address, 8)
-        expected_evidence = (0,) * EVIDENCE_CELLS if evidence is None else evidence
+        expected_evidence = bank_expected_evidence(evidence)
         if (any(vm.row(slot) != rows.get(slot, (0, 0, 0)) for slot in vm.bank_storage)
                 or rows.keys() - vm.bank_storage.keys() or vm.debt != debt
                 or vm.fault() != fault or len(vm.starts) > debt or actual_rv != (rv or {})
@@ -2355,18 +2375,23 @@ def bank_growth_scenarios(graph, optional_get, optimized_aggregate):
 
     for slot in (0, 511, 512, 8191):
         vm = new_vm()
-        vm.run("p11_bank_enter", (slot, 9))
+        vm.run("p11_bank_enter", (slot, 9, 1))
         vm.run("p11_bank_complete", (slot, 9, 0, 1))
         vm.run("p11_bank_complete", (slot, 9, 0, 1))  # once only
         check(f"logical_slot_{slot}", vm, {slot: (1, 1, 0)}, rv={(slot, 0): 1})
+    for slot in (0, 8191):
+        vm = new_vm()
+        vm.run("p11_bank_enter", (slot, 9, 0))
+        vm.run("p11_bank_complete", (slot, 9, 0, 1))
+        check(f"count_only_slot_{slot}", vm, {slot: (1, 0, 0)})
     for slot in (8192, 0xffffffff):
         vm = new_vm()
-        vm.run("p11_bank_enter", (slot, 9))
+        vm.run("p11_bank_enter", (slot, 9, 1))
         check("invalid_logical_slot", vm, fault=1)
 
     vm = new_vm()
     vm.delete("COUNTER_BANK_COMMIT", 1)
-    vm.run("p11_bank_enter", (0, 9))
+    vm.run("p11_bank_enter", (0, 9, 1))
     check("inactive_entry_counts_start_loss", vm, evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
     vm.set("COUNTER_BANK_COMMIT", 1, struct.pack("<IIQ", 0, 1, BANK_GROWTH_CONFIG))
     vm.run("p11_bank_complete", (0, 9, 0x100000001, 1))
@@ -2374,13 +2399,13 @@ def bank_growth_scenarios(graph, optional_get, optimized_aggregate):
 
     vm = new_vm()
     vm.delete("COUNTER_BANK_COMMIT", 2)
-    vm.run("p11_bank_enter", (0, 9))
-    vm.run("p11_bank_enter", (1, 9))
+    vm.run("p11_bank_enter", (0, 9, 1))
+    vm.run("p11_bank_enter", (1, 9, 1))
     check("inactive_cell_beside_published_cell", vm, {0: (1, 0, 0)}, debt=1,
           evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
     vm.set("COUNTER_BANK_COMMIT", 2, struct.pack("<IIQ", 1, 2, BANK_GROWTH_CONFIG))
     vm.run("p11_bank_complete", (1, 9, 0, 1))  # never admitted before commit
-    vm.run("p11_bank_enter", (1, 9))
+    vm.run("p11_bank_enter", (1, 9, 1))
     vm.run("p11_bank_complete", (0, 9, 0, 1))
     vm.run("p11_bank_complete", (0, 9, 0, 1))
     vm.run("p11_bank_complete", (1, 9, U64_MAX, 1))
@@ -2394,7 +2419,7 @@ def bank_growth_scenarios(graph, optional_get, optimized_aggregate):
         vm.set("COUNTER_BANK_META", slot, vm.growth_route(slot, transaction, 511, 513))
     vm.set("COUNTER_BANK_COMMIT", transaction, struct.pack("<IIQ", 511, 513, BANK_GROWTH_CONFIG))
     for slot in (511, 512):
-        vm.run("p11_bank_enter", (slot, 9))
+        vm.run("p11_bank_enter", (slot, 9, 1))
         vm.run("p11_bank_complete", (slot, 9, 0, 1))
     check("cross_bank_extent_511_513", vm,
           {511: (1, 1, 0), 512: (1, 1, 0)}, rv={(511, 0): 1, (512, 0): 1})
@@ -2412,7 +2437,7 @@ def bank_growth_scenarios(graph, optional_get, optimized_aggregate):
         bank, cell = slot >> 9, slot & 511
         for missing in ("COUNTER_BANK_META", "COUNTER_BANKS", f"bank{bank}", "COUNTER_BANK_COMMIT"):
             vm = new_vm()
-            vm.run("p11_bank_enter", (slot, 9))
+            vm.run("p11_bank_enter", (slot, 9, 1))
             vm.delete(missing, slot if missing == "COUNTER_BANK_META" else
                       bank if missing == "COUNTER_BANKS" else
                       slot + 1 if missing == "COUNTER_BANK_COMMIT" else cell)
@@ -2429,13 +2454,13 @@ def bank_growth_scenarios(graph, optional_get, optimized_aggregate):
         vm = new_vm()
         vm.set("COUNTER_BANK_META", 0, vm.growth_route(0, transaction, 0, 1))
         vm.set("COUNTER_BANK_COMMIT", transaction, struct.pack("<IIQ", 0, 1, BANK_GROWTH_CONFIG))
-        vm.run("p11_bank_enter", (0, 9))
+        vm.run("p11_bank_enter", (0, 9, 1))
         vm.run("p11_bank_complete", (0, 9, transaction, 1))
         check("full_width_transaction", vm, {0: (1, 1, 1)}, rv={(0, transaction): 1})
     vm = new_vm()
     vm.set("COUNTER_BANK_META", 0, vm.growth_route(0, 0x100000007, 0, 1))
     vm.set("COUNTER_BANK_COMMIT", 7, struct.pack("<IIQ", 0, 1, BANK_GROWTH_CONFIG))
-    vm.run("p11_bank_enter", (0, 9))
+    vm.run("p11_bank_enter", (0, 9, 1))
     vm.run("p11_bank_complete", (0, 9, 0, 1))
     check("high32_transaction_alias", vm, evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 
@@ -2447,65 +2472,65 @@ def bank_growth_scenarios(graph, optional_get, optimized_aggregate):
         vm = new_vm()
         vm.set("COUNTER_BANK_META", slot, vm.growth_route(slot, transaction, first, end, **fields))
         vm.set("COUNTER_BANK_COMMIT", transaction, struct.pack("<IIQ", first, end, BANK_GROWTH_CONFIG))
-        vm.run("p11_bank_enter", (slot, 9))
+        vm.run("p11_bank_enter", (slot, 9, 1))
         check("wrong_exact_set_or_config", vm, fault=1)
     for first, end, config in ((1, 1, BANK_GROWTH_CONFIG), (0, 2, BANK_GROWTH_CONFIG),
                                (0, 1, BANK_CONFIG), (0, 1, BANK_GROWTH_CONFIG ^ (1 << 56)),
                                (0, 1, BANK_GROWTH_CONFIG ^ 1)):
         vm = new_vm()
         vm.set("COUNTER_BANK_COMMIT", 1, struct.pack("<IIQ", first, end, config))
-        vm.run("p11_bank_enter", (0, 9))
+        vm.run("p11_bank_enter", (0, 9, 1))
         check("wrong_exact_set_or_config", vm, fault=1)
     vm = new_vm()
     vm.set("COUNTER_BANK_META", 0, vm.growth_route(0, 1, 0, 1, inner_id=999))
-    vm.run("p11_bank_enter", (0, 9))
+    vm.run("p11_bank_enter", (0, 9, 1))
     vm.run("p11_bank_complete", (0, 9, 0, 1))
     check("nonzero_inner_id_is_host_obligation", vm, {0: (1, 1, 0)}, rv={(0, 0): 1})
 
     vm = new_vm()
-    vm.run("p11_bank_enter", (511, 9))
+    vm.run("p11_bank_enter", (511, 9, 1))
     pointer = vm.starts[struct.pack("<QII", 9, 511, 0)]
     for index, byte in enumerate(U64_MAX.to_bytes(8, "little")):
         vm.memory[pointer + 16 + index] = byte
     vm.run("p11_bank_complete", (511, 9, 0, 1))
     check("start_payload_does_not_route", vm, {511: (1, 1, 0)}, rv={(511, 0): 1})
     vm = new_vm()
-    vm.run("p11_bank_enter", (512, 9))
+    vm.run("p11_bank_enter", (512, 9, 1))
     vm.run("p11_bank_complete", (512, 9, 0, 0))
     check("scope_refusal_retires_without_credit", vm, {512: (1, 0, 0)}, fault=0)
     vm = new_vm()
     vm.failed_admission = True
-    vm.run("p11_bank_enter", (0, 9))
+    vm.run("p11_bank_enter", (0, 9, 1))
     vm.run("p11_bank_complete", (0, 9, 0, 1))
     check("admission_failure_counts_per_item", vm, {0: (1, 0, 0)}, fault=0,
           evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
     vm = new_vm()
     for rv in (0x100000001, 0x100000001, U64_MAX):
-        vm.run("p11_bank_enter", (8191, 9))
+        vm.run("p11_bank_enter", (8191, 9, 1))
         vm.run("p11_bank_complete", (8191, 9, rv, 1))
     check("rv_full_width_accumulates", vm, {8191: (3, 3, 3)},
           rv={(8191, 0x100000001): 2, (8191, U64_MAX): 1})
     for rv, errors, name in ((0x204, 0, "pending_is_returned_without_error"),
                              (0x100000204, 1, "pending_high_alias_is_full_width_error")):
         vm = new_vm()
-        vm.run("p11_bank_enter", (0, 9))
+        vm.run("p11_bank_enter", (0, 9, 1))
         vm.run("p11_bank_complete", (0, 9, rv, 1))
         check(name, vm, {0: (1, 1, errors)}, rv={(0, rv): 1})
     vm = new_vm()
     vm.failed_rv_insert = True
-    vm.run("p11_bank_enter", (512, 9))
+    vm.run("p11_bank_enter", (512, 9, 1))
     vm.run("p11_bank_complete", (512, 9, 0, 1))
     check("rv_failure_is_sticky", vm, {512: (1, 1, 0)}, fault=4,
           evidence=(0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0))
     vm = new_vm()
     vm.bank_storage[0] = vm.set("bank0", 0, struct.pack("<QQQ", U64_MAX, 0, 0))
-    vm.run("p11_bank_enter", (0, 9))
+    vm.run("p11_bank_enter", (0, 9, 1))
     check("entered_saturates_without_wrap", vm, {0: (U64_MAX, 0, 0)}, debt=1)
     if vm.health(0) != 1 or vm.health(1):
         raise RuntimeError("format2 saturation loses its health disposition")
     vm = new_vm()
     vm.contended.add("bank15")
-    vm.run("p11_bank_enter", (8191, 9))
+    vm.run("p11_bank_enter", (8191, 9, 1))
     check("bounded_contention_is_unhealthy", vm, {8191: (8, 0, 0)}, debt=1)
     if vm.health(1) != 1 or vm.health(0) or vm.cas_attempts.get("bank15") != 8:
         raise RuntimeError("format2 contention loses its eight-attempt/health bound")
@@ -2547,7 +2572,7 @@ def bank_timing_growth_scenarios(graph, optional_get, optimized_aggregate, mode)
                 if pad:
                     raise RuntimeError("format2 timing RV key has nonzero padding")
                 actual_rv[slot, value] = vm.read(address, 8)
-        expected_evidence = (0,) * EVIDENCE_CELLS if evidence is None else evidence
+        expected_evidence = bank_expected_evidence(evidence)
         if vm.evidence() != expected_evidence:
             raise RuntimeError(f"actual format2 timing scenario violates evidence: {name}")
         for slot in vm.bank_storage:
@@ -2572,19 +2597,24 @@ def bank_timing_growth_scenarios(graph, optional_get, optimized_aggregate, mode)
     melted = bank_timing_bucket(1000)
     for slot in (0, 511, 512, 8191):
         vm = new_vm()
-        vm.run(timed_enter, (slot, 9, 1000))
+        vm.run(timed_enter, (slot, 9, 1000, 1))
         vm.run(timed_complete, (slot, 9, 0, 1, 2000))
         vm.run(timed_complete, (slot, 9, 0, 1, 2000))  # once only
         check(f"logical_slot_{slot}", vm, {slot: (1, 1, 0)}, {slot: (1000, 1000)},
               {(slot, melted): 1} if mode == "latency" else {}, rv={(slot, 0): 1})
+    for slot in (0, 8191):
+        vm = new_vm()
+        vm.run(timed_enter, (slot, 9, 1000, 0))
+        vm.run(timed_complete, (slot, 9, 0, 1, 2000))
+        check(f"count_only_slot_{slot}", vm, {slot: (1, 0, 0)})
     for slot in (8192, 0xffffffff):
         vm = new_vm()
-        vm.run(timed_enter, (slot, 9, 1000))
+        vm.run(timed_enter, (slot, 9, 1000, 1))
         check("invalid_logical_slot", vm, fault=1)
 
     vm = new_vm()
     vm.delete("COUNTER_BANK_COMMIT", 1)
-    vm.run(timed_enter, (0, 9, 1000))
+    vm.run(timed_enter, (0, 9, 1000, 1))
     check("inactive_entry_counts_start_loss", vm, evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
     vm.set("COUNTER_BANK_COMMIT", 1, struct.pack("<IIQ", 0, 1, config))
     vm.run(timed_complete, (0, 9, 0x100000001, 1, 2000))
@@ -2592,13 +2622,13 @@ def bank_timing_growth_scenarios(graph, optional_get, optimized_aggregate, mode)
 
     vm = new_vm()
     vm.delete("COUNTER_BANK_COMMIT", 2)
-    vm.run(timed_enter, (0, 9, 1000))
-    vm.run(timed_enter, (1, 9, 1000))
+    vm.run(timed_enter, (0, 9, 1000, 1))
+    vm.run(timed_enter, (1, 9, 1000, 1))
     check("inactive_cell_beside_published_cell", vm, {0: (1, 0, 0)}, debt=1,
           evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
     vm.set("COUNTER_BANK_COMMIT", 2, struct.pack("<IIQ", 1, 2, config))
     vm.run(timed_complete, (1, 9, 0, 1, 2000))  # never admitted before commit
-    vm.run(timed_enter, (1, 9, 1500))
+    vm.run(timed_enter, (1, 9, 1500, 1))
     vm.run(timed_complete, (0, 9, 0, 1, 2000))
     vm.run(timed_complete, (0, 9, 0, 1, 2000))
     vm.run(timed_complete, (1, 9, U64_MAX, 1, 2500))
@@ -2614,7 +2644,7 @@ def bank_timing_growth_scenarios(graph, optional_get, optimized_aggregate, mode)
         vm.set("COUNTER_BANK_META", slot, vm.growth_route(slot, transaction, 511, 513))
     vm.set("COUNTER_BANK_COMMIT", transaction, struct.pack("<IIQ", 511, 513, config))
     for slot in (511, 512):
-        vm.run(timed_enter, (slot, 9, 1000))
+        vm.run(timed_enter, (slot, 9, 1000, 1))
         vm.run(timed_complete, (slot, 9, 0, 1, 2000))
     check("cross_bank_extent_511_513", vm,
           {511: (1, 1, 0), 512: (1, 1, 0)},
@@ -2635,7 +2665,7 @@ def bank_timing_growth_scenarios(graph, optional_get, optimized_aggregate, mode)
         bank, cell = slot >> 9, slot & 511
         for missing in ("COUNTER_BANK_META", "COUNTER_BANKS", f"bank{bank}", "COUNTER_BANK_COMMIT"):
             vm = new_vm()
-            vm.run(timed_enter, (slot, 9, 1000))
+            vm.run(timed_enter, (slot, 9, 1000, 1))
             vm.delete(missing, slot if missing == "COUNTER_BANK_META" else
                       bank if missing == "COUNTER_BANKS" else
                       slot + 1 if missing == "COUNTER_BANK_COMMIT" else cell)
@@ -2652,14 +2682,14 @@ def bank_timing_growth_scenarios(graph, optional_get, optimized_aggregate, mode)
         vm = new_vm()
         vm.set("COUNTER_BANK_META", 0, vm.growth_route(0, transaction, 0, 1))
         vm.set("COUNTER_BANK_COMMIT", transaction, struct.pack("<IIQ", 0, 1, config))
-        vm.run(timed_enter, (0, 9, 1000))
+        vm.run(timed_enter, (0, 9, 1000, 1))
         vm.run(timed_complete, (0, 9, transaction, 1, 2000))
         check("full_width_transaction", vm, {0: (1, 1, 1)}, {0: (1000, 1000)},
               {(0, melted): 1} if mode == "latency" else {}, rv={(0, transaction): 1})
     vm = new_vm()
     vm.set("COUNTER_BANK_META", 0, vm.growth_route(0, 0x100000007, 0, 1))
     vm.set("COUNTER_BANK_COMMIT", 7, struct.pack("<IIQ", 0, 1, config))
-    vm.run(timed_enter, (0, 9, 1000))
+    vm.run(timed_enter, (0, 9, 1000, 1))
     vm.run(timed_complete, (0, 9, 0, 1, 2000))
     check("high32_transaction_alias", vm, evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 
@@ -2671,24 +2701,24 @@ def bank_timing_growth_scenarios(graph, optional_get, optimized_aggregate, mode)
         vm = new_vm()
         vm.set("COUNTER_BANK_META", slot, vm.growth_route(slot, transaction, first, end, **fields))
         vm.set("COUNTER_BANK_COMMIT", transaction, struct.pack("<IIQ", first, end, config))
-        vm.run(timed_enter, (slot, 9, 1000))
+        vm.run(timed_enter, (slot, 9, 1000, 1))
         check("wrong_exact_set_or_config", vm, fault=1)
     for first, end, word in ((1, 1, config), (0, 2, config),
                              (0, 1, BANK_GROWTH_CONFIGS["counts"]),
                              (0, 1, config ^ (1 << 56)), (0, 1, config ^ 1)):
         vm = new_vm()
         vm.set("COUNTER_BANK_COMMIT", 1, struct.pack("<IIQ", first, end, word))
-        vm.run(timed_enter, (0, 9, 1000))
+        vm.run(timed_enter, (0, 9, 1000, 1))
         check("wrong_exact_set_or_config", vm, fault=1)
     vm = new_vm()
     vm.set("COUNTER_BANK_META", 0, vm.growth_route(0, 1, 0, 1, inner_id=999))
-    vm.run(timed_enter, (0, 9, 1000))
+    vm.run(timed_enter, (0, 9, 1000, 1))
     vm.run(timed_complete, (0, 9, 0, 1, 2000))
     check("nonzero_inner_id_is_host_obligation", vm, {0: (1, 1, 0)}, {0: (1000, 1000)},
           {(0, melted): 1} if mode == "latency" else {}, rv={(0, 0): 1})
 
     vm = new_vm()
-    vm.run(timed_enter, (511, 9, 1000))
+    vm.run(timed_enter, (511, 9, 1000, 1))
     pointer = vm.starts[struct.pack("<QII", 9, 511, 0)]
     for index, byte in enumerate(U64_MAX.to_bytes(8, "little")):
         vm.memory[pointer + 16 + index] = byte
@@ -2696,18 +2726,18 @@ def bank_timing_growth_scenarios(graph, optional_get, optimized_aggregate, mode)
     check("start_payload_does_not_route", vm, {511: (1, 1, 0)}, {511: (1000, 1000)},
           {(511, melted): 1} if mode == "latency" else {}, rv={(511, 0): 1})
     vm = new_vm()
-    vm.run(timed_enter, (512, 9, 1000))
+    vm.run(timed_enter, (512, 9, 1000, 1))
     vm.run(timed_complete, (512, 9, 0, 0, 2000))
     check("scope_refusal_retires_without_credit", vm, {512: (1, 0, 0)}, fault=0)
     vm = new_vm()
     vm.failed_admission = True
-    vm.run(timed_enter, (0, 9, 1000))
+    vm.run(timed_enter, (0, 9, 1000, 1))
     vm.run(timed_complete, (0, 9, 0, 1, 2000))
     check("admission_failure_counts_per_item", vm, {0: (1, 0, 0)}, fault=0,
           evidence=(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
     vm = new_vm()
     for rv in (0x100000001, 0x100000001, U64_MAX):
-        vm.run(timed_enter, (8191, 9, 1000))
+        vm.run(timed_enter, (8191, 9, 1000, 1))
         vm.run(timed_complete, (8191, 9, rv, 1, 2000))
     check("rv_full_width_accumulates", vm, {8191: (3, 3, 3)}, {8191: (3000, 1000)},
           {(8191, melted): 3} if mode == "latency" else {},
@@ -2715,39 +2745,39 @@ def bank_timing_growth_scenarios(graph, optional_get, optimized_aggregate, mode)
     for rv, errors, name in ((0x204, 0, "pending_is_returned_without_error"),
                              (0x100000204, 1, "pending_high_alias_is_full_width_error")):
         vm = new_vm()
-        vm.run(timed_enter, (0, 9, 1000))
+        vm.run(timed_enter, (0, 9, 1000, 1))
         vm.run(timed_complete, (0, 9, rv, 1, 2000))
         check(name, vm, {0: (1, 1, errors)}, {0: (1000, 1000)},
               {(0, melted): 1} if mode == "latency" else {}, rv={(0, rv): 1})
     vm = new_vm()
     vm.failed_rv_insert = True
-    vm.run(timed_enter, (512, 9, 1000))
+    vm.run(timed_enter, (512, 9, 1000, 1))
     vm.run(timed_complete, (512, 9, 0, 1, 2000))
     check("rv_failure_is_sticky", vm, {512: (1, 1, 0)}, {512: (1000, 1000)},
           {(512, melted): 1} if mode == "latency" else {}, fault=4,
           evidence=(0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0))
     vm = new_vm()
-    vm.run(timed_enter, (0, 9, 2000))
+    vm.run(timed_enter, (0, 9, 2000, 1))
     vm.run(timed_complete, (0, 9, 0, 1, 1000))
     check("backward_clock_gives_zero_delta", vm, {0: (1, 1, 0)}, {0: (0, 0)},
           {(0, 0): 1} if mode == "latency" else {}, rv={(0, 0): 1})
     vm = new_vm()
     vm.bank_storage[0] = vm.set("bank0", 0, struct.pack("<QQQ", U64_MAX, 0, 0)
                                 + bytes(vm.cell_bytes - 24))
-    vm.run(timed_enter, (0, 9, 1000))
+    vm.run(timed_enter, (0, 9, 1000, 1))
     check("entered_saturates_without_wrap", vm, {0: (U64_MAX, 0, 0)}, debt=1)
     if vm.health(0) != 1 or vm.health(1):
         raise RuntimeError("format2 timing saturation loses its health disposition")
     vm = new_vm()
     vm.contended.add("bank15")
-    vm.run(timed_enter, (8191, 9, 1000))
+    vm.run(timed_enter, (8191, 9, 1000, 1))
     check("bounded_contention_is_unhealthy", vm, {8191: (8, 0, 0)}, debt=1)
     if vm.health(1) != 1 or vm.health(0) or vm.cas_attempts.get("bank15") != 8:
         raise RuntimeError("format2 timing contention loses its eight-attempt/health bound")
     vm = new_vm()
     vm.bank_storage[0] = vm.set("bank0", 0, struct.pack("<QQQQQ", 0, 0, 0, U64_MAX, 0)
                                 + bytes(vm.cell_bytes - 40))
-    vm.run(timed_enter, (0, 9, 1000))
+    vm.run(timed_enter, (0, 9, 1000, 1))
     vm.run(timed_complete, (0, 9, 0, 1, 2000))
     check("total_saturates_without_wrap", vm, {0: (1, 1, 0)}, {0: (U64_MAX, 1000)},
           {(0, melted): 1} if mode == "latency" else {}, rv={(0, 0): 1})
@@ -3149,6 +3179,7 @@ def bank_causal_mutants(body, *, growth=False, mode="counts"):
         raise RuntimeError(f"bank {mode} causal mutants need their built object")
     report, (graph, executions, optional_get, seed_sites, owner, bank_keys) = validate_bank_proof(body, growth=growth)
     mutants = {
+        "evidence_max_entries": map_mutant(body, graph, "EVIDENCE", "max_entries", 11),
         "inner_value_width": bank_btf_mutant(body, graph, "COUNTER_BANKS", "value_bytes", 40, inner=True),
         "inner_cell_count": bank_btf_mutant(body, graph, "COUNTER_BANKS", "max_entries", 1 if growth else 2, inner=True),
         "outer_type": bank_btf_mutant(body, graph, "COUNTER_BANKS", "type", 2),

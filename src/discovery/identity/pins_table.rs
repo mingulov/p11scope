@@ -397,3 +397,49 @@ pub(super) fn mint_pin_copy_cache_id(counter: &AtomicU64) -> Option<PinCopyCache
         .ok()?;
     std::num::NonZeroU64::new(previous + 1).map(PinCopyCacheId)
 }
+
+/// Test-only held-fd identity recheck faults: a scripted object's next
+/// `n` rechecks (`check_unchanged` / `check_object_unchanged`) fail as a
+/// failed `fstat` would, before any pin comparison. Scoped to `action`
+/// and to the calling thread.
+#[cfg(test)]
+pub(crate) mod pin_check_fault_test {
+    use super::PinnedObjectId;
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+
+    thread_local! {
+        static FAULTS: RefCell<BTreeMap<PinnedObjectId, u32>> = const { RefCell::new(BTreeMap::new()) };
+    }
+
+    struct Restore(BTreeMap<PinnedObjectId, u32>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FAULTS.with(|faults| *faults.borrow_mut() = std::mem::take(&mut self.0));
+        }
+    }
+
+    /// Run `action` with each `(object, n)` failing its next `n` rechecks.
+    pub(crate) fn with_faults<T>(
+        faults: impl IntoIterator<Item = (PinnedObjectId, u32)>,
+        action: impl FnOnce() -> T,
+    ) -> T {
+        let _restore = Restore(
+            FAULTS.with(|slot| slot.replace(faults.into_iter().collect::<BTreeMap<_, _>>())),
+        );
+        action()
+    }
+
+    /// Consumes one scripted failure for `id`, if any remains.
+    pub(crate) fn take(id: PinnedObjectId) -> Option<String> {
+        FAULTS.with(|faults| {
+            let mut faults = faults.borrow_mut();
+            let remaining = faults.get_mut(&id)?;
+            if *remaining == 0 {
+                return None;
+            }
+            *remaining -= 1;
+            Some("fstat failed: injected test fault".to_string())
+        })
+    }
+}

@@ -136,6 +136,7 @@ pub(crate) mod semantics_key_use;
 pub(crate) mod semantics_objects;
 pub mod shapes;
 pub(crate) mod sink;
+pub(crate) mod tail_jump;
 pub mod timing;
 pub mod trace;
 pub(crate) mod trace_identity;

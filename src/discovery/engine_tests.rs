@@ -18,6 +18,8 @@ use crate::discovery::test_subject::{OwnedMapper, poll_fd as system_scope_poll_f
 mod cancellation;
 #[path = "carried_fix3_tests.rs"]
 mod carried_fix3;
+#[path = "engine_tests/exe_generation_tail.rs"]
+mod exe_generation_tail;
 #[path = "exit_proof_tests.rs"]
 mod exit_proof;
 #[path = "inventory_claims_tests.rs"]
@@ -10939,6 +10941,7 @@ fn exit_mappings_live_cgroup_split_and_default_twin() {
             unsafe_requested: false,
             allow_confined_uretprobe: false,
             attach_backend: crate::attach::BackendSelection::default(),
+            count_internal_calls: false,
         };
         let scope = crate::scope::capture_cgroup(&cgroup.path)
             .unwrap_or_else(|error| panic!("{what}: cgroup scope failed: {error:#}"));
@@ -15687,6 +15690,7 @@ fn capture_start_members_that_ended_are_not_losses() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
     let engine = Engine::discover(&args, &scope, None).expect("an empty cgroup still captures");
@@ -15746,6 +15750,7 @@ fn discover_wires_metrics_without_counter_mode_to_the_remedy_hint() {
             unsafe_requested: false,
             allow_confined_uretprobe: false,
             attach_backend: BackendSelection::default(),
+            count_internal_calls: false,
         };
         let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
         let engine = Engine::discover(&args, &scope, None).expect("an empty cgroup still captures");
@@ -15832,6 +15837,7 @@ fn initial_scan_zombie_member_is_silent_like_a_reaped_exit() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
     let engine = Engine::discover(&args, &scope, None).expect("an uncapped cgroup captures");
@@ -15911,6 +15917,7 @@ fn max_scan_pids_bounds_initial_scan_and_refresh() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
 
@@ -16079,6 +16086,7 @@ fn some_zero_max_scan_pids_clamps_to_default_like_none() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let zero = Engine::discover(&args_with(Some(0)), &scope, None)
         .expect("a zero-capped cgroup still captures");
@@ -16156,6 +16164,7 @@ fn zero_cap_refresh_short_circuits_the_sweep_to_empty() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
 
@@ -16257,6 +16266,7 @@ fn ordinary_over_cap_refresh_performs_no_maps_sweep() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
 
@@ -16813,6 +16823,7 @@ fn retained_views_survive_ordinary_rotation_passes() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
 
@@ -16940,6 +16951,7 @@ fn reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
 
@@ -17153,6 +17165,7 @@ fn reconcile_cursor_advances_incrementally_and_wraps() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
 
@@ -17330,6 +17343,7 @@ fn reconcile_waiter_outside_slice_settles_within_one_sweep() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
 
@@ -17441,6 +17455,7 @@ fn reconcile_quantum_zero_defers_the_whole_slice() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
 
@@ -17576,6 +17591,7 @@ fn refresh_newcomer_zombie_is_silent_like_a_reaped_exit() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
     let mut engine = Engine::discover(&args, &scope, None).expect("an uncapped cgroup captures");
@@ -17669,6 +17685,7 @@ fn refresh_requests_survive_allocation_exhaustion() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
 
@@ -17756,6 +17773,7 @@ fn id_exhaustion_publishes_skip_instead_of_failing() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
 
@@ -18574,7 +18592,7 @@ fn prearm_finish_closes_watches_and_merges_assembly_keys() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         None,
         &crate::metrics::KernelEvidence::default(),
@@ -18626,7 +18644,7 @@ fn finish_prearm_terminal_health(
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &kernel,
@@ -18714,7 +18732,7 @@ fn prearm_scope_identity_refusal_ends_scope_uncertain() {
     engine.finish_prearm_capture(
         &session,
         crate::render::PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -18767,7 +18785,7 @@ fn prearm_link_gaps_refuse_idle() {
     engine.finish_prearm_capture(
         &unlinked,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -18837,7 +18855,7 @@ fn prearm_object_change_detected_after_stop_never_exceeds_first_stop() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(1000),
         &crate::metrics::KernelEvidence::default(),
@@ -18922,7 +18940,7 @@ fn prearm_unknown_first_stop_keeps_end_unknown_after_object_change() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         None,
         &crate::metrics::KernelEvidence::default(),
@@ -18971,7 +18989,7 @@ fn prearm_unknown_first_stop_healthy_watch_ends_unknown() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         None,
         &crate::metrics::KernelEvidence::default(),
@@ -19032,7 +19050,7 @@ fn prearm_unknown_first_stop_preserves_pre_stop_close() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         None,
         &crate::metrics::KernelEvidence::default(),
@@ -19103,7 +19121,7 @@ fn generic_terminal_assembly_discloses_late_discovery_window() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -19330,7 +19348,7 @@ fn prearm_pause_hold_across_window_empties_windows() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -19353,7 +19371,7 @@ fn prearm_pause_hold_gap_keeps_window() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -19377,7 +19395,7 @@ fn prearm_pause_hold_released_before_last_stamp_keeps_window() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -19406,7 +19424,7 @@ fn prearm_pause_hold_missing_clock_keeps_window() {
         engine.finish_prearm_capture(
             &session,
             PrearmWatchEnd::ScopeEnd,
-            &BTreeSet::new(),
+            Some(&BTreeSet::new()),
             &[],
             Some(5000),
             &crate::metrics::KernelEvidence::default(),
@@ -19439,7 +19457,7 @@ fn prearm_pause_hold_unstamped_member_discloses_nothing() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -19465,7 +19483,7 @@ fn prearm_no_pause_hold_keeps_window() {
         engine.finish_prearm_capture(
             &session,
             PrearmWatchEnd::ScopeEnd,
-            &BTreeSet::new(),
+            Some(&BTreeSet::new()),
             &[],
             Some(5000),
             &crate::metrics::KernelEvidence::default(),
@@ -19569,7 +19587,7 @@ fn prearm_pause_hold_late_start_keeps_window() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -19594,7 +19612,7 @@ fn prearm_non_run_scope_with_hold_keeps_window() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -19620,7 +19638,7 @@ fn prearm_pause_hold_post_release_stamp_keeps_window() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -19645,7 +19663,7 @@ fn prearm_release_equal_to_stamp_still_proves() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -19719,7 +19737,7 @@ fn prearm_pause_hold_missing_release_keeps_window() {
     engine.finish_prearm_capture(
         &session,
         PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         Some(5000),
         &crate::metrics::KernelEvidence::default(),
@@ -21219,6 +21237,8 @@ fn evidence_verdict(
         unmatched_returns: 0,
         rv_update_failures: 0,
         abi_refusals: 0,
+        nest_suppressed: 0,
+        nest_untracked: 0,
         cgroup_scope_failures: 0,
         semantic_capture_failures: 0,
         unregistered_mechanisms: 0,
@@ -33289,6 +33309,7 @@ fn newcomer_dead_and_live_arrive_together_dead_silent_live_admitted() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
     let mut engine = Engine::discover(&args, &scope, None).expect("a cgroup captures");
@@ -46128,6 +46149,7 @@ fn capture_start_releases_view_ids_for_members_that_ended_before_scan() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = crate::scope::cgroup(dir.path()).expect("open scope directory");
 
@@ -49716,6 +49738,7 @@ fn named_initial_pin_wait_pends_for_retry_instead_of_terminating_startup() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: crate::attach::BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = Scope::Pid(live_pid);
     let mut engine =
@@ -49896,6 +49919,7 @@ fn named_initial_reserve_deferral_pends_for_retry_instead_of_terminating_startup
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: crate::attach::BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = Scope::Pid(live_pid);
     let mut engine =
@@ -51310,6 +51334,8 @@ fn an_unpinned_entry_skip_is_bounded_in_every_capture_output() {
         unmatched_returns: 0,
         rv_update_failures: 0,
         abi_refusals: 0,
+        nest_suppressed: 0,
+        nest_untracked: 0,
         cgroup_scope_failures: 0,
         semantic_capture_failures: 0,
         unregistered_mechanisms: 0,
@@ -51415,12 +51441,13 @@ fn an_unpinned_entry_skip_is_bounded_in_every_capture_output() {
         render::VersionedEvidence::wrap(&evidence),
         &state,
         &profile_capture,
+        false,
     );
     let metrics_capture = render::CaptureMeta {
         policy: CapturePolicy::AggregateOnly,
         ..profile_capture
     };
-    let metrics = render::json(&[], &evidence, &metrics_capture);
+    let metrics = render::json(&[], &evidence, &metrics_capture, false);
     let trace = trace::evidence_line(&evidence, CapturePolicy::Allowlisted);
 
     for rendered in [
@@ -55103,6 +55130,7 @@ fn system_args(hints: Vec<PathBuf>, max_scan_pids: Option<usize>) -> CaptureArgs
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     }
 }
 
@@ -59494,6 +59522,7 @@ fn e06_cgroup_args(
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     }
 }
 
@@ -93257,6 +93286,7 @@ fn named_pid_race_reports_partial_instead_of_aborting() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = Scope::Pid(pid);
     let engine = Engine::discover(&args, &scope, None).expect("exited pid gaps, not aborts");
@@ -93326,6 +93356,7 @@ fn named_pid_scan_failure_after_exit_gaps_instead_of_aborting() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = Scope::Pid(pid);
     let engine =
@@ -93387,6 +93418,7 @@ fn named_pid_with_live_view_still_discovers() {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let scope = Scope::Pid(pid);
     let engine = Engine::discover(&args, &scope, Some(view)).expect("live pid discovers");
@@ -101234,7 +101266,7 @@ fn learned_terminal_record_publishes_unserviced_file() {
     engine.finish_prearm_capture(
         &session,
         crate::render::PrearmWatchEnd::ScopeEnd,
-        &BTreeSet::new(),
+        Some(&BTreeSet::new()),
         &[],
         None,
         &crate::metrics::KernelEvidence::default(),
@@ -108499,7 +108531,7 @@ const CUSTODY_RECEIVING_CTORS: [(&str, &str, usize, &str); 2] = [
     (
         "SystemScopeChildGuard::new",
         "src/discovery/engine_tests.rs",
-        54962,
+        54989,
         "fn new(child: std::process::Child)",
     ),
     (
@@ -108793,7 +108825,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const EXEMPT: [(&str, usize, usize, &str, &str, &str); 29] = [
         (
             "src/discovery/engine_tests.rs",
-            13152,
+            13155,
             25,
             "std::process::Command::new(sh)",
             "spawn",
@@ -108801,7 +108833,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            46312,
+            46334,
             17,
             "std::process::Command::new(sleep)",
             "parked_sleep_has_a_stable_full_census",
@@ -108809,7 +108841,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            115333,
+            115371,
             22,
             "std::process::Command::new(sh)",
             "owned_tree_watch_exec_restarts_the_backoff_streak",
@@ -108817,7 +108849,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/inventory_workload_tests.rs",
-            346,
+            338,
             17,
             "std::process::Command::new(sh)",
             "workload_fd_deadline_guard_terminates_an_acknowledged_descendant",
@@ -108825,7 +108857,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/inventory_workload_tests.rs",
-            909,
+            901,
             13,
             "std::process::Command::new(sleep)",
             "grow_native_owners_to_257",
@@ -108833,7 +108865,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            20582,
+            20600,
             21,
             "std::process::Command::new(&runner)",
             "spawn_peer",
@@ -108841,7 +108873,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            20873,
+            20891,
             17,
             "std::process::Command::new(&runner)",
             "loaded_seed_provider_with_seed_table",
@@ -108849,7 +108881,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            31123,
+            31143,
             17,
             "std::process::Command::new(&runner)",
             "exit_loader_subject",
@@ -108857,7 +108889,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            26908,
+            26928,
             21,
             "std::process::Command::new(self.dir.path().join(\"tabled-runner\"))",
             "spawn_peer_library",
@@ -108865,7 +108897,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            26980,
+            27000,
             17,
             "std::process::Command::new(&runner)",
             "loaded_tabled_provider",
@@ -108873,7 +108905,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            11030,
+            11033,
             28,
             "std::process::Command::new(&fixtures.mapper)",
             "run_capture",
@@ -108881,7 +108913,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            11037,
+            11040,
             27,
             "std::process::Command::new(&fixtures.plain)",
             "run_capture",
@@ -108889,7 +108921,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            11043,
+            11046,
             30,
             "std::process::Command::new(&fixtures.threaded)",
             "run_capture",
@@ -108897,7 +108929,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/inventory_workload_tests.rs",
-            57,
+            59,
             17,
             "Command::new(std::env::current_exe().unwrap())",
             "run_workload_worker",
@@ -108921,7 +108953,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            10238,
+            10240,
             21,
             "std::process::Command::new(sleep)",
             "exit_mapping_spawn_guards_reap_dropped_children",
@@ -108929,7 +108961,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            10300,
+            10302,
             21,
             "std::process::Command::new(sleep)",
             "exit_mapping_children_guard_reaps_remainder_after_mid_reap_panic",
@@ -108937,7 +108969,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            15776,
+            15781,
             17,
             "std::process::Command::new(sleep)",
             "initial_scan_zombie_member_is_silent_like_a_reaped_exit",
@@ -108945,7 +108977,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            15875,
+            15881,
             17,
             "std::process::Command::new(sleep)",
             "max_scan_pids_bounds_initial_scan_and_refresh",
@@ -108953,7 +108985,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            16120,
+            16128,
             17,
             "std::process::Command::new(sleep)",
             "zero_cap_refresh_short_circuits_the_sweep_to_empty",
@@ -108961,7 +108993,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            16221,
+            16230,
             17,
             "std::process::Command::new(sleep)",
             "ordinary_over_cap_refresh_performs_no_maps_sweep",
@@ -108969,7 +109001,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            16903,
+            16914,
             17,
             "std::process::Command::new(sleep)",
             "reconcile_pass_rereads_maps_rarity_selects_and_advances_cursor",
@@ -108977,7 +109009,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17293,
+            17306,
             17,
             "std::process::Command::new(sleep)",
             "reconcile_waiter_outside_slice_settles_within_one_sweep",
@@ -108985,7 +109017,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17405,
+            17419,
             17,
             "std::process::Command::new(sleep)",
             "reconcile_quantum_zero_defers_the_whole_slice",
@@ -108993,7 +109025,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17537,
+            17552,
             17,
             "std::process::Command::new(sleep)",
             "refresh_newcomer_zombie_is_silent_like_a_reaped_exit",
@@ -109001,7 +109033,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            17632,
+            17648,
             17,
             "std::process::Command::new(sleep)",
             "refresh_requests_survive_allocation_exhaustion",
@@ -109009,7 +109041,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            69731,
+            69760,
             9,
             "std::process::Command::new(sleep)",
             "peer_census_alignment_respawns_a_mismatched_peer",
@@ -109017,7 +109049,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            33247,
+            33267,
             17,
             "std::process::Command::new(sleep)",
             "newcomer_dead_and_live_arrive_together_dead_silent_live_admitted",
@@ -109032,7 +109064,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const TRANSFER: [(&str, usize, usize, &str, &str, &str); 7] = [
         (
             "src/discovery/engine_tests.rs",
-            23668,
+            23688,
             19,
             "forget:self",
             "into_inner",
@@ -109040,7 +109072,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            35467,
+            35488,
             19,
             "forget:child",
             "fd_inheritor_dies_with_spawning_thread",
@@ -109048,7 +109080,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40292,
+            40313,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_keeping_a_grouped_slot_deactivates_it",
@@ -109056,7 +109088,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40397,
+            40418,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_closes_over_the_disturbed_group_only",
@@ -109064,7 +109096,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40486,
+            40507,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_retiring_nothing_keeps_every_grouped_slot",
@@ -109072,7 +109104,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            47415,
+            47437,
             19,
             "swap:&mut survivor",
             "a_foreign_exit_during_arming_requests_the_newcomer_it_left_unarmed",
@@ -109080,14 +109112,14 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            58303,
+            58331,
             23,
             "manuallydrop:first",
             "review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan",
             "non-Child: provider module struct; the moved-out dir guard keeps its Drop, no double dlclose",
         ),
     ];
-    let files: [(&str, &str); 7] = [
+    let files: [(&str, &str); 8] = [
         (
             "src/discovery/engine_tests.rs",
             include_str!("engine_tests.rs"),
@@ -109095,6 +109127,12 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         (
             "src/discovery/exit_proof_tests.rs",
             crate::test_support::split_sources::read("src/discovery/exit_proof_tests.rs"),
+        ),
+        (
+            "src/discovery/engine_tests/exe_generation_tail.rs",
+            crate::test_support::split_sources::read(
+                "src/discovery/engine_tests/exe_generation_tail.rs",
+            ),
         ),
         (
             "src/discovery/async_global_tests.rs",
@@ -109117,7 +109155,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
             crate::test_support::split_sources::read("src/discovery/inventory_workload_tests.rs"),
         ),
     ];
-    assert_eq!(files.len(), 7, "the lane touches 7 test files");
+    assert_eq!(files.len(), 8, "the lane touches 8 test files");
     let mut bare: Vec<(String, usize, usize, String)> = Vec::new();
     let mut transfer_bare: Vec<(String, usize, usize, String)> = Vec::new();
     let mut transfer_unrowable: Vec<(String, usize, usize, String)> = Vec::new();
@@ -109176,35 +109214,35 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     assert_eq!(
         received,
         [
-            ("src/discovery/engine_tests.rs".to_string(), 23811),
-            ("src/discovery/engine_tests.rs".to_string(), 34879),
-            ("src/discovery/engine_tests.rs".to_string(), 34897),
-            ("src/discovery/engine_tests.rs".to_string(), 82662),
-            ("src/discovery/engine_tests.rs".to_string(), 83135),
-            ("src/discovery/engine_tests.rs".to_string(), 83226),
-            ("src/discovery/engine_tests.rs".to_string(), 83406),
-            ("src/discovery/engine_tests.rs".to_string(), 83729),
-            ("src/discovery/engine_tests.rs".to_string(), 83763),
-            ("src/discovery/engine_tests.rs".to_string(), 84118),
-            ("src/discovery/engine_tests.rs".to_string(), 84430),
-            ("src/discovery/engine_tests.rs".to_string(), 84516),
-            ("src/discovery/engine_tests.rs".to_string(), 84590),
-            ("src/discovery/engine_tests.rs".to_string(), 84624),
-            ("src/discovery/engine_tests.rs".to_string(), 84755),
-            ("src/discovery/engine_tests.rs".to_string(), 85449),
-            ("src/discovery/engine_tests.rs".to_string(), 85803),
-            ("src/discovery/engine_tests.rs".to_string(), 86396),
-            ("src/discovery/engine_tests.rs".to_string(), 86652),
-            ("src/discovery/engine_tests.rs".to_string(), 87204),
-            ("src/discovery/engine_tests.rs".to_string(), 87895),
-            ("src/discovery/engine_tests.rs".to_string(), 89049),
+            ("src/discovery/engine_tests.rs".to_string(), 23831),
+            ("src/discovery/engine_tests.rs".to_string(), 34900),
+            ("src/discovery/engine_tests.rs".to_string(), 34918),
+            ("src/discovery/engine_tests.rs".to_string(), 82691),
+            ("src/discovery/engine_tests.rs".to_string(), 83164),
+            ("src/discovery/engine_tests.rs".to_string(), 83255),
+            ("src/discovery/engine_tests.rs".to_string(), 83435),
+            ("src/discovery/engine_tests.rs".to_string(), 83758),
+            ("src/discovery/engine_tests.rs".to_string(), 83792),
+            ("src/discovery/engine_tests.rs".to_string(), 84147),
+            ("src/discovery/engine_tests.rs".to_string(), 84459),
+            ("src/discovery/engine_tests.rs".to_string(), 84545),
+            ("src/discovery/engine_tests.rs".to_string(), 84619),
+            ("src/discovery/engine_tests.rs".to_string(), 84653),
+            ("src/discovery/engine_tests.rs".to_string(), 84784),
+            ("src/discovery/engine_tests.rs".to_string(), 85478),
+            ("src/discovery/engine_tests.rs".to_string(), 85832),
+            ("src/discovery/engine_tests.rs".to_string(), 86425),
+            ("src/discovery/engine_tests.rs".to_string(), 86681),
+            ("src/discovery/engine_tests.rs".to_string(), 87233),
+            ("src/discovery/engine_tests.rs".to_string(), 87924),
+            ("src/discovery/engine_tests.rs".to_string(), 89078),
         ],
         "unexpected received-transfer set: {received:?}"
     );
     // Exactly one release definition exists, at its pinned site.
     assert_eq!(
         transfer_defs,
-        [("src/discovery/engine_tests.rs".to_string(), 23663)],
+        [("src/discovery/engine_tests.rs".to_string(), 23683)],
         "unexpected release-definition set: {transfer_defs:?}"
     );
     // Each allowlisted constructor is defined where its entry says.
@@ -109228,20 +109266,20 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     assert_eq!(
         splits,
         [
-            ("src/discovery/engine_tests.rs".to_string(), 23282),
-            ("src/discovery/engine_tests.rs".to_string(), 23293),
-            ("src/discovery/engine_tests.rs".to_string(), 23643),
-            ("src/discovery/engine_tests.rs".to_string(), 61604),
+            ("src/discovery/engine_tests.rs".to_string(), 23302),
+            ("src/discovery/engine_tests.rs".to_string(), 23313),
+            ("src/discovery/engine_tests.rs".to_string(), 23663),
+            ("src/discovery/engine_tests.rs".to_string(), 61633),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 104),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 378),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 878),
             (
                 "src/discovery/inventory_workload_tests.rs".to_string(),
-                1986
+                1979
             ),
             (
                 "src/discovery/inventory_workload_tests.rs".to_string(),
-                2002
+                1995
             ),
         ],
         "unexpected split-half configuration: {splits:?}"
@@ -109254,14 +109292,14 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const SPLIT_GUARDS: [(&str, usize, &str, usize, &[&str]); 5] = [
         (
             "src/discovery/engine_tests.rs",
-            23293,
+            23313,
             "child: Some(child),",
             12,
             &[],
         ),
         (
             "src/discovery/engine_tests.rs",
-            23643,
+            23663,
             "child: Some(child),",
             6,
             &[],
@@ -109286,7 +109324,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/inventory_workload_tests.rs",
-            2002,
+            1995,
             "ChildReaper(child);",
             8,
             &["wait_for("],
@@ -129544,100 +129582,6 @@ fn metrics_keeps_the_v072_gone_rule_and_holds_no_record() {
     drop(live);
 }
 
-/// The executable is never sampled from a group already in its final
-/// exit at scan start, and a failed later sample keeps the earlier path.
-#[test]
-fn the_executable_sample_skips_ending_groups_and_keeps_a_good_path() {
-    let child = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
-    let pid = child.pid();
-    let view = ProcessView::open(ProcessViewId(9601), pid).unwrap();
-    FORCE_ENDING_AT_SCAN_START.with(|force| force.set(true));
-    let mut budget = CaptureWorkBudget::default();
-    let _ = scan_and_pin_with(
-        &view,
-        &[],
-        &HookRegistry::builtin(),
-        &mut budget,
-        &mut DiscoveryCounters::default(),
-        false,
-        &mut crate::timing::StageTimings::default(),
-        &mut TeardownDeferralBudget::new(),
-        None,
-        |request, view, budget| {
-            crate::discovery::scan::scan_with_wrapped_mem_failure_for_test(
-                request,
-                view,
-                budget,
-                "opening retained proc member: No such file or directory (os error 2)",
-            )
-        },
-        None,
-        crate::discovery::handle_table::Filing::Untracked,
-    );
-    FORCE_ENDING_AT_SCAN_START.with(|force| force.set(false));
-    assert_eq!(view.sampled_exe(), None, "an ending group is never sampled");
-
-    view.sample_exe();
-    let sampled = view.sampled_exe();
-    assert!(
-        matches!(&sampled, Some(Some(path)) if path.starts_with('/')),
-        "{sampled:?}"
-    );
-    let mut child = child;
-    child.inner_mut().kill().unwrap();
-    child.inner_mut().wait().unwrap();
-    view.sample_exe();
-    assert_eq!(
-        view.sampled_exe(),
-        sampled,
-        "a failed resample keeps the path"
-    );
-
-    drop(child);
-
-    // Never read successfully: the typed unreadable unknown.
-    let mut late = ParkedSleep::spawn_parked(std::process::Command::new("sleep").arg("600"));
-    let late_view = ProcessView::open(ProcessViewId(9602), late.pid()).unwrap();
-    late.inner_mut().kill().unwrap();
-    late.inner_mut().wait().unwrap();
-    late_view.sample_exe();
-    assert_eq!(late_view.sampled_exe(), Some(None));
-    drop(late);
-}
-
-/// Each executable state maps to its typed evidence: a sampled path, a
-/// failed sample (`unreadable`) and no sample (`not_retained`).
-#[test]
-fn exit_rescan_executable_states_publish_typed() {
-    use crate::discovery::exit_rescan::ExitRescan;
-    let mut engine = Engine::empty();
-    for (pid, executable) in [
-        (801, Some(Some("/usr/lib/firefox/firefox-bin".to_string()))),
-        (802, Some(None)),
-        (803, None),
-    ] {
-        engine.budget.exit_rescans_mut().hold(
-            ExitRescan::new(ProcessViewId(pid), pid, 1, Some(5), true, None)
-                .with_executable(executable),
-        );
-    }
-    engine.settle_exit_rescans(Vec::new());
-    let list = engine.exit_rescan_evidence().list;
-    assert_eq!(list.len(), 3);
-    assert_eq!(
-        (list[0].executable.as_deref(), list[0].executable_unknown),
-        (Some("/usr/lib/firefox/firefox-bin"), None)
-    );
-    assert_eq!(
-        (list[1].executable.as_deref(), list[1].executable_unknown),
-        (None, Some(render::EXIT_RESCAN_EXECUTABLE_UNREADABLE))
-    );
-    assert_eq!(
-        (list[2].executable.as_deref(), list[2].executable_unknown),
-        (None, Some(render::EXIT_RESCAN_EXECUTABLE_NOT_RETAINED))
-    );
-}
-
 /// The removal seam decides a held record by the retiring view's own
 /// whole-group proof: a reaped group proves (latch clears), a live one
 /// stays unproven (latch kept, named).
@@ -129684,3 +129628,6 @@ fn removal_settles_a_held_record_by_the_views_exit_proof() {
     assert_eq!(alive.scan_unavailable_now(), Some("gone"));
     drop(live_child);
 }
+
+#[path = "engine_tests/prearm_health.rs"]
+mod prearm_health;

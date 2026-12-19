@@ -5492,7 +5492,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn coordinator() -> InventoryCoordinator<OsProcessSource> {
+    pub(super) fn coordinator() -> InventoryCoordinator<OsProcessSource> {
         InventoryCoordinator::new(
             Scope::Pid(std::process::id()),
             HookRegistry::builtin(),
@@ -6168,8 +6168,8 @@ pub(crate) mod tests {
     /// Pre-arm activation fixture: a real provider .so exporting two
     /// standard-name functions (proved) and defining one standard-name data
     /// word (no export under ruling A: in neither list, never attached).
-    fn prearm_provider_with_proved_exports(dir: &std::path::Path, name: &str) -> PathBuf {
-        let src = dir.join(format!("{name}.c"));
+    pub(super) fn prearm_provider_with_proved_exports(d: &std::path::Path, name: &str) -> PathBuf {
+        let src = d.join(format!("{name}.c"));
         std::fs::write(
             &src,
             "unsigned long C_Initialize(void *p){(void)p;return 0;}\n\
@@ -6177,7 +6177,7 @@ pub(crate) mod tests {
              unsigned long C_Finalize = 1;\n",
         )
         .unwrap();
-        let so = dir.join(format!("{name}.so"));
+        let so = d.join(format!("{name}.so"));
         assert!(
             std::process::Command::new("gcc")
                 .args(["-shared", "-fPIC", "-o"])
@@ -6190,7 +6190,7 @@ pub(crate) mod tests {
         so
     }
 
-    fn pin_prearm_proved_for_test(
+    pub(super) fn pin_prearm_proved_for_test(
         paths: &[PathBuf],
     ) -> crate::discovery::identity::PrearmProvedPinning {
         crate::discovery::identity::pin_prearm_proved_in_views_with_budget(

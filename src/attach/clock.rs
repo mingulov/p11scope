@@ -86,6 +86,11 @@ impl Session {
         self.attach_mono_ns = monotonic_ns();
     }
 
+    /// Retained `SLOT_OBJECT` publication failures (userspace state).
+    pub(crate) fn slot_object_failures(&self) -> u64 {
+        self.slot_object_failures
+    }
+
     /// The attach-completion stamp, if the session reached its loop.
     pub(crate) fn attach_mono_ns(&self) -> Option<u64> {
         self.attach_mono_ns

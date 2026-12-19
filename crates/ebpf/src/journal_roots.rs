@@ -580,10 +580,12 @@ pub(super) mod program {
     #[cfg(not(feature = "stub-object-attributes"))]
     use p11scope_ebpf_common::evidence_table::length_entry_descriptor;
     use p11scope_ebpf_common::evidence_table::{
-        LENGTH_KIND_SCELL, length_entry_fetch_mask, length_kind_for_descriptor,
+        LENGTH_KIND_SCELL, length_endpoint_kind, length_entry_fetch_mask,
+        length_kind_for_descriptor, length_relay_kind_for_descriptor, length_relay_source,
     };
     use p11scope_ebpf_common::object_flow::{
-        EvidenceStart, LengthReturnVerdict, adapter_length_entry, adapter_length_return,
+        EV_FLAG_RELAY_PENDING, EvidenceStart, LengthReturnVerdict, adapter_length_entry,
+        adapter_length_return, relay_fill, relay_pending_row, relay_row_relayed,
     };
     use p11scope_ebpf_common::object_journal::{JournalEndLength, length_trailer_for_verdict};
     use p11scope_ebpf_common::{EVIDENCE_LENGTH_INSERT_FAILURES, EVIDENCE_LENGTH_STASH_MISMATCHES};
@@ -633,9 +635,80 @@ pub(super) mod program {
             // and the call still counts without length evidence.
             let descriptor = length_entry_descriptor(completed.descriptor, completed.switched != 0);
             stash_length_entry(&ctx, &completed.key, descriptor, layout);
+        } else if completed.completed == 2 && completed.reserved == 0 {
+            // Length relay token: this call was suppressed as internal
+            // to its counted same-object outer (no BEGIN, no START);
+            // only its signature-length snapshot moves to the outer's
+            // pending row, keyed by the outer's slot.
+            let layout = match completed.layout {
+                1 => LinuxLayout::Lp64,
+                2 => LinuxLayout::Ilp32,
+                _ => {
+                    stop_gate_leave();
+                    return 0;
+                }
+            };
+            let ctx = ProbeContext::new(regs);
+            relay_length_entry(&ctx, &completed.key, completed.descriptor, layout);
         }
         stop_gate_leave();
         0
+    }
+
+    /// Fill a relay outer's pending row (keyed by the outer's START
+    /// key) from one suppressed nested inner's own V-snapshot: the
+    /// inner's approved signature-length scalar, fetched under its own
+    /// entry-fetch mask exactly as its own length entry would, bound
+    /// to the outer's START stamp. Only a pending row fills (the
+    /// first accepted fill wins, a refused fill leaves it pending);
+    /// any other row, a missing row, a refused fetch or a non-source
+    /// descriptor changes nothing. Outlined like
+    /// [`stash_length_entry`].
+    #[cfg_attr(feature = "stub-object-attributes", allow(dead_code))]
+    #[inline(never)]
+    fn relay_length_entry(
+        ctx: &ProbeContext,
+        key: &StartKey,
+        descriptor: u32,
+        layout: LinuxLayout,
+    ) {
+        if !length_relay_source(descriptor) {
+            return;
+        }
+        let Some(row) = EVIDENCE_START.get_ptr_mut(key) else {
+            return;
+        };
+        // SAFETY: the live map row, copied out before any helper.
+        let mut pending = unsafe { *row };
+        if pending.ev_flags != EV_FLAG_RELAY_PENDING {
+            return;
+        }
+        let mask = length_entry_fetch_mask(descriptor);
+        let mut words = [0u64; 7];
+        let mut present: u8 = 0;
+        acquire_length_entry_args!(arg_u64, ctx, layout, mask, words, present);
+        let mut fetch = |index: u8| {
+            if index < 7 && present & (1 << index) != 0 {
+                Some(words[index as usize])
+            } else {
+                None
+            }
+        };
+        let mut inner = EvidenceStart::default();
+        if !adapter_length_entry(
+            &mut inner,
+            descriptor,
+            layout,
+            pending.ev_ts_ns,
+            &mut fetch,
+            BpfReader,
+        ) {
+            return;
+        }
+        if relay_fill(&mut pending, &inner) {
+            // SAFETY: the same live map row; one whole-row store.
+            unsafe { *row = pending };
+        }
     }
 
     /// Run the length entry adapter and bind the stash row: insert on
@@ -667,6 +740,20 @@ pub(super) mod program {
         // deletes any stale row without touching target memory.
         let mask = length_entry_fetch_mask(descriptor);
         if mask == 0 {
+            // A relay outer (no position of its own) opens a pending
+            // row instead: no fetch, no read, only the START stamp
+            // and layout its nested inner's relay binds to.
+            let mut row = EvidenceStart::default();
+            if length_relay_kind_for_descriptor(descriptor).is_some() {
+                let start_ts_ns =
+                    unsafe { p11_owner_start_get(key, 0).as_ref() }.map(|start| start.ts_ns);
+                if relay_pending_row(&mut row, descriptor, layout, start_ts_ns.unwrap_or(0)) {
+                    if EVIDENCE_START.insert(key, &row, 0).is_err() {
+                        bump_evidence(EVIDENCE_LENGTH_INSERT_FAILURES);
+                    }
+                    return;
+                }
+            }
             let _ = EVIDENCE_START.remove(key);
             return;
         }
@@ -720,7 +807,9 @@ pub(super) mod program {
         // misrouted endpoint degrades to the base flow with a valid base
         // END instead of losing the completion.
         let descriptor = cookie_descriptor(cookie_of(&ctx));
-        if length_kind_for_descriptor(descriptor).is_none() {
+        if length_kind_for_descriptor(descriptor).is_none()
+            && !relay_return_relayed(&ctx, descriptor)
+        {
             let rc = p11_return_impl::<true, false>(ctx);
             stop_gate_leave();
             return rc;
@@ -728,6 +817,39 @@ pub(super) mod program {
         let rc = p11_return_impl::<true, true>(ctx);
         stop_gate_leave();
         rc
+    }
+
+    /// Relay outer return dispatch: a relay outer whose row a nested
+    /// inner filled takes the length path (its END carries the relayed
+    /// V-scalar); a still-pending row is removed here and the call
+    /// completes in the base form, exactly like a non-nested call at a
+    /// kindless endpoint (no length evidence, no trailer). Every other
+    /// descriptor answers false without a lookup. Keyed by the
+    /// returning link's slot (the outer's own START key). Residual: a
+    /// same-slot recursive relay outer (suppressed) returning before
+    /// its counted outer's nested inner removes that outer's pending
+    /// row, and the outer then completes unsized, as without the
+    /// relay.
+    #[cfg_attr(feature = "stub-object-attributes", allow(dead_code))]
+    #[inline(never)]
+    fn relay_return_relayed(ctx: &RetProbeContext, descriptor: u32) -> bool {
+        if length_relay_kind_for_descriptor(descriptor).is_none() {
+            return false;
+        }
+        let key = StartKey {
+            pid_tgid: helpers::bpf_get_current_pid_tgid(),
+            slot: cookie_slot(cookie_of(ctx)),
+            _pad: 0,
+        };
+        let Some(row) = EVIDENCE_START.get_ptr(&key) else {
+            return false;
+        };
+        // SAFETY: the live map row, read in place.
+        if relay_row_relayed(unsafe { &*row }) {
+            return true;
+        }
+        let _ = EVIDENCE_START.remove(&key);
+        false
     }
 
     /// Resolve the length trailer for one return: copy the stash row and
@@ -752,7 +874,7 @@ pub(super) mod program {
         let stash = EVIDENCE_START.get_ptr(key).map(|row| unsafe { *row });
         let _ = EVIDENCE_START.remove(key);
         let descriptor = cookie_descriptor(cookie_of(ctx));
-        let kind = length_kind_for_descriptor(descriptor).unwrap_or(LENGTH_KIND_SCELL);
+        let kind = length_endpoint_kind(descriptor).unwrap_or(LENGTH_KIND_SCELL);
         let Some(stash) = stash else {
             return length_trailer_for_verdict(kind, LengthReturnVerdict::Unavailable);
         };

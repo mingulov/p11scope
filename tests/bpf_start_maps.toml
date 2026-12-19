@@ -108,6 +108,13 @@ covers = ["return"]
 [[map.link]]
 kind = "delete"
 file = "journal_roots.rs"
+function = "program::relay_return_relayed"
+role = "return discards a pending outer length row when no nested source filled it"
+covers = ["return"]
+
+[[map.link]]
+kind = "delete"
+file = "journal_roots.rs"
 function = "program::stash_length_entry"
 role = "entry hygiene: delete stale rows on mask-zero and adapter-refusal paths before insert"
 covers = ["entry"]
@@ -204,6 +211,13 @@ kind = "delete"
 file = "journal_roots.rs"
 function = "program::length_trailer_for_return"
 key = "key"
+
+[[op]]
+map = "EVIDENCE_START"
+kind = "delete"
+file = "journal_roots.rs"
+function = "program::relay_return_relayed"
+key = "&key"
 
 [[op]]
 map = "EVIDENCE_START"

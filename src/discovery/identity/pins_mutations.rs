@@ -33,6 +33,12 @@ impl PinnedObjects {
     /// `last_ok_ns` only for objects never seen changed, and the first
     /// detection's bracket stays, so both paths agree on the evidence.
     pub fn check_unchanged(&self) -> Result<bool, String> {
+        #[cfg(test)]
+        for (id, entry) in &self.by_id {
+            if let Some(fault) = super::pin_check_fault_test::take(*id) {
+                return Err(format!("{}: {fault}", entry.path));
+            }
+        }
         for entry in self.by_id.values() {
             let before = crate::attach::monotonic_ns();
             if pin_of(&entry.file).map_err(|e| format!("{}: {e}", entry.path))? != entry.pin {
@@ -83,6 +89,10 @@ impl PinnedObjects {
             .ok_or_else(|| format!("object {id:?} is not pinned"))?;
         if entry.changed.get() {
             return Ok(false);
+        }
+        #[cfg(test)]
+        if let Some(fault) = super::pin_check_fault_test::take(id) {
+            return Err(format!("{}: {fault}", entry.path));
         }
         // Clock reads bracket the verification: last-ok can only understate
         // the proven-ok instant, detection can only overstate the change.

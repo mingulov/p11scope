@@ -467,7 +467,7 @@ live = true
 state = "mirrored"
 
 [[mirrors]]
-old_file = "src/render.rs"
+old_file = "src/render/evidence_impl.rs"
 item = "Evidence::gap_classes"
 live = true
 state = "mirrored"

@@ -245,7 +245,10 @@
         "branch": "witness_keep_proof_withheld",
         "cell": "privileged_profile_pid_prearm_clean_exact_counts",
         "counts": "exact",
-        "ended_by": "health_loss",
+        "ended_by_one_of": [
+          "health_loss",
+          "scope_uncertain"
+        ],
         "sources": [
           "prearm"
         ],
@@ -255,7 +258,7 @@
       },
       "lane": "task/v072-c16",
       "mode": "intermittent",
-      "reason": "under heavy host load the prearm witness rarely keeps its verdict and withholds the no-unobserved-windows proof after a zero-length health_loss watch; call counts stay exact (pre-existing: v0.7.1 behaves the same)",
+      "reason": "under heavy host load the prearm witness rarely keeps its verdict and withholds the no-unobserved-windows proof after a zero-length health_loss or scope_uncertain watch; call counts stay exact (pre-existing: v0.7.1 behaves the same)",
       "last_green_sha": "ff2c1a8e36d1bc83be658efb0cf7bc84e74ce437",
       "since": "v0.7.1",
       "evidence": "spark-v072-ci-red-prearm-repro.report.md"

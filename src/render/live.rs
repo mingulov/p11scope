@@ -391,8 +391,9 @@ pub(crate) fn live_snapshot_scoped(
     caller: Option<&CaptureCaller>,
     sessions: &crate::semantics::SessionStats,
     logins: &BTreeMap<u32, u64>,
+    count_internal: bool,
 ) -> String {
-    let mut frame = live_scoped_with_caller(
+    let mut frame = live_scoped_with_caller_and_internal(
         snapshot.reports(),
         ev,
         elapsed,
@@ -405,6 +406,7 @@ pub(crate) fn live_snapshot_scoped(
         crate::cli::text_verbosity(),
         sessions,
         logins,
+        count_internal,
     );
     if let Some(summary) = snapshot.counter_summary() {
         // Concise frames end with the `-v` hint: the counter block reads
@@ -491,8 +493,43 @@ pub fn live_scoped_with_caller(
     sessions: &crate::semantics::SessionStats,
     logins: &BTreeMap<u32, u64>,
 ) -> String {
-    let frame = live_scoped_with_verbosity_and_sessions(
-        reports, ev, elapsed, module, mode, policy, scope, mechanisms, verbosity, sessions, logins,
+    live_scoped_with_caller_and_internal(
+        reports, ev, elapsed, module, mode, policy, scope, mechanisms, caller, verbosity, sessions,
+        logins, false,
+    )
+}
+
+/// [`live_scoped_with_caller`] with the internal-calls display for
+/// `--count-internal-calls` captures.
+#[allow(clippy::too_many_arguments)] // Render seam: the internal flag joins the frame inputs.
+pub fn live_scoped_with_caller_and_internal(
+    reports: &[SlotReport],
+    ev: &Evidence,
+    elapsed: Duration,
+    module: &str,
+    mode: &str,
+    policy: CapturePolicy,
+    scope: &str,
+    mechanisms: &BTreeMap<u64, MechStat>,
+    caller: Option<&CaptureCaller>,
+    verbosity: crate::cli::TextVerbosity,
+    sessions: &crate::semantics::SessionStats,
+    logins: &BTreeMap<u32, u64>,
+    count_internal: bool,
+) -> String {
+    let frame = live_scoped_with_internal(
+        reports,
+        ev,
+        elapsed,
+        module,
+        mode,
+        policy,
+        scope,
+        mechanisms,
+        verbosity,
+        sessions,
+        logins,
+        count_internal,
     );
     let Some(line) = caller_text_line(caller) else {
         return frame;
@@ -639,6 +676,31 @@ pub fn live_scoped_with_verbosity_and_sessions(
     sessions: &crate::semantics::SessionStats,
     logins: &BTreeMap<u32, u64>,
 ) -> String {
+    live_scoped_with_internal(
+        reports, ev, elapsed, module, mode, policy, scope, mechanisms, verbosity, sessions, logins,
+        false,
+    )
+}
+
+/// [`live_scoped_with_verbosity_and_sessions`] with the internal-calls
+/// display: with the option, rows with only internal calls appear and
+/// an INTERNAL column breaks them down; without it the coverage area
+/// names any excluded total instead.
+#[allow(clippy::too_many_arguments)] // Render seam: the internal flag joins the frame inputs.
+pub fn live_scoped_with_internal(
+    reports: &[SlotReport],
+    ev: &Evidence,
+    elapsed: Duration,
+    module: &str,
+    mode: &str,
+    policy: CapturePolicy,
+    scope: &str,
+    mechanisms: &BTreeMap<u64, MechStat>,
+    verbosity: crate::cli::TextVerbosity,
+    sessions: &crate::semantics::SessionStats,
+    logins: &BTreeMap<u32, u64>,
+    count_internal: bool,
+) -> String {
     let mut s = String::new();
     // Concise states the scope once, in the header; the privacy mode
     // is verbose detail.
@@ -657,7 +719,13 @@ pub fn live_scoped_with_verbosity_and_sessions(
         privacy,
         escape_controls(module),
     ));
-    s.push_str(&scope_summary_with_verbosity(scope, reports, ev, verbosity));
+    s.push_str(&scope_summary_with_verbosity_and_internal(
+        scope,
+        reports,
+        ev,
+        verbosity,
+        count_internal,
+    ));
     if let Some(refusal) = pause_refusal_line(ev) {
         s.push_str(&refusal);
         s.push('\n');
@@ -667,7 +735,7 @@ pub fn live_scoped_with_verbosity_and_sessions(
     }
     let mut rows: Vec<&SlotReport> = reports
         .iter()
-        .filter(|r| r.calls > 0 || r.in_flight > 0)
+        .filter(|r| r.calls > 0 || r.in_flight > 0 || (count_internal && r.internal_calls > 0))
         .collect();
     rows.sort_by(|a, b| b.calls.cmp(&a.calls).then(a.names.cmp(&b.names)));
     // No table at all when nothing was called — neither legends nor
@@ -675,6 +743,9 @@ pub fn live_scoped_with_verbosity_and_sessions(
     if !rows.is_empty() {
         s.push_str("CALLS = completed calls; ERR = returned errors; IN-FLIGHT = entries without an observed return.\n");
         s.push_str("Latency units: ns/us/ms/s (microseconds shown as us); ~ = log2-bucket approximation, lower bound.\n");
+        if count_internal {
+            s.push_str("INTERNAL = suppressed same-provider calls (--count-internal-calls); never in CALLS.\n");
+        }
         let forwarding = forwarding_module_ids(ev, reports);
         // The name field fits the longest rendered name in this frame (min 28),
         // so marked rows keep the columns aligned without fixed padding.
@@ -701,7 +772,7 @@ pub fn live_scoped_with_verbosity_and_sessions(
             .unwrap_or(0)
             .max(28);
         s.push_str(&format!(
-            "{:<w$} {:<16} {:>8} {:>6} {:>9} {:>9} {:>9} {:>9}\n",
+            "{:<w$} {:<16} {:>8} {:>6} {:>9} {:>9} {:>9} {:>9}{}\n",
             "FUNCTION",
             "PROVIDER",
             "CALLS",
@@ -710,6 +781,7 @@ pub fn live_scoped_with_verbosity_and_sessions(
             "p95~",
             "p99~",
             "IN-FLIGHT",
+            if count_internal { " INTERNAL" } else { "" },
             w = width
         ));
         for (name, r) in &rendered {
@@ -723,7 +795,7 @@ pub fn live_scoped_with_verbosity_and_sessions(
                 [None; 3]
             };
             s.push_str(&format!(
-                "{:<w$} {:<16} {:>8} {:>6} {:>9} {:>9} {:>9} {:>9}\n",
+                "{:<w$} {:<16} {:>8} {:>6} {:>9} {:>9} {:>9} {:>9}{}\n",
                 name,
                 provider_cell(r, &ev.discovery.modules),
                 r.calls,
@@ -732,6 +804,11 @@ pub fn live_scoped_with_verbosity_and_sessions(
                 fmt_ns(percentiles[1]),
                 fmt_ns(percentiles[2]),
                 r.in_flight,
+                if count_internal {
+                    format!(" {:>8}", r.internal_calls)
+                } else {
+                    String::new()
+                },
                 w = width
             ));
         }

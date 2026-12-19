@@ -384,6 +384,11 @@ pub(super) fn cause_fragments(
                 "unexpected probe hit refused",
                 "unexpected probe hits refused",
             ),
+            "nest_untracked" => count(
+                ev.nest_untracked,
+                "untracked nesting gap",
+                "untracked nesting gaps",
+            ),
             "malformed_records" => count(
                 ev.malformed_records,
                 "unreadable kernel record",

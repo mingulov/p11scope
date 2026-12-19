@@ -87,6 +87,7 @@ fn slot_report(calls: u64, in_flight: u64) -> SlotReport {
         max_ns: 0,
         buckets: [0; LATENCY_BUCKETS],
         rv_counts: Default::default(),
+        internal_calls: 0,
     }
 }
 
@@ -203,7 +204,7 @@ fn render_lossless_u64_parity_across_lanes() {
         let capture = capture_meta();
         let mut metrics_ev = clean_evidence();
         metrics_ev.verdict_with_selection(false);
-        let metrics = json(&[slot_report(value, 0)], &metrics_ev, &capture);
+        let metrics = json(&[slot_report(value, 0)], &metrics_ev, &capture, false);
         assert_lossless_u64_json(&metrics["functions"][0]["calls"], value);
 
         // Profile JSON: the same report through `profile_json`.
@@ -214,6 +215,7 @@ fn render_lossless_u64_parity_across_lanes() {
             VersionedEvidence::wrap(&profile_ev),
             &empty_state(),
             &capture,
+            false,
         );
         assert_lossless_u64_json(&profile["functions"][0]["calls"], value);
 
@@ -307,7 +309,7 @@ fn render_missing_return_stays_partial_everywhere() {
     let mut metrics_ev = clean_evidence();
     metrics_ev.in_flight_at_end = 1;
     metrics_ev.verdict_with_selection(false);
-    let metrics = json(&reports, &metrics_ev, &capture);
+    let metrics = json(&reports, &metrics_ev, &capture, false);
     assert_missing_return_form(&metrics["evidence"], "metrics");
     assert_eq!(metrics["functions"][0]["in_flight"], 1);
 
@@ -320,6 +322,7 @@ fn render_missing_return_stays_partial_everywhere() {
         VersionedEvidence::wrap(&profile_ev),
         &empty_state(),
         &capture,
+        false,
     );
     assert_missing_return_form(&profile["evidence"], "profile");
     assert_eq!(profile["functions"][0]["in_flight"], 1);
@@ -581,7 +584,7 @@ fn schema_identifiers_versioned_separately_from_product() {
 
     let mut metrics_ev = clean_evidence();
     metrics_ev.verdict_with_selection(false);
-    let metrics = json(&reports, &metrics_ev, &capture);
+    let metrics = json(&reports, &metrics_ev, &capture, false);
     assert_eq!(metrics["schema"], "p11scope/observed-profile/v3-metrics");
 
     let mut profile_ev = clean_evidence();
@@ -591,6 +594,7 @@ fn schema_identifiers_versioned_separately_from_product() {
         VersionedEvidence::wrap(&profile_ev),
         &state,
         &capture,
+        false,
     );
     assert_eq!(profile["schema"], "p11scope/observed-profile/v3");
 

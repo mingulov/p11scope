@@ -134,10 +134,16 @@ pub struct LengthShape {
 }
 
 /// Length shape of one function ordinal: the evidence row's
-/// positions plus the S-row's disjointness base. Unlisted, info and
-/// skewed rows (an S-row without a base) carry none.
+/// positions plus the S-row's disjointness base. A relay outer
+/// (`C_VerifySignature`, `C_VerifySignatureFinal`: no position of
+/// its own, a relayed nested V-scalar) carries [`RELAY_SHAPE`].
+/// Unlisted, info and skewed rows (an S-row without a base) carry
+/// none.
 pub fn length_shape_for_ordinal(ordinal: u32) -> Option<LengthShape> {
-    let row = p11scope_ebpf_common::evidence_table::evidence_position(ordinal)?;
+    let Some(row) = p11scope_ebpf_common::evidence_table::evidence_position(ordinal) else {
+        return p11scope_ebpf_common::evidence_table::length_relay_kind(ordinal)
+            .map(|_| RELAY_SHAPE);
+    };
     if row.info {
         return None;
     }
@@ -162,6 +168,15 @@ pub fn length_shape_for_ordinal(ordinal: u32) -> Option<LengthShape> {
         None
     }
 }
+
+/// The relay outers' shape: no position at all, which no evidence
+/// row produces (each carries exactly one), so a relay outer agrees
+/// only with relay outers.
+pub const RELAY_SHAPE: LengthShape = LengthShape {
+    cell: p11scope_ebpf_common::ARG_NONE,
+    base: p11scope_ebpf_common::ARG_NONE,
+    scalar: p11scope_ebpf_common::ARG_NONE,
+};
 
 /// Length-position agreement across every name at one slot: all
 /// names must resolve to the same length shape before the slot
@@ -744,6 +759,49 @@ mod tests {
             if cell_set {
                 assert_ne!(shape.base, ARG_NONE, "{name} S-row carries its base");
             }
+            assert_ne!(shape, RELAY_SHAPE, "{name} is not a relay outer");
+        }
+        // Relay outers carry the relay shape and agree only with
+        // relay outers: beside a positioned or shapeless name the
+        // slot keeps the base pair.
+        for name in ["C_VerifySignature", "C_VerifySignatureFinal"] {
+            assert_eq!(
+                length_shape_for_ordinal(function_id(name).unwrap()),
+                Some(RELAY_SHAPE),
+                "{name}"
+            );
+            assert_eq!(length_agreement(&[name.to_string()]), Some(RELAY_SHAPE));
+            for other in [
+                "C_Verify",
+                "C_VerifyFinal",
+                "C_VerifySignatureUpdate",
+                "C_Sign",
+            ] {
+                assert_eq!(
+                    length_agreement(&[name.to_string(), other.to_string()]),
+                    None,
+                    "{name} beside {other}"
+                );
+            }
+        }
+        assert_eq!(
+            length_agreement(&[
+                "C_VerifySignature".to_string(),
+                "C_VerifySignatureFinal".to_string()
+            ]),
+            Some(RELAY_SHAPE)
+        );
+        for name in [
+            "C_VerifySignatureInit",
+            "C_VerifySignatureUpdate",
+            "C_VerifyRecover",
+            "C_VerifyMessage",
+        ] {
+            assert_eq!(
+                length_shape_for_ordinal(function_id(name).unwrap()),
+                None,
+                "{name}"
+            );
         }
     }
 }

@@ -55,6 +55,8 @@ macro_rules! evaluate {
     }};
 }
 pub(crate) use evaluate;
+#[cfg(test)]
+mod off_evaluation;
 
 #[cfg(feature = "h6-reexec-diagnostic")]
 mod enabled {
@@ -704,24 +706,6 @@ pub(crate) use enabled::*;
 mod tests {
     #[cfg(not(feature = "h6-reexec-diagnostic"))]
     #[test]
-    fn reexec_diagnostic_off_evaluates_neither_receiver_nor_metadata() {
-        let touched = std::cell::Cell::new(0);
-        super::observe!(
-            {
-                touched.set(1);
-                panic!("receiver evaluated")
-            },
-            |diag| {
-                touched.set(2);
-                let _clock = crate::attach::monotonic_ns();
-                panic!("metadata evaluated");
-            }
-        );
-        assert_eq!(touched.get(), 0);
-    }
-
-    #[cfg(not(feature = "h6-reexec-diagnostic"))]
-    #[test]
     fn reexec_diagnostic_off_terminal_and_evaluation_skip_metadata() {
         let touched = std::cell::Cell::new(0);
         let calls = std::cell::Cell::new(0);
@@ -877,6 +861,7 @@ mod tests {
                 target_object: None,
                 ordinals: vec![],
                 unnamed_reasons: vec![],
+                internal_calls: 0,
             }
         }
         #[test]

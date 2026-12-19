@@ -15011,14 +15011,8 @@ fn reseal_routes_through_the_test_sealer() {
 // Length per-group routing (v0.8.0 keymeta Task 2, spec §8.6).
 // ------------------------------------------------------------------
 
-fn length_group_slot(index: u32, function: &str) -> crate::plan::Slot {
-    let mut slot = group_slot(index, 0, SlotSemantics::COUNT_ONLY);
-    slot.descriptor_index = crate::kinds::function_id(function).unwrap() + 1;
-    // Production slots always carry their names beside the
-    // descriptor; the length pair needs both to agree.
-    slot.names = vec![function.to_string()];
-    slot
-}
+mod length_group_fixtures;
+use self::length_group_fixtures::{length_group_slot, length_group_slot_aliased};
 
 /// Multi routing twin (§8.6, §12.1): flag on splits the length
 /// endpoints out of their base groups into length groups (entry +
@@ -15177,17 +15171,6 @@ fn journal_length_grouping_counts_link_deltas() {
         assert_eq!(*entry, want_entry, "slot {index}: flag on entry");
         assert_eq!(*ret, want_return, "slot {index}: flag on return");
     }
-}
-
-fn length_group_slot_aliased(
-    index: u32,
-    descriptor_name: &str,
-    names: &[&str],
-) -> crate::plan::Slot {
-    let mut slot = length_group_slot(index, descriptor_name);
-    slot.names = names.iter().map(ToString::to_string).collect();
-    slot.aliased = slot.names.len() >= 2;
-    slot
 }
 
 /// Multi routing twin (§8.6): a `C_Verify`/`C_VerifyFinal` slot

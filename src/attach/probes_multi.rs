@@ -1427,32 +1427,6 @@ impl Session {
         );
         Ok(outcome)
     }
-
-    /// Admits one dynamic hook identity against the detach quarantine.
-    pub(super) fn admit_dynamic(
-        &self,
-        context: u16,
-        object: PinnedObjectId,
-        file_offset: u64,
-        cookie: u64,
-    ) -> Result<()> {
-        attachment_admission_for(
-            &self.detach_quarantine,
-            &self.quarantine_reasons,
-            &ProposedAttachment::Dynamic {
-                context,
-                object,
-                file_offset,
-                cookie,
-            },
-        )
-    }
-
-    pub(crate) fn dynamic_per_offset_attached(&self) -> bool {
-        self.dynamic_attach_evidence.perf_successful()
-    }
-
-    pub(crate) fn dynamic_multi_attached(&self) -> bool {
-        self.dynamic_attach_evidence.multi_successful()
-    }
 }
+
+mod dynamic_custody;

@@ -10,15 +10,17 @@
 //!
 //! * [`LayerRecord::NewEdge`] — an observed inter-layer edge the ratchet
 //!   does not record (a new upward edge is always this record).
-//! * [`LayerRecord::EdgeGrew`] — an observed count above the recorded
-//!   upper bound.
-//! * [`LayerRecord::StaleEdge`] — a recorded edge with no observation left.
-//!   A removed edge may lower the ratchet: delete (or lower) the entry.
+//! * [`LayerRecord::EdgeGrew`] — an observed count above the recorded one.
+//! * [`LayerRecord::EdgeShrank`] — an observed count below the recorded
+//!   one, with a suggestion to lower the record: the record can never sit
+//!   above reality as an upper bound.
+//! * [`LayerRecord::StaleEdge`] — a recorded edge with no observation left:
+//!   remove the entry.
 //! * [`LayerRecord::UnassignedModule`] — a top-level module with no layer.
 //!
-//! Counts below the recorded bound pass: the ratchet is an upper bound,
-//! and lowering it after a removal is allowed but not required. Only
-//! `mode = "ratchet"` exists in 0.8.1; `deny` arrives with 85-D1.
+//! The ratchet is exact: every recorded count must equal the observed
+//! count. Only `mode = "ratchet"` exists in 0.8.1; `deny` arrives with
+//! 85-D1.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -56,7 +58,7 @@ pub enum LayerRecord {
         /// Whether the edge runs upward.
         direction: Direction,
     },
-    /// An observed count above the recorded upper bound.
+    /// An observed count above the recorded one.
     EdgeGrew {
         /// Layer of the referencing module.
         from: String,
@@ -64,8 +66,22 @@ pub enum LayerRecord {
         to: String,
         /// Observed reference sites.
         observed: u64,
-        /// Recorded upper bound.
-        allowed: u64,
+        /// Recorded count.
+        recorded: u64,
+    },
+    /// An observed count below the recorded one. The record must be
+    /// lowered; it can never sit above reality as an upper bound.
+    EdgeShrank {
+        /// Layer of the referencing module.
+        from: String,
+        /// Layer of the referenced module.
+        to: String,
+        /// Observed reference sites.
+        observed: u64,
+        /// Recorded count.
+        recorded: u64,
+        /// Human instruction, naming the value to record.
+        suggestion: String,
     },
     /// A recorded edge with no observation left: lower the ratchet.
     StaleEdge {
@@ -210,11 +226,18 @@ pub fn check_against(
     tree_root: &Path,
     ratchet: &Ratchet,
 ) -> Result<Vec<LayerRecord>, LayeredgesError> {
-    let scan = scan::scan_tree(tree_root)?;
+    let parsed = scan::parse_tree(tree_root)?;
+    Ok(check_parsed(&parsed, ratchet))
+}
+
+/// [`check_against`] on an already-parsed tree (shares one parse between
+/// the layer and hot-path checks).
+pub fn check_parsed(parsed: &scan::ParsedTree, ratchet: &Ratchet) -> Vec<LayerRecord> {
+    let scan = scan::layer_edges(parsed);
     let mut records = Vec::new();
 
     let mut unassigned: BTreeSet<&String> = BTreeSet::new();
-    for module in scan.modules.keys() {
+    for module in &scan.modules {
         if !ratchet.module_layer.contains_key(module) {
             unassigned.insert(module);
         }
@@ -225,22 +248,7 @@ pub fn check_against(
         });
     }
 
-    // Aggregate module edges to layer edges.
-    let mut observed: BTreeMap<(String, String), u64> = BTreeMap::new();
-    for ((from_mod, to_mod), count) in &scan.edges {
-        let (Some(from), Some(to)) = (
-            ratchet.module_layer.get(from_mod),
-            ratchet.module_layer.get(to_mod),
-        ) else {
-            // An endpoint with no layer is already reported above; it
-            // contributes no layer edge.
-            continue;
-        };
-        if from == to {
-            continue;
-        }
-        *observed.entry((from.clone(), to.clone())).or_insert(0) += count;
-    }
+    let observed = aggregate(&scan.edges, ratchet);
 
     for ((from, to), count) in &observed {
         match ratchet.edges.get(&(from.clone(), to.clone())) {
@@ -257,27 +265,59 @@ pub fn check_against(
                     direction,
                 });
             }
-            Some(allowed) if count > allowed => {
+            Some(recorded) if count > recorded => {
                 records.push(LayerRecord::EdgeGrew {
                     from: from.clone(),
                     to: to.clone(),
                     observed: *count,
-                    allowed: *allowed,
+                    recorded: *recorded,
+                });
+            }
+            Some(recorded) if count < recorded => {
+                records.push(LayerRecord::EdgeShrank {
+                    from: from.clone(),
+                    to: to.clone(),
+                    observed: *count,
+                    recorded: *recorded,
+                    suggestion: format!("lower the record to {count}"),
                 });
             }
             Some(_) => {}
         }
     }
-    for ((from, to), allowed) in &ratchet.edges {
+    for ((from, to), recorded) in &ratchet.edges {
         if !observed.contains_key(&(from.clone(), to.clone())) {
             records.push(LayerRecord::StaleEdge {
                 from: from.clone(),
                 to: to.clone(),
-                allowed: *allowed,
+                allowed: *recorded,
             });
         }
     }
-    Ok(records)
+    records
+}
+
+/// Aggregate module edges to layer edges. Endpoints with no layer are
+/// already reported as [`LayerRecord::UnassignedModule`] and contribute
+/// no layer edge.
+fn aggregate(
+    edges: &BTreeMap<(String, String), u64>,
+    ratchet: &Ratchet,
+) -> BTreeMap<(String, String), u64> {
+    let mut observed: BTreeMap<(String, String), u64> = BTreeMap::new();
+    for ((from_mod, to_mod), count) in edges {
+        let (Some(from), Some(to)) = (
+            ratchet.module_layer.get(from_mod),
+            ratchet.module_layer.get(to_mod),
+        ) else {
+            continue;
+        };
+        if from == to {
+            continue;
+        }
+        *observed.entry((from.clone(), to.clone())).or_insert(0) += count;
+    }
+    observed
 }
 
 /// Render the observed layer edges as the `[edges]` TOML fragment (sorted),

@@ -8,13 +8,15 @@
 # without a conscious edit of this file. Checked by
 # `tests/layer_contracts.rs` through `crates/devtools/layeredges`.
 #
-# Ratchet semantics (mode = "ratchet"; deny arrives with 85-D1):
+# Ratchet semantics (mode = "ratchet"; deny arrives with 85-D1). The
+# ratchet is EXACT: every recorded count must equal the observed count.
 # - an observed inter-layer edge missing here is red (a new upward edge is
 #   always red);
-# - an observed count above the recorded bound is red;
-# - a recorded edge with nothing observed is red: a removed edge may (and
-#   must) lower the ratchet by editing this file;
-# - counts below the bound pass (upper bounds, not pins);
+# - an observed count above the recorded one is red;
+# - an observed count below the recorded one is red, with a suggestion to
+#   lower the record: the record can never sit above reality as an upper
+#   bound and quietly allow a later rise;
+# - a recorded edge with nothing observed is red: remove the entry;
 # - same-layer edges are not recorded (a layer is a trust domain);
 # - a top-level module with no layer is red.
 #
@@ -146,16 +148,16 @@ modules = [
 ]
 
 [edges]
-"capture -> command" = 2144
-"capture -> foundation" = 1220
-"capture -> interpret" = 4901
+"capture -> command" = 2141
+"capture -> foundation" = 1223
+"capture -> interpret" = 4903
 "capture -> platform" = 1391
-"capture -> present" = 1302
-"command -> capture" = 1106
+"capture -> present" = 1307
+"command -> capture" = 1113
 "command -> foundation" = 372
-"command -> interpret" = 398
-"command -> platform" = 191
-"command -> present" = 393
+"command -> interpret" = 399
+"command -> platform" = 193
+"command -> present" = 396
 "foundation -> capture" = 25
 "foundation -> command" = 128
 "foundation -> interpret" = 14
@@ -165,7 +167,7 @@ modules = [
 "interpret -> command" = 40
 "interpret -> foundation" = 332
 "interpret -> platform" = 281
-"interpret -> present" = 33
+"interpret -> present" = 34
 "platform -> capture" = 85
 "platform -> command" = 11
 "platform -> foundation" = 24
@@ -173,7 +175,7 @@ modules = [
 "platform -> present" = 8
 "present -> capture" = 799
 "present -> command" = 334
-"present -> foundation" = 115
+"present -> foundation" = 124
 "present -> interpret" = 250
 "present -> platform" = 126
 "tests -> capture" = 341

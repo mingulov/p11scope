@@ -1,23 +1,61 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-# Hot-path file list and dyn/generic ratchet (plan row E4; lane 81-T3).
+# Hot-path file set and dyn/generic ratchet (plan row E4; lane 81-T3).
 #
-# Listed files run for every captured event (or every drain/output write
-# on its path): per-record decode, per-drain ring accounting, per-event
-# semantic projection, and the bounded output sink. `dyn` counts `dyn
-# Trait` type sites; `generics` counts generic parameters on items;
-# `impl Trait` in argument position counts as neither (see
-# `crates/devtools/layeredges` docs). Checked by
-# `tests/layer_contracts.rs`.
+# The file set is DERIVED, not curated: starting at the account_drain
+# per-event loops (the seeds below), the checker follows the call graph
+# (module-tree-precise paths, unique bare names, self-receiver impl
+# lookup, nominal-type assoc lookup) and every reached file must be listed
+# here. A reached-but-unlisted file is red; a listed justification that is
+# no longer reached is red. Each row names the per-event functions that
+# justify its listing. Test code (`#[cfg(test)]`/`#[test]` items and
+# test-only modules) is excluded from counts and from the graph.
 #
-# Ratchet semantics (mode = "ratchet"; deny arrives with 85-D1): growth
-# past the recorded bound is red; a listed file missing from the tree is
-# red (lower the ratchet by removing it); counts below the bound pass.
+# `dyn` counts `dyn Trait` type sites; `generics` counts generic parameters
+# on items; `impl Trait` in argument position counts as neither (see
+# `crates/devtools/layeredges` docs).
+#
+# Deliberately NOT listed (derivation finds no per-event call into them):
+# `src/sink.rs` and `src/output.rs` sit behind `dyn Write` dispatch on the
+# emit path; `src/ring_accounting.rs` is called from the discovery engine,
+# not the drain loops; `src/semantic_capture.rs` is called from capture
+# setup, not the drain loops; `src/render.rs` is dashboard presentation.
+#
+# Ratchet semantics (mode = "ratchet"; deny arrives with 85-D1). The
+# ratchet is EXACT: every recorded count must equal the observed count.
+# Growth is red; shrinkage is red with a suggestion to lower the record.
 
 mode = "ratchet"
 
+seeds = [
+  "run::account_drain::drain_profile_events",
+  "run::account_drain::drain_profile_events_to_position",
+  "run::account_drain::drain_trace_events",
+  "run::account_drain::drain_trace_events_to_position",
+  "run::account_drain::drain_trace_events_from_with_identities",
+]
+
 [files]
-"src/events.rs" = { dyn = 0, generics = 27 }
-"src/ring_accounting.rs" = { dyn = 0, generics = 0 }
-"src/semantic_capture.rs" = { dyn = 4, generics = 10 }
-"src/sink.rs" = { dyn = 5, generics = 3 }
+"src/attach/clock.rs" = { dyn = 0, generics = 0, calls = ["monotonic_ns"] }
+"src/attach/detailed_identity.rs" = { dyn = 2, generics = 2, calls = ["matches_discovery", "wire_trace_consumers"] }
+"src/attach/reexec_diagnostic.rs" = { dyn = 0, generics = 2, calls = ["trace_observation"] }
+"src/attach/session.rs" = { dyn = 0, generics = 6, calls = ["event_drain", "producers_detached", "ensure_events_consumer", "event_drain_with_object_table"] }
+"src/attach/snapshot.rs" = { dyn = 0, generics = 12, calls = ["freeze_object_decode_table", "object_transport_rows_with"] }
+"src/events.rs" = { dyn = 0, generics = 22, calls = ["poll_quantum", "poll_events_to_position", "decode_transport_record", "decode_record", "decode_exact", "take_malformed_delta", "domain_id", "event_drain_positions"] }
+"src/history.rs" = { dyn = 0, generics = 0, calls = ["mark_call", "mark_root", "check_root", "push_exit_call_tally"] }
+"src/mechanism_names.rs" = { dyn = 0, generics = 0, calls = ["mechanism_name", "official_mechanism_name"] }
+"src/process.rs" = { dyn = 8, generics = 16, calls = ["check_root_event", "admit_history", "history_birth", "history_call", "history_root"] }
+"src/render/json.rs" = { dyn = 0, generics = 9, calls = ["param_combo_json"] }
+"src/render/verdict.rs" = { dyn = 0, generics = 0, calls = ["escape_controls"] }
+"src/run/account_display.rs" = { dyn = 5, generics = 9, calls = ["emit_bounded_trace_event", "emit_trace_line", "select_and_drain_events", "write_stdout"] }
+"src/run/account_drain.rs" = { dyn = 3, generics = 23, calls = ["drain_profile_events", "drain_profile_events_to_position", "drain_trace_events", "drain_trace_events_to_position", "drain_trace_events_from_with_identities", "reduce_profile_event", "reduce_trace_event_with_identities", "retire_due_exits"] }
+"src/run/account_metrics.rs" = { dyn = 0, generics = 26, calls = ["identify_tracked", "stash_pseudonym_counter", "reseed_reopened_pseudonym"] }
+"src/run/account_sched.rs" = { dyn = 0, generics = 1, calls = ["note_drain_at", "note_live_drain", "note_terminal_drain", "add_phase", "span_stage"] }
+"src/run/account_tick.rs" = { dyn = 1, generics = 2, calls = ["tick", "poll_ready"] }
+"src/run/child.rs" = { dyn = 0, generics = 0, calls = ["observe_fork"] }
+"src/scope.rs" = { dyn = 0, generics = 1, calls = ["label"] }
+"src/semantics.rs" = { dyn = 1, generics = 0, calls = ["observe_process", "fork_process", "retire_processes"] }
+"src/timing.rs" = { dyn = 0, generics = 0, calls = ["observe_ms"] }
+"src/trace.rs" = { dyn = 0, generics = 1, calls = ["on_event_process_with_executable", "on_rejected_history", "count_raw_call", "format_line_with_executable", "format_line_with_owned", "line_pseudonym", "qualified_function"] }
+"src/trace_identity.rs" = { dyn = 0, generics = 2, calls = ["unknown"] }
+"src/vendor_mechanisms.rs" = { dyn = 0, generics = 0, calls = ["vendor_mechanism_name", "name_in_table"] }

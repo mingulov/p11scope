@@ -638,14 +638,34 @@ def package_version(path):
         if line.startswith("version="):
             version = line.split("=", 1)[1]
             break
-    side = "old" if version == "0.7.1" else "new"
+    side = package_side(path)
     if control(f"metadata-{side}-empty"):
         return ""
     return version
 
 
+def package_side(path):
+    return "old" if str(path) == os.environ["SIM_OLD_PKG"] else "new"
+
+
 def state_dir():
     return Path(os.environ["SIM_STATE_DIR"])
+
+
+def installed_side():
+    return (state_dir() / "installed-side").read_text().strip()
+
+
+def metadata_identity(path, fmt):
+    side = package_side(path)
+    name = control_text(f"metadata-{side}-name") or "p11scope"
+    architecture = control_text(f"metadata-{side}-arch") or ("amd64" if fmt == "deb" else "x86_64")
+    if fmt == "deb":
+        print(f"Package: {name}\nArchitecture: {architecture}")
+    else:
+        release = control_text(f"metadata-{side}-release") or "1"
+        print(f"{name} {architecture} {release}")
+    return 0
 
 
 def control(name):
@@ -661,10 +681,11 @@ def control_text(name):
 def install_package(package):
     state = state_dir()
     version = package_version(package)
-    side = "old" if version == "0.7.1" else "new"
+    side = package_side(package)
     if control(f"fail-{side}-install"):
         return 1
     (state / "installed-version").write_text(version)
+    (state / "installed-side").write_text(side)
     binary = Path(os.environ["SIM_P11SCOPE_BIN"])
     if control(f"skip-binary-{side}"):
         binary.unlink(missing_ok=True)
@@ -677,10 +698,7 @@ def install_package(package):
         script = """#!/bin/sh
 state=${SIM_STATE_DIR:?}
 version="$(cat "$state/installed-version" 2>/dev/null || printf unknown)"
-case "$version" in
-  0.7.1) side=old ;;
-  *) side=new ;;
-esac
+side="$(cat "$state/installed-side")"
 if [ -f "$state/binary-$side-version" ]; then
   version="$(cat "$state/binary-$side-version")"
 fi
@@ -721,7 +739,7 @@ exit 2
 """.replace("__CORRECT_INVENTORY__", correct_inventory).replace("__WRONG_INVENTORY__", wrong_inventory)
         binary.write_text(script)
         binary.chmod(0o755)
-    if version != "0.7.1":
+    if side == "new":
         fmt = os.environ["SIM_FORMAT"]
         if control("corrupt-recovery-on-new"):
             recovery = Path(os.environ["SIM_RECOVERY_DIR"]) / f"gate5-canary-{fmt}"
@@ -773,7 +791,7 @@ def uninstall_package():
         installed = (state / "installed-version").read_text().strip()
     except OSError:
         return 1
-    side = "old" if installed == "0.7.1" else "new"
+    side = installed_side()
     if control(f"fail-uninstall-{side}"):
         return 1
     fake = Path(os.environ["SIM_FAKE_ROOT"])
@@ -781,7 +799,8 @@ def uninstall_package():
     # The 11-dir wart is old-phase rpm only: 0.7.1 left it, while the
     # new packages own every doc subdir and uninstall clean (removing
     # the whole tree, including any wart the old phase left behind).
-    if fmt == "rpm" and side == "old":
+    leaves_wart = installed == "0.7.1" or control("force-historical-wart")
+    if fmt == "rpm" and side == "old" and leaves_wart:
         for entry in WART_11_RPM:
             if control(f"drop-wart-{side}") and entry.endswith("/upstream"):
                 continue
@@ -805,7 +824,7 @@ def query_version():
         version = (state_dir() / "installed-version").read_text().strip()
     except OSError:
         return 1
-    side = "old" if version == "0.7.1" else "new"
+    side = installed_side()
     if control(f"query-{side}-missing"):
         return 1
     version = control_text(f"query-{side}-version") or version
@@ -817,6 +836,8 @@ def main():
     name = Path(sys.argv[0]).name
     args = sys.argv[1:]
     if name == "dpkg-deb":
+        if args[2:] == ["Package", "Architecture"]:
+            return metadata_identity(args[1], "deb")
         print(package_version(args[1]))
         return 0
     if name == "dpkg-query":
@@ -829,6 +850,8 @@ def main():
         return install_package(args[-1])
     if name == "rpm":
         if "-qp" in args:
+            if "%{NAME} %{ARCH} %{RELEASE}" in args:
+                return metadata_identity(args[-1], "rpm")
             print(package_version(args[-1]))
             return 0
         if "-ql" in args:
@@ -860,10 +883,9 @@ if old_pkg and path == old_pkg:
     raise SystemExit(0)
 state = Path(os.environ["SIM_STATE_DIR"])
 try:
-    installed = (state / "installed-version").read_text().strip()
+    side = (state / "installed-side").read_text().strip()
 except OSError:
-    installed = ""
-side = "old" if installed == "0.7.1" else "new"
+    side = ""
 name = Path(path).name
 if name.startswith("gate5-canary-"):
     kind = "recovery"
@@ -900,7 +922,16 @@ def write_gate5_mockbin(mockbin: Path) -> None:
     )
 
 
-def run_gate5_simulation(format_name="deb", old_version="0.7.1", new_version="0.8.1", controls=None):
+V081_PACKAGE_HASHES = {
+    "deb": "e3c066d5e1c52a0412d91e945a09f672b37b7d23ab9503092b580979e677db8c",
+    "rpm": "c02bfe72edee7fd1743e808e9532e59a4a47f73af5c0c8f1718e0362dfa01beb",
+}
+
+
+def run_gate5_simulation(
+    format_name="deb", old_version="0.7.1", new_version="0.8.1", controls=None,
+    *, predecessor=None, target_version=None,
+):
     """Run gate5's production main flow against a typed fake package root.
 
     The seam is shell-internal sourcing, not a production environment override:
@@ -928,6 +959,23 @@ def run_gate5_simulation(format_name="deb", old_version="0.7.1", new_version="0.
         new.write_text(f"version={new_version}\n")
         for name, content in controls.items():
             (state / name).write_text(content)
+        gate = GATE5
+        if target_version is not None:
+            # Exercise the real main() parser with a future tree-version input,
+            # without changing the project's actual release version.
+            fixture_tree = base / "source"
+            (fixture_tree / "scripts").mkdir(parents=True)
+            gate = fixture_tree / "scripts/upgrade-gate5.sh"
+            gate.symlink_to(GATE5)
+            for name in ("upgrade-artifact-pins.json", "upgrade_artifact_validation.py"):
+                (gate.parent / name).symlink_to(ROOT / "scripts" / name)
+            (fixture_tree / "docs").symlink_to(ROOT / "docs", target_is_directory=True)
+            (fixture_tree / "Cargo.toml").write_text(f'[package]\nversion = "{target_version}"\n')
+        selected_pin = (
+            V081_PACKAGE_HASHES[format_name] if predecessor == "0.8.1"
+            else artifact_pin(f"v071-{format_name}")
+        )
+        predecessor_arg = "" if predecessor is None else f" --predecessor {shlex.quote(predecessor)}"
         runner = base / "run-simulated-gate.sh"
         runner.write_text(
             "#!/bin/bash\n"
@@ -940,15 +988,22 @@ def run_gate5_simulation(format_name="deb", old_version="0.7.1", new_version="0.
             f"export SIM_FAKE_ROOT={shlex.quote(str(fakeroot))}\n"
             f"export SIM_FIXTURE_DIR={shlex.quote(str(ROOT / 'tests/fixtures/upgrade'))}\n"
             f"export SIM_OLD_PKG={shlex.quote(str(old))}\n"
-            f"export SIM_OLD_PIN={shlex.quote(artifact_pin(f'v071-{format_name}'))}\n"
+            f"export SIM_OLD_PIN={shlex.quote(selected_pin)}\n"
             f"export SIM_FORMAT={shlex.quote(format_name)}\n"
             "P11SCOPE_GATE5_SOURCE_ONLY=1\n"
-            f". {shlex.quote(str(GATE5))}\n"
+            f". {shlex.quote(str(gate))}\n"
             'P11SCOPE_BIN="$SIM_P11SCOPE_BIN"\n'
             'recovery_dir() { printf \'%s\' "$SIM_RECOVERY_DIR"; }\n'
             'package_fs_root() { printf \'%s\' "$SIM_FAKE_ROOT"; }\n'
+            # The fake observer supplies the capture document; only the real
+            # standby process startup/cleanup is needed, without a host HSM.
+            'find_provider_module() {\n'
+            '  if [ -f "$SIM_STATE_DIR/dead-capture-target" ]; then\n'
+            '    printf \'%s\' "$SIM_FAKE_ROOT/no-provider.so"\n'
+            '  else printf \'%s\' libc.so.6; fi\n'
+            '}\n'
             'if [ -f "$SIM_STATE_DIR/no-find-bin" ]; then find_bin() { return 1; }; fi\n'
-            f"main --format {shlex.quote(format_name)}"
+            f"main --format {shlex.quote(format_name)}{predecessor_arg}"
             f" --old {shlex.quote(str(old))}"
             f" --new {shlex.quote(str(new))}"
             f" --workdir {shlex.quote(str(workdir))}\n"
@@ -1626,11 +1681,21 @@ class UpgradeGate5ContractTests(unittest.TestCase):
         self.assertIn("--format", r.stderr)
 
     def test_gate5_missing_option_values_are_usage_errors(self):
-        for option in ("--format", "--old", "--new", "--workdir"):
+        for option in ("--format", "--old", "--new", "--workdir", "--predecessor"):
             with self.subTest(option=option):
                 r = self.run_gate5(option)
                 self.assertEqual(r.returncode, 2)
                 self.assertIn(f"{option} requires a value", r.stderr)
+
+    def test_gate5_refuses_unsupported_or_repeated_predecessor(self):
+        for args, reason in [
+            (("--predecessor", "0.8.0"), "--predecessor must be 0.7.1 or 0.8.1"),
+            (("--predecessor", "0.7.1", "--predecessor", "0.8.1"), "--predecessor may only be specified once"),
+        ]:
+            with self.subTest(args=args):
+                r = self.run_gate5(*args)
+                self.assertEqual(r.returncode, 2)
+                self.assertIn(reason, r.stderr)
 
     def test_gate5_bare_self_test_defaults_to_a_temp_dir(self):
         # --self-test takes an optional dir (wiring contract pins the
@@ -1799,6 +1864,65 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
                     self.assertEqual(result["old_leftover_dirs"], [])
                     self.assertEqual(result["new_leftover_dirs"], [])
 
+    def test_explicit_v081_predecessor_uses_its_pin_and_upgrades_only_to_v082(self):
+        for fmt in ("deb", "rpm"):
+            with self.subTest(format=fmt):
+                rc, stderr, result = run_gate5_simulation(
+                    fmt, "0.8.1", "0.8.2", predecessor="0.8.1", target_version="0.8.2",
+                )
+                self.assertEqual(rc, 0, stderr)
+                self.assertEqual(result["status"], "pass")
+                self.assertEqual(result["old_version"], "0.8.1")
+                self.assertEqual(result["new_version"], "0.8.2")
+                self.assertEqual(result["old_installed_package_version"], "0.8.1")
+                self.assertEqual(result["new_installed_package_version"], "0.8.2")
+                self.assertEqual(result["old_leftover_dirs"], [])
+                self.assertEqual(result["new_leftover_dirs"], [])
+                self.assertIs(result["canary_survived"], True)
+
+    def test_v081_predecessor_failures_are_distinct(self):
+        for fmt in ("deb", "rpm"):
+            scenarios = [
+                ("0.8.1", "0.8.1", {}, "not an upgrade: predecessor and target are both 0.8.1"),
+                ("0.8.1", "0.8.3", {}, "predecessor 0.8.1 is only supported for target 0.8.2"),
+                ("0.8.0", "0.8.2", {}, "old package is version '0.8.0', expected 0.8.1"),
+                ("0.8.1", "0.8.2", {"metadata-old-arch": "arm64"}, "old package identity is not the pinned 0.8.1 package"),
+                ("0.8.1", "0.8.2", {"metadata-old-name": "other"}, "old package identity is not the pinned 0.8.1 package"),
+                (
+                    "0.8.1", "0.8.2", {"tamper-old-package": ""},
+                    f"refused: old {fmt} package sha256 mismatch: got {'0' * 64}, want {V081_PACKAGE_HASHES[fmt]}",
+                ),
+            ]
+            if fmt == "rpm":
+                scenarios += [
+                    ("0.8.1", "0.8.2", {"metadata-old-release": "2"}, "old package identity is not the pinned 0.8.1 package"),
+                    (
+                        "0.8.1", "0.8.2", {"force-historical-wart": ""},
+                        f"old uninstall leftovers differ: got [{' '.join(WART_11_RPM)}] want []",
+                    ),
+                ]
+            for package, target, controls, reason in scenarios:
+                with self.subTest(format=fmt, reason=reason):
+                    rc, stderr, result = run_gate5_simulation(
+                        fmt, package, target, controls, predecessor="0.8.1", target_version=target,
+                    )
+                    self.assertEqual(rc, 1, stderr)
+                    self.assertEqual(result["status"], "fail")
+                    self.assertEqual(result["fail_reason"], reason)
+
+    def test_legacy_predecessor_refuses_a_same_version_or_downgrade(self):
+        for target, reason in [
+            ("0.7.1", "not an upgrade: predecessor and target are both 0.7.1"),
+            ("0.7.0", "not an upgrade: target 0.7.0 precedes 0.7.1"),
+        ]:
+            with self.subTest(target=target):
+                rc, stderr, result = run_gate5_simulation(
+                    new_version=target, target_version=target,
+                )
+                self.assertEqual(rc, 1, stderr)
+                self.assertEqual(result["status"], "fail")
+                self.assertEqual(result["fail_reason"], reason)
+
     def test_simulated_wrong_package_negative_is_exact_for_both_formats(self):
         for format_name in ("deb", "rpm"):
             with self.subTest(format=format_name):
@@ -1883,6 +2007,12 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
                 {},
                 {"doctor-old-no-line": ""},
                 "old doctor output has no Doctor line",
+            ),
+            (
+                "dead stand-in capture target",
+                {},
+                {"dead-capture-target": ""},
+                "old capture rc=91",
             ),
             (
                 "old capture rc",
@@ -2255,8 +2385,13 @@ class UpgradeArtifactValidationTests(unittest.TestCase):
         )
         self.assertEqual(
             set(manifest["artifacts"]),
-            {"v071-deb", "v071-rpm", "v071-observer-binary", "v071-profile-fixture"},
+            {
+                "v071-deb", "v071-rpm", "v071-observer-binary", "v071-profile-fixture",
+                "v081-deb", "v081-rpm",
+            },
         )
+        for fmt, expected in V081_PACKAGE_HASHES.items():
+            self.assertEqual(manifest["artifacts"][f"v081-{fmt}"]["sha256"], expected)
         self.assertEqual(
             manifest["artifacts"]["v071-deb"]["sha256"],
             "f7bf841286c7308fe9b998f04a5158ea2b95c2a5912171d51487208fc5ce74a6",

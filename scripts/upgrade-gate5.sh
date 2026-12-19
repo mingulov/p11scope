@@ -1,9 +1,9 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-# Gate 5: package upgrade from v0.7.1 to this tree.
+# Gate 5: package upgrade from an official predecessor to this tree.
 #
-# Installs the official v0.7.1 DEB or RPM, runs doctor plus one short
+# Installs the pinned predecessor DEB or RPM, runs doctor plus one short
 # capture, upgrades to packages built from this tree, runs doctor plus
 # one short capture again, and proves old config/state survived.
 #
@@ -13,6 +13,9 @@
 # (/var/tmp/p11scope-recovered-<euid>/) and a saved report-shaped JSON
 # file. The cell hashes them before the upgrade and requires
 # byte-identical bytes after.
+#
+# The unchanged default predecessor is 0.7.1. Select the immediately
+# preceding release with --predecessor 0.8.1 only when qualifying 0.8.2.
 #
 # Usage (as root):
 #   scripts/upgrade-gate5.sh --format deb \
@@ -28,7 +31,7 @@
 # and the same to stdout.
 set -eu
 
-FORMAT=""; OLD=""; NEW=""; WORKDIR=""; SELF_TEST_DIR=""
+FORMAT=""; OLD=""; NEW=""; WORKDIR=""; SELF_TEST_DIR=""; PREDECESSOR=""
 # Typed result fields; filled as the cell runs.  The binary path is absolute
 # so a PATH shadow cannot make the cell attest a different executable.  Tests
 # source this file and assign the variable only in their own shell; normal
@@ -69,6 +72,13 @@ parse_args() {
     case "$1" in
       --format) need_value "$1" "$#"; FORMAT="$2"; shift 2;;
       --old) need_value "$1" "$#"; OLD="$2"; shift 2;;
+      --predecessor)
+        need_value "$1" "$#"
+        [ -z "$PREDECESSOR" ] || { echo "--predecessor may only be specified once" >&2; exit 2; }
+        case "$2" in
+          0.7.1|0.8.1) PREDECESSOR="$2"; shift 2;;
+          *) echo "--predecessor must be 0.7.1 or 0.8.1" >&2; exit 2;;
+        esac;;
       --new) need_value "$1" "$#"; NEW="$2"; shift 2;;
       --workdir) need_value "$1" "$#"; WORKDIR="$2"; shift 2;;
       --self-test)
@@ -394,9 +404,9 @@ $owned
 EOF
   [ -n "$unexpected" ] && fail "$phase uninstall left unexpected content:$unexpected"
   leftovers="$(printf '%s' "$leftovers" | tr ' ' '\n' | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/^ *//;s/ *$//')"
-  # The wart is old-phase rpm only: 0.7.1 left the 11 dirs, while
-  # the new packages own every doc subdir and leave none.
-  if [ "$FORMAT" = rpm ] && [ "$phase" = old ]; then
+  # The wart is 0.7.1 old-phase rpm only. Both 0.8.1 and packages
+  # built from this tree must leave no package-owned subdirectories.
+  if [ "$FORMAT" = rpm ] && [ "$phase" = old ] && [ "$PREDECESSOR" = "0.7.1" ]; then
     wanted="$RPM_EMPTY_DIR_WART"
   else
     wanted=""
@@ -406,13 +416,30 @@ EOF
 }
 
 verify_old_package_pin() {
-  entry="v071-$FORMAT"
+  case "$PREDECESSOR" in
+    0.7.1) entry="v071-$FORMAT";;
+    0.8.1) entry="v081-$FORMAT";;
+    *) fail "refused: unsupported predecessor";;
+  esac
   manifest="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/upgrade-artifact-pins.json" || fail "refused: artifact pin manifest unavailable"
   want="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["artifacts"][sys.argv[2]]["sha256"])' "$manifest" "$entry" 2>/dev/null)" || fail "refused: artifact pin '$entry' unavailable"
   [ -n "$want" ] || fail "refused: artifact pin '$entry' unavailable"
-  got="$(sha256sum "$OLD" 2>/dev/null | cut -d' ' -f1)" || fail "refused: old $FORMAT package unreadable"
+  got="$(hash_file "$OLD" 2>/dev/null)" || fail "refused: old $FORMAT package unreadable"
   [ -n "$got" ] || fail "refused: old $FORMAT package unreadable"
   [ "$got" = "$want" ] || fail "refused: old $FORMAT package sha256 mismatch: got $got, want $want"
+}
+
+verify_v081_package_identity() {
+  if [ "$FORMAT" = deb ]; then
+    actual="$(dpkg-deb -f "$OLD" Package Architecture 2>/dev/null)" \
+      || fail "cannot read old package identity"
+    wanted="$(printf 'Package: p11scope\nArchitecture: amd64')"
+  else
+    actual="$(rpm -qp --queryformat '%{NAME} %{ARCH} %{RELEASE}' "$OLD" 2>/dev/null)" \
+      || fail "cannot read old package identity"
+    wanted="p11scope x86_64 1"
+  fi
+  [ "$actual" = "$wanted" ] || fail "old package identity is not the pinned 0.8.1 package"
 }
 
 run_gate_body() {
@@ -421,8 +448,16 @@ run_gate_body() {
   NEW_PACKAGE_VERSION="$(package_version "$NEW")" || fail "cannot read new package metadata"
   [ -n "$OLD_PACKAGE_VERSION" ] || fail "old package metadata version empty"
   [ -n "$NEW_PACKAGE_VERSION" ] || fail "new package metadata version empty"
-  [ "$OLD_PACKAGE_VERSION" = "0.7.1" ] || fail "old package is version '$OLD_PACKAGE_VERSION', expected 0.7.1"
+  [ "$OLD_PACKAGE_VERSION" = "$PREDECESSOR" ] || fail "old package is version '$OLD_PACKAGE_VERSION', expected $PREDECESSOR"
   [ "$NEW_PACKAGE_VERSION" = "$EXPECTED_NEW" ] || fail "new package is version '$NEW_PACKAGE_VERSION', expected '$EXPECTED_NEW'"
+  [ "$NEW_PACKAGE_VERSION" != "$PREDECESSOR" ] || fail "not an upgrade: predecessor and target are both $PREDECESSOR"
+  if [ "$PREDECESSOR" = "0.8.1" ]; then
+    [ "$NEW_PACKAGE_VERSION" = "0.8.2" ] || fail "predecessor 0.8.1 is only supported for target 0.8.2"
+    verify_v081_package_identity
+  else
+    python3 -c 'import sys; v = lambda s: tuple(map(int, s.split("."))); sys.exit(v(sys.argv[1]) <= v(sys.argv[2]))' \
+      "$NEW_PACKAGE_VERSION" "$PREDECESSOR" || fail "not an upgrade: target $NEW_PACKAGE_VERSION precedes $PREDECESSOR"
+  fi
 
   # Canary state: recovery dir + saved report. Created before the old install
   # so even the old install must preserve them; hashed before upgrade.
@@ -444,14 +479,14 @@ run_gate_body() {
   # 1. Install old.
   install_old || fail "old install failed (see install-old.log)"
   [ -x "$P11SCOPE_BIN" ] || fail "installed old binary missing at $P11SCOPE_BIN"
-  # 1b. The 0.7.1 uninstall wart: name (don't fail on) the leftover empty doc
-  # dirs, then reinstall pristine for the upgrade leg.
+  # 1b. Check old uninstall, including the exact 0.7.1 RPM exception,
+  # then reinstall pristine for the upgrade leg.
   observe_uninstall_leftovers old
   install_old || fail "old reinstall failed (see install-old.log)"
   [ -x "$P11SCOPE_BIN" ] || fail "reinstalled old binary missing at $P11SCOPE_BIN"
-  # 2. Old installed version must be 0.7.1.
+  # 2. Old installed version must match the selected predecessor.
   OLD_VERSION="$(installed_version)" || fail "cannot run installed old binary"
-  [ "$OLD_VERSION" = "0.7.1" ] || fail "old version is '$OLD_VERSION', expected 0.7.1"
+  [ "$OLD_VERSION" = "$PREDECESSOR" ] || fail "old version is '$OLD_VERSION', expected $PREDECESSOR"
   OLD_INSTALLED_PACKAGE_VERSION="$(installed_package_version)" || fail "package manager does not list old p11scope"
   [ "$OLD_INSTALLED_PACKAGE_VERSION" = "$OLD_VERSION" ] || fail "old package manager version is '$OLD_INSTALLED_PACKAGE_VERSION', expected '$OLD_VERSION'"
   # 3. Old doctor (no scope). rc 0 (all requested lanes passed) or 1 (a
@@ -518,14 +553,14 @@ run_gate_body() {
   observe_uninstall_leftovers new
 
   emit_result "pass" "$RESULT"
-  echo "GATE5 PASS ($FORMAT): 0.7.1 -> $NEW_VERSION, doctor+capture ok, canaries survived" >&2
+  echo "GATE5 PASS ($FORMAT): $PREDECESSOR -> $NEW_VERSION, doctor+capture ok, canaries survived" >&2
 }
 
 main() {
   parse_args "$@"
 
   if [ -n "$SELF_TEST_DIR" ]; then
-    [ -z "$FORMAT" ] && [ -z "$OLD" ] && [ -z "$NEW" ] && [ -z "$WORKDIR" ] || {
+    [ -z "$FORMAT" ] && [ -z "$OLD" ] && [ -z "$NEW" ] && [ -z "$WORKDIR" ] && [ -z "$PREDECESSOR" ] || {
       echo "--self-test cannot be combined with gate arguments" >&2
       exit 2
     }
@@ -533,6 +568,7 @@ main() {
     exit 0
   fi
 
+  PREDECESSOR="${PREDECESSOR:-0.7.1}"
   [ "$FORMAT" = deb ] || [ "$FORMAT" = rpm ] || { echo "--format deb|rpm required" >&2; exit 2; }
   [ -n "$OLD" ] && [ -n "$NEW" ] && [ -n "$WORKDIR" ] || { echo "--old/--new/--workdir required" >&2; exit 2; }
   [ -f "$OLD" ] || { echo "old package missing: $OLD" >&2; exit 2; }

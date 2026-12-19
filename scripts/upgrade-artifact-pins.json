@@ -11,6 +11,16 @@
       "sha256": "fac6918c0bb01100d295e71a8cac0c65a6d28b12a1d8041bf8b25b7636ef8fd3",
       "checked_by": "gate5 verifies --old before install"
     },
+    "v081-deb": {
+      "file": "p11scope_0.8.1_amd64.deb",
+      "sha256": "e3c066d5e1c52a0412d91e945a09f672b37b7d23ab9503092b580979e677db8c",
+      "checked_by": "gate5 verifies --old for --predecessor 0.8.1 before install"
+    },
+    "v081-rpm": {
+      "file": "p11scope-0.8.1-1.x86_64.rpm",
+      "sha256": "c02bfe72edee7fd1743e808e9532e59a4a47f73af5c0c8f1718e0362dfa01beb",
+      "checked_by": "gate5 verifies --old for --predecessor 0.8.1 before install"
+    },
     "v071-observer-binary": {
       "extracted_from": "v071-observer-tarball",
       "path_in_tarball": "p11scope",

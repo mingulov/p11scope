@@ -3,6 +3,7 @@
 //! One original semantic handoff, before any Joint feed is activated.
 #![cfg_attr(not(test), allow(dead_code))]
 
+#[path = "joint/birth_origin.rs"]
 mod birth_origin;
 use super::*;
 use crate::attach::SessionDrainProducers;
@@ -14,7 +15,7 @@ use crate::semantics_objects::journal::joint_audit::{
     QuantumSealProgress,
 };
 use crate::semantics_objects::journal::joint_driver::{
-    IngestedRaw, JointCaptureOwner, RawJointQuantum, RawQuantumIdentity, RawQuantumRefusal,
+    IngestedRaw, JointCaptureOwner, RawJointQuantum, RawQuantumRefusal,
 };
 use crate::semantics_objects::journal::{
     AttestationRefusal, JournalAdapter, JournalDomainProof, PredecessorRetireOutcome,

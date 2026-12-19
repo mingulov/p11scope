@@ -693,3 +693,63 @@ fn the_meter_charges_its_owner_once_on_every_outcome() {
         }
     );
 }
+
+/// Every non-comment line of the manifest crate's sources that names the
+/// `ProofMeter` constructor, as `(path under src/, trimmed line)`.
+fn fresh_meter_sites() -> Vec<(String, String)> {
+    fn walk(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<(String, String)>) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                walk(&path, root, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let rel = path.strip_prefix(root).unwrap().display().to_string();
+                if rel == "elf_hash_tests.rs" {
+                    continue; // this guard names the constructor in its table
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                for line in text.lines().map(str::trim) {
+                    let named = line.contains("ProofMeter::fresh(")
+                        || (rel == "elf_hash.rs" && line.contains("Self::fresh()"));
+                    if named && !line.starts_with("//") {
+                        out.push((rel.clone(), line.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut out = Vec::new();
+    walk(&root, &root, &mut out);
+    out
+}
+
+#[test]
+fn only_the_run_helper_and_the_staged_file_build_start_a_fresh_meter() {
+    // `ProofMeter::fresh` is crate-visible so a staged file build can keep
+    // its exact meter between reads. Any other caller would restart the
+    // step allowance mid-proof; the allowed callers are listed exactly.
+    let mut expected = vec![
+        (
+            "elf/file_build.rs".to_string(),
+            "meter: ProofMeter::fresh(),".to_string(),
+        ),
+        (
+            "elf_hash.rs".to_string(),
+            "let mut meter = Self::fresh();".to_string(),
+        ),
+        ("elf_hash.rs".to_string(), "Self::fresh()".to_string()),
+    ];
+    expected.sort();
+    let mut actual = fresh_meter_sites();
+    actual.sort();
+    assert_eq!(actual, expected);
+    // No public constructor: the declaration stays crate-visible.
+    let source = include_str!("elf_hash.rs");
+    assert!(source.contains("    pub(crate) fn fresh() -> Self {"));
+    assert!(!source.contains("pub fn fresh("));
+}

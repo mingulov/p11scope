@@ -76,3 +76,12 @@ src/test_support/split_sources/scan.rs
 src/test_support/split_sources/spans.rs
 src/test_support/split_sources_twin.rs
 src/test_support/test_paths.rs
+# Additional individually cfg(test)-gated children on the v0.8.2 joined tree.
+src/attach/global_retirement_fixture.rs
+src/attach/inventory/activation/owned_ids.rs
+src/attach/inventory/info_test_tables.rs
+src/discovery/engine/learn/test_support.rs
+src/discovery/scan/maps_read_test.rs
+src/inventory/capture_collection_deadline_test.rs
+src/inventory/capture_worker_spawn_test.rs
+src/manifest_getter_failure_records.rs

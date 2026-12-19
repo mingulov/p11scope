@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Imported `/proc` fixtures: scopebase maps snapshots drive the
 //! self-mapping probe's maps reader, asserting scopebase's expected

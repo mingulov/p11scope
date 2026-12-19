@@ -19,4 +19,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The checker self-test reads split sources through the Rust split
+      # tool (scripts/cargo.sh +<pinned>), so the runner needs that
+      # toolchain; the tool stays on (it validates the child graph).
+      - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal
       - run: python3 -I scripts/run-python-suites.py test_guard_removal_sweep.py

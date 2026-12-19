@@ -61,8 +61,9 @@ permissions:
   contents: read
 # One group per commit: push and pull_request runs on the same head SHA
 # share it, so the second cancels the first instead of doubling the
-# kernel matrix. This workflow has no dispatch trigger, so the group
-# needs no dispatch split.
+# kernel matrix. Scheduled and manually dispatched runs use their own
+# group (run id), so they never cancel a push or pull_request run on
+# the same commit.
 concurrency:
   group: bpf-kernels-${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.run_id || github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true

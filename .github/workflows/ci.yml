@@ -69,8 +69,9 @@ permissions:
 # One group per commit: push and pull_request runs on the same head SHA
 # share it, so the second cancels the first instead of doubling the check
 # matrix (a PR tests a merge commit, but its head SHA is the push SHA).
-# Manual dispatches run in their own group (run id), so a push never
-# cancels a running delivery or release-preview dispatch. Tag pushes
+# Manual dispatches and the nightly schedule run in their own group
+# (run id), so a push never cancels a running delivery or
+# release-preview dispatch, and the schedule never cancels a push. Tag pushes
 # trigger nothing. The dedupe job below still skips a same-SHA re-push
 # whose matrix already passed in a completed earlier run.
 concurrency:

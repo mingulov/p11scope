@@ -703,8 +703,6 @@ def run(cmd, cwd, env, timeout):
 
 
 SELFTEST_OK = "self-test: OK"
-# Environment for the self-test leg only (see run_suites).
-SELFTEST_SPLIT_TOOL_ENV = {"P11SCOPE_SPLIT_TOOL": "off"}
 # _canary_emit.guarded_main collapses every in-flight checker failure
 # to this fixed line (pinned by the privacy suites); a self-test leg
 # that dies without it never reached a battery (import/collection
@@ -799,19 +797,18 @@ def run_suites(checker_text, base, suites):
             # cwd=ROOT: the self-test reads tree-relative producer
             # sources; the checker and fixture under test resolve via
             # __file__ to the temp layout.
-            # The self-test reads the split discover sources through
-            # splitsources, whose Rust syn tool needs a full cargo
-            # toolchain and the BPF build inputs. The nightly sweep
-            # runner has none, and the sweep mutates only the checker
-            # text, never the source graph (validated by its own gates
-            # with the tool on), so the self-test leg reads the header
-            # chain without the tool. Mutants of the checker's own
-            # guards are still judged by the same assertions.
+            # The self-test reads split discover sources through the
+            # Rust split tool, which validates the child graph; that
+            # validation must stay on (P11SCOPE_SPLIT_TOOL=off skips
+            # declared-child checks), so an ambient override is dropped
+            # rather than inherited. The nightly job installs the pinned
+            # toolchain for it.
             rc, output = run(
                 [sys.executable, "-I", str(checker), "--self-test"],
                 cwd=str(ROOT),
-                env={**os.environ, "TMPDIR": str(work),
-                     **SELFTEST_SPLIT_TOOL_ENV},
+                env={**{k: v for k, v in os.environ.items()
+                        if k != "P11SCOPE_SPLIT_TOOL"},
+                     "TMPDIR": str(work)},
                 timeout=SUITE_TIMEOUT,
             )
             verdict = classify_leg("selftest", rc, output)
@@ -1741,66 +1738,46 @@ class LegClassificationTests(unittest.TestCase):
         self.assertTrue(killed)
         self.assertEqual(detail, "selftest=0,canary64=1,canary32=0")
 
-    def test_selftest_leg_runs_without_the_rust_split_tool(self):
-        # The nightly runner has no cargo toolchain: only the self-test
-        # leg (which reads split discover sources) opts out of the tool.
+    def test_selftest_leg_keeps_the_rust_split_tool_on(self):
+        # Killing test: an ambient P11SCOPE_SPLIT_TOOL=off must never
+        # reach the self-test leg (it would skip child-graph validation).
         seen = []
 
         def stub(cmd, cwd, env, timeout):
-            seen.append((cmd, env))
+            seen.append(env)
             if "--self-test" in cmd:
                 return 0, "self-test: OK\n"
             return 0, "Ran 1 test in 0.1s\n\nOK\n"
 
         real_run = globals()["run"]
         globals()["run"] = stub
+        saved = os.environ.get("P11SCOPE_SPLIT_TOOL")
+        os.environ["P11SCOPE_SPLIT_TOOL"] = "off"
         try:
             tmpdir = Path(os.environ.get("TMPDIR", "/tmp"))
             tmpdir.mkdir(parents=True, exist_ok=True)
             base = Path(tempfile.mkdtemp(
                 prefix="classifier-", dir=str(tmpdir)))
             self.addCleanup(shutil.rmtree, base, ignore_errors=True)
-            run_suites("pass\n", base, "all")
+            run_suites("pass\n", base, "selftest")
         finally:
             globals()["run"] = real_run
-        self.assertEqual(len(seen), 3)
-        for cmd, env in seen:
-            if "--self-test" in cmd:
-                self.assertEqual(env.get("P11SCOPE_SPLIT_TOOL"), "off")
+            if saved is None:
+                os.environ.pop("P11SCOPE_SPLIT_TOOL", None)
             else:
-                self.assertNotEqual(env.get("P11SCOPE_SPLIT_TOOL"), "off")
+                os.environ["P11SCOPE_SPLIT_TOOL"] = saved
+        self.assertEqual(len(seen), 1)
+        self.assertNotIn("P11SCOPE_SPLIT_TOOL", seen[0])
 
-    def test_checker_source_read_needs_no_cargo_with_the_tool_off(self):
-        # Positive and negative control on the real checker entry that
-        # broke the nightly (discover.rs gained split children): with
-        # no cargo on PATH it answers with the tool off and refuses
-        # (typed failure) with the tool on. Fast: no self-test run.
-        probe = (
-            "import importlib.util, sys\n"
-            "sys.path.insert(0, 'scripts')\n"
-            "spec = importlib.util.spec_from_file_location("
-            "'cce', 'scripts/check-capture-evidence.py')\n"
-            "m = importlib.util.module_from_spec(spec)\n"
-            "spec.loader.exec_module(m)\n"
-            "print('CALLS', m.helper_selection_call_count())\n"
-        )
-        with tempfile.TemporaryDirectory() as empty:
-            def probe_run(tool):
-                env = {k: v for k, v in os.environ.items()
-                       if k != "P11SCOPE_SPLIT_TOOL"}
-                env["PATH"] = empty
-                if tool is not None:
-                    env["P11SCOPE_SPLIT_TOOL"] = tool
-                return subprocess.run(
-                    [sys.executable, "-I", "-c", probe], cwd=str(ROOT),
-                    env=env, capture_output=True, text=True, timeout=120)
-
-            off = probe_run("off")
-            self.assertEqual(off.returncode, 0, off.stderr)
-            self.assertIn("CALLS 10", off.stdout)
-            on = probe_run(None)
-            self.assertNotEqual(on.returncode, 0)
-            self.assertIn("Rust split tool", on.stderr)
+    def test_nightly_installs_the_pinned_toolchain_before_the_sweep(self):
+        text = (ROOT / ".github" / "workflows"
+                / "guard-sweep-nightly.yml").read_text(encoding="utf-8")
+        install = text.find(
+            'rustup toolchain install "$(cat .release-rust-version)"')
+        sweep = text.find("run-python-suites.py test_guard_removal_sweep.py")
+        self.assertGreater(install, 0)
+        self.assertGreater(sweep, install)
+        self.assertNotIn("P11SCOPE_SPLIT_TOOL", text)
 
     def test_run_suites_raises_on_error_legs(self):
         for legs in ([(1, "Traceback:\nModuleNotFoundError\n")],

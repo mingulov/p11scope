@@ -540,15 +540,15 @@ class DispatcherBehaviorTests(unittest.TestCase):
                 self.assertEqual(check_concurrency(name, group, cancel), [])
 
 
-# Every workflow whose cancel-in-progress group can see more than one
-# trigger family: (name, group prefix). Others are out of the class:
-# container-publish (no cancel), daily-full-dispatch and package-preview
-# (no push/PR trigger), split-proof (push only).
+# Every workflow with a cancelling group that push/PR runs share with a
+# schedule or dispatch trigger. Out of the class: container-publish (no
+# cancel), daily-full-dispatch and package-preview (no push/PR trigger),
+# split-proof (push only).
 CANCELLING_MULTI_TRIGGER = (
-    ("ci.yml", "ci-"),
-    ("privileged-tests.yml", "privileged-tests-"),
-    ("bpf-kernels.yml", "bpf-kernels-"),
-    ("upgrade-cells.yml", "upgrade-cells-"),
+    "ci.yml",
+    "privileged-tests.yml",
+    "bpf-kernels.yml",
+    "upgrade-cells.yml",
 )
 
 
@@ -569,7 +569,7 @@ def evaluate_group(name, event, sha, run_id, pr_sha=""):
 class ConcurrencyClassTests(unittest.TestCase):
     def test_schedule_and_dispatch_never_cancel_push_or_pr(self):
         sha = "a" * 40
-        for name, prefix in CANCELLING_MULTI_TRIGGER:
+        for name in CANCELLING_MULTI_TRIGGER:
             with self.subTest(workflow=name):
                 push = evaluate_group(name, "push", sha, "1")
                 self.assertEqual(push, sha)
@@ -584,14 +584,15 @@ class ConcurrencyClassTests(unittest.TestCase):
                         own, evaluate_group(name, event, sha, "8"))
 
     def test_class_table_covers_every_cancelling_multi_trigger_workflow(self):
-        covered = {name for name, _ in CANCELLING_MULTI_TRIGGER}
+        covered = set(CANCELLING_MULTI_TRIGGER)
         for path in sorted(WORKFLOWS.glob("*.yml")):
             doc = load(path.name)
             concurrency = doc.get("concurrency")
             if not concurrency or concurrency.get("cancel-in-progress") is not True:
                 continue
             triggers = set(doc.get(True) or {})
-            if triggers & {"push", "pull_request"} and len(triggers) > 1:
+            if (triggers & {"push", "pull_request"}
+                    and triggers & {"schedule", "workflow_dispatch"}):
                 with self.subTest(workflow=path.name):
                     self.assertIn(path.name, covered)
 

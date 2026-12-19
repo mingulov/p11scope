@@ -1188,9 +1188,11 @@ class PrivilegedTestsWorkflowTests(unittest.TestCase):
     def test_workflow_cancels_superseded_runs(self):
         # One group per commit: push and pull_request runs on the same
         # head SHA cancel each other instead of doubling the campaign.
-        # Manual dispatches (campaigns, FULL pkcs11-check) run in their
-        # own run-id group, so a push to the same branch never cancels
-        # a running FULL dispatch. Pinned as exact text, not a live run.
+        # Manual dispatches (campaigns, FULL pkcs11-check) and the
+        # nightly schedule run in their own run-id group, so neither a
+        # push to the same branch cancels a running FULL dispatch nor
+        # the schedule cancels a push run. Pinned as exact text, not a
+        # live run.
         expected = (
             "concurrency:\n"
             "  group: privileged-tests-${{ "

@@ -21,6 +21,12 @@ pub(super) struct BirthAssociation {
     pub(super) deferred: Option<DeferredBirth>,
 }
 
+impl BirthAssociation {
+    fn origin_key(&self) -> (BirthImageRouter, RawQuantumIdentity) {
+        (self.image_router, self.quantum)
+    }
+}
+
 /// A refresh stash can deliver older H0 receipts beside a new tick.
 /// Validate ambiguity at the exact raw origin, then keep at most one
 /// admissible origin per image/router. This indexes already-checked
@@ -29,30 +35,35 @@ pub(super) fn associate_birth_origins(
     association: &mut [BirthAssociation],
     inputs: impl Iterator<Item = (usize, BirthImageRouter, RawQuantumIdentity)>,
 ) -> Result<(), RawQuantumRefusal> {
-    let key = |link: &BirthAssociation| (link.image_router, link.quantum);
-    association.sort_unstable_by_key(key);
+    association.sort_unstable_by_key(BirthAssociation::origin_key);
     if association
         .windows(2)
-        .any(|pair| key(&pair[0]) == key(&pair[1]))
+        .any(|pair| pair[0].origin_key() == pair[1].origin_key())
     {
         return Err(RawQuantumRefusal::Admission);
     }
     for (at, image_router, origin) in inputs {
-        if let Ok(index) = association.binary_search_by_key(&(image_router, origin), key) {
+        if let Ok(index) =
+            association.binary_search_by_key(&(image_router, origin), BirthAssociation::origin_key)
+        {
             association[index].entry.get_or_insert(at);
         }
     }
-    let mut rest = association;
-    while let Some(first) = rest.first() {
-        let span = rest
-            .iter()
-            .take_while(|link| link.image_router == first.image_router)
-            .count();
-        let (same, tail) = rest.split_at_mut(span);
+    // The sorted, precharged association slice is visited in
+    // disjoint ranges. Neither range walk follows live registry state.
+    let mut first = 0;
+    while first < association.len() {
+        let mut end = first + 1;
+        while end < association.len()
+            && association[end].image_router == association[first].image_router
+        {
+            end += 1;
+        }
+        let same = &mut association[first..end];
         let matches = same.iter().filter(|link| link.entry.is_some()).count();
         // A repeated key needs exactly one admissible original. No
         // match cannot authorize several independent birth re-offers.
-        if span > 1 && matches != 1 {
+        if same.len() > 1 && matches != 1 {
             return Err(RawQuantumRefusal::Admission);
         }
         if matches == 1 {
@@ -60,7 +71,7 @@ pub(super) fn associate_birth_origins(
                 link.matched_sibling = true;
             }
         }
-        rest = tail;
+        first = end;
     }
     Ok(())
 }

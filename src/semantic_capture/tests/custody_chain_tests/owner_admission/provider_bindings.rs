@@ -959,3 +959,137 @@ fn prepared_provider_b_retirement_refuses_other_provider_fresh_coverage() {
     fixture.publish();
     assert_eq!(fixture.summary(a as usize), (2, 1, 1, 0));
 }
+
+#[test]
+fn birth_owner_stashed_refresh_cannot_spend_older_call_on_new_raw() {
+    use crate::inventory_semantics::{
+        RefreshReceiptStash, stash_refresh_report, tick_collected_with_stash_merge,
+    };
+    use crate::semantic_capture::tests::JointBirthHarness;
+
+    let mut h = JointBirthHarness::new();
+    h.push_ordinary(ImageIdentity::default());
+    let mut older = h.collect();
+    let older_origin = older.h0_identity();
+    let (_report, admitted) = h.route(&mut older);
+    older.classify_ordinary(&admitted).unwrap();
+    h.ingest(older, &admitted);
+
+    let image = h.io.current_image;
+    let (slot, endpoint) = h.fixture.endpoint_for("C_GetSessionInfo");
+    h.capture
+        .router
+        .note_routed_call(image, endpoint.file_slot, Some(older_origin));
+    h.capture.router.mark_admitted(image, endpoint.file_slot);
+
+    h.push_ordinary(ImageIdentity::default());
+    let mut current = h.collect();
+    let origin = current.h0_identity();
+    assert!(origin != older_origin);
+    let pin = h.io.pin.clone();
+    let mut refresh = h
+        .capture
+        .refresh_collected_with(&mut h.io, pin, slot, &mut current, &h.adapter, &h.producers)
+        .unwrap();
+    assert_eq!(refresh.observations, [ObserveOutcome::AdmittedFirst]);
+    assert_eq!(refresh.current().len(), 1);
+    let stashed_birth = refresh.current()[0].birth_quantum().is_some();
+    let mut stash = RefreshReceiptStash::new();
+    assert_eq!(stash_refresh_report(&mut stash, &mut refresh).1, 0);
+    let (merged, shed) = tick_collected_with_stash_merge(&mut h.capture, &mut stash, |capture| {
+        capture.tick_collected_with(&mut h.io, &mut current)
+    })
+    .unwrap();
+    assert_eq!(shed, 0);
+    assert_eq!(merged.calls().count(), 1);
+    assert_eq!(
+        merged.current().len(),
+        2,
+        "fresh and stashed physical scans both survive"
+    );
+    assert_eq!(
+        merged.current()[0].instances(),
+        merged.current()[1].instances()
+    );
+    assert_eq!(
+        (
+            stashed_birth,
+            merged
+                .current()
+                .iter()
+                .filter(|r| r.birth_quantum() == Some(origin))
+                .count()
+        ),
+        (false, 1),
+        "only the collected tick with the exact original can form a birth"
+    );
+}
+
+#[test]
+fn birth_owner_same_raw_poll_keeps_earliest_equivalent_scan_without_reusing_changed_proof() {
+    use crate::semantic_capture::tests::JointBirthHarness;
+
+    let mut h = JointBirthHarness::new();
+    let one = h.ordinary(ImageIdentity::default());
+    let mut next = one;
+    let advanced = h.io.local + 1;
+    next.continuity.entry_stamp.epoch = advanced;
+    next.continuity.return_stamp.epoch = advanced;
+    for event in [&one, &next] {
+        h.drain
+            .source_mut()
+            .push_record(crate::events::record_bytes(event));
+    }
+    let mut raw = h.collect();
+    let origin = raw.h0_identity();
+    let first = h.capture.tick_collected_with(&mut h.io, &mut raw).unwrap();
+    assert_eq!(
+        first.calls().map(RoutedCall::position).collect::<Vec<_>>(),
+        [Some(1)]
+    );
+    assert_eq!(
+        first.awaiting_floor(),
+        Some(2),
+        "the newer epoch is genuinely waiting"
+    );
+    assert_eq!(first.current().len(), 1);
+    assert!(first.current()[0].birth_quantum() == Some(origin));
+
+    let preserved = h.capture.tick_collected_with(&mut h.io, &mut raw).unwrap();
+    assert_eq!(preserved.awaiting_floor(), Some(2));
+    assert_eq!(preserved.calls().count(), 0);
+    assert_eq!(
+        preserved.current().len(),
+        1,
+        "physically accepted repeat scan"
+    );
+    assert_eq!(
+        first.current()[0].instances(),
+        preserved.current()[0].instances()
+    );
+    assert!(
+        preserved.current()[0].birth_quantum().is_none(),
+        "no second birth on an unchanged poll"
+    );
+
+    // A changed accepted scan is not replaced by the old proof.
+    h.io.local = advanced;
+    let changed = h.capture.tick_collected_with(&mut h.io, &mut raw).unwrap();
+    assert_eq!(
+        changed
+            .calls()
+            .map(RoutedCall::position)
+            .collect::<Vec<_>>(),
+        [Some(2)]
+    );
+    assert_eq!(changed.awaiting_floor(), None);
+    assert_eq!(changed.current().len(), 1);
+    assert_ne!(first.current()[0].epochs, changed.current()[0].epochs);
+    let mut native_audit = TickReport::default();
+    assert!(
+        h.capture
+            .validate_current_with(&mut h.io, &first.current()[0], &mut native_audit)
+            .is_err(),
+        "same router or raw identity cannot make the earlier lifecycle proof current"
+    );
+}

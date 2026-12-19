@@ -725,10 +725,10 @@ The file universe rows every production file-identity line: 43 ported definition
 | `src/discovery/engine/loader_arm.rs:1972` | `process_validated_loader_scan` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
 | `src/discovery/engine/loader_arm.rs:2069` | `process_validated_loader_scan` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
 | `src/discovery/engine/loader_arm.rs:2084` | `process_validated_loader_scan` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
-| `src/discovery/engine/loader_arm.rs:2301` | `arm_loader_for_view` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
-| `src/discovery/engine/loader_arm.rs:2690` | `arm_owned_loader_before_release` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
-| `src/discovery/engine/loader_arm.rs:3483` | `active_loader_hook_count` | `exact:kernel-probe` | `file::probe::KernelSelfMappingProbe` | SERVED | switch: use the crate item |
-| `src/discovery/engine/records.rs:2246` | `apply_unowned_publication` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
+| `src/discovery/engine/loader_arm.rs:2310` | `arm_loader_for_view` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
+| `src/discovery/engine/loader_arm.rs:2699` | `arm_owned_loader_before_release` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
+| `src/discovery/engine/loader_arm.rs:3492` | `active_loader_hook_count` | `exact:kernel-probe` | `file::probe::KernelSelfMappingProbe` | SERVED | switch: use the crate item |
+| `src/discovery/engine/records.rs:2249` | `apply_unowned_publication` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
 | `src/discovery/engine/resume_arm.rs:92` | `arm_refreshed_views_with` | `exact:file-identity` | `file::keys::StatFileId` | SERVED | switch: use the crate item |
 | `src/discovery/engine/resume_arm.rs:105` | `arm_refreshed_views_with` | `exact:file-identity` | `file::keys::StatFileId` | SERVED | switch: use the crate item |
 | `src/discovery/engine/resume_arm.rs:122` | `live_exe_identity` | `exact:file-identity` | `file::keys::StatFileId` | SERVED | switch: use the crate item |

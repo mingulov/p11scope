@@ -134,20 +134,30 @@ names = {"init": "C_Initialize", "slots": "C_GetSlotList", "open": "C_OpenSessio
          "find_fini": "C_FindObjectsFinal", "sign_init": "C_SignInit", "sign": "C_Sign",
          "fini": "C_Finalize", "getinterfacelist": "C_GetInterfaceList",
          "getinterface": "C_GetInterface"}
+# The tolerated C-table driver prints no find/sign tokens after the
+# expected login refusal. Those five omissions mean zero, not unknown;
+# no other missing, repeated or unknown ledger field is valid.
+unattempted = {"find_init", "find", "find_fini", "sign_init", "sign"}
+tokens = ledger.split()
 want = {}
-for token in ledger.split():
-    if token == "LEDGER":
-        continue
-    key, value = token.split("=", 1)
-    want[names[key]] = int(value)
-report = json.load(open(report_path))
+if tokens[:1] != ["LEDGER"]:
+    sys.exit("FAIL: missing LEDGER prefix")
+for token in tokens[1:]:
+    key, equal, value = token.partition("=")
+    if not equal or key not in names or key in want or not value.isascii() or not value.isdecimal():
+        sys.exit("FAIL: malformed, unknown or repeated LEDGER field: %s" % key)
+    want[key] = int(value)
+missing = names.keys() - want.keys()
+if tolerate and missing == unattempted:
+    want.update(dict.fromkeys(unattempted, 0))
+elif missing:
+    sys.exit("FAIL: missing LEDGER fields: %s" % ", ".join(sorted(missing)))
 problems = []
-if tolerate:
-    aborted = [name for name in
-               ("C_FindObjectsInit", "C_FindObjects", "C_FindObjectsFinal",
-                "C_SignInit", "C_Sign") if want.get(name, 0) > 0]
-    if aborted:
-        problems.append("tolerated batch unexpectedly continued: %s" % ", ".join(aborted))
+if tolerate and any(want[key] for key in unattempted):
+    problems.append("tolerated batch unexpectedly continued")
+want = {names[key]: count for key, count in want.items()}
+with open(report_path, encoding="utf-8") as source:
+    report = json.load(source)
 by_name = {}
 for row in report.get("functions", []):
     for name in row.get("names", []):
@@ -155,11 +165,9 @@ for row in report.get("functions", []):
 both_seen = False
 for name, expected in sorted(want.items()):
     rows = by_name.get(name, [])
-    if expected == 0:
-        continue
     total = sum(row.get("calls", 0) for row in rows)
     nonzero = [row for row in rows if row.get("calls", 0) > 0]
-    if len({row.get("target", {}).get("file_offset") for row in rows}) > 1:
+    if expected > 0 and len({row.get("target", {}).get("file_offset") for row in rows}) > 1:
         both_seen = True
     if total != expected:
         problems.append("%s totals %d, LEDGER says %d" % (name, total, expected))

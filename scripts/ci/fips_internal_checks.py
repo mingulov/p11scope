@@ -107,9 +107,10 @@ def judge_nss_completeness(report):
             sorted(attribution.get("causes", [])) != NSS_ATTRIBUTION_CAUSES:
         problems.append("attribution gap is %r, want withheld %r" %
                         (attribution, NSS_ATTRIBUTION_CAUSES))
-    if gaps.get("semantics", {}).get("status") != "complete":
-        problems.append("semantics gap is %r, want complete" %
-                        (gaps.get("semantics"),))
+    semantics = gaps.get("semantics")
+    if not isinstance(semantics, dict) or semantics.get("status") != "complete" or semantics.get("causes") != []:
+        problems.append("semantics gap is %r, want complete with no causes" %
+                        (semantics,))
     if gaps.get("settlement") != "proven" or gaps.get("open_calls") != 0:
         problems.append("settlement %r with %r open calls, want proven/0" %
                         (gaps.get("settlement"), gaps.get("open_calls")))

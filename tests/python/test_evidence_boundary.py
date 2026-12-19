@@ -1415,6 +1415,65 @@ class FipsInternalProducerTests(unittest.TestCase):
                                {"reason": "pre_attach",
                                 "start_ns": 1, "end_ns": 2}]}]}}
 
+    def test_driver_external_ledger_and_internal_rows_are_separate(self):
+        # Exercise the actual cell entry point without attaching BPF or
+        # creating a database. The dormant FC/C counterpart can have
+        # internal calls; only its external count belongs to this ledger.
+        script = (ROOT / "scripts/fips-double-count-cell.sh").read_text()
+        start = script.index("judge_driver() {")
+        end = script.index("\n}\n", start) + len("\n}\n")
+        command = script[start:end] + '\njudge_driver "$@"'
+        full = ("LEDGER init=1 getinterfacelist=1 getinterface=1 slots=2 "
+                "open=1 login=1 find_init=1 find=1 find_fini=1 "
+                "sign_init=0 sign=0 fini=1")
+        aborted = ("LEDGER init=1 getinterfacelist=1 getinterface=1 "
+                   "slots=2 open=1 login=1 fini=1")
+        names = ["C_Initialize", "C_GetInterfaceList", "C_GetInterface",
+                 "C_GetSlotList", "C_OpenSession", "C_Login", "C_Finalize"]
+
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "report.json"
+
+            def judge(ledger, tolerate, ghost=0):
+                rows = [{"names": [name], "calls": 2 if name == "C_GetSlotList" else 1,
+                         "target": {"file_offset": 1}} for name in names]
+                if tolerate:
+                    rows[5].update(errors=1, rv_names={"259": "CKR_USER_TYPE_INVALID"})
+                else:
+                    for name in ("C_FindObjectsInit", "C_FindObjects", "C_FindObjectsFinal"):
+                        rows.append({"names": [name], "calls": 1,
+                                     "target": {"file_offset": 1}})
+                rows.extend([{"names": ["C_Initialize"], "calls": 0, "internal_calls": 3,
+                              "target": {"file_offset": 2}},
+                             {"names": ["C_Sign"], "calls": ghost, "internal_calls": 2,
+                              "target": {"file_offset": 3}}])
+                path.write_text(json.dumps({"functions": rows}))
+                return subprocess.run(["bash", "-c", command, "judge", str(path),
+                                       ledger, str(int(tolerate))], cwd=ROOT,
+                                      text=True, capture_output=True, timeout=15)
+
+            for ledger, tolerate in ((full, False), (aborted, True)):
+                with self.subTest(tolerate=tolerate):
+                    ok = judge(ledger, tolerate)
+                    self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+                    ghost = judge(ledger, tolerate, ghost=9)
+                    self.assertNotEqual(ghost.returncode, 0, ghost.stdout)
+                    self.assertIn("C_Sign totals 9, LEDGER says 0", ghost.stdout)
+            for ledger in (full.replace(" slots=2", ""), full + " slots=2"):
+                with self.subTest(ledger=ledger):
+                    self.assertNotEqual(judge(ledger, False).returncode, 0)
+
+    def test_complete_semantics_requires_explicit_empty_causes(self):
+        helper = load_fips_internal_checks()
+        for semantics in ({"status": "complete", "causes": ["unexpected_cause"]},
+                          {"status": "complete"}, None):
+            with self.subTest(semantics=semantics):
+                doc = self._nss_partial_document()
+                doc["evidence"]["gap_classes"]["semantics"] = semantics
+                passed, detail = helper.judge_nss_completeness(doc)
+                self.assertFalse(passed, detail)
+                self.assertIn("semantics", detail)
+
     def test_nss_completeness_accepts_exactly_the_typed_partial(self):
         helper = load_fips_internal_checks()
         passed, detail = helper.judge_nss_completeness(

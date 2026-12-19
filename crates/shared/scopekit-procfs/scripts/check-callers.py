@@ -579,6 +579,10 @@ PORT_WRAPPER_DEFS = frozenset({
     # held file (elf lane), not the process read_retained held
     # wrapper; it steps aside so attribution follows the process def.
     ("crates/manifest/src/elf_snapshot.rs", "read_retained"),
+    # scopekit-identity file module: its map_files_entry_identity is the
+    # beside-crate copy of the product wrapper in file_proofs_keys.rs
+    # (same name, same path0 role); call sites still row by name.
+    ("crates/shared/scopekit-identity/src/file/map_files.rs", "map_files_entry_identity"),
 })
 
 # #: Selecting argv positions per tabled wrapper (METHOD-form convention:
@@ -1086,6 +1090,18 @@ UNTABLED_READERS = {
     ("crates/shared/scopekit-cgroup/src/walk/stream.rs", "validate"): "domain",
     ("crates/shared/scopekit-credit/oracle/src/oracle_common.rs", "load"): "fixture",
     ("crates/shared/scopekit-hostenv/src/fd.rs", "sample_in"): "delegate",
+    # scopekit-identity file module: the same four readers as the app
+    # owner's pins above (`file_proofs_keys.rs`), same categories.
+    # map_files_identity/open/self_mapped_file read a /proc/{pid} (or
+    # /proc/self) map_files entry through fixed-shape names; the inner
+    # reads are the rowed fstatat/open/stat calls. self_mapped_identity
+    # only delegates to self_mapped_file (the app twin is cfg(test)).
+    ("crates/shared/scopekit-identity/src/file/map_files.rs", "identity"): "self",
+    ("crates/shared/scopekit-identity/src/file/map_files.rs", "map_files_entry_file"): "delegate",
+    ("crates/shared/scopekit-identity/src/file/map_files.rs", "map_files_identity"): "domain",
+    ("crates/shared/scopekit-identity/src/file/map_files.rs", "open"): "domain",
+    ("crates/shared/scopekit-identity/src/file/map_files.rs", "self_mapped_file"): "domain",
+    ("crates/shared/scopekit-identity/src/file/map_files.rs", "self_mapped_identity"): "delegate",
     ("src/app_hint.rs", "read_cgroup_text"): "domain",
     ("src/app_hint.rs", "read_cmdline_once"): "domain",
     ("src/app_hint.rs", "read_cmdline_prefix"): "domain",

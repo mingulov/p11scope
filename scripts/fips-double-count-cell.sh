@@ -55,8 +55,10 @@ mkdir -p "$WORK"
 
 pass=0; fail=0; skip=0
 record() { # cell pass qualification detail
-  printf '{"cell": "%s", "pass": %s, "qualification": "%s", "detail": "%s"}\n' \
-    "$1" "$2" "$3" "$4" >>"$RESULTS"
+  python3 -I -c 'import json,sys
+cell, passed, qualification, detail = sys.argv[1:]
+print(json.dumps({"cell": cell, "pass": {"true": True, "false": False}[passed],
+                  "qualification": qualification, "detail": detail}))' "$@" >>"$RESULTS"
   case "$3" in qualified) pass=$((pass + 1)) ;; expected-failure) pass=$((pass + 1)) ;;
   failed) fail=$((fail + 1)) ;; *) skip=$((skip + 1)) ;; esac
 }
@@ -72,7 +74,12 @@ DISCOVER="$(dirname "$P11SCOPE")/p11scope-discover"
 [ "$(id -u)" = 0 ] || missing="$missing root"
 if [ -n "$missing" ]; then
   for cell in fips-fc-single fips-c-single fips-internal-split fips-certutil; do
-    record "$cell" false nonqualifying "SKIP (77): missing:$missing"
+    if command -v python3 >/dev/null 2>&1; then
+      record "$cell" false nonqualifying "SKIP (77): missing:$missing"
+    else
+      # No JSON encoder is available. Only fixed literal fields go here.
+      printf '{"cell":"%s","pass":false,"qualification":"nonqualifying","detail":"SKIP (77): missing python3"}\n' "$cell" >>"$RESULTS"
+    fi
   done
   echo "SKIP (77): missing:$missing"
   exit 77
@@ -167,7 +174,15 @@ for name, expected in sorted(want.items()):
     rows = by_name.get(name, [])
     total = sum(row.get("calls", 0) for row in rows)
     nonzero = [row for row in rows if row.get("calls", 0) > 0]
-    if expected > 0 and len({row.get("target", {}).get("file_offset") for row in rows}) > 1:
+    # Names can repeat across providers. Only two actual offsets owned by
+    # one identified module and an exercised ledger name prove this cell.
+    targets = {}
+    for row in rows:
+        module = row.get("module")
+        offset = row.get("target", {}).get("file_offset")
+        if isinstance(module, dict) and type(offset) is int and 0 <= offset < 2**64:
+            targets.setdefault(json.dumps(module, sort_keys=True), set()).add(offset)
+    if expected > 0 and any(len(offsets) >= 2 for offsets in targets.values()):
         both_seen = True
     if total != expected:
         problems.append("%s totals %d, LEDGER says %d" % (name, total, expected))
@@ -194,9 +209,9 @@ EOF
 # gap classes (vendor interfaces, manifest/scan table conflict), never
 # COMPLETE; the exact shape is pinned by scripts/ci/fips_internal_checks.py.
 judge_driver_full() { # report.json ledger_line tolerate
-  judge_driver "$1" "$2" "$3" || return 1
-  python3 -I scripts/ci/fips_internal_checks.py --completeness "$1" >/dev/null 2>&1 \
-    || { python3 -I scripts/ci/fips_internal_checks.py --completeness "$1" 2>&1 | head -n 1; return 1; }
+  local counts
+  counts=$(judge_driver "$1" "$2" "$3" 2>&1) || { printf '%s\n' "$counts"; return 1; }
+  python3 -I scripts/ci/fips_internal_checks.py --completeness "$1"
 }
 
 judge_certutil() { # report.json

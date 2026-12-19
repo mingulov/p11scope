@@ -34,13 +34,17 @@ ROOT = Path(__file__).resolve().parents[2]
 CHECKER_PATH = ROOT / "scripts" / "check-capture-evidence.py"
 
 
-def load_boundary():
-    """Load the capture checker's typed entry without running its CLI."""
+def load_checker():
+    """Load the existing capture vocabulary without running its CLI."""
     spec = importlib.util.spec_from_file_location(
         "fips_capture_evidence_checker", CHECKER_PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.require_typed_entry
+    return module
+
+
+def load_boundary():
+    return load_checker().require_typed_entry
 
 
 def _one_line(value):
@@ -89,6 +93,42 @@ NSS_ATTRIBUTION_CAUSES = ["discovery_conflicts", "semantic_unverified_slots"]
 NSS_VENDOR_INTERFACES = 3
 
 
+def extra_observation_detail(evidence, causes):
+    """Report only finite public skip reasons and named loader counters."""
+    parts = []
+    if "skipped" in causes:
+        checker = load_checker()
+        reasons = {}
+        unknown = 0
+        for item in evidence.get("skipped", []):
+            try:
+                checker.bounded_skip(item)
+            except AssertionError:
+                unknown += 1
+                continue
+            reason = item["reason"]
+            if reason != checker.NULL_POINTER_REASON:
+                reasons[reason] = reasons.get(reason, 0) + 1
+        parts.append("skip_reasons=" + json.dumps(reasons, sort_keys=True))
+        if unknown:
+            parts.append("unrecognized_skip_rows=%d" % unknown)
+    if "loader_discovery" in causes:
+        loader = evidence.get("loader_discovery", {})
+        timing = ("known_pre_relocation", "unproven", "none", "pause_protected",
+                  "qualified_pre_constructor")
+        groups = (("", ("hits", "benign_hits", "state_read_failures")),
+                  ("strategies", ("dlopen_return", "unavailable", "debug_state_every_hit")),
+                  ("dlopen_timing", timing), ("initial_set_timing", timing),
+                  ("initial_set_capture", ("none", "eligible", "pause_protected")))
+        for group, fields in groups:
+            values = loader.get(group, {}) if group else loader
+            for field in fields:
+                value = values.get(field)
+                if type(value) is int and 0 <= value < 2**64:
+                    parts.append("%s%s=%d" % (group + "." if group else "", field, value))
+    return "; ".join(parts)
+
+
 def judge_nss_completeness(report):
     """Return (passed, detail): the exact typed PARTIAL shape of NSS FIPS."""
     evidence = report.get("evidence", {})
@@ -102,13 +142,17 @@ def judge_nss_completeness(report):
             sorted(observation.get("causes", [])) != NSS_OBSERVATION_CAUSES:
         problems.append("observation gap is %r, want lossy %r" %
                         (observation, NSS_OBSERVATION_CAUSES))
+        provenance = extra_observation_detail(evidence, observation.get("causes", []))
+        if provenance:
+            problems.append(provenance)
     attribution = gaps.get("attribution", {})
     if attribution.get("status") != "withheld" or \
             sorted(attribution.get("causes", [])) != NSS_ATTRIBUTION_CAUSES:
         problems.append("attribution gap is %r, want withheld %r" %
                         (attribution, NSS_ATTRIBUTION_CAUSES))
     semantics = gaps.get("semantics")
-    if not isinstance(semantics, dict) or semantics.get("status") != "complete" or semantics.get("causes") != []:
+    if (not isinstance(semantics, dict) or semantics.get("status") != "complete"
+            or semantics.get("causes") != []):
         problems.append("semantics gap is %r, want complete with no causes" %
                         (semantics,))
     if gaps.get("settlement") != "proven" or gaps.get("open_calls") != 0:

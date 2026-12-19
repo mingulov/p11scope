@@ -1434,9 +1434,10 @@ class FipsInternalProducerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "report.json"
 
-            def judge(ledger, tolerate, ghost=0):
+            def judge(ledger, tolerate, ghost=0, offset=2, other_module=False):
                 rows = [{"names": [name], "calls": 2 if name == "C_GetSlotList" else 1,
-                         "target": {"file_offset": 1}} for name in names]
+                         "target": {"file_offset": 1},
+                         "module": {"dev": [8, 1], "ino": 10}} for name in names]
                 if tolerate:
                     rows[5].update(errors=1, rv_names={"259": "CKR_USER_TYPE_INVALID"})
                 else:
@@ -1444,7 +1445,8 @@ class FipsInternalProducerTests(unittest.TestCase):
                         rows.append({"names": [name], "calls": 1,
                                      "target": {"file_offset": 1}})
                 rows.extend([{"names": ["C_Initialize"], "calls": 0, "internal_calls": 3,
-                              "target": {"file_offset": 2}},
+                              "target": {"file_offset": offset},
+                              "module": {"dev": [8, 1], "ino": 11 if other_module else 10}},
                              {"names": ["C_Sign"], "calls": ghost, "internal_calls": 2,
                               "target": {"file_offset": 3}}])
                 path.write_text(json.dumps({"functions": rows}))
@@ -1459,9 +1461,51 @@ class FipsInternalProducerTests(unittest.TestCase):
                     ghost = judge(ledger, tolerate, ghost=9)
                     self.assertNotEqual(ghost.returncode, 0, ghost.stdout)
                     self.assertIn("C_Sign totals 9, LEDGER says 0", ghost.stdout)
+            for offset, other_module in ((None, False), (False, False), (-1, False),
+                                         (2**64, False), (2, True)):
+                with self.subTest(offset=offset, other_module=other_module):
+                    result = judge(full, False, offset=offset, other_module=other_module)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("two probed offsets", result.stdout)
             for ledger in (full.replace(" slots=2", ""), full + " slots=2"):
                 with self.subTest(ledger=ledger):
                     self.assertNotEqual(judge(ledger, False).returncode, 0)
+
+    def test_failed_cell_roundtrips_as_one_json_record(self):
+        script = (ROOT / "scripts/fips-double-count-cell.sh").read_text()
+        start = script.index("record() {")
+        end = script.index("\n}\n", start) + len("\n}\n")
+        command = ('set -eu; pass=0; fail=0; skip=0; RESULTS=$1; '
+                   + script[start:end]
+                   + '\nrecord fips-c-single false failed "$2"; test "$fail" = 1')
+        detail = 'PASS\nFAIL: "skipped" + loader_discovery\t\\test'
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "results.jsonl"
+            subprocess.run(["bash", "-c", command, "record", str(path), detail],
+                           check=True, timeout=15, cwd=ROOT, capture_output=True)
+            lines = path.read_text().splitlines()
+            self.assertEqual(len(lines), 1)
+            self.assertEqual(json.loads(lines[0]), {"cell": "fips-c-single",
+                             "pass": False, "qualification": "failed", "detail": detail})
+
+    def test_extra_observation_preserves_safe_source_counters_only(self):
+        doc = self._nss_partial_document()
+        evidence = doc["evidence"]
+        evidence["gap_classes"]["observation"]["causes"] += ["skipped", "loader_discovery"]
+        evidence["skipped"] = [{"name": "unknown", "reason": "null pointer"},
+                               {"name": "/private/path", "reason": "UNEXPECTED_PRIVATE_TEXT"}]
+        evidence["loader_discovery"] = {"hits": 5, "benign_hits": 4,
+                                        "state_read_failures": 0,
+                                        "dlopen_timing": {"unproven": 1,
+                                                          "private": "UNEXPECTED_PRIVATE_TEXT"}}
+        passed, detail = load_fips_internal_checks().judge_nss_completeness(doc)
+        self.assertFalse(passed)
+        self.assertIn("unrecognized_skip_rows=1", detail)
+        self.assertIn("hits=5", detail)
+        self.assertIn("benign_hits=4", detail)
+        self.assertIn("dlopen_timing.unproven=1", detail)
+        self.assertNotIn("UNEXPECTED_PRIVATE_TEXT", detail)
+        self.assertNotIn("/private/path", detail)
 
     def test_complete_semantics_requires_explicit_empty_causes(self):
         helper = load_fips_internal_checks()

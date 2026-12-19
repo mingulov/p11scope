@@ -958,6 +958,22 @@ mod tests {
                 .coordinator
                 .diagnose_seal(scene.caller, &other, scene.domain, None, || None);
         assert_eq!(diag.exit, CustodyExit::RecordPidMismatch);
+
+        // The scoped path reaches the seal with a pin for a retired caller:
+        // liveness is judged before the pid comparison.
+        let mut scene = self::scene();
+        scene.child.kill().unwrap();
+        scene.child.wait().unwrap();
+        scene.coordinator.adapter.reconcile(
+            &BTreeSet::new(),
+            &mut |_| ImageAuthority::ScanPinned,
+            2,
+        );
+        let diag =
+            scene
+                .coordinator
+                .diagnose_seal(scene.caller, &other, scene.domain, None, || None);
+        assert_eq!(diag.exit, CustodyExit::CallerNotLive);
     }
 
     #[test]

@@ -9,8 +9,6 @@
 //! Use the same settled bytes for identity and parsing. Watched files
 //! must not be mapped. The reader enforces allowances incrementally.
 
-#[cfg(feature = "identify")]
-use object::Object as _;
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "identify")]
 use sha2::{Digest as _, Sha256};
@@ -38,9 +36,13 @@ use crate::maps::ObjectKey;
 use crate::ranged::ranged_exports_authoritative;
 
 #[cfg(feature = "identify")]
+mod build_id;
+#[cfg(feature = "identify")]
 mod mapping;
 #[cfg(feature = "identify")]
 mod proof_gaps;
+#[cfg(feature = "identify")]
+use build_id::{identify_parsed_object, unavailable};
 #[cfg(feature = "identify")]
 pub use mapping::{
     SelfMappedFallback, fd_fstatfs_type, fd_is_on_btrfs, fd_is_on_overlayfs, has_mappable_bytes,
@@ -311,49 +313,6 @@ pub fn inspect_file_with_reader(
     inspect_file_with_reader_exporting(file, reader, &[])
 }
 
-/// Identity for a parsed object with a whole-file SHA-256: the GNU
-/// build ID when exactly one valid one is present (1..=64 bytes),
-/// else the digest with a note. Shared by the whole-file and bounded
-/// inspections so both report the same identities for complete bytes.
-// object reads the build-id from PT_NOTE program headers too, so a
-// stripped section table does not lose it (review finding, 2026-08-11).
-#[cfg(feature = "identify")]
-fn identify_parsed_object(object: &object::File<'_>, sha256: &str) -> ObjectIdentity {
-    match object.build_id() {
-        Ok(Some(id)) if id.is_empty() || id.len() > MAX_BUILD_ID_BYTES => ObjectIdentity {
-            kind: IdentityKind::Sha256,
-            value: Some(sha256.to_string()),
-            sha256: Some(sha256.to_string()),
-            reusable: true,
-            note: Some(format!(
-                "GNU build-id is {} bytes (expected 1..={MAX_BUILD_ID_BYTES}); using SHA-256",
-                id.len()
-            )),
-        },
-        Ok(Some(id)) => ObjectIdentity {
-            kind: IdentityKind::GnuBuildId,
-            value: Some(hex(id)),
-            sha256: Some(sha256.to_string()),
-            reusable: true,
-            note: None,
-        },
-        Ok(None) => ObjectIdentity {
-            kind: IdentityKind::Sha256,
-            value: Some(sha256.to_string()),
-            sha256: Some(sha256.to_string()),
-            reusable: true,
-            note: None,
-        },
-        Err(error) => ObjectIdentity {
-            kind: IdentityKind::Sha256,
-            value: Some(sha256.to_string()),
-            sha256: Some(sha256.to_string()),
-            reusable: true,
-            note: Some(format!("build-id read failed: {error}")),
-        },
-    }
-}
-
 /// [`inspect_file_with_reader`] that also records the `.dynsym` definitions
 /// of `wanted` (see [`InspectedObject::exports`]) from the same bytes.
 #[cfg(feature = "identify")]
@@ -362,8 +321,15 @@ pub fn inspect_file_with_reader_exporting(
     reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
     wanted: &[&str],
 ) -> Result<InspectedObject, String> {
-    // Digest and parse use the same bytes. Complete the read before
-    // parsing to retain read-error precedence and the caller's bracket.
+    // One bounded read through the caller's reader (which charges its
+    // own time/progress budget and reports read failures): the digest
+    // and the parse share these bytes, so read errors keep their
+    // historical precedence over parse errors below. Never a mapping:
+    // files the instance hooks already watch must not be mapped by the
+    // observer, and a truncation landing mid-parse must surface a
+    // catchable error, never SIGBUS. Callers keep their pin-before/after
+    // discipline around this call. The digest streams over the same
+    // chunks the parse accumulates, so no second pass reads the file.
     let (data, digest) = read_object_bytes_with_digest(file, reader)?;
     inspect_settled(&data, digest, wanted)
 }
@@ -374,6 +340,8 @@ pub(crate) fn inspect_settled(
     digest: [u8; 32],
     wanted: &[&str],
 ) -> Result<InspectedObject, String> {
+    // The shared validated parse: corrupt segment ranges refuse here, before
+    // the export walk below; the executable ranges arrive validated with it.
     let (object, abi, executable_ranges) = classified_validated_object(data)?;
     let sha256 = hex(&digest);
     let identity = identify_parsed_object(&object, &sha256);
@@ -1142,17 +1110,6 @@ fn read_object_bytes_with_inner(
         }
     }
     Ok((data, digest.map(|running| running.finalize().into())))
-}
-
-#[cfg(feature = "identify")]
-fn unavailable(note: String) -> ObjectIdentity {
-    ObjectIdentity {
-        kind: IdentityKind::Unavailable,
-        value: None,
-        sha256: None,
-        reusable: false,
-        note: Some(note),
-    }
 }
 
 #[cfg(feature = "identify")]

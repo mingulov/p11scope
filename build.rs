@@ -950,7 +950,13 @@ fn build_variant_with_proof(
     {
         features.push("getter-read-sites");
     }
-    // P0 stubs Detailed attributes and omits the Inventory info pair (§17.4).
+    // P0-only ship vehicle: the Detailed object alone carries attribute
+    // adapters, so only it takes the stub feature for those. Inventory
+    // flavors compile the adapters out and are unaffected either way —
+    // except that P0 inventory flavors take the stub feature to omit
+    // the keymeta Task 7 info pair (exact 12-program list, spec
+    // §17.4). Counter flavors never take the stub feature, so bank
+    // bytes stay identical.
     if stub_object_attributes
         && !flavor.counters()
         && matches!(
@@ -971,24 +977,20 @@ fn build_variant_with_proof(
     }
     // Freestanding BPF has no profiler runtime. Keep coverage host-only.
     let mut flags = strip_coverage_flags(&env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default());
+    bpf_tools::append_gate_cfgs(
+        &mut flags,
+        &[
+            ("p11scope_journal_roots", journal_roots),
+            ("p11scope_birth_marker", journal_marker),
+            ("p11scope_loader_gate", loader_gate),
+        ],
+    );
     let mut append_flag = |flag: &str| {
         if !flags.is_empty() {
             flags.push('\u{1f}');
         }
         flags.push_str(flag);
     };
-    append_flag("--check-cfg=cfg(p11scope_journal_roots)");
-    if journal_roots {
-        append_flag("--cfg=p11scope_journal_roots");
-    }
-    append_flag("--check-cfg=cfg(p11scope_birth_marker)");
-    if journal_marker {
-        append_flag("--cfg=p11scope_birth_marker");
-    }
-    append_flag("--check-cfg=cfg(p11scope_loader_gate)");
-    if loader_gate {
-        append_flag("--cfg=p11scope_loader_gate");
-    }
     // Native task storage and typed tracepoint require BTF/CO-RE in every build.
     for flag in [
         "-C",

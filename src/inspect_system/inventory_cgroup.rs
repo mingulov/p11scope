@@ -3,6 +3,7 @@
 //! Bounded cgroup transactions. Candidates schedule work; only borrowed
 //! transaction permits can authorize admission. Custody survives publication.
 
+mod controlled_checks;
 pub(crate) mod files;
 
 use super::*;
@@ -13,6 +14,7 @@ use crate::scope::inventory_cgroup::{
     CgroupWalkState, CollectionControl, CollectionOutcome, CollectionStop, MemberLocator,
     MembershipOutcome, MembershipSamples, next_candidates, sample_members,
 };
+use controlled_checks::ControlledObjectChecks;
 use std::fs::File;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -310,10 +312,14 @@ pub(crate) struct CgroupCollectRequest {
     /// work units bump it and a past-deadline wait can tell a
     /// progressing walk from a wedged one.
     pub(crate) progress: crate::scope::inventory_cgroup::CollectionProgress,
-    /// Inject member gaps at the real transaction fold.
+    /// Test seam: one gap per reason, appended to every scanned
+    /// member, so call-site tests can drive the transaction fold
+    /// through the real collect path. Always empty in production.
     #[cfg(test)]
     pub(crate) scripted_member_gaps: Vec<String>,
-    /// Optionally limit injected gaps to one member.
+    /// Test seam: when set, the scripted gaps above attach only to
+    /// this member, so a call-site test can hold one gapped member
+    /// beside a healthy one. Always `None` in production.
     #[cfg(test)]
     pub(crate) scripted_member_gaps_only: Option<u32>,
 }
@@ -863,34 +869,6 @@ impl CgroupCollection {
             .map(|member| Arc::downgrade(&member.original))
     }
 }
-struct ControlledObjectChecks<'a> {
-    checks: &'a dyn ObjectChecks,
-    work: &'a SharedCollectionWork,
-}
-impl ObjectChecks for ControlledObjectChecks<'_> {
-    fn nonunique_inodes(&self, object: PinnedObjectId) -> Result<Option<&'static str>, String> {
-        if !self.work.charge(2) {
-            return Err("cgroup object check interrupted".into());
-        }
-        self.checks.nonunique_inodes(object)
-    }
-    fn unchanged(&self, object: PinnedObjectId) -> Result<bool, String> {
-        if !self.work.charge(2) {
-            return Err("cgroup object check interrupted".into());
-        }
-        self.checks.unchanged(object)
-    }
-    fn mapped_identity(
-        &self,
-        object: PinnedObjectId,
-    ) -> Result<crate::discovery::identity::MappedFile, String> {
-        if !self.work.charge(4) {
-            return Err("cgroup object check interrupted".into());
-        }
-        self.checks.mapped_identity(object)
-    }
-}
-
 fn empty_bound() -> Bound {
     Bound {
         aggregate: PinnedObjects::empty(),

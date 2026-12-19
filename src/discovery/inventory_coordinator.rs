@@ -114,6 +114,9 @@ mod exec_stash;
 mod fold;
 #[path = "inventory_coordinator/info.rs"]
 mod info;
+#[path = "inventory_coordinator/module_info.rs"]
+mod module_info;
+use module_info::{catalog_module_info, catalog_module_key, native_module_info};
 #[path = "inventory_coordinator/native_owner.rs"]
 mod native_owner;
 #[path = "inventory_coordinator/notes.rs"]
@@ -1306,7 +1309,12 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     cgroup_files: Option<crate::inspect_system::inventory_cgroup::files::Lane>,
     pending_cgroup: Option<(CgroupCollection, u64)>,
     completed_cgroup: Option<CgroupCompletion>,
-    /// The serial collector moves these pin-validated facts with its loan.
+    /// File-derived scan facts carried between cgroup passes. Each entry
+    /// keeps the opened file's identity and pin, so an unchanged file is
+    /// not re-read on the next pass and a changed file is. Only the cgroup
+    /// serial collector installs and takes this bundle (it now moves with
+    /// the collector's loan); the other scopes keep their own budget
+    /// lifetimes.
     cgroup_file_facts: crate::discovery::scan::RetainedFileFacts,
     /// The run's counted resume-history refusals, stashed from the
     /// bundle at every take and accepted return (see
@@ -5190,91 +5198,6 @@ fn attach_admission(
         AttachVerdict::Refused { reason } => {
             Some((AdmissionState::Refused, None, vec![reason.clone()]))
         }
-    }
-}
-
-const UNJUDGED_REASON: &str = "the inventory attach set did not judge this object (no comparable \
-     pin or digest in this pass's lowering); it is not instrumented";
-
-/// One natively committed module's registry record. Admission comes only
-/// from the attach set's verdict for the same physical module; the
-/// engine's own plan is never an admission source (it is lowered for the
-/// native owner lane, not for what this run instruments). Unjudged reads
-/// unresolved.
-fn native_module_info(
-    engine: &Engine,
-    module: &ReconciledModule,
-    key: ModuleKey,
-    verdict: Option<&AttachVerdict>,
-) -> ModuleInfo {
-    let (admission, endpoints, reasons) = attach_admission(verdict).unwrap_or_else(|| {
-        (
-            AdmissionState::Unresolved,
-            None,
-            vec![UNJUDGED_REASON.to_string()],
-        )
-    });
-    let summary = engine.pinned.summary(module.object);
-    ModuleInfo {
-        path: module.scanned.path.clone(),
-        key,
-        double_loaded: module.scanned.double_loaded,
-        build_id: summary.and_then(|summary| summary.build_id.map(str::to_string)),
-        identity_source: summary.map(|summary| summary.identity_source.to_string()),
-        admission,
-        admission_class: None,
-        admission_endpoints: endpoints,
-        admission_reasons: reasons,
-    }
-}
-
-fn catalog_module_key(object: &crate::inspect_system::CatalogObject) -> ModuleKey {
-    ModuleKey::physical(
-        object.key.device.major,
-        object.key.device.minor,
-        object.key.inode,
-        object.sha256.clone(),
-        &object.path,
-    )
-}
-
-/// One catalog object's registry record. `verdict` is the attach set's
-/// Inventory verdict and is the admission source. An object the attach set
-/// did not judge keeps the catalog's refusal or unresolved verdict (true:
-/// nothing attaches), but never its `admitted` — that object is not
-/// instrumented, so it reads unresolved.
-fn catalog_module_info(
-    object: &crate::inspect_system::CatalogObject,
-    verdict: Option<&AttachVerdict>,
-) -> ModuleInfo {
-    let (admission, endpoints, reasons) =
-        attach_admission(verdict).unwrap_or_else(|| match object.admission.state() {
-            "refused" => (AdmissionState::Refused, None, object.admission.reasons()),
-            "admitted" => (
-                AdmissionState::Unresolved,
-                None,
-                vec![UNJUDGED_REASON.to_string()],
-            ),
-            _ => {
-                let mut reasons = object.admission.reasons();
-                reasons.push(UNJUDGED_REASON.to_string());
-                (AdmissionState::Unresolved, None, reasons)
-            }
-        });
-    ModuleInfo {
-        path: object.path.clone(),
-        key: catalog_module_key(object),
-        // Per-observation evidence: the projection loop below
-        // overwrites this with the observing member's verdict.
-        double_loaded: false,
-        build_id: object.build_id.clone(),
-        identity_source: object.identity_source.map(str::to_string),
-        admission,
-        // The catalog class describes its own lowering; without an attach-set
-        // verdict it would contradict the `unresolved` admission above.
-        admission_class: verdict.and(object.admission.class()).map(str::to_string),
-        admission_endpoints: endpoints,
-        admission_reasons: reasons,
     }
 }
 

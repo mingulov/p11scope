@@ -403,3 +403,26 @@ fn build_script_selects_tools_before_clang_and_declares_cache_inputs() {
         );
     }
 }
+
+#[test]
+fn gate_cfgs_check_every_name_and_enable_only_the_selected_ones() {
+    let mut flags = String::from("-Cx");
+    bpf_tools::append_gate_cfgs(
+        &mut flags,
+        &[("gate_a", true), ("gate_b", false), ("gate_c", true)],
+    );
+    assert_eq!(
+        flags.split('\u{1f}').collect::<Vec<_>>(),
+        [
+            "-Cx",
+            "--check-cfg=cfg(gate_a)",
+            "--cfg=gate_a",
+            "--check-cfg=cfg(gate_b)",
+            "--check-cfg=cfg(gate_c)",
+            "--cfg=gate_c",
+        ]
+    );
+    let mut empty = String::new();
+    bpf_tools::append_gate_cfgs(&mut empty, &[("gate_a", false)]);
+    assert_eq!(empty, "--check-cfg=cfg(gate_a)");
+}

@@ -64,6 +64,21 @@ pub fn bpf_cargo_command(
     Ok(command)
 }
 
+/// Append `--check-cfg` for each gate cfg and `--cfg` for the enabled ones,
+/// in the given order, to the `\u{1f}`-separated rustflags.
+pub fn append_gate_cfgs(flags: &mut String, gates: &[(&str, bool)]) {
+    for (name, enabled) in gates {
+        for flag in std::iter::once(format!("--check-cfg=cfg({name})"))
+            .chain(enabled.then(|| format!("--cfg={name}")))
+        {
+            if !flags.is_empty() {
+                flags.push('\u{1f}');
+            }
+            flags.push_str(&flag);
+        }
+    }
+}
+
 pub fn isolate_bpf_output(command: &mut Command, target_dir: &Path) {
     // Modern Cargo separates intermediate output; sharing a release build lock
     // with the parent can deadlock its build-script child.

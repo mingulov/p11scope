@@ -284,6 +284,7 @@ GLOB_ALLOWLIST = {
     "crates/shared/scopekit-elf/src/layout.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
     "crates/shared/scopekit-elf/src/mapped.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
     "crates/shared/scopekit-elf/src/needed.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
+    "crates/shared/scopekit-elf/src/presence.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
     "crates/shared/scopekit-elf/src/snapshot.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
     "crates/shared/scopekit-elf/src/strtab.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
     "crates/shared/scopekit-heldfile/src/budget.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),

@@ -6341,49 +6341,7 @@ mod tests {
         drop(engine);
     }
 
-    /// Guard removing a CLI cell's `-o` report on success, so TMPDIR
-    /// keeps no scratch. On panic the report stays and its path plus a
-    /// bounded tail print, so the failure carries its evidence.
-    struct RemoveReportOnDrop(std::path::PathBuf);
-
-    impl Drop for RemoveReportOnDrop {
-        fn drop(&mut self) {
-            if std::thread::panicking() {
-                eprintln!("counter CLI evidence kept at {}", self.0.display());
-                for line in report_tail(&self.0) {
-                    eprintln!("counter CLI report: {line}");
-                }
-                return;
-            }
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-
-    /// Bounded report tail for failure evidence: the last 40 lines
-    /// within 8 KiB.
-    fn report_tail(path: &std::path::Path) -> Vec<String> {
-        const MAX_LINES: usize = 40;
-        const MAX_BYTES: usize = 8192;
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(error) => return vec![format!("<report unreadable: {error}>")],
-        };
-        let mut lines: Vec<&str> = text.lines().collect();
-        if lines.len() > MAX_LINES {
-            lines.drain(..lines.len() - MAX_LINES);
-        }
-        let mut bytes = 0;
-        let mut kept = Vec::new();
-        for line in lines.into_iter().rev() {
-            if bytes + line.len() + 1 > MAX_BYTES {
-                break;
-            }
-            bytes += line.len() + 1;
-            kept.push(line.to_string());
-        }
-        kept.reverse();
-        kept
-    }
+    use super::cli_report_fixture::RemoveReportOnDrop;
 
     /// Row-0 liveness predicate for the CLI cells' `-o` JSON: the held call
     /// spans live nanoseconds, so cumulative total and max are both nonzero.
@@ -7093,8 +7051,58 @@ mod tests {
 
     // ---- selected-detail toggle (A2.8, R5) ----
 
-    mod selected_detail_fixture;
-    use self::selected_detail_fixture::toggle_scripted;
+    /// Scripted cumulative sample with explicit row counts: the reader
+    /// seam for collector behavior across a detail window (cadence,
+    /// failure and replacement are all collector-side).
+    fn toggle_scripted(
+        entered: [u64; 2],
+        returned: [u64; 2],
+        errors: [u64; 2],
+        rvs: [[u64; 3]; 2],
+    ) -> Scripted {
+        let mut stats = BTreeMap::new();
+        for (slot, ((entered, returned), errors)) in
+            entered.into_iter().zip(returned).zip(errors).enumerate()
+        {
+            stats.insert(
+                slot as u32,
+                vec![
+                    SlotStats {
+                        entered,
+                        returned,
+                        errors,
+                        total_ns: 10 * returned,
+                        max_ns: if returned == 0 { 0 } else { 10 },
+                        buckets: [0; 32],
+                    },
+                    SlotStats::ZERO,
+                ],
+            );
+        }
+        let mut rv_list = Vec::new();
+        for (slot, counts) in rvs.into_iter().enumerate() {
+            for (rv, count) in [0, HIGH_RV, u64::MAX].into_iter().zip(counts) {
+                rv_list.push((key(slot as u32, rv), [count, 0]));
+            }
+        }
+        Scripted {
+            mode: CounterMode::Counts,
+            cpus: 2,
+            stats,
+            rvs: rv_list,
+            rv_lookup: None,
+            published: None,
+            health: CounterHealth::default(),
+            kernel: KernelEvidence::default(),
+            routing: None,
+            fault_bits: 0,
+            fail: None,
+            accesses: Cell::new(0),
+            rv_reads: Cell::new(0),
+            clocks: [Some(10), Some(20)],
+            clock_reads: Cell::new(0),
+        }
+    }
 
     #[test]
     fn counter_detail_two_collectors_telescope_across_window() {
@@ -7359,3 +7367,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "counter_reader/tests/cli_report_fixture.rs"]
+mod cli_report_fixture;

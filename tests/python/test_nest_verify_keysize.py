@@ -118,7 +118,7 @@ exit "${FAKE_OBS_EXIT:-0}"
 """
 
 FAKE_DRIVER = """#!/bin/sh
-# Fake driver: LEDGER per FAKE_DRIVER_MODE (ok | fail | noledger).
+# Fake driver: LEDGER per FAKE_DRIVER_MODE (ok | fail | noledger | orphan).
 mode=${FAKE_DRIVER_MODE:-ok}
 if [ "$mode" = fail ]; then
     echo "fake driver: verify failed rv=0x60" >&2
@@ -128,7 +128,9 @@ if [ "$mode" = noledger ]; then
     echo "batch done, no ledger"
     exit 0
 fi
-echo "LEDGER init=1 slots=2 open=1 login=1 find_init=1 find=1 find_fini=1 verify_recover_init=1 verify_recover=3 verify_signature_init=6 verify_signature=3 verify_signature_update=3 verify_signature_final=3 logout=1 close=1 fini=1"
+FAKE_INIT=3
+[ "$mode" = orphan ] && FAKE_INIT=1
+echo "LEDGER init=1 slots=2 open=1 login=1 find_init=1 find=1 find_fini=1 verify_recover_init=${FAKE_INIT:-3} verify_recover=3 verify_signature_init=6 verify_signature=3 verify_signature_update=3 verify_signature_final=3 logout=1 close=1 fini=1"
 exit 0
 """
 
@@ -266,6 +268,14 @@ class NestVerifyScriptTests(unittest.TestCase):
     def test_missing_ledger_fails_shaped(self):
         proc, _, rows = self.run_script(
             extra_env={"FAKE_DRIVER_MODE": "noledger"})
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("driver failure", rows["nest-keysize-shaped"]["detail"])
+
+    def test_orphan_recover_ledger_fails_shaped(self):
+        # One Init for three recovers: two are orphan terminals, which
+        # the product (correctly) does not count as operations.
+        proc, _, rows = self.run_script(
+            extra_env={"FAKE_DRIVER_MODE": "orphan"})
         self.assertEqual(proc.returncode, 1)
         self.assertIn("driver failure", rows["nest-keysize-shaped"]["detail"])
 

@@ -101,7 +101,7 @@ SCRIPT_PATHS = frozenset({
     "scripts/ci/split-proof.sh",
 })
 
-SKIP_SEGMENTS = frozenset({".git", "target"})
+SKIP_SEGMENTS = frozenset({".git", "target", "__pycache__"})
 # Generated trees never inventoried. The lane's own crate directory is
 # excluded separately as an exact, cargo-sourced allowlist entry: every
 # sibling shared crate is scanned normally.

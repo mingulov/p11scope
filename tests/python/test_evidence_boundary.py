@@ -1394,6 +1394,120 @@ class FipsInternalProducerTests(unittest.TestCase):
         self.assertIn(invocation, script)
         self.assertNotIn("judge_internal()", script)
 
+    @staticmethod
+    def _nss_partial_document():
+        """The typed shape observed live on NSS FIPS (sm1, cfca64b1d)."""
+        return {"evidence": {
+            "completeness": "PARTIAL",
+            "vendor_interfaces": 3,
+            "discovery_conflicts": 1,
+            "coverage_retired_slots": 0,
+            "learned_proof_gaps": 0,
+            "gap_classes": {
+                "attribution": {"status": "withheld", "causes": [
+                    "semantic_unverified_slots", "discovery_conflicts"]},
+                "observation": {"status": "lossy",
+                                "causes": ["vendor_interfaces"]},
+                "semantics": {"status": "complete", "causes": []},
+                "settlement": "proven", "open_calls": 0},
+            "discovery": [{"path": "/usr/lib64/libsoftokn3.so",
+                           "unobserved_windows": [
+                               {"reason": "pre_attach",
+                                "start_ns": 1, "end_ns": 2}]}]}}
+
+    def test_nss_completeness_accepts_exactly_the_typed_partial(self):
+        helper = load_fips_internal_checks()
+        passed, detail = helper.judge_nss_completeness(
+            self._nss_partial_document())
+        self.assertTrue(passed, detail)
+        self.assertEqual(detail, "PARTIAL with exactly the NSS typed gaps")
+
+    def test_nss_completeness_mutants_each_fail(self):
+        helper = load_fips_internal_checks()
+
+        def mutate(change):
+            document = self._nss_partial_document()
+            change(document["evidence"])
+            return document
+
+        def complete(e):
+            e["completeness"] = "COMPLETE"
+
+        def extra_observation(e):
+            e["gap_classes"]["observation"]["causes"].append("skipped")
+
+        def extra_attribution(e):
+            e["gap_classes"]["attribution"]["causes"].append("aliased")
+
+        def lost_attribution(e):
+            e["gap_classes"]["attribution"]["causes"].pop()
+
+        def exact_observation(e):
+            e["gap_classes"]["observation"]["status"] = "exact"
+
+        def degraded(e):
+            e["gap_classes"]["semantics"]["status"] = "degraded"
+
+        def unsettled(e):
+            e["gap_classes"]["settlement"] = "unproven"
+
+        def open_calls(e):
+            e["gap_classes"]["open_calls"] = 1
+
+        def retired(e):
+            e["coverage_retired_slots"] = 1
+
+        def vendor(e):
+            e["vendor_interfaces"] = 2
+
+        def late(e):
+            e["discovery"][0]["unobserved_windows"].append(
+                {"reason": "late_discovery", "start_ns": 1, "end_ns": 3})
+
+        def no_window(e):
+            e["discovery"][0]["unobserved_windows"] = []
+
+        def no_discovery(e):
+            e["discovery"] = []
+
+        for change in (complete, extra_observation, extra_attribution,
+                       lost_attribution, exact_observation, degraded,
+                       unsettled, open_calls, retired, vendor, late,
+                       no_window, no_discovery):
+            with self.subTest(mutant=change.__name__):
+                passed, detail = helper.judge_nss_completeness(
+                    mutate(change))
+                self.assertFalse(passed, detail)
+
+    def test_nss_completeness_cli_and_wiring(self):
+        with tempfile.TemporaryDirectory(
+                prefix="p11scope-fips-completeness-") as temporary:
+            good = Path(temporary) / "good.json"
+            good.write_text(json.dumps(self._nss_partial_document()),
+                            encoding="utf-8")
+            bad_document = self._nss_partial_document()
+            bad_document["evidence"]["completeness"] = "COMPLETE"
+            bad = Path(temporary) / "bad.json"
+            bad.write_text(json.dumps(bad_document), encoding="utf-8")
+            command = [sys.executable, "-I",
+                       str(FIPS_INTERNAL_CHECKS_PATH), "--completeness"]
+            positive = subprocess.run(command + [str(good)],
+                                      capture_output=True, text=True,
+                                      timeout=30)
+            self.assertEqual(positive.returncode, 0, positive.stderr)
+            self.assertTrue(positive.stdout.startswith("PASS"))
+            negative = subprocess.run(command + [str(bad)],
+                                      capture_output=True, text=True,
+                                      timeout=30)
+            self.assertEqual(negative.returncode, 1)
+            self.assertTrue(negative.stdout.startswith("FAIL: "))
+        script = (ROOT / "scripts" / "fips-double-count-cell.sh").read_text(
+            encoding="utf-8")
+        self.assertNotIn('"COMPLETE"', script)
+        self.assertEqual(script.count("result=$(judge_driver_full "), 2)
+        self.assertEqual(script.count("judge_driver \"$out\""), 0)
+        self.assertIn("--completeness", script)
+
     def test_helper_cli_accepts_and_refuses_typed_documents(self):
         with tempfile.TemporaryDirectory(
                 prefix="p11scope-fips-internal-checks-") as temporary:

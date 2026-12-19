@@ -140,14 +140,14 @@ CALLERS.md	52	semantic_capture.rs:2516	2	0	lo	work <= crate::discovery::engine::
 CALLERS.md	52	process.rs:193	1	0	lo	budget
 CALLERS.md	52	history.rs:632	1	0	lo	fn retire_exits_due
 CALLERS.md	52	src/discovery/inventory_coordinator.rs:3959	1	0	lo	fn poll_staged_disposal
-CALLERS.md	53	inventory_coordinator/semantics/joint.rs:247/272/298	1	0	lo	remaining
-CALLERS.md	53	inventory_coordinator/semantics/joint.rs:247/272/298	1	1	lo	remaining
-CALLERS.md	53	inventory_coordinator/semantics/joint.rs:247/272/298	1	2	lo	remaining
+CALLERS.md	53	inventory_coordinator/semantics/joint.rs:250/275/301	1	0	lo	remaining
+CALLERS.md	53	inventory_coordinator/semantics/joint.rs:250/275/301	1	1	lo	remaining
+CALLERS.md	53	inventory_coordinator/semantics/joint.rs:250/275/301	1	2	lo	remaining
 CALLERS.md	53	machine.rs:4937/4944/5220	1	0	lo	remaining_actions
 CALLERS.md	53	machine.rs:4937/4944/5220	1	1	lo	remaining_actions
 CALLERS.md	53	machine.rs:4937/4944/5220	1	2	lo	remaining_actions
-CALLERS.md	53	inventory_coordinator/semantics/joint.rs:463-499	2	0	lo	remaining
-CALLERS.md	53	inventory_coordinator/semantics/joint.rs:463-499	2	0	hi	if *remaining == before {
+CALLERS.md	53	inventory_coordinator/semantics/joint.rs:466-502	2	0	lo	remaining
+CALLERS.md	53	inventory_coordinator/semantics/joint.rs:466-502	2	0	hi	if *remaining == before {
 CALLERS.md	53	instance_input.rs:179	1	0	lo	remaining: &mut usize
 CALLERS.md	53	instance_input/joint_delivery.rs:35	1	0	lo	apply_failure_batch
 CALLERS.md	53	semantics_key_use.rs:1813	1	0	lo	remaining
@@ -193,9 +193,9 @@ CALLERS.md	62	src/discovery/identity/conservative_copy/scanned_rebind/rebind_rec
 CALLERS.md	62	:94	1	0	lo	fn reclaim_installed
 CALLERS.md	63	src/discovery/inventory_coordinator.rs:3013	1	0	lo	fn service_collected_finish_discovery
 CALLERS.md	63	:3171	1	0	lo	fn service_collected_finish_session
-CALLERS.md	64	src/discovery/inventory_coordinator/semantics/joint.rs:240/267/291	1	0	lo	fn commit_joint_batch
-CALLERS.md	64	src/discovery/inventory_coordinator/semantics/joint.rs:240/267/291	1	1	lo	fn commit_joint_batch_with_io
-CALLERS.md	64	src/discovery/inventory_coordinator/semantics/joint.rs:240/267/291	1	2	lo	fn commit_joint_finish_batch_with_io
+CALLERS.md	64	src/discovery/inventory_coordinator/semantics/joint.rs:243/270/294	1	0	lo	fn commit_joint_batch
+CALLERS.md	64	src/discovery/inventory_coordinator/semantics/joint.rs:243/270/294	1	1	lo	fn commit_joint_batch_with_io
+CALLERS.md	64	src/discovery/inventory_coordinator/semantics/joint.rs:243/270/294	1	2	lo	fn commit_joint_finish_batch_with_io
 CALLERS.md	65	src/discovery/caller_registry/instance_input.rs:173	1	0	lo	fn deliver_joint_seal
 CALLERS.md	65	src/discovery/caller_registry/instance_input/joint_delivery.rs:12	1	0	lo	fn deliver_joint_failure
 CALLERS.md	65	src/discovery/caller_registry/instance_input/staged_disposal.rs:310	1	0	lo	fn poll_staged_disposal

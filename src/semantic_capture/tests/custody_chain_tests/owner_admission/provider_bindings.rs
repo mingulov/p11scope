@@ -1026,15 +1026,29 @@ fn birth_owner_stashed_refresh_cannot_spend_older_call_on_new_raw() {
 }
 
 #[test]
-fn birth_owner_same_raw_poll_keeps_earliest_equivalent_scan_without_reusing_changed_proof() {
+fn birth_owner_same_raw_poll_keeps_first_at_unchanged_epoch_and_allows_local_remint() {
+    birth_owner_same_raw_poll_case(true);
+}
+
+#[test]
+fn birth_owner_same_raw_same_router_global_drift_does_not_make_old_proof_current() {
+    birth_owner_same_raw_poll_case(false);
+}
+
+fn birth_owner_same_raw_poll_case(local_change: bool) {
     use crate::semantic_capture::tests::JointBirthHarness;
 
     let mut h = JointBirthHarness::new();
+    h.io.storage_null = Some(0);
     let one = h.ordinary(ImageIdentity::default());
     let mut next = one;
-    let advanced = h.io.local + 1;
-    next.continuity.entry_stamp.epoch = advanced;
-    next.continuity.return_stamp.epoch = advanced;
+    if local_change {
+        next.continuity.entry_stamp.epoch += 1;
+        next.continuity.return_stamp.epoch += 1;
+    } else {
+        next.continuity.entry_stamp.global += 1;
+        next.continuity.return_stamp.global += 1;
+    }
     for event in [&one, &next] {
         h.drain
             .source_mut()
@@ -1073,7 +1087,11 @@ fn birth_owner_same_raw_poll_keeps_earliest_equivalent_scan_without_reusing_chan
     );
 
     // A changed accepted scan is not replaced by the old proof.
-    h.io.local = advanced;
+    if local_change {
+        h.io.local += 1;
+    } else {
+        h.io.global += 1;
+    }
     let changed = h.capture.tick_collected_with(&mut h.io, &mut raw).unwrap();
     assert_eq!(
         changed
@@ -1085,6 +1103,24 @@ fn birth_owner_same_raw_poll_keeps_earliest_equivalent_scan_without_reusing_chan
     assert_eq!(changed.awaiting_floor(), None);
     assert_eq!(changed.current().len(), 1);
     assert_ne!(first.current()[0].epochs, changed.current()[0].epochs);
+    if local_change {
+        assert_ne!(
+            first.current()[0].instances(),
+            changed.current()[0].instances()
+        );
+    } else {
+        assert_eq!(
+            first.current()[0].instances(),
+            changed.current()[0].instances(),
+            "a global-only unchanged mapping keeps the same router"
+        );
+        assert!(
+            changed.current()[0].birth_quantum() == Some(origin),
+            "different live proof is not silently discarded at the producer merely because its router is equal"
+        );
+        // This is a genuine conflict, not an equivalent poll. The older
+        // physical receipt below cannot confer current native authority.
+    }
     let mut native_audit = TickReport::default();
     assert!(
         h.capture

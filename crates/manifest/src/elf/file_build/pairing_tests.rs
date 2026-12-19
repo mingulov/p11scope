@@ -106,3 +106,46 @@ fn staged_refuses_a_corrupt_name_table_that_the_synchronous_reader_accepts() {
         }
     }
 }
+
+/// The loader chose the GNU table (tag and section both present) while
+/// the SysV section claims bytes past end of file. The SysV section is
+/// not the loader's table, so no range check and no read touch it: the
+/// open reads only the GNU bytes and faults on them, never as a range
+/// fault of the unchosen table.
+#[test]
+fn a_chosen_gnu_hash_never_range_checks_a_sysv_section_past_the_end() {
+    use object::elf;
+    for wide in [false, true] {
+        let word = if wide { 8 } else { 4 };
+        let sh = if wide { 64 } else { 40 };
+        let set_tag_word = |model: &mut Model, i: usize, n: u64| {
+            let at = 1200 + i * word;
+            model.data[at..at + word].copy_from_slice(&n.to_le_bytes()[..word]);
+        };
+        let model = Model::new(wide, false, false);
+        let (mut reference, mut r, mut g) = open(model.clone(), Goal::Raw);
+        reference.advance(&mut r, &mut g).unwrap();
+        let mut before_hash = g.ledger.calls;
+        assert_eq!(before_hash.pop(), Some((Site::Hash, 1344, 20)));
+        let sysv_offset = SECTIONS + 6 * sh + 8 + 2 * word;
+        for (offset, size) in [(4077u64, 20u64), (u64::MAX >> (64 - 8 * word), 20)] {
+            let (mut b, mut r, mut g) = open(model.clone(), Goal::Raw);
+            set_tag_word(&mut r.model, 8, elf::DT_GNU_HASH as u64);
+            set_tag_word(&mut r.model, 9, 1800);
+            let kind = SECTIONS + 10 * sh + 4;
+            r.model.data[kind..kind + 4].copy_from_slice(&elf::SHT_GNU_HASH.to_le_bytes());
+            r.model.data[sysv_offset..sysv_offset + word]
+                .copy_from_slice(&offset.to_le_bytes()[..word]);
+            r.model.data[sysv_offset + word..sysv_offset + 2 * word]
+                .copy_from_slice(&size.to_le_bytes()[..word]);
+            assert_eq!(
+                b.advance(&mut r, &mut g).unwrap_err(),
+                Stop::Refused(Fault::Hash),
+                "wide {wide} offset {offset}"
+            );
+            let mut expected = before_hash.clone();
+            expected.push((Site::Hash, 1800, 8));
+            assert_eq!(g.ledger.calls, expected, "wide {wide} offset {offset}");
+        }
+    }
+}

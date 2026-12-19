@@ -230,9 +230,10 @@ static __always_inline int gate_gen_ahead(u32 gen, u32 floor)
 /* Complete a pending empty store on a zero-generation row: CAS the
  * state from RETIRED to EMPTY, counting the reclaim exactly once for
  * the transition winner. Safe against concurrent admissions (an ARMED
- * row fails the CAS) and idempotent across helping peers. */
-static __always_inline void gate_empty_complete(struct loader_gate_control *ctl,
-                                               struct loader_gate_row *row)
+ * row fails the CAS) and idempotent across helping peers. Noinline so
+ * the five helping call sites share one copy in BPF bitcode. */
+__attribute__((noinline)) static void gate_empty_complete(struct loader_gate_control *ctl,
+                                                          struct loader_gate_row *row)
 {
     if (__sync_val_compare_and_swap(&row->state, LOADER_GATE_RETIRED,
                                     LOADER_GATE_EMPTY) == LOADER_GATE_RETIRED) {
@@ -249,10 +250,11 @@ static __always_inline void gate_empty_complete(struct loader_gate_control *ctl,
  * instead of spinning, so no verdict waits on peer scheduling. The
  * host-only staging hook pauses the reclaimer between its two CAS
  * words so the reclaim-help twins can force the transient
- * deterministically; never defined for BPF. */
-static __always_inline int gate_reclaim_complete(struct loader_gate_control *ctl,
-                                                struct loader_gate_row *row,
-                                                u64 generation)
+ * deterministically; never defined for BPF. Noinline so the ack paths
+ * share one copy in BPF bitcode. */
+__attribute__((noinline)) static int gate_reclaim_complete(struct loader_gate_control *ctl,
+                                                           struct loader_gate_row *row,
+                                                           u64 generation)
 {
     if (__sync_val_compare_and_swap(&row->generation, generation, 0) != generation)
         return 1;
@@ -264,6 +266,42 @@ static __always_inline int gate_reclaim_complete(struct loader_gate_control *ctl
 #endif
     gate_empty_complete(ctl, row);
     return 0;
+}
+
+/* Shared admission publish: stamp the disposition and floor, count the
+ * admission, charge the gauge. The claim winner calls this exactly
+ * once. Noinline so the five admit/hit paths share one copy in BPF
+ * bitcode. */
+__attribute__((noinline)) static void gate_publish_admit(struct loader_gate_control *ctl,
+                                                         struct loader_gate_row *row,
+                                                         u64 gen)
+{
+    row->disposition = LOADER_GATE_DISP_NONE;
+    row->last_gen = (u32)gen;
+    gate_count(ctl, &ctl->admitted);
+    gate_retained_add(ctl);
+}
+
+/* Shared lost-reclaim evaluation: reread the row after losing the
+ * reclaim race and decide from the fresh reads. An emptied row under
+ * our own mark or a moved-on generation both mean already reclaimed by
+ * a peer. Noinline so the ack loss sites share one copy in BPF
+ * bitcode. */
+__attribute__((noinline)) static long gate_ack_lost_eval(struct loader_gate_control *ctl,
+                                                         struct loader_gate_row *row,
+                                                         u64 generation)
+{
+    u64 gen = *(volatile u64 *)&row->generation;
+    u32 last = *(volatile u32 *)&row->last_gen;
+
+    if (gen == 0) {
+        if (last == (u32)generation || gate_gen_ahead(last, (u32)generation))
+            return 0;
+        return gate_refuse(ctl);
+    }
+    if (gen != generation)
+        return gate_gen_ahead((u32)gen, (u32)generation) ? 0 : gate_refuse(ctl);
+    return gate_refuse(ctl);
 }
 
 /* Per-slot claim: refuse generations at or under the serial floor,
@@ -356,10 +394,7 @@ __attribute__((noinline)) long p11_loader_gate_admit(u32 slot, u64 generation)
      * refuses, so no identity recycles before acknowledgement. */
     if (gate_claim_row(ctl, row, generation) != 1)
         return gate_refuse(ctl);
-    row->disposition = LOADER_GATE_DISP_NONE;
-    row->last_gen = (u32)generation;
-    gate_count(ctl, &ctl->admitted);
-    gate_retained_add(ctl);
+    gate_publish_admit(ctl, row, generation);
     return 0;
 }
 
@@ -427,7 +462,6 @@ __attribute__((noinline)) long p11_loader_gate_ack(u64 cookie)
     struct loader_gate_row *row;
     u32 slot;
     u64 generation, gen, state;
-    u32 last;
 
     if (!ctl)
         return -1;
@@ -452,17 +486,12 @@ __attribute__((noinline)) long p11_loader_gate_ack(u64 cookie)
      * generation falls through to -2. Every branch below decides from
      * its own reads; nothing waits on peer scheduling except the two
      * marked settles, whose exhaustions answer -2 or refuse a stable
-     * row rather than guessing. */
+     * row rather than guessing. Lost reclaim races share one reread
+     * evaluation below. */
     gen = *(volatile u64 *)&row->generation;
     state = *(volatile u64 *)&row->state;
-    last = *(volatile u32 *)&row->last_gen;
-    if (gen == 0) {
-        if (last == (u32)generation || gate_gen_ahead(last, (u32)generation))
-            return 0;
-        return gate_refuse(ctl);
-    }
-    if (gen != generation)
-        return gate_gen_ahead((u32)gen, (u32)generation) ? 0 : gate_refuse(ctl);
+    if (gen == 0 || gen != generation)
+        return gate_ack_lost_eval(ctl, row, generation);
     if (state != LOADER_GATE_RETIRED)
         return gate_refuse(ctl);
     {
@@ -475,27 +504,18 @@ __attribute__((noinline)) long p11_loader_gate_ack(u64 cookie)
              * settle for the reclaim; only a stable row refuses. */
             for (tries = 0; tries < 4; tries++) {
                 u64 g2 = *(volatile u64 *)&row->generation;
-                if (g2 == 0) {
-                    u32 l2 = *(volatile u32 *)&row->last_gen;
-                    if (l2 == (u32)generation || gate_gen_ahead(l2, (u32)generation))
-                        return 0;
-                    return gate_refuse(ctl);
-                }
-                if (g2 != generation) {
-                    return gate_gen_ahead((u32)g2, (u32)generation)
-                               ? 0
-                               : gate_refuse(ctl);
-                }
+                if (g2 == 0 || g2 != generation)
+                    return gate_ack_lost_eval(ctl, row, generation);
             }
             return gate_refuse(ctl);
         }
         if (disp == LOADER_GATE_DISP_NONE && !armed) {
             /* Peer pre-clear observed: a reclaim for this generation is
              * in flight, so join it through the shared transition.
-             * Losers reread below; a zero return always means
-             * reclaimed, keeping the hit-path reuse claim sound. */
+             * Losers share the reread evaluation; a zero return always
+             * means reclaimed, keeping the hit-path reuse claim sound. */
             if (gate_reclaim_complete(ctl, row, generation))
-                goto ack_lost;
+                return gate_ack_lost_eval(ctl, row, generation);
             return 0;
         }
         if (!armed) {
@@ -508,17 +528,8 @@ __attribute__((noinline)) long p11_loader_gate_ack(u64 cookie)
 #endif
             for (tries = 0; tries < 4; tries++) {
                 u64 g2 = *(volatile u64 *)&row->generation;
-                if (g2 == 0) {
-                    u32 l2 = *(volatile u32 *)&row->last_gen;
-                    if (l2 == (u32)generation || gate_gen_ahead(l2, (u32)generation))
-                        return 0;
-                    return gate_refuse(ctl);
-                }
-                if (g2 != generation) {
-                    return gate_gen_ahead((u32)g2, (u32)generation)
-                               ? 0
-                               : gate_refuse(ctl);
-                }
+                if (g2 == 0 || g2 != generation)
+                    return gate_ack_lost_eval(ctl, row, generation);
             }
             return -2;
         }
@@ -534,20 +545,7 @@ __attribute__((noinline)) long p11_loader_gate_ack(u64 cookie)
 #endif
     if (gate_reclaim_complete(ctl, row, generation) == 0)
         return 0;
-ack_lost:
-    /* Lost the reclaim race: a peer reclaimed first. Reread the row
-     * instead of guessing: an emptied row under our own mark or a
-     * moved-on generation both mean already reclaimed by a peer. */
-    gen = *(volatile u64 *)&row->generation;
-    last = *(volatile u32 *)&row->last_gen;
-    if (gen == 0) {
-        if (last == (u32)generation || gate_gen_ahead(last, (u32)generation))
-            return 0;
-        return gate_refuse(ctl);
-    }
-    if (gen != generation)
-        return gate_gen_ahead((u32)gen, (u32)generation) ? 0 : gate_refuse(ctl);
-    return gate_refuse(ctl);
+    return gate_ack_lost_eval(ctl, row, generation);
 }
 
 __attribute__((noinline)) long p11_loader_gate_row_generation(u32 slot, u64 *generation_out)
@@ -639,10 +637,7 @@ static __always_inline long gate_hit_tail(struct loader_gate_control *ctl,
         if (st == LOADER_GATE_EMPTY) {
             if (__sync_val_compare_and_swap(&row->state, LOADER_GATE_EMPTY,
                                             LOADER_GATE_ARMED) == LOADER_GATE_EMPTY) {
-                row->disposition = LOADER_GATE_DISP_NONE;
-                row->last_gen = (u32)gen;
-                gate_count(ctl, &ctl->admitted);
-                gate_retained_add(ctl);
+                gate_publish_admit(ctl, row, gen);
                 return (long)slot;
             }
             g = *(volatile u64 *)&row->generation;
@@ -677,10 +672,7 @@ static __always_inline long gate_hit_tail(struct loader_gate_control *ctl,
             return gate_refuse(ctl);
         claimed = gate_claim_row(ctl, row, gen);
         if (claimed == 1) {
-            row->disposition = LOADER_GATE_DISP_NONE;
-            row->last_gen = (u32)gen;
-            gate_count(ctl, &ctl->admitted);
-            gate_retained_add(ctl);
+            gate_publish_admit(ctl, row, gen);
             return (long)slot;
         }
         return gate_hit_tail(ctl, row, slot, gen, 0);
@@ -699,10 +691,7 @@ static __always_inline long gate_hit_tail(struct loader_gate_control *ctl,
         return -1;
     claimed = gate_claim_row(ctl, row, gen);
     if (claimed == 1) {
-        row->disposition = LOADER_GATE_DISP_NONE;
-        row->last_gen = (u32)gen;
-        gate_count(ctl, &ctl->admitted);
-        gate_retained_add(ctl);
+        gate_publish_admit(ctl, row, gen);
         return (long)slot;
     }
     return gate_hit_tail(ctl, row, slot, gen, 0);
@@ -723,10 +712,7 @@ __attribute__((noinline)) long p11_loader_gate_hit(u32 slot, u64 generation)
     if (!row)
         return gate_refuse(ctl);
     if (gate_claim_row(ctl, row, generation) == 1) {
-        row->disposition = LOADER_GATE_DISP_NONE;
-        row->last_gen = (u32)generation;
-        gate_count(ctl, &ctl->admitted);
-        gate_retained_add(ctl);
+        gate_publish_admit(ctl, row, generation);
         return (long)slot;
     }
     return gate_hit_tail(ctl, row, slot, generation, 1);

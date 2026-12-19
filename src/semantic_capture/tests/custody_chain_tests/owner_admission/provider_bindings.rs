@@ -848,15 +848,10 @@ fn birth_owner_same_raw_poll_case(local_change: bool) {
 
     let mut h = JointBirthHarness::new();
     h.io.storage_null = Some(0);
-    let one = h.ordinary(ImageIdentity::default());
-    let mut next = one;
-    if local_change {
-        next.continuity.entry_stamp.epoch += 1;
-        next.continuity.return_stamp.epoch += 1;
-    } else {
-        next.continuity.entry_stamp.global += 1;
-        next.continuity.return_stamp.global += 1;
-    }
+    let child = ImageIdentity::default();
+    let (local_advance, global) = if local_change { (1, 0) } else { (0, 1) };
+    let one = h.ordinary(child, 0, 0);
+    let next = h.ordinary(child, local_advance, global);
     for event in [&one, &next] {
         h.drain
             .source_mut()

@@ -2039,14 +2039,14 @@ impl JointBirthHarness {
             rows: p11scope_ebpf_common::object_wire::publish_object_descriptors(),
         }
     }
-    fn ordinary(&self, child: ImageIdentity) -> EventRecord {
+    fn ordinary(&self, child: ImageIdentity, local_advance: u32, global: u32) -> EventRecord {
         let (slot, endpoint) = self.fixture.endpoint_for("C_GetSessionInfo");
         let pid = u64::from(self.io.pin.pid());
         let stamp = p11scope_ebpf_common::InstanceStamp {
             flags: p11scope_ebpf_common::instance::STAMP_VALID,
             file_slot_plus1: endpoint.file_slot as u16 + 1,
-            epoch: self.io.local,
-            global: 0,
+            epoch: self.io.local + local_advance,
+            global,
             fault: 0,
         };
         EventRecord {
@@ -2069,7 +2069,7 @@ impl JointBirthHarness {
         }
     }
     fn push_ordinary(&mut self, child: ImageIdentity) {
-        let bytes = crate::events::record_bytes(&self.ordinary(child));
+        let bytes = crate::events::record_bytes(&self.ordinary(child, 0, 0));
         self.drain.source_mut().push_record(bytes);
     }
     fn push_create(&mut self, sequence: u64) {
@@ -6690,11 +6690,11 @@ fn joint_quiet_classification_rejects_foreign_repeated_and_child_positions() {
     let foreign_events = crate::events::EventsDomain::test_standin(0xb101);
     let foreign_producers =
         crate::attach::SessionDrainProducers::test_pair(harness.io.domain, foreign_events.clone());
+    let foreign_ordinary_record = harness.ordinary(ImageIdentity::default(), 0, 0);
+
     let mut foreign_drain = crate::events::EventDrain::over_domain(
         crate::events::ScriptedRecords::records(
-            [crate::events::record_bytes(
-                &harness.ordinary(ImageIdentity::default()),
-            )],
+            [crate::events::record_bytes(&foreign_ordinary_record)],
             1,
         ),
         foreign_events,
@@ -7902,10 +7902,10 @@ fn joint_birth_cut_cannot_bridge_busy_discard_or_malformed_movement() {
         let mut harness = JointBirthHarness::new();
         let events = harness.drain.consumption_cut().unwrap().events().clone();
         let switch = Rc::new(Cell::new(0));
+        let ordinary = harness.ordinary(ImageIdentity::default(), 0, 0);
+
         let source = GapSource {
-            queue: VecDeque::from([crate::events::record_bytes(
-                &harness.ordinary(ImageIdentity::default()),
-            )]),
+            queue: VecDeque::from([crate::events::record_bytes(&ordinary)]),
             cursor: 0,
             mode: switch.clone(),
             discarded: 0,
@@ -7977,7 +7977,7 @@ fn joint_birth_recheck_keeps_pending_original_for_actual_h0_publication() {
         publisher.publish_stamped(&["0", "0"], harness.fixture.attachment().generation());
     let mut rows = NativeBirthRows { row, control };
     let witness = harness.birth(report, &admitted, &proof, None, &mut rows);
-    let mut pending_record = harness.ordinary(ImageIdentity::default());
+    let mut pending_record = harness.ordinary(ImageIdentity::default(), 0, 0);
     pending_record.event.image.task_cookie = 72;
     harness
         .drain

@@ -27,6 +27,8 @@ Pure stdlib. Suite: tests/python/test_evidence_boundary.py.
 
 import importlib.util
 import json
+import re
+import runpy
 import sys
 from pathlib import Path
 
@@ -177,7 +179,63 @@ def judge_nss_completeness(report):
     return True, "PARTIAL with exactly the NSS typed gaps"
 
 
+# certutil -K on the owned, one-key FIPS DB, with LC_ALL=C. Match a
+# full key row, not a diagnostic containing the nickname. Never print
+# or persist the identifier in the qualification receipt.
+FIXTURE_KEY_ROW = re.compile(
+    r"[ \t]*<[ \t]*[0-9]+>[ \t]+rsa[ \t]+[0-9a-fA-F]{40}[ \t]+"
+    r"(?:NSS [^:\r\n]{1,96}:)?fips-cell-key[ \t]*")
+
+
+def judge_certutil(report, listing, softokn_path):
+    if len(listing) > 16384:
+        return False, "listing too large"
+    if not any(FIXTURE_KEY_ROW.fullmatch(line) for line in listing.splitlines()):
+        return False, "fixture key not listed"
+    checker = load_checker()
+    try:
+        checker.require_typed_entry(report)
+    except AssertionError:
+        return False, "not a typed capture"
+    if report.get("schema") != checker.PROFILE_SCHEMA:
+        return False, "not a profile capture"
+    try:
+        pin = runpy.run_path(str(ROOT / "scripts/mapped-provider-pin.py"))["pin"](softokn_path)
+    except (OSError, ValueError):
+        return False, "provider pin unavailable"
+    owner = {key: pin[key] for key in ("dev", "ino", "sha256")}
+    active = set()
+    observed_find = False
+    for row in report["functions"]:
+        if not row["calls"]:
+            continue
+        module = row.get("module")
+        for name in row["names"]:
+            key = (json.dumps(module, sort_keys=True), name)
+            if key in active:
+                return False, "duplicate active provider/name route"
+            active.add(key)
+        if (row["names"] == ["C_FindObjects"] and not row["aliased"]
+                and not row["forwarding_layer"] and module == owner
+                and row.get("module_unresolved") is False and row.get("module_ambiguous") is False):
+            observed_find = True
+    if not observed_find:
+        return False, "no external C_FindObjects on pinned provider"
+    return True, "fixture key listed, observed pinned C_FindObjects, no duplicate active routes"
+
+
 def main(argv):
+    if len(argv) == 4 and argv[0] == "--certutil":
+        try:
+            with open(argv[1], encoding="utf-8") as source:
+                report = json.load(source)
+            with open(argv[2], encoding="utf-8") as source:
+                listing = source.read(16385)
+            passed, detail = judge_certutil(report, listing, argv[3])
+        except (OSError, ValueError):
+            passed, detail = False, "missing or unparsable certutil input"
+        print(("PASS (%s)" if passed else "FAIL: %s") % detail)
+        return 0 if passed else 1
     if len(argv) == 2 and argv[0] == "--completeness":
         try:
             with open(argv[1], encoding="utf-8") as source:
@@ -191,7 +249,7 @@ def main(argv):
     if len(argv) != 2 or argv[0] != "--judge":
         raise SystemExit(
             "usage: fips_internal_checks.py --judge|--completeness "
-            "REPORT_JSON")
+            "REPORT_JSON | --certutil REPORT_JSON LISTING SOFTOKN")
     try:
         with open(argv[1], encoding="utf-8") as source:
             report = json.load(source)

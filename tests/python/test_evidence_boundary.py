@@ -1482,6 +1482,52 @@ class FipsInternalProducerTests(unittest.TestCase):
                 with self.subTest(ledger=ledger):
                     self.assertNotEqual(judge(ledger, False).returncode, 0)
 
+    def test_certutil_requires_fixture_listing_and_positive_pinned_find(self):
+        # Exercise the shipped cell judge, not a second predicate. A
+        # diagnostic, a dry listing or internal/other-provider counts
+        # cannot establish that this certutil child was observed.
+        import runpy
+        script = (ROOT / "scripts/fips-double-count-cell.sh").read_text()
+        start = script.index("judge_certutil() {")
+        end = script.index("\n}\n", start) + len("\n}\n")
+        command = script[start:end] + '\njudge_certutil "$@"'
+        good_listing = "< 0> rsa " + "1" * 40 + "   NSS FIPS DB:fips-cell-key\n"
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            module = folder / "fixture-provider"
+            module.write_bytes(b"fixture module identity")
+            info = runpy.run_path(str(ROOT / "scripts/mapped-provider-pin.py"))["pin"](module)
+            owner = {field: info[field] for field in ("dev", "ino", "sha256")}
+            doc = profile_with_row(names=["C_FindObjects"], calls=1, module=owner)
+            row = doc["functions"][0]
+            row["target"]["object"] = dict(owner)
+            report, listing = folder / "report", folder / "listing"
+
+            def judge(rows, stdout=good_listing):
+                report.write_text(json.dumps({**doc, "functions": rows}))
+                listing.write_text(stdout)
+                return subprocess.run(["bash", "-c", command, "judge", str(report),
+                                       str(listing), str(module)], cwd=ROOT, text=True,
+                                      capture_output=True, timeout=15)
+
+            ok = judge([row])
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            mismatched = {**owner, "sha256": "2" * 64}
+            cases = [([], good_listing), ([dict(row, calls=0)], good_listing),
+                     ([row], "certutil: diagnostic only\n"),
+                     ([row], good_listing.replace("fips-cell-key", "another-key")),
+                     ([dict(row, names=["C_Sign"])], good_listing),
+                     ([dict(row, module={**owner, "ino": owner["ino"] + 1})], good_listing),
+                     ([dict(row, module=mismatched)], good_listing),
+                     ([dict(row, calls=0, internal_calls=12)], good_listing),
+                     ([row, dict(row, target={**row["target"], "file_offset": 5800})],
+                      good_listing)]
+            for index, (rows, stdout) in enumerate(cases):
+                with self.subTest(case=index):
+                    result = judge(rows, stdout)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn("1" * 40, result.stdout + result.stderr)
+
     def test_failed_cell_roundtrips_as_one_json_record(self):
         script = (ROOT / "scripts/fips-double-count-cell.sh").read_text()
         start = script.index("record() {")

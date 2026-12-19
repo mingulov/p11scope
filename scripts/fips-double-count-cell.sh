@@ -28,7 +28,8 @@
 #                     layer_totals.internal.calls equals the rows' sum,
 #                     and the total is nonzero (nesting provable).
 #   fips-certutil     certutil -K (FIPS login+list) run over a DB with
-#                     one generated key: rc 0, keys listed, no
+#                     one generated key: rc 0, fixture key listed, a positive external
+#                     C_FindObjects on the pinned module, and no
 #                     (provider, name) group with two nonzero rows.
 # Every observed run passes --manifest for a p11scope-discover
 # manifest of libsoftokn3 (generated here). NSS softokn still reads
@@ -224,22 +225,8 @@ judge_driver_full() { # report.json ledger_line tolerate
   python3 -I scripts/ci/fips_internal_checks.py --completeness "$1"
 }
 
-judge_certutil() { # report.json
-  python3 - "$1" <<'EOF'
-import json, sys
-report = json.load(open(sys.argv[1]))
-groups = {}
-for row in report.get("functions", []):
-    module = json.dumps(row.get("module"), sort_keys=True)
-    for name in row.get("names", []):
-        groups.setdefault((module, name), []).append(row.get("calls", 0))
-doubled = sorted("%s@%s" % (name, module) for (module, name), calls in groups.items()
-                 if sum(1 for c in calls if c > 0) > 1)
-if doubled:
-    print("FAIL: doubled pairs survive: " + ", ".join(doubled))
-    sys.exit(1)
-print("PASS")
-EOF
+judge_certutil() { # report.json observed-stdout libsoftokn3
+  python3 -I scripts/ci/fips_internal_checks.py --certutil "$1" "$2" "$3"
 }
 
 run_failed_detail() { # ledger_out: p11scope passes the child status
@@ -324,14 +311,20 @@ fi
 
 # --- certutil -K (FIPS login+list) structure cell ---
 out=$WORK/fips-certutil.json
+listing=$WORK/fips-certutil.listing
 log=$WORK/fips-certutil.log
-if timeout 300 "$P11SCOPE" run --mode profile --pause auto --manifest "$MANIFEST" \
+# An earlier capture cannot witness this invocation. The private key
+# listing stays out of logs/receipts. Diagnostics follow stderr only.
+if [ -e "$out" ] || [ -L "$out" ] || [ -e "$listing" ] || [ -L "$listing" ] \
+    || [ -e "$log" ] || [ -L "$log" ]; then
+  record fips-certutil false failed "preexisting certutil capture or listing"
+elif (umask 077; LC_ALL=C timeout 300 "$P11SCOPE" run --mode profile --pause auto --manifest "$MANIFEST" \
     -o "$out" -- \
-    certutil -K -d "sql:$DB" -f "$PW" >"$log" 2>&1; then
-  if grep -q . "$log" 2>/dev/null && result=$(judge_certutil "$out" 2>&1); then
-    record fips-certutil true qualified "rc 0, keys listed, $result"
+    certutil -K -d "sql:$DB" -f "$PW" >"$listing" 2>"$log"); then
+  if result=$(judge_certutil "$out" "$listing" "$SOFTOKN"); then
+    record fips-certutil true qualified "rc 0, $result"
   else
-    record fips-certutil false failed "${result:-empty key listing}"
+    record fips-certutil false failed "$result"
   fi
 else
   record fips-certutil false failed "certutil -K failed"

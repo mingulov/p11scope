@@ -8,8 +8,8 @@
  * sleeps SETTLE_MS (self-settle: the mapping must be admitted before
  * the first call, or the calls shed like any short-lived caller),
  * then runs one scripted batch: C_Initialize, slot scan, session,
- * login, find of key id 01:02, C_VerifyRecoverInit and N_VERIFY
- * C_VerifyRecover calls over a 256-byte signature (the RSA-2048
+ * login, find of key id 01:02, then N_VERIFY (C_VerifyRecoverInit +
+ * C_VerifyRecover) pairs over a 256-byte signature (the RSA-2048
  * length evidence), then through the provider's PKCS#11 3.2
  * interface (C_GetInterface "PKCS 11" 3.2) N_VERIFY single-part
  * verifies (C_VerifySignatureInit + C_VerifySignature) and N_VERIFY
@@ -301,11 +301,15 @@ int main(int argc, char **argv) {
         fprintf(stderr, "nest-verify-driver: key id 0102 not found\n");
         return 1;
     }
-    CHECK(fl->C_VerifyRecoverInit(session, &mech, key), "C_VerifyRecoverInit");
     memset(sig, 0xA5, sizeof(sig));
+    /* One Init per C_VerifyRecover: PKCS#11 single-part operations end
+     * at their terminal call, so a second recover without a fresh Init
+     * is an orphan terminal, not a completed operation. */
     for (i = 0; i < n_verify; i++) {
         CK_ULONG recovered_len = sizeof(recovered);
         memset(recovered, 0, sizeof(recovered));
+        CHECK(fl->C_VerifyRecoverInit(session, &mech, key),
+              "C_VerifyRecoverInit");
         CHECK(fl->C_VerifyRecover(session, sig, SIG_LEN, recovered,
                                   &recovered_len),
               "C_VerifyRecover");
@@ -334,11 +338,11 @@ int main(int argc, char **argv) {
     CHECK(fl->C_CloseSession(session), "C_CloseSession");
     CHECK(fl->C_Finalize(NULL), "C_Finalize");
     printf("LEDGER init=1 slots=2 open=1 login=1 find_init=1 find=1 "
-           "find_fini=1 verify_recover_init=1 verify_recover=%lu "
+           "find_fini=1 verify_recover_init=%lu verify_recover=%lu "
            "verify_signature_init=%lu verify_signature=%lu "
            "verify_signature_update=%lu verify_signature_final=%lu "
-           "logout=1 close=1 fini=1\n", n_verify, 2 * n_verify, n_verify,
-           n_verify, n_verify);
+           "logout=1 close=1 fini=1\n", n_verify, n_verify, 2 * n_verify,
+           n_verify, n_verify, n_verify);
     fflush(stdout);
     if (post_ms > 0) {
         usleep(post_ms * 1000);

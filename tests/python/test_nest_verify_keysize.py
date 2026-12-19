@@ -36,8 +36,8 @@ import nest_verify_keysize_checks as checks  # noqa: E402
 
 FAKE_OBSERVER = """#!/bin/sh
 # Fake observer: seal line, self-stop after FAKE_OBSERVE_S, canned doc.
-# NESTVK_SELFTEST_SCENARIO: relayed | unsized | doubled | wrong-counts |
-# unobserved | garbage-doc (each but garbage-doc writes a doc naming
+# NESTVK_SELFTEST_SCENARIO: relayed | departed | unsized | doubled |
+# wrong-counts | unobserved | garbage-doc (each but garbage-doc writes a doc naming
 # $FAKE_DRIVER as the fixture caller and $FAKE_PROVIDER as the subset
 # provider, then exits $FAKE_OBS_EXIT).
 out=""
@@ -74,6 +74,12 @@ case $scenario in
         callers="$(caller c0 true "$fixture"),$(caller c1 true "$fixture"),$seed"
         rows="$(pair i0 3 "$sized"),$(pair i1 3 "$sized")"
         status=populated ;;
+    departed)
+        # The real shape: exited drivers fold into the module's
+        # departed_use and leave callers[] and instances[].
+        callers="$seed"
+        rows="$(pair i0 3 "$sized"),$(pair i1 3 "$sized")"
+        status=populated ;;
     unsized)
         callers="$(caller c0 true "$fixture"),$(caller c1 true "$fixture"),$seed"
         rows="$(pair i0 3 "$unsized"),$(pair i1 3 "$unsized")"
@@ -93,6 +99,11 @@ case $scenario in
     *) echo "unknown scenario: $scenario" >&2; exit 2 ;;
 esac
 mod=$(printf '%s' "$mod" | sed "s|PROVIDER|$provider|")
+instances='{"id": "i0", "caller": "c0", "module": "m0"}, {"id": "i1", "caller": "c1", "module": "m0"}, {"id": "is", "caller": "cs", "module": "m0"}'
+if [ "$scenario" = departed ]; then
+    mod=$(printf '{"id": "m0", "paths": ["%s"], "departed_use": {"identities": [{"caller": "c0", "exe": {"path": "%s"}, "lifecycle": "exited"}, {"caller": "c1", "exe": {"path": "%s"}, "lifecycle": "exited"}], "folded_instances": [{"id": "i0", "caller": "c0"}, {"id": "i1", "caller": "c1"}]}}' "$provider" "$fixture" "$fixture")
+    instances='{"id": "is", "caller": "cs", "module": "m0"}'
+fi
 if [ "$scenario" = unobserved ]; then
     obs='{"status": "unavailable", "reason": "bootstrap_unavailable", "key_operations": []}'
 else
@@ -100,7 +111,7 @@ else
 fi
 cat > "$out" <<EOF
 {"callers": [$callers],
- "instances": [{"id": "i0", "caller": "c0", "module": "m0"}, {"id": "i1", "caller": "c1", "module": "m0"}, {"id": "is", "caller": "cs", "module": "m0"}],
+ "instances": [$instances],
  "modules": [$mod], "object_observations": $obs}
 EOF
 exit "${FAKE_OBS_EXIT:-0}"
@@ -191,6 +202,17 @@ class NestVerifyScriptTests(unittest.TestCase):
                       rows["nest-keysize-relayed"]["detail"])
         for name in ("out.json", "observer.stderr", "drivers.log"):
             self.assertTrue((outdir / name).exists(), name)
+
+    def test_departed_callers_pass(self):
+        # Exited drivers fold into modules[].departed_use and are
+        # absent from callers[] and instances[] (the real doc shape):
+        # the cell must still discover, retire and judge them.
+        proc, _, rows = self.run_script("departed")
+        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+        self.assertEqual(rows["nest-keysize-shaped"]["detail"],
+                         "spawned=2 D=2 retired, observations populated, "
+                         "verify_recover completed=6, verify rows=2")
+        self.assertTrue(rows["nest-keysize-relayed"]["pass"])
 
     def test_lost_relay_fails_relayed_only(self):
         # The RED twin of the relay: verify rows complete once but
@@ -363,6 +385,66 @@ class CheckHelperTests(unittest.TestCase):
         self.assertEqual((exp["D"], exp["D_retired"]), (1, 1))
         self.assertEqual(len(exp["verify_rows"]), 1)
         self.assertEqual(len(exp["sized"]), 1)
+
+    def _departed_doc(self, driver="/w/driver", exited_only=True):
+        return {
+            "callers": [],
+            "instances": [],
+            "modules": [{
+                "id": "m0", "paths": ["/w/p.so"],
+                "departed_use": {
+                    "identities": [
+                        {"caller": "c0", "exe": {"path": driver},
+                         "lifecycle": "exited"},
+                        {"caller": "c1", "exe": {"path": "/usr/bin/other"},
+                         "lifecycle": "exited"},
+                    ],
+                    "folded_instances": [
+                        {"id": "i0", "caller": "c0"},
+                        {"id": "i1", "caller": "c1"},
+                    ],
+                },
+            }],
+            "object_observations": {
+                "status": "populated",
+                "key_operations": [
+                    self._row(instance="i0"), self._row(instance="i1")],
+            },
+        }
+
+    def test_expectations_reads_departed_callers(self):
+        # Killing test for the dropped-fold class: a driver that
+        # exited is only in modules[].departed_use.
+        exp = checks.expectations(
+            self._departed_doc(), "/w/driver", "/w/p.so")
+        self.assertEqual((exp["D"], exp["D_retired"]), (1, 1))
+        self.assertEqual(len(exp["verify_rows"]), 1)
+        # Healthy twin: no fixture among the departed identities.
+        exp = checks.expectations(
+            self._departed_doc(driver="/w/else"), "/w/driver", "/w/p.so")
+        self.assertEqual((exp["D"], exp["D_retired"]), (0, 0))
+        self.assertEqual(exp["verify_rows"], [])
+        # A departed identity at another module is not the subset's.
+        doc = self._departed_doc()
+        doc["modules"][0]["paths"] = ["/w/other.so"]
+        exp = checks.expectations(doc, "/w/driver", "/w/p.so")
+        self.assertEqual(exp["D"], 0)
+
+    def test_expectations_counts_departed_once_beside_live(self):
+        doc = self._departed_doc()
+        doc["callers"] = [{"id": "c0", "retired": True,
+                           "image": {"exe": {"path": "/w/driver"}}}]
+        exp = checks.expectations(doc, "/w/driver", "/w/p.so")
+        self.assertEqual((exp["D"], exp["D_retired"]), (1, 1))
+
+    def test_expectations_rejects_bad_departed_use(self):
+        for label, bad in [("dict", []), ("identities", {"identities": {}}),
+                           ("folded", {"folded_instances": None})]:
+            with self.subTest(label=label):
+                doc = self._departed_doc()
+                doc["modules"][0]["departed_use"] = bad
+                with self.assertRaises(ValueError):
+                    checks.expectations(doc, "/w/driver", "/w/p.so")
 
     def test_expectations_rejects_bad_docs(self):
         good = {

@@ -111,17 +111,20 @@ signal_observer() {
 }
 
 self_test_units() {
-    # pid_alive: self alive, reaped child dead, init alive (kill -0 on
-    # init fails EPERM for non-root callers, which is the premise).
+    # Real /proc liveness: self and PID 1 exist; a reaped child does not.
     pid_alive "$$" || { echo "self-test FAIL: self not alive" >&2; return 1; }
     sleep 0.05 &
     dead=$!
     wait "$dead" 2>/dev/null || true
     pid_alive "$dead" 2>/dev/null && { echo "self-test FAIL: dead pid alive" >&2; return 1; }
     pid_alive 1 || { echo "self-test FAIL: init not alive" >&2; return 1; }
-    if [ "$(id -u)" -ne 0 ]; then
-        kill -0 1 2>/dev/null && { echo "self-test FAIL: kill -0 on init unexpectedly worked" >&2; return 1; }
-    fi
+    # A same-UID PID 1 is legitimate inside a container. Do not assume
+    # a signal-zero probe is denied there. Simulate only its refusal in
+    # a subshell while pid_alive still has to read the live process.
+    (
+        kill() { return 1; }
+        pid_alive "$$"
+    ) || { echo "self-test FAIL: signal refusal hid a live process" >&2; return 1; }
     # signal_observer: empty pid is a no-op; TERM stops a sleeper exactly once.
     OBSERVER_PID=
     signal_observer TERM || { echo "self-test FAIL: empty pid" >&2; return 1; }

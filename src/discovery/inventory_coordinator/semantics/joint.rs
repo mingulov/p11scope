@@ -3,6 +3,7 @@
 //! One original semantic handoff, before any Joint feed is activated.
 #![cfg_attr(not(test), allow(dead_code))]
 
+mod birth_origin;
 use super::*;
 use crate::attach::SessionDrainProducers;
 use crate::discovery::caller_registry::instance_input::PlainS1Cause;
@@ -19,6 +20,7 @@ use crate::semantics_objects::journal::{
     AttestationRefusal, JournalAdapter, JournalDomainProof, PredecessorRetireOutcome,
 };
 use crate::semantics_objects::journal::{FaultEpoch, FaultReadError};
+use birth_origin::{BirthAssociation, associate_birth_origins, may_reoffer_unmatched_receipt};
 
 /// Stack-only borrows of the same original service inputs. Erasing the I/O
 /// leaf here keeps the ordinary and Joint callers on commit_batch_inner.
@@ -915,177 +917,6 @@ impl JointLossWindow {
 /// exhaustion vocabulary is future work (spark F2), not this fix.
 fn is_capacity_cause(cause: &str) -> bool {
     cause.contains("Capacity") || cause.contains("capacity") || cause.contains("Storage")
-}
-
-type BirthImageRouter = ((u64, u64), u64);
-
-struct BirthAssociation {
-    image_router: BirthImageRouter,
-    quantum: RawQuantumIdentity,
-    current: usize,
-    entry: Option<usize>,
-    matched_sibling: bool,
-    // Only the group's first link holds its finite refusal. Publish it
-    // after the registration plan releases the original staging index.
-    refusal: Option<(Option<CallerId>, BirthRefusal)>,
-    // The deferred re-offer for a re-offered refusal, captured while
-    // its receipt still sits at `current`.
-    deferred: Option<DeferredBirth>,
-}
-
-/// A refresh stash can deliver older H0 receipts beside a new tick.
-/// Validate ambiguity at the exact raw origin, then keep at most one
-/// admissible origin per image/router. This indexes already-checked
-/// admissions; it neither claims their proof nor creates custody.
-fn associate_birth_origins(
-    association: &mut [BirthAssociation],
-    inputs: impl Iterator<Item = (usize, BirthImageRouter, RawQuantumIdentity)>,
-) -> Result<(), RawQuantumRefusal> {
-    let key = |link: &BirthAssociation| (link.image_router, link.quantum);
-    association.sort_unstable_by_key(key);
-    if association
-        .windows(2)
-        .any(|pair| key(&pair[0]) == key(&pair[1]))
-    {
-        return Err(RawQuantumRefusal::Admission);
-    }
-    for (at, image_router, origin) in inputs {
-        if let Ok(index) = association.binary_search_by_key(&(image_router, origin), key) {
-            association[index].entry.get_or_insert(at);
-        }
-    }
-    let mut rest = association;
-    while let Some(first) = rest.first() {
-        let span = rest
-            .iter()
-            .take_while(|link| link.image_router == first.image_router)
-            .count();
-        let (same, tail) = rest.split_at_mut(span);
-        let matches = same.iter().filter(|link| link.entry.is_some()).count();
-        // A repeated key needs exactly one admissible original. No
-        // match cannot authorize several independent birth re-offers.
-        if span > 1 && matches != 1 {
-            return Err(RawQuantumRefusal::Admission);
-        }
-        if matches == 1 {
-            for link in same.iter_mut().filter(|link| link.entry.is_none()) {
-                link.matched_sibling = true;
-            }
-        }
-        rest = tail;
-    }
-    Ok(())
-}
-
-fn may_reoffer_unmatched_receipt(links: &[BirthAssociation]) -> bool {
-    !links.iter().any(|link| link.matched_sibling)
-}
-
-#[cfg(test)]
-mod birth_origin_association_tests {
-    use super::*;
-
-    const IMAGE_ROUTER: BirthImageRouter = ((7, 3), 9);
-
-    fn receipt(index: usize, quantum: u64) -> BirthAssociation {
-        BirthAssociation {
-            image_router: IMAGE_ROUTER,
-            quantum: RawQuantumIdentity::scripted(quantum),
-            current: index,
-            entry: None,
-            matched_sibling: false,
-            refusal: None,
-            deferred: None,
-        }
-    }
-
-    #[test]
-    fn retained_birth_uses_only_its_exact_original_in_a_mixed_tick() {
-        let mut receipts = [receipt(0, 8), receipt(1, 7)];
-        associate_birth_origins(
-            &mut receipts,
-            [
-                (0, IMAGE_ROUTER, RawQuantumIdentity::scripted(7)),
-                (1, IMAGE_ROUTER, RawQuantumIdentity::scripted(7)),
-                (2, ((7, 4), 9), RawQuantumIdentity::scripted(8)),
-                (3, IMAGE_ROUTER, RawQuantumIdentity::scripted(9)),
-            ]
-            .into_iter(),
-        )
-        .expect("one exact origin must not be vetoed by unmatched receipts");
-        assert_eq!((receipts[0].current, receipts[0].entry), (1, Some(0)));
-        assert_eq!((receipts[1].current, receipts[1].entry), (0, None));
-        assert!(!receipts[0].matched_sibling);
-        assert!(
-            receipts[1].matched_sibling,
-            "an unmatched sibling cannot evict the uniquely matched feed"
-        );
-    }
-
-    #[test]
-    fn a_stale_partition_sibling_cannot_reoffer_the_whole_receipt() {
-        let other_router = ((7, 3), 12);
-        let fixture = || {
-            let mut other = receipt(0, 8);
-            other.image_router = other_router;
-            [receipt(0, 8), other, receipt(1, 7)]
-        };
-        let mut receipts = fixture();
-        associate_birth_origins(
-            &mut receipts,
-            [(0, IMAGE_ROUTER, RawQuantumIdentity::scripted(7))].into_iter(),
-        )
-        .expect("one exact origin");
-        assert_eq!((receipts[1].current, receipts[2].current), (0, 0));
-        assert!(receipts[1].matched_sibling);
-        assert!(!receipts[2].matched_sibling);
-        assert!(!may_reoffer_unmatched_receipt(&receipts[1..]));
-
-        // The genuinely matched different router still has its own
-        // candidate: only an unmatched receipt consults the retry guard.
-        let mut receipts = fixture();
-        associate_birth_origins(
-            &mut receipts,
-            [
-                (0, IMAGE_ROUTER, RawQuantumIdentity::scripted(7)),
-                (1, other_router, RawQuantumIdentity::scripted(8)),
-            ]
-            .into_iter(),
-        )
-        .expect("distinct routers retain their own exact origin");
-        assert_eq!(receipts[2].entry, Some(1));
-    }
-
-    #[test]
-    fn repeated_unmatched_origins_do_not_open_two_reoffers() {
-        let mut receipts = [receipt(0, 7), receipt(1, 8)];
-        assert!(matches!(
-            associate_birth_origins(&mut receipts, std::iter::empty()),
-            Err(RawQuantumRefusal::Admission)
-        ));
-        let mut single = [receipt(0, 7)];
-        associate_birth_origins(&mut single, std::iter::empty())
-            .expect("preserve the existing single no-admission retry");
-        assert!(!single[0].matched_sibling);
-    }
-
-    #[test]
-    fn exact_duplicates_or_two_admissible_origins_are_not_birth_authority() {
-        for quanta in [[7, 7], [7, 8]] {
-            let mut receipts = [receipt(0, quanta[0]), receipt(1, quanta[1])];
-            assert!(matches!(
-                associate_birth_origins(
-                    &mut receipts,
-                    [
-                        (0, IMAGE_ROUTER, RawQuantumIdentity::scripted(7)),
-                        (1, IMAGE_ROUTER, RawQuantumIdentity::scripted(8))
-                    ]
-                    .into_iter(),
-                ),
-                Err(RawQuantumRefusal::Admission)
-            ));
-        }
-    }
 }
 
 /// One deferred birth re-offer: the (image, file) re-offer key plus

@@ -300,6 +300,20 @@ class RecordedLauncherTests(unittest.TestCase):
         self.assertGreater(generation, 0, "invalid owned-child generation")
         return pid, generation
 
+    def await_single_task(self, message, timeout=5):
+        # Thread.join() returns once the thread's Python state is gone, but the
+        # kernel may list the exiting task in /proc/self/task for a moment
+        # longer. Poll to a deadline; a task that never leaves (a leaked
+        # thread) still fails with the message and the last task list.
+        deadline = time.monotonic() + timeout
+        while True:
+            tasks = sorted(entry.name for entry in Path("/proc/self/task").iterdir())
+            if len(tasks) == 1:
+                return
+            if time.monotonic() >= deadline:
+                self.fail(f"{message}: {len(tasks)} tasks after {timeout}s: {tasks}")
+            time.sleep(0.01)
+
     def drain_owned_children(self):
         # This is only the single-threaded test process's final subreaper
         # scope. No arbitrary PID/group census, new Popen, concurrent waiter,
@@ -308,8 +322,7 @@ class RecordedLauncherTests(unittest.TestCase):
                         "direct fixture parents must be ended/reaped before orphan drain")
         self.assertEqual(signal.getsignal(signal.SIGCHLD), signal.SIG_DFL,
                          "orphan drain requires normal unreaped-child ownership")
-        self.assertEqual(len(list(Path("/proc/self/task").iterdir())), 1,
-                         "orphan drain requires a single-threaded owner")
+        self.await_single_task("orphan drain requires a single-threaded owner")
         deadline = time.monotonic() + 5
         reaped = []
         while True:
@@ -400,6 +413,24 @@ class RecordedLauncherTests(unittest.TestCase):
         writer.start()
         self.addCleanup(writer.join)
         self.assertEqual(json.loads(self.wait_path(path).read_text()), expected)
+
+    def test_single_task_wait_tolerates_joined_threads(self):
+        # Class: a thread count read right after join() races kernel teardown.
+        for _ in range(300):
+            thread = threading.Thread(target=lambda: None)
+            thread.start()
+            thread.join()
+            self.await_single_task("joined thread must not count")
+
+    def test_single_task_wait_rejects_a_leaked_thread(self):
+        # Negative control: an unjoined live thread stays red after the bound.
+        release = threading.Event()
+        thread = threading.Thread(target=release.wait)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(release.set)
+        with self.assertRaisesRegex(AssertionError, r"leaked: 2 tasks after 0\.2s"):
+            self.await_single_task("leaked", timeout=0.2)
 
     def test_wait_path_returns_complete_but_unexpected_content_promptly(self):
         # wait_path waits for completeness, never for correctness: complete

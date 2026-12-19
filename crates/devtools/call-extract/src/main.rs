@@ -9,6 +9,7 @@
 //! with per-file errors, which are typed inside); 2 on usage errors.
 
 use std::collections::HashSet;
+use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 
 use p11scope_call_extract::extract::{Config, extract_file};
@@ -54,10 +55,26 @@ fn main() {
         path_names: split(&calls),
         method_names: split(&methods),
     };
-    let docs: Vec<_> = files
-        .iter()
-        .map(|path| extract_file(path, &config))
-        .collect();
-    let output = serde_json::json!({ "schema": 1, "files": docs });
-    println!("{}", serde_json::to_string(&output).expect("json"));
+    let stdout = std::io::stdout().lock();
+    let mut output = BufWriter::new(stdout);
+    write_inventory(&mut output, &files, &config).expect("write JSON inventory");
+}
+
+fn write_inventory(
+    output: &mut impl Write,
+    files: &[PathBuf],
+    config: &Config,
+) -> std::io::Result<()> {
+    // Match the schema-1 serde_json::Value wire order. A directly
+    // serialized FileDoc would instead use declaration order.
+    output.write_all(br#"{"files":["#)?;
+    for (index, path) in files.iter().enumerate() {
+        if index != 0 {
+            output.write_all(b",")?;
+        }
+        let doc = serde_json::to_value(extract_file(path, config)).expect("json");
+        serde_json::to_writer(&mut *output, &doc)?;
+    }
+    output.write_all(b"],\"schema\":1}\n")?;
+    output.flush()
 }

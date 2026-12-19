@@ -155,3 +155,121 @@ _Generated from `scripts/mutation-sweep.py` (`/tmp/elf-gen-mutation-table.py` in
   `reason_reproduces_every_legacy_text`.
 - `M78` strtab containment `<=`: subsumed by the span check plus name
   extraction (any input distinguishing them refuses identically).
+
+## v0.8.1 re-extraction (round 2)
+
+The crate now re-extracts the v0.8.1 owner (`VENDORED.toml`,
+`scripts/vendor-owner.py`), so most bounds, flags and refusal rules live
+in the vendored copy under `src/owner/`. A mutant that targeted the old
+hand-written copy moves to the same text in the vendored file (the
+killing test is unchanged and now exercises the owner's code through the
+facade); mutants on code that changed shape are rewritten against the
+v0.8.1 code; new hand code (the presence scope, the ported prefilter's
+layout proofs, the needed reader's loader-view checks) gets new mutants.
+The sweep now runs Cargo from the repository root through the release
+wrapper (`p11-lock mise exec -- ./scripts/cargo.sh +1.99.1`), with the
+target directory from `CARGO_TARGET_DIR`.
+
+Totals: 131 mutants, all killed (two batches plus a rerun of the
+reworked ones; `scripts/mutation-sweep.py --check` matches every
+pattern). 57 unchanged, 30 moved to the vendored
+owner, 35 rewritten, 9 new; M32 and M46
+retired (below). First-pass survivors, each closed: M7 and M9a (the old
+killing inputs masked the mutant; new tests
+`table_sum_saturates_at_the_first_step` and
+`extended_phnum_reads_section0_beside_a_real_shnum`), M29 (object maps
+STT_GNU_IFUNC to `SymbolKind::Text`, so the first rewrite was equivalent;
+split into M29 wanted-gating and M29b kind-gating), M79 (killed by the
+re-captured r1 `strsz-huge-span` case), M103/M132/M134 (new test
+`negatives_need_the_loader_layout_proven`), M135 (new test
+`dynamic_array_must_translate_to_its_offset`), M107 (the `max(1)`
+rewrite was equivalent; the guard's job is to keep `windows(0)` from
+panicking) and M129 (retargeted to the owner's out-of-segment witness
+arm).
+
+| # | Change | File | Mutant | Killing test | Result |
+|---|---|---|---|---|---|
+| M1 | moved | `src/owner/elf.rs` | `pub const MAX_PROGRAM_TABLE_BYTES: u64 = 64 * 1024;` → `pub const MAX_PROGRAM_TABLE_BYTES: u64 = 64 * 1024 - 17;` | `lib bounds::tests::table_caps_refuse_over_cap_and_admit_at_cap` | killed |
+| M2 | moved | `src/owner/elf.rs` | `pub const MAX_PROGRAM_TABLE_BYTES: u64 = 64 * 1024;` → `pub const MAX_PROGRAM_TABLE_BYTES: u64 = 1171 * 56;` | `lib bounds::tests::table_caps_refuse_over_cap_and_admit_at_cap` | killed |
+| M3 | moved | `src/owner/elf.rs` | `pub const MAX_SECTION_TABLE_BYTES: u64 = 1024 * 1024;` → `pub const MAX_SECTION_TABLE_BYTES: u64 = 1024 * 1024 - 1;` | `lib bounds::tests::table_caps_refuse_over_cap_and_admit_at_cap` | killed |
+| M4 | moved | `src/owner/elf.rs` | `pub const MAX_SECTION_TABLE_BYTES: u64 = 1024 * 1024;` → `pub const MAX_SECTION_TABLE_BYTES: u64 = 16385 * 64;` | `lib bounds::tests::table_caps_refuse_over_cap_and_admit_at_cap` | killed |
+| M5 | rewritten | `src/owner/elf_tables.rs` | `if self.dynsym_bytes > window_bytes { return Some(dynsym_span_reason(s…` → `if self.dynstr_bytes > window_bytes { return Some(dynstr_span_reason(s…` | `lib bounds::tests::span_refusal_checks_spans_before_the_total` | killed |
+| M6 | moved | `src/owner/elf_tables.rs` | `if self.dynsym_bytes > window_bytes {` → `if self.dynsym_bytes >= window_bytes {` | `lib bounds::tests::span_refusal_checks_spans_before_the_total` | killed |
+| M7 | moved | `src/owner/elf_tables.rs` | `.saturating_add(self.program_table_bytes)` → `.wrapping_add(self.program_table_bytes)` | `lib bounds::tests::table_sum_saturates_at_the_first_step` | killed |
+| M8 | moved | `src/owner/elf_tables.rs` | `self.program_entries.saturating_add(self.section_entries)` → `self.program_entries.wrapping_add(self.section_entries)` | `lib bounds::tests::table_arithmetic_saturates` | killed |
+| M9a | moved | `src/owner/elf_tables.rs` | `let section0 = (e_phnum == 0xffff \|\| e_shnum == 0).then(\|\| {` → `let section0 = (e_phnum == 0xfffe \|\| e_shnum == 0).then(\|\| {` | `lib bounds::tests::extended_phnum_reads_section0_beside_a_real_shnum` | killed |
+| M9b | moved | `src/owner/elf_tables.rs` | `let extended = at(o_phnum)? == 0xffff \|\| (at(o_shnum)? == 0 && shoff…` → `let extended = at(o_phnum)? == 0xfffe \|\| (at(o_shnum)? == 0 && shoff…` | `lib bounds::tests::probe_reads_only_the_header_and_section0` | killed |
+| M10 | moved | `src/owner/elf_tables.rs` | `let section0 = (e_phnum == 0xffff \|\| e_shnum == 0).then(\|\| {` → `let section0 = (e_phnum == 0xffff \|\| e_shnum == 1).then(\|\| {` | `differential_manifest d8_table_caps_agree_on_every_entry_point` | killed |
+| M11 | moved | `src/owner/elf_tables.rs` | `if shoff == 0 { 0` → `if shoff == 0 { 1` | `lib bounds::tests::unreadable_headers_admit_with_zero_bounds` | killed |
+| M12 | moved | `src/owner/elf_tables.rs` | `let phnum = if phentsize as usize != phdr {` → `let phnum = if phentsize as usize == phdr {` | `lib bounds::tests::unreadable_headers_admit_with_zero_bounds` | killed |
+| M13 | moved | `src/owner/elf_tables.rs` | `if sh_size_raw > file_len {` → `if sh_size_raw >= file_len {` | `lib bounds::tests::probe_sizes_dynamic_spans_and_clamps_lying_ones` | killed |
+| M14 | moved | `src/owner/elf_tables.rs` | `if sh_type == 11 {` → `if sh_type == 12 {` | `lib bounds::tests::probe_sizes_dynamic_spans_and_clamps_lying_ones` | killed |
+| M15 | moved | `src/owner/elf_tables.rs` | `} else if sh_type == 6 {` → `} else if sh_type == 7 {` | `lib bounds::tests::probe_sizes_dynamic_spans_and_clamps_lying_ones` | killed |
+| M16 | moved | `src/owner/elf_tables.rs` | `if link == 0 { continue; }` → `if link == u32::MAX { continue; }` | `lib bounds::tests::unlinked_dynsym_sizes_no_string_table` | killed |
+| M17 | moved | `src/owner/elf_tables.rs` | `if offset == 0 { return None; }` → `if offset == u64::MAX { return None; }` | `lib bounds::tests::section_table_range_needs_a_nonzero_offset` | killed |
+| M23 | rewritten | `src/owner/loader_view.rs` | `.filter(\|(load, _)\| load.executable)` → `(deleted)` | `lib classify::tests::function_starts_exclude_data_segment_symbols` | killed |
+| M24 | rewritten | `src/owner/loader_view.rs` | `if end > load.file_backed_end()? {` → `if end > load.file_backed_end()?.saturating_add(1) {` | `lib classify::tests::defined_symbol_skips_segment_end_addresses` | killed |
+| M25 | moved | `src/owner/elf_snapshot.rs` | `if bytes.is_empty() \|\| bytes.len() > MAX_INTERPRETER_BYTES {` → `if bytes.is_empty() \|\| bytes.len() >= MAX_INTERPRETER_BYTES {` | `lib snapshot::tests::interpreter_length_window_is_1_to_4096` | killed |
+| M26 | moved | `src/owner/elf_snapshot.rs` | `if path.is_empty() \|\| path.contains(&0) {` → `if path.contains(&0) {` | `lib snapshot::tests::interpreter_length_window_is_1_to_4096` | killed |
+| M27 | rewritten | `src/owner/elf_snapshot.rs` | `if found.is_some() { return Err("ELF contains more than one PT_INTERP …` → `if false { return Err("ELF contains more than one PT_INTERP segment".i…` | `lib snapshot::tests::two_interpreters_refuse` | killed |
+| M29 | rewritten | `src/owner/elf_exports.rs` | `if crate::presence::named(name) { getter_present = true;` → `if crate::presence::named(name) && wanted.contains(&name) { getter_pre…` | `lib classify::tests::presence_bit_ignores_symbol_type_and_wanted` | killed |
+| M29b | new | `src/owner/elf_exports.rs` | `if crate::presence::named(name) { getter_present = true;` → `if crate::presence::named(name) && symbol.kind() != SymbolKind::Text {…` | `lib classify::tests::presence_bit_ignores_symbol_type_and_wanted` | killed |
+| M30 | rewritten | `src/owner/elf_exports.rs` | `if !wanted.contains(&name) { continue; } let Some(entry) = raw_entry e…` → `if wanted.contains(&name) { continue; } let Some(entry) = raw_entry el…` | `lib classify::tests::presence_bit_ignores_symbol_type_and_wanted` | killed |
+| M31 | moved | `src/owner/elf_exports.rs` | `// symbol was wanted, so the witness may be incomplete. witness_fault …` → `// symbol was wanted, so the witness may be incomplete.` | `lib classify::tests::witness_fault_marks_skipped_symbols` | killed |
+| M33 | moved | `src/owner/elf_exports.rs` | `if !symbol.is_definition() \|\| symbol.kind() != SymbolKind::Text {` → `if !symbol.is_definition() {` | `lib classify::tests::function_starts_require_text_kind` | killed |
+| M34 | moved | `src/owner/elf_exports.rs` | `if data.len() < 4 \|\| data[0] != 1 {` → `if data.len() < 4 \|\| data[0] != 2 {` | `differential_manifest d6_inspection_facts_match_validated_object` | killed |
+| M35 | rewritten | `src/owner/elf_exports.rs` | `if table_enc & 0x80 != 0 {` → `if table_enc & 0x80 == 0 {` | `differential_manifest d6_inspection_facts_match_validated_object` | killed |
+| M41 | moved | `src/owner/elf_tables.rs` | `if kept > 0 && start <= ranges[kept - 1].1 {` → `if kept > 0 && start < ranges[kept - 1].1 {` | `lib exports::tests::merge_keeps_disjoint_sorted_intervals` | killed |
+| M44 | rewritten | `src/owner/elf_rawscan.rs` | `got_checks.saturating_mul(9).min(names.len() as u64) } }};` → `got_checks.saturating_mul(8).min(names.len() as u64) } }};` | `differential_manifest d3_snapshot_queries_agree` | killed |
+| M45 | rewritten | `src/owner/elf_rawscan.rs` | `got_checks.saturating_mul(9).min(names.len() as u64) } }};` → `got_checks.saturating_mul(9) } }};` | `lib snapshot::tests::examined_name_bytes_clamp_to_the_name_table` | killed |
+| M47 | rewritten | `src/owner/elf_needed.rs` | `if entry.tag != elf::DT_NEEDED {` → `if entry.tag == elf::DT_NEEDED {` | `lib mapped::tests::needed_libraries_follow_dynamic_order_and_empty_static` | killed |
+| M48 | rewritten | `src/owner/elf_needed.rs` | `.map_err(\|_\| "invalid DT_NEEDED string".to_string())?;` → `.map_err(\|_\| "invalid dynamic table".to_string())?;` | `lib mapped::tests::corrupt_dynamic_strings_refuse_with_named_errors` | killed |
+| M49 | rewritten | `src/owner/elf_needed.rs` | `.map_err(\|_\| "DT_NEEDED name is not valid UTF-8".to_string())?;` → `.map_err(\|_\| "invalid DT_NEEDED string".to_string())?;` | `lib mapped::tests::corrupt_dynamic_strings_refuse_with_named_errors` | killed |
+| M50 | moved | `src/owner/elf_needed.rs` | `return Ok(needed);` → `return Err(ElfError::InvalidDynamicTable);` | `lib mapped::tests::needed_libraries_follow_dynamic_order_and_empty_static` | killed |
+| M51 | rewritten | `src/owner/elf_snapshot.rs` | `let interpreter = interpreter(&object)?; let validated_len = data.len(…` → `let validated_len = data.len() as u64; let executable_ranges = validat…` | `lib snapshot::tests::constructor_keeps_interpreter_first_error_precedence` | killed |
+| M52 | moved | `src/owner/elf_snapshot.rs` | `Some(previous) if previous == fact => {}` → `Some(previous) if previous != fact => {}` | `lib snapshot::tests::duplicate_definitions_refuse_unless_identical` | killed |
+| M52b | moved | `src/owner/elf_snapshot.rs` | `Some(previous) if previous == address => {}` → `Some(previous) if previous != address => {}` | `differential_recorded r5_loader_state_matches_recorded_outcomes` | killed |
+| M53a | rewritten | `src/owner/elf_snapshot.rs` | `for symbol in object.dynamic_symbols().chain(object.symbols()) { if sy…` → `for symbol in object.dynamic_symbols().chain(object.symbols()) { if sy…` | `lib classify::tests::presence_bit_ignores_symbol_type_and_wanted` | killed |
+| M53b | moved | `src/owner/elf_snapshot.rs` | `if symbol.name() != Ok(name) \|\| !symbol.is_definition() { continue; …` → `if symbol.name() != Ok(name) { continue; } let address = symbol.addres…` | `lib classify::tests::presence_bit_ignores_symbol_type_and_wanted` | killed |
+| M54 | moved | `src/owner/elf_snapshot.rs` | `if !load_memory_contains(&object, address, end) {` → `if load_memory_contains(&object, address, end) {` | `lib snapshot::tests::virtual_symbol_accepts_bss_but_requires_a_complete_span` | killed |
+| M55 | rewritten | `src/owner/elf_snapshot.rs` | `let end = address .checked_add(size) .ok_or_else(\|\| format!("symbol …` → `let end = address.wrapping_add(size);` | `lib snapshot::tests::virtual_symbol_accepts_bss_but_requires_a_complete_span` | killed |
+| M56 | moved | `src/owner/elf_snapshot.rs` | `.any(\|(start, end)\| *start <= offset && offset < *end)` → `.any(\|(start, end)\| *start <= offset && offset <= *end)` | `lib snapshot::tests::executable_ranges_exclude_their_end` | killed |
+| M61a | rewritten | `src/owner/elf_exports.rs` | `if file_len > max_retained_bytes {` → `if file_len >= max_retained_bytes {` | `lib mapped::tests::bounded_mapping_refuses_past_the_reservation` | killed |
+| M61b | rewritten | `src/owner/elf_rawscan.rs` | `if len > max_retained_bytes {` → `if len >= max_retained_bytes {` | `lib mapped::tests::raw_scan_bounded_matches_the_snapshot_facts` | killed |
+| M63a | rewritten | `src/error.rs` | `ElfError::NotRegularFile,` → `(deleted)` | `lib mapped::tests::mapping_failures_take_the_read_failure_shape` | killed |
+| M63b | rewritten | `src/error.rs` | `Some(typed) if typed.reason() == reason => typed,` → `Some(typed) => typed,` | `lib error::tests::owner_texts_type_exactly_or_ride_verbatim` | killed |
+| M65a | rewritten | `src/mapped.rs` | `crate::presence::with(presence, \|\|` → `crate::presence::with(&[], \|\|` | `lib mapped::tests::raw_scan_bounded_matches_the_snapshot_facts` | killed |
+| M65b | moved | `src/owner/elf_rawscan.rs` | `structural_bytes: export_table_bytes(&object, data.len() as u64)` → `structural_bytes: 0u64` | `differential_manifest d3_snapshot_queries_agree` | killed |
+| M111 | rewritten | `src/mapped.rs` | `crate::presence::with(presence, \|\|` → `crate::presence::with(&[], \|\|` | `differential_manifest d4_mapped_entries_agree` | killed |
+| M112 | rewritten | `src/exports.rs` | `crate::presence::with(presence, \|\| { crate::owner::elf_exports::expo…` → `crate::presence::with(&[], \|\| { crate::owner::elf_exports::exports_m…` | `differential_manifest d6_inspection_facts_match_validated_object` | killed |
+| M113 | rewritten | `src/snapshot.rs` | `raw_scan_facts_from_bytes(&self.inner.data, wanted, presence, meter)` → `raw_scan_facts_from_bytes(&self.inner.data, wanted, &[], meter)` | `differential_manifest d3_snapshot_queries_agree` | killed |
+| M73 | rewritten | `src/needed.rs` | `let loader = LoaderView::new(loads).dynamic_segments(dynamics);` → `let loader = LoaderView::new(loads).dynamic_segments(1);` | `lib needed::tests::first_dynamic_wins_and_null_terminates` | killed |
+| M79 | rewritten | `src/needed.rs` | `let Some(strtab_off) = loader.file_offset(strtab_vaddr, strsz) else {` → `let Some(strtab_off) = loader.file_offset(strtab_vaddr, 1) else {` | `differential_recorded r1_needed_matches_recorded_outcomes` | killed |
+| M99 | rewritten | `src/strtab.rs` | `if !(PHDR_64..=MAX_PHENTSIZE).contains(&phentsize) \|\| phnum == 0 \|\…` → `if !(PHDR_64 + 1..=MAX_PHENTSIZE).contains(&phentsize) \|\| phnum == 0…` | `lib strtab::tests::hits_need_only_a_trailing_delimiter` | killed |
+| M100 | rewritten | `src/strtab.rs` | `if !(PHDR_64..=MAX_PHENTSIZE).contains(&phentsize) \|\| phnum == 0 \|\…` → `if !(PHDR_64..=MAX_PHENTSIZE).contains(&phentsize) \|\| phnum == 0 {` | `lib strtab::tests::oversized_tables_refuse_before_reading` | killed |
+| M102 | rewritten | `src/strtab.rs` | `if tag == 0 { saw_null = true; break; }` → `if tag == 0 { saw_null = true; }` | `lib strtab::tests::dynamic_null_terminates_the_tag_scan` | killed |
+| M103 | rewritten | `src/strtab.rs` | `if strsz == 0 \|\| strsz as usize > MAX_STRTAB {` → `if strsz as usize > MAX_STRTAB {` | `lib strtab::tests::negatives_need_the_loader_layout_proven` | killed |
+| M105 | rewritten | `src/strtab.rs` | `&& matches!(names.get(at + entry.len()), None \| Some(0) \| Some(b'@')…` → `&& matches!(names.get(at + entry.len()), None \| Some(0))` | `lib strtab::tests::hits_need_only_a_trailing_delimiter` | killed |
+| M106 | rewritten | `src/strtab.rs` | `&& matches!(names.get(at + entry.len()), None \| Some(0) \| Some(b'@')…` → `&& matches!(names.get(at + entry.len()), Some(0) \| Some(b'@'))` | `lib strtab::tests::hits_need_only_a_trailing_delimiter` | killed |
+| M107 | rewritten | `src/strtab.rs` | `!entry.is_empty() && names .windows(entry.len())` → `names .windows(entry.len())` | `lib strtab::tests::empty_names_never_match_and_type_rules_first` | killed |
+| M108 | rewritten | `src/strtab.rs` | `let e_type = half(0x10); if e_type == 1 \|\| e_type == 4 { return Ok(f…` → `let (phoff, phentsize, phnum) = (word(0x20), half(0x36), half(0x38)); …` | `lib strtab::tests::empty_names_never_match_and_type_rules_first` | killed |
+| M109 | rewritten | `src/owner/elf.rs` | `reason.starts_with("ELF program-header table is ") \|\| reason.starts_…` → `reason.starts_with("ELF section-header table is ")` | `lib error::tests::refusal_predicates_match_legacy_prefixes` | killed |
+| M110 | rewritten | `src/owner/elf.rs` | `is_table_cap_reason(reason) \|\| is_format_refusal_reason(reason)` → `is_table_cap_reason(reason) && is_format_refusal_reason(reason)` | `lib error::tests::refusal_predicates_match_legacy_prefixes` | killed |
+| M128 | new | `src/presence.rs` | `NAMES.with(\|names\| *names.borrow_mut() = previous);` → `let _ = previous;` | `lib presence::tests::scopes_nest_and_restore` | killed |
+| M129 | new | `src/owner/elf_exports.rs` | `// dropped from the witness, so the witness may be // incomplete. witn…` → `// dropped from the witness, so the witness may be // incomplete.` | `lib classify::tests::witness_fault_marks_skipped_symbols` | killed |
+| M130 | new | `src/strtab.rs` | `if tables.sysv_hash.is_none() && tables.gnu_hash.is_none() { return Ok…` → `if tables.sysv_hash.is_none() && tables.gnu_hash.is_none() { return Ok…` | `lib strtab::tests::negatives_need_every_reached_name_confined` | killed |
+| M131 | new | `src/strtab.rs` | `let Some(strsz) = strsz else { return Ok(true);` → `let Some(strsz) = strsz else { return Ok(false);` | `lib strtab::tests::relocatable_core_and_dynamic_less_are_certain_negatives` | killed |
+| M132 | new | `src/strtab.rs` | `let Some(strtab_offset) = loader.file_offset(strtab, strsz) else {` → `let Some(strtab_offset) = loader.file_offset(strtab, 1) else {` | `lib strtab::tests::negatives_need_the_loader_layout_proven` | killed |
+| M133 | new | `src/strtab.rs` | `StrtabPhase::Symbols` → `StrtabPhase::Strtab` | `lib strtab::tests::symbol_read_failures_name_their_phase` | killed |
+| M134 | new | `src/strtab.rs` | `if !loader.dynamic_segment_agrees(dyn_vaddr, dyn_offset, dyn_size) {` → `if false {` | `lib strtab::tests::negatives_need_the_loader_layout_proven` | killed |
+| M135 | new | `src/needed.rs` | `if !loader.dynamic_segment_agrees(dyn_vaddr, dyn_off, dyn_filesz) {` → `if false {` | `lib needed::tests::dynamic_array_must_translate_to_its_offset` | killed |
+
+Retired:
+
+- `M32` (the second witness-fault arm): that arm moved into the owner
+  walk; M129 now covers the owner's out-of-segment witness arm, and M31
+  the unreadable-name arm.
+- `M46` (table charge clamped to the mapped length): there is no mapping
+  any more; bounded reads charge the retained prefix, and
+  `mapped::tests::table_charge_clamps_to_the_mapped_length` now asserts
+  the v0.8.1 refusal.

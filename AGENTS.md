@@ -109,6 +109,11 @@ relevant changes.
   Check space on the actual source, build and temporary filesystems. Keep active
   caches. Remove only known idle outputs you own, including redirected build
   directories. Protect sources, input dependencies, other work and active jobs.
+- Distinguish mandatory host and test limits from timeouts and resource
+  thresholds you set. If a watchdog stops a job, check which rule fired,
+  whether the job was progressing and what the system reported. Correct
+  false triggers in your own safeguards before retrying or escalating.
+  Preserve required limits and enough headroom for other work.
 - Register changed Python suites and run
   `python3 -I scripts/run-python-suites.py --check` before pushing. Use that
   runner for affected standalone suites. Probe provider paths on each host.

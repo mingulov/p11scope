@@ -66,6 +66,44 @@ def _caller_exe(caller):
     return exe.get("path")
 
 
+def _departed_fixture_callers(doc, subset, driver_path):
+    """Fixture callers and instances folded into module departed_use.
+
+    A caller that exits is retired and folded into its module's
+    `departed_use` aggregate (v0.7.2 departed-caller fold; see
+    docs/cbom-export.md): it leaves `callers[]` and `instances[]`, and
+    `modules[].departed_use.identities[]` (caller -> exe path) plus
+    `folded_instances[]` (instance -> caller) keep the link. Returns
+    (caller ids, instance ids) of the driver among them.
+    """
+    callers, instances = set(), set()
+    for module in doc["modules"]:
+        if not isinstance(module, dict) or module.get("id") not in subset:
+            continue
+        departed = module.get("departed_use")
+        if departed is None:
+            continue
+        if not isinstance(departed, dict):
+            raise ValueError(
+                "missing or unparsable observer doc: 'departed_use'")
+        identities = departed.get("identities", [])
+        folded = departed.get("folded_instances", [])
+        if not isinstance(identities, list) or not isinstance(folded, list):
+            raise ValueError(
+                "missing or unparsable observer doc: 'departed_use'")
+        mine = {
+            identity.get("caller") for identity in identities
+            if isinstance(identity, dict)
+            and (identity.get("exe") or {}).get("path") == driver_path
+        }
+        callers |= mine
+        instances |= {
+            entry.get("id") for entry in folded
+            if isinstance(entry, dict) and entry.get("caller") in mine
+        }
+    return callers, instances
+
+
 def _completed(row, where):
     completed = row.get("completed")
     if not is_nonnegative_int(completed):
@@ -142,6 +180,9 @@ def expectations(doc, driver_path, provider_path):
         and instance.get("module") in subset
         and callers.get(instance.get("caller"), {}).get("fixture")
     }
+    departed_callers, departed_instances = _departed_fixture_callers(
+        doc, subset, driver_path)
+    fixtures |= departed_instances
     rows = [row for row in key_operations
             if isinstance(row, dict) and row.get("instance") in fixtures]
     verify_rows = [row for row in rows if row.get("category") == "verify"]
@@ -166,6 +207,11 @@ def expectations(doc, driver_path, provider_path):
         if record["fixture"]:
             exp["D"] += 1
             exp["D_retired"] += record["retired"]
+    # Folded departed callers are retired by definition and never
+    # also live in callers[].
+    folded_only = departed_callers - set(callers)
+    exp["D"] += len(folded_only)
+    exp["D_retired"] += len(folded_only)
     return exp
 
 

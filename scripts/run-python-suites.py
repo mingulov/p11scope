@@ -157,6 +157,7 @@ RUN = [
     ("test_ci_dependency_selection.py", []),
     ("test_ci_nextest_partition.py", []),
     ("test_ci_privacy_boundary.py", []),
+    ("test_ci_robustness.py", []),
     ("test_ci_stop_races.py", []),
     ("test_ci_test_partition.py", []),
     ("test_claim_attribution.py", []),

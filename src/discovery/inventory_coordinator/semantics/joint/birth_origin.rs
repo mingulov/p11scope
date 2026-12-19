@@ -3,7 +3,8 @@
 //! split-from: src/discovery/inventory_coordinator/semantics/joint.rs
 //! Associate only admissions proved at an exact original H0 collection.
 
-use super::{BirthRefusal, CallerId, DeferredBirth, RawQuantumIdentity, RawQuantumRefusal};
+use super::{BirthRefusal, CallerId, DeferredBirth, RawQuantumRefusal};
+use crate::semantics_objects::journal::joint_driver::RawQuantumIdentity;
 
 type BirthImageRouter = ((u64, u64), u64);
 

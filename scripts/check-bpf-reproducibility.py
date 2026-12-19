@@ -7,9 +7,10 @@ Compares two ELF64 little-endian relocatable BPF objects byte for byte.
 Exit 0 with verdict "exact" only when every byte matches. Any difference
 exits 1 with a typed JSON record that classifies each differing section
 (code, reloc, debug, BTF, data, meta) and, for code sections, lists the
-differing 8-byte instruction slots and whether the opcode sequence still
-matches (a layout-only move keeps the opcodes). Non-ELF input is refused
-with exit 2, never graded.
+differing 8-byte instruction slots with their true total and whether the
+opcode sequence still matches (a layout-only move keeps the opcodes).
+Non-ELF or unreadable input, and same-file/hardlink aliases (a vacuous
+green), are refused with exit 2, never graded.
 
 This check complements scripts/check-bpf-noninterference.py, which
 compares objects across source changes: here both sides must come from
@@ -32,7 +33,7 @@ EM_BPF = 247
 ET_REL = 1
 SHF_EXECINSTR = 0x4
 
-RECORD_VERSION = 1
+RECORD_VERSION = 2
 MAX_DIFF_SLOTS = 16
 
 
@@ -40,22 +41,32 @@ class Refused(Exception):
     """Input that this check cannot grade."""
 
 
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        while True:
-            chunk = stream.read(1024 * 1024)
-            if not chunk:
-                return digest.hexdigest()
-            digest.update(chunk)
-
-
-def read_sections(path: Path) -> tuple[list[str], dict[str, bytes], dict[str, dict]]:
-    """Parse an ELF64-LE relocatable BPF object into named sections."""
+def file_identity(path: Path) -> tuple:
+    """The (device, inode) identity: hardlinks and repeated paths alias."""
     try:
-        content = path.read_bytes()
+        stat = path.resolve(strict=True).stat()
+    except OSError as error:
+        raise Refused(f"cannot stat {path}: {error}") from error
+    return (stat.st_dev, stat.st_ino)
+
+
+def read_bytes(path: Path) -> bytes:
+    try:
+        return path.read_bytes()
     except OSError as error:
         raise Refused(f"cannot read {path}: {error}") from error
+
+
+def read_sections(content: bytes, path: Path) -> tuple[list[str], dict[str, bytes], dict[str, dict]]:
+    """Parse an ELF64-LE relocatable BPF object into named sections."""
+    try:
+        return parse_sections(content, path)
+    except (struct.error, ValueError, IndexError, UnicodeDecodeError,
+            OverflowError) as error:
+        raise Refused(f"{path}: malformed ELF ({error})") from error
+
+
+def parse_sections(content: bytes, path: Path) -> tuple[list[str], dict[str, bytes], dict[str, dict]]:
     if len(content) < 64 or content[:4] != b"\x7fELF":
         raise Refused(f"{path}: not an ELF object")
     if content[4] != 2 or content[5] != 1:
@@ -70,29 +81,37 @@ def read_sections(path: Path) -> tuple[list[str], dict[str, bytes], dict[str, di
         )
     if shoff == 0 or shnum == 0:
         raise Refused(f"{path}: no section headers")
+    if shstrndx >= shnum:
+        raise Refused(f"{path}: bad section-name index {shstrndx}")
     headers = []
     for index in range(shnum):
-        (name_idx, _kind, flags, _addr, offset, size, _link, _info,
+        (name_idx, kind, flags, _addr, offset, size, _link, _info,
          _align, _entsize) = struct.unpack_from("<IIQQQQIIQQ", content,
                                                shoff + 64 * index)
-        headers.append((name_idx, flags, offset, size))
-    strtab_off = headers[shstrndx][2]
-    strtab_size = headers[shstrndx][3]
+        headers.append((name_idx, kind, flags, offset, size))
+    strtab_off = headers[shstrndx][3]
+    strtab_size = headers[shstrndx][4]
+    if strtab_off + strtab_size > len(content):
+        raise Refused(f"{path}: section-name table runs past the end")
     strtab = content[strtab_off:strtab_off + strtab_size]
 
     def section_name(index: int) -> str:
+        if index >= len(strtab):
+            raise Refused(f"{path}: section name {index} out of range")
         end = strtab.index(b"\x00", index)
         return strtab[index:end].decode("ascii", errors="replace")
 
     order: list[str] = []
     sections: dict[str, bytes] = {}
     meta: dict[str, dict] = {}
-    for name_idx, flags, offset, size in headers:
-        if name_idx == 0 and flags == 0 and offset == 0 and size == 0:
+    for name_idx, kind, flags, offset, size in headers:
+        if name_idx == 0 and kind == 0 and flags == 0 and offset == 0 and size == 0:
             continue
         name = section_name(name_idx)
         if name in sections:
             raise Refused(f"{path}: duplicate section {name!r}")
+        if offset + size > len(content):
+            raise Refused(f"{path}: section {name!r} runs past the end")
         order.append(name)
         sections[name] = content[offset:offset + size]
         meta[name] = {"flags": flags}
@@ -114,22 +133,35 @@ def classify(name: str, flags: int) -> str:
 
 
 def compare_code(left: bytes, right: bytes) -> dict:
-    """Compare two code sections slot by slot (one BPF insn = 8 bytes)."""
-    slots = max(len(left), len(right)) // 8
+    """Compare two code sections slot by slot (one BPF insn = 8 bytes).
+
+    Counts every differing slot; the emitted list is capped. A trailing
+    partial slot is compared as bytes, not as an opcode.
+    """
+    slots = min(len(left), len(right)) // 8
     differing: list[int] = []
+    total = 0
     opcode_same = True
     for slot in range(slots):
         chunk_a = left[8 * slot:8 * slot + 8]
         chunk_b = right[8 * slot:8 * slot + 8]
         if chunk_a != chunk_b:
+            total += 1
             if len(differing) < MAX_DIFF_SLOTS:
                 differing.append(slot)
             if chunk_a[:1] != chunk_b[:1]:
                 opcode_same = False
+    trailing = left[8 * slots:] != right[8 * slots:]
+    if trailing:
+        total += 1
+    if len(left) != len(right):
+        opcode_same = False
     return {
         "diff_slots": differing,
-        "diff_slot_count": len(differing),
-        "opcode_seq_same": opcode_same,
+        "diff_slot_count": total,
+        "diff_slots_truncated": total > len(differing) or trailing,
+        "opcode_seq_same": opcode_same and not trailing,
+        "trailing_diff": trailing,
     }
 
 
@@ -148,17 +180,27 @@ def first_diff(left: bytes, right: bytes) -> tuple[int | None, int]:
 
 
 def compare(left_path: Path, right_path: Path) -> dict:
-    left_order, left_sections, left_meta = read_sections(left_path)
-    right_order, right_sections, right_meta = read_sections(right_path)
+    left_id = file_identity(left_path)
+    right_id = file_identity(right_path)
+    if left_id == right_id:
+        raise Refused(f"{left_path} and {right_path} are the same file")
+    left_bytes = read_bytes(left_path)
+    right_bytes = read_bytes(right_path)
     record: dict = {
         "check": "bpf-reproducibility",
         "version": RECORD_VERSION,
-        "left": {"path": str(left_path), "sha256": sha256(left_path)},
-        "right": {"path": str(right_path), "sha256": sha256(right_path)},
+        "left": {"path": str(left_path), "sha256": hashlib.sha256(left_bytes).hexdigest()},
+        "right": {"path": str(right_path), "sha256": hashlib.sha256(right_bytes).hexdigest()},
     }
+    if left_bytes == right_bytes:
+        record["verdict"] = "exact"
+        return record
+    left_order, left_sections, left_meta = read_sections(left_bytes, left_path)
+    right_order, right_sections, right_meta = read_sections(right_bytes, right_path)
     if left_order != right_order or set(left_sections) != set(right_sections):
         record.update({
             "verdict": "difference",
+            "container_only": False,
             "section_order_same": left_order == right_order,
             "left_sections": left_order,
             "right_sections": right_order,
@@ -185,7 +227,9 @@ def compare(left_path: Path, right_path: Path) -> dict:
             "diff_bytes": 0,
             "diff_slots": [],
             "diff_slot_count": 0,
+            "diff_slots_truncated": False,
             "opcode_seq_same": None,
+            "trailing_diff": False,
         }
         if entry["same"]:
             sections.append(entry)
@@ -199,8 +243,9 @@ def compare(left_path: Path, right_path: Path) -> dict:
                                       right_sections[name]))
         differing.append(name)
         sections.append(entry)
-    record["verdict"] = "exact" if not differing else "difference"
+    record["verdict"] = "difference"
     record["sections"] = sections
+    record["container_only"] = not differing
     record["summary"] = {
         "differing_sections": differing,
         "code_difference": code_difference,

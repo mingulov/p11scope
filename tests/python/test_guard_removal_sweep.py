@@ -1744,7 +1744,9 @@ class LegClassificationTests(unittest.TestCase):
         seen = []
 
         def stub(cmd, cwd, env, timeout):
-            seen.append(env)
+            # Record only the variable under test: a failure message must
+            # never render the whole process environment.
+            seen.append(env.get("P11SCOPE_SPLIT_TOOL"))
             if "--self-test" in cmd:
                 return 0, "self-test: OK\n"
             return 0, "Ran 1 test in 0.1s\n\nOK\n"
@@ -1767,16 +1769,30 @@ class LegClassificationTests(unittest.TestCase):
             else:
                 os.environ["P11SCOPE_SPLIT_TOOL"] = saved
         self.assertEqual(len(seen), 1)
-        self.assertNotIn("P11SCOPE_SPLIT_TOOL", seen[0])
+        self.assertIsNone(seen[0])
 
-    def test_nightly_installs_the_pinned_toolchain_before_the_sweep(self):
+    def test_nightly_installs_the_split_tool_build_inputs_before_the_sweep(self):
+        # The tool-on self-test builds the p11scope lib and its build.rs
+        # (BPF objects): every input the `scripts` job installs for that
+        # must precede the sweep step, in the nightly too.
         text = (ROOT / ".github" / "workflows"
                 / "guard-sweep-nightly.yml").read_text(encoding="utf-8")
-        install = text.find(
-            'rustup toolchain install "$(cat .release-rust-version)"')
         sweep = text.find("run-python-suites.py test_guard_removal_sweep.py")
-        self.assertGreater(install, 0)
-        self.assertGreater(sweep, install)
+        self.assertGreater(sweep, 0)
+        for needle in (
+            'rustup toolchain install "$(cat .release-rust-version)"',
+            "rustup toolchain install nightly-2026-05-20 --profile minimal"
+            " --component rust-src",
+            "apt-get install -y clang-18 gcc gcc-multilib libseccomp-dev llvm",
+            'cargo +"$(cat .release-rust-version)" install bpf-linker'
+            ' --version "$CI_TOOL_BPF_LINKER" --locked',
+            "python3 -I scripts/prepare-dependencies.py",
+        ):
+            with self.subTest(needle=needle):
+                at = text.find(needle)
+                self.assertGreater(at, 0)
+                self.assertLess(at, sweep)
+        self.assertIn("CI_TOOL_BPF_LINKER: 0.10.4", text)
         self.assertNotIn("P11SCOPE_SPLIT_TOOL", text)
 
     def test_run_suites_raises_on_error_legs(self):

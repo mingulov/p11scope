@@ -32849,14 +32849,14 @@ fn hosted_caches_hold_only_tool_binaries_and_build_products() {
 /// coverage shards). Dedupe reads the manual selection or the Actions API,
 /// and the workflow keeps its per-commit group: push and pull_request runs
 /// on one head SHA cancel each other instead of doubling the matrix, while
-/// manual dispatches run in their own group (run id) that a push never
-/// cancels.
+/// manual dispatches and the nightly schedule run in their own group (run
+/// id) that a push never cancels.
 #[test]
 fn hosted_pipeline_runs_one_full_matrix_per_commit() {
     let ci = read(".github/workflows/ci.yml");
     assert!(
-        ci.contains("\nconcurrency:\n  group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.head.sha || github.sha }}\n  cancel-in-progress: true\n"),
-        "push and pull_request runs on one head SHA must share one cancelling group, with dispatches in their own run-id group"
+        ci.contains("\nconcurrency:\n  group: ci-${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.run_id || github.event.pull_request.head.sha || github.sha }}\n  cancel-in-progress: true\n"),
+        "push and pull_request runs on one head SHA must share one cancelling group, with dispatches and the schedule in their own run-id group"
     );
     let gate = "    needs: dedupe\n    if: needs.dedupe.outputs.run == 'true'\n";
     // ci-speed approach B (controller note 2): coverage additionally skips

@@ -135,7 +135,8 @@ when that run fails, is cancelled or is still unfinished after 75 minutes.
 Record the URL of the run that executed the matrix, not of a deduplicated
 one; a deduplicated run on the tag is green only because that covering run
 passed. A manual dispatch always runs the full matrix, in its own run-id
-concurrency group that a push never cancels.
+concurrency group that a push never cancels (the nightly schedule run uses
+its own run-id group too, so it never cancels a push run).
 
 `bpf-noninterference` follows `tests`, including when tests fail. It first
 runs the repeat-baseline control on reviewed baseline

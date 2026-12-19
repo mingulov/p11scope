@@ -6555,8 +6555,9 @@ class UpgradeWorkflowConcurrencyTests(unittest.TestCase):
 
     One group per head SHA, so the second of a push/pull_request pair
     cancels the first instead of doubling the package build. Manual
-    dispatches run in their own run-id group, so a push never cancels
-    a running dispatch. Pinned as exact text, not a live run.
+    dispatches and the nightly schedule run in their own run-id group,
+    so a push never cancels a running dispatch and the schedule never
+    cancels a push. Pinned as exact text, not a live run.
     """
 
     def test_concurrency_dedupes_push_and_pr_per_sha(self):

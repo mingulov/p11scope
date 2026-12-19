@@ -387,6 +387,42 @@ fn extra_row_fails() {
 }
 
 #[test]
+fn a_cited_line_that_no_longer_holds_the_call_fails() {
+    // Row line numbers are the anchor: when an edit shifts the call (a
+    // sibling script grew), the old row matches no hit AND the moved hit
+    // has no row, so the drift can never pass quietly.
+    let mut fx = Fx::base("shifted-line");
+    fx.caller[1] = "| `src/victim.rs:3` | `user` | `path` | SERVED | calls |".to_string();
+    let (ok, verdict) = fx.run();
+    assert!(!ok, "must fail: {verdict:?}");
+    let codes = Fx::codes(&verdict);
+    assert!(codes.contains(&"hit-unrowed"), "{codes:?}");
+    assert!(codes.contains(&"row-unmatched"), "{codes:?}");
+}
+
+#[test]
+fn bytecode_cache_directories_are_not_scanned() {
+    // A `__pycache__` holds compiled copies of scripts that mention the
+    // old crate; a stray .pyc must never become a hit.
+    let content = "use p11scope_bpf_multi::Hidden; bpf-multi\n".to_string();
+    let mut fx = Fx::base("pycache-skipped");
+    fx.extra.push((
+        "crates/shared/scopekit-other/scripts/__pycache__/check.cpython-314.pyc".to_string(),
+        content.clone(),
+    ));
+    let (ok, verdict) = fx.run();
+    assert!(ok, "a planted .pyc must be skipped: {verdict:?}");
+    // Control: the same bytes outside a __pycache__ directory are a hit.
+    let mut control = Fx::base("pycache-control");
+    control.extra.push((
+        "crates/shared/scopekit-other/scripts/check.cpython-314.pyc".to_string(),
+        content,
+    ));
+    let (_, verdict) = control.run();
+    assert_single_code(&verdict, "hit-unrowed");
+}
+
+#[test]
 fn wrong_kind_fails() {
     let mut fx = Fx::base("kind-mismatch");
     fx.caller[1] = "| `src/victim.rs:4` | `user` | `use` | SERVED | calls |".to_string();

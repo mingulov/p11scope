@@ -3,13 +3,14 @@
 //! Syn query tool for the Python split-sources mirror (v0.7.3 wave 1).
 //!
 //! `scripts/lib/splitsources.py` performs no Rust parsing itself: its
-//! `production()`/`item_body()` shell out to this tool, which answers
+//! `production()`/`item_body()` shell out to the detached `split-tool`
+//! binary (crates/devtools/split-tool, same dispatch as this test), which answers
 //! from the existing `syn` implementation in `split_sources.rs` (one
 //! parser authority; exact spans including visibility and attributes).
 //!
 //! Request via environment: `P11SCOPE_SPLIT_TOOL_OP` is `read`,
 //! `read_ordered`, `production`, `production_ordered`, `item_body`,
-//! `items`, `production_items` or `validate`,
+//! `items`, `production_items`, `validate` or `test_ids`,
 //! `P11SCOPE_SPLIT_TOOL_PATH` is the repo-relative file,
 //! `P11SCOPE_SPLIT_TOOL_ITEM` is the item path (item_body only).
 //! `P11SCOPE_SOURCE_ROOT` selects a fake root, exactly like the

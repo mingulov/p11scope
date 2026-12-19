@@ -439,7 +439,7 @@ class DualBuildCallerTests(unittest.TestCase):
                      "scripts/native/dump-task-storage.bpf.c", "scripts/fixtures/canary_workload.c",
                      "crates/discover/tests/fixture/version_matrix.c", "scripts/release-matrix-contract.py",
                      "scripts/runner_inputs.py",
-                     "build.rs", "src/lib.rs"):
+                     "build.rs", "build_support/member_stop.rs", "src/lib.rs"):
             destination = self.repo / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, destination)
@@ -494,6 +494,8 @@ else:
 
     def test_prepare_object_inputs_stops_before_privilege_and_capture(self):
         self.object_input_build_boundary()
+        member_stop = "build_support/member_stop.rs"
+        member_stop_digest = hashlib.sha256((ROOT / member_stop).read_bytes()).hexdigest()
         payloads = {"p11scope", "p11scope-discover", "canary_workload", "matrix-provider.so",
                     "privacy-provider.so", "dump-task-storage", "dump-task-storage.bpf.o", "default-ebpf"}
         revision = subprocess.check_output(["git", "-C", str(self.repo), "rev-parse", "HEAD"], text=True).strip()
@@ -509,6 +511,7 @@ else:
                         facts = json.loads((output / "canary-build.json").read_text())
                         self.assertEqual(facts["source_revision"], revision)
                         self.assertTrue(facts["source_clean"])
+                        self.assertEqual(facts["producer_sources"][member_stop], member_stop_digest)
                         self.assertEqual((facts["capture_mode"], facts["target_bits"]), (mode, bits))
                         self.assertEqual(facts["build_mode"], "prepared" if prepared else "ordinary")
                         self.assertEqual(set(facts["artifacts"]), payloads)

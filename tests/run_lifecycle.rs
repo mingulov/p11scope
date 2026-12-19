@@ -64,6 +64,7 @@ fn run_args(command: &[&str]) -> RunArgs {
         kill_on_timeout: false,
         user: None,
         command: command.iter().map(std::ffi::OsString::from).collect(),
+        count_internal_calls: false,
     }
 }
 

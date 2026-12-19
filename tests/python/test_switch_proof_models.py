@@ -90,6 +90,32 @@ class SwitchProofModelTests(unittest.TestCase):
             base = {"set_edges": set(), "unset_edges": {(0, 1)}}
             self.assertIsNone(CHECKER["_prove_diamond_product"](consumer, {}, 5, base))
 
+    def test_diamond_rules_refuse_a_branch_dead_under_the_selector(self):
+        # Every evidence side pins r9 to 0 and the first r9 test always
+        # skips pc 5: no product state reaches it, so the obligations
+        # hold vacuously. Neither rule may prove it.
+        consumer = consumer_of(
+            "if r2 != 0x0 goto +0x2",
+            "r9 = 0x0",
+            "goto +0x1",
+            "r9 = 0x0",
+            "if r9 == 0x0 goto +0x3",
+            "if r9 != 0x0 goto +0x1",
+            "exit",
+            "exit",
+            "exit",
+        )
+        base = {"set_edges": {(0, 3)}, "unset_edges": {(0, 1)}}
+        self.assertIn(5, CHECKER["_creach"](consumer, [0]), "graph-reachable branch")
+        with self.subTest(rule="product"):
+            self.assertIsNone(CHECKER["_prove_diamond_product"](consumer, {}, 5, base))
+        with self.subTest(rule="lastwrite"):
+            self.assertIsNone(CHECKER["_prove_diamond_lastwrite"](
+                consumer, {}, 5, base, lastwrite_index(consumer)))
+        with self.subTest(rule="either"):
+            self.assertIsNone(CHECKER["prove_diamond_correlation"](
+                consumer, {}, 5, base, lastwrite_index(consumer)))
+
     def test_product_rejects_clobbered_arm(self):
         consumer = consumer_of(
             "if r2 != 0x0 goto +0x2",
@@ -103,6 +129,119 @@ class SwitchProofModelTests(unittest.TestCase):
         )
         base = {"set_edges": {(0, 3)}, "unset_edges": {(0, 1)}}
         self.assertIsNone(CHECKER["_prove_diamond_product"](consumer, {}, 5, base))
+
+    def test_product_mask_never_reads_an_unknown_nonzero_as_one(self):
+        """The journal capture-entry shape: armed short-circuit on a
+        masked flags word, then a spilled 0/1 selector.
+
+        `r1 = r8; r1 &= 0x200` on an unknown r8 may be nonzero, so
+        the armed-set fallthrough is reachable. A two-valued model
+        read the unknown as exactly 1 (`1 & 0x200 == 0`), always
+        took the armed-clear (unset) edge, and proved the selector
+        vacuously, so a flipped flag branch still passed. With the
+        flag branch flipped the set edge now stores 0 and reaches
+        the selector, and the proof fails closed.
+        """
+        def shape(flag):
+            return consumer_of(
+                "r1 = 0x0",                       # 0
+                "*(u64 *)(r10 - 0x80) = r1",      # 1: selector 0
+                "r1 = r8",                        # 2
+                "r1 &= 0x200",                    # 3
+                "if r1 == 0x0 goto +0x5",         # 4: armed clear -> 10
+                "r2 = 0x1",                       # 5
+                "*(u64 *)(r10 - 0x80) = r2",      # 6: selector 1 (foreign reg)
+                flag,                             # 7: flag test of the switch
+                "r1 = 0x0",                       # 8
+                "*(u64 *)(r10 - 0x80) = r1",      # 9: selector 0
+                "r1 = *(u64 *)(r10 - 0x80)",      # 10
+                "r1 &= 0x1",                      # 11
+                "if r1 != 0x0 goto +0x1",         # 12
+                "exit",                           # 13
+                "exit",                           # 14
+            )
+        facts = {6: {"r2": ("constant", 1)}}
+        with self.subTest(flag="live polarity"):
+            consumer = shape("if r3 != 0x0 goto +0x2")
+            base = {"set_edges": {(7, 10)}, "unset_edges": {(4, 10), (7, 8)}}
+            self.assertEqual(
+                CHECKER["_prove_diamond_product"](consumer, facts, 12, base),
+                {"diamond": 12, "selector": "r1", "set_edge": 14, "unset_edge": 13})
+        with self.subTest(flag="flipped polarity"):
+            consumer = shape("if r3 == 0x0 goto +0x2")
+            base = {"set_edges": {(7, 8)}, "unset_edges": {(4, 10), (7, 10)}}
+            self.assertIsNone(CHECKER["_prove_diamond_product"](consumer, facts, 12, base))
+        with self.subTest(flag="foreign store without a constant fact"):
+            consumer = shape("if r3 != 0x0 goto +0x2")
+            base = {"set_edges": {(7, 10)}, "unset_edges": {(4, 10), (7, 8)}}
+            self.assertIsNone(CHECKER["_prove_diamond_product"](consumer, {}, 12, base))
+
+    def test_product_mask_domain_is_exact_and_sound(self):
+        """`value & mask` over {0, exactly 1, other nonzero}."""
+        mask = CHECKER["_product_mask"]
+        self.assertEqual(mask(0, 0x200), {0})
+        self.assertEqual(mask(1, 0x200), {0})
+        self.assertEqual(mask(1, 0x1), {1})
+        self.assertEqual(mask(2, 0x200), {0, 2})
+        self.assertEqual(mask(2, 0x1), {0, 1})
+        self.assertEqual(mask(2, 0x3), {0, 1, 2})
+
+    def test_product_narrow_branch_splits_an_unknown_nonzero(self):
+        """A 32-bit test of a wider nonzero may see a zero low word."""
+        consumer = consumer_of(
+            "if r2 != 0x0 goto +0x2",
+            "r9 = 0x0",
+            "goto +0x1",
+            "r9 = 0x100000000 ll",
+            "if w9 != 0x0 goto +0x1",
+            "exit",
+            "exit",
+        )
+        base = {"set_edges": {(0, 3)}, "unset_edges": {(0, 1)}}
+        self.assertIsNone(CHECKER["_prove_diamond_product"](consumer, {}, 4, base))
+
+    def test_product_narrow_branch_off_the_diamond_takes_both_ways(self):
+        """A 32-bit test before the diamond splits an unknown nonzero.
+
+        The set arm's word is 0x100000000: its low word is zero, so
+        the `w9` test falls through to the zeroing store and the
+        diamond reads 0 on the set path. Routing the unknown nonzero
+        only to the taken side would skip that store and prove a
+        diamond that never separates the arms.
+        """
+        consumer = consumer_of(
+            "if r2 != 0x0 goto +0x2",
+            "r9 = 0x0",
+            "goto +0x1",
+            "r9 = 0x100000000 ll",
+            "if w9 != 0x0 goto +0x1",
+            "r9 = 0x0",
+            "if r9 != 0x0 goto +0x1",
+            "exit",
+            "exit",
+        )
+        base = {"set_edges": {(0, 3)}, "unset_edges": {(0, 1)}}
+        self.assertIsNone(CHECKER["_prove_diamond_product"](consumer, {}, 6, base))
+
+    def test_product_rejects_an_unknown_nonzero_on_the_unset_side(self):
+        """Avoiding set evidence, the diamond must read exactly zero.
+
+        The unset arm stores 0x100000000 (some nonzero other than 1):
+        both arms read nonzero at the diamond, so it separates
+        nothing. Rejecting only an exact 1 on the unset side would
+        prove it.
+        """
+        consumer = consumer_of(
+            "if r2 != 0x0 goto +0x2",
+            "r9 = 0x100000000 ll",
+            "goto +0x1",
+            "r9 = 0x1",
+            "if r9 != 0x0 goto +0x1",
+            "exit",
+            "exit",
+        )
+        base = {"set_edges": {(0, 3)}, "unset_edges": {(0, 1)}}
+        self.assertIsNone(CHECKER["_prove_diamond_product"](consumer, {}, 4, base))
 
     def test_product_proves_loop_carried_spill(self):
         """The unsafe-entry shape: consts plus a loop-carried self-spill.

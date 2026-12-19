@@ -26,6 +26,7 @@ COUNTERS = (
     "rv_update_failures",
     "cgroup_scope_failures",
     "abi_refusals",
+    "nest_untracked",
     "semantic_capture_failures",
     "unregistered_mechanisms",
     "unpublished_mechanisms",
@@ -74,7 +75,7 @@ COUNTERS = (
 
 # v2-metrics is retained only for historical fixtures and compatibility reads;
 # it predates the task-uprobe link-loss, ABI-refusal, semantic-history-drop,
-# and unpublished-mechanism evidence added to v3.
+# unpublished-mechanism, and untracked-nesting evidence added to v3.
 HISTORICAL_METRICS_SCHEMA = "p11scope/observed-profile/v2-metrics"
 HISTORICAL_COUNTERS = tuple(
     counter for counter in COUNTERS
@@ -85,6 +86,7 @@ HISTORICAL_COUNTERS = tuple(
         "semantic_history_drops",
         "unpublished_mechanisms",
         "mechanism_id_overflow",
+        "nest_untracked",
     }
 )
 
@@ -372,7 +374,7 @@ RING_ACCOUNT_OPTIONAL = {"still_queued", "unexplained"}
 RING_ACCOUNTING_RINGS = {"discovery", "events"}
 # The additive legacy gap object beside `counter_collection`: counts and
 # finite cell names only. Present only when the legacy read was partial.
-LEGACY_COLLECTION_KEYS = {"unread_stats", "rv_failed", "unknown_evidence"}
+LEGACY_COLLECTION_KEYS = {"unread_stats", "rv_failed", "unread_internal", "unknown_evidence"}
 # Legacy unknown-evidence cell names in bit order, mirroring
 # metrics::LEGACY_UNKNOWN_CELLS (the producer authority).
 LEGACY_UNKNOWN_CELLS = (
@@ -381,6 +383,7 @@ LEGACY_UNKNOWN_CELLS = (
     "semantic_capture_failures", "template_tail_failures",
     "unregistered_mechanisms", "abi_refusals",
     "owner", "cookie", "root",
+    "nest_suppressed", "nest_untracked",
 )
 # 7.10b short-lived splits: the additive `gap_exe_hints` /
 # `target_exec_hints` static-hint shape and the `gap_exit_mappings`
@@ -532,6 +535,12 @@ BASE_EVIDENCE_KEYS = set(COUNTERS) | {
     # per-object cap is correct admission, not a coverage gap, so it never
     # forces PARTIAL and needs no lane allowance or mutation.
     "discovery_uncorroborated_candidates",
+    # Informational, not a COUNTER: same-object nested entries folded
+    # once at their outer call. Suppression is the designed exact
+    # count, not a coverage gap, so it never forces PARTIAL and needs
+    # no lane allowance; the per-slot internal counts behind
+    # --count-internal-calls are the same firings broken down by slot.
+    "nest_suppressed",
     # Informational, not a COUNTER: the enforced per-capture
     # semantic-state key budget. A limit, not a refusal count, so it
     # never forces PARTIAL on its own.
@@ -2237,6 +2246,7 @@ def product_schema_path():
 # Derived only from checker-owned constants, never a parallel list.
 HISTORICAL_DROPPED_EVIDENCE_KEYS = frozenset(
     {
+        "nest_suppressed",
         "scheduling",
         "active_slots",
         "semantic_key_budget",
@@ -2430,6 +2440,18 @@ _LAYER_TOTAL_FRAGMENT = {
         "in_flight": _U64_FRAGMENT,
     },
 }
+# Suppressed same-provider firings carry no error or in-flight
+# accounting: their opted-in total is exactly one u64 call count. The
+# fragment owns the upper bound; the ceiling-table row is a
+# defense-in-depth twin, never the only authority.
+_LAYER_INTERNAL_TOTAL_FRAGMENT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["calls"],
+    "properties": {
+        "calls": _U64_FRAGMENT,
+    },
+}
 _LAYER_TOTALS_FRAGMENT = {
     "type": "object",
     "additionalProperties": False,
@@ -2437,6 +2459,7 @@ _LAYER_TOTALS_FRAGMENT = {
     "properties": {
         "logical": _LAYER_TOTAL_FRAGMENT,
         "forwarding": _LAYER_TOTAL_FRAGMENT,
+        "internal": _LAYER_INTERNAL_TOTAL_FRAGMENT,
     },
 }
 
@@ -2486,6 +2509,9 @@ _FUNCTION_ROW_OVERLAY_FIELDS = (
      "conditional (unknown rows only); shape stays product-typed"),
     ("initialization", True, False,
      "conditional (C_Initialize rows only); shape stays product-typed"),
+    ("internal_calls", True, False,
+     "conditional (--count-internal-calls only); never added into calls; "
+     "u64 by the ceiling table"),
 )
 
 # capture.modules[] overlay: (field, fragment, required, reason).
@@ -2641,12 +2667,15 @@ _TRACE_KEY_NAMES = frozenset(
 # U64 ceiling paths: every pre-fix5 u64 leaf the committed
 # product schema types as an integer without a maximum ("[]" steps
 # every list item, "{}" every map value; the inventory test pins both
-# directions against the committed schema). Derived from the pre-fix5
-# evidence_types u64 twins; product-maxed and stale leaves are listed
-# in the boundary suite inventory test, not here.
+# directions against the committed schema), plus the exact overlay-only
+# producer surfaces the boundary suite names separately. Derived from
+# the pre-fix5 evidence_types u64 twins; product-maxed and stale leaves
+# are listed in the boundary suite inventory test, not here.
 _U64_CEILING_PATHS = (
     ('capture', 'drain_interval_ms'),  # capture twin
     ('capture', 'ring_bytes'),  # capture twin
+    ('functions', '[]', 'internal_calls'),
+    ('layer_totals', 'internal', 'calls'),
     ('evidence', 'abi_refusals'),
     ('evidence', 'active_slots'),
     ('evidence', 'async_duplicates'),
@@ -2680,6 +2709,8 @@ _U64_CEILING_PATHS = (
     ('evidence', 'module_ambiguous'),
     ('evidence', 'module_unresolved_slots'),
     ('evidence', 'multi_rebuild_gaps'),
+    ('evidence', 'nest_suppressed'),
+    ('evidence', 'nest_untracked'),
     ('evidence', 'operation_state_imports'),
     ('evidence', 'orphan_ops'),
     ('evidence', 'pause_attempts'),
@@ -3197,13 +3228,11 @@ def _overlay_document_errors(validators, document):
                 evidence["slot_sizing"],
                 "$.evidence.slot_sizing",
             )
-    totals = (
-        document.get("layer_totals")
-        if isinstance(document, dict) else None
-    )
-    if totals is not None:
+    if isinstance(document, dict) and "layer_totals" in document:
         errors += _overlay_errors(
-            validators["layer_totals"], totals, "$.layer_totals"
+            validators["layer_totals"],
+            document["layer_totals"],
+            "$.layer_totals",
         )
     return errors
 
@@ -4160,6 +4189,8 @@ def exact_legacy_collection(legacy):
     exact_keys(legacy, LEGACY_COLLECTION_KEYS, "legacy_collection")
     require(u64(legacy["unread_stats"]),
             f"invalid legacy_collection.unread_stats: {legacy!r}")
+    require(u64(legacy["unread_internal"]),
+            f"invalid legacy_collection.unread_internal: {legacy!r}")
     require(type(legacy["rv_failed"]) is bool,
             f"invalid legacy_collection.rv_failed: {legacy!r}")
     names = legacy["unknown_evidence"]
@@ -4168,7 +4199,8 @@ def exact_legacy_collection(legacy):
             f"invalid legacy_collection.unknown_evidence: {legacy!r}")
     require(names == [name for name in LEGACY_UNKNOWN_CELLS if name in set(names)],
             f"legacy_collection.unknown_evidence must be in bit order: {legacy!r}")
-    require(legacy["unread_stats"] > 0 or legacy["rv_failed"] or names,
+    require(legacy["unread_stats"] > 0 or legacy["unread_internal"] > 0
+            or legacy["rv_failed"] or names,
             f"a clean legacy_collection gap object must be omitted: {legacy!r}")
 
 
@@ -8214,6 +8246,7 @@ def evidence_fixture(surfaces, sources=("scan",), discovery_skipped=0):
             1 if list(sources) and set(sources) <= {"manifest", "prearm"} else 0
         ),
         "discovery_uncorroborated_candidates": 0,
+        "nest_suppressed": 0,
         "semantic_key_budget": SEMANTIC_KEY_BUDGET,
         "unregistered_standard_layout_mechanisms": 0,
         "templates_truncated": False,
@@ -8288,6 +8321,8 @@ def document_fixture(evidence, *, schema=PROFILE_SCHEMA, mode="profile", privacy
             evidence.pop("ring_accounting", None)
             evidence.pop("task_uprobe_link_losses", None)
             evidence.pop("abi_refusals", None)
+            evidence.pop("nest_untracked", None)
+            evidence.pop("nest_suppressed", None)
             evidence.pop("semantic_history_drops", None)
             evidence.pop("unpublished_mechanisms", None)
             evidence.pop("mechanism_id_overflow", None)
@@ -8868,6 +8903,24 @@ def _boundary_self_test():
 
 
 def self_test():
+    # Exercise the legacy reader directly. A schema rejection upstream
+    # must not hide a missing guard here, including when the internal
+    # column is the only unread part of a collection.
+    legacy = dict(unread_stats=0, unread_internal=1, rv_failed=False,
+                  unknown_evidence=[])
+    exact_legacy_collection(legacy)
+    exact_legacy_collection(dict(legacy, unread_internal=0, unknown_evidence=[
+        "nest_suppressed", "nest_untracked"]))
+    for change in (
+        dict(extra=0),
+        dict(unread_stats=True),
+        dict(unread_internal=True),
+        dict(rv_failed=0),
+        dict(unknown_evidence=[[]]),
+        dict(unknown_evidence=["nest_untracked", "nest_suppressed"]),
+        dict(unread_internal=0),
+    ):
+        rejected(lambda change=change: exact_legacy_collection(dict(legacy, **change)))
     helper_calls = helper_selection_call_count()
     roles = {"observer_calls": 0, "inspect_calls": 0, "helper_calls": helper_calls}
     exact_role_counts(roles)

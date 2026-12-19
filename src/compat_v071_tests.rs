@@ -67,8 +67,83 @@ fn document(bytes: &[u8]) -> Value {
     serde_json::from_slice(bytes).unwrap()
 }
 
+#[test]
+fn v081_partial_legacy_documents_validate_without_nesting() {
+    let validator = jsonschema::options().build(&schema_head()).unwrap();
+    for lane in ["profile", "metrics"] {
+        let mut doc = document(&read_fixture(
+            &format!("tests/fixtures/nullable-pairs/{lane}-legacy.json"),
+            lane,
+        ));
+        assert!(validator.is_valid(&doc), "{lane} current fixture");
+        let legacy = doc["evidence"]["legacy_collection"]
+            .as_object_mut()
+            .unwrap();
+        assert_eq!(legacy.remove("unread_internal"), Some(json!(0)));
+        assert!(
+            !validator.is_valid(&doc),
+            "{lane} nesting needs its gap count"
+        );
+
+        // Reverse just the additive nesting fields of the partial-read
+        // fixture to recover the v0.8.1 document, including its cell names.
+        let evidence = doc["evidence"].as_object_mut().unwrap();
+        assert_eq!(evidence.remove("nest_suppressed"), Some(json!(0)));
+        assert_eq!(evidence.remove("nest_untracked"), Some(json!(0)));
+        let unknown = evidence["legacy_collection"]["unknown_evidence"]
+            .as_array_mut()
+            .unwrap();
+        assert_eq!(unknown.pop(), Some(json!("nest_untracked")));
+        assert_eq!(unknown.pop(), Some(json!("nest_suppressed")));
+        assert!(
+            validator.is_valid(&doc),
+            "{lane} v0.8.1 partial legacy read"
+        );
+        // Metrics permits either counter on its own. Each one requires
+        // the split gap count when the legacy object is present.
+        if lane == "metrics" {
+            for counter in ["nest_suppressed", "nest_untracked"] {
+                let mut partial = doc.clone();
+                partial["evidence"][counter] = json!(0);
+                assert!(
+                    !validator.is_valid(&partial),
+                    "{counter} requires the count"
+                );
+                partial["evidence"]["legacy_collection"]["unread_internal"] = json!(0);
+                assert!(validator.is_valid(&partial), "{counter} with the count");
+            }
+        }
+        for field in ["unread_stats", "rv_failed", "unknown_evidence"] {
+            let mut missing = doc.clone();
+            missing["evidence"]["legacy_collection"]
+                .as_object_mut()
+                .unwrap()
+                .remove(field)
+                .unwrap();
+            assert!(!validator.is_valid(&missing), "{lane} must retain {field}");
+        }
+        let gap = &mut doc["evidence"]["legacy_collection"];
+        gap["rv_failed"] = json!(false);
+        gap["unknown_evidence"] = json!([]);
+        assert!(!validator.is_valid(&doc), "{lane} empty gap");
+        doc["evidence"]["legacy_collection"]["unread_internal"] = json!(0);
+        assert!(
+            !validator.is_valid(&doc),
+            "{lane} explicit zero is still clean"
+        );
+        doc["evidence"]["legacy_collection"]["unread_internal"] = json!(1);
+        assert!(validator.is_valid(&doc), "{lane} internal-only gap");
+        doc["evidence"]["legacy_collection"]["unread_internal"] = json!(u64::MAX);
+        assert!(validator.is_valid(&doc), "{lane} full-width gap count");
+        for invalid in [json!(-1), json!(false), json!(null)] {
+            doc["evidence"]["legacy_collection"]["unread_internal"] = invalid;
+            assert!(!validator.is_valid(&doc), "{lane} malformed internal count");
+        }
+    }
+}
+
 /// Real v0.7.1 documents validate against their own schema and
-/// against the current schema (the four newer evidence fields are
+/// against the current schema (the six newer evidence fields are
 /// optional there).
 #[test]
 fn v071_documents_validate_against_both_schemas() {
@@ -186,16 +261,19 @@ fn v072_documents_fail_the_old_schema() {
     }
 }
 
-/// The version-tolerant fields are all-or-none in the profile
-/// lane: v0.7.1 documents carry none, current documents carry all
-/// four, and any partial set is malformed.
+/// The version-tolerant fields layer in the profile lane: v0.7.1
+/// documents carry none, v0.7.2 documents carry the four older
+/// fields, current documents carry all six, and any other partial
+/// set is malformed.
 #[test]
 fn profile_version_tolerant_fields_are_all_or_none() {
-    const FIELDS: [&str; 4] = [
+    const FIELDS: [&str; 6] = [
         "coverage_retired_slots",
         "member_stop_attached",
         "member_stop_unattached",
         "pid_descendant_gaps_admitted",
+        "nest_suppressed",
+        "nest_untracked",
     ];
     let new = schema_head();
     for held in 0..FIELDS.len() {
@@ -224,7 +302,14 @@ fn profile_version_tolerant_fields_are_all_or_none() {
     }
     assert!(
         valid(&new, &full),
-        "all four fields validate (the v0.7.2 shape)"
+        "all six fields validate (the current shape)"
+    );
+    let mut nest_only = document(&PROFILE071);
+    nest_only["evidence"]["nest_suppressed"] = json!(0);
+    nest_only["evidence"]["nest_untracked"] = json!(0);
+    assert!(
+        !valid(&new, &nest_only),
+        "the nesting pair without the v0.7.2 four is malformed"
     );
 }
 

@@ -47,6 +47,23 @@ The BPF comparison job additionally installs Rust 1.98.1 to rebuild its
 immutable historical baseline. Its candidate uses 1.99.1; the comparison
 records both exact compiler commits and keeps the shared BPF tools fixed.
 
+### BPF source staging
+
+Before compiling, the build stages the BPF crate sources at the fixed
+content-addressed root `/var/tmp/p11scope-bpf-stage` (one directory per
+source-tree hash). The fixed stage path removes the original checkout path
+from the BPF source location. To check for reproducibility, build from two
+independent checkouts and compare the selected objects byte for byte with the
+same absolute stage root, toolchains, dependency inputs and build options.
+
+The stage root and published sources are owner-only (`0700` directories,
+`0600` files); symlinked stage paths or source entries are refused. The
+build holds a shared lease through Clang and the inner Cargo compilation;
+cleanup can only remove an old stage while it holds the exclusive lock.
+When the default root is unusable (shared host, no `/var/tmp`), set
+`P11SCOPE_BPF_STAGE_ROOT` to a private absolute path and use that same path
+for all compared builds. Different stage roots are not comparable inputs.
+
 Keep `~/.cargo/bin` on `PATH` so Cargo-installed tools such as `bpf-linker`
 are directly discoverable. The later container lanes also require a working
 Docker daemon; verify both client and server access before running them:

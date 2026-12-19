@@ -43,16 +43,8 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::Duration;
-
-fn budget() -> InventoryBudget {
-    InventoryBudget::new(576, 4608).unwrap()
-}
-fn caller_budget(pairs: u64) -> CallerBudget {
-    CallerBudget::new(budget(), pairs, 4608 + 64 * pairs).unwrap()
-}
-fn window() -> InventoryReadWindow {
-    InventoryReadWindow::new(576, Instant::now() + Duration::from_secs(3)).unwrap()
-}
+mod fixtures;
+use fixtures::{budget, caller_budget, window};
 
 pub(in crate::attach::inventory) struct OwnedFixture {
     _directory: tempfile::TempDir,
@@ -8425,22 +8417,28 @@ fn privileged_task4_detailed_physical_identity_controls() -> Result<()> {
     )?;
     ensure!(first.attach_failures().is_empty() && first.attached_probes() == 4);
     let first_ids = OwnedIds::detailed(&first)?;
-    // Exact healthy Allowlisted Singles inventory: 44 maps (the 32 maps
+    // Exact healthy Allowlisted Singles inventory: 47 maps (the 32 maps
     // before 13d8b62d3, its four image maps, the three object-custody maps
     // OBJECT_START/OBJECT_ZERO/OBJECT_DESCRIPTORS from 9d9a9a443, the
     // three selected-detail maps linked by 4b5c780bb, named
     // SELECTED_DETAIL/SELECTED_BCTL/SELECTED_DSTATE since feb152a9c,
-    // the PRODUCED per-ring submitted map from 7f873bbdd, and the
+    // the PRODUCED per-ring submitted map from 7f873bbdd, the
     // SLOT_COUNT_ONLY in-place downgrade switch from the v0.8.0
-    // replace-inplace lane), plus the two birth-marker maps when this
-    // build carries the birth marker (shipped by default since the
-    // WU-2b journal+marker activation): JOURNAL_MARKER_CTL and the
-    // PID-scope birth witness PID_START_TICK; 13 base programs, four
-    // continuity hooks and one loaded task iterator (the selected
-    // programs stay unloaded outside a selected session); seven base
-    // links plus four hook links. Query links are temporary and absent
-    // from this retained census.
-    let detailed_census = (44 + 2 * usize::from(cfg!(p11scope_birth_marker)), 18, 11);
+    // replace-inplace lane, and the three v0.8.2 nesting maps from the
+    // same-provider nesting lane: SLOT_OBJECT (per-slot provider id,
+    // 512x4 B base, loader-resized with STATS) and NEST (per-thread
+    // state, fixed 4096x136 B values, ~544 KiB plus hash buckets) from
+    // 10314c849, plus INTERNAL (per-CPU suppressed-firing counts,
+    // 512x8 B per CPU base, loader-resized with STATS) from a19590867;
+    // wide builds carry 2112-slot SLOT_OBJECT/INTERNAL), plus the two
+    // birth-marker maps when this build carries the birth marker
+    // (shipped by default since the WU-2b journal+marker activation):
+    // JOURNAL_MARKER_CTL and the PID-scope birth witness PID_START_TICK;
+    // 13 base programs, four continuity hooks and one loaded task
+    // iterator (the selected programs stay unloaded outside a selected
+    // session); seven base links plus four hook links. Query links are
+    // temporary and absent from this retained census.
+    let detailed_census = (47 + 2 * usize::from(cfg!(p11scope_birth_marker)), 18, 11);
     let first_census = (
         first_ids.maps.len(),
         first_ids.programs.len(),

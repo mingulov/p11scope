@@ -64,65 +64,8 @@ fn presented_label_names_unnamed_slots_as_function_number() {
     assert_eq!(presented_label(&named, &[ordinal(12)], 0x250), "C_Sign");
 }
 
-fn manifest_with(functions: Vec<FunctionRecord>) -> Manifest {
-    Manifest {
-        schema: SCHEMA.to_string(),
-        module_path: "/opt/p11.so".into(),
-        objects: vec![ObjectRecord {
-            id: 0,
-            path: "/opt/p11.so".into(),
-            identity: ObjectIdentity {
-                kind: IdentityKind::GnuBuildId,
-                value: Some("aa".into()),
-                sha256: Some("11".repeat(32)),
-                reusable: true,
-                note: None,
-            },
-        }],
-        provenance_objects: vec![ProvenanceObject {
-            path: "/opt/p11.so".into(),
-            device_major: 8,
-            device_minor: 1,
-            inode: 42,
-            identity: ObjectIdentity {
-                kind: IdentityKind::GnuBuildId,
-                value: Some("aa".into()),
-                sha256: Some("11".repeat(32)),
-                reusable: true,
-                note: None,
-            },
-        }],
-        interface_list: Acquisition::Absent,
-        surfaces: vec![SurfaceRecord {
-            source: SurfaceSource::LegacyFunctionList,
-            acquisition: Acquisition::Ok,
-            version: None,
-            walk: WalkOutcome::Full,
-            functions,
-        }],
-        vendor_interfaces: vec![],
-        alias_groups: vec![],
-        selection_evidence: SelectionEvidence::default(),
-        getters: Vec::new(),
-    }
-}
-
-fn rec(name: &str, r: Resolution) -> FunctionRecord {
-    FunctionRecord {
-        name: name.into(),
-        resolution: r,
-    }
-}
-
-fn resolved(name: &str, file_offset: u64) -> FunctionRecord {
-    rec(
-        name,
-        Resolution::Resolved {
-            object: 0,
-            file_offset,
-        },
-    )
-}
+mod manifest_fixtures;
+use manifest_fixtures::{manifest_with, rec, resolved};
 
 fn scanned_with(
     key: ObjectKey,
@@ -11309,6 +11252,7 @@ fn manifest_cross_owner_generations_stay_apart_in_the_fold() {
             ..SlotStats::ZERO
         },
         BTreeMap::new(),
+        0,
     );
     let fresh = crate::metrics::slot_report(
         &plan,
@@ -11319,6 +11263,7 @@ fn manifest_cross_owner_generations_stay_apart_in_the_fold() {
             ..SlotStats::ZERO
         },
         BTreeMap::new(),
+        0,
     );
     assert_eq!(retired.module, Some(owner_a));
     assert_eq!(fresh.module, Some(owner_b));

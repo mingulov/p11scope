@@ -251,6 +251,7 @@ impl FakeRoot {
             ),
             ("movecheck", "fmtnorm.rs", vec!["resolve_from"]),
             ("movecheck", "lib.rs", vec!["read_source"]),
+            ("split-tool", "dispatch.rs", vec!["run"]),
             ("regroup", "cargo.rs", vec!["resolve_span_file"]),
             ("regroup", "files.rs", vec!["rust_files"]),
             ("regroup", "lib.rs", vec!["read_text"]),
@@ -438,8 +439,8 @@ fn empty_p11_call_extract_refuses_without_building() {
 }
 
 /// A prebuilt extractor stand-in: echoes every input file back with
-/// empty docs, except one canned call per DEVTOOLS_READS key (23 keys:
-/// the call-extract read plus the cutscan/movecheck/regroup surface),
+/// empty docs except for the expected calls for each DEVTOOLS_READS key,
+/// including the split-tool test-inventory source read,
 /// each at a line inside the real enclosing fn the fake root provides.
 /// `form_override` replaces every record's form (the malformed-form
 /// test passes `"call"` so every record refuses).
@@ -574,6 +575,13 @@ impl StubExtractor {
                 "movecheck/src/lib.rs",
                 4,
                 "read_source",
+                "path",
+                &["std", "fs", "read_to_string"],
+            ),
+            (
+                "split-tool/src/dispatch.rs",
+                4,
+                "run",
                 "path",
                 &["std", "fs", "read_to_string"],
             ),

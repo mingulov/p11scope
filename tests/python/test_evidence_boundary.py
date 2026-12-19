@@ -40,12 +40,16 @@ import copy
 import importlib.util
 import inspect
 import json
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECKER_PATH = ROOT / "scripts" / "check-capture-evidence.py"
+FIPS_INTERNAL_CHECKS_PATH = (
+    ROOT / "scripts" / "ci" / "fips_internal_checks.py")
 SCHEMA_PATH = ROOT / "docs" / "schema" / "observed-profile-v3.schema.json"
 
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -55,6 +59,14 @@ import json_schema  # noqa: E402
 
 def load_checker(name="check_capture_evidence_boundary"):
     spec = importlib.util.spec_from_file_location(name, CHECKER_PATH)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def load_fips_internal_checks(name="fips_internal_checks"):
+    spec = importlib.util.spec_from_file_location(
+        name, FIPS_INTERNAL_CHECKS_PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -376,6 +388,38 @@ def _layer_with(**overrides):
     totals.update(overrides)
     document = profile_doc()
     document["layer_totals"] = totals
+    return document
+
+
+def _layer_totals_null():
+    document = profile_doc()
+    document["layer_totals"] = None
+    return document
+
+
+def _boundary_validation_errors(module, document):
+    """The exact v3 schema+overlay result, for typed path assertions."""
+    validators = module._boundary_setup()
+    errors = validators["v3"].validate(document)
+    errors += module._overlay_document_errors(validators, document)
+    return errors
+
+
+_INTERNAL_TOTAL_DEFAULT = object()
+
+
+def _count_internal_document(internal=_INTERNAL_TOTAL_DEFAULT,
+                             row_internal_calls=0):
+    """The producer's complete --count-internal-calls JSON surface."""
+    if internal is _INTERNAL_TOTAL_DEFAULT:
+        internal = {"calls": 0}
+    document = profile_with_row(internal_calls=row_internal_calls)
+    row_calls = document["functions"][0]["calls"]
+    document["layer_totals"] = {
+        "logical": {"calls": row_calls, "errors": 0, "in_flight": 0},
+        "forwarding": {"calls": 0, "errors": 0, "in_flight": 0},
+        "internal": internal,
+    }
     return document
 
 
@@ -731,6 +775,23 @@ OVERLAY_NEGATIVES = [
      lambda: _layer_with(forwarding="x")),
     ("layer_totals", "extra-key",
      lambda: _layer_with(note="x")),
+    ("layer_totals", "totals-null",
+     lambda: _layer_totals_null()),
+    ("layer_totals", "internal-missing-calls",
+     lambda: _count_internal_document(internal={})),
+    ("layer_totals", "internal-calls-str",
+     lambda: _count_internal_document(internal={"calls": "0"})),
+    ("layer_totals", "internal-calls-over-u64",
+     lambda: _count_internal_document(internal={"calls": 1 << 64})),
+    ("layer_totals", "internal-errors-extra",
+     lambda: _count_internal_document(
+         internal={"calls": 0, "errors": 0})),
+    ("layer_totals", "internal-in-flight-extra",
+     lambda: _count_internal_document(
+         internal={"calls": 0, "in_flight": 0})),
+    ("layer_totals", "internal-extra-key",
+     lambda: _count_internal_document(
+         internal={"calls": 0, "zz_extra": 1})),
     ("uretprobe_override", "uretprobe-extra-key",
      lambda: _uretprobe_with(
          {"flag": CHECKER.URETPROBE_OVERRIDE_FLAG,
@@ -748,12 +809,55 @@ OVERLAY_NEGATIVES = [
      lambda: _uretprobe_missing("reason")),
 ]
 
+# Null/presence sweep for every overlay application site. The class is
+# a checker that uses value.is-not-None where the contract is key
+# presence. Sites marked schema-owned are unreachable as false accepts
+# because the product schema already refuses null at the carrier; the
+# intentional-null site is part of the product contract; the
+# presence-overlay sites test key presence itself and refuse null.
+NULL_PRESENCE_OVERLAY_SITES = {
+    "function_row": (
+        "schema-owned",
+        "$.functions is schema-typed as an array before row overlays run"),
+    "capture_module": (
+        "schema-owned",
+        "$.capture.modules is schema-typed as an array before row "
+        "overlays run"),
+    "discovery_row": (
+        "schema-owned",
+        "$.evidence.discovery is schema-typed as an array before row "
+        "overlays run"),
+    "slot_sizing": (
+        "presence-overlay",
+        "the evidence key presence check sends explicit null to the overlay"),
+    "caller_reasons_overflow": (
+        "presence-overlay",
+        "the terminal evidence key presence check sends explicit null "
+        "to the overlay"),
+    "trace": (
+        "schema-owned",
+        "bare terminal evidence is schema-typed as an object before "
+        "the trace overlay runs"),
+    "manifest_replacement": (
+        "schema-owned",
+        "replacement is schema-typed as an object before the "
+        "replacement overlay runs"),
+    "layer_totals": (
+        "presence-overlay",
+        "the document key presence check sends explicit null to the overlay"),
+    "uretprobe_override": (
+        "intentional-null",
+        "the product schema declares null valid; only an object enters "
+        "the closed overlay"),
+}
+
+
 # Overlay mutants: neutering an overlay validator (allow-lists
 # intact) must flip its negatives to accept — each negative is the
-# killing test for its overlay. The schema-twinned missings and
-# closings are the exception: the product schema requires or closes
-# those nodes too, so they hold under the mutant (belt-and-braces
-# twin, asserted below).
+# killing test for its overlay. The schema/ceiling-twinned missings,
+# closings and ceilings are the exception: the product schema or the
+# u64 ceiling table refuses those nodes too, so they hold under the
+# mutant (belt-and-braces twin, asserted below).
 OVERLAY_MUTANTS = (
     "function_row",
     "capture_module",
@@ -775,6 +879,7 @@ NON_FLIP_NEGATIVES = {
                      "target-object-extra-key",
                      "ordinals-item-extra-key"},
     "manifest_replacement": {"replacement-missing"},
+    "layer_totals": {"internal-calls-over-u64"},
     "uretprobe_override": {"uretprobe-flag-wrong",
                            "uretprobe-reason-empty",
                            "uretprobe-flag-missing",
@@ -812,6 +917,7 @@ class OverlayTests(unittest.TestCase):
         CHECKER.require_typed_entry(nulled)
         CHECKER.require_typed_entry(_fallback_with())
         CHECKER.require_typed_entry(_layer_with())
+        CHECKER.require_typed_entry(_count_internal_document())
         annotated = profile_with_row(
             unnamed_reasons=["heuristic_table"],
             initialization={"outcome": "ok"})
@@ -858,7 +964,7 @@ class OverlayTests(unittest.TestCase):
                       "counters", "truncated"},
             "manifest_replacement": {"replacement"},
             "layer_totals": {"calls", "logical", "forwarding",
-                             "extra-key"},
+                             "internal", "extra-key"},
             "uretprobe_override": {"flag", "reason", "extra-key"},
         }
         for overlay, wanted in stems.items():
@@ -867,6 +973,66 @@ class OverlayTests(unittest.TestCase):
                 self.assertIn(
                     stem, labels,
                     f"{overlay} stem without a negative: {stem}")
+
+    def test_null_presence_site_table_covers_every_overlay(self):
+        self.assertEqual(
+            set(NULL_PRESENCE_OVERLAY_SITES), set(OVERLAY_MUTANTS))
+        kinds = {kind for kind, _ in NULL_PRESENCE_OVERLAY_SITES.values()}
+        self.assertEqual(
+            kinds, {"schema-owned", "presence-overlay", "intentional-null"})
+        sites = NULL_PRESENCE_OVERLAY_SITES.items()
+        for overlay, (kind, reason) in sites:
+            with self.subTest(overlay=overlay):
+                self.assertTrue(reason)
+
+    def test_null_presence_class_twins(self):
+        def functions_null():
+            document = profile_doc()
+            document["functions"] = None
+            return document
+
+        def modules_null():
+            document = profile_doc()
+            document["capture"]["modules"] = None
+            return document
+
+        def discovery_null():
+            document = profile_doc()
+            document["evidence"]["discovery"] = None
+            return document
+
+        def sizing_null():
+            document = profile_doc()
+            document["evidence"]["slot_sizing"] = None
+            return document
+
+        def folded_null():
+            evidence = terminal_evidence()
+            evidence["caller_reasons_overflow"] = None
+            return evidence
+
+        def replacement_null():
+            return _fallback_with(replacement=None)
+
+        refused = (
+            ("terminal-evidence-null", lambda: None),
+            ("functions-null", functions_null),
+            ("modules-null", modules_null),
+            ("discovery-null", discovery_null),
+            ("slot-sizing-null", sizing_null),
+            ("caller-reasons-null", folded_null),
+            ("replacement-null", replacement_null),
+            ("layer-totals-null", _layer_totals_null),
+        )
+        for label, build in refused:
+            with self.subTest(case=label):
+                with self.assertRaisesRegex(AssertionError,
+                                            "evidence-boundary: "):
+                    CHECKER.require_typed_entry(build())
+        # Declared nullable product surface: null is valid and never an
+        # empty object; the closed overlay applies only when an object
+        # is present.
+        CHECKER.require_typed_entry(_uretprobe_with(None))
 
     def test_overlay_validators_derive_from_their_tables(self):
         validators = CHECKER._boundary_setup()
@@ -928,6 +1094,610 @@ class OverlayTests(unittest.TestCase):
             frozenset(key for key, forms, _, _, _
                       in CHECKER._BOUNDARY_ADDITIVE
                       if "terminal" in forms))
+
+
+class InternalCountBoundaryTests(unittest.TestCase):
+    def test_internal_fragment_is_optional_closed_and_u64(self):
+        fragment = CHECKER._LAYER_TOTALS_FRAGMENT
+        self.assertEqual(fragment["required"], ["logical", "forwarding"])
+        self.assertEqual(
+            set(fragment["properties"]),
+            {"logical", "forwarding", "internal"})
+        self.assertFalse(fragment["additionalProperties"])
+        calls = {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": CHECKER.U64_MAX,
+        }
+        internal = fragment["properties"]["internal"]
+        self.assertEqual(
+            internal,
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["calls"],
+                "properties": {"calls": calls},
+            })
+        self.assertEqual(
+            internal["properties"]["calls"], calls,
+            "the internal-total fragment owns its u64 upper bound")
+
+    def test_producer_count_internal_document_is_exactly_clean(self):
+        document = _count_internal_document()
+        self.assertEqual(document["functions"][0]["internal_calls"], 0)
+        self.assertEqual(document["layer_totals"]["internal"]["calls"], 0)
+        self.assertEqual(_boundary_validation_errors(CHECKER, document), [])
+        self.assertIsNone(CHECKER.require_typed_entry(document))
+
+    def test_internal_negative_twins_have_exact_error_paths(self):
+        over = 1 << 64
+        cases = (
+            ("missing-calls", {},
+             ["$.layer_totals.internal: required property 'calls' is missing"]),
+            ("calls-str", {"calls": "0"},
+             ["$.layer_totals.internal.calls: is string, expected integer"]),
+            ("calls-bool", {"calls": True},
+             [f"$.layer_totals.internal.calls: want u64, got {True!r}",
+              "$.layer_totals.internal.calls: is boolean, expected integer"]),
+            ("calls-negative", {"calls": -1},
+             [f"$.layer_totals.internal.calls: want u64, got {-1!r}",
+              "$.layer_totals.internal.calls: is below minimum 0"]),
+            ("calls-over-u64", {"calls": over},
+             [f"$.layer_totals.internal.calls: want u64, got {over!r}",
+              "$.layer_totals.internal.calls: exceeds maximum "
+              f"{CHECKER.U64_MAX}"]),
+            ("errors-extra", {"calls": 0, "errors": 0},
+             ["$.layer_totals.internal: additional property 'errors' is not allowed"]),
+            ("in-flight-extra", {"calls": 0, "in_flight": 0},
+             ["$.layer_totals.internal: additional property 'in_flight' is not allowed"]),
+            ("extra-key", {"calls": 0, "zz_extra": 1},
+             ["$.layer_totals.internal: additional property 'zz_extra' is not allowed"]),
+            ("internal-list", [],
+             ["$.layer_totals.internal: is array, expected object"]),
+            ("internal-null", None,
+             ["$.layer_totals.internal: is null, expected object"]),
+        )
+        for label, internal, expected in cases:
+            with self.subTest(case=label):
+                document = _count_internal_document(internal=internal)
+                self.assertEqual(
+                    _boundary_validation_errors(CHECKER, document), expected)
+                with self.assertRaises(AssertionError) as raised:
+                    CHECKER.require_typed_entry(document)
+                self.assertEqual(
+                    str(raised.exception),
+                    "evidence-boundary: " + "; ".join(expected))
+
+    def test_layer_totals_null_has_exact_error_path(self):
+        document = _count_internal_document()
+        document["layer_totals"] = None
+        expected = ["$.layer_totals: is null, expected object"]
+        self.assertEqual(
+            _boundary_validation_errors(CHECKER, document), expected)
+        with self.assertRaises(AssertionError) as raised:
+            CHECKER.require_typed_entry(document)
+        self.assertEqual(
+            str(raised.exception),
+            "evidence-boundary: " + "; ".join(expected))
+
+    def test_layer_totals_extra_key_has_exact_error_path(self):
+        document = _count_internal_document()
+        document["layer_totals"]["zz_outer"] = 1
+        expected = [
+            "$.layer_totals: additional property 'zz_outer' is not allowed"]
+        self.assertEqual(
+            _boundary_validation_errors(CHECKER, document), expected)
+        with self.assertRaises(AssertionError) as raised:
+            CHECKER.require_typed_entry(document)
+        self.assertEqual(
+            str(raised.exception),
+            "evidence-boundary: " + "; ".join(expected))
+
+    def test_row_internal_ceiling_has_exact_error_path(self):
+        over = 1 << 64
+        document = _count_internal_document(row_internal_calls=over)
+        expected = [
+            f"$.functions[0].internal_calls: want u64, got {over!r}"]
+        self.assertEqual(
+            _boundary_validation_errors(CHECKER, document), expected)
+        with self.assertRaises(AssertionError) as raised:
+            CHECKER.require_typed_entry(document)
+        self.assertEqual(
+            str(raised.exception),
+            "evidence-boundary: " + "; ".join(expected))
+
+    def test_row_admission_removal_refuses_the_producer_shape(self):
+        module = load_checker("check_capture_evidence_row_admission")
+        without = tuple(
+            row for row in module._FUNCTION_ROW_OVERLAY_FIELDS
+            if row[0] != "internal_calls")
+        self.assertEqual(
+            len(without), len(module._FUNCTION_ROW_OVERLAY_FIELDS) - 1)
+        document = _count_internal_document()
+        expected = [
+            "$.functions[0]: additional property 'internal_calls' is not allowed"]
+        with mutant_tables(
+                module, _FUNCTION_ROW_OVERLAY_FIELDS=without):
+            self.assertEqual(
+                _boundary_validation_errors(module, document), expected)
+            with self.assertRaises(AssertionError) as raised:
+                module.require_typed_entry(document)
+            self.assertEqual(
+                str(raised.exception),
+                "evidence-boundary: " + "; ".join(expected))
+
+    def test_total_admission_removal_refuses_the_producer_shape(self):
+        module = load_checker("check_capture_evidence_total_admission")
+        fragment = copy.deepcopy(module._LAYER_TOTALS_FRAGMENT)
+        self.assertIn("internal", fragment["properties"])
+        del fragment["properties"]["internal"]
+        document = _count_internal_document()
+        expected = [
+            "$.layer_totals: additional property 'internal' is not allowed"]
+        with mutant_tables(module, _LAYER_TOTALS_FRAGMENT=fragment):
+            self.assertEqual(
+                _boundary_validation_errors(module, document), expected)
+            with self.assertRaises(AssertionError) as raised:
+                module.require_typed_entry(document)
+            self.assertEqual(
+                str(raised.exception),
+                "evidence-boundary: " + "; ".join(expected))
+
+    def test_internal_total_maximum_survives_ceiling_row_removal(self):
+        path = ("layer_totals", "internal", "calls")
+        self.assertIn(path, CHECKER._U64_CEILING_PATHS)
+        over = 1 << 64
+        document = _count_internal_document(internal={"calls": over})
+        ceiling_error = (
+            f"$.layer_totals.internal.calls: want u64, got {over!r}")
+        maximum_error = (
+            "$.layer_totals.internal.calls: exceeds maximum "
+            f"{CHECKER.U64_MAX}")
+        self.assertEqual(
+            _boundary_validation_errors(CHECKER, document),
+            [ceiling_error, maximum_error])
+        module = load_checker("check_capture_evidence_internal_ceiling")
+        without = tuple(
+            item for item in module._U64_CEILING_PATHS if item != path)
+        self.assertEqual(
+            len(without), len(module._U64_CEILING_PATHS) - 1)
+        with mutant_tables(module, _U64_CEILING_PATHS=without):
+            self.assertEqual(
+                _boundary_validation_errors(module, document),
+                [maximum_error])
+            with self.assertRaises(AssertionError) as raised:
+                module.require_typed_entry(document)
+            self.assertEqual(
+                str(raised.exception),
+                "evidence-boundary: " + maximum_error)
+
+    def test_internal_total_ceiling_remains_a_backup_twin(self):
+        path = ("layer_totals", "internal", "calls")
+        module = load_checker("check_capture_evidence_internal_backup")
+        fragment = copy.deepcopy(module._LAYER_TOTALS_FRAGMENT)
+        calls = fragment["properties"]["internal"]["properties"]["calls"]
+        self.assertEqual(calls["maximum"], module.U64_MAX)
+        del calls["maximum"]
+        over = 1 << 64
+        document = _count_internal_document(internal={"calls": over})
+        ceiling_error = (
+            f"$.layer_totals.internal.calls: want u64, got {over!r}")
+        with mutant_tables(module, _LAYER_TOTALS_FRAGMENT=fragment):
+            self.assertEqual(
+                _boundary_validation_errors(module, document),
+                [ceiling_error])
+            with self.assertRaises(AssertionError):
+                module.require_typed_entry(document)
+        without = tuple(
+            item for item in module._U64_CEILING_PATHS if item != path)
+        with mutant_tables(
+                module,
+                _LAYER_TOTALS_FRAGMENT=fragment,
+                _U64_CEILING_PATHS=without):
+            self.assertEqual(
+                _boundary_validation_errors(module, document), [])
+            self.assertIsNone(module.require_typed_entry(document))
+
+
+class FipsInternalProducerTests(unittest.TestCase):
+    """The one real `--count-internal-calls` producer lane.
+
+    The Fedora FIPS cell is the only shell capture lane using the flag.
+    Its judge must pass the produced document through the same typed
+    capture-evidence boundary before accepting the internal-count split;
+    these tests use synthetic producer-shaped documents because the real
+    capture needs the privileged Fedora cell.
+    """
+
+    def _producer_document(self, row_internal=2, total=2):
+        document = _count_internal_document(
+            row_internal_calls=row_internal)
+        document["layer_totals"]["internal"]["calls"] = total
+        return document
+
+    def test_helper_calls_the_boundary_before_accepting_the_split(self):
+        helper = load_fips_internal_checks()
+        document = self._producer_document()
+        seen = []
+
+        def boundary(candidate):
+            seen.append(copy.deepcopy(candidate))
+
+        passed, detail = helper.judge_internal_split(
+            document, boundary=boundary)
+        self.assertTrue(passed, detail)
+        self.assertEqual(detail, "evidence boundary, internal=2")
+        self.assertEqual(
+            seen, [document],
+            "the producer document must pass through the checker exactly once")
+
+    def test_helper_real_boundary_refuses_an_over_u64_producer_row(self):
+        helper = load_fips_internal_checks()
+        document = self._producer_document(row_internal=1 << 64)
+        passed, detail = helper.judge_internal_split(document)
+        self.assertFalse(passed)
+        self.assertIn("capture evidence boundary: ", detail)
+        self.assertIn("$.functions[0].internal_calls: want u64", detail)
+        self.assertNotIn("rows sum", detail)
+
+    def test_helper_split_negatives_are_exact(self):
+        helper = load_fips_internal_checks()
+
+        def boundary(document):
+            return None
+
+        cases = []
+
+        missing = self._producer_document()
+        del missing["functions"][0]["internal_calls"]
+        cases.append(("missing-row", missing,
+                      "1/1 rows lack internal_calls; "
+                      "layer_totals.internal.calls=2, rows sum to 0; "
+                      "no internal calls observed: nesting not provable"))
+
+        missing_layer = self._producer_document()
+        del missing_layer["layer_totals"]["internal"]
+        cases.append(("missing-layer", missing_layer,
+                      "layer_totals.internal.calls missing"))
+
+        mismatch = self._producer_document(total=3)
+        cases.append(("mismatch", mismatch,
+                      "layer_totals.internal.calls=3, rows sum to 2"))
+
+        zero = self._producer_document(row_internal=0, total=0)
+        cases.append(("zero", zero,
+                      "no internal calls observed: nesting not provable"))
+
+        for label, document, expected in cases:
+            with self.subTest(case=label):
+                passed, detail = helper.judge_internal_split(
+                    document, boundary=boundary)
+                self.assertFalse(passed)
+                self.assertEqual(detail, expected)
+
+    def test_boundary_detail_stays_json_record_safe(self):
+        helper = load_fips_internal_checks()
+        detail = helper._one_line('bad "quoted" \\ path\nnext')
+        self.assertNotIn("\n", detail)
+        self.assertEqual(
+            json.loads('"' + detail + '"'), 'bad "quoted" \\ path next')
+
+    def test_only_fips_lane_is_wired_through_the_helper(self):
+        lanes = []
+        for path in sorted((ROOT / "scripts").rglob("*.sh")):
+            if "--count-internal-calls" in path.read_text(encoding="utf-8"):
+                lanes.append(path.relative_to(ROOT).as_posix())
+        self.assertEqual(lanes, ["scripts/fips-double-count-cell.sh"])
+        script = (ROOT / lanes[0]).read_text(encoding="utf-8")
+        invocation = ('if split=$(python3 -I scripts/ci/'
+                      'fips_internal_checks.py --judge "$out" 2>&1); then')
+        self.assertIn(invocation, script)
+        self.assertNotIn("judge_internal()", script)
+
+    @staticmethod
+    def _nss_partial_document():
+        """The typed shape observed live on NSS FIPS (sm1, cfca64b1d)."""
+        return {"evidence": {
+            "completeness": "PARTIAL",
+            "vendor_interfaces": 3,
+            "discovery_conflicts": 1,
+            "coverage_retired_slots": 0,
+            "learned_proof_gaps": 0,
+            "gap_classes": {
+                "attribution": {"status": "withheld", "causes": [
+                    "semantic_unverified_slots", "discovery_conflicts"]},
+                "observation": {"status": "lossy",
+                                "causes": ["vendor_interfaces"]},
+                "semantics": {"status": "complete", "causes": []},
+                "settlement": "proven", "open_calls": 0},
+            "discovery": [{"path": "/usr/lib64/libsoftokn3.so",
+                           "unobserved_windows": [
+                               {"reason": "pre_attach",
+                                "start_ns": 1, "end_ns": 2}]}]}}
+
+    def test_driver_external_ledger_and_internal_rows_are_separate(self):
+        # Exercise the actual cell entry point without attaching BPF or
+        # creating a database. The dormant FC/C counterpart can have
+        # internal calls; only its external count belongs to this ledger.
+        script = (ROOT / "scripts/fips-double-count-cell.sh").read_text()
+        start = script.index("judge_driver() {")
+        end = script.index("\n}\n", start) + len("\n}\n")
+        command = script[start:end] + '\njudge_driver "$@"'
+        full = ("LEDGER init=1 getinterfacelist=1 getinterface=1 slots=2 "
+                "open=1 login=1 find_init=1 find=1 find_fini=1 "
+                "sign_init=0 sign=0 fini=1")
+        aborted = ("LEDGER init=1 getinterfacelist=1 getinterface=1 "
+                   "slots=2 open=1 login=1 fini=1")
+        names = ["C_Initialize", "C_GetInterfaceList", "C_GetInterface",
+                 "C_GetSlotList", "C_OpenSession", "C_Login", "C_Finalize"]
+
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "report.json"
+
+            def judge(ledger, tolerate, ghost=0, offset=2, other_module=False,
+                      dormant_pair=False, empty_module=False):
+                rows = [{"names": [name], "calls": 2 if name == "C_GetSlotList" else 1,
+                         "target": {"file_offset": 1},
+                         "module": {"dev": [8, 1], "ino": 10}} for name in names]
+                if tolerate:
+                    rows[5].update(errors=1, rv_names={"259": "CKR_USER_TYPE_INVALID"})
+                else:
+                    for name in ("C_FindObjectsInit", "C_FindObjects", "C_FindObjectsFinal"):
+                        rows.append({"names": [name], "calls": 1,
+                                     "target": {"file_offset": 1}})
+                rows.extend([{"names": ["C_Initialize"], "calls": 0, "internal_calls": 3,
+                              "target": {"file_offset": offset},
+                              "module": {"dev": [8, 1], "ino": 11 if other_module else 10}},
+                             {"names": ["C_Sign"], "calls": ghost, "internal_calls": 2,
+                              "target": {"file_offset": 3}}])
+                if dormant_pair:
+                    rows.append({"names": ["C_Initialize"], "calls": 0,
+                                 "target": {"file_offset": 4},
+                                 "module": {"dev": [8, 1], "ino": 11}})
+                if empty_module:
+                    for row in rows:
+                        row["module"] = {}
+                path.write_text(json.dumps({"functions": rows}))
+                return subprocess.run(["bash", "-c", command, "judge", str(path),
+                                       ledger, str(int(tolerate))], cwd=ROOT,
+                                      text=True, capture_output=True, timeout=15)
+
+            for ledger, tolerate in ((full, False), (aborted, True)):
+                with self.subTest(tolerate=tolerate):
+                    ok = judge(ledger, tolerate)
+                    self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+                    ghost = judge(ledger, tolerate, ghost=9)
+                    self.assertNotEqual(ghost.returncode, 0, ghost.stdout)
+                    self.assertIn("C_Sign totals 9, LEDGER says 0", ghost.stdout)
+            for offset, other_module in ((None, False), (False, False), (-1, False),
+                                         (2**64, False), (2, True)):
+                with self.subTest(offset=offset, other_module=other_module):
+                    result = judge(full, False, offset=offset, other_module=other_module)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("two probed offsets", result.stdout)
+            for params in ({"other_module": True, "dormant_pair": True},
+                           {"empty_module": True}):
+                self.assertNotEqual(judge(full, False, **params).returncode, 0)
+            for ledger in (full.replace(" slots=2", ""), full + " slots=2"):
+                with self.subTest(ledger=ledger):
+                    self.assertNotEqual(judge(ledger, False).returncode, 0)
+
+    def test_certutil_requires_fixture_listing_and_positive_pinned_find(self):
+        # Exercise the shipped cell judge, not a second predicate. A
+        # diagnostic, a dry listing or internal/other-provider counts
+        # cannot establish that this certutil child was observed.
+        import runpy
+        script = (ROOT / "scripts/fips-double-count-cell.sh").read_text()
+        start = script.index("judge_certutil() {")
+        end = script.index("\n}\n", start) + len("\n}\n")
+        command = script[start:end] + '\njudge_certutil "$@"'
+        good_listing = "< 0> rsa " + "1" * 40 + "   NSS FIPS DB:fips-cell-key\n"
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            module = folder / "fixture-provider"
+            module.write_bytes(b"fixture module identity")
+            info = runpy.run_path(str(ROOT / "scripts/mapped-provider-pin.py"))["pin"](module)
+            owner = {field: info[field] for field in ("dev", "ino", "sha256")}
+            doc = profile_with_row(names=["C_FindObjects"], calls=1, module=owner)
+            row = doc["functions"][0]
+            row["target"]["object"] = dict(owner)
+            report, listing = folder / "report", folder / "listing"
+
+            def judge(rows, stdout=good_listing):
+                report.write_text(json.dumps({**doc, "functions": rows}))
+                listing.write_text(stdout)
+                return subprocess.run(["bash", "-c", command, "judge", str(report),
+                                       str(listing), str(module)], cwd=ROOT, text=True,
+                                      capture_output=True, timeout=15)
+
+            ok = judge([row])
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            mismatched = {**owner, "sha256": "2" * 64}
+            cases = [([], good_listing), ([dict(row, calls=0)], good_listing),
+                     ([row], "certutil: diagnostic only\n"),
+                     ([row], good_listing.replace("fips-cell-key", "another-key")),
+                     ([dict(row, names=["C_Sign"])], good_listing),
+                     ([dict(row, module={**owner, "ino": owner["ino"] + 1})], good_listing),
+                     ([dict(row, module=mismatched)], good_listing),
+                     ([dict(row, calls=0, internal_calls=12)], good_listing),
+                     ([row, dict(row, target={**row["target"], "file_offset": 5800})],
+                      good_listing)]
+            for index, (rows, stdout) in enumerate(cases):
+                with self.subTest(case=index):
+                    result = judge(rows, stdout)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn("1" * 40, result.stdout + result.stderr)
+
+    def test_failed_cell_roundtrips_as_one_json_record(self):
+        script = (ROOT / "scripts/fips-double-count-cell.sh").read_text()
+        start = script.index("record() {")
+        end = script.index("\n}\n", start) + len("\n}\n")
+        command = ('set -eu; pass=0; fail=0; skip=0; RESULTS=$1; '
+                   + script[start:end]
+                   + '\nrecord fips-c-single false failed "$2"; test "$fail" = 1')
+        detail = 'PASS\nFAIL: "skipped" + loader_discovery\t\\test'
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "results.jsonl"
+            subprocess.run(["bash", "-c", command, "record", str(path), detail],
+                           check=True, timeout=15, cwd=ROOT, capture_output=True)
+            lines = path.read_text().splitlines()
+            self.assertEqual(len(lines), 1)
+            self.assertEqual(json.loads(lines[0]), {"cell": "fips-c-single",
+                             "pass": False, "qualification": "failed", "detail": detail})
+
+    def test_extra_observation_preserves_safe_source_counters_only(self):
+        doc = self._nss_partial_document()
+        evidence = doc["evidence"]
+        evidence["gap_classes"]["observation"]["causes"] += ["skipped", "loader_discovery"]
+        evidence["skipped"] = [{"name": "unknown", "reason": "null pointer"},
+                               {"name": "/private/path", "reason": "UNEXPECTED_PRIVATE_TEXT"}]
+        evidence["loader_discovery"] = {"hits": 5, "benign_hits": 4,
+                                        "state_read_failures": 0,
+                                        "dlopen_timing": {"unproven": 1,
+                                                          "private": "UNEXPECTED_PRIVATE_TEXT"}}
+        passed, detail = load_fips_internal_checks().judge_nss_completeness(doc)
+        self.assertFalse(passed)
+        self.assertIn("unrecognized_skip_rows=1", detail)
+        self.assertIn("hits=5", detail)
+        self.assertIn("benign_hits=4", detail)
+        self.assertIn("dlopen_timing.unproven=1", detail)
+        self.assertNotIn("UNEXPECTED_PRIVATE_TEXT", detail)
+        self.assertNotIn("/private/path", detail)
+
+    def test_complete_semantics_requires_explicit_empty_causes(self):
+        helper = load_fips_internal_checks()
+        for semantics in ({"status": "complete", "causes": ["unexpected_cause"]},
+                          {"status": "complete"}, None):
+            with self.subTest(semantics=semantics):
+                doc = self._nss_partial_document()
+                doc["evidence"]["gap_classes"]["semantics"] = semantics
+                passed, detail = helper.judge_nss_completeness(doc)
+                self.assertFalse(passed, detail)
+                self.assertIn("semantics", detail)
+
+    def test_nss_completeness_accepts_exactly_the_typed_partial(self):
+        helper = load_fips_internal_checks()
+        passed, detail = helper.judge_nss_completeness(
+            self._nss_partial_document())
+        self.assertTrue(passed, detail)
+        self.assertEqual(detail, "PARTIAL with exactly the NSS typed gaps")
+
+    def test_nss_completeness_mutants_each_fail(self):
+        helper = load_fips_internal_checks()
+
+        def mutate(change):
+            document = self._nss_partial_document()
+            change(document["evidence"])
+            return document
+
+        def complete(e):
+            e["completeness"] = "COMPLETE"
+
+        def extra_observation(e):
+            e["gap_classes"]["observation"]["causes"].append("skipped")
+
+        def extra_attribution(e):
+            e["gap_classes"]["attribution"]["causes"].append("aliased")
+
+        def lost_attribution(e):
+            e["gap_classes"]["attribution"]["causes"].pop()
+
+        def exact_observation(e):
+            e["gap_classes"]["observation"]["status"] = "exact"
+
+        def degraded(e):
+            e["gap_classes"]["semantics"]["status"] = "degraded"
+
+        def unsettled(e):
+            e["gap_classes"]["settlement"] = "unproven"
+
+        def open_calls(e):
+            e["gap_classes"]["open_calls"] = 1
+
+        def retired(e):
+            e["coverage_retired_slots"] = 1
+
+        def vendor(e):
+            e["vendor_interfaces"] = 2
+
+        def late(e):
+            e["discovery"][0]["unobserved_windows"].append(
+                {"reason": "late_discovery", "start_ns": 1, "end_ns": 3})
+
+        def no_window(e):
+            e["discovery"][0]["unobserved_windows"] = []
+
+        def no_discovery(e):
+            e["discovery"] = []
+
+        for change in (complete, extra_observation, extra_attribution,
+                       lost_attribution, exact_observation, degraded,
+                       unsettled, open_calls, retired, vendor, late,
+                       no_window, no_discovery):
+            with self.subTest(mutant=change.__name__):
+                passed, detail = helper.judge_nss_completeness(
+                    mutate(change))
+                self.assertFalse(passed, detail)
+
+    def test_nss_completeness_cli_and_wiring(self):
+        with tempfile.TemporaryDirectory(
+                prefix="p11scope-fips-completeness-") as temporary:
+            good = Path(temporary) / "good.json"
+            good.write_text(json.dumps(self._nss_partial_document()),
+                            encoding="utf-8")
+            bad_document = self._nss_partial_document()
+            bad_document["evidence"]["completeness"] = "COMPLETE"
+            bad = Path(temporary) / "bad.json"
+            bad.write_text(json.dumps(bad_document), encoding="utf-8")
+            command = [sys.executable, "-I",
+                       str(FIPS_INTERNAL_CHECKS_PATH), "--completeness"]
+            positive = subprocess.run(command + [str(good)],
+                                      capture_output=True, text=True,
+                                      timeout=30)
+            self.assertEqual(positive.returncode, 0, positive.stderr)
+            self.assertTrue(positive.stdout.startswith("PASS"))
+            negative = subprocess.run(command + [str(bad)],
+                                      capture_output=True, text=True,
+                                      timeout=30)
+            self.assertEqual(negative.returncode, 1)
+            self.assertTrue(negative.stdout.startswith("FAIL: "))
+        script = (ROOT / "scripts" / "fips-double-count-cell.sh").read_text(
+            encoding="utf-8")
+        self.assertNotIn('"COMPLETE"', script)
+        self.assertEqual(script.count("result=$(judge_driver_full "), 2)
+        self.assertEqual(script.count("judge_driver \"$out\""), 0)
+        self.assertIn("--completeness", script)
+
+    def test_helper_cli_accepts_and_refuses_typed_documents(self):
+        with tempfile.TemporaryDirectory(
+                prefix="p11scope-fips-internal-checks-") as temporary:
+            directory = Path(temporary)
+            valid = directory / "valid.json"
+            valid.write_text(
+                json.dumps(self._producer_document()), encoding="utf-8")
+            invalid = directory / "invalid.json"
+            bad_document = self._producer_document(row_internal=1 << 64)
+            invalid.write_text(json.dumps(bad_document), encoding="utf-8")
+            command = [sys.executable, "-I", str(FIPS_INTERNAL_CHECKS_PATH),
+                       "--judge"]
+            positive = subprocess.run(
+                command + [str(valid)], capture_output=True, text=True,
+                timeout=30)
+            self.assertEqual(positive.returncode, 0, positive.stderr)
+            self.assertEqual(
+                positive.stdout, "PASS (evidence boundary, internal=2)\n")
+            self.assertEqual(positive.stderr, "")
+            negative = subprocess.run(
+                command + [str(invalid)], capture_output=True, text=True,
+                timeout=30)
+            self.assertEqual(negative.returncode, 1)
+            self.assertTrue(
+                negative.stdout.startswith(
+                    "FAIL: capture evidence boundary: "),
+                negative.stdout)
+            self.assertIn("$.functions[0].internal_calls: want u64",
+                          negative.stdout)
+            self.assertEqual(negative.stderr, "")
 
 
 class FormTests(unittest.TestCase):
@@ -1239,6 +2009,8 @@ def _ceiling_base_document():
     evidence["interface_selection"]["tuples"] = copy.deepcopy(
         donor["evidence"]["interface_selection"]["tuples"])
     evidence["run_tree_handed_back"] = 0
+    evidence["nest_suppressed"] = 0
+    evidence["nest_untracked"] = 0
     evidence["learned_proof_gaps"] = 0
     evidence["deep_scan_selection"] = {
         "processes": 0, "deep_scanned": 0, "shape_covered": 0,
@@ -1271,6 +2043,9 @@ def _ceiling_base_document():
         "replacement": dict(IDENTITY)}]
     evidence["interface_selection"]["providers"] = [
         {"module": 0, "coverage": "observed"}]
+    for row in base["functions"]:
+        row["internal_calls"] = 0
+    base["layer_totals"]["internal"] = {"calls": 0}
     return base
 
 
@@ -1311,11 +2086,15 @@ class CeilingTests(unittest.TestCase):
         cls.base = _ceiling_base_document()
 
     def test_ceiling_base_document_passes(self):
+        self.assertTrue(self.base["functions"])
+        for row in self.base["functions"]:
+            self.assertEqual(row["internal_calls"], 0)
+        self.assertEqual(self.base["layer_totals"]["internal"]["calls"], 0)
         self.assertIsNone(
             CHECKER.require_typed_entry(copy.deepcopy(self.base)))
 
     def test_every_ceiling_path_refuses_overflow(self):
-        self.assertEqual(len(CHECKER._U64_CEILING_PATHS), 216)
+        self.assertEqual(len(CHECKER._U64_CEILING_PATHS), 220)
         for path in CHECKER._U64_CEILING_PATHS:
             bad = copy.deepcopy(self.base)
             rendered = _set_ceiling_leaf(bad, path, 1 << 64)
@@ -1324,15 +2103,23 @@ class CeilingTests(unittest.TestCase):
                         AssertionError, "evidence-boundary: "):
                     CHECKER.require_typed_entry(bad)
 
-    def test_ceiling_mutant_flips_every_overflow(self):
+    def test_ceiling_mutant_flips_schema_owned_overflows(self):
         module = load_checker("check_capture_evidence_ceilings")
+        internal_total = ("layer_totals", "internal", "calls")
         with mutant_tables(module, _U64_CEILING_PATHS=()):
             for path in CHECKER._U64_CEILING_PATHS:
                 bad = copy.deepcopy(self.base)
                 rendered = _set_ceiling_leaf(bad, path, 1 << 64)
                 with self.subTest(path=rendered):
-                    self.assertIsNone(
-                        module.require_typed_entry(bad))
+                    if path == internal_total:
+                        # The layer-total overlay owns that maximum too;
+                        # emptying the ceiling table must not weaken it.
+                        with self.assertRaisesRegex(
+                                AssertionError, "evidence-boundary: "):
+                            module.require_typed_entry(bad)
+                    else:
+                        self.assertIsNone(
+                            module.require_typed_entry(bad))
 
     def test_ceiling_nullable_paths_keep_nulls(self):
         paths = (
@@ -1365,6 +2152,15 @@ STRUCTURALLY_COVERED = (
     ("functions", "[]", "target", "object", "ino"),
     ("functions", "[]", "target", "file_offset"),
     ("functions", "[]", "ordinals", "[]", "table_file_offset"),
+)
+
+# Ceiling rows whose producer surface is deliberately absent from the
+# machine schema. docs/schema/observed-profile-v3.md states that even
+# logical/forwarding layer_totals are prose-only there; the closed
+# layer-totals overlay is their structural authority. These rows are
+# exact and complete: another unresolved table path fails the inventory.
+OVERLAY_ONLY_CEILING_PATHS = (
+    ("layer_totals", "internal", "calls"),
 )
 
 # Unbounded product integers enforced nowhere: must stay empty. A new
@@ -1459,8 +2255,8 @@ def _expand_table_path(schema, path):
 class CeilingInventoryTests(unittest.TestCase):
     def test_ceiling_table_is_shaped(self):
         paths = CHECKER._U64_CEILING_PATHS
-        self.assertEqual(len(paths), 216)
-        self.assertEqual(len(set(paths)), 216)
+        self.assertEqual(len(paths), 220)
+        self.assertEqual(len(set(paths)), 220)
         for path in paths:
             self.assertIsInstance(path, tuple)
             self.assertTrue(path)
@@ -1484,9 +2280,21 @@ class CeilingInventoryTests(unittest.TestCase):
     def test_every_table_path_hits_an_unbounded_product_integer(self):
         schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
         unbounded = set(_product_unbounded_integers(schema))
+        paths = set(CHECKER._U64_CEILING_PATHS)
+        overlay_only = set(OVERLAY_ONLY_CEILING_PATHS)
+        self.assertEqual(
+            len(overlay_only), len(OVERLAY_ONLY_CEILING_PATHS))
+        self.assertTrue(
+            overlay_only <= paths,
+            "the exact overlay-only ceiling rows must be present")
         for path in CHECKER._U64_CEILING_PATHS:
             with self.subTest(path=path):
                 concrete = _expand_table_path(schema, path)
+                if path in overlay_only:
+                    self.assertEqual(
+                        concrete, [],
+                        f"{path} unexpectedly entered the machine schema")
+                    continue
                 self.assertTrue(
                     concrete, f"{path} resolves nowhere")
                 for resolved in concrete:

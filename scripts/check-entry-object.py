@@ -949,6 +949,12 @@ class Consumer:
                     amount = fact[1]
                     if op == "+=" and old[0] in ("stack", "context", "event", "constant"):
                         fact = (old[0], old[1] + amount)
+                    elif op == "+=" and old[0] == "owned" and len(old) == 3 \
+                            and isinstance(old[2], int):
+                        # Row-relative pointer arithmetic stays row-relative
+                        # (the arm shifter already shifts owned the same
+                        # way); downstream range checks police row bounds.
+                        fact = ("owned", old[1], old[2] + amount)
                     elif op == "<<=" and amount == 32 and old[0] == "cookie":
                         fact = ("low_shifted", old[1])
                     elif op == ">>=" and amount == 32 and old[0] in ("cookie", "low_shifted"):
@@ -3166,7 +3172,7 @@ def seeded_start_contract(disassembly):
         for pc in can_reach_begin:
             target = consumer.calls.get(pc, "")
             require(not target or target in ("memset", "p11_link_current_identity", "p11_instance_entry")
-                    or target.endswith(("scope_auth", "object_marker_for"))
+                    or target.endswith(("scope_auth", "object_marker_for", "nest_entry"))
                     or (scalar_scope is not None and target == scalar_scope),
                     name + ": seeded START unknown pre-construction callee effects")
             require(pc not in consumer.helper or consumer.text[pc] in
@@ -3734,6 +3740,13 @@ def abi_contract(consumer, facts, variant):
                 # admission above and never reach it, so only refusal paths
                 # arrive here, and only after cleanup plus refusal evidence.
                 require(cleaned and refused, consumer.label(pc) + ": gate release without ABI cleanup/refusal")
+            elif text == "call 0x1" and map_name == ("map", "SLOT_OBJECT"):
+                # v081 slot-object identity: the key is the probe-site
+                # slot (no context-struct read precedes it on any path
+                # here, else the argument rule below refuses), and both
+                # key and value are arch-independent; the step below
+                # still models the lookup effects.
+                pass
             elif text.startswith("call "):
                 require(False, consumer.label(pc) + ": unexpected helper before ABI admission")
             if m := LOAD.fullmatch(text):
@@ -4029,7 +4042,357 @@ def _writes_reg(text, digits):
                       text) is not None
 
 
-def owner_key_shape_contract(facts, begin_pc, identity, label):
+_NEST_WALK_BUDGET = 4000
+_NEST_SRET_CREDIT_OFF = 4
+_NEST_SRET_CREDIT_WIDTH = 4
+
+
+def _nest_sret_payload_slots(consumer, facts):
+    """Verified on_return out-param credit slots: {stack_off: [call_pc]}.
+
+    A call qualifies iff its target names NestState::on_return and
+    r1 resolves to a caller stack slot at the call: the verdict's
+    credit word (u32 at slot + 4 on this toolchain; the tag word at
+    +0 selects the arm) is then written by the callee. Several
+    calls may share one slot (the journal reuses its verdict
+    struct); anything else yields nothing (fail closed).
+    """
+    found = {}
+    for pc, target in consumer.calls.items():
+        if not target or "nest" not in target or not target.endswith("on_return"):
+            continue
+        base = facts.get(pc, {}).get("r1")
+        if not (isinstance(base, tuple) and base[0] == "stack"):
+            continue
+        found.setdefault(base[1] + _NEST_SRET_CREDIT_OFF, []).append(pc)
+    return found
+
+
+def _nest_lookup_sites(consumer, facts, identity):
+    """NEST-map lookups keyed by this thread: {call_pc: True}.
+
+    A site qualifies iff it is `call 0x1` (map lookup) with r1 the
+    NEST map and r2 a caller stack slot whose u64 content is
+    pid_tgid-typed: the row read is then this thread's own NEST row.
+    Anything else yields nothing (fail closed).
+    """
+    found = {}
+    for pc in consumer.helper:
+        if consumer.text.get(pc) != "call 0x1":
+            continue
+        state = facts.get(pc, {})
+        if state.get("r1") != ("map", "NEST"):
+            continue
+        key = state.get("r2")
+        if not (isinstance(key, tuple) and key[0] == "stack"):
+            continue
+        if state.get(("stack", key[1], 8)) != ("pid_tgid", identity):
+            continue
+        found[pc] = True
+    return found
+
+
+def _nest_cell_stores(consumer, facts, cell_off, cell_width):
+    """Stores of one width resolving exactly to one stack cell."""
+    out = []
+    for pc, text in consumer.insns:
+        match = STORE.fullmatch(text or "")
+        if match is None or match[1] != str(cell_width * 8):
+            continue
+        base = facts.get(pc, {}).get("r" + match[2])
+        if not (isinstance(base, tuple) and base[0] == "stack"):
+            continue
+        at = base[1] + int(match[4], 16) * (1 if match[3] == "+" else -1)
+        if at == cell_off:
+            out.append(pc)
+    return out
+
+
+def _nest_store_reaches(consumer, store_pc, use_pc, cell_off, cell_width, facts):
+    """Whether a store reaches a use past no same-cell store."""
+    succ = [s for s in consumer.graph.get(store_pc, []) if s != store_pc]
+    others = set(_nest_cell_stores(consumer, facts, cell_off, cell_width)) - {store_pc}
+    return use_pc in _creach(consumer, succ, blocked=others)
+
+
+def _nest_key_feeding_defs(consumer, facts, key_pc, slot_off):
+    """Reaching defs of a key slot word: [(store_pc, src_reg)].
+
+    Exposed for the stored-handoff mutants: every store feeding the
+    word plus the register it moves in.
+    """
+    out = []
+    for spc in _nest_cell_stores(consumer, facts, slot_off, 4):
+        if not _nest_store_reaches(consumer, spc, key_pc, slot_off, 4, facts):
+            continue
+        smatch = STORE.fullmatch(consumer.text[spc] or "")
+        if smatch is None or smatch[5][0] not in "rw":
+            continue
+        out.append((spc, smatch[5]))
+    return out
+
+
+def _nest_writes_by_reg(consumer):
+    """Textual register writes plus r0-defining calls, per register."""
+    writes_by_reg = {}
+    for wpc, wtext in consumer.insns:
+        for digits in (str(d) for d in range(10)):
+            if _writes_reg(wtext or "", digits):
+                writes_by_reg.setdefault(digits, []).append(wpc)
+    # Calls define r0 and clobber r1-r5 (r6-r9 are callee-saved).
+    call_pcs = set(consumer.calls) | set(consumer.helper)
+    writes_by_reg.setdefault("0", []).extend(sorted(call_pcs))
+    return writes_by_reg, call_pcs
+
+
+def _nest_reaching_writes(consumer, writes_by_reg, call_pcs, regname, pc):
+    """Writes of one register reaching pc past kills (and call clobbers)."""
+    writes = writes_by_reg.get(regname[1:], [])
+    out = []
+    for wpc in writes:
+        blocked = set(writes) - {wpc, pc}
+        if regname in ("r0", "r1", "r2", "r3", "r4", "r5"):
+            blocked |= call_pcs - {wpc, pc}
+        succ = [s for s in consumer.graph.get(wpc, []) if s != wpc]
+        if pc not in _creach(consumer, succ, blocked=blocked):
+            continue
+        out.append(wpc)
+    return out
+
+
+def _nest_key_nest_loads(consumer, facts, key_pc, slot_off, identity):
+    """u32 loads feeding a key slot word through mov-only chains.
+
+    Exposed for the stored-handoff mutants: the credit-load shape
+    the provenance exception excuses. Fact-typed registers stop
+    the search; anything but a mov or a width-32 load stops it too.
+    """
+    writes_by_reg, call_pcs = _nest_writes_by_reg(consumer)
+    found = set()
+    seen = set()
+
+    def visit(regname, pc):
+        regname = reg(regname)
+        if (regname, pc) in seen:
+            return
+        seen.add((regname, pc))
+        if facts.get(pc, {}).get(regname) in (("low", identity), ("cookie", identity)):
+            return
+        for wpc in _nest_reaching_writes(consumer, writes_by_reg, call_pcs, regname, pc):
+            wtext = consumer.text[wpc] or ""
+            mov = re.fullmatch(r"([rw]\d+) = ([rw]\d+)", wtext)
+            if mov:
+                visit(mov[2], wpc)
+                continue
+            load = LOAD.fullmatch(wtext)
+            if load and load[2] == "32":
+                found.add(wpc)
+    for spc, src in _nest_key_feeding_defs(consumer, facts, key_pc, slot_off):
+        visit(src, spc)
+    return sorted(found)
+
+
+def _nest_slot_word_ok(consumer, facts, key_pc, slot_off, identity):
+    """Whether a key slot word is ctx-slot- or NEST-derived on all paths.
+
+    Tail-cascade exception for the owner-key shape contract: on
+    cascade-complete paths the return credits the app-called
+    wrapper, so the START key carries the wrapper's slot loaded
+    from this thread's NEST row (NestState::frames[below].slot)
+    instead of the context slot. Every reaching definition must
+    classify COOKIE (engine-proven ("low"|"cookie", identity) at
+    its own pc, mirroring narrow() for w-reg stores) or NEST (a
+    u32 load whose base traces to a qualified NEST lookup site,
+    or a u32 load of a verified on_return out-param credit
+    slot), and both kinds must appear. Spilled values trace
+    through covering stack stores. Constants, calls, entry
+    values, uninitialized reads, non-NEST bases, partial spills,
+    cycles and budget exhaustion all reject (fail closed).
+
+    Soundness decomposition (no single layer proves it all):
+    provenance comes from this walk, in-bounds access from the
+    kernel verifier (the program loads), thread-privacy from the
+    pid_tgid-keyed site, the right field from the source-mapped
+    credit loads plus the on_return cascade unit tests, and the
+    attribution from the post-READY kryoptic end-to-end cell. The
+    walk is offset-blind by construction (computed frame bases),
+    so a product bug routing a non-slot NEST word here would pass
+    it; the shape-pinning mutants and the layers above are the
+    backstop. The walk is also arm-blind: it accepts a credit
+    load without proving the completing arm took it (the tag
+    check is a product-logic property, covered by the cascade
+    unit tests).
+    """
+    try:
+        return _nest_slot_word_ok_inner(consumer, facts, key_pc, slot_off, identity)
+    except RecursionError:
+        return False
+
+
+def _nest_slot_word_ok_inner(consumer, facts, key_pc, slot_off, identity):
+    sites = _nest_lookup_sites(consumer, facts, identity)
+    if not sites:
+        return False
+    sret = _nest_sret_payload_slots(consumer, facts)
+    visiting = set()
+    memo = {}
+    budget = [_NEST_WALK_BUDGET]
+    writes_by_reg, call_pcs = _nest_writes_by_reg(consumer)
+
+    def reaching_writes(regname, pc):
+        return _nest_reaching_writes(consumer, writes_by_reg, call_pcs, regname, pc)
+
+    def visit_value(regname, pc):
+        """Classify a value: COOKIE-typed or NEST-loaded, else None."""
+        regname = reg(regname)
+        key = ("value", regname, pc)
+        if key in memo:
+            return memo[key]
+        if budget[0] <= 0 or key in visiting:
+            return None
+        budget[0] -= 1
+        visiting.add(key)
+        if facts.get(pc, {}).get(regname) in (("low", identity), ("cookie", identity)):
+            visiting.discard(key)
+            memo[key] = {"cookie"}
+            return {"cookie"}
+        out = set()
+        for wpc in reaching_writes(regname, pc):
+            got = classify_value_write(wpc, consumer.text[wpc])
+            if got is None:
+                visiting.discard(key)
+                memo[key] = None
+                return None
+            out |= got
+        visiting.discard(key)
+        memo[key] = out or None
+        return out or None
+
+    def classify_value_write(wpc, wtext):
+        if re.fullmatch(r"[rw]\d+ = -?0x[0-9a-f]+( ll)?", wtext or ""):
+            return None
+        mov = re.fullmatch(r"([rw]\d+) = ([rw]\d+)", wtext or "")
+        if mov:
+            return visit_value(mov[2], wpc)
+        load = LOAD.fullmatch(wtext or "")
+        if load:
+            base_fact = facts.get(wpc, {}).get("r" + load[3])
+            if isinstance(base_fact, tuple) and base_fact[0] == "stack":
+                # Spilled value (the journal reloads the match result
+                # through its frame): trace every reaching store that
+                # fully covers the low word. A reaching partial
+                # overlap, a non-register source, or an uninhabited
+                # cell rejects (fail closed). A u32 load of a
+                # verified on_return credit slot (the journal calls
+                # on_return outlined with an out-param) classifies
+                # NEST when the call reaches past no same-cell store.
+                cell = base_fact[1] + int(load[5], 16) * (1 if load[4] == "+" else -1)
+                out = set()
+                if int(load[2]) // 8 == _NEST_SRET_CREDIT_WIDTH and cell in sret:
+                    stores = _nest_cell_stores(
+                        consumer, facts, cell, _NEST_SRET_CREDIT_WIDTH)
+                    for call_pc in sret[cell]:
+                        succ = [s for s in consumer.graph.get(call_pc, []) if s != call_pc]
+                        if wpc in _creach(consumer, succ, blocked=set(stores)):
+                            out.add("nest")
+                for spc, stext in consumer.insns:
+                    smatch = STORE.fullmatch(stext or "")
+                    if smatch is None:
+                        continue
+                    sbase = facts.get(spc, {}).get("r" + smatch[2])
+                    if not (isinstance(sbase, tuple) and sbase[0] == "stack"):
+                        continue
+                    sat = sbase[1] + int(smatch[4], 16) * (1 if smatch[3] == "+" else -1)
+                    swidth = int(smatch[1]) // 8
+                    if sat + swidth <= cell or sat >= cell + 4:
+                        continue
+                    if not _nest_store_reaches(consumer, spc, wpc, sat, swidth, facts):
+                        continue
+                    if sat > cell or sat + swidth < cell + 4:
+                        return None
+                    if smatch[5][0] not in "rw":
+                        return None
+                    got = visit_value(smatch[5], spc)
+                    if got is None:
+                        return None
+                    out |= got
+                return out or None
+            if load[2] == "32":
+                return visit_base(reg("r" + load[3]), wpc)
+        return None
+
+    def visit_base(regname, pc):
+        """Whether a base register is NEST-row-derived at pc."""
+        regname = reg(regname)
+        key = ("base", regname, pc)
+        if key in memo:
+            return memo[key]
+        if budget[0] <= 0 or key in visiting:
+            return None
+        budget[0] -= 1
+        visiting.add(key)
+        fact = facts.get(pc, {}).get(regname)
+        if isinstance(fact, tuple) and fact[0] == "result" and fact[1] in sites:
+            visiting.discard(key)
+            memo[key] = {"nest"}
+            return {"nest"}
+        out = set()
+        for wpc in reaching_writes(regname, pc):
+            got = classify_base_write(wpc, consumer.text[wpc])
+            if got is None:
+                visiting.discard(key)
+                memo[key] = None
+                return None
+            out |= got
+        visiting.discard(key)
+        memo[key] = out or None
+        return out or None
+
+    def classify_base_write(wpc, wtext):
+        if wpc in sites and (wtext or "") == "call 0x1":
+            return {"nest"}
+        mov = re.fullmatch(r"([rw]\d+) = ([rw]\d+)", wtext or "")
+        if mov:
+            return visit_base(mov[2], wpc)
+        arith = re.fullmatch(r"(r\d+) ([+-])= .*", wtext or "")
+        if arith:
+            # Provenance-preserving by the engine's own += rule and
+            # the kernel's same-object pointer arithmetic: the offset
+            # operand is not traced.
+            return visit_base(arith[1], wpc)
+        load = LOAD.fullmatch(wtext or "")
+        if load:
+            base_fact = facts.get(wpc, {}).get("r" + load[3])
+            if not (isinstance(base_fact, tuple) and base_fact[0] == "stack"):
+                return None
+            width = int(load[2]) // 8
+            cell = base_fact[1] + int(load[5], 16) * (1 if load[4] == "+" else -1)
+            stores = [p for p in _nest_cell_stores(consumer, facts, cell, width)
+                      if _nest_store_reaches(consumer, p, wpc, cell, width, facts)]
+            if not stores:
+                return None
+            out = set()
+            for spc in stores:
+                smatch = STORE.fullmatch(consumer.text[spc] or "")
+                if smatch is None or smatch[5][0] not in "rw":
+                    return None
+                got = visit_base(smatch[5], spc)
+                if got is None:
+                    return None
+                out |= got
+            return out or None
+        return None
+
+    verdicts = set()
+    for spc, src in _nest_key_feeding_defs(consumer, facts, key_pc, slot_off):
+        got = visit_value(src, spc)
+        if got is None:
+            return False
+        verdicts |= got
+    return verdicts == {"cookie", "nest"}
+
+
+def owner_key_shape_contract(facts, begin_pc, identity, label, consumer=None):
     """Pin the owner-row key struct: pid_tgid + cookie low word + zero."""
     key = facts.get(begin_pc, {}).get("r1")
     require(isinstance(key, tuple) and key[0] == "stack",
@@ -4037,8 +4400,10 @@ def owner_key_shape_contract(facts, begin_pc, identity, label):
     state = facts.get(begin_pc, {})
     require(state.get(("stack", key[1], 8)) == ("pid_tgid", identity),
             label + ": owner key carries pid_tgid")
-    require(state.get(("stack", key[1] + 8, 4)) == ("low", identity),
-            label + ": owner key carries the cookie low word")
+    if state.get(("stack", key[1] + 8, 4)) != ("low", identity):
+        ok = (consumer is not None and _nest_slot_word_ok(
+            consumer, facts, begin_pc, key[1] + 8, identity))
+        require(ok, label + ": owner key carries the cookie low word")
     require(state.get(("stack", key[1] + 12, 4)) == ("constant", 0),
             label + ": owner key carries the zero word")
     return key[1]
@@ -4125,7 +4490,8 @@ def producer_store_contract(prog, consumer, facts, identity, evidence,
     require(len(begins) == 1,
             label + ": producer requires exactly one producing begin")
     begin = begins[0]
-    key_base = owner_key_shape_contract(facts, begin, identity, consumer.label(begin))
+    key_base = owner_key_shape_contract(facts, begin, identity, consumer.label(begin),
+                                             consumer=consumer)
     stores = []
     for pc, text in consumer.insns:
         # Unknown-poisonous store classification: every memory write
@@ -4259,7 +4625,8 @@ def stored_handoff_contract(caller, facts, call_pc, identity):
     owners = [pc for pc in resolvers if row == ("owned", pc, 0)]
     require(len(owners) == 1,
             caller.label(call_pc) + ": handoff passes the resolved row as r3")
-    key_base = owner_key_shape_contract(facts, owners[0], identity, caller.label(owners[0]))
+    key_base = owner_key_shape_contract(facts, owners[0], identity, caller.label(owners[0]),
+                                             consumer=caller)
     return {"handoff_owner": owners[0], "handoff_key_base": key_base,
             "handoff_resolvers": sorted(resolvers)}
 
@@ -4517,6 +4884,9 @@ _CALLEE_BOUNDS = {
     "p11_journal_returning": (("r2", 0, 24),),
     "p11_owner_start_remove_reason": (),
     "_RNv_13p11scope_ebpf15ordinary_return": (),
+    "_RNv_13p11scope_ebpf10nest_entry": (),
+    "_RNvMs_Nt_20p11scope_ebpf_common4nestNt_9NestState8on_entry": (("r1", 0, None), ("r2", 0, None), ("r3", 0, None), ("r4", 0, None), ("r5", 0, None)),
+    "_RNvMs_Nt_20p11scope_ebpf_common4nestNt_9NestState5drain": (("r1", 0, None),),
 }
 
 # Audited return taint per listed callee: normalized name -> whether
@@ -4584,6 +4954,9 @@ _CALLEE_RETURN_TAINT = {
     "p11_journal_returning": False,
     "p11_owner_start_remove_reason": False,
     "_RNv_13p11scope_ebpf15ordinary_return": False,
+    "_RNv_13p11scope_ebpf10nest_entry": False,
+    "_RNvMs_Nt_20p11scope_ebpf_common4nestNt_9NestState8on_entry": False,
+    "_RNvMs_Nt_20p11scope_ebpf_common4nestNt_9NestState5drain": True,
 }
 
 # Audited owner manufacture per listed callee: normalized name ->
@@ -4650,6 +5023,9 @@ _CALLEE_RETURN_OWNER = {
     "p11_journal_returning": False,
     "p11_owner_start_remove_reason": False,
     "_RNv_13p11scope_ebpf15ordinary_return": True,
+    "_RNv_13p11scope_ebpf10nest_entry": True,
+    "_RNvMs_Nt_20p11scope_ebpf_common4nestNt_9NestState8on_entry": False,
+    "_RNvMs_Nt_20p11scope_ebpf_common4nestNt_9NestState5drain": True,
 }
 
 # Audited return shape per listed callee: normalized name ->
@@ -4714,6 +5090,9 @@ _CALLEE_RETURN_SHAPE = {
     "p11_journal_returning": ("scalar",),
     "p11_owner_start_remove_reason": ("scalar",),
     "_RNv_13p11scope_ebpf15ordinary_return": ("map-row", frozenset({0}), None, True),
+    "_RNv_13p11scope_ebpf10nest_entry": ("scalar",),
+    "_RNvMs_Nt_20p11scope_ebpf_common4nestNt_9NestState8on_entry": ("scalar",),
+    "_RNvMs_Nt_20p11scope_ebpf_common4nestNt_9NestState5drain": ("unknown",),
 }
 
 # Audited gated-word write per listed callee: normalized name ->
@@ -4780,6 +5159,9 @@ _CALLEE_GATED = {
     "p11_journal_returning": False,
     "p11_owner_start_remove_reason": False,
     "_RNv_13p11scope_ebpf15ordinary_return": False,
+    "_RNv_13p11scope_ebpf10nest_entry": False,
+    "_RNvMs_Nt_20p11scope_ebpf_common4nestNt_9NestState8on_entry": False,
+    "_RNvMs_Nt_20p11scope_ebpf_common4nestNt_9NestState5drain": False,
 }
 
 
@@ -5338,13 +5720,17 @@ _CLEAN_NON_ROW_MAPS = frozenset({
     "ASYNC_FUNCTIONS", "ATTR_BOOL_BITS", "CGROUP_FILTER", "CONFIG",
     "COUNTERS", "DESCRIPTORS", "DISCOVERY", "DISCOVERY_STATE",
     "EVENTS", "EVIDENCE", "EVIDENCE_START", "INSTANCE_START",
-    "JOURNAL_CLASSES", "JOURNAL_CTL", "JOURNAL_MARKER_CTL",
-    "JOURNAL_START", "MECH_SHAPE", "OBJECT_DESCRIPTORS",
+    "INTERNAL", "JOURNAL_CLASSES", "JOURNAL_CTL", "JOURNAL_MARKER_CTL",
+    "JOURNAL_START", "MECH_SHAPE", "NEST", "OBJECT_DESCRIPTORS",
     "OBJECT_START", "OBJECT_ZERO", "PAIR_CALLS", "PAUSE_PIDS",
     "PID_FILTER", "PID_START_TICK", "PRODUCED", "RV_COUNTS",
-    "SLOT_COUNT_ONLY", "STACK_GUARD", "STATS", "STOP_GATE",
+    "SLOT_COUNT_ONLY", "SLOT_OBJECT", "STACK_GUARD", "STATS", "STOP_GATE",
     "TAIL_CALLS",
 })
+# v081 double-count maps, classified: NEST holds per-thread nesting
+# frames (slots/objects/flags), INTERNAL holds suppressed-call
+# counters, SLOT_OBJECT holds dense object ids. All plain data;
+# none holds owned (START) rows.
 _GATED_SCALAR_FACTS = frozenset({
     "constant", "finite", "scalar", "pid_tgid", "ktime_ns", "cookie",
     "low", "high", "low_shifted", "seed_value", "selector",
@@ -6519,14 +6905,20 @@ def _prove_diamond_product(consumer, facts, dpc, base):
     """Product-graph rule: track the selector and its spill slots.
 
     Forward reachability over (pc, selector value, slot values)
-    with values 0/1/unknown from entry. The falls value must be
-    unreachable while avoiding unset base evidence and the taken
-    value unreachable while avoiding set base evidence. Consts,
-    masks, spills, reloads and loop-carried values are exact;
-    anything untracked (loads, foreign registers, ALU on unknown,
-    calls clobbering r1-r5) widens to unknown and explores both
-    values, so the product over-approximates the true pairs and an
-    unreachable (dpc, value) is genuinely impossible. Stack slots
+    with three abstract values from entry: 0, exactly 1, and any
+    other nonzero (2). The zero value must be unreachable while
+    avoiding unset base evidence and every nonzero value
+    unreachable while avoiding set base evidence. Consts, masks,
+    spills, reloads and loop-carried values are exact over that
+    domain: a mask maps an unknown nonzero to zero or to what the
+    mask can keep, never to a fixed bit (an earlier two-valued
+    model read an unknown nonzero as exactly 1, so `r &= 0x200`
+    always yielded zero and made every armed path vacuous). A
+    full-slot store of a foreign register carries its must-fact
+    constant; anything untracked (loads, foreign registers, ALU on
+    unknown, calls clobbering r1-r5) widens to unknown and explores
+    every value, so the product over-approximates the true pairs
+    and an unreachable (dpc, value) is genuinely impossible. Stack slots
     survive calls only where _slot_calls_preserve verifies every
     reaching store->reload pair. Proven against base evidence
     only. Returns set/unset edges or None.
@@ -6608,7 +7000,7 @@ def _prove_diamond_product(consumer, facts, dpc, base):
                 fell = [s for s in consumer.graph.get(q, []) if s != took]
                 if len(fell) != 1 or fell[0] == took:
                     return None
-                actions[q] = ("split", br[2], took, fell[0])
+                actions[q] = ("split", br[2], took, fell[0], br[1].startswith("w"))
             else:
                 actions[q] = ("both",)
             continue
@@ -6639,11 +7031,13 @@ def _prove_diamond_product(consumer, facts, dpc, base):
         const = const_assign.fullmatch(t)
         if const:
             value = int(const[1], 16) & (0xffffffff if t[0] == "w" else 0xffffffffffffffff)
-            ract = ("const", value if value in (0, 1) else None)
+            ract = ("const", value if value in (0, 1) else 2)
         elif (mask := mask_op.fullmatch(t)):
-            ract = ("maskbit", int(mask[1], 16) & 1)
+            ract = ("mask", int(mask[1], 16) & (0xffffffff if t[0] == "w" else 0xffffffffffffffff))
         elif same_mov.fullmatch(t):
-            ract = ("same",)
+            # A 32-bit self-move truncates: an unknown nonzero may
+            # lose every set bit.
+            ract = ("trunc",) if t[0] == "w" else ("same",)
         elif (load := LOAD.fullmatch(t)) and load[1] in (dx, "w" + digits) and load[3] == "10":
             off = int(load[5], 16) * (1 if load[4] == "+" else -1)
             ract = ("reload", off) if load[2] == "64" and off in slots else ("top",)
@@ -6658,11 +7052,19 @@ def _prove_diamond_product(consumer, facts, dpc, base):
                     int(store[4], 16) * (1 if store[3] == "+" else -1)
                 hits = [s for s in slots if off < s + 8 and s < off + width]
                 if hits:
+                    source = facts.get(q, {}).get(reg(store[5])) \
+                        if re.fullmatch(r"[rw]\d+", store[5] or "") else None
                     if width == 8 and store[5] == dx:
                         kind = ("dx",)
                     elif width == 8 and re.fullmatch(r"-?0x[0-9a-f]+", store[5] or ""):
                         value = int(store[5], 16) & 0xffffffffffffffff
-                        kind = ("const", value if value in (0, 1) else None)
+                        kind = ("const", value if value in (0, 1) else 2)
+                    elif (width == 8 and isinstance(source, tuple) and len(source) == 2
+                          and source[0] == "constant" and isinstance(source[1], int)):
+                        # A foreign register with a must-fact constant
+                        # (`r2 = 0x1; *(u64 *)(r10 - X) = r2`).
+                        value = source[1] & 0xffffffffffffffff
+                        kind = ("const", value if value in (0, 1) else 2)
                     else:
                         kind = ("top",)
                     ract = ("store", hits, kind)
@@ -6705,31 +7107,33 @@ def _prove_diamond_product(consumer, facts, dpc, base):
         """Successor value tuples (index 0 tracks dx itself)."""
         kind = action[0]
         if kind == "const":
-            if action[1] is not None:
-                return {(action[1],) + values[1:]}
-            return {(0,) + values[1:], (1,) + values[1:]}
-        if kind == "maskbit":
-            return {((0 if values[0] == 0 else action[1]),) + values[1:]}
+            return {(action[1],) + values[1:]}
+        if kind == "mask":
+            return {(v,) + values[1:] for v in _product_mask(values[0], action[1])}
+        if kind == "trunc":
+            kept = {0, 1, 2} if values[0] == 2 else {values[0]}
+            return {(v,) + values[1:] for v in kept}
         if kind == "reload":
             slot_value = values[1 + slots.index(action[1])]
             return {(slot_value,) + values[1:]}
         if kind == "top":
-            return {(v,) + values[1:] for v in (0, 1)}
+            return {(v,) + values[1:] for v in _PRODUCT_DOMAIN}
         if kind == "top_store":
             _label, hits = action
-            current = {(0,) + values[1:], (1,) + values[1:]}
+            current = {(v,) + values[1:] for v in _PRODUCT_DOMAIN}
             for h in hits:
                 idx = 1 + slots.index(h)
-                current = {v[:idx] + (r,) + v[idx + 1:] for v in current for r in (0, 1)}
+                current = {v[:idx] + (r,) + v[idx + 1:] for v in current
+                           for r in _PRODUCT_DOMAIN}
             return current
         if kind == "store":
             _label, hits, skind = action
             if skind[0] == "dx":
                 repl = (values[0],)
-            elif skind[0] == "const" and skind[1] is not None:
+            elif skind[0] == "const":
                 repl = (skind[1],)
             else:
-                repl = (0, 1)
+                repl = _PRODUCT_DOMAIN
             current = {values}
             for h in hits:
                 idx = 1 + slots.index(h)
@@ -6750,10 +7154,16 @@ def _prove_diamond_product(consumer, facts, dpc, base):
             action = actions[pc]
             for next_values in successors(values, action):
                 if action[0] == "split":
-                    _split, op, took, fell = action
-                    dest = took if (next_values[0] == 1) == (op == "!=") else fell
-                    if (pc, dest) not in forbidden:
-                        stack.append((dest,) + next_values)
+                    _split, op, took, fell, narrow = action
+                    if narrow and next_values[0] == 2:
+                        # A 32-bit test of an unknown nonzero: the low
+                        # word may be zero either way.
+                        dests = (took, fell)
+                    else:
+                        dests = (took if (next_values[0] != 0) == (op == "!=") else fell,)
+                    for dest in dests:
+                        if (pc, dest) not in forbidden:
+                            stack.append((dest,) + next_values)
                 else:
                     for dest in consumer.graph.get(pc, []):
                         if (pc, dest) not in forbidden:
@@ -6763,25 +7173,56 @@ def _prove_diamond_product(consumer, facts, dpc, base):
     # Value-side obligations, independent of taken/falls polarity: a
     # 0 must be unreachable while avoiding unset evidence and a 1
     # while avoiding set evidence.
+    # A 32-bit test of an unknown nonzero may read zero: it carries
+    # both obligations.
+    narrow_dpc = dreg.startswith("w")
     fell = reachable(base["unset_edges"])
-    if any(pc == dpc and values[0] == 0 for pc, *values in fell):
+    if any(pc == dpc and (values[0] == 0 or (narrow_dpc and values[0] == 2))
+           for pc, *values in fell):
         return None
     took = reachable(base["set_edges"])
-    if any(pc == dpc and values[0] == 1 for pc, *values in took):
+    if any(pc == dpc and values[0] != 0 for pc, *values in took):
+        return None
+    # Non-vacuity: a branch the product reaches on neither side is
+    # dead under the selector, so both obligations hold vacuously and
+    # prove no correlation. Its edges would still enter the
+    # graph-only evidence regions as live set/unset evidence.
+    if not any(pc == dpc for pc, *_ in fell) and not any(pc == dpc for pc, *_ in took):
         return None
     if dop == "!=":
         return {"diamond": dpc, "selector": dx, "set_edge": taken, "unset_edge": falls[0]}
     return {"diamond": dpc, "selector": dx, "set_edge": falls[0], "unset_edge": taken}
 
 
+# The product rule's abstract values: zero, exactly one, and any
+# other nonzero.
+_PRODUCT_DOMAIN = (0, 1, 2)
+
+
+def _product_mask(value, mask):
+    """Abstract `value & mask` over _PRODUCT_DOMAIN (sound, exact on
+    the known values)."""
+    if value == 0:
+        return {0}
+    if value == 1:
+        return {mask & 1}
+    out = {0}
+    if mask & 1:
+        out.add(1)
+    if mask & ~1:
+        out.add(2)
+    return out
+
+
 def _product_values(count):
-    """All 0/1 tuples of length count (unknown widens to both)."""
+    """All domain tuples of length count (unknown widens to every
+    value)."""
     if count == 1:
-        yield from ((0,), (1,))
+        yield from ((v,) for v in _PRODUCT_DOMAIN)
         return
     for rest in _product_values(count - 1):
-        yield (0,) + rest
-        yield (1,) + rest
+        for v in _PRODUCT_DOMAIN:
+            yield (v,) + rest
 
 
 def prove_diamond_correlation(consumer, facts, dpc, base, index):

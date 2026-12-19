@@ -88,9 +88,13 @@ on:
       - '**'
       - '!split/**'
       - '!task/**'
+      # Updates to an open integration PR are qualified by that PR, once.
+      - '!integration/**'
     tags-ignore:
       - '**'
   pull_request:
+  merge_group:
+    types: [checks_requested]
   schedule:
     # Nightly FULL pkcs11-check on main (schedules run only on the default
     # branch): release-build plus the two FULL jobs; every other job skips.
@@ -108,14 +112,11 @@ on:
         default: false
 permissions:
   contents: read
-# One group per commit: push and pull_request runs on the same head SHA
-# share it, so the second cancels the first instead of doubling the
-# campaign. Manual dispatches (campaigns, FULL pkcs11-check) run in their
-# own group (run id), so a push to the same branch never cancels a
-# running FULL dispatch.
+# Keep exact-ref, synthetic merge, manual FULL and nightly runs isolated.
+# Integration branches run only on their PR event, not also on push.
 concurrency:
-  group: privileged-tests-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.head.sha || github.sha }}
-  cancel-in-progress: true
+  group: privileged-tests-${{ github.run_id }}
+  cancel-in-progress: false
 env:
   CI_TOOL_BPF_LINKER: 0.10.4
   CI_VNG_VERSION: "1.41"
@@ -2292,12 +2293,60 @@ jobs:
     needs: release-build
     runs-on: ubuntu-26.04
     if: github.event_name != 'schedule'
-    timeout-minutes: 45
+    # Budget the bounded FIPS step without stealing the existing browser budget.
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y libnss3-tools openssl opensc python3 python3-venv softhsm2
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y gcc libnss3-tools openssl opensc python3 python3-venv softhsm2
+      - name: Download the release observer
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release-inputs
+          path: ${{ runner.temp }}/release-inputs
+      - name: Qualify NSS FIPS observation on this host
+        id: nss_fips
+        if: ${{ (github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/dev/v')) && (github.event_name != 'workflow_dispatch' || inputs.pkcs11_check_full) }}
+        # Do not let a FIPS failure suppress the independent browsers. The
+        # explicit gate after both artifacts makes the final result red.
+        continue-on-error: true
+        timeout-minutes: 25
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          in="$RUNNER_TEMP/release-inputs"
+          (cd "$in" && sha256sum --status --check SHA256SUMS)
+          chmod +x "$in/p11scope" "$in/p11scope-discover"
+          observer_sha=$(sha256sum "$in/p11scope" | cut -d' ' -f1)
+          discover_sha=$(sha256sum "$in/p11scope-discover" | cut -d' ' -f1)
+          nss_version=$(dpkg-query -W -f='${Version}' libnss3)
+          softokn=$(dpkg-query -L libnss3 | awk '/\/libsoftokn3\.so$/ { print }')
+          if [[ "$softokn" == *$'\n'* || ! -f "$softokn" ]]; then
+            echo '::error::Expected one Ubuntu NSS Softoken module.'
+            exit 1
+          fi
+          private=$(mktemp -d "$RUNNER_TEMP/nss-fips.XXXXXXXX")
+          trap 'sudo -n rm -rf -- "$private"' EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          mkdir -m 700 "$private/out"
+          rc=0
+          if [ ! -r /sys/kernel/btf/vmlinux ]; then
+            rc=77
+          else
+            sudo -n env TMPDIR="$private" timeout --kill-after=15s 23m \
+              scripts/fips-double-count-cell.sh "$in/p11scope" "$private/out" \
+              >"$private/harness.log" 2>&1 || rc=$?
+          fi
+          sudo -n python3 -I scripts/ci/fips-ci-receipt.py "$private/out" "$rc" \
+            "$GITHUB_SHA" "$observer_sha" "$discover_sha" "$(uname -r)" "$nss_version" "$softokn" \
+            >"$RUNNER_TEMP/nss-fips-receipt.json" || {
+              echo '::error::NSS FIPS host observation did not qualify; see the safe receipt.'
+              exit 1
+            }
       - name: Install pinned Playwright and its browsers
         shell: bash
         run: |
@@ -2305,11 +2354,6 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/pw"
           "$RUNNER_TEMP/pw/bin/pip" install --quiet "playwright==$CI_PLAYWRIGHT_VERSION" "pyyaml==$CI_PYYAML_VERSION"
           "$RUNNER_TEMP/pw/bin/python" -m playwright install --with-deps chromium firefox
-      - name: Download the release observer
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: release-inputs
-          path: ${{ runner.temp }}/release-inputs
       - name: Run the browser cells (strict, typed)
         shell: bash
         run: |
@@ -2339,6 +2383,17 @@ jobs:
             ${{ runner.temp }}/browser-kf.json
           if-no-files-found: warn
           retention-days: 7
+      - name: Upload the safe FIPS receipt
+        if: ${{ !cancelled() && (steps.nss_fips.outcome == 'success' || steps.nss_fips.outcome == 'failure') }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: nss-fips-receipt
+          path: ${{ runner.temp }}/nss-fips-receipt.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Reject an unqualified NSS FIPS result
+        if: ${{ !cancelled() && (github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/dev/v')) && (github.event_name != 'workflow_dispatch' || inputs.pkcs11_check_full) && steps.nss_fips.outcome != 'success' }}
+        run: exit 1
   # Permanent container-image cell: the observer image built from this
   # commit's musl binary captures a SoftHSM workload on the runner host
   # and inside a second container (exact counts attributed to the right

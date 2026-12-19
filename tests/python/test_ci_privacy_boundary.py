@@ -244,7 +244,7 @@ def _parse_workflow(name):
 _PINNED_RUN_COUNTS = {
     ("upgrade-cells.yml", "package-v072"): 13,
     ("package-preview.yml", "package"): 14,
-    ("ci.yml", "scripts"): 105,
+    ("ci.yml", "scripts"): 109,
     ("ci.yml", "privileged-e2e"): 13,
     ("ci.yml", "release-preview"): 23,
 }
@@ -269,6 +269,7 @@ _PINNED_NAMED_STEPS = {
     }),
     ("ci.yml", "scripts"): frozenset({
         "Cache keys",
+        "Check CI routing, check names and exact-SHA deduplication",
         "Install packaged bpftool",
         "Reconstruct pinned dependency sources",
         "tests/python suites (help-drift, schema, residual gates, "

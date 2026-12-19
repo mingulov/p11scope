@@ -3,82 +3,10 @@
 //! split-from: src/discovery/inventory_coordinator.rs
 
 use super::*;
+#[path = "prearm_identity.rs"]
+mod prearm_identity;
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
-    /// Re-runs per-object held-fd checks on pre-arm watched objects and
-    /// publishes fresh `pinned_object_changed` brackets (R2-D1-8). Returns
-    /// the newly changed object ids (sticky: already-reported objects are
-    /// not returned again). A newly detected change also stages the run's
-    /// changed-identity gap: the global disclosure beside the per-module
-    /// bracket. An `fstat` failure records nothing here — the attach path's
-    /// global check is the backstop that surfaces it. Tests only: production
-    /// closes through `finish_prearm_watches`, which threads the unknown-stop
-    /// flag.
-    #[cfg(test)]
-    pub(crate) fn refresh_prearm_object_changes(
-        &mut self,
-    ) -> Vec<crate::discovery::identity::PinnedObjectId> {
-        self.refresh_prearm_object_changes_inner(false)
-    }
-
-    /// Terminal refresh under a possibly unknown stop: when `unknown_stop`
-    /// the detection ran in the blind tail after the stop, so the bracket
-    /// stays exact but the coverage end stays unknown.
-    pub(super) fn refresh_prearm_object_changes_inner(
-        &mut self,
-        unknown_stop: bool,
-    ) -> Vec<crate::discovery::identity::PinnedObjectId> {
-        let Some(prearm) = self.prearm.as_ref() else {
-            return Vec::new();
-        };
-        let ids: Vec<crate::discovery::identity::PinnedObjectId> =
-            self.prearm_state.watches().keys().copied().collect();
-        let mut newly = Vec::new();
-        let mut gap_reasons = Vec::new();
-        for id in ids {
-            match prearm.pins.check_object_unchanged(id) {
-                Ok(true) => {}
-                Ok(false) => {
-                    let bracket = prearm.pins.change_bracket(id);
-                    if let Some(watch) = self.prearm_state.get_mut(id) {
-                        let was_ended = watch.is_ended();
-                        match bracket {
-                            Some(bracket) if unknown_stop => {
-                                watch.note_object_changed_unknown_stop(bracket)
-                            }
-                            Some(bracket) => watch.note_object_changed(bracket),
-                            // Detected but the clock never yielded the
-                            // bounds: the end is still disclosed, only its
-                            // instants are not. Under an unknown stop the
-                            // terminal detection ran in the blind tail:
-                            // disclose the end, never a bound past it.
-                            None => watch.end(
-                                crate::render::PrearmWatchEnd::ObjectChanged,
-                                if unknown_stop {
-                                    None
-                                } else {
-                                    crate::attach::monotonic_ns()
-                                },
-                            ),
-                        }
-                        if !was_ended {
-                            newly.push(id);
-                            gap_reasons.push(Self::changed_prearm_gap_reason(&prearm.pins, id));
-                        }
-                    }
-                }
-                Err(_) => {}
-            }
-        }
-        for reason in gap_reasons {
-            self.note_scope_gap(
-                crate::discovery::inventory_attach_set::CHANGED_SUBJECT.to_string(),
-                reason,
-            );
-        }
-        newly
-    }
-
     /// Current declared-link facts per pre-armed object from the lane's own
     /// attach stamps: how the terminal close re-evaluates arming and link
     /// liveness. A missing stamp reads unlinked (partial attachment stays

@@ -5,6 +5,90 @@
 use super::*;
 
 #[test]
+fn selected_detail_after_bracket_nesting_uncertainty_is_interval_scoped() {
+    use crate::metrics::{LEGACY_UNKNOWN_NEST_SUPPRESSED, LEGACY_UNKNOWN_NEST_UNTRACKED};
+    use CloseBracketVerdict::{Matched, Mismatched};
+
+    let scene = stage_two_providers(test_pool());
+    let generation = NonZeroU64::new(BROAD_GENERATION).unwrap();
+    let mode = CounterMode::Counts;
+    let read = |kernel, at| {
+        scripted_read_with_signals(
+            &scene.pool,
+            &scene.plan,
+            generation,
+            mode,
+            &counts_for(&scene.plan, at, at),
+            window_of(at, at + 10),
+            CounterHealth::default(),
+            kernel,
+        )
+    };
+    let evidence = |nest_untracked, nest_suppressed, unknown_cells| KernelEvidence {
+        nest_untracked,
+        nest_suppressed,
+        unknown_cells,
+        ..Default::default()
+    };
+    let clean = evidence(0, 0, 0);
+    let prior = evidence(5, 0, 0);
+    let unread = evidence(0, 0, LEGACY_UNKNOWN_NEST_UNTRACKED);
+    let unread_split = evidence(0, 0, LEGACY_UNKNOWN_NEST_SUPPRESSED);
+    let mismatch = Mismatched("kernel");
+    for (before, after, expected) in [
+        (clean, evidence(1, 0, 0), mismatch),
+        (prior, evidence(6, 0, 0), mismatch),
+        (prior, evidence(4, 0, 0), mismatch),
+        (prior, prior, Matched),
+        (clean, evidence(0, 9, 0), Matched),
+        (prior, evidence(5, 9, 0), Matched),
+        (prior, evidence(6, 9, 0), mismatch),
+        (unread, clean, mismatch),
+        (clean, unread, mismatch),
+        (unread, unread, mismatch),
+        (unread_split, clean, mismatch),
+        (clean, unread_split, mismatch),
+    ] {
+        let mut brackets =
+            BroadBracketCollector::new(scene.plan.slots.len(), 0, scene.pool.reserver());
+        let mut seq = 0;
+        accept_before_bracket(
+            &mut brackets,
+            Ok(read(before, 10)),
+            &scene.plan,
+            generation,
+            &mut seq,
+        )
+        .expect("before installs the baseline");
+        assert_eq!(seq, 1);
+        let offered = read(after, 20);
+        let bracket = CloseBracket::new(SEQ_AFTER, mode, Some(&offered), before);
+        let verdict = verify_after_bracket(&bracket, generation, &scene.plan);
+        let accepted = accept_after_bracket(
+            &mut brackets,
+            Ok(offered),
+            &scene.plan,
+            mode,
+            generation,
+            &mut seq,
+        );
+        assert_eq!(verdict, expected, "{before:?} -> {after:?}");
+        let current = brackets.collector.current().unwrap().view().kernel;
+        if expected == Matched {
+            let AfterBracketAcceptance::Fresh(receipt) = accepted else {
+                panic!("expected a fresh receipt, got {accepted:?}");
+            };
+            assert_eq!((seq, receipt.seq, current), (2, 2, after));
+            assert_eq!(bracket_name(verdict), "matched");
+        } else {
+            assert_eq!(accepted, AfterBracketAcceptance::Mismatched("kernel"));
+            assert_eq!((seq, current), (1, before));
+            assert_eq!(bracket_name(verdict), "mismatched:kernel");
+        }
+    }
+}
+
+#[test]
 fn selected_detail_after_bracket_matches_unchanged_cumulative_loss() {
     // Unchanged cumulative counts bracket cleanly: the after read's
     // loss cells equal the before vector, so no loss happened

@@ -5,6 +5,160 @@
 use super::*;
 
 #[test]
+fn counter_kernel_failure_discloses_the_attempt_on_fresh_and_stale_rows() {
+    let (_file, plan, pins) = fixture();
+    let pool = SemanticResourcePool::reference_limit(32 * 1024 * 1024);
+    let mut capture = CounterCapture::new(CounterMode::Counts, LIMITS, pool.reserver());
+    let unknown = KernelEvidence {
+        unknown_cells: 0x3fff,
+        ..Default::default()
+    };
+    for (calls, failed, retained, status, failure) in [
+        (5, true, 5, "fresh", None),
+        (7, false, 7, "fresh", None),
+        (9, true, 7, "stale", Some("kernel_evidence")),
+        (11, false, 11, "fresh", None),
+    ] {
+        let kernel = if failed {
+            unknown
+        } else {
+            KernelEvidence {
+                nest_suppressed: calls,
+                ..Default::default()
+            }
+        };
+        let snapshot = capture.fresh_with(&plan, &pins, |plan, _, _, reserve| {
+            let mut read = read_with_health(
+                plan,
+                CounterMode::Counts,
+                1,
+                calls,
+                CounterHealth::default(),
+                kernel,
+                reserve,
+            );
+            read.set_gaps(CounterGaps {
+                kernel_failed: failed,
+                ..Default::default()
+            });
+            Ok(read)
+        });
+        let snapshot = CaptureSnapshot::from_counter(snapshot).unwrap();
+        assert_eq!(snapshot.reports()[0].calls, retained);
+        assert_eq!(snapshot.kernel_evidence(), kernel);
+        assert_eq!(snapshot.has_counter_gap(), failed);
+        let record = snapshot.counter_collection().unwrap();
+        assert_eq!(record["status"], status);
+        assert_eq!(record["failure"], serde_json::json!(failure));
+        let gaps = serde_json::json!({
+            "failed_slots": 0, "health_failed": false, "kernel_failed": true
+        });
+        assert_eq!(record.get("bank_gaps"), failed.then_some(&gaps));
+        let mut evidence = crate::render::tests::evidence();
+        evidence.verdict();
+        crate::render::apply_counter_snapshot(&mut evidence, &snapshot);
+        assert_eq!(
+            evidence.completeness,
+            if failed { "PARTIAL" } else { "COMPLETE" }
+        );
+    }
+}
+
+#[test]
+fn zero_snapshot_fallbacks_mark_both_nesting_cells_unknown() {
+    let mut fixture = ConsumerFixture::new();
+    let counter = fixture
+        .collection
+        .terminal_with(
+            &fixture.plan,
+            &fixture.pins,
+            false,
+            Ok(Some(())),
+            |(), _, _, _, _| Err(ReadStage::Rvs),
+            || unreachable!(),
+            std::num::NonZeroU64::new(1).unwrap(),
+            || anyhow::bail!("no terminal kernel sample"),
+        )
+        .unwrap();
+    let legacy = CaptureSnapshot::degraded_legacy("legacy_kernel", "no legacy sample".into());
+    for snapshot in [&counter, &legacy] {
+        assert_eq!(
+            snapshot.kernel_evidence(),
+            KernelEvidence {
+                unknown_cells: 0x3fff,
+                ..Default::default()
+            }
+        );
+        assert!(snapshot.reports().is_empty());
+        assert!(snapshot.counter_collection().is_none());
+    }
+    assert_eq!(counter.snapshot_failure(), Some("read_rvs"));
+    assert!(counter.legacy_collection().is_none());
+    let legacy = legacy.legacy_collection().unwrap();
+    let names = legacy["unknown_evidence"].as_array().unwrap();
+    assert_eq!(names.len(), 14);
+    assert_eq!(names[12], "nest_suppressed");
+    assert_eq!(names[13], "nest_untracked");
+}
+
+#[test]
+fn legacy_projection_preserves_unknown_nesting_in_both_lanes() {
+    let (_file, plan, pins) = fixture();
+    for (profile, internal_absent) in [(false, false), (true, false), (false, true), (true, true)] {
+        let kernel = KernelEvidence {
+            unknown_cells: 0x3001,
+            ..Default::default()
+        };
+        let slots = crate::metrics::LegacySlotGaps {
+            internal_absent,
+            ..Default::default()
+        };
+        let gaps = super::super::legacy_read::gaps(slots, &kernel, plan.slots.len() as u64);
+        assert_eq!(gaps.unknown_evidence, 0x3001);
+        assert_eq!(gaps.slots.unread_internal, u64::from(internal_absent));
+        let snapshot = CaptureCollection::new(None)
+            .terminal_with(
+                &plan,
+                &pins,
+                profile,
+                Ok(None::<()>),
+                |(), _, _, _, _| unreachable!(),
+                || Ok((Vec::new(), kernel, gaps)),
+                std::num::NonZeroU64::new(1).unwrap(),
+                || unreachable!(),
+            )
+            .unwrap();
+        // Only metrics excludes ring loss. Both lanes retain both nesting bits.
+        let mut names = vec!["nest_suppressed", "nest_untracked"];
+        if profile {
+            names.insert(0, "ring_loss");
+        }
+        assert_eq!(
+            snapshot.kernel_evidence().unknown_cells,
+            if profile { 0x3001 } else { 0x3000 }
+        );
+        assert!(snapshot.has_legacy_gap());
+        assert_eq!(
+            snapshot.legacy_collection().unwrap(),
+            serde_json::json!({
+                "unread_stats": 0,
+                "rv_failed": false,
+                "unread_internal": u64::from(internal_absent),
+                "unknown_evidence": names,
+            })
+        );
+        let mut evidence = crate::render::tests::evidence();
+        evidence.verdict();
+        crate::render::apply_legacy_gaps(&mut evidence, &snapshot);
+        assert_eq!(evidence.completeness, "PARTIAL");
+        assert_eq!(
+            evidence.gap_classes.observation.causes,
+            ["legacy_collection"]
+        );
+    }
+}
+
+#[test]
 fn counter_rv_lower_bound_renders_in_text_and_json_evidence() {
     use p11scope_ebpf_common::CounterMode;
     let mut fixture = ConsumerFixture::new();

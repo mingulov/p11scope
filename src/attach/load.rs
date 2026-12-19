@@ -3,6 +3,8 @@
 //! split-from: src/attach.rs
 
 use super::*;
+mod policy_map_names;
+pub(super) use policy_map_names::{PAIR_POLICY_MAP, STACK_GUARD_MAP, TAIL_POLICY_MAP};
 
 pub(super) const BPF_F_RDONLY_PROG: u32 = 1 << 7;
 
@@ -103,12 +105,6 @@ pub(super) const FEATURE_POLICY_MAPS: [(&str, ExactMapMetadata); 2] = [
         map_metadata(MapType::ProgramArray, 4, 4, 1, 0),
     ),
 ];
-
-pub(super) const TAIL_POLICY_MAP: &str = "TAIL_CALLS";
-
-pub(super) const STACK_GUARD_MAP: &str = "STACK_GUARD";
-
-pub(super) const PAIR_POLICY_MAP: &str = "PAIR_CALLS";
 
 pub(super) const DEFAULT_PROGRAMS: [&str; 13] = [
     "p11_entry",
@@ -2201,6 +2197,8 @@ pub(super) fn load_capture_object_bytes_with_images(
     if let Some(slots) = stats_slots {
         loader.map_max_entries("STATS", slots);
         loader.map_max_entries("SLOT_COUNT_ONLY", slots);
+        loader.map_max_entries("SLOT_OBJECT", slots);
+        loader.map_max_entries("INTERNAL", slots);
     }
     // Journal sessions size the length stash by flag (spec §8.2);
     // objects without the map ignore the override.

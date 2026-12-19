@@ -5,6 +5,9 @@
 
 use super::*;
 
+#[path = "provider_bindings/operations.rs"]
+mod operations;
+
 struct ProviderScene {
     scene: AdmissionScene,
     modules: Vec<ModuleKey>,
@@ -150,201 +153,6 @@ impl ProviderScene {
         }
         fixture.scene.observe_entry();
         fixture
-    }
-
-    fn admit(
-        &mut self,
-        file: u32,
-    ) -> Result<
-        (),
-        crate::discovery::engine::inventory_coordinator::semantics::SemanticBindingRefusal,
-    > {
-        self.admit_as(file, file)
-    }
-
-    fn admit_as(
-        &mut self,
-        file: u32,
-        module_file: u32,
-    ) -> Result<
-        (),
-        crate::discovery::engine::inventory_coordinator::semantics::SemanticBindingRefusal,
-    > {
-        let caller = self.scene.caller();
-        let lane = self.scene.lane.as_mut().unwrap();
-        let candidate = self
-            .scene
-            .coordinator
-            .prepare_legacy_semantic_candidate(caller, lane.domain())
-            .expect("the real catalog retains original caller custody");
-        let slot = self.scene.h0.0.borrow().io.held.slot(file, "C_SignInit");
-        let prepared = lane
-            .prepare_caller_admission(
-                candidate.pin(),
-                slot,
-                &self.modules[module_file as usize],
-                |bytes| {
-                    self.last_copy_charge = Some(bytes);
-                    self.scene
-                        .coordinator
-                        .registry()
-                        .reserve_semantic_storage(bytes)
-                },
-            )
-            .expect("H0 accepts this original-custody file scan");
-        let (receipt, result) = self
-            .scene
-            .coordinator
-            .consume_semantic_admission(candidate, prepared, None);
-        lane.deliver_admission_receipt(receipt);
-        result
-    }
-
-    /// The original producer receipt is validated before the same owned
-    /// receipt reaches its normal finalizer; no receipt is constructed here.
-    fn refresh_coverage(&mut self, file: u32) -> crate::inventory_semantics::LaneCoverage {
-        let caller = self.scene.caller();
-        let lane = self.scene.lane.as_mut().unwrap();
-        let candidate = self
-            .scene
-            .coordinator
-            .prepare_legacy_semantic_candidate(caller, lane.domain())
-            .unwrap();
-        let slot = self.scene.h0.0.borrow().io.held.slot(file, "C_SignInit");
-        let prepared = lane
-            .prepare_caller_admission(
-                candidate.pin(),
-                slot,
-                &self.modules[file as usize],
-                |bytes| {
-                    self.scene
-                        .coordinator
-                        .registry()
-                        .reserve_semantic_storage(bytes)
-                },
-            )
-            .unwrap();
-        let (receipt, result) = self
-            .scene
-            .coordinator
-            .consume_semantic_admission(candidate, prepared, None);
-        result.unwrap();
-        let mut report = TickReport::default();
-        let coverage = lane
-            .validate_current(&receipt, &mut report)
-            .expect("the original fresh H0 receipt validates");
-        assert!(
-            report.into_parts().0.is_empty(),
-            "healthy validation produces no refusal"
-        );
-        lane.deliver_admission_receipt(receipt);
-        coverage
-    }
-
-    fn record_for(
-        &self,
-        file: u32,
-    ) -> (
-        crate::discovery::caller_registry::instance_input::RegistryInstanceId,
-        crate::discovery::caller_registry::instance_input::InstanceLifecycle,
-    ) {
-        let registry = self.scene.coordinator.registry();
-        let module = registry
-            .module_id_for(&self.modules[file as usize])
-            .unwrap();
-        let records: Vec<_> = registry
-            .instances()
-            .filter(|record| record.module == module)
-            .collect();
-        assert_eq!(records.len(), 1);
-        (records[0].id, records[0].state)
-    }
-
-    fn apply_invalidations(
-        &mut self,
-        scope: InvalidationScope,
-        fresh: &[crate::inventory_semantics::LaneCoverage],
-    ) -> (usize, usize) {
-        use crate::discovery::caller_registry::instance_input::finalize_invalidation;
-        let caller = self.scene.caller();
-        let domain = self.scene.lane.as_ref().unwrap().domain();
-        let (losses, retirements) = finalize_invalidation(
-            &scope,
-            Some(1000),
-            domain,
-            self.scene.coordinator.semantic_bindings().get(caller),
-            fresh,
-        )
-        .unwrap();
-        let counts = (losses.len(), retirements.len());
-        let registry = self.scene.coordinator.registry_mut();
-        for loss in losses {
-            registry.note_instance_semantic_loss(loss);
-        }
-        for retirement in retirements {
-            registry.retire_instance(retirement);
-        }
-        registry.publish();
-        counts
-    }
-
-    fn pin(&self) -> Arc<PidPin> {
-        self.scene
-            .coordinator
-            .semantic_bindings()
-            .get(self.scene.caller())
-            .unwrap()
-            .pin()
-    }
-
-    fn publish(&mut self) {
-        let targets = self
-            .scene
-            .coordinator
-            .semantic_bindings_mut()
-            .bindings_for_tick();
-        assert_eq!(
-            targets.len(),
-            1,
-            "one process target, regardless of provider count"
-        );
-        let lane = self.scene.lane.as_mut().unwrap();
-        let batch = lane.tick(targets).unwrap();
-        self.scene.coordinator.stage_semantic_batch(batch);
-        self.scene
-            .coordinator
-            .commit_batch_with_semantics(false, Some(lane))
-            .unwrap();
-    }
-
-    fn enqueue(&mut self, file: u32, function: &str, mechanism: u64, rv: u64) {
-        self.scene.h0.0.borrow_mut().io.held.enqueue(
-            self.scene.child.id(),
-            file,
-            function,
-            mechanism,
-            rv,
-        );
-    }
-
-    fn summary(&self, file: usize) -> (u64, u64, u64, u64) {
-        let registry = self.scene.coordinator.registry();
-        let module = registry.module_id_for(&self.modules[file]).unwrap();
-        let rows: Vec<_> = registry
-            .instance_semantic_edges()
-            .filter(|row| row.module == module)
-            .collect();
-        assert_eq!(rows.len(), 1, "one owned router instance for this provider");
-        let semantics = rows[0]
-            .semantics
-            .as_ref()
-            .expect("provider has its own reducer");
-        (
-            rows[0].api_returns.unwrap(),
-            semantics.started(),
-            semantics.completed(),
-            semantics.failed(),
-        )
     }
 }
 
@@ -958,4 +766,174 @@ fn prepared_provider_b_retirement_refuses_other_provider_fresh_coverage() {
     fixture.enqueue(a, "C_Sign", 0, 0);
     fixture.publish();
     assert_eq!(fixture.summary(a as usize), (2, 1, 1, 0));
+}
+
+#[test]
+fn birth_owner_stashed_refresh_cannot_spend_older_call_on_new_raw() {
+    use crate::inventory_semantics::{
+        RefreshReceiptStash, stash_refresh_report, tick_collected_with_stash_merge,
+    };
+    use crate::semantic_capture::tests::JointBirthHarness;
+
+    let mut h = JointBirthHarness::new();
+    h.push_ordinary(ImageIdentity::default());
+    let mut older = h.collect();
+    let older_origin = older.h0_identity();
+    let (_report, admitted) = h.route(&mut older);
+    older.classify_ordinary(&admitted).unwrap();
+    h.ingest(older, &admitted);
+
+    let image = h.io.current_image;
+    let (slot, endpoint) = h.fixture.endpoint_for("C_GetSessionInfo");
+    h.capture
+        .router
+        .note_routed_call(image, endpoint.file_slot, Some(older_origin));
+    h.capture.router.mark_admitted(image, endpoint.file_slot);
+
+    h.push_ordinary(ImageIdentity::default());
+    let mut current = h.collect();
+    let origin = current.h0_identity();
+    assert!(origin != older_origin);
+    let pin = h.io.pin.clone();
+    let mut refresh = h
+        .capture
+        .refresh_collected_with(&mut h.io, pin, slot, &mut current, &h.adapter, &h.producers)
+        .unwrap();
+    assert_eq!(refresh.observations, [ObserveOutcome::AdmittedFirst]);
+    assert_eq!(refresh.current().len(), 1);
+    let stashed_birth = refresh.current()[0].birth_quantum().is_some();
+    let mut stash = RefreshReceiptStash::new();
+    assert_eq!(stash_refresh_report(&mut stash, &mut refresh).1, 0);
+    let (merged, shed) = tick_collected_with_stash_merge(&mut h.capture, &mut stash, |capture| {
+        capture.tick_collected_with(&mut h.io, &mut current)
+    })
+    .unwrap();
+    assert_eq!(shed, 0);
+    assert_eq!(merged.calls().count(), 1);
+    assert_eq!(
+        merged.current().len(),
+        2,
+        "fresh and stashed physical scans both survive"
+    );
+    assert_eq!(
+        merged.current()[0].instances(),
+        merged.current()[1].instances()
+    );
+    assert_eq!(
+        (
+            stashed_birth,
+            merged
+                .current()
+                .iter()
+                .filter(|r| r.birth_quantum() == Some(origin))
+                .count()
+        ),
+        (false, 1),
+        "only the collected tick with the exact original can form a birth"
+    );
+}
+
+#[test]
+fn birth_owner_same_raw_poll_keeps_first_at_unchanged_epoch_and_allows_local_remint() {
+    birth_owner_same_raw_poll_case(true);
+}
+
+#[test]
+fn birth_owner_same_raw_same_router_global_drift_does_not_make_old_proof_current() {
+    birth_owner_same_raw_poll_case(false);
+}
+
+fn birth_owner_same_raw_poll_case(local_change: bool) {
+    use crate::semantic_capture::tests::JointBirthHarness;
+
+    let mut h = JointBirthHarness::new();
+    h.io.storage_null = Some(0);
+    let one = h.ordinary(ImageIdentity::default());
+    let mut next = one;
+    if local_change {
+        next.continuity.entry_stamp.epoch += 1;
+        next.continuity.return_stamp.epoch += 1;
+    } else {
+        next.continuity.entry_stamp.global += 1;
+        next.continuity.return_stamp.global += 1;
+    }
+    for event in [&one, &next] {
+        h.drain
+            .source_mut()
+            .push_record(crate::events::record_bytes(event));
+    }
+    let mut raw = h.collect();
+    let origin = raw.h0_identity();
+    let first = h.capture.tick_collected_with(&mut h.io, &mut raw).unwrap();
+    assert_eq!(
+        first.calls().map(RoutedCall::position).collect::<Vec<_>>(),
+        [Some(1)]
+    );
+    assert_eq!(
+        first.awaiting_floor(),
+        Some(2),
+        "the newer epoch is genuinely waiting"
+    );
+    assert_eq!(first.current().len(), 1);
+    assert!(first.current()[0].birth_quantum() == Some(origin));
+
+    let preserved = h.capture.tick_collected_with(&mut h.io, &mut raw).unwrap();
+    assert_eq!(preserved.awaiting_floor(), Some(2));
+    assert_eq!(preserved.calls().count(), 0);
+    assert_eq!(
+        preserved.current().len(),
+        1,
+        "physically accepted repeat scan"
+    );
+    assert_eq!(
+        first.current()[0].instances(),
+        preserved.current()[0].instances()
+    );
+    assert!(
+        preserved.current()[0].birth_quantum().is_none(),
+        "no second birth on an unchanged poll"
+    );
+
+    // A changed accepted scan is not replaced by the old proof.
+    if local_change {
+        h.io.local += 1;
+    } else {
+        h.io.global += 1;
+    }
+    let changed = h.capture.tick_collected_with(&mut h.io, &mut raw).unwrap();
+    assert_eq!(
+        changed
+            .calls()
+            .map(RoutedCall::position)
+            .collect::<Vec<_>>(),
+        [Some(2)]
+    );
+    assert_eq!(changed.awaiting_floor(), None);
+    assert_eq!(changed.current().len(), 1);
+    assert_ne!(first.current()[0].epochs, changed.current()[0].epochs);
+    if local_change {
+        assert_ne!(
+            first.current()[0].instances(),
+            changed.current()[0].instances()
+        );
+    } else {
+        assert_eq!(
+            first.current()[0].instances(),
+            changed.current()[0].instances(),
+            "a global-only unchanged mapping keeps the same router"
+        );
+        assert!(
+            changed.current()[0].birth_quantum() == Some(origin),
+            "different live proof is not silently discarded at the producer merely because its router is equal"
+        );
+        // This is a genuine conflict, not an equivalent poll. The older
+        // physical receipt below cannot confer current native authority.
+    }
+    let mut native_audit = TickReport::default();
+    assert!(
+        h.capture
+            .validate_current_with(&mut h.io, &first.current()[0], &mut native_audit)
+            .is_err(),
+        "same router or raw identity cannot make the earlier lifecycle proof current"
+    );
 }

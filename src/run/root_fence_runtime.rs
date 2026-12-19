@@ -257,6 +257,7 @@ fn document(
             ring_bytes: resolve_ring_bytes(None),
             drain_interval_ms: PROFILE_CADENCE.as_millis() as u64,
         },
+        false,
     );
     let actual = state.sessions();
     ensure!(
@@ -327,6 +328,7 @@ fn scenario(
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     };
     let view = ProcessView::open(ProcessViewId(0), pid).map_err(anyhow::Error::msg)?;
     let engine = Engine::discover(&args, &scope, Some(view))?;

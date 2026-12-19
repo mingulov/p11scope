@@ -4,7 +4,8 @@
 
 Source repository: `https://github.com/mingulov/scopebase`
 Pinned commit: `06989968b3574186718eadccee51fb2f970e8033`
-Source license: Apache-2.0 (`LICENSE-APACHE` at the pinned commit;
+Source license: Apache-2.0 ([upstream license file at the pinned
+commit](https://api.github.com/repos/mingulov/scopebase/git/blobs/d645695673349e3947e8e5ae42332d0ac3164cd7);
 reuse inside GPL-3.0-or-later is allowed).
 
 ## What is imported

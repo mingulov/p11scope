@@ -6,115 +6,37 @@ use super::counter_collector::{
     CounterCell, CounterField, CounterGaps, CounterHealth, CounterIssue, CounterLimits,
     CounterRead, CounterRow, ReadReservation, ReadStage, ReadWindow,
 };
-use super::{KernelControl, KernelEvidence, saturating_total};
+use super::{KernelControl, KernelEvidence, derive_nest_untracked, saturating_total};
 use crate::attach::Session;
 use crate::plan::{AttachPlan, Slot};
 use crate::semantics_edge::resources::{OWNED_ALLOCATION_PADDING, SemanticResourceReserver};
 use aya::maps::{Array, Map, MapData, MapType, PerCpuArray, PerCpuHashMap};
 use p11scope_ebpf_common::{
     CallStart, CountStats, CounterMode, EVIDENCE_ABI_REFUSALS, EVIDENCE_CELLS,
-    EVIDENCE_CGROUP_SCOPE_FAILURES, EVIDENCE_RING_LOSS, EVIDENCE_RV_UPDATE_FAILURES,
-    EVIDENCE_SEMANTIC_CAPTURE_FAILURES, EVIDENCE_START_INSERT_FAILURES,
-    EVIDENCE_TEMPLATE_TAIL_FAILURES, EVIDENCE_UNMATCHED_RETURNS, EVIDENCE_UNREGISTERED_MECHANISMS,
-    IMAGE_IDENTITY_TICKET_LIMIT, ImageIdentityControl, RootAffiliationControl, RvKey, SlotStats,
-    StartKey, ThreadOwnerControl, TimestampStats,
+    EVIDENCE_CGROUP_SCOPE_FAILURES, EVIDENCE_NEST_SUPPRESSED, EVIDENCE_NEST_UNTRACKED,
+    EVIDENCE_RING_LOSS, EVIDENCE_RV_UPDATE_FAILURES, EVIDENCE_SEMANTIC_CAPTURE_FAILURES,
+    EVIDENCE_START_INSERT_FAILURES, EVIDENCE_TEMPLATE_TAIL_FAILURES, EVIDENCE_UNMATCHED_RETURNS,
+    EVIDENCE_UNREGISTERED_MECHANISMS, IMAGE_IDENTITY_TICKET_LIMIT, ImageIdentityControl,
+    RootAffiliationControl, RvKey, SlotStats, StartKey, ThreadOwnerControl, TimestampStats,
 };
 use std::mem::size_of;
 use std::num::NonZeroU64;
+
+#[cfg(test)]
+mod nest_evidence_tests;
+mod shape_cause;
+pub(super) use shape_cause::ReaderShapeCause;
 
 // These are the actual unselected artifact bounds, independent of the 8192
 // planning ceiling or any Detailed SMALL/WIDE configuration.
 const NATIVE_SLOTS: usize = 512;
 const NATIVE_RVS: usize = 4096;
 const NATIVE_STARTS: u32 = 16384;
+// Bank objects compile the whole bank slot universe for per-slot maps
+// the reader indexes directly (INTERNAL rides the slot, not a cell).
+const BANKED_SLOTS: u32 = 8192;
 
-/// The exact check behind a [`ReadStage::Shape`]. One variant per refusal
-/// origin, so diagnostics name the failing gate; the public refusal token
-/// stays undifferentiated. The shared map-shape helper takes the caller's
-/// variant, so each checked map keeps its own cause.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ReaderShapeCause {
-    BankInnerShape,
-    BindingAbsent,
-    CookieMapMissing,
-    CookieShape,
-    CookieView,
-    CpuCountMismatch,
-    CpuCountUnavailable,
-    DuplicateTargets,
-    EvidenceMapMissing,
-    EvidenceShape,
-    EvidenceView,
-    FaultShape,
-    HealthMapMissing,
-    HealthShape,
-    HealthView,
-    OwnerMapMissing,
-    OwnerShape,
-    OwnerView,
-    PlanLimitsMismatch,
-    PublishedIndexDuplicate,
-    PublishedIndexMissing,
-    RootMapMissing,
-    RootShape,
-    RootView,
-    RvKeysOverflow,
-    RvMapMissing,
-    RvShape,
-    RvView,
-    SnapshotModeMismatch,
-    StartsMapMissing,
-    StartsShape,
-    StatsMapMissing,
-    StatsShape,
-    StatsViewCounts,
-    StatsViewLatency,
-    StatsViewTimestamps,
-}
-
-impl ReaderShapeCause {
-    pub(super) const ALL: [Self; 36] = [
-        Self::BankInnerShape,
-        Self::BindingAbsent,
-        Self::CookieMapMissing,
-        Self::CookieShape,
-        Self::CookieView,
-        Self::CpuCountMismatch,
-        Self::CpuCountUnavailable,
-        Self::DuplicateTargets,
-        Self::EvidenceMapMissing,
-        Self::EvidenceShape,
-        Self::EvidenceView,
-        Self::FaultShape,
-        Self::HealthMapMissing,
-        Self::HealthShape,
-        Self::HealthView,
-        Self::OwnerMapMissing,
-        Self::OwnerShape,
-        Self::OwnerView,
-        Self::PlanLimitsMismatch,
-        Self::PublishedIndexDuplicate,
-        Self::PublishedIndexMissing,
-        Self::RootMapMissing,
-        Self::RootShape,
-        Self::RootView,
-        Self::RvKeysOverflow,
-        Self::RvMapMissing,
-        Self::RvShape,
-        Self::RvView,
-        Self::SnapshotModeMismatch,
-        Self::StartsMapMissing,
-        Self::StartsShape,
-        Self::StatsMapMissing,
-        Self::StatsShape,
-        Self::StatsViewCounts,
-        Self::StatsViewLatency,
-        Self::StatsViewTimestamps,
-    ];
-}
-
-/// Real Session identity only. A legacy Detailed/Inventory Session lacks the
-/// required counter health/shape and refuses; this adds no counter loader.
+/// Real Session identity only; legacy sessions refuse (no counter shape).
 #[allow(dead_code)] // Staged Session bridge; no counter loader/selector is active.
 pub(super) fn read(
     session: &Session,
@@ -123,7 +45,11 @@ pub(super) fn read(
     limits: CounterLimits,
     reserve: &SemanticResourceReserver,
 ) -> Result<CounterRead, ReadStage> {
-    let source = NativeSource::new(|name| session.ebpf.map(name), mode)?;
+    let source = NativeSource::new(
+        |name| session.ebpf.map(name),
+        mode,
+        session.slot_object_failures(),
+    )?;
     acquire(
         &source,
         session.counter_collection_generation(),
@@ -133,9 +59,7 @@ pub(super) fn read(
     )
 }
 
-/// Private bank bridge for every prepared counter mode. The view shares the
-/// original map handles and leases; creating a scrape opens no inner-map FD
-/// or new cursor.
+/// Private bank bridge for every prepared counter mode (shared handles).
 #[allow(dead_code)] // Private validated bank bridge; no public/runtime reader activation.
 pub(super) fn read_banked(
     session: &Session,
@@ -159,8 +83,7 @@ fn bank_read_stage(failure: crate::attach::counter_banks::BankRefusal) -> ReadSt
     }
 }
 
-/// Acquires fresh rows from the exact prepared native owner. Limits and
-/// reservation remain explicit inputs owned by the capture/admission caller.
+/// Acquires fresh rows from the exact prepared native owner.
 pub(super) fn read_bound(
     binding: crate::attach::counter_banks::CounterReaderBinding<'_>,
     plan: &AttachPlan,
@@ -181,7 +104,9 @@ pub(super) fn read_bound(
         CounterMode::Counts,
         binding.rv_keys(),
         binding.start_rows(),
+        BANKED_SLOTS,
         Some(binding.possible_cpus()),
+        session.slot_object_failures(),
     )?;
     let fault = session
         .ebpf
@@ -266,15 +191,15 @@ fn zero_row(
     match mode {
         CounterMode::Counts => {
             let zero = CountStats::default();
-            CounterRow::fold(slot, mode, [CounterCell::Counts(&zero)], rvs, limits)
+            CounterRow::fold(slot, mode, [CounterCell::Counts(&zero)], rvs, limits, 0)
         }
         CounterMode::Timestamps => {
             let zero = TimestampStats::default();
-            CounterRow::fold(slot, mode, [CounterCell::Timestamps(&zero)], rvs, limits)
+            CounterRow::fold(slot, mode, [CounterCell::Timestamps(&zero)], rvs, limits, 0)
         }
         CounterMode::Latency => {
             let zero = SlotStats::ZERO;
-            CounterRow::fold(slot, mode, [CounterCell::Latency(&zero)], rvs, limits)
+            CounterRow::fold(slot, mode, [CounterCell::Latency(&zero)], rvs, limits, 0)
         }
     }
 }
@@ -439,24 +364,16 @@ fn acquire(
         Ok(kernel) => kernel,
         Err(_) => {
             gaps.kernel_failed = true;
-            KernelEvidence {
-                unknown_cells: super::LEGACY_UNKNOWN_RING_LOSS
-                    | super::LEGACY_UNKNOWN_START_INSERT
-                    | super::LEGACY_UNKNOWN_UNMATCHED_RETURNS
-                    | super::LEGACY_UNKNOWN_RV_UPDATES
-                    | super::LEGACY_UNKNOWN_CGROUP_SCOPE
-                    | super::LEGACY_UNKNOWN_SEMANTIC_CAPTURE
-                    | super::LEGACY_UNKNOWN_TEMPLATE_TAIL
-                    | super::LEGACY_UNKNOWN_UNREGISTERED_MECHANISMS
-                    | super::LEGACY_UNKNOWN_ABI_REFUSALS
-                    | super::LEGACY_UNKNOWN_OWNER
-                    | super::LEGACY_UNKNOWN_COOKIE
-                    | super::LEGACY_UNKNOWN_ROOT,
-                ..KernelEvidence::default()
-            }
+            KernelEvidence::unknown()
         }
     };
     let rows = source.routing()?.map_or(rows, Err);
+    // The bank writes the sticky RV fault bit before bumping the shared
+    // evidence cell, but those are separate map writes; userspace samples
+    // the cell in kernel() above and the bit here. A bit-only sample is
+    // therefore a possible write-window read, never clean evidence: the
+    // bit alone must close the RV table as unproven. The pairing is a
+    // logical/quiescent invariant, not an atomic snapshot.
     // An RV-only fault is not a routing failure: the endpoint counts stay
     // exact while the RV table is a lower bound, published as such.
     let rv_lower_bound = source.rv_exhausted()?;
@@ -488,9 +405,12 @@ struct NativeSource<'a> {
     rvs: PerCpuHashMap<&'a MapData, RvKey, u64>,
     health: PerCpuArray<&'a MapData, u64>,
     evidence: PerCpuArray<&'a MapData, u64>,
+    internal: PerCpuArray<&'a MapData, u64>,
     owner: Array<&'a MapData, ThreadOwnerControl>,
     cookie: Array<&'a MapData, ImageIdentityControl>,
     root: Array<&'a MapData, RootAffiliationControl>,
+    /// Session-retained publication failures, derived at read time.
+    publication_failures: u64,
 }
 
 struct BankedSource<'a> {
@@ -552,8 +472,7 @@ impl CounterSource for BankedSource<'_> {
             .view
             .routing(self.ebpf, self.plan, self.objects)
             .map_err(|_| ReadStage::BankRouting)?;
-        // This additional sticky native map is always sampled, independently
-        // of ordinary counter health and all KernelEvidence/control cells.
+        // Sticky fault map, sampled independently of health/evidence.
         let values = self.fault.get(&0, 0).map_err(|_| ReadStage::Health)?;
         self.native.cpu_count(values.len(), ReadStage::Health)?;
         let bits = values.iter().fold(0u64, |bits, &value| bits | value);
@@ -596,6 +515,7 @@ impl CounterSource for BankedSource<'_> {
             ReaderShapeCause::BankInnerShape,
         )?;
         let rvs = || rvs.iter().copied();
+        let internal = self.native.internal_total(slot)?;
         Ok(match mode {
             CounterMode::Counts => {
                 let stats: PerCpuArray<_, CountStats> =
@@ -608,6 +528,7 @@ impl CounterSource for BankedSource<'_> {
                     values.iter().map(CounterCell::Counts),
                     rvs(),
                     limits,
+                    internal,
                 )
             }
             CounterMode::Timestamps => {
@@ -621,6 +542,7 @@ impl CounterSource for BankedSource<'_> {
                     values.iter().map(CounterCell::Timestamps),
                     rvs(),
                     limits,
+                    internal,
                 )
             }
             CounterMode::Latency => {
@@ -634,6 +556,7 @@ impl CounterSource for BankedSource<'_> {
                     values.iter().map(CounterCell::Latency),
                     rvs(),
                     limits,
+                    internal,
                 )
             }
         })
@@ -684,18 +607,34 @@ fn stats_view_shape(_mode: CounterMode, stats_shape: CounterMode) -> CounterMode
 }
 
 impl<'a> NativeSource<'a> {
-    fn new(lookup: impl Fn(&str) -> Option<&'a Map>, mode: CounterMode) -> Result<Self, ReadStage> {
+    fn new(
+        lookup: impl Fn(&str) -> Option<&'a Map>,
+        mode: CounterMode,
+        publication_failures: u64,
+    ) -> Result<Self, ReadStage> {
         // Fixed native artifacts carry a per-mode STATS template.
-        Self::with_bounds(lookup, mode, mode, NATIVE_RVS, NATIVE_STARTS, None)
+        Self::with_bounds(
+            lookup,
+            mode,
+            mode,
+            NATIVE_RVS,
+            NATIVE_STARTS,
+            NATIVE_SLOTS as u32,
+            None,
+            publication_failures,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)] // The fixed artifact bounds plus the retained failures, one checked constructor.
     fn with_bounds(
         lookup: impl Fn(&str) -> Option<&'a Map>,
         mode: CounterMode,
         stats_shape: CounterMode,
         rv_keys: usize,
         start_rows: u32,
+        internal_slots: u32,
         expected_cpus: Option<usize>,
+        publication_failures: u64,
     ) -> Result<Self, ReadStage> {
         let stats = lookup("STATS").ok_or(ReadStage::Shape(ReaderShapeCause::StatsMapMissing))?;
         let rvs = lookup("RV_COUNTS").ok_or(ReadStage::Shape(ReaderShapeCause::RvMapMissing))?;
@@ -704,6 +643,8 @@ impl<'a> NativeSource<'a> {
             lookup("COUNTER_HEALTH").ok_or(ReadStage::Shape(ReaderShapeCause::HealthMapMissing))?;
         let evidence =
             lookup("EVIDENCE").ok_or(ReadStage::Shape(ReaderShapeCause::EvidenceMapMissing))?;
+        let internal =
+            lookup("INTERNAL").ok_or(ReadStage::Shape(ReaderShapeCause::InternalMapMissing))?;
         let owner =
             lookup("OWNER_CTL").ok_or(ReadStage::Shape(ReaderShapeCause::OwnerMapMissing))?;
         let cookie =
@@ -749,6 +690,14 @@ impl<'a> NativeSource<'a> {
             8,
             EVIDENCE_CELLS,
             ReaderShapeCause::EvidenceShape,
+        )?;
+        shape(
+            internal,
+            MapType::PerCpuArray,
+            4,
+            8,
+            internal_slots,
+            ReaderShapeCause::InternalShape,
         )?;
         shape(
             owner,
@@ -802,12 +751,15 @@ impl<'a> NativeSource<'a> {
                 .map_err(|_| ReadStage::Shape(ReaderShapeCause::HealthView))?,
             evidence: PerCpuArray::try_from(evidence)
                 .map_err(|_| ReadStage::Shape(ReaderShapeCause::EvidenceView))?,
+            internal: PerCpuArray::try_from(internal)
+                .map_err(|_| ReadStage::Shape(ReaderShapeCause::InternalView))?,
             owner: Array::try_from(owner)
                 .map_err(|_| ReadStage::Shape(ReaderShapeCause::OwnerView))?,
             cookie: Array::try_from(cookie)
                 .map_err(|_| ReadStage::Shape(ReaderShapeCause::CookieView))?,
             root: Array::try_from(root)
                 .map_err(|_| ReadStage::Shape(ReaderShapeCause::RootView))?,
+            publication_failures,
         })
     }
 
@@ -817,6 +769,16 @@ impl<'a> NativeSource<'a> {
         } else {
             Err(stage)
         }
+    }
+
+    /// One slot's suppressed-firing total across CPUs (saturating).
+    fn internal_total(&self, slot: &Slot) -> Result<u64, ReadStage> {
+        let values = self
+            .internal
+            .get(&slot.index, 0)
+            .map_err(|_| ReadStage::Stats)?;
+        self.cpu_count(values.len(), ReadStage::Stats)?;
+        Ok(saturating_total(values.iter().copied()))
     }
 }
 
@@ -846,6 +808,7 @@ impl CounterSource for NativeSource<'_> {
         limits: CounterLimits,
     ) -> Result<Result<CounterRow, CounterIssue>, ReadStage> {
         let rvs = || rvs.iter().copied();
+        let internal = self.internal_total(slot)?;
         Ok(match &self.stats {
             NativeStats::Counts(stats) => {
                 let values = stats.get(&slot.index, 0).map_err(|_| ReadStage::Stats)?;
@@ -856,6 +819,7 @@ impl CounterSource for NativeSource<'_> {
                     values.iter().map(CounterCell::Counts),
                     rvs(),
                     limits,
+                    internal,
                 )
             }
             NativeStats::Timestamps(stats) => {
@@ -867,6 +831,7 @@ impl CounterSource for NativeSource<'_> {
                     values.iter().map(CounterCell::Timestamps),
                     rvs(),
                     limits,
+                    internal,
                 )
             }
             NativeStats::Latency(stats) => {
@@ -878,6 +843,7 @@ impl CounterSource for NativeSource<'_> {
                     values.iter().map(CounterCell::Latency),
                     rvs(),
                     limits,
+                    internal,
                 )
             }
         })
@@ -929,6 +895,11 @@ impl CounterSource for NativeSource<'_> {
             template_tail_failures: read(EVIDENCE_TEMPLATE_TAIL_FAILURES)?,
             unregistered_mechanisms: read(EVIDENCE_UNREGISTERED_MECHANISMS)?,
             abi_refusals: read(EVIDENCE_ABI_REFUSALS)?,
+            nest_suppressed: read(EVIDENCE_NEST_SUPPRESSED)?,
+            nest_untracked: derive_nest_untracked(
+                read(EVIDENCE_NEST_UNTRACKED)?,
+                self.publication_failures,
+            ),
             control: KernelControl::from_cells(Some(owner), Some(cookie), Some(root)),
             unknown_cells: 0,
         })
@@ -1010,7 +981,7 @@ mod tests {
         }
         assert_eq!(
             ReaderShapeCause::ALL.len(),
-            36,
+            39,
             "every new cause variant must join ALL"
         );
     }
@@ -1213,6 +1184,7 @@ mod tests {
                         cells.iter().map(CounterCell::Counts),
                         rvs(),
                         limits,
+                        0,
                     )
                 }
                 CounterMode::Timestamps => {
@@ -1232,6 +1204,7 @@ mod tests {
                         cells.iter().map(CounterCell::Timestamps),
                         rvs(),
                         limits,
+                        0,
                     )
                 }
                 CounterMode::Latency => CounterRow::fold(
@@ -1240,6 +1213,7 @@ mod tests {
                     values.iter().map(CounterCell::Latency),
                     rvs(),
                     limits,
+                    0,
                 ),
             })
         }
@@ -2414,7 +2388,19 @@ mod tests {
                 "COUNTER_HEALTH",
                 native_map(BPF_MAP_TYPE_PERCPU_ARRAY, 4, 8, 2),
             ),
-            ("EVIDENCE", native_map(BPF_MAP_TYPE_PERCPU_ARRAY, 4, 8, 11)),
+            (
+                "EVIDENCE",
+                native_map(
+                    BPF_MAP_TYPE_PERCPU_ARRAY,
+                    4,
+                    8,
+                    p11scope_ebpf_common::EVIDENCE_CELLS,
+                ),
+            ),
+            (
+                "INTERNAL",
+                native_map(BPF_MAP_TYPE_PERCPU_ARRAY, 4, 8, NATIVE_SLOTS as u32),
+            ),
             ("OWNER_CTL", native_map(BPF_MAP_TYPE_ARRAY, 4, 56, 1)),
             ("COOKIE_CTL", native_map(BPF_MAP_TYPE_ARRAY, 4, 40, 1)),
             ("ROOT_CTL", native_map(BPF_MAP_TYPE_ARRAY, 4, 64, 1)),
@@ -2557,7 +2543,7 @@ mod tests {
             let mut maps = native_maps(mode);
             write_native(&mut maps, mode, false);
             let mut collector = CounterCollector::new(LIMITS, pool.reserver());
-            let source = NativeSource::new(|name| maps.get(name), mode).unwrap();
+            let source = NativeSource::new(|name| maps.get(name), mode, 0).unwrap();
             assert_eq!(
                 collector.observe(acquire(
                     &source,
@@ -2569,7 +2555,7 @@ mod tests {
                 CounterObservation::Initial
             );
             write_native(&mut maps, mode, true);
-            let source = NativeSource::new(|name| maps.get(name), mode).unwrap();
+            let source = NativeSource::new(|name| maps.get(name), mode, 0).unwrap();
             match collector.observe(acquire(
                 &source,
                 NonZeroU64::new(7).unwrap(),
@@ -2640,6 +2626,7 @@ mod tests {
             "START",
             "COUNTER_HEALTH",
             "EVIDENCE",
+            "INTERNAL",
             "OWNER_CTL",
             "COOKIE_CTL",
             "ROOT_CTL",
@@ -2651,19 +2638,20 @@ mod tests {
                 "START" => ReaderShapeCause::StartsMapMissing,
                 "COUNTER_HEALTH" => ReaderShapeCause::HealthMapMissing,
                 "EVIDENCE" => ReaderShapeCause::EvidenceMapMissing,
+                "INTERNAL" => ReaderShapeCause::InternalMapMissing,
                 "OWNER_CTL" => ReaderShapeCause::OwnerMapMissing,
                 "COOKIE_CTL" => ReaderShapeCause::CookieMapMissing,
                 _ => ReaderShapeCause::RootMapMissing,
             };
             assert_eq!(
-                NativeSource::new(|name| maps.get(name), CounterMode::Counts).err(),
+                NativeSource::new(|name| maps.get(name), CounterMode::Counts, 0).err(),
                 Some(ReadStage::Shape(expected)),
                 "missing {name}"
             );
             maps.insert(name, removed);
         }
         assert_eq!(
-            NativeSource::new(|name| maps.get(name), CounterMode::Latency).err(),
+            NativeSource::new(|name| maps.get(name), CounterMode::Latency, 0).err(),
             Some(ReadStage::Shape(ReaderShapeCause::StatsShape))
         );
         for (name, kind, key_bytes, value_bytes, capacity) in [
@@ -2690,7 +2678,7 @@ mod tests {
                 _ => ReaderShapeCause::OwnerShape,
             };
             assert_eq!(
-                NativeSource::new(|name| maps.get(name), CounterMode::Counts).err(),
+                NativeSource::new(|name| maps.get(name), CounterMode::Counts, 0).err(),
                 Some(ReadStage::Shape(expected)),
                 "wrong {name}"
             );
@@ -2710,7 +2698,9 @@ mod tests {
                     CounterMode::Counts,
                     4096,
                     16384,
+                    NATIVE_SLOTS as u32,
                     None,
+                    0,
                 )
                 .is_ok(),
                 "{mode:?} banked read over the legacy aggregate"
@@ -2724,7 +2714,9 @@ mod tests {
                 CounterMode::Timestamps,
                 4096,
                 16384,
+                NATIVE_SLOTS as u32,
                 None,
+                0,
             )
             .err(),
             Some(ReadStage::Shape(ReaderShapeCause::StatsShape))
@@ -2738,7 +2730,7 @@ mod tests {
                 .set(index, native_pair_values([0, 1], 0), 0)
                 .unwrap();
             let pool = test_pool();
-            let source = NativeSource::new(|name| maps.get(name), CounterMode::Counts).unwrap();
+            let source = NativeSource::new(|name| maps.get(name), CounterMode::Counts, 0).unwrap();
             let mut collector = CounterCollector::new(LIMITS, pool.reserver());
             assert_eq!(
                 collector.observe(acquire(
@@ -2754,7 +2746,7 @@ mod tests {
                 .unwrap()
                 .set(index, native_values(0, 0), 0)
                 .unwrap();
-            let source = NativeSource::new(|name| maps.get(name), CounterMode::Counts).unwrap();
+            let source = NativeSource::new(|name| maps.get(name), CounterMode::Counts, 0).unwrap();
             assert_eq!(
                 collector.observe(acquire(
                     &source,
@@ -2814,7 +2806,7 @@ mod tests {
                     .unwrap();
             }
             let pool = test_pool();
-            let source = NativeSource::new(|name| maps.get(name), CounterMode::Counts).unwrap();
+            let source = NativeSource::new(|name| maps.get(name), CounterMode::Counts, 0).unwrap();
             assert_eq!(
                 CounterCollector::new(LIMITS, pool.reserver()).observe(acquire(
                     &source,
@@ -4103,8 +4095,8 @@ mod tests {
         let last_stats = first.stats.remove(&1).unwrap();
         first.stats.insert(2, last_stats);
         first.rvs.push((key(2, 0x1_0000_0204), [1, 0]));
-        // The kernel always sets the RV bit together with its loss cell;
-        // no test models one without the other.
+        // The quiescent kernel pairing carries the RV bit and its loss
+        // cell together; the bit-only write-window read is pinned below.
         first.fault_bits = BANK_RV_FAULT;
         first.kernel.rv_update_failures = 1;
         first.published = Some(snapshot);
@@ -4164,6 +4156,37 @@ mod tests {
             }
             other => panic!("exhaustion must not stop existing keys: {other:?}"),
         }
+    }
+
+    #[test]
+    fn counter_rv_fault_bit_without_loss_cell_is_unproven() {
+        use crate::attach::counter_banks::BANK_RV_FAULT;
+        let limits = CounterLimits {
+            rows: 3,
+            rv_keys: 12,
+        };
+        let generation = NonZeroU64::new(41).unwrap();
+        let (_dir, history, snapshot, pool) =
+            crate::attach::counter_banks::tests::growth_snapshot_fixture(false);
+        let mut source = Scripted::sample(CounterMode::Counts, false);
+        let last_stats = source.stats.remove(&1).unwrap();
+        source.stats.insert(2, last_stats);
+        source.fault_bits = BANK_RV_FAULT;
+        source.published = Some(snapshot);
+        assert_eq!(
+            source.kernel.rv_update_failures, 0,
+            "this read shows the bit before its separately written loss cell"
+        );
+        let read = acquire(&source, generation, &history, limits, &pool.reserver()).unwrap();
+        assert!(
+            read.view().rows.is_ok(),
+            "the bit-only write-window read must not void endpoint rows"
+        );
+        assert_eq!(read.view().kernel.rv_update_failures, 0);
+        assert!(
+            read.view().rv_lower_bound,
+            "the bit alone closes the RV table as unproven, never clean"
+        );
     }
 
     #[test]
@@ -6318,49 +6341,7 @@ mod tests {
         drop(engine);
     }
 
-    /// Guard removing a CLI cell's `-o` report on success, so TMPDIR
-    /// keeps no scratch. On panic the report stays and its path plus a
-    /// bounded tail print, so the failure carries its evidence.
-    struct RemoveReportOnDrop(std::path::PathBuf);
-
-    impl Drop for RemoveReportOnDrop {
-        fn drop(&mut self) {
-            if std::thread::panicking() {
-                eprintln!("counter CLI evidence kept at {}", self.0.display());
-                for line in report_tail(&self.0) {
-                    eprintln!("counter CLI report: {line}");
-                }
-                return;
-            }
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-
-    /// Bounded report tail for failure evidence: the last 40 lines
-    /// within 8 KiB.
-    fn report_tail(path: &std::path::Path) -> Vec<String> {
-        const MAX_LINES: usize = 40;
-        const MAX_BYTES: usize = 8192;
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(error) => return vec![format!("<report unreadable: {error}>")],
-        };
-        let mut lines: Vec<&str> = text.lines().collect();
-        if lines.len() > MAX_LINES {
-            lines.drain(..lines.len() - MAX_LINES);
-        }
-        let mut bytes = 0;
-        let mut kept = Vec::new();
-        for line in lines.into_iter().rev() {
-            if bytes + line.len() + 1 > MAX_BYTES {
-                break;
-            }
-            bytes += line.len() + 1;
-            kept.push(line.to_string());
-        }
-        kept.reverse();
-        kept
-    }
+    use super::cli_report_fixture::RemoveReportOnDrop;
 
     /// Row-0 liveness predicate for the CLI cells' `-o` JSON: the held call
     /// spans live nanoseconds, so cumulative total and max are both nonzero.
@@ -7386,3 +7367,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "counter_reader/tests/cli_report_fixture.rs"]
+mod cli_report_fixture;

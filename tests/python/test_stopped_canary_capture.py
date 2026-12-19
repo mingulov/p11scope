@@ -1716,7 +1716,7 @@ class RetainedRingDiagnosticTests(unittest.TestCase):
 
 class IdentityMapPartitionTests(unittest.TestCase):
     """The owned observer preloads the witness identity session: five
-    lowercase maps beside the 44 capture maps. The partition holds the
+    lowercase maps beside the capture maps. The partition holds the
     five exact shapes out of capture acquisition, requires all five on
     owned lanes (the preload is mandatory there), and requires none on
     external lanes (a witness load mid-capture is a loud failure, never

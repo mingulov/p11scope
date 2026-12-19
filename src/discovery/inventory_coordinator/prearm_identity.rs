@@ -1,0 +1,160 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Held-fd identity of the inventory lane's pre-arm watched objects: one
+//! recheck per watched object, the changes it detected, and the
+//! `scope_uncertain` end of a watch whose identity the recheck could not
+//! prove.
+
+use super::*;
+use crate::discovery::identity::PinnedObjectId;
+use crate::prearm_module::IdentityRecheck;
+
+#[cfg(test)]
+#[path = "tests/prearm_identity_tests.rs"]
+mod tests;
+
+/// One watched object's terminal declared links and whether its held-fd
+/// identity is proven.
+type LinksWithIdentity = (
+    PinnedObjectId,
+    Vec<crate::prearm_module::DeclaredLink>,
+    bool,
+);
+
+impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// Re-runs per-object held-fd checks on pre-arm watched objects and
+    /// publishes fresh `pinned_object_changed` brackets (R2-D1-8). Returns
+    /// the newly changed object ids (sticky: already-reported objects are
+    /// not returned again). A newly detected change also stages the run's
+    /// changed-identity gap: the global disclosure beside the per-module
+    /// bracket. A failed `fstat` publishes nothing here: the terminal close
+    /// rechecks every watched object and treats a failed recheck as
+    /// unproven identity. Tests only: production closes through
+    /// `finish_prearm_watches`, which threads the unknown-stop flag.
+    #[cfg(test)]
+    pub(crate) fn refresh_prearm_object_changes(&mut self) -> Vec<PinnedObjectId> {
+        let checks = self.recheck_prearm_identity();
+        self.apply_prearm_object_changes(&checks, false)
+    }
+
+    /// One held-fd `(ino, size, ctime)` recheck per watched object. A
+    /// change latches sticky per object in the pin table; a failed `fstat`
+    /// (or an object no longer pinned) is `Unproven`, never success. No
+    /// retained pre-arm pinning leaves every watched object unproven.
+    pub(in crate::discovery::engine::inventory_coordinator) fn recheck_prearm_identity(
+        &self,
+    ) -> BTreeMap<PinnedObjectId, IdentityRecheck> {
+        let prearm = self.prearm.as_ref();
+        self.prearm_state
+            .watches()
+            .keys()
+            .map(|id| {
+                let check = prearm.map_or(IdentityRecheck::Unproven, |prearm| {
+                    IdentityRecheck::of(prearm.pins.check_object_unchanged(*id))
+                });
+                (*id, check)
+            })
+            .collect()
+    }
+
+    /// The terminal declared links per watched object, each with whether
+    /// its held-fd identity is proven. Identity is rechecked first, so a
+    /// link snapshot advances a watch bound only at an instant whose
+    /// recheck proved the object; the full recheck goes on to the close.
+    pub(in crate::discovery::engine::inventory_coordinator) fn prearm_links_with_identity(
+        &self,
+    ) -> (
+        BTreeMap<PinnedObjectId, IdentityRecheck>,
+        Vec<LinksWithIdentity>,
+    ) {
+        let identity = self.recheck_prearm_identity();
+        let links = self
+            .prearm_links_by_object()
+            .into_iter()
+            .map(|(object, links)| {
+                let proven = IdentityRecheck::proven(identity.get(&object));
+                (object, links, proven)
+            })
+            .collect();
+        (identity, links)
+    }
+
+    /// Terminal identity close: publishes the changes the recheck detected,
+    /// then ends every still-armed watch whose identity it could not prove
+    /// as `scope_uncertain`. That watch's bound was never advanced past the
+    /// failed recheck, and a capture-level clean read says nothing about
+    /// this object's identity, so it ends at its last verified bound.
+    /// Sibling objects are unaffected.
+    pub(in crate::discovery::engine::inventory_coordinator) fn close_prearm_identity(
+        &mut self,
+        checks: &BTreeMap<PinnedObjectId, IdentityRecheck>,
+        unknown_stop: bool,
+        stop: Option<u64>,
+    ) {
+        let _ = self.apply_prearm_object_changes(checks, unknown_stop);
+        for (id, check) in checks {
+            if IdentityRecheck::proven(Some(check)) {
+                continue;
+            }
+            if let Some(watch) = self.prearm_state.get_mut(*id)
+                && watch.render().state == crate::render::PrearmWatchState::Armed
+            {
+                watch.end(crate::render::PrearmWatchEnd::ScopeUncertain, stop);
+            }
+        }
+    }
+
+    /// Publishes the changes a recheck detected. Under an unknown stop
+    /// (`unknown_stop`) the detection ran in the blind tail after the
+    /// stop, so the bracket stays exact but the coverage end stays unknown.
+    fn apply_prearm_object_changes(
+        &mut self,
+        checks: &BTreeMap<PinnedObjectId, IdentityRecheck>,
+        unknown_stop: bool,
+    ) -> Vec<PinnedObjectId> {
+        let Some(prearm) = self.prearm.as_ref() else {
+            return Vec::new();
+        };
+        let mut newly = Vec::new();
+        let mut gap_reasons = Vec::new();
+        for (id, check) in checks {
+            if *check != IdentityRecheck::Changed {
+                continue;
+            }
+            let id = *id;
+            let bracket = prearm.pins.change_bracket(id);
+            if let Some(watch) = self.prearm_state.get_mut(id) {
+                let was_ended = watch.is_ended();
+                match bracket {
+                    Some(bracket) if unknown_stop => {
+                        watch.note_object_changed_unknown_stop(bracket)
+                    }
+                    Some(bracket) => watch.note_object_changed(bracket),
+                    // Detected but the clock never yielded the bounds: the
+                    // end is still disclosed, only its instants are not.
+                    // Under an unknown stop the terminal detection ran in
+                    // the blind tail: disclose the end, never a bound past it.
+                    None => watch.end(
+                        crate::render::PrearmWatchEnd::ObjectChanged,
+                        if unknown_stop {
+                            None
+                        } else {
+                            crate::attach::monotonic_ns()
+                        },
+                    ),
+                }
+                if !was_ended {
+                    newly.push(id);
+                    gap_reasons.push(Self::changed_prearm_gap_reason(&prearm.pins, id));
+                }
+            }
+        }
+        for reason in gap_reasons {
+            self.note_scope_gap(
+                crate::discovery::inventory_attach_set::CHANGED_SUBJECT.to_string(),
+                reason,
+            );
+        }
+        newly
+    }
+}

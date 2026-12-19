@@ -155,6 +155,7 @@ fn system_args(hints: Vec<PathBuf>) -> CaptureArgs {
         unsafe_requested: false,
         allow_confined_uretprobe: false,
         attach_backend: BackendSelection::default(),
+        count_internal_calls: false,
     }
 }
 

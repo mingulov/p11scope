@@ -50,6 +50,7 @@ unicode-width = { version = "=0.2.2", default-features = false }
 
 [dev-dependencies]
 jsonschema = { version = "0.60", default-features = false }
+object = { version = "0.39", default-features = false, features = ["read", "std"] }
 p11scope-discover = { version = "0.8.1", path = "crates/discover" }
 # Test-only parse facts for the v0.7.3 caller inventory (records lane):
 # real Rust parses replace the textual scans. No product dependency.
@@ -64,7 +65,7 @@ toml = { version = "1", default-features = false, features = ["parse", "std"] }
 sha2 = "=0.11.0"
 
 [workspace]
-members = ["crates/discover", "crates/manifest", "crates/ebpf-common", "crates/bpf-multi", "crates/shared/scopekit-hostenv", "crates/devtools/regroup", "crates/shared/scopekit-procfs", "crates/shared/scopekit-credit", "crates/shared/scopekit-cgroup", "crates/shared/scopekit-heldfile", "crates/shared/scopekit-uprobe-multi", "crates/shared/scopekit-identity"]
+members = ["crates/discover", "crates/manifest", "crates/ebpf-common", "crates/bpf-multi", "crates/shared/scopekit-hostenv", "crates/devtools/regroup", "crates/shared/scopekit-procfs", "crates/shared/scopekit-credit", "crates/shared/scopekit-cgroup", "crates/shared/scopekit-heldfile", "crates/shared/scopekit-uprobe-multi", "crates/shared/scopekit-identity", "crates/shared/scopekit-elf"]
 exclude = ["third-party/src/aya-0.14.0-p2", "third-party/src/aya-obj-0.3.0-p2"]
 
 [patch.crates-io]

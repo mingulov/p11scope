@@ -145,6 +145,7 @@ fn cold_group_discovery_keeps_tgid_scope_and_actual_callback_target() {
             unsafe_requested: false,
             allow_confined_uretprobe: false,
             attach_backend: BackendSelection::default(),
+            count_internal_calls: false,
         };
         let view = ProcessView::open(ProcessViewId(0), group.pid()).unwrap();
         let engine = Engine::discover(&args, &Scope::Pid(group.pid()), Some(view)).unwrap();

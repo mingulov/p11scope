@@ -118,6 +118,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+mod health;
+pub(crate) use health::{IdentityRecheck, PrearmHealth, idle_health_clean, prearm_loss_cause};
+
 use crate::discovery::identity::PinnedObjectId;
 use crate::plan::AttachKey;
 use crate::render::{
@@ -229,10 +232,8 @@ impl PrearmWatch {
         }
     }
 
-    /// Idle qualification over an armed interval: armed plus clean health
-    /// plus no observed use. Use observed or health regressed leaves the
-    /// watch armed (no quiet claim); only the qualified interval reads
-    /// `armed_idle`.
+    /// Only an armed interval with complete, healthy observation and
+    /// no observed use can qualify as `armed_idle`.
     pub(crate) fn evaluate_idle(&mut self, use_observed: bool, health_clean: bool) {
         if self.state != PrearmWatchState::Armed {
             return;
@@ -399,69 +400,6 @@ pub(crate) enum ExactnessProofKind {
     OrderingEvidence,
 }
 
-/// Terminal observation/scope/link health for idle qualification
-/// (packet 6.13 residual, R2-D1-4): the same counters the capture verdict
-/// reads, scoped to what a quiet claim needs. Discovery transport loss,
-/// call-event loss, scope/identity refusals, malformed feeds, link gaps
-/// and the module's own attach failures all void `armed_idle`. A sibling
-/// object's change does not void this module's quiet: per-object change
-/// evidence ends that object's watch, not this one's interval.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct PrearmHealth {
-    pub discovery_ring_loss: u64,
-    pub discovery_state_failures: u64,
-    pub discovery_read_failures: u64,
-    pub discovery_truncated: u64,
-    pub malformed_discovery: u64,
-    pub discovery_abi_refusals: u64,
-    pub kernel: crate::metrics::KernelEvidence,
-    pub malformed_records: u64,
-    pub link_gap: bool,
-    pub own_attach_failures: bool,
-}
-
-/// Whether one module's observation health is clean enough to qualify an
-/// `armed_idle` interval: every loss/scope/identity/link counter quiet —
-/// discovery transport, call-event loss, scope/identity refusals, the
-/// malformed call feed, recorded link gaps and the module's own attach
-/// failures. A final live-link snapshot alone authorizes nothing.
-pub(crate) fn idle_health_clean(health: &PrearmHealth) -> bool {
-    health.discovery_ring_loss == 0
-        && health.discovery_state_failures == 0
-        && health.discovery_read_failures == 0
-        && health.discovery_truncated == 0
-        && health.malformed_discovery == 0
-        && health.discovery_abi_refusals == 0
-        && health.kernel.ring_loss == 0
-        && health.kernel.start_insert_failures == 0
-        && health.kernel.unmatched_returns == 0
-        && health.kernel.rv_update_failures == 0
-        && health.kernel.cgroup_scope_failures == 0
-        && health.kernel.semantic_capture_failures == 0
-        && health.kernel.template_tail_failures == 0
-        && health.kernel.unregistered_mechanisms == 0
-        && health.kernel.abi_refusals == 0
-        && health.kernel.control.evidence().complete()
-        && health.malformed_records == 0
-        && !health.link_gap
-        && !health.own_attach_failures
-}
-
-/// Loss cause for a health-dirty armed watch: scope/identity uncertainty
-/// truncates as `scope_uncertain`, other loss as `health_loss`. Both close
-/// at the last proven-clean bound, never at the detection instant.
-pub(crate) fn prearm_loss_cause(health: &PrearmHealth) -> PrearmWatchEnd {
-    if health.kernel.cgroup_scope_failures > 0
-        || health.kernel.abi_refusals > 0
-        || health.discovery_abi_refusals > 0
-        || !health.kernel.control.evidence().complete()
-    {
-        PrearmWatchEnd::ScopeUncertain
-    } else {
-        PrearmWatchEnd::HealthLoss
-    }
-}
-
 /// Capture-lifetime pre-arm state, owned by the engine: one watch per
 /// pre-armed object, the capture's scope start, and the initial module set
 /// (which tells late discovery from attach lag at assembly).
@@ -489,6 +427,12 @@ impl PrearmState {
 
     pub(crate) fn watches(&self) -> &BTreeMap<PinnedObjectId, PrearmWatch> {
         &self.watches
+    }
+
+    pub(crate) fn watches_mut(
+        &mut self,
+    ) -> impl Iterator<Item = (&PinnedObjectId, &mut PrearmWatch)> {
+        self.watches.iter_mut()
     }
 
     pub(crate) fn get(&self, id: PinnedObjectId) -> Option<&PrearmWatch> {
@@ -978,9 +922,11 @@ mod tests {
             malformed_discovery: 0,
             discovery_abi_refusals: 0,
             kernel: crate::metrics::KernelEvidence::default(),
+            use_counts_known: true,
             malformed_records: 0,
             link_gap: false,
             own_attach_failures: false,
+            identity_unproven: false,
         }
     }
 

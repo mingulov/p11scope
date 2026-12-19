@@ -5,6 +5,8 @@
 use super::*;
 #[path = "loader_arm_outcome.rs"]
 pub(super) mod outcome;
+#[path = "prearm_identity.rs"]
+mod prearm_identity;
 pub(super) use outcome::{ArmDeferralSite, loader_arm_outcome};
 
 /// Baseline identity for one omission window: the last proven full
@@ -3310,65 +3312,12 @@ impl Engine {
     /// Re-runs per-object held-fd checks on pre-arm watched objects and
     /// publishes fresh `pinned_object_changed` brackets (R2-D1-8). Returns
     /// the newly changed object ids (sticky: already-reported objects are
-    /// not returned again). An `fstat` failure records nothing here — the
-    /// attach path's global check is the backstop that surfaces it.
+    /// not returned again). A failed `fstat` publishes nothing here and
+    /// advances no bound: the terminal close rechecks every watched object
+    /// and treats a failed recheck as unproven identity.
     pub fn refresh_prearm_object_changes(&mut self) -> Vec<PinnedObjectId> {
-        self.refresh_prearm_object_changes_inner(false)
-    }
-
-    /// Held-FD change poll shared by mid-capture refreshes and terminal
-    /// close. Under an unknown terminal stop (`unknown_stop`) a newly
-    /// detected change still ends the watch with its exact bracket, but
-    /// the coverage end stays unknown: the detection ran in the blind
-    /// tail after the stop (packet 6.13 round-4, re-audit finding 1).
-    /// Watches already closed before the stop keep their first end either
-    /// way.
-    pub(super) fn refresh_prearm_object_changes_inner(
-        &mut self,
-        unknown_stop: bool,
-    ) -> Vec<PinnedObjectId> {
-        let ids: Vec<PinnedObjectId> = self.prearm.watches().keys().copied().collect();
-        let mut newly = Vec::new();
-        for id in ids {
-            match self.pinned.check_object_unchanged(id) {
-                Ok(true) => {}
-                Ok(false) => {
-                    let bracket = self.pinned.change_bracket(id);
-                    if let Some(watch) = self.prearm.get_mut(id) {
-                        let was_ended = watch.is_ended();
-                        match bracket {
-                            Some(bracket) if unknown_stop => {
-                                watch.note_object_changed_unknown_stop(bracket)
-                            }
-                            Some(bracket) => watch.note_object_changed(bracket),
-                            // Detected but the clock never yielded the
-                            // bounds: the end is still disclosed, only its
-                            // instants are not.
-                            None => {
-                                // Under an unknown stop the terminal
-                                // detection ran in the blind tail: disclose
-                                // the end, never a bound sampled past it.
-                                let bound = if unknown_stop {
-                                    None
-                                } else {
-                                    crate::attach::monotonic_ns()
-                                };
-                                watch.end(crate::render::PrearmWatchEnd::ObjectChanged, bound)
-                            }
-                        }
-                        if !was_ended {
-                            newly.push(id);
-                        }
-                    }
-                }
-                Err(_) => {}
-            }
-        }
-        if !newly.is_empty() {
-            self.retire_prematurely_ended_watch_slots();
-            self.rerender_prearm_watches();
-        }
-        newly
+        let checks = self.recheck_prearm_identity();
+        self.apply_prearm_object_changes(&checks, false)
     }
 
     /// Re-renders current watch intervals into the discovery records after
@@ -3412,15 +3361,19 @@ impl Engine {
         if self.prearm.is_empty() {
             return;
         }
+        // Identity first: a link snapshot advances the verified bound
+        // only at an instant whose held-fd recheck proved the object.
+        let checks = self.recheck_prearm_identity();
         let ids: Vec<PinnedObjectId> = self.prearm.watches().keys().copied().collect();
         for id in ids {
             let links = self.declared_links(id, session);
+            let proven = crate::prearm_module::IdentityRecheck::proven(checks.get(&id));
             if let Some(watch) = self.prearm.get_mut(id) {
                 watch.evaluate_arm(&links);
-                watch.verify_links(&links, now);
+                watch.verify_links(&links, if proven { now } else { None });
             }
         }
-        self.refresh_prearm_object_changes();
+        self.apply_prearm_object_changes(&checks, false);
         self.rerender_prearm_watches();
     }
 
@@ -3438,6 +3391,7 @@ impl Engine {
         now: Option<u64>,
         health_clean_by_object: &BTreeMap<PinnedObjectId, bool>,
         global_clean: bool,
+        checks: &BTreeMap<PinnedObjectId, crate::prearm_module::IdentityRecheck>,
     ) {
         if self.prearm.is_empty() {
             return;
@@ -3454,7 +3408,9 @@ impl Engine {
                 watch.verify_links(&links, if clean { now } else { None });
             }
         }
-        self.refresh_prearm_object_changes_inner(now.is_none());
+        // The caller rechecked identity before computing the gate; apply
+        // the changes that recheck detected.
+        self.apply_prearm_object_changes(checks, now.is_none());
         self.rerender_prearm_watches();
     }
 

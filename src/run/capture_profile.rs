@@ -3,6 +3,8 @@
 //! split-from: src/run.rs
 
 use super::*;
+mod terminal_caller;
+use terminal_caller::reconcile_terminal_caller;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn capture_profile(
@@ -20,6 +22,7 @@ pub(super) fn capture_profile(
     resource_start: crate::timing::ResourceSample,
     counter_inputs: Option<metrics::CounterCaptureInputs>,
     select_endpoint: Option<&str>,
+    count_internal_calls: bool,
 ) -> Result<render::Evidence> {
     // Opened by the caller before the attach; published by `commit()` only
     // once the final report is written.
@@ -589,6 +592,7 @@ pub(super) fn capture_profile(
                 target_caller.as_ref(),
                 &state.sessions(),
                 state.logins(),
+                count_internal_calls,
             );
             if let Some(bytes) = live_display.frame_bytes(&frame, false) {
                 write_stdout(stdout, &mut stdout_open, bytes.as_bytes())
@@ -972,6 +976,7 @@ pub(super) fn capture_profile(
                         &target_caller,
                         last_snapshot.as_ref(),
                         &mut seal_value_bytes,
+                        count_internal_calls,
                     )
                     .map(|_| ());
                     combine_deferred_failure(published, stdout_error.take())
@@ -1234,6 +1239,7 @@ pub(super) fn capture_profile(
                         &target_caller,
                         last_snapshot.as_ref(),
                         &mut seal_value_bytes,
+                        count_internal_calls,
                     )
                 },
             );
@@ -1270,6 +1276,7 @@ pub(super) fn capture_profile(
         target_caller: &Option<render::CaptureCaller>,
         last_good: Option<&metrics::CaptureSnapshot>,
         seal_value_bytes: &mut Option<u64>,
+        count_internal_calls: bool,
     ) -> Result<render::Evidence> {
         poll_terminal_cancellation();
         context.3.begin_tick(crate::sink::SINK_TICK_BUDGET);
@@ -1363,8 +1370,7 @@ pub(super) fn capture_profile(
             &*context.1,
             context.1.attach_failures(),
             end,
-            reports,
-            &kernel_evidence,
+            metrics::PrearmRead::from_snapshot(Some(&snapshot)),
             *consumers.malformed_records,
             stop_ns,
             prearm_hold,
@@ -1504,35 +1510,7 @@ pub(super) fn capture_profile(
         render::apply_counter_snapshot(&mut ev, &snapshot);
         render::apply_legacy_gaps(&mut ev, &snapshot);
         render::apply_snapshot_failure(&mut ev, &snapshot);
-        // The end-of-capture exe re-read: a mid-capture exec keeps the
-        // attach-time name (calls the first program made are never
-        // relabeled) and discloses the end-of-capture program, and the
-        // stderr note names both. The transition is claimed only when
-        // the re-read binds the same retained pin (the owned child's,
-        // else the named view's), so a recycled pid with no pin can
-        // never misattach an unrelated program's exe; an unknown end
-        // read keeps the attach-time identity.
-        let terminal_caller: Option<render::CaptureCaller> = match (scope, target_caller) {
-            (Scope::Pid(pid), Some(attach)) => {
-                let owned_pin = context
-                    .2
-                    .as_deref()
-                    .and_then(|owned| owned.child.as_ref())
-                    .filter(|child| child.pid() == *pid)
-                    .map(|child| child.pin());
-                let engine_pin = context.0.pid_target_pin(*pid);
-                let pin = owned_pin.or(engine_pin.as_deref());
-                let reconciled =
-                    reconcile_end_caller_exec(attach, resolve_pid_caller(*pid, pin), pin.is_some());
-                if let (Some(from), Some(to)) =
-                    (reconciled.exe.as_deref(), reconciled.exec_to_exe.as_deref())
-                {
-                    emit_capture_diagnostic(&target_exec_line(*pid, from, to));
-                }
-                Some(reconciled)
-            }
-            _ => target_caller.clone(),
-        };
+        let terminal_caller = reconcile_terminal_caller(scope, target_caller, context.2, context.0);
         let facts = context.0.capture_facts();
         let mut frame = render::live_snapshot_scoped(
             &snapshot,
@@ -1546,6 +1524,7 @@ pub(super) fn capture_profile(
             terminal_caller.as_ref(),
             &consumers.state.sessions(),
             consumers.state.logins(),
+            count_internal_calls,
         );
         // -v per-cgroup rows, labeled per pod/unit from the same rows
         // the JSON report carries. Final frame only: periodic frames
@@ -1638,6 +1617,7 @@ pub(super) fn capture_profile(
                     &capture,
                     None,
                     diagnostics_on,
+                    count_internal_calls,
                 );
                 // The rescue streamer is built inside the closure below;
                 // its largest section rides out through this cell so R5
@@ -1665,6 +1645,7 @@ pub(super) fn capture_profile(
                             &capture,
                             Some(delivery),
                             diagnostics_on,
+                            count_internal_calls,
                         );
                         let result = serde_json::to_writer(&mut *bytes, &rescued);
                         rescue_largest
@@ -1701,6 +1682,7 @@ pub(super) fn capture_profile(
                     &capture,
                     None,
                     diagnostics_on,
+                    count_internal_calls,
                 );
                 let rescue_largest = std::cell::Cell::new(0u64);
                 let published = publish_streamed_report_with_drop_accounting(
@@ -1724,6 +1706,7 @@ pub(super) fn capture_profile(
                             &capture,
                             Some(delivery),
                             diagnostics_on,
+                            count_internal_calls,
                         );
                         let result = serde_json::to_writer(&mut *bytes, &rescued);
                         rescue_largest

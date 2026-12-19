@@ -8,6 +8,19 @@ use super::*;
 type LossCellSetter = (fn(&mut KernelEvidence), usize);
 
 #[test]
+fn counter_loss_cells_keep_untracked_separate_from_suppressed() {
+    let kernel = KernelEvidence {
+        nest_suppressed: 23,
+        nest_untracked: 47,
+        ..Default::default()
+    };
+    assert_eq!(
+        counter_loss_cells(&kernel).as_slice(),
+        &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 47]
+    );
+}
+
+#[test]
 fn counter_health_and_fold_overflow_never_claim_exact_deltas() {
     // Unhealthy first samples must never become Initial, nor may a later
     // healthy-looking sample erase same-generation loss or failed bounds.
@@ -112,6 +125,7 @@ fn counter_health_and_fold_overflow_never_claim_exact_deltas() {
                 ],
                 [],
                 LIMITS,
+                0,
             ),
         ),
         (
@@ -139,6 +153,7 @@ fn counter_health_and_fold_overflow_never_claim_exact_deltas() {
                     ),
                 ],
                 LIMITS,
+                0,
             ),
         ),
         (
@@ -158,6 +173,7 @@ fn counter_health_and_fold_overflow_never_claim_exact_deltas() {
                 ],
                 [],
                 LIMITS,
+                0,
             ),
         ),
     ];
@@ -236,7 +252,7 @@ fn counter_health_and_fold_overflow_never_claim_exact_deltas() {
         CounterObservation::Initial
     );
 
-    // Each START/RV/native-control loss cell rides its read: a first
+    // Each loss cell rides its read: a first
     // read with any one of them installs a baseline instead of
     // latching, and exactly that cell stays set on the accepted
     // read for render to name.
@@ -254,6 +270,7 @@ fn counter_health_and_fold_overflow_never_claim_exact_deltas() {
         (|k| k.control.owner_admission_failures = 1, 10),
         (|k| k.control.identity_unavailable = 1, 11),
         (|k| k.control.root_failures = 1, 12),
+        (|k| k.nest_untracked = 1, 13),
     ];
     for (fail, index) in failures {
         let mut sample = read(7, vec![]);
@@ -279,7 +296,7 @@ fn counter_health_and_fold_overflow_never_claim_exact_deltas() {
 /// Every loss cell rides its read with exact deltas: a clean
 /// baseline followed by a loss-carrying same-generation read
 /// advances, the deltas match the row differences exactly, and the
-/// loss cell stays set on the accepted read. All 13 cells, one by one.
+/// loss cell stays set on the accepted read. All 14 cells, one by one.
 #[test]
 fn counter_collector_advances_every_loss_cell_with_exact_deltas() {
     let failures: [LossCellSetter; COUNTER_LOSS_CELLS] = [
@@ -296,6 +313,7 @@ fn counter_collector_advances_every_loss_cell_with_exact_deltas() {
         (|k| k.control.owner_admission_failures = 1, 10),
         (|k| k.control.identity_unavailable = 1, 11),
         (|k| k.control.root_failures = 1, 12),
+        (|k| k.nest_untracked = 1, 13),
     ];
     let first = slot(3, 1, 0x80);
     for (fail, index) in failures {

@@ -32,12 +32,17 @@ src/attach/image_bank_proof.rs
 src/attach/native_retirement_fixture.rs
 src/attach/policy_output.rs
 src/attach/post_setup_shed_tests.rs
+src/attach/reexec_diagnostic/off_evaluation.rs
 src/caller_metadata/runtime/job_test_support.rs
 # Test-only caller-registry input reference (#[cfg(test)] child of
 # instance_input, matching no pattern above).
 src/discovery/caller_registry/instance_input/reference.rs
 src/discovery/engine/initial/test_seeds.rs
 src/discovery/engine/scan_orch_pin_probe.rs
+src/discovery/engine_counter_tests_routing.rs
+src/discovery/inventory_workload_tests_oracle.rs
+src/discovery/pause/cycle_deadline.rs
+src/discovery/pressure_native_tests_toolchain.rs
 src/discovery/test_subject.rs
 # Test-only view-id allocator side (#[cfg(test)] discovery::view_ids)
 # and its live differential parity child (#[cfg(test)] #[path] child
@@ -58,6 +63,8 @@ src/records/mod.rs
 src/records/refusal.rs
 src/records/skip.rs
 src/records/skip/matchers.rs
+src/history_tests_first_call.rs
+src/run/capture_loop_tests_terminal_seal.rs
 src/run/root_fence_runtime.rs
 src/test_alloc.rs
 src/test_support/fn_prefix.rs
@@ -69,3 +76,12 @@ src/test_support/split_sources/scan.rs
 src/test_support/split_sources/spans.rs
 src/test_support/split_sources_twin.rs
 src/test_support/test_paths.rs
+# Additional individually cfg(test)-gated children on the v0.8.2 joined tree.
+src/attach/global_retirement_fixture.rs
+src/attach/inventory/activation/owned_ids.rs
+src/attach/inventory/info_test_tables.rs
+src/discovery/engine/learn/test_support.rs
+src/discovery/scan/maps_read_test.rs
+src/inventory/capture_collection_deadline_test.rs
+src/inventory/capture_worker_spawn_test.rs
+src/manifest_getter_failure_records.rs

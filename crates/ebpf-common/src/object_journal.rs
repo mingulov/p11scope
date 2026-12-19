@@ -20,7 +20,7 @@
 //! the static capture descriptors.
 
 use crate::evidence_table::{
-    evidence_position, LENGTH_KIND_SCELL, LENGTH_KIND_VSCALAR, LENGTH_STATUS_OK,
+    evidence_position, length_relay_kind, LENGTH_KIND_SCELL, LENGTH_KIND_VSCALAR, LENGTH_STATUS_OK,
     LENGTH_STATUS_UNAVAILABLE, LENGTH_TRAILER_VERSION,
 };
 use crate::instance;
@@ -760,8 +760,9 @@ pub fn length_trailer_for_verdict(kind: u8, verdict: LengthReturnVerdict) -> Len
 /// Validate one 16-byte length trailer against the completed call's
 /// evidence row: exact version, finite kind and status, zero
 /// reserved, zero value unless OK, and the kind matching the
-/// endpoint's S/V row. A trailer on a function without a length row
-/// (or an info row) refuses. Returns the trailer on success.
+/// endpoint's S/V row, or a relay outer's relayed kind (see
+/// [`length_relay_kind`]). A trailer on any other function without a
+/// length row (or an info row) refuses. Returns the trailer on success.
 fn validate_length_trailer(trailer: &[u8], function: u32) -> Option<LengthTrailer> {
     if trailer.len() != LENGTH_TRAILER_BYTES {
         return None;
@@ -782,16 +783,18 @@ fn validate_length_trailer(trailer: &[u8], function: u32) -> Option<LengthTraile
     if trailer[4..8].iter().any(|byte| *byte != 0) {
         return None;
     }
-    let row = evidence_position(function)?;
-    if row.info {
-        return None;
-    }
-    let want = if row.length_cell_arg != ARG_NONE && row.length_scalar_arg == ARG_NONE {
-        LENGTH_KIND_SCELL
-    } else if row.length_scalar_arg != ARG_NONE && row.length_cell_arg == ARG_NONE {
-        LENGTH_KIND_VSCALAR
-    } else {
-        return None;
+    // A relay outer (no position of its own) accepts exactly its
+    // relayed kind: the nested same-provider V-scalar it carries.
+    let want = match evidence_position(function) {
+        Some(row) if row.info => return None,
+        Some(row) if row.length_cell_arg != ARG_NONE && row.length_scalar_arg == ARG_NONE => {
+            LENGTH_KIND_SCELL
+        }
+        Some(row) if row.length_scalar_arg != ARG_NONE && row.length_cell_arg == ARG_NONE => {
+            LENGTH_KIND_VSCALAR
+        }
+        Some(_) => return None,
+        None => length_relay_kind(function)?,
     };
     if kind != want {
         return None;
@@ -1486,6 +1489,40 @@ mod tests {
             validate_end(&end_length_bytes_twin(&init, &good), None).is_none(),
             "trailer at C_Initialize refuses"
         );
+        // A relay outer accepts exactly its relayed V-scalar (OK or
+        // unavailable); an S trailer there refuses, and so does a V
+        // trailer at a kindless function that is not a relay outer.
+        let relayed = ok_trailer_twin(LENGTH_KIND_VSCALAR, 256);
+        let relay_unavailable = LengthTrailer {
+            status: LENGTH_STATUS_UNAVAILABLE,
+            value: 0,
+            ..relayed
+        };
+        for outer in ["C_VerifySignature", "C_VerifySignatureFinal"] {
+            let end = tracked_absent_end_for_twin(outer);
+            let parsed = validate_end(&end_length_bytes_twin(&end, &relayed), None)
+                .unwrap_or_else(|| panic!("{outer}: relayed V-scalar accepted"));
+            assert_eq!(parsed.length_trailer().unwrap().value, 256, "{outer}");
+            assert!(
+                validate_end(&end_length_bytes_twin(&end, &relay_unavailable), None).is_some(),
+                "{outer}: unavailable relay accepted"
+            );
+            assert!(
+                validate_end(&end_length_bytes_twin(&end, &good), None).is_none(),
+                "{outer}: S kind at a relay outer refuses"
+            );
+        }
+        for kindless in [
+            "C_VerifySignatureUpdate",
+            "C_VerifyRecover",
+            "C_VerifyMessage",
+        ] {
+            let end = tracked_absent_end_for_twin(kindless);
+            assert!(
+                validate_end(&end_length_bytes_twin(&end, &relayed), None).is_none(),
+                "{kindless}: V trailer at a non-relay kindless function refuses"
+            );
+        }
         // A 648-byte record whose header still says 632 refuses.
         let mut mislabeled = end_length_bytes_twin(&record, &good);
         mislabeled[2..4].copy_from_slice(&(JOURNAL_END_FULL_BYTES as u16).to_le_bytes());

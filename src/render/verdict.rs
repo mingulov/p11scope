@@ -9,6 +9,8 @@ use matchers::{
     ADMISSION_WINDOW_PENDING, TICK_QUANTUM_DEFERRED, is_newcomer_isolation_deferral,
     is_scan_cap_selection,
 };
+mod forwarding_lines;
+use forwarding_lines::forwarding_layer_lines;
 
 /// Target-controlled bytes reach a terminal here. Only control characters —
 /// C0, DEL, C1 (including CSI U+009B) — are rewritten; legitimate non-ASCII
@@ -1404,80 +1406,21 @@ pub(super) fn unattributed_provider_line(
 /// — never summed into — the logical headline above it. Empty when no
 /// forwarding layer recorded activity, so single-layer captures read
 /// exactly as before.
-pub(super) fn forwarding_layer_lines(
-    reports: &[SlotReport],
-    ev: &Evidence,
-    forwarding: &std::collections::BTreeSet<ModuleId>,
-    (fwd_calls, fwd_errors, fwd_open): (u64, u64, u64),
-) -> String {
-    if fwd_calls == 0 && fwd_errors == 0 && fwd_open == 0 {
+/// One coverage line for suppressed same-provider calls: without
+/// the option a nonzero total names its exclusion (so the user learns
+/// the option exists); with it the total reads as counted separately
+/// beside the per-function INTERNAL column. Empty when zero either way.
+fn internal_calls_line(reports: &[SlotReport], count_internal: bool) -> String {
+    let total = internal_total_calls(reports);
+    if total == 0 {
         return String::new();
     }
-    let mut per_layer = std::collections::BTreeMap::<ModuleId, (u64, u64, u64)>::new();
-    for report in reports {
-        if !row_is_forwarding(report, forwarding, &ev.discovery.modules) {
-            continue;
-        }
-        // Attributed rows group under their module; unattributed rows
-        // group under the forwarding layer their attach target
-        // identifies (the same file-identity match as
-        // `row_is_forwarding`), so the per-layer line names the
-        // matched layer.
-        let key = report
-            .module
-            .or_else(|| {
-                report.target_object.as_ref().and_then(|target| {
-                    ev.discovery
-                        .modules
-                        .iter()
-                        .filter(|module| {
-                            forwarding.contains(&module.id)
-                                && module.dev == target.dev
-                                && module.ino == target.ino
-                        })
-                        .map(|module| module.id)
-                        .next()
-                })
-            })
-            .unwrap_or(ModuleId(u32::MAX));
-        let slot = per_layer.entry(key).or_insert((0, 0, 0));
-        slot.0 = slot.0.saturating_add(report.calls);
-        slot.1 = slot.1.saturating_add(report.errors);
-        slot.2 = slot.2.saturating_add(report.in_flight);
+    let noun = if total == 1 { "call" } else { "calls" };
+    if count_internal {
+        format!("{total} internal {noun} counted separately (never in totals).\n")
+    } else {
+        format!("{total} internal {noun} excluded from totals (see --count-internal-calls).\n")
     }
-    let mut layers: Vec<String> = per_layer
-        .iter()
-        .filter(|(_, (calls, errors, open))| *calls > 0 || *errors > 0 || *open > 0)
-        .map(|(id, (calls, errors, open))| {
-            let path = ev
-                .discovery
-                .modules
-                .iter()
-                .find(|module| module.id == *id)
-                .map(|module| escape_controls(&module.path).into_owned())
-                .unwrap_or_else(|| "an unattributed forwarding target".into());
-            let mut detail = format!("{path} recorded {calls} completed forwarding-layer calls");
-            if *errors > 0 {
-                detail.push_str(&format!(", {errors} returned errors"));
-            }
-            if *open > 0 {
-                detail.push_str(&format!(", {open} entries without an observed return"));
-            }
-            detail
-        })
-        .collect();
-    layers.sort();
-    if layers.is_empty() {
-        return String::new();
-    }
-    format!(
-        "Forwarding layers counted separately (not in the totals above): {}.\n\
-         The totals above count calls at the attached providers; \
-         calls a layer answered itself or forwarded to a provider that was not attached, \
-         including its errors, appear only here, \
-         and a layer call that reaches several providers counts at each.\n",
-        layers.join("; ")
-    )
 }
 
 /// Human context from aggregate map rows and the existing evidence verdict.
@@ -1497,6 +1440,20 @@ pub fn scope_summary_with_verbosity(
     reports: &[SlotReport],
     ev: &Evidence,
     verbosity: crate::cli::TextVerbosity,
+) -> String {
+    scope_summary_with_verbosity_and_internal(scope, reports, ev, verbosity, false)
+}
+
+/// [`scope_summary_with_verbosity`] with the internal-calls display:
+/// without the option a nonzero internal total names its exclusion
+/// (so the user learns the option exists); with it the total reads
+/// as counted-separately beside the per-function column.
+pub fn scope_summary_with_verbosity_and_internal(
+    scope: &str,
+    reports: &[SlotReport],
+    ev: &Evidence,
+    verbosity: crate::cli::TextVerbosity,
+    count_internal: bool,
 ) -> String {
     use crate::cli::TextVerbosity;
     let verbose = verbosity == TextVerbosity::Verbose;
@@ -1552,6 +1509,7 @@ pub fn scope_summary_with_verbosity(
         &forwarding,
         (fwd_calls, fwd_errors, fwd_open),
     ));
+    text.push_str(&internal_calls_line(reports, count_internal));
     text.push_str(&coverage_line(ev, verbose));
     text.push('\n');
     if verbosity != TextVerbosity::Quiet {

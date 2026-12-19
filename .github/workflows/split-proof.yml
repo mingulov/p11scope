@@ -17,7 +17,8 @@ name: split-proof
 on:
   push:
     # task/** lanes get the same light gate: their pushes never start the
-    # full workflows (ci-speed approach B). test/** keeps the full tier.
+    # full workflows. integration/** uses its PR; rc/** and test/**
+    # pushes request full exact-source qualification.
     branches:
       - 'split/**'
       - 'task/**'
@@ -153,10 +154,6 @@ jobs:
             target/debug/deps
             target/debug/incremental
           key: target-split-movecheck-${{ steps.keys.outputs.image }}-cc-${{ steps.keys.outputs.cc }}-${{ hashFiles('.release-rust-version', 'crates/devtools/movecheck/Cargo.lock') }}
-      # The movecheck step anchors its lane range at the merge base with the
-      # split line; checkout fetches only the lane branch, so fetch the line
-      # as a local branch (on a fresh runner this always creates it).
-      - run: git fetch origin dev/v0.8.0-on-main:dev/v0.8.0-on-main
       - name: Lint the gate script
         shell: bash
         run: shellcheck -S error -s sh scripts/ci/split-proof.sh
@@ -195,9 +192,10 @@ jobs:
       # architecture/movecheck-refusals.tsv; it may change only when that
       # file becomes a strict subset of the epoch's exact rows. The two
       # non-move pins do the same for architecture/movecheck-nonmoves.tsv
-      # and its immutable epoch. The range pin is sha256 over
-      # architecture/movecheck-range.tsv and never changes: the proven
-      # range is frozen, and post-end commits are out of scope.
+      # and its immutable epoch. The full-history checkout supplies the
+      # ancestral commits named by the range ledger, not a mutable branch.
+      # The SHA-256 pin over architecture/movecheck-range.tsv never changes;
+      # post-end commits are outside the frozen proof range.
       - name: Verify the lane splits are move-only
         shell: bash
         env:

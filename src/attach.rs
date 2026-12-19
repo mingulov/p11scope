@@ -524,6 +524,8 @@ pub struct Session {
     discovery_staged: DiscoveryStage,
     root_seed: Option<RootSeed>,
     attach_failures: Vec<(u32, String)>,
+    /// Publication failures, derived into `nest_untracked` at reads.
+    slot_object_failures: u64,
     /// Slots the latest `attach_targets` call left unfinished by fd
     /// exhaustion (fix6 A3), overwritten per call: the engine withholds
     /// exactly these for a next-tick retry instead of deactivating them.
@@ -587,10 +589,8 @@ pub struct Session {
     /// a proven kernel pid filter. The load flags and every dynamic attach
     /// read this one decision, so they cannot disagree.
     dynamic_multi: bool,
-    /// Approved mechanism ids the `MECH_SHAPE` publication could not fit
-    /// (ruling JK-22a): the official-first subset published instead of
-    /// refusing the session, and this count gapped them. Zero unless the
-    /// approval union exceeded the map.
+    /// Approved mechanism ids the `MECH_SHAPE` publication could not
+    /// fit (JK-22a): the official-first subset published, count gapped.
     unpublished_mechanisms: u64,
     uprobe_scope: UProbeScope,
     #[allow(dead_code)] // Task 8 drives the Task 7 pause coordinator.

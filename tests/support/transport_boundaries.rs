@@ -673,17 +673,17 @@ mod tests {
     /// Golden member list: the full recursive file-backed module
     /// tree of the journal facade in pre-order declaration order
     /// (facade first, each subtree right after its parent).
-    /// `joint_driver.rs` is a sibling reached through `#[path]`;
-    /// `raw_disposition_tests.rs` hangs behind it and
-    /// `journal_roots.rs` behind `root_proof_tests.rs` (cross-crate).
+    /// `#[path]` reaches `joint_driver.rs` and its origin/raw-disposition children;
+    /// `root_proof_tests.rs` reaches cross-crate `journal_roots.rs`.
     /// Lives here (not in `src/`) because the `src` walk forbids
     /// the isolated test-child names outside their canonical sites;
     /// the self-check pins the declaration enumeration and the
     /// files on disk equal to this list.
-    const JOURNAL_MODULE_FILES: [&str; 20] = [
+    const JOURNAL_MODULE_FILES: [&str; 21] = [
         "src/semantics_objects/journal.rs",
         "src/semantics_objects/journal/joint_audit.rs",
         "src/semantics_objects/joint_driver.rs",
+        "src/semantics_objects/joint_driver/collected_call_origin.rs",
         "src/semantics_objects/tests/raw_disposition_tests.rs",
         "src/semantics_objects/journal/leaves.rs",
         "src/semantics_objects/journal/native_producer_tests.rs",
@@ -1756,7 +1756,7 @@ mod tests {
         assert_eq!(TESTS_DECLARATION, super::TESTS_CHILD_DECLARATION);
         assert_eq!(GUARDS, CORROBORATION);
         assert_eq!(FIXTURE_INITIALIZERS, PRODUCER_INITIALIZERS);
-        assert_eq!(JOURNAL_MODULE_FILES.len(), 20);
+        assert_eq!(JOURNAL_MODULE_FILES.len(), 21);
         assert_eq!(JOURNAL_MODULE_FILES[0], JOURNAL);
         for member in NON_USERSPACE_MEMBERS {
             assert!(
@@ -1978,7 +1978,7 @@ mod tests {
     }
 
     /// The declaration-derived reader sees every golden file: a
-    /// planted needle in any one of the 20 is visible through
+    /// planted needle in any canonical member is visible through
     /// `read_enumerated_at`. The self-check legs kill drift: an
     /// unlisted file trips the disk leg, a new declared child or
     /// grandchild trips the declaration leg, and an unresolvable
@@ -2060,7 +2060,7 @@ mod tests {
     }
 
     /// The existence leg fires: a faithful copy passes, and removing
-    /// one member names exactly that file.
+    /// the collected-origin child outside the journal directory names exactly that file.
     #[test]
     fn existence_leg_fires_on_a_missing_member() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -2072,7 +2072,7 @@ mod tests {
             std::fs::write(&dest, &text).expect("write");
         }
         assert_eq!(existence_leg_missing(root), None);
-        let removed = JOURNAL_MODULE_FILES[JOURNAL_MODULE_FILES.len() - 1];
+        let removed = "src/semantics_objects/joint_driver/collected_call_origin.rs";
         std::fs::remove_file(root.join(removed)).expect("remove");
         assert_eq!(existence_leg_missing(root), Some(removed.to_string()));
     }

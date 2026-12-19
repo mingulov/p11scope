@@ -3,6 +3,11 @@
 //! split-from: src/attach.rs
 
 use super::*;
+mod slot_objects;
+#[cfg(test)]
+pub(super) use slot_objects::slot_object_cell;
+use slot_objects::write_slot_objects;
+pub(super) use slot_objects::{clear_slot_objects, slot_attach_point};
 
 pub(super) fn static_attachment_baseline_with<S>(
     state: &mut S,
@@ -194,17 +199,6 @@ pub(super) fn static_probe_side(program: &str) -> Option<ProbeSide> {
 
 pub(super) fn static_endpoint(program: &str, slot: u32) -> Option<StaticEndpoint> {
     static_probe_side(program).map(|side| (slot, side))
-}
-
-/// Keeps the static return-then-entry ordering intact while making the one
-/// per-slot dependency explicit: no entry link exists unless its return link
-/// was created first. The closures are the existing Aya lifecycle seam and
-/// make the failure policy testable without a privileged attachment.
-pub(super) fn slot_attach_point(slot: &Slot) -> UProbeAttachPoint<'static> {
-    UProbeAttachPoint {
-        location: UProbeAttachLocation::AbsoluteOffset(slot.file_offset),
-        cookie: Some(attach_cookie(slot.index, slot.descriptor_index)),
-    }
 }
 
 pub(super) fn static_attach_error(
@@ -834,6 +828,11 @@ impl Session {
         // Ordering I1: watched-file keys and SLOT_FILE before any link.
         self.instance
             .prepare_targets(&mut self.ebpf, targets, objects);
+        // Provider-object publication before any link: the first
+        // entry already nests correctly. Fail-open per slot;
+        // failures stay userspace-side (see `write_slot_objects`).
+        let failures = write_slot_objects(&mut self.ebpf, targets, objects);
+        self.slot_object_failures = self.slot_object_failures.saturating_add(failures);
         let scope = self.uprobe_scope;
         let roots = if self.counter_banks.is_some() {
             StaticRoots::CounterBanks

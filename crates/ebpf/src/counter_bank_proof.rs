@@ -8,7 +8,7 @@ use super::*;
 pub(super) static RV_COUNTS: PerCpuHashMap<RvKey, u64> = PerCpuHashMap::with_max_entries(65_536, 0);
 
 unsafe extern "C" {
-    fn p11_bank_enter(slot: u32, pid_tgid: u64) -> u32;
+    fn p11_bank_enter(slot: u32, pid_tgid: u64, open_start: u32) -> u32;
     fn p11_bank_complete(slot: u32, pid_tgid: u64, rv: u64, account: u32) -> u32;
 }
 
@@ -18,11 +18,37 @@ unsafe extern "C" {
     if !stop_gate_enter() {
         return 0;
     }
-    let slot = slot_of(&ctx);
+    let cookie = cookie_of(&ctx);
+    let slot = cookie_slot(cookie);
     if slot < 8192 && scope_flags().is_some() {
-        if probe_layout(&ctx).is_some() {
+        if let Some(layout) = probe_layout(&ctx) {
+            // v081 nesting suppression: a nested same-object entry is
+            // internal to the outer call (no bank enter). The gate
+            // leaves on the early return, like the shared foot.
+            // Counter banks emit no length rows, so the descriptor
+            // narrows to 0 (kind none stored on the frame). An
+            // untracked tail wrapper (`TailGap`) never returns: the
+            // bank counts it and opens no START, like the main root.
+            let object = slot_object_cell(slot);
+            let mut open_start = 1;
+            if object & SLOT_OBJECT_ID_MASK != SLOT_OBJECT_UNKNOWN {
+                match nest_entry(
+                    helpers::bpf_get_current_pid_tgid(),
+                    slot,
+                    object,
+                    entry_ret_sp(&ctx, layout),
+                    length_entry_descriptor(cookie_descriptor(cookie), true),
+                ) {
+                    NestEntryAction::Suppress => {
+                        stop_gate_leave();
+                        return 0;
+                    }
+                    NestEntryAction::TailGap => open_start = 0,
+                    NestEntryAction::Count | NestEntryAction::Untracked => {}
+                }
+            }
             // All publication checks precede native START/STATS mutation.
-            unsafe { p11_bank_enter(slot, helpers::bpf_get_current_pid_tgid()) };
+            unsafe { p11_bank_enter(slot, helpers::bpf_get_current_pid_tgid(), open_start) };
         } else {
             bump_evidence(EVIDENCE_ABI_REFUSALS);
         }
@@ -39,6 +65,19 @@ unsafe extern "C" {
     }
     let slot = slot_of(&ctx);
     if slot < 8192 {
+        // v081 nesting suppression: a suppressed inner's return pops
+        // its frame and leaves silently (its entry already counted
+        // the suppression); a tail-jump cascade completes the
+        // app-called wrapper, crediting its slot to the native bank
+        // below. The gate leaves on the early return too.
+        let slot = match nest_return(helpers::bpf_get_current_pid_tgid(), slot, return_sp(&ctx)) {
+            NestReturnAction::Silent => {
+                stop_gate_leave();
+                return 0;
+            }
+            NestReturnAction::Complete(credit) => credit,
+            NestReturnAction::Legacy => slot,
+        };
         let scoped = scope_flags().is_some();
         let layout = ret_probe_layout(&ctx);
         if layout.is_none() {
@@ -72,7 +111,7 @@ unsafe extern "C" {
 // the fresh value flows straight into ts/now.
 #[cfg(any(feature = "timestamps-bank-proof", feature = "latency-bank-proof"))]
 unsafe extern "C" {
-    fn p11_bank_enter_timed(slot: u32, pid_tgid: u64, ts: u64) -> u32;
+    fn p11_bank_enter_timed(slot: u32, pid_tgid: u64, ts: u64, open_start: u32) -> u32;
     fn p11_bank_complete_timed(slot: u32, pid_tgid: u64, rv: u64, account: u32, now: u64) -> u32;
 }
 
@@ -83,14 +122,40 @@ pub fn p11_counter_bank_entry(ctx: ProbeContext) -> u32 {
     if !stop_gate_enter() {
         return 0;
     }
-    let slot = slot_of(&ctx);
+    let cookie = cookie_of(&ctx);
+    let slot = cookie_slot(cookie);
     if slot < 8192 && scope_flags().is_some() {
-        if probe_layout(&ctx).is_some() {
+        if let Some(layout) = probe_layout(&ctx) {
+            // v081 nesting suppression: a nested same-object entry is
+            // internal to the outer call (no bank enter). Decided
+            // before the clock read, so a suppressed entry reads no
+            // clock. The gate leaves on the early return. Counter
+            // banks emit no length rows: descriptor narrows to 0
+            // (kind none stored on the frame). An untracked tail
+            // wrapper (`TailGap`) never returns: counted, no START.
+            let object = slot_object_cell(slot);
+            let mut open_start = 1;
+            if object & SLOT_OBJECT_ID_MASK != SLOT_OBJECT_UNKNOWN {
+                match nest_entry(
+                    helpers::bpf_get_current_pid_tgid(),
+                    slot,
+                    object,
+                    entry_ret_sp(&ctx, layout),
+                    length_entry_descriptor(cookie_descriptor(cookie), true),
+                ) {
+                    NestEntryAction::Suppress => {
+                        stop_gate_leave();
+                        return 0;
+                    }
+                    NestEntryAction::TailGap => open_start = 0,
+                    NestEntryAction::Count | NestEntryAction::Untracked => {}
+                }
+            }
             // All publication checks precede native START/STATS mutation.
             // The clock is read last so it reaches the bridge unspilled.
             let pid_tgid = helpers::bpf_get_current_pid_tgid();
             let ts = unsafe { helpers::bpf_ktime_get_ns() };
-            unsafe { p11_bank_enter_timed(slot, pid_tgid, ts) };
+            unsafe { p11_bank_enter_timed(slot, pid_tgid, ts, open_start) };
         } else {
             bump_evidence(EVIDENCE_ABI_REFUSALS);
         }
@@ -108,6 +173,19 @@ pub fn p11_counter_bank_return(ctx: RetProbeContext) -> u32 {
     }
     let slot = slot_of(&ctx);
     if slot < 8192 {
+        // v081 nesting suppression: a suppressed inner's return pops
+        // its frame and leaves silently, before the clock read; a
+        // tail-jump cascade completes the app-called wrapper,
+        // crediting its slot to the native bank below. The gate
+        // leaves on the early return too.
+        let slot = match nest_return(helpers::bpf_get_current_pid_tgid(), slot, return_sp(&ctx)) {
+            NestReturnAction::Silent => {
+                stop_gate_leave();
+                return 0;
+            }
+            NestReturnAction::Complete(credit) => credit,
+            NestReturnAction::Legacy => slot,
+        };
         let scoped = scope_flags().is_some();
         let layout = ret_probe_layout(&ctx);
         if layout.is_none() {

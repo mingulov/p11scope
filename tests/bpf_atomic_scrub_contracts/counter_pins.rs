@@ -8,9 +8,11 @@
 //! the closed predicate of its access kind:
 //!
 //! - **maps**: every `#[map]` static under `crates/ebpf/src` has a row
-//!   (`counter`, `flag` or `other`, with a reason). An `other` map may not
+//!   (`counter`, `flag`, `thread-state` or `other`, with a reason). An `other` map may not
 //!   have a per-CPU type and may not be reached through `get_ptr_mut`, so a
-//!   new counter map cannot be filed out of scope.
+//!   new counter map cannot be filed out of scope. The two thread-keyed
+//!   state machines update rows in place. Every item that mentions one
+//!   is pinned in full, including its declaration and its call context.
 //! - **pins**: every token mention of a counter/flag map ident (raw idents
 //!   normalized; comments and strings are never tokens) belongs to a unit:
 //!   the innermost statement around it, or the enclosing fn or item when a
@@ -70,7 +72,8 @@ pub(crate) enum Reason {
     UnknownMap,
     /// A map row naming no `#[map]` static.
     StaleMap,
-    /// An `other` map with a per-CPU type or a `get_ptr_mut` access.
+    /// Conflicting map rows, an invalid thread-state map, or an `other`
+    /// map with a per-CPU type or a `get_ptr_mut` access.
     ClassViolation,
     /// A counter/flag map mention no pin row matches.
     UnpinnedUnit,
@@ -128,6 +131,7 @@ impl Refusal {
 pub(crate) enum Class {
     Counter,
     Flag,
+    ThreadState,
     Other,
 }
 
@@ -153,6 +157,7 @@ pub(crate) struct MapRow {
     pub(crate) file: String,
     pub(crate) class: Class,
     pub(crate) plain_fields: Vec<String>,
+    pub(crate) state_items: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -242,7 +247,14 @@ pub(crate) fn parse_table(text: &str) -> Table {
     for row in rows(
         &doc,
         "map",
-        &["name", "file", "class", "plain_fields", "reason"],
+        &[
+            "name",
+            "file",
+            "class",
+            "plain_fields",
+            "reason",
+            "state_items",
+        ],
     ) {
         let reason = field(row, "reason", "map");
         assert!(
@@ -252,6 +264,7 @@ pub(crate) fn parse_table(text: &str) -> Table {
         let class = match field(row, "class", "map") {
             "counter" => Class::Counter,
             "flag" => Class::Flag,
+            "thread-state" => Class::ThreadState,
             "other" => Class::Other,
             other => panic!("{TABLE_PATH}: unknown map class {other:?}"),
         };
@@ -260,6 +273,7 @@ pub(crate) fn parse_table(text: &str) -> Table {
             file: field(row, "file", "map").to_string(),
             class,
             plain_fields: strings(row, "plain_fields", "map"),
+            state_items: strings(row, "state_items", "map"),
         });
     }
     for row in rows(&doc, "op", &["name", "file", "text"]) {

@@ -140,24 +140,24 @@ CALLERS.md	52	semantic_capture.rs:2516	2	0	lo	work <= crate::discovery::engine::
 CALLERS.md	52	process.rs:193	1	0	lo	budget
 CALLERS.md	52	history.rs:632	1	0	lo	fn retire_exits_due
 CALLERS.md	52	src/discovery/inventory_coordinator.rs:3959	1	0	lo	fn poll_staged_disposal
-CALLERS.md	53	inventory_coordinator/semantics/joint.rs:247/272/298	1	0	lo	remaining
-CALLERS.md	53	inventory_coordinator/semantics/joint.rs:247/272/298	1	1	lo	remaining
-CALLERS.md	53	inventory_coordinator/semantics/joint.rs:247/272/298	1	2	lo	remaining
+CALLERS.md	53	inventory_coordinator/semantics/joint.rs:250/275/301	1	0	lo	remaining
+CALLERS.md	53	inventory_coordinator/semantics/joint.rs:250/275/301	1	1	lo	remaining
+CALLERS.md	53	inventory_coordinator/semantics/joint.rs:250/275/301	1	2	lo	remaining
 CALLERS.md	53	machine.rs:4937/4944/5220	1	0	lo	remaining_actions
 CALLERS.md	53	machine.rs:4937/4944/5220	1	1	lo	remaining_actions
 CALLERS.md	53	machine.rs:4937/4944/5220	1	2	lo	remaining_actions
-CALLERS.md	53	inventory_coordinator/semantics/joint.rs:463-499	2	0	lo	remaining
-CALLERS.md	53	inventory_coordinator/semantics/joint.rs:463-499	2	0	hi	if *remaining == before {
+CALLERS.md	53	inventory_coordinator/semantics/joint.rs:466-502	2	0	lo	remaining
+CALLERS.md	53	inventory_coordinator/semantics/joint.rs:466-502	2	0	hi	if *remaining == before {
 CALLERS.md	53	instance_input.rs:179	1	0	lo	remaining: &mut usize
 CALLERS.md	53	instance_input/joint_delivery.rs:35	1	0	lo	apply_failure_batch
 CALLERS.md	53	semantics_key_use.rs:1813	1	0	lo	remaining
 CALLERS.md	53	:1825-2065	1	0	lo	remaining
 CALLERS.md	53	:1825-2065	1	0	hi	*remaining -= 1;
-CALLERS.md	57	src/attach/retire.rs:1039/1098/1157/1201/1222	1	0	lo	fn prepare_collected_static_retirement
-CALLERS.md	57	src/attach/retire.rs:1039/1098/1157/1201/1222	1	1	lo	fn begin_collected_static_retirement
-CALLERS.md	57	src/attach/retire.rs:1039/1098/1157/1201/1222	1	2	lo	fn poll_collected_static_retirement
-CALLERS.md	57	src/attach/retire.rs:1039/1098/1157/1201/1222	1	3	lo	fn cancel_collected_static_retirement
-CALLERS.md	57	src/attach/retire.rs:1039/1098/1157/1201/1222	1	4	lo	fn defer_collected_partial_groups
+CALLERS.md	57	src/attach/retire.rs:1022/1081/1140/1184/1205	1	0	lo	fn prepare_collected_static_retirement
+CALLERS.md	57	src/attach/retire.rs:1022/1081/1140/1184/1205	1	1	lo	fn begin_collected_static_retirement
+CALLERS.md	57	src/attach/retire.rs:1022/1081/1140/1184/1205	1	2	lo	fn poll_collected_static_retirement
+CALLERS.md	57	src/attach/retire.rs:1022/1081/1140/1184/1205	1	3	lo	fn cancel_collected_static_retirement
+CALLERS.md	57	src/attach/retire.rs:1022/1081/1140/1184/1205	1	4	lo	fn defer_collected_partial_groups
 CALLERS.md	58	src/attach/native_retirement.rs:1210/1382/1517/1696/1898	1	0	lo	fn prepare_collected_with
 CALLERS.md	58	src/attach/native_retirement.rs:1210/1382/1517/1696/1898	1	1	lo	fn cancel_collected_with
 CALLERS.md	58	src/attach/native_retirement.rs:1210/1382/1517/1696/1898	1	2	lo	fn begin_collected_with
@@ -193,9 +193,9 @@ CALLERS.md	62	src/discovery/identity/conservative_copy/scanned_rebind/rebind_rec
 CALLERS.md	62	:94	1	0	lo	fn reclaim_installed
 CALLERS.md	63	src/discovery/inventory_coordinator.rs:3013	1	0	lo	fn service_collected_finish_discovery
 CALLERS.md	63	:3171	1	0	lo	fn service_collected_finish_session
-CALLERS.md	64	src/discovery/inventory_coordinator/semantics/joint.rs:240/267/291	1	0	lo	fn commit_joint_batch
-CALLERS.md	64	src/discovery/inventory_coordinator/semantics/joint.rs:240/267/291	1	1	lo	fn commit_joint_batch_with_io
-CALLERS.md	64	src/discovery/inventory_coordinator/semantics/joint.rs:240/267/291	1	2	lo	fn commit_joint_finish_batch_with_io
+CALLERS.md	64	src/discovery/inventory_coordinator/semantics/joint.rs:243/270/294	1	0	lo	fn commit_joint_batch
+CALLERS.md	64	src/discovery/inventory_coordinator/semantics/joint.rs:243/270/294	1	1	lo	fn commit_joint_batch_with_io
+CALLERS.md	64	src/discovery/inventory_coordinator/semantics/joint.rs:243/270/294	1	2	lo	fn commit_joint_finish_batch_with_io
 CALLERS.md	65	src/discovery/caller_registry/instance_input.rs:173	1	0	lo	fn deliver_joint_seal
 CALLERS.md	65	src/discovery/caller_registry/instance_input/joint_delivery.rs:12	1	0	lo	fn deliver_joint_failure
 CALLERS.md	65	src/discovery/caller_registry/instance_input/staged_disposal.rs:310	1	0	lo	fn poll_staged_disposal
@@ -288,7 +288,7 @@ CALLERS.md	98	:768-781	3	0	lo	#[cfg(test)]
 CALLERS.md	98	:768-781	3	0	hi	let budget = MEMBER_STOP_PASS_BUDGET;
 CALLERS.md	98	:763-767	4	0	lo	let mut pending
 CALLERS.md	98	:763-767	4	0	hi	pending.sort_by_key(|(tgid, stop)| (stop.hook_ts_ns, *tgid));
-CALLERS.md	98	ebpf-common/src/lib.rs:955	1	0	lo	const MEMBER_STOP_ENTRIES
+CALLERS.md	98	ebpf-common/src/lib.rs:956	1	0	lo	const MEMBER_STOP_ENTRIES
 CALLERS.md	98	src/discovery/member_stop.rs:1607-1614	2	0	lo	fn resolve_member_holds
 CALLERS.md	98	src/discovery/member_stop.rs:1607-1614	2	0	hi	for tgid in tgids {
 CALLERS.md	99	src/semantic_capture.rs:1628	1	0	lo	const REFRESH_STRIDE
@@ -434,7 +434,7 @@ CALLERS.md	158	:1025	1	0	lo	struct MapsShadowBudget
 CALLERS.md	158	src/discovery/scan/budget.rs:1499	1	0	lo	struct ConfirmMark
 CALLERS.md	158	src/discovery/scan.rs:990	1	0	lo	struct MapsSweepBudgetState
 CALLERS.md	158	src/discovery/confirm_shards.rs:414	1	0	lo	struct BudgetJournal
-CALLERS.md	159	attach/counter_banks/budgets.rs:355	1	0	lo	struct CounterBudgets
+CALLERS.md	159	attach/counter_banks/budgets.rs:377	1	0	lo	struct CounterBudgets
 CALLERS.md	159	key_operation_projection.rs:886	1	0	lo	struct ObsBudgets
 CALLERS.md	159	inventory/present/snapshot.rs:505	1	0	lo	struct BudgetView
 CALLERS.md	159	scan/budget.rs:1445	1	0	lo	struct BudgetConsumption
@@ -455,8 +455,8 @@ CALLERS.md	160	inventory/dashboard.rs:1316/1824/1930/2027	2	3	lo	budget
 CALLERS.md	160	inventory/present/render_index.rs:183	1	0	lo	remaining
 CALLERS.md	161	src/events.rs:854-1050	1	0	lo	struct OwnedRootTail
 CALLERS.md	161	src/events.rs:854-1050	1	0	hi	if tail.remaining == 0 && current == p.producer {
-CALLERS.md	161	run/handoff_seal.rs:911-928	1	0	lo	enum OriginalRootDrain
-CALLERS.md	161	run/handoff_seal.rs:911-928	1	0	hi	}
+CALLERS.md	161	run/handoff_seal.rs:891-908	1	0	lo	enum OriginalRootDrain
+CALLERS.md	161	run/handoff_seal.rs:891-908	1	0	hi	}
 CALLERS.md	162	src/plan/refusal_admission.rs:119	1	0	lo	struct GroupBudget
 CALLERS.md	163	src/discovery/identity.rs:345	1	0	lo	struct RecordingProbeBudget
 CALLERS.md	163	crates/manifest/src/identity/tests.rs:298/322	1	0	lo	struct CountingBudget

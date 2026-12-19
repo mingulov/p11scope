@@ -5,7 +5,9 @@
 # #[map] static; `op` pins the local atomic ops whole; `pin` freezes every
 # unit that mentions a counter or flag map, with its access kind. Texts are
 # normalized token text: a failure prints the new text, and changing a row
-# is the review of the access it pins.
+# is the review of the access it pins. For the two thread-state maps
+# state_items binds file, function (empty for declarations), mention
+# count and SHA-256 of the entire normalized item.
 
 [[map]]
 name = "RV_COUNTS"
@@ -161,8 +163,42 @@ reason = "read-only zero row (BPF_F_RDONLY_PROG)"
 [[map]]
 name = "EVIDENCE_START"
 file = "main.rs"
+class = "thread-state"
+reason = "per-thread and slot length stash with an in-place pending relay fill"
+state_items = [
+    "journal_roots.rs:length_trailer_for_return:2:9d48502cffd5982459ffad76ae44c9c7779c31d5b0d44d3183aefb628d3361a7",
+    "journal_roots.rs:relay_length_entry:1:6d9e1bf859d23166268744c80ea4ee237dd3e2292fae07c0402c7d32b4c44bf8",
+    "journal_roots.rs:relay_return_relayed:2:81df969e039b626a8cbd681476deeee12d0b2b23db256a43e11bed08107249cc",
+    "journal_roots.rs:stash_length_entry:4:cd08634751f321e8d61c632cb380b6156dd358b5061274ea349b5a83c0f8b1d4",
+    "main.rs::1:59f0c65ae18df1c4bbad67ebcdfd34c8d17ff02769296eaba847111117835010",
+    "main.rs:length_return_abandon:1:4a310ab3da46bb1a308a3f544f83e6a2921211757a1658db88d2d0f64a638a83",
+]
+
+[[map]]
+name = "NEST"
+file = "main.rs"
+class = "thread-state"
+reason = "per-thread invocation stack and unwind state, updated in place"
+state_items = [
+    "main.rs::1:ba9b5864b4403ee893edd996ae665c4522779ba24663a11760c2150078ac95ed",
+    "main.rs:nest_entry:2:c01debbba61c3a68a42bf9ecdb5cf0df05b6bd078d9ca1f5973ce19543a177ec",
+    "main.rs:nest_return:2:ffde20838b85bb0b2913a0b9521ba56e6167c2f7096108d6310d1bdc84d91c64",
+    "main.rs:relay_token:1:e58686ff229084b7dd599202a4de65a9b8c23c0646043610f4faa8bb5cdc6d22",
+    "main.rs:sched_process_exec_impl:1:d20a7d671da7bd8781233480e47455cd5bca3679dbf4ddfef75d879a76106a8f",
+    "main.rs:sched_process_exit_impl:1:43c8648c24174f7acf266895535f9835ebe3c62af87329d0e77d466583068c08",
+]
+
+[[map]]
+name = "INTERNAL"
+file = "main.rs"
+class = "counter"
+reason = "per-CPU count of same-provider inner entries, incremented atomically"
+
+[[map]]
+name = "SLOT_OBJECT"
+file = "main.rs"
 class = "other"
-reason = "per-call evidence stash, whole-row insert/remove; native writes are in the C site table"
+reason = "loader-published provider identity and tail-jump flag, read by BPF"
 
 [[map]]
 name = "RV_COUNTS"
@@ -375,6 +411,29 @@ file = "inventory_info.rs"
 fn = "bump_info_evidence"
 kind = "atomic"
 text = '''if let Some ( value ) = INFO_EVIDENCE . get_ptr_mut ( index ) { counter_add ( value , 1 ) ; }'''
+
+[[pin]]
+map = "INTERNAL"
+file = "main.rs"
+fn = ""
+unit = "item"
+kind = "decl"
+text = '''# [ cfg ( all ( not ( feature = "inventory-only" ) , not ( any ( feature = "counts-bank-proof" , feature = "timestamps-bank-proof" , feature = "latency-bank-proof" ) ) ) ) ] # [ map ] static INTERNAL : PerCpuArray < u64 > = PerCpuArray :: with_max_entries ( MAX_SLOTS , 0 ) ;'''
+
+[[pin]]
+map = "INTERNAL"
+file = "main.rs"
+fn = ""
+unit = "item"
+kind = "decl"
+text = '''# [ cfg ( all ( not ( feature = "inventory-only" ) , any ( feature = "counts-bank-proof" , feature = "timestamps-bank-proof" , feature = "latency-bank-proof" ) ) ) ] # [ map ] static INTERNAL : PerCpuArray < u64 > = PerCpuArray :: with_max_entries ( 8192 , 0 ) ;'''
+
+[[pin]]
+map = "INTERNAL"
+file = "main.rs"
+fn = "nest_count_suppressed"
+kind = "atomic"
+text = '''if let Some ( cell ) = INTERNAL . get_ptr_mut ( slot ) { counter_add ( cell , 1 ) ; }'''
 
 [[pin]]
 map = "STATS"

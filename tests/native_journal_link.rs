@@ -351,7 +351,7 @@ fn journal_proof_private_elf_retains_real_producer_and_loss_dependencies() {
         ("INSTANCE_START", (9, 16, 24, 16_384, 0)),
         ("DESCRIPTORS", (2, 4, 18, 105, 128)),
         ("EVENTS", (27, 0, 0, 32 * 1024 * 1024, 0)),
-        ("EVIDENCE", (6, 4, 8, 11, 0)),
+        ("EVIDENCE", (6, 4, 8, 13, 0)),
     ] {
         let map = object
             .maps
@@ -945,7 +945,7 @@ fn journal_production_elf_replaces_pair_and_retains_shapes() {
         ("INSTANCE_START", (9, 16, 24, 16_384, 0)),
         ("DESCRIPTORS", (2, 4, 18, 105, 128)),
         ("EVENTS", (27, 0, 0, 32 * 1024 * 1024, 0)),
-        ("EVIDENCE", (6, 4, 8, 11, 0)),
+        ("EVIDENCE", (6, 4, 8, 13, 0)),
     ] {
         let map = object
             .maps

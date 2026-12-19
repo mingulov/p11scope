@@ -788,7 +788,8 @@ struct ShapedS1 {
     /// Validated length-trailer value for this call's END (`None` =
     /// the base-form 632-byte END): the driver extends the END to
     /// the 648-byte END+length form with an OK trailer carrying the
-    /// value for the call's evidence row.
+    /// value for the call's evidence row (a relay outer's relayed
+    /// V-scalar at `C_VerifySignature*`).
     length_value: Option<u64>,
 }
 
@@ -797,6 +798,7 @@ impl ShapedS1 {
         let input0 = match name {
             "C_SignInit"
             | "C_VerifyInit"
+            | "C_VerifySignatureInit"
             | "C_MessageSignInit"
             | "C_DestroyObject"
             | "C_GetAttributeValue"
@@ -1013,9 +1015,11 @@ fn end_for_call(begin: &[u8; 224], call: &ShapedS1) -> [u8; 632] {
             end[432..440].copy_from_slice(&private.to_le_bytes());
             end
         }
-        "C_SignInit" | "C_VerifyInit" | "C_MessageSignInit" | "C_WrapKey" => {
-            end_bytes(begin, OBJECT_ACTION_ACCESS, call.rv, ENTRY_NS + 50)
-        }
+        "C_SignInit"
+        | "C_VerifyInit"
+        | "C_VerifySignatureInit"
+        | "C_MessageSignInit"
+        | "C_WrapKey" => end_bytes(begin, OBJECT_ACTION_ACCESS, call.rv, ENTRY_NS + 50),
         "C_DestroyObject" => end_bytes(begin, OBJECT_ACTION_DESTROY, call.rv, ENTRY_NS + 50),
         // Copy/Find carry result protocols, so their tails stay present.
         // Unknown outputs (`None`) read explicit unknown
@@ -1106,8 +1110,9 @@ fn end_bytes_kem(begin: &[u8; 224], action: u8, call: &ShapedS1) -> [u8; 632] {
 /// Extend one 632-byte END to the 648-byte END+length form with a
 /// validated OK trailer carrying `value` (keymeta Task 2 wire
 /// form): the target function reads the call's id and the kind
-/// derives from the call's evidence row, exactly as the BPF length
-/// programs emit. Panics unless the call names a length endpoint.
+/// derives from the call's evidence row (or a relay outer's relayed
+/// kind), exactly as the BPF length programs emit. Panics unless the
+/// call names a length endpoint.
 fn end_with_length_trailer(end: &[u8; 632], name: &str, value: u64) -> Vec<u8> {
     use p11scope_ebpf_common::ARG_NONE;
     use p11scope_ebpf_common::evidence_table::{
@@ -1118,9 +1123,22 @@ fn end_with_length_trailer(end: &[u8; 632], name: &str, value: u64) -> Vec<u8> {
         JOURNAL_END_FULL_BYTES, JOURNAL_END_LENGTH_BYTES, LengthTrailer,
     };
     let fid = crate::kinds::function_id(name).unwrap();
-    let row = evidence_position(fid).expect("a length endpoint");
+    let relay = p11scope_ebpf_common::evidence_table::length_relay_kind(fid);
+    let row = evidence_position(fid);
+    assert!(
+        row.is_some() || relay.is_some(),
+        "{name}: a length endpoint"
+    );
+    let row = row.unwrap_or(p11scope_ebpf_common::evidence_table::EvidencePosition {
+        function: "relay outer",
+        length_cell_arg: ARG_NONE,
+        length_scalar_arg: ARG_NONE,
+        info: false,
+    });
     assert!(!row.info, "no trailer on an info endpoint");
-    let kind = if row.length_cell_arg != ARG_NONE && row.length_scalar_arg == ARG_NONE {
+    let kind = if let Some(kind) = relay {
+        kind
+    } else if row.length_cell_arg != ARG_NONE && row.length_scalar_arg == ARG_NONE {
         LENGTH_KIND_SCELL
     } else if row.length_scalar_arg != ARG_NONE && row.length_cell_arg == ARG_NONE {
         LENGTH_KIND_VSCALAR
@@ -36370,54 +36388,9 @@ fn keymeta_seal_carries_no_length_without_capture() {
     );
 }
 
-/// The seal carries the settled 648 END's validated trailer into the
-/// settled call (never into correlation).
-#[test]
-fn keymeta_seal_carries_length_trailer() {
-    use p11scope_ebpf_common::evidence_table::{
-        LENGTH_KIND_SCELL, LENGTH_STATUS_OK, LENGTH_TRAILER_VERSION,
-    };
-    use p11scope_ebpf_common::object_journal::{
-        JOURNAL_END_FULL_BYTES, JOURNAL_END_LENGTH_BYTES, JournalRecord, LengthTrailer,
-    };
-    let mut scene = JointScene::new();
-    let fid = function_id("C_Sign");
-    let begin = begin_bytes(1, 1, fid, 0);
-    let mut full = end_bytes_absent(&begin, 0, ENTRY_NS + 100);
-    full[24 + 108..24 + 112].copy_from_slice(&fid.to_le_bytes());
-    let trailer = LengthTrailer {
-        version: LENGTH_TRAILER_VERSION,
-        kind: LENGTH_KIND_SCELL,
-        status: LENGTH_STATUS_OK,
-        reserved: [0; 4],
-        value: 256,
-    };
-    // SAFETY: the frozen repr(C) trailer holds only initialized
-    // integer fields; the journal validator re-checks it on ingest.
-    let trailer_bytes: &[u8] =
-        unsafe { std::slice::from_raw_parts((&trailer as *const LengthTrailer).cast::<u8>(), 16) };
-    let mut wire = vec![0u8; JOURNAL_END_LENGTH_BYTES];
-    wire[..JOURNAL_END_FULL_BYTES].copy_from_slice(&full);
-    wire[2..4].copy_from_slice(&(JOURNAL_END_LENGTH_BYTES as u16).to_le_bytes());
-    wire[JOURNAL_END_FULL_BYTES..].copy_from_slice(trailer_bytes);
-    let record = decode_journal_record(&wire, &scene.descriptors).expect("648 decodes");
-    let JournalRecord::End(end) = record else {
-        panic!("END input");
-    };
-    let admitted = scene
-        .fixture
-        .admit_original_event("C_Sign", end.payload_base().event);
-    scene.adapter.attest_key(&admitted).expect("call attests");
-    scene.ingest(&begin);
-    scene.ingest(&wire);
-    let success = scene.seal().expect("quantum seals");
-    assert_eq!(success.prefix.settled().len(), 1);
-    assert_eq!(
-        success.prefix.settled()[0].length,
-        Some(LengthOutcome::Value(256)),
-        "the settled call carries its trailer"
-    );
-}
+// The settled-trailer seal test and the nested-verify relay test
+// live in `key_operation_tests/length_relay.rs`.
+mod length_relay;
 
 /// End to end (keymeta Tasks 2+3): real SoftHSM RSA signature
 /// lengths flow from BPF-shaped 648-byte END wire records through

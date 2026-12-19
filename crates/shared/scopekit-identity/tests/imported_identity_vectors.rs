@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Imported identity vectors: scopebase held-file custody, mapping
 //! contract and filesystem-recipe shapes, adapted to this crate's API.

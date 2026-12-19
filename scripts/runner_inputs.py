@@ -34,11 +34,12 @@ _CI = ("scripts/ci/build-counter-fixtures.sh", "scripts/ci/build-wrap-fixtures.s
        "scripts/ci/prepare-btrfs-tmpdir.sh", "scripts/ci/joint_stop_verdict.py")
 # The ledger judgment the lib runner invokes through $REPO_ROOT when the CI
 # workflow sets P11SCOPE_KNOWN_FAILING_RESULTS/HOST: the selection/verdict
-# converter, the known-failing checker, and the ignored-test scanner the
-# converter loads. Genuine stage inputs; the checkers' validated-checkout
-# reads are OUTSIDE_STAGE/PROSE in the contract suite, never stage inputs.
+# converter, the known-failing checker and its split-source reader, and
+# the ignored-test scanner the converter loads. Genuine stage inputs; the
+# checkers' validated-checkout reads are OUTSIDE_STAGE/PROSE in the contract
+# suite, never stage inputs.
 _LEDGER = ("scripts/check-known-failing.py", "scripts/ci/privileged-lib-results.py",
-           "scripts/check-ignored-tests.py")
+           "scripts/check-ignored-tests.py", "scripts/lib/splitsources.py")
 _LIB = _CI + _COUNTER + _WRAP + _LEDGER + ("scripts/privileged_verdict.py",)
 _PUBLIC = ("scripts/public-cli-oracle.py", "scripts/check-capture-evidence.py", "scripts/_canary_emit.py",
            "scripts/json_schema.py",
@@ -81,7 +82,7 @@ CANARY_SOURCE_FILES = ("scripts/verify-canaries.sh", "scripts/product-build.sh",
 CANARY_RUNTIME_SOURCES = ("scripts/fixtures/canary_workload.c", "crates/discover/tests/fixture/version_matrix.c",
     "scripts/build-task-storage-reader.sh", "scripts/native/dump-task-storage.c", "scripts/native/dump-task-storage.bpf.c")
 CANARY_PRODUCER_SOURCES = ("scripts/verify-canaries.sh", "scripts/product-build.sh", "scripts/cargo.sh",
-    "scripts/release-matrix-contract.py", ".release-rust-version", "build.rs", "src/lib.rs")
+    "scripts/release-matrix-contract.py", ".release-rust-version", "build.rs", "build_support/member_stop.rs", "src/lib.rs")
 _CANARY = CANARY_SOURCE_FILES + CANARY_RUNTIME_SOURCES + CANARY_PRODUCER_SOURCES
 # The compiler pin, the candidate build and its fixture.
 _MATRIX_HOST = (".release-rust-version", "scripts/cargo.sh", "scripts/prepare-dependencies.py",

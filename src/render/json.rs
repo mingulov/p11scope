@@ -3,6 +3,8 @@
 //! split-from: src/render.rs
 
 use super::*;
+mod evidence;
+pub(crate) use evidence::versioned_evidence;
 
 /// A found `schema` value for a refusal: control-escaped and
 /// length-bounded, so a hostile 16 KiB string cannot flood stderr.
@@ -86,6 +88,13 @@ pub(super) struct FunctionOut {
     /// empty, on named rows): unknown stays unknown only with a reason.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) unnamed_reasons: Vec<String>,
+    /// Suppressed same-provider firings at this target (nested
+    /// internal calls and tail-jump continuations). Present exactly
+    /// when `--count-internal-calls` is on (zero included, so the
+    /// option's presence is explicit per row); absent otherwise, and
+    /// never added into `calls`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) internal_calls: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -197,6 +206,7 @@ pub(super) fn functions_out(
     reports: &[SlotReport],
     modules: &[DiscoveredModule],
     forwarding: &std::collections::BTreeSet<ModuleId>,
+    count_internal: bool,
 ) -> Vec<FunctionOut> {
     reports
         .iter()
@@ -244,6 +254,7 @@ pub(super) fn functions_out(
                 .collect(),
             initialization: initialization_out(&r.names, &r.rv_counts),
             unnamed_reasons: r.unnamed_reasons.clone(),
+            internal_calls: count_internal.then_some(r.internal_calls),
         })
         .collect()
 }
@@ -271,22 +282,43 @@ pub(super) fn capture_modules(ev: &Evidence) -> Vec<serde_json::Value> {
 /// matter how many layers observed them; forwarding-layer calls stay
 /// explicit beside them. Both layers keep their `functions[]` rows with
 /// `forwarding_layer` labels, so the split is reproducible per row.
+/// With `--count-internal-calls`, suppressed same-provider firings sum
+/// beside them under `internal`, never inside either layer.
+/// Suppressed same-provider firings across rows (saturating): the
+/// total the `--count-internal-calls` column/keys break down and the
+/// default coverage line names when excluded.
+pub(crate) fn internal_total_calls(reports: &[SlotReport]) -> u64 {
+    reports
+        .iter()
+        .fold(0u64, |total, r| total.saturating_add(r.internal_calls))
+}
+
 pub(super) fn layer_totals_json(
     reports: &[SlotReport],
     forwarding: &std::collections::BTreeSet<ModuleId>,
     modules: &[DiscoveredModule],
+    count_internal: bool,
 ) -> serde_json::Value {
     let [
         (logical_calls, logical_errors, logical_open),
         (fwd_calls, fwd_errors, fwd_open),
     ] = layer_call_totals(reports, forwarding, modules);
-    serde_json::json!({
+    let mut totals = serde_json::json!({
         "logical": {"calls": logical_calls, "errors": logical_errors, "in_flight": logical_open},
         "forwarding": {"calls": fwd_calls, "errors": fwd_errors, "in_flight": fwd_open},
-    })
+    });
+    if count_internal {
+        totals["internal"] = serde_json::json!({"calls": internal_total_calls(reports)});
+    }
+    totals
 }
 
-pub fn json(reports: &[SlotReport], ev: &Evidence, capture: &CaptureMeta<'_>) -> serde_json::Value {
+pub fn json(
+    reports: &[SlotReport],
+    ev: &Evidence,
+    capture: &CaptureMeta<'_>,
+    count_internal: bool,
+) -> serde_json::Value {
     // B2: the tree is the production streamer materialized, so every unit
     // and integration test exercises the production layout (key order,
     // section builders). The seal sites stream the same struct without
@@ -295,7 +327,8 @@ pub fn json(reports: &[SlotReport], ev: &Evidence, capture: &CaptureMeta<'_>) ->
     // two profile-only selection fields are absent) with a verdict
     // blind to selection state that still gates on descendant gaps.
     let envelope = evidence_envelope(metrics_evidence_base_value(ev), None, None);
-    let streamer = StreamedMetricsReport::new(reports, ev, &envelope, capture, None, false);
+    let streamer =
+        StreamedMetricsReport::new(reports, ev, &envelope, capture, None, false, count_internal);
     serde_json::to_value(&streamer).expect("the metrics streamer serializes to a value")
 }
 
@@ -384,87 +417,6 @@ pub(super) fn exit_mappings_split_json(split: &GapExitMappings) -> serde_json::V
         "mapped": split.mapped,
         "unknown": split.unknown,
     })
-}
-
-pub(crate) fn versioned_evidence(ev: &Evidence) -> serde_json::Value {
-    let mut evidence = serde_json::to_value(ev).expect("Evidence serializes");
-    let object = evidence.as_object_mut().expect("Evidence is an object");
-    object.insert(
-        "interface_selection".into(),
-        serde_json::to_value(&ev.interface_selection).expect("selection evidence serializes"),
-    );
-    object.insert(
-        "attach_mechanisms".into(),
-        serde_json::json!(ev.attach_mechanisms),
-    );
-    object.insert(
-        "attach_backend".into(),
-        serde_json::to_value(&ev.attach_backend).expect("attach backend evidence serializes"),
-    );
-    object.insert("pid_descendant_gaps".into(), ev.pid_descendant_gaps.into());
-    object.insert(
-        "pid_descendant_gaps_admitted".into(),
-        ev.pid_descendant_gaps_admitted.into(),
-    );
-    insert_exit_rescan_counts(object, ev);
-    object.insert(
-        "member_stop_attached".into(),
-        ev.member_stop_attached.into(),
-    );
-    object.insert(
-        "member_stop_unattached".into(),
-        ev.member_stop_unattached.into(),
-    );
-    object.insert("multi_rebuild_gaps".into(), ev.multi_rebuild_gaps.into());
-    object.insert(
-        "learned_staged_files".into(),
-        ev.learned_staged_files.into(),
-    );
-    object.insert("learned_event_loss".into(), ev.learned_event_loss.into());
-    object.insert("learned_cap_skipped".into(), ev.learned_cap_skipped.into());
-    object.insert("learned_proof_gaps".into(), ev.learned_proof_gaps.into());
-    // 6.14 Option B: present if and only if extensive mode armed. The
-    // label and scope ride every publication (Row C); the counts never
-    // feed shares, verdicts, or completeness.
-    if let Some(hints) = ev.gap_exe_hints {
-        object.insert("gap_exe_hints".into(), static_hint_split_json(&hints));
-    }
-    // 7.10b: the PID target-exec split rides the same shape. Present
-    // if and only if the PID consumer armed; absent, never null,
-    // otherwise. The counts never feed shares, verdicts, or
-    // completeness.
-    if let Some(hints) = ev.target_exec_hints {
-        object.insert("target_exec_hints".into(), static_hint_split_json(&hints));
-    }
-    // 6.14 Option A: present if and only if extensive mode armed. A
-    // kernel exit-time observation, not a hint: no label or scope
-    // rides it, only the two counts, which never feed shares,
-    // verdicts, or completeness.
-    if let Some(split) = ev.discovery.gap_exit_mappings {
-        object.insert("gap_exit_mappings".into(), exit_mappings_split_json(&split));
-    }
-    // B17 W2: present whenever the capture produced reload evidence:
-    // a disclosed tainted identity, or nonzero count snapshots with
-    // an empty identities list (mint exhaustion). Per-identity
-    // entries plus the capture counts; the private image key never
-    // renders, and the key never feeds shares, verdicts, or
-    // completeness.
-    if let Some(reload) = ev.instance_reload_not_excluded.as_ref() {
-        let identities: Vec<serde_json::Value> = reload
-            .identities
-            .iter()
-            .map(|entry| serde_json::json!({"file_slot": entry.file_slot, "ids": entry.ids}))
-            .collect();
-        object.insert(
-            "instance_reload_not_excluded".into(),
-            serde_json::json!({
-                "continued_across_global": reload.continued_across_global,
-                "joined_across_global": reload.joined_across_global,
-                "identities": identities,
-            }),
-        );
-    }
-    evidence
 }
 
 /// One mechanism id's aggregate stats, event-derived (see module docs):
@@ -997,6 +949,7 @@ pub fn profile_json(
     versioned: VersionedEvidence<'_>,
     state: &crate::semantics::State,
     capture: &CaptureMeta,
+    count_internal: bool,
 ) -> serde_json::Value {
     // B2: the tree is the production streamer materialized, so every unit
     // and integration test exercises the production layout. The seal sites
@@ -1005,7 +958,16 @@ pub fn profile_json(
     // four versioned-only evidence fields with a selection-aware verdict.
     let ev = versioned.evidence();
     let envelope = evidence_envelope(versioned.into_value(), None, None);
-    let streamer = StreamedProfileReport::new(reports, ev, &envelope, state, capture, None, false);
+    let streamer = StreamedProfileReport::new(
+        reports,
+        ev,
+        &envelope,
+        state,
+        capture,
+        None,
+        false,
+        count_internal,
+    );
     serde_json::to_value(&streamer).expect("the profile streamer serializes to a value")
 }
 
@@ -1385,19 +1347,23 @@ pub(super) fn profile_section_value(
     state: &crate::semantics::State,
     capture: &CaptureMeta,
     forwarding: &std::collections::BTreeSet<ModuleId>,
+    count_internal: bool,
 ) -> serde_json::Value {
     match key {
         ProfileSection::Capture => capture_section_value(ev, capture, "profile"),
         ProfileSection::Cgroups => {
             serde_json::to_value(cgroups_out(state)).expect("cgroups serialize")
         }
-        ProfileSection::Functions => {
-            serde_json::to_value(functions_out(reports, &ev.discovery.modules, forwarding))
-                .expect("functions serialize")
-        }
+        ProfileSection::Functions => serde_json::to_value(functions_out(
+            reports,
+            &ev.discovery.modules,
+            forwarding,
+            count_internal,
+        ))
+        .expect("functions serialize"),
         ProfileSection::Lane => serde_json::Value::String("profile".to_string()),
         ProfileSection::LayerTotals => {
-            layer_totals_json(reports, forwarding, &ev.discovery.modules)
+            layer_totals_json(reports, forwarding, &ev.discovery.modules, count_internal)
         }
         ProfileSection::Logins => {
             serde_json::to_value(profile_logins_out(state)).expect("logins serialize")
@@ -1423,16 +1389,20 @@ pub(super) fn metrics_section_value(
     ev: &Evidence,
     capture: &CaptureMeta,
     forwarding: &std::collections::BTreeSet<ModuleId>,
+    count_internal: bool,
 ) -> serde_json::Value {
     match key {
         MetricsSection::Capture => capture_section_value(ev, capture, "metrics"),
-        MetricsSection::Functions => {
-            serde_json::to_value(functions_out(reports, &ev.discovery.modules, forwarding))
-                .expect("functions serialize")
-        }
+        MetricsSection::Functions => serde_json::to_value(functions_out(
+            reports,
+            &ev.discovery.modules,
+            forwarding,
+            count_internal,
+        ))
+        .expect("functions serialize"),
         MetricsSection::Lane => serde_json::Value::String("metrics".to_string()),
         MetricsSection::LayerTotals => {
-            layer_totals_json(reports, forwarding, &ev.discovery.modules)
+            layer_totals_json(reports, forwarding, &ev.discovery.modules, count_internal)
         }
         MetricsSection::Schema => {
             serde_json::Value::String("p11scope/observed-profile/v3-metrics".to_string())
@@ -1460,10 +1430,12 @@ pub(crate) struct StreamedProfileReport<'a> {
     pub(super) capture: &'a CaptureMeta<'a>,
     pub(super) delivery: Option<serde_json::Value>,
     pub(super) measure: bool,
+    pub(super) count_internal: bool,
     pub(super) largest_section: std::cell::Cell<u64>,
 }
 
 impl<'a> StreamedProfileReport<'a> {
+    #[allow(clippy::too_many_arguments)] // Streamer seam: the internal flag joins the report inputs.
     pub(crate) fn new(
         reports: &'a [crate::metrics::SlotReport],
         ev: &'a Evidence,
@@ -1472,6 +1444,7 @@ impl<'a> StreamedProfileReport<'a> {
         capture: &'a CaptureMeta<'a>,
         delivery: Option<serde_json::Value>,
         measure: bool,
+        count_internal: bool,
     ) -> Self {
         Self {
             reports,
@@ -1481,6 +1454,7 @@ impl<'a> StreamedProfileReport<'a> {
             capture,
             delivery,
             measure,
+            count_internal,
             largest_section: std::cell::Cell::new(0),
         }
     }
@@ -1520,6 +1494,7 @@ impl serde::Serialize for StreamedProfileReport<'_> {
                         self.state,
                         self.capture,
                         &forwarding,
+                        self.count_internal,
                     );
                     if self.measure {
                         let bytes = crate::memory_counters::json_value_bytes(&value);
@@ -1548,6 +1523,7 @@ pub(crate) struct StreamedMetricsReport<'a> {
     pub(super) capture: &'a CaptureMeta<'a>,
     pub(super) delivery: Option<serde_json::Value>,
     pub(super) measure: bool,
+    pub(super) count_internal: bool,
     pub(super) largest_section: std::cell::Cell<u64>,
 }
 
@@ -1559,6 +1535,7 @@ impl<'a> StreamedMetricsReport<'a> {
         capture: &'a CaptureMeta<'a>,
         delivery: Option<serde_json::Value>,
         measure: bool,
+        count_internal: bool,
     ) -> Self {
         Self {
             reports,
@@ -1567,6 +1544,7 @@ impl<'a> StreamedMetricsReport<'a> {
             capture,
             delivery,
             measure,
+            count_internal,
             largest_section: std::cell::Cell::new(0),
         }
     }
@@ -1604,6 +1582,7 @@ impl serde::Serialize for StreamedMetricsReport<'_> {
                         self.ev,
                         self.capture,
                         &forwarding,
+                        self.count_internal,
                     );
                     if self.measure {
                         let bytes = crate::memory_counters::json_value_bytes(&value);

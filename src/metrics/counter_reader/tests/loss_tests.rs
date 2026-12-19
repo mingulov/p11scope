@@ -4,6 +4,89 @@
 
 use super::*;
 
+impl crate::metrics::ConsumerFixture {
+    /// Exercise the reader's actual zero placeholder and error flags.
+    pub(in crate::metrics) fn quiet_read(
+        plan: &AttachPlan,
+        generation: NonZeroU64,
+        limits: CounterLimits,
+        reserve: &SemanticResourceReserver,
+        fault: Option<crate::metrics::PrearmFault>,
+    ) -> Result<CounterRead, ReadStage> {
+        let mut source = Scripted::sample(CounterMode::Counts, false);
+        source.stats = plan
+            .slots
+            .iter()
+            .map(|slot| (slot.index, vec![SlotStats::ZERO; 2]))
+            .collect();
+        source.rvs.clear();
+        use crate::metrics::PrearmFault;
+        match fault {
+            None => {}
+            Some(PrearmFault::Stats) => source.fail = Some(ReadStage::Stats),
+            Some(PrearmFault::Health) => source.fail = Some(ReadStage::Health),
+            Some(PrearmFault::Kernel) => source.fail = Some(ReadStage::KernelEvidence),
+            // The quiescent kernel pairing carries the bank RV fault bit
+            // with the shared EVIDENCE `rv_update_failures` cell.
+            Some(PrearmFault::Rvs) => {
+                source.fault_bits = crate::attach::counter_banks::BANK_RV_FAULT;
+                source.kernel = KernelEvidence {
+                    rv_update_failures: 1,
+                    ..KernelEvidence::default()
+                };
+            }
+            Some(PrearmFault::Internal) => panic!("unexpected counter fault"),
+        }
+        acquire(&source, generation, plan, limits, reserve)
+    }
+}
+
+#[test]
+fn counter_kernel_read_failure_marks_every_cell_unknown() {
+    let pool = test_pool();
+    let kernel = KernelEvidence {
+        nest_suppressed: 29,
+        nest_untracked: 47,
+        ..Default::default()
+    };
+    let read = |fail| {
+        let mut source = Scripted::sample(CounterMode::Counts, false);
+        source.kernel = kernel;
+        source.fail = fail;
+        acquire(
+            &source,
+            NonZeroU64::new(7).unwrap(),
+            &plan(),
+            LIMITS,
+            &pool.reserver(),
+        )
+        .unwrap()
+    };
+    let failed = read(Some(ReadStage::KernelEvidence));
+    let view = failed.view();
+    assert_eq!(view.rows.unwrap().len(), 2);
+    assert_eq!(
+        view.gaps,
+        CounterGaps {
+            kernel_failed: true,
+            ..Default::default()
+        }
+    );
+    // Independent of the reader's mask: nine losses, three controls
+    // and both nesting cells are unread on a failed acquisition.
+    assert_eq!(
+        view.kernel,
+        KernelEvidence {
+            unknown_cells: 0x3fff,
+            ..Default::default()
+        }
+    );
+    let exact = read(None);
+    assert_eq!(exact.view().kernel, kernel);
+    assert_eq!(exact.view().gaps, CounterGaps::default());
+    assert_eq!(exact.view().rows.unwrap(), view.rows.unwrap());
+}
+
 /// Health and loss never corrupt the acquired rows: every
 /// health/loss combination acquires `Ok` rows, and only the health
 /// arms latch — a counted loss installs a baseline whatever the
@@ -108,7 +191,7 @@ fn counter_native_health_loss_matrix_keeps_rows_through_acquire() {
                 set_evidence(&mut maps, cell, 1);
             }
             let pool = test_pool();
-            let source = NativeSource::new(|name| maps.get(name), CounterMode::Counts).unwrap();
+            let source = NativeSource::new(|name| maps.get(name), CounterMode::Counts, 0).unwrap();
             let read = acquire(
                 &source,
                 NonZeroU64::new(7).unwrap(),

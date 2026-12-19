@@ -11,6 +11,7 @@ pub mod inventory_callers;
 pub mod inventory_info;
 #[cfg(test)]
 mod live_drain_model;
+pub mod nest;
 pub mod object_capture;
 pub mod object_flow;
 pub mod object_journal;
@@ -1353,7 +1354,22 @@ pub const EVIDENCE_LENGTH_INSERT_FAILURES: u32 = 9;
 /// layout disagreed with the retained row; deleted and counted, never
 /// a guessed length.
 pub const EVIDENCE_LENGTH_STASH_MISMATCHES: u32 = 10;
-pub const EVIDENCE_CELLS: u32 = 11;
+/// Same-object nested entries suppressed as internal (v081): the
+/// wrapper -> inner second probe firing of one application call. The
+/// outer call still counts; this cell counts the suppressed inners.
+pub const EVIDENCE_NEST_SUPPRESSED: u32 = 11;
+/// Entries counted normally because nesting was untracked (v081):
+/// the thread stack was full, the NEST insert failed, or the
+/// stuck-frame breaker tripped (an untracked tail-jump wrapper,
+/// which never returns, also opens no `START`). Kernel-written
+/// only (BPF atomic adds);
+/// SLOT_OBJECT publication failures are retained userspace-side
+/// and derived into the published value at the read seams, never
+/// written to this cell: a mixed nesting-gap unit, never a pure
+/// entry count. A nonzero cell means some same-object nesting
+/// may still be double-counted and seals PARTIAL.
+pub const EVIDENCE_NEST_UNTRACKED: u32 = 12;
+pub const EVIDENCE_CELLS: u32 = 13;
 
 /// Keymeta Task 7 (spec §17.4): the `INFO_EVIDENCE` cells — insert
 /// failures, unmatched returns, nested overwrites, stash
@@ -2503,6 +2519,25 @@ mod tests {
         assert_eq!(cookie_descriptor(maximum), u32::MAX);
     }
 
+    /// Mutation caught: a descriptor decode that shifts by anything
+    /// other than the encoded high word (`>> 40` collapses every valid
+    /// descriptor below 256 to zero) or that offsets the decoded value
+    /// (`wrapping_add(1)` breaks every descriptor). Every valid
+    /// descriptor - the count-only zero and the 104 canonical entries -
+    /// must round-trip for every slot.
+    #[test]
+    fn every_valid_descriptor_round_trips_through_attach_cookie() {
+        for slot in [0, 1, 0x1234_5678, u32::MAX] {
+            for descriptor in 0..MAX_DESCRIPTORS {
+                assert_eq!(
+                    cookie_descriptor(attach_cookie(slot, descriptor)),
+                    descriptor,
+                    "slot {slot} descriptor {descriptor}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn rv_and_evidence_abi_preserve_every_failure_class() {
         let key = RvKey {
@@ -2526,6 +2561,8 @@ mod tests {
             EVIDENCE_ABI_REFUSALS,
             EVIDENCE_LENGTH_INSERT_FAILURES,
             EVIDENCE_LENGTH_STASH_MISMATCHES,
+            EVIDENCE_NEST_SUPPRESSED,
+            EVIDENCE_NEST_UNTRACKED,
         ];
         for (position, index) in indices.iter().enumerate() {
             assert_eq!(*index as usize, position);

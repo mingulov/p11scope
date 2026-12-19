@@ -21,6 +21,8 @@ use p11scope_ebpf_common::{
 };
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
+mod capacity;
+use capacity::inventory_capacity;
 
 /// No links, event domain, or mutable object access exist on this capability.
 /// Private activation consumes it before installing any producers.
@@ -494,16 +496,6 @@ pub(crate) const EXPECTED_INVENTORY_DISCOVERY_BYTES: u32 = 4_096;
 /// KiB, both flavors, every build).
 pub(crate) const EXPECTED_INVENTORY_INFO_BYTES: u32 = INVENTORY_INFO_BYTES;
 
-fn inventory_capacity(budget: InventoryBudget) -> Result<NonZeroU32> {
-    let n =
-        u32::try_from(budget.endpoint_limit()).context("Inventory budget exceeds u32 capacity")?;
-    let n = NonZeroU32::new(n).context("Inventory budget capacity must be non-zero")?;
-    if budget.payload_bytes() != u64::from(n.get()) * 8 {
-        bail!("Inventory payload budget disagrees with its endpoint capacity");
-    }
-    Ok(n)
-}
-
 fn inventory_maps(
     capacity: NonZeroU32,
 ) -> BTreeMap<&'static str, (InventoryMapKind, ExactMapMetadata)> {
@@ -540,7 +532,13 @@ fn inventory_maps(
         (
             "EVIDENCE",
             K::PerCpuArray,
-            map_metadata(MapType::PerCpuArray, 4, 8, 11, 0),
+            map_metadata(
+                MapType::PerCpuArray,
+                4,
+                8,
+                p11scope_ebpf_common::EVIDENCE_CELLS,
+                0,
+            ),
         ),
         (
             "COUNTERS",

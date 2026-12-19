@@ -370,6 +370,58 @@ pub fn length_buffer_base(function: u32) -> u8 {
     }
 }
 
+/// Length relay (nested-verify sizes): the kindless verify terminals
+/// `C_VerifySignature` and `C_VerifySignatureFinal` carry no length
+/// position of their own, but a provider may implement them by
+/// calling its own exported `C_Verify` / `C_VerifyFinal` (Firefox
+/// NSS softokn does). Same-provider nesting suppresses that inner
+/// call (it is counted once, at the outer), so its signature-length
+/// scalar — the one approved §8.1 acquisition — is relayed onto the
+/// outer's completion instead: the inner's V-snapshot fills a
+/// pending stash row the outer's length entry opened, and the
+/// outer's END carries it as a V-scalar trailer. No new argument is
+/// read: the value is the inner endpoint's own approved scalar.
+/// Returns the relay trailer kind for a relay-outer descriptor.
+/// An ordinal match like [`evidence_position`] (no rodata); the
+/// ordinals are pinned by `relay_ordinals_pin_catalog_order`.
+#[inline(always)]
+pub fn length_relay_kind_for_descriptor(descriptor: u32) -> Option<u8> {
+    if descriptor == 0 {
+        return None;
+    }
+    length_relay_kind(descriptor - 1)
+}
+
+/// The relay trailer kind for one function ordinal (see
+/// [`length_relay_kind_for_descriptor`]): `C_VerifySignature` (95)
+/// and `C_VerifySignatureFinal` (97) take a relayed V-scalar.
+#[inline(always)]
+pub fn length_relay_kind(function: u32) -> Option<u8> {
+    match function {
+        95 | 97 => Some(LENGTH_KIND_VSCALAR),
+        _ => None,
+    }
+}
+
+/// The trailer kind a length-pair endpoint's END carries: its own
+/// S/V position's kind, or a relay outer's relayed kind. `None` takes
+/// the base pair. Attach routing and the BPF trailer share this.
+#[inline(always)]
+pub fn length_endpoint_kind(descriptor: u32) -> Option<u8> {
+    length_kind_for_descriptor(descriptor).or(length_relay_kind_for_descriptor(descriptor))
+}
+
+/// Whether one entry descriptor may relay its length into a pending
+/// relay outer: only the signature-length V-scalars of `C_Verify`
+/// (49) and `C_VerifyFinal` (51), the measurement the relay outers'
+/// verify category classifies. Any other inner (another category's
+/// scalar, every S-cell whose output word is read only at its own
+/// return) never relays.
+#[inline(always)]
+pub fn length_relay_source(descriptor: u32) -> bool {
+    matches!(descriptor, 50 | 52)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,6 +503,63 @@ mod tests {
             ("C_GetMechanismInfo", 8),
         ] {
             assert_eq!(function_ordinal(name), ordinal, "{name} ordinal");
+        }
+    }
+
+    /// The relay ordinals name exactly the kindless verify terminals
+    /// (outers) and the signature-length V-scalars (sources); every
+    /// other ordinal fails closed. A catalog reorder fails here.
+    #[test]
+    fn relay_ordinals_pin_catalog_order() {
+        let outers = ["C_VerifySignature", "C_VerifySignatureFinal"];
+        let sources = ["C_Verify", "C_VerifyFinal"];
+        for ordinal in 0..MAX_DESCRIPTORS {
+            let name = pkcs11_module::function_name(ordinal as usize);
+            let outer = name.is_some_and(|name| outers.contains(&name));
+            assert_eq!(
+                length_relay_kind(ordinal),
+                outer.then_some(LENGTH_KIND_VSCALAR),
+                "{name:?} relay outer"
+            );
+            assert_eq!(
+                length_relay_kind_for_descriptor(ordinal + 1),
+                outer.then_some(LENGTH_KIND_VSCALAR),
+                "{name:?} relay outer descriptor"
+            );
+            let source = name.is_some_and(|name| sources.contains(&name));
+            assert_eq!(
+                length_relay_source(ordinal + 1),
+                source,
+                "{name:?} relay source"
+            );
+            if outer {
+                // An outer has no position of its own: the relay is
+                // its only length channel.
+                assert_eq!(evidence_position(ordinal), None, "{name:?}");
+                assert_eq!(length_kind_for_descriptor(ordinal + 1), None);
+            }
+            if source {
+                assert_eq!(
+                    length_kind_for_descriptor(ordinal + 1),
+                    Some(LENGTH_KIND_VSCALAR),
+                    "{name:?} relays its own V-scalar"
+                );
+            }
+        }
+        assert_eq!(length_relay_kind_for_descriptor(0), None);
+        assert!(!length_relay_source(0));
+        // The combined endpoint kind: own position first, else relay.
+        for descriptor in 0..=MAX_DESCRIPTORS {
+            assert_eq!(
+                length_endpoint_kind(descriptor),
+                length_kind_for_descriptor(descriptor)
+                    .or(length_relay_kind_for_descriptor(descriptor)),
+            );
+            assert!(
+                length_kind_for_descriptor(descriptor).is_none()
+                    || length_relay_kind_for_descriptor(descriptor).is_none(),
+                "descriptor {descriptor}: never both"
+            );
         }
     }
 

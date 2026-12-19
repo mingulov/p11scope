@@ -142,6 +142,58 @@ def write_tree(root, files):
         path.write_text(body, encoding="utf-8")
 
 
+class RestTargetMultiplicityTests(unittest.TestCase):
+    # Cargo prints package-relative source paths, even when multiple
+    # workspace members declare this target at the same relative path.
+    source = "tests/callers_closure.rs"
+
+    def setUp(self):
+        owners = ("elf", "hostenv", "identity", "procfs", "uprobe-multi")
+        packages = [{
+            "id": owner,
+            "manifest_path": f"/workspace/{owner}/Cargo.toml",
+            "targets": [{"name": "callers_closure", "kind": ["test"],
+                         "src_path": f"/workspace/{owner}/{self.source}",
+                         "test": True}],
+        } for owner in owners]
+        metadata = {"workspace_members": list(owners), "packages": packages}
+        self.expected = {
+            "whole rest": PART["rest_expected_targets"](metadata),
+            "rest shard": next(subset for key, _flags, subset in
+                               PART["rest_shard_items"](metadata)
+                               if key == "callers_closure"),
+        }
+        self.binaries = [f"target/debug/deps/callers_closure-{i:016x}"
+                         for i in range(5)]
+
+    def transcript(self, binaries):
+        return "".join(f"     Running {self.source} ({exe})\n"
+                       "running 1 test\n"
+                       "test result: ok. 1 passed; 0 failed; 0 ignored; "
+                       "0 measured; 0 filtered out; finished in 0.00s\n"
+                       for exe in binaries)
+
+    def test_all_five_distinct_binaries_qualify(self):
+        for path, expected in self.expected.items():
+            with self.subTest(path=path):
+                PART["verify_rest_output"](self.transcript(self.binaries), expected)
+
+    def test_one_of_five_binaries_does_not_qualify(self):
+        for path, expected in self.expected.items():
+            with self.subTest(path=path):
+                with self.assertRaises(PART["PartitionError"]):
+                    PART["verify_rest_output"](self.transcript(self.binaries[:1]), expected)
+
+    def test_five_sections_with_a_replayed_binary_do_not_qualify(self):
+        for path, expected in self.expected.items():
+            with self.subTest(path=path):
+                for duplicate in (self.binaries[0], "./" + self.binaries[0]):
+                    with self.subTest(duplicate=duplicate):
+                        replayed = [*self.binaries[:4], duplicate]
+                        with self.assertRaises(PART["PartitionError"]):
+                            PART["verify_rest_output"](self.transcript(replayed), expected)
+
+
 class SelfPinGuardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

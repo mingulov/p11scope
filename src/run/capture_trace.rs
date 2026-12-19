@@ -1019,18 +1019,12 @@ pub(super) fn capture_trace(
                             // (empty reports) and a named gap instead of suppressing
                             // the terminal EVIDENCE; the per-call lines the tracer
                             // already streamed stay exact.
-                            let empty_reports: Vec<metrics::SlotReport> = Vec::new();
-                            let (reports, reports_error) = seal_terminal_or_last_good(
-                        Some(&empty_reports),
-                        metrics::read(context.1, context.0.plan()),
-                        |error| {
-                            emit_capture_diagnostic(&format!(
-                                "p11scope: terminal reports read failed; sealing the trace report with unknown aggregate counts: {}",
-                                crate::render::escape_controls(&format!("{error:#}")),
-                            ));
-                        },
-                    )
-                    .expect("a synthetic empty fallback always seals");
+                            let reports = metrics::read(context.1, context.0.plan()).inspect_err(|error| {
+                                emit_capture_diagnostic(&format!(
+                                    "p11scope: terminal reports read failed; sealing the trace report with unknown aggregate counts: {}",
+                                    crate::render::escape_controls(&format!("{error:#}")),
+                                ));
+                            });
                             consumers
                                 .scheduling
                                 .add_phase(SchedulingPhase::Maps, maps_start.elapsed());
@@ -1052,20 +1046,15 @@ pub(super) fn capture_trace(
                             // reports, before the watches close on it. This feeds
                             // watch health only; the publication sample stays after
                             // `settle_terminal_drain` (trace terminal-order contract).
-                            // A failed read seals from a default (unknown health) with
-                            // a gap instead of discarding the sealed reports.
-                            let default_watch = metrics::KernelEvidence::default();
-                            let (watch_kernel, watch_error) = seal_terminal_or_last_good(
-                        Some(&default_watch),
-                        prearm_terminal_kernel(context.1),
-                        |error| {
-                            emit_capture_diagnostic(&format!(
-                                "p11scope: terminal watch-kernel read failed; sealing the trace report with unknown watch health: {}",
-                                crate::render::escape_controls(&format!("{error:#}")),
-                            ));
-                        },
-                    )
-                    .expect("a synthetic default fallback always seals");
+                            let (watch_kernel, watch_error) = seal_trace_kernel(
+                                prearm_terminal_kernel(context.1),
+                                |error| {
+                                    emit_capture_diagnostic(&format!(
+                                        "p11scope: terminal watch-kernel read failed; sealing the trace report with unknown watch health: {}",
+                                        crate::render::escape_controls(&format!("{error:#}")),
+                                    ));
+                                },
+                            );
                             let (prearm_hold, prearm_owned_run, prearm_release_ns) =
                                 owned_prearm_hold(context.2.as_deref());
                             finish_prearm_terminal(
@@ -1073,8 +1062,7 @@ pub(super) fn capture_trace(
                                 &*context.1,
                                 context.1.attach_failures(),
                                 end,
-                                &reports,
-                                &watch_kernel,
+                                metrics::PrearmRead::trace(&reports, watch_kernel),
                                 *consumers.malformed_records,
                                 watch_stop_ns,
                                 prearm_hold,
@@ -1092,21 +1080,19 @@ pub(super) fn capture_trace(
                             let trace_truncated =
                                 end == CaptureEnd::LimitReached || *context.3 == Some(0);
                             let maps_start = Instant::now();
-                            // A failed kernel-evidence read seals with unknown
-                            // evidence (defaulted) and a named gap, like the reports
-                            // above.
-                            let default_kernel = metrics::KernelEvidence::default();
-                            let (terminal_kernel, kernel_error) = seal_terminal_or_last_good(
-                        Some(&default_kernel),
-                        metrics::kernel_evidence(context.1),
-                        |error| {
-                            emit_capture_diagnostic(&format!(
-                                "p11scope: terminal kernel-evidence read failed; sealing the trace report with unknown kernel evidence: {}",
-                                crate::render::escape_controls(&format!("{error:#}")),
-                            ));
-                        },
-                    )
-                    .expect("a synthetic default fallback always seals");
+                            let (reports, reports_error) = match reports {
+                                Ok(rows) => (rows, None),
+                                Err(error) => (Vec::new(), Some(error)),
+                            };
+                            let (terminal_kernel, kernel_error) = seal_trace_kernel(
+                                metrics::kernel_evidence(context.1),
+                                |error| {
+                                    emit_capture_diagnostic(&format!(
+                                        "p11scope: terminal kernel-evidence read failed; sealing the trace report with unknown kernel evidence: {}",
+                                        crate::render::escape_controls(&format!("{error:#}")),
+                                    ));
+                                },
+                            );
                             consumers
                                 .scheduling
                                 .add_phase(SchedulingPhase::Maps, maps_start.elapsed());

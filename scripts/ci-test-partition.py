@@ -79,6 +79,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -314,12 +315,13 @@ def rest_shard_items(metadata):
     "", selected by REST_GROUPED_TARGETS); every other integration test
     target is its own item (weight key and `--test` name). Libs are not
     items: their tests pool by name at run time (see list_lib_tests).
-    Expected subsets are (binary stem, package-relative source) pairs,
-    package-aware so two packages may own same-named targets.
+    Expected subsets count (binary stem, package-relative source) pairs.
+    Cargo selects a same-named target in all owners, but its Running
+    headers may print the same source path for each owner.
     `artifact_contracts` runs in the contracts partitions, never here.
     """
     members = set(metadata["workspace_members"])
-    grouped = set()
+    grouped = Counter()
     per_test = {}
     for package in metadata["packages"]:
         if package["id"] not in members:
@@ -338,9 +340,9 @@ def rest_shard_items(metadata):
             src = src.removeprefix(root)
             stem = target["name"].replace("-", "_")
             if kind == ("test",):
-                per_test.setdefault(target["name"], set()).add((stem, src))
+                per_test.setdefault(target["name"], Counter())[(stem, src)] += 1
             else:
-                grouped.add((stem, src))
+                grouped[(stem, src)] += 1
     items = [("", list(REST_GROUPED_TARGETS), grouped)]
     for name in sorted(per_test):
         items.append((name, ["--test", name], per_test[name]))
@@ -348,7 +350,7 @@ def rest_shard_items(metadata):
 
 
 def rest_expected_targets(metadata):
-    """(binary stem, package-relative source) cargo must run for rest.
+    """Count the (binary stem, package-relative source) pairs cargo must run.
 
     Lib, bin and integration-test targets run only when their `test` flag
     is set; rest selects tests by name but only names `test = true`
@@ -360,10 +362,9 @@ def rest_expected_targets(metadata):
     expected. The sharded `artifact_contracts` target runs in the
     contracts partitions, never here.
     """
-    expected = set()
+    expected = Counter(rest_lib_targets(metadata).keys())
     for _key, _selection, subset in rest_shard_items(metadata):
-        expected |= subset
-    expected |= set(rest_lib_targets(metadata))
+        expected.update(subset)
     return expected
 
 
@@ -558,8 +559,8 @@ def verify_rest_output(output, expected=None):
     none of the known forms fails naming the line, so every section
     ends at the next header of any form. When `expected` (from
     `rest_expected_targets`) is given, every expected target must have
-    run a section: a selected target cargo silently skips fails naming
-    it instead of passing invisibly.
+    run a distinct binary section, even when several packages own targets
+    with the same name and package-relative source path.
     """
     sections = []  # [(src, binary, [lines])]
     for line in output.splitlines():
@@ -587,7 +588,15 @@ def verify_rest_output(output, expected=None):
             sections[-1][2].append(line)
     if not sections:
         raise PartitionError("no test binaries ran in the rest output")
+    ran = Counter()
+    binaries = set()
     for src, binary, lines in sections:
+        if src is not None:
+            path = os.path.normpath(ROOT / binary)
+            if path in binaries:
+                raise PartitionError(f"rest binary {binary} printed duplicate Running sections")
+            binaries.add(path)
+            ran[(rest_binary_stem(binary), src)] += 1
         results = [match for match in map(RESULT.match, lines) if match]
         if not results:
             raise PartitionError(
@@ -603,12 +612,12 @@ def verify_rest_output(output, expected=None):
                 f"rest binary {binary} ran {total} tests but is pinned as "
                 "testless in REST_ZERO_TEST_PIN; delete the pin")
     if expected is not None:
-        ran = {(rest_binary_stem(binary), src)
-               for src, binary, _lines in sections if src is not None}
-        for stem, src in sorted(expected):
-            if (stem, src) not in ran:
+        for (stem, src), count in sorted(expected.items()):
+            found = ran[(stem, src)]
+            if found < count:
                 raise PartitionError(
-                    f"rest never ran target {src} ({stem}): no Running section")
+                    f"rest target {src} ({stem}): found {found} distinct Running "
+                    f"sections, expected {count}")
 
 
 def run_capture(command, env=None, capture_stderr=False):
@@ -677,12 +686,12 @@ def run_partition(spec, command, runner=run_capture, metadata=cargo_metadata,
         assigned, loads = rest_plan(items, shards, rest_weights or load_rest_weights())
         mine = assigned[shard - 1]
         selection = [flag for _key, flags, _subset in mine for flag in flags]
-        expected = set()
+        expected = Counter()
         for _key, _flags, subset in mine:
-            expected |= subset
+            expected.update(subset)
         print(
-            f"ci-test-partition: {spec}: {len(expected)} of "
-            f"{len(rest_expected_targets(meta))} rest targets, "
+            f"ci-test-partition: {spec}: {sum(expected.values())} of "
+            f"{sum(rest_expected_targets(meta).values())} rest targets, "
             f"estimated {loads[shard - 1]:.0f}s",
             flush=True,
         )
@@ -1558,14 +1567,14 @@ def self_test():
     healthy = _FakeRest(_full_rest_sections())
     assert run_partition("rest", gate, runner=healthy,
                          metadata=lambda c: _fake_metadata()) == 0
-    # The expected set is exactly the runnable rest targets: the sharded
+    # The expected counts cover exactly the runnable rest targets: the sharded
     # target, the test=false integration target, the build script and the
     # non-member package stay out, while the test=false example stays in.
-    assert rest_expected_targets(_fake_metadata()) == {
+    assert rest_expected_targets(_fake_metadata()) == Counter([
         ("p11scope", "src/lib.rs"), ("p11scope", "src/main.rs"),
         ("example", "examples/example.rs"), ("alpha", "tests/alpha.rs"),
         ("beta", "tests/beta.rs"), ("zeta", "tests/zeta.rs"),
-    }
+    ])
     # Benches run under `--benches` even with `test = false`, so a
     # test=false bench is expected like the test=false example above;
     # test=false lib/bin targets never run under the rest selection.
@@ -1737,11 +1746,10 @@ def self_test():
         _expect_error(parse_partition, bad)
     items = rest_shard_items(_fake_metadata())
     assert [key for key, _flags, _subset in items] == ["", "alpha", "beta", "zeta"]
-    union = set()
+    union = Counter(rest_lib_targets(_fake_metadata()).keys())
     for _key, _flags, subset in items:
-        union |= subset
-    assert union | set(rest_lib_targets(_fake_metadata())) == \
-        rest_expected_targets(_fake_metadata())
+        union.update(subset)
+    assert union == rest_expected_targets(_fake_metadata())
     assert rest_lib_targets(_fake_metadata()) == {
         ("p11scope", "src/lib.rs"): ("/fake/Cargo.toml", "p11scope")}
     rest_table = (0.5, {"zeta": 30.0, "alpha": 20.0})

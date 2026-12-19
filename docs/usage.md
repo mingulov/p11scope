@@ -1713,6 +1713,49 @@ Limits that matter in pods:
   report's additive `selected_detail` evidence object; unrelated
   endpoints stay aggregate-only, and aggregate and detail counts are
   never summed.
+- `--count-internal-calls` — `profile` and `run` (including `--mode metrics`
+  and `--counter-mode`), default off: additionally count provider-internal
+  calls — a probed entry of a provider calling another probed entry of the
+  same provider on the same thread while the outer call is in progress
+  (NSS FIPS `FC_*` wrappers calling their `C_*` implementation, NSS
+  Update/Final nested inside single-shot calls, kryoptic tail-jump
+  exports) — as a separate, labelled count per function. Profile and
+  metrics totals always count application calls only; the internal count
+  never enters them. The fold is unconditional — a nested
+  same-provider call still counts once, at the outermost entry
+  the application called. A nested length endpoint under a
+  kindless outer (a `C_VerifySignature*` over a `C_Verify`
+  inner) now relays the inner's approved signature-length
+  scalar to the outer's pending key row, so the outer's row
+  completes sized exactly once (the first nested relay source
+  whose approved snapshot is accepted fills the row; later
+  fills are refused). The relay adds no call count, no START
+  and no END for the inner;
+  only the length scalar moves. It stays fail-closed: the outer
+  stays unsized, as before, when a same-slot recursive outer
+  returns before the inner relays, when a tail cascade names a
+  slot other than the outer's, for SCELL-kind inners (only the
+  V-scalar `C_Verify`/`C_VerifyFinal` sources relay), when
+  either slot links the base pair instead of the length pair,
+  for a count-only inner or outer, and when the outer has no
+  nested inner at all.
+  Tail-wrapper recognition supports x86-64 wrapper encodings only;
+  ia32 has no separate decoding model. An ia32 tail wrapper can
+  stay unmarked; the counted wrapper can then remain open rather
+  than completing as a continuation. The
+  [observed-profile schema](schema/observed-profile-v3.md) describes
+  the stuck-frame behavior.
+  With the option, every displayed function table includes an `INTERNAL`
+  column, even when all its values are zero. JSON gains per-row
+  `internal_calls` plus `layer_totals.internal`. Without the option,
+  a coverage line reports any excluded internal calls.
+  Refused for `trace` (which lists application calls only) and for
+  `inventory`, `inventory diff` and `inventory cbom` (entry observations
+  and saved files, not application calls: an inventory edge still reports
+  "at least N entries observed", counting every entry-probe firing
+  including nested ones, because its entry-only probes cannot pair call
+  extents; key-operation rows are separate and fold same-object nesting
+  at the outer call).
 - `--track-short-lived` — profile, trace, run (default off):
   extensive mode. The kernel records the exec-time executable identity (device +
   inode, no path, argv, or environment) in EXEC records, and each novel
@@ -1846,20 +1889,23 @@ Limits that matter in pods:
   ("Returned errors" are calls that returned an error, never observer
   failures.) With `-v`, each provider line pairs its machine instance
   label in parentheses; rows no provider can be proved for read under
-  `unknown keys` instead. Counts are provider-side entry executions,
-  not caller-issued calls: when a provider runs crypto re-entrantly
-  inside another call, the observer counts each real execution. For
-  example, NSS softoken runs an internal single-part sign+verify
-  self-test inside `C_GenerateKeyPair` for EC keys, so one
-  caller-issued EC sign and verify can show two completions each;
-  that is the provider's own activity, not an overcount. A call that
-  starts and ends on one thread strictly inside another open call on
-  the same session is classified same-thread nested re-entry: the
-  name describes the proven shape (one thread, strict nesting, one
-  session), never the issuer — a same-thread nested call from an
-  application signal handler or a provider-invoked application
-  callback re-entering PKCS#11 on the same session nests too. The
-  inner call's key join is withheld and its own terminal is
+  `unknown keys` instead. Key-operation counts fold same-object
+  nesting: when one probed entry calls another probed entry of the
+  same provider object on the same thread, the inner execution adds
+  no completion; the operation counts once at the outer entry. A
+  call that starts and ends on one thread strictly inside another
+  open call on the same session is classified same-thread nested
+  re-entry only when that fold does not cover it: the provider
+  object of a slot is unknown, nesting for it is untracked, or the
+  overlap crosses provider objects. For example, strict overlap
+  between a forwarding object and its backend object can still
+  classify this way; different objects are not folded. The name
+  describes the proven shape (one thread, strict nesting, one
+  session), never the issuer — when such a pair reaches the
+  key-operation model, it may come from an application signal
+  handler or a provider-invoked application callback re-entering
+  PKCS#11 on the same session just as well as from provider code.
+  The inner call's key join is withheld and its own terminal is
   reported on the named `same_thread_nested` unknown row instead of
   `unbound` (with `-v` beside the tallies, and as the row's `reason`
   in `--json`, section version 9); the nested pair alone does not

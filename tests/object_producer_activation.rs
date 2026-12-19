@@ -11,6 +11,7 @@
 //! lane gate and the absence properties; the full-record cursor/pending
 //! behavior lives in `object_producer_full_record_mixed_cursor_and_pending`.
 
+use object_producer_strip_lexer::strip_rust_prose;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -19,6 +20,7 @@ mod adapter;
 #[path = "support/transport_boundaries.rs"]
 mod transport_boundaries;
 
+mod object_producer_strip_lexer;
 #[path = "../src/test_support/split_sources.rs"]
 mod split_sources;
 
@@ -260,6 +262,10 @@ fn counter_bank_modes_have_exact_maps_clock_and_histogram_reachability() {
             ("START", 1, 16, 288, 16_384, 0),
             ("RV_COUNTS", 5, 16, 8, 65_536, 0),
             ("SLOT_FILE", 2, 4, 4, 8_192, 128),
+            ("EVIDENCE", 6, 4, 8, 13, 0),
+            ("SLOT_OBJECT", 2, 4, 4, 8_192, 0),
+            ("NEST", 1, 8, 136, 4_096, 0),
+            ("INTERNAL", 6, 4, 8, 8_192, 0),
         ] {
             for (field, expected) in [
                 ("type", kind),
@@ -362,6 +368,7 @@ fn counter_bank_mode_mutations_are_causally_rejected() {
         "route_max_entries",
         "commit_max_entries",
         "rv_max_entries",
+        "evidence_max_entries",
         "slot_file_max_entries",
         "slot_file_flags",
         "native_owner_slot_bound",
@@ -2659,143 +2666,6 @@ fn program_six_field_template(
         .set_bytes(values + 0x70, &[0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x23]);
 }
 
-/// Length of the raw string literal opening at `i` (`r`, `br` or `cr`
-/// prefix, any hash count), or `None` when position `i` does not open
-/// one. The prefix counts only outside identifiers, and a raw
-/// identifier (`r#foo`) is not a string start. The literal closes at
-/// the first quote followed by at least the opening hash count and
-/// consumes exactly that many hashes — a further `#` is a new token,
-/// never part of the string (backslashes are literal inside); an
-/// unterminated literal runs to end of input, so the pin fails closed.
-fn raw_string_len(bytes: &[u8], i: usize) -> Option<usize> {
-    let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    let mut j = i;
-    if (bytes.get(j) == Some(&b'b') || bytes.get(j) == Some(&b'c'))
-        && bytes.get(j + 1) == Some(&b'r')
-    {
-        if i > 0 && ident(bytes[i - 1]) {
-            return None;
-        }
-        j += 1;
-    }
-    if bytes.get(j) != Some(&b'r') {
-        return None;
-    }
-    if j == i && i > 0 && ident(bytes[i - 1]) {
-        return None;
-    }
-    j += 1;
-    let mut hashes = 0;
-    while bytes.get(j) == Some(&b'#') {
-        hashes += 1;
-        j += 1;
-    }
-    if bytes.get(j) != Some(&b'"') {
-        return None;
-    }
-    j += 1;
-    while j < bytes.len() {
-        if bytes[j] == b'"' {
-            let mut k = j + 1;
-            let mut seen = 0;
-            while bytes.get(k) == Some(&b'#') {
-                seen += 1;
-                k += 1;
-            }
-            if seen >= hashes {
-                return Some(j + 1 + hashes - i);
-            }
-        }
-        j += 1;
-    }
-    Some(bytes.len() - i)
-}
-
-/// Strip Rust line comments, (nested) block comments, string literals
-/// (plain, byte, C, raw, raw byte and raw C forms) and character
-/// literals, so static pins count code tokens — never prose. A `'`
-/// only opens a character literal when exactly one plain character or
-/// escape plus the closing quote follows, so lifetimes survive; raw
-/// strings lex by delimiter count, so their content (quotes, comment
-/// markers, prose naming an adapter) never counts as code.
-fn strip_rust_prose(source: &str) -> String {
-    let bytes = source.as_bytes();
-    let mut out = String::with_capacity(source.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let rest = &bytes[i..];
-        if rest.starts_with(b"//") {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-        } else if rest.starts_with(b"/*") {
-            let mut depth = 0;
-            while i < bytes.len() {
-                if bytes[i..].starts_with(b"/*") {
-                    depth += 1;
-                    i += 2;
-                } else if bytes[i..].starts_with(b"*/") {
-                    depth -= 1;
-                    i += 2;
-                    if depth == 0 {
-                        break;
-                    }
-                } else {
-                    i += 1;
-                }
-            }
-        } else if let Some(len) = raw_string_len(bytes, i) {
-            i += len;
-            out.push(' ');
-        } else if bytes[i] == b'"' {
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' {
-                    i += 2;
-                } else {
-                    i += 1;
-                    if bytes[i - 1] == b'"' {
-                        break;
-                    }
-                }
-            }
-            out.push(' ');
-        } else if bytes[i] == b'\'' {
-            let mut j = i + 1;
-            if bytes.get(j) == Some(&b'\\') {
-                j += 1;
-                if bytes.get(j) == Some(&b'u') {
-                    j += 1;
-                    if bytes.get(j) == Some(&b'{') {
-                        j += 1;
-                        while j < bytes.len() && bytes[j] != b'}' && bytes[j] != b'\n' {
-                            j += 1;
-                        }
-                        if bytes.get(j) == Some(&b'}') {
-                            j += 1;
-                        }
-                    }
-                } else if j < bytes.len() && bytes[j] != b'\n' {
-                    j += 1;
-                }
-            } else if j < bytes.len() && bytes[j] != b'\'' && bytes[j] != b'\n' {
-                j += 1;
-            }
-            if j > i + 1 && bytes.get(j) == Some(&b'\'') {
-                i = j + 1;
-                out.push(' ');
-            } else {
-                out.push('\'');
-                i += 1;
-            }
-        } else {
-            out.push(bytes[i] as char);
-            i += 1;
-        }
-    }
-    out
-}
-
 /// G05/E4 production-wiring pin: the BPF attribute wrappers must delegate
 /// to the shared adapters the suite executes — no second inline copy.
 /// Comment-proof: prose is stripped before counting, so comments (or
@@ -3387,6 +3257,8 @@ fn login_user_type_capture_uses_full_width_finite_policy() {
 /// three comment lines whose indentation the lexer keeps):
 /// 155782 B, measured with this same lexer on the integrated source;
 /// the previous pin matches its parent.
+/// The same lexer measures 165,743 B after adding the nesting tracker,
+/// tail return handling and length relay alongside the INFO_START scrub.
 #[test]
 fn strip_rust_prose_real_bpf_source_dump_stable() {
     use sha2::{Digest as _, Sha256};
@@ -3396,8 +3268,8 @@ fn strip_rust_prose_real_bpf_source_dump_stable() {
     assert_eq!(
         (stripped.len(), hex.as_str()),
         (
-            155782,
-            "3b206abe4c04f0ab83e7de39edb235100b5752f347646486ec91852e486cb6ed"
+            165743,
+            "52de4eb1e7a1f9fe673d5da23eb293962b997d6ac6b5f42146cdab4c4d726f3e"
         ),
         "stripped BPF dump must stay byte-identical"
     );

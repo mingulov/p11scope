@@ -174,77 +174,77 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/attach/counter_banks.rs:206` | let soft = match read_fd_snapshot()?.soft_limit { | fd-read-snapshot | prod | SERVED (through the reshaped reader) |
 | `src/attach/counter_banks.rs:207` | FdLimit::Finite(limit) => Some(limit), | fd-limit-type | prod | SERVED (through the reshaped reader) |
 | `src/attach/counter_banks.rs:208` | FdLimit::Unlimited => None, | fd-limit-type | prod | SERVED (through the reshaped reader) |
-| `src/attach/counter_banks/budgets.rs:460` | pub(super) enum FdLimit { | fd-limit-type | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
-| `src/attach/counter_banks/budgets.rs:466` | pub(super) struct FdSnapshot { | fd-snapshot-type | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
-| `src/attach/counter_banks/budgets.rs:467` | pub(super) soft_limit: FdLimit, | fd-limit-type | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
-| `src/attach/counter_banks/budgets.rs:471` | pub(super) fn check_fd_headroom_with( | fd-check-headroom | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
-| `src/attach/counter_banks/budgets.rs:473` | read: impl FnOnce() -> Result<FdSnapshot, BankRefusal>, | fd-snapshot-type | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
-| `src/attach/counter_banks/budgets.rs:485` | FdLimit::Finite(limit) if total > limit => Err(BankRefusal::BudgetExhausted { | fd-limit-type | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
-| `src/attach/counter_banks/budgets.rs:494` | pub(super) fn read_fd_snapshot() -> Result<FdSnapshot, BankRefusal> { | fd-read-snapshot,fd-snapshot-type | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
-| `src/attach/counter_banks/budgets.rs:496` | rlim_cur: 0, | rlimit-cur | prod |  |
-| `src/attach/counter_banks/budgets.rs:497` | rlim_max: 0, | rlimit-max | prod |  |
-| `src/attach/counter_banks/budgets.rs:500` | if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 { | rlimit-get,rlimit-nofile | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
-| `src/attach/counter_banks/budgets.rs:503` | let soft_limit = if limit.rlim_cur == libc::RLIM_INFINITY { | rlimit-cur,rlimit-infty | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
-| `src/attach/counter_banks/budgets.rs:504` | FdLimit::Unlimited | fd-limit-type | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
-| `src/attach/counter_banks/budgets.rs:506` | FdLimit::Finite(limit.rlim_cur) | fd-limit-type,rlimit-cur | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
-| `src/attach/counter_banks/budgets.rs:508` | let entries = std::fs::read_dir("/proc/self/fd").map_err(\|_\| BankRefusal::Native)?; | fd-self-fd | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
-| `src/attach/counter_banks/budgets.rs:515` | Ok(FdSnapshot { | fd-snapshot-type | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
-| `src/attach/counter_banks/budgets.rs:844` | impl FdSnapshot { | fd-snapshot-type | prod | SHAPE (same primitives; `DetailToggleRefusal` mapping stays) |
-| `src/attach/counter_banks/budgets.rs:848` | soft_limit: FdLimit::Finite(soft), | fd-limit-type | test |  |
-| `src/attach/counter_banks/budgets.rs:856` | soft_limit: FdLimit::Unlimited, | fd-limit-type | test |  |
-| `src/attach/counter_banks/budgets.rs:864` | pub(super) fn admit_detail_child_fds( | fd-admit-child | prod | SHAPE (same primitives; `DetailToggleRefusal` mapping stays) |
-| `src/attach/counter_banks/budgets.rs:866` | read: impl FnOnce() -> Result<FdSnapshot, BankRefusal>, | fd-snapshot-type | prod | SHAPE (same primitives; `DetailToggleRefusal` mapping stays) |
-| `src/attach/counter_banks/budgets.rs:868` | check_fd_headroom_with(file_descriptors, read).map_err(\|_\| DetailToggleRefusal::Budget) | fd-check-headroom | prod | SHAPE (same primitives; `DetailToggleRefusal` mapping stays) |
+| `src/attach/counter_banks/budgets.rs:482` | pub(super) enum FdLimit { | fd-limit-type | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
+| `src/attach/counter_banks/budgets.rs:488` | pub(super) struct FdSnapshot { | fd-snapshot-type | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
+| `src/attach/counter_banks/budgets.rs:489` | pub(super) soft_limit: FdLimit, | fd-limit-type | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
+| `src/attach/counter_banks/budgets.rs:493` | pub(super) fn check_fd_headroom_with( | fd-check-headroom | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
+| `src/attach/counter_banks/budgets.rs:495` | read: impl FnOnce() -> Result<FdSnapshot, BankRefusal>, | fd-snapshot-type | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
+| `src/attach/counter_banks/budgets.rs:507` | FdLimit::Finite(limit) if total > limit => Err(BankRefusal::BudgetExhausted { | fd-limit-type | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
+| `src/attach/counter_banks/budgets.rs:516` | pub(super) fn read_fd_snapshot() -> Result<FdSnapshot, BankRefusal> { | fd-read-snapshot,fd-snapshot-type | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
+| `src/attach/counter_banks/budgets.rs:518` | rlim_cur: 0, | rlimit-cur | prod |  |
+| `src/attach/counter_banks/budgets.rs:519` | rlim_max: 0, | rlimit-max | prod |  |
+| `src/attach/counter_banks/budgets.rs:522` | if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 { | rlimit-get,rlimit-nofile | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
+| `src/attach/counter_banks/budgets.rs:525` | let soft_limit = if limit.rlim_cur == libc::RLIM_INFINITY { | rlimit-cur,rlimit-infty | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
+| `src/attach/counter_banks/budgets.rs:526` | FdLimit::Unlimited | fd-limit-type | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
+| `src/attach/counter_banks/budgets.rs:528` | FdLimit::Finite(limit.rlim_cur) | fd-limit-type,rlimit-cur | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
+| `src/attach/counter_banks/budgets.rs:530` | let entries = std::fs::read_dir("/proc/self/fd").map_err(\|_\| BankRefusal::Native)?; | fd-self-fd | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
+| `src/attach/counter_banks/budgets.rs:537` | Ok(FdSnapshot { | fd-snapshot-type | prod | SHAPE (shell stays for `BankRefusal`; reads via `read_nofile_limits` + `open_fd_count_in`, S5; the `RLIM_INFINITY` rule stays; overflow→`Budget` vs `None` noted in round-0 report) |
+| `src/attach/counter_banks/budgets.rs:866` | impl FdSnapshot { | fd-snapshot-type | prod | SHAPE (same primitives; `DetailToggleRefusal` mapping stays) |
+| `src/attach/counter_banks/budgets.rs:870` | soft_limit: FdLimit::Finite(soft), | fd-limit-type | test |  |
+| `src/attach/counter_banks/budgets.rs:878` | soft_limit: FdLimit::Unlimited, | fd-limit-type | test |  |
+| `src/attach/counter_banks/budgets.rs:886` | pub(super) fn admit_detail_child_fds( | fd-admit-child | prod | SHAPE (same primitives; `DetailToggleRefusal` mapping stays) |
+| `src/attach/counter_banks/budgets.rs:888` | read: impl FnOnce() -> Result<FdSnapshot, BankRefusal>, | fd-snapshot-type | prod |  |
+| `src/attach/counter_banks/budgets.rs:890` | check_fd_headroom_with(file_descriptors, read).map_err(\|_\| DetailToggleRefusal::Budget) | fd-check-headroom | prod | SHAPE (same primitives; `DetailToggleRefusal` mapping stays) |
 | `src/attach/counter_banks/collect.rs:834` | admit_detail_child_fds(fds, read_fd_snapshot)?; | fd-admit-child,fd-read-snapshot | prod | SERVED (through the reshaped reader) |
 | `src/attach/counter_banks/collect.rs:1056` | admit_detail_child_fds(envelope.file_descriptors, read_fd_snapshot)?; | fd-admit-child,fd-read-snapshot | prod | SERVED (through the reshaped reader) |
 | `src/attach/counter_banks/io.rs:890` | check_fd_headroom_with(fds, read_fd_snapshot).map_err(\|refusal\| (refusal, None))?; | fd-check-headroom,fd-read-snapshot | prod | SERVED (through the reshaped reader) |
-| `src/attach/counter_banks/tests.rs:81` | fd_preflight: Option<(usize, Result<FdSnapshot, BankRefusal>)>, | fd-preflight,fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:82` | fd_stage_snapshot: Option<Result<FdSnapshot, BankRefusal>>, | fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:147` | if let Some((required, snapshot)) = self.fd_preflight.take() { | fd-preflight | test |  |
-| `src/attach/counter_banks/tests.rs:148` | check_fd_headroom_with(required, \|\| { | fd-check-headroom | test |  |
-| `src/attach/counter_banks/tests.rs:170` | check_fd_headroom_with(required, \|\| { | fd-check-headroom | test |  |
-| `src/attach/counter_banks/tests.rs:3226` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:3227` | soft_limit: FdLimit::Finite(124), | fd-limit-type | test |  |
-| `src/attach/counter_banks/tests.rs:3235` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:3236` | soft_limit: FdLimit::Finite(123), | fd-limit-type | test |  |
-| `src/attach/counter_banks/tests.rs:3254` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:3255` | soft_limit: FdLimit::Finite(u64::MAX), | fd-limit-type | test |  |
-| `src/attach/counter_banks/tests.rs:3263` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:3264` | soft_limit: FdLimit::Unlimited, | fd-limit-type | test |  |
-| `src/attach/counter_banks/tests.rs:3272` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:3273` | soft_limit: FdLimit::Unlimited, | fd-limit-type | test |  |
-| `src/attach/counter_banks/tests.rs:3281` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:3282` | soft_limit: FdLimit::Unlimited, | fd-limit-type | test |  |
-| `src/attach/counter_banks/tests.rs:3309` | io.fd_preflight = Some((required, snapshot)); | fd-preflight | test |  |
-| `src/attach/counter_banks/tests.rs:3394` | io.fd_stage_snapshot = Some(Ok(FdSnapshot { | fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:3395` | soft_limit: FdLimit::Finite(65_536), | fd-limit-type | test |  |
-| `src/attach/counter_banks/tests.rs:3521` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:3522` | soft_limit: FdLimit::Finite(103), | fd-limit-type | test |  |
-| `src/attach/counter_banks/tests.rs:3530` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:3531` | soft_limit: FdLimit::Finite(103), | fd-limit-type | test |  |
-| `src/attach/counter_banks/tests.rs:3539` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:3540` | soft_limit: FdLimit::Finite(103), | fd-limit-type | test |  |
-| `src/attach/counter_banks/tests.rs:3548` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:3549` | soft_limit: FdLimit::Finite(102), | fd-limit-type | test |  |
-| `src/attach/counter_banks/tests.rs:3567` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:3568` | soft_limit: FdLimit::Finite(u64::MAX), | fd-limit-type | test |  |
-| `src/attach/counter_banks/tests.rs:3576` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:3577` | soft_limit: FdLimit::Unlimited, | fd-limit-type | test |  |
-| `src/attach/counter_banks/tests.rs:3585` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:3586` | soft_limit: FdLimit::Unlimited, | fd-limit-type | test |  |
-| `src/attach/counter_banks/tests.rs:3734` | io.fd_preflight = Some(( | fd-preflight | test |  |
-| `src/attach/counter_banks/tests.rs:3736` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:3737` | soft_limit: FdLimit::Finite(1024), | fd-limit-type | test |  |
-| `src/attach/counter_banks/tests.rs:4186` | rlim_cur: 0, | rlimit-cur | test |  |
-| `src/attach/counter_banks/tests.rs:4187` | rlim_max: 0, | rlimit-max | test |  |
-| `src/attach/counter_banks/tests.rs:4190` | unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, | rlimit-get,rlimit-nofile | test | TEST (stays) |
-| `src/attach/counter_banks/tests.rs:4193` | if limit.rlim_cur == libc::RLIM_INFINITY { | rlimit-cur,rlimit-infty | test |  |
-| `src/attach/counter_banks/tests.rs:4196` | assert_eq!(budgets.fd.soft, Some(limit.rlim_cur)); | rlimit-cur | test |  |
-| `src/attach/counter_banks/tests.rs:6991` | super::admit_detail_child_fds(fds, \|\| Ok(super::FdSnapshot::scripted(fds as u64, 0))) | fd-admit-child,fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:6995` | super::admit_detail_child_fds(fds, \|\| Ok(super::FdSnapshot::scripted(fds as u64 - 1, 0))) | fd-admit-child,fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:7000` | super::admit_detail_child_fds(fds, \|\| Ok(super::FdSnapshot::scripted_unlimited( | fd-admit-child,fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:7008` | super::admit_detail_child_fds(fds, \|\| Ok(super::FdSnapshot::scripted_unlimited(u64::MAX))) | fd-admit-child,fd-snapshot-type | test |  |
-| `src/attach/counter_banks/tests.rs:7013` | super::admit_detail_child_fds(fds, \|\| Err(super::BankRefusal::Native)).unwrap_err(), | fd-admit-child | test |  |
+| `src/attach/counter_banks/tests.rs:82` | fd_preflight: Option<(usize, Result<FdSnapshot, BankRefusal>)>, | fd-preflight,fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:83` | fd_stage_snapshot: Option<Result<FdSnapshot, BankRefusal>>, | fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:148` | if let Some((required, snapshot)) = self.fd_preflight.take() { | fd-preflight | test |  |
+| `src/attach/counter_banks/tests.rs:149` | check_fd_headroom_with(required, \|\| { | fd-check-headroom | test |  |
+| `src/attach/counter_banks/tests.rs:171` | check_fd_headroom_with(required, \|\| { | fd-check-headroom | test |  |
+| `src/attach/counter_banks/tests.rs:3212` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:3213` | soft_limit: FdLimit::Finite(124), | fd-limit-type | test |  |
+| `src/attach/counter_banks/tests.rs:3221` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:3222` | soft_limit: FdLimit::Finite(123), | fd-limit-type | test |  |
+| `src/attach/counter_banks/tests.rs:3240` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:3241` | soft_limit: FdLimit::Finite(u64::MAX), | fd-limit-type | test |  |
+| `src/attach/counter_banks/tests.rs:3249` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:3250` | soft_limit: FdLimit::Unlimited, | fd-limit-type | test |  |
+| `src/attach/counter_banks/tests.rs:3258` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:3259` | soft_limit: FdLimit::Unlimited, | fd-limit-type | test |  |
+| `src/attach/counter_banks/tests.rs:3267` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:3268` | soft_limit: FdLimit::Unlimited, | fd-limit-type | test |  |
+| `src/attach/counter_banks/tests.rs:3295` | io.fd_preflight = Some((required, snapshot)); | fd-preflight | test |  |
+| `src/attach/counter_banks/tests.rs:3380` | io.fd_stage_snapshot = Some(Ok(FdSnapshot { | fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:3381` | soft_limit: FdLimit::Finite(65_536), | fd-limit-type | test |  |
+| `src/attach/counter_banks/tests.rs:3507` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:3508` | soft_limit: FdLimit::Finite(103), | fd-limit-type | test |  |
+| `src/attach/counter_banks/tests.rs:3516` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:3517` | soft_limit: FdLimit::Finite(103), | fd-limit-type | test |  |
+| `src/attach/counter_banks/tests.rs:3525` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:3526` | soft_limit: FdLimit::Finite(103), | fd-limit-type | test |  |
+| `src/attach/counter_banks/tests.rs:3534` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:3535` | soft_limit: FdLimit::Finite(102), | fd-limit-type | test |  |
+| `src/attach/counter_banks/tests.rs:3553` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:3554` | soft_limit: FdLimit::Finite(u64::MAX), | fd-limit-type | test |  |
+| `src/attach/counter_banks/tests.rs:3562` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:3563` | soft_limit: FdLimit::Unlimited, | fd-limit-type | test |  |
+| `src/attach/counter_banks/tests.rs:3571` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:3572` | soft_limit: FdLimit::Unlimited, | fd-limit-type | test |  |
+| `src/attach/counter_banks/tests.rs:3720` | io.fd_preflight = Some(( | fd-preflight | test |  |
+| `src/attach/counter_banks/tests.rs:3722` | Ok(FdSnapshot { | fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:3723` | soft_limit: FdLimit::Finite(1024), | fd-limit-type | test |  |
+| `src/attach/counter_banks/tests.rs:4179` | rlim_cur: 0, | rlimit-cur | test |  |
+| `src/attach/counter_banks/tests.rs:4180` | rlim_max: 0, | rlimit-max | test |  |
+| `src/attach/counter_banks/tests.rs:4183` | unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, | rlimit-get,rlimit-nofile | test | TEST (stays) |
+| `src/attach/counter_banks/tests.rs:4186` | if limit.rlim_cur == libc::RLIM_INFINITY { | rlimit-cur,rlimit-infty | test |  |
+| `src/attach/counter_banks/tests.rs:4189` | assert_eq!(budgets.fd.soft, Some(limit.rlim_cur)); | rlimit-cur | test |  |
+| `src/attach/counter_banks/tests.rs:6986` | super::admit_detail_child_fds(fds, \|\| Ok(super::FdSnapshot::scripted(fds as u64, 0))) | fd-admit-child,fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:6990` | super::admit_detail_child_fds(fds, \|\| Ok(super::FdSnapshot::scripted(fds as u64 - 1, 0))) | fd-admit-child,fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:6995` | super::admit_detail_child_fds(fds, \|\| Ok(super::FdSnapshot::scripted_unlimited( | fd-admit-child,fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:7003` | super::admit_detail_child_fds(fds, \|\| Ok(super::FdSnapshot::scripted_unlimited(u64::MAX))) | fd-admit-child,fd-snapshot-type | test |  |
+| `src/attach/counter_banks/tests.rs:7008` | super::admit_detail_child_fds(fds, \|\| Err(super::BankRefusal::Native)).unwrap_err(), | fd-admit-child | test |  |
 | `src/attach/counter_banks/tests/envelope_tests.rs:135` | rlim_cur: 0, | rlimit-cur | test |  |
 | `src/attach/counter_banks/tests/envelope_tests.rs:136` | rlim_max: 0, | rlimit-max | test |  |
 | `src/attach/counter_banks/tests/envelope_tests.rs:140` | unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, | rlimit-get,rlimit-nofile | test | TEST (stays) |
@@ -252,18 +252,18 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/attach/identity_iter/tests.rs:4628` | libc::EMFILE | fd-emfile | test |  |
 | `src/attach/instance_tests.rs:2599` | ReservationOwner::for_examined(SegmentPolicy::from_headroom(128, 0, 0), 0), | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
 | `src/attach/instance_tests.rs:2667` | ReservationOwner::for_examined(SegmentPolicy::from_headroom(128, 0, 0), 1), | fd-for-examined,fd-from-headroom,fd-reservation,fd-segment-policy | test |  |
-| `src/attach/inventory/activation/privileged_tests.rs:1596` | let count = std::fs::read_dir("/proc/self/fd")? | fd-self-fd | test |  |
-| `src/attach/inventory/activation/privileged_tests.rs:1601` | ensure!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } == 0); | rlimit-get,rlimit-nofile | test | TEST (stays) |
-| `src/attach/inventory/activation/privileged_tests.rs:1607` | "soft":limit.rlim_cur,"hard":limit.rlim_max | rlimit-cur,rlimit-max | test |  |
-| `src/attach/inventory/activation/privileged_tests.rs:1611` | limit.rlim_cur, limit.rlim_max | rlimit-cur,rlimit-max | test |  |
-| `src/attach/inventory/activation/privileged_tests.rs:1661` | "count_semantics":"/proc/self/fd enumeration includes its own fd; sampled occupancy, not attach peak", | fd-self-fd | test |  |
-| `src/attach/inventory/activation/privileged_tests.rs:1809` | let soft = sample["soft"].as_u64().context("RLIMIT_NOFILE soft")?; | rlimit-nofile | test |  |
-| `src/attach/inventory/activation/privileged_tests.rs:1810` | let hard = sample["hard"].as_u64().context("RLIMIT_NOFILE hard")?; | rlimit-nofile | test |  |
-| `src/attach/inventory/activation/privileged_tests.rs:5741` | let open_fds = std::fs::read_dir("/proc/self/fd")? | fd-self-fd | test |  |
-| `src/attach/inventory/activation/privileged_tests.rs:5746` | ensure!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } == 0); | rlimit-get,rlimit-nofile | test | TEST (stays) |
-| `src/attach/inventory/activation/privileged_tests.rs:5748` | crate::capacity::t7_boundary_preflight(u64::from(n), limit.rlim_cur, open_fds) | fd-t7-preflight,rlimit-cur | test |  |
-| `src/attach/inventory/activation/privileged_tests.rs:5757` | if crate::capacity::t7_is_envelope_exhaustion(&message) { | fd-t7-exhaustion | test |  |
-| `src/attach/inventory/activation/privileged_tests.rs:5836` | std::fs::read_dir("/proc/self/fd").map_or(0, Iterator::count) | fd-self-fd | test |  |
+| `src/attach/inventory/activation/privileged_tests.rs:1588` | let count = std::fs::read_dir("/proc/self/fd")? | fd-self-fd | test |  |
+| `src/attach/inventory/activation/privileged_tests.rs:1593` | ensure!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } == 0); | rlimit-get,rlimit-nofile | test | TEST (stays) |
+| `src/attach/inventory/activation/privileged_tests.rs:1599` | "soft":limit.rlim_cur,"hard":limit.rlim_max | rlimit-cur,rlimit-max | test |  |
+| `src/attach/inventory/activation/privileged_tests.rs:1603` | limit.rlim_cur, limit.rlim_max | rlimit-cur,rlimit-max | test |  |
+| `src/attach/inventory/activation/privileged_tests.rs:1653` | "count_semantics":"/proc/self/fd enumeration includes its own fd; sampled occupancy, not attach peak", | fd-self-fd | test |  |
+| `src/attach/inventory/activation/privileged_tests.rs:1801` | let soft = sample["soft"].as_u64().context("RLIMIT_NOFILE soft")?; | rlimit-nofile | test |  |
+| `src/attach/inventory/activation/privileged_tests.rs:1802` | let hard = sample["hard"].as_u64().context("RLIMIT_NOFILE hard")?; | rlimit-nofile | test |  |
+| `src/attach/inventory/activation/privileged_tests.rs:5733` | let open_fds = std::fs::read_dir("/proc/self/fd")? | fd-self-fd | test |  |
+| `src/attach/inventory/activation/privileged_tests.rs:5738` | ensure!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } == 0); | rlimit-get,rlimit-nofile | test | TEST (stays) |
+| `src/attach/inventory/activation/privileged_tests.rs:5740` | crate::capacity::t7_boundary_preflight(u64::from(n), limit.rlim_cur, open_fds) | fd-t7-preflight,rlimit-cur | test |  |
+| `src/attach/inventory/activation/privileged_tests.rs:5749` | if crate::capacity::t7_is_envelope_exhaustion(&message) { | fd-t7-exhaustion | test |  |
+| `src/attach/inventory/activation/privileged_tests.rs:5828` | std::fs::read_dir("/proc/self/fd").map_or(0, Iterator::count) | fd-self-fd | test |  |
 | `src/attach/inventory/capture.rs:122` | pub(crate) const FD_RESERVE: u64 = 64; | fd-reserve-const | prod | STAYS (reserve constant) |
 | `src/attach/inventory/capture.rs:207` | pub(crate) const FD_RESOURCE: &str = "fds"; | fd-resource | prod | STAYS (attach preflight policy + text; inputs served) |
 | `src/attach/inventory/capture.rs:211` | pub(crate) struct CaptureCapacityLimited { | fd-cap-limited | prod | STAYS (attach preflight policy + text; inputs served) |
@@ -390,18 +390,18 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/attach/probes_multi.rs:836` | "fd table exhausted; raise RLIMIT_NOFILE (ulimit -n) and retry" | rlimit-nofile | prod | STAYS (attach message text, byte-pinned) |
 | `src/attach/probes_multi.rs:849` | exhausted_enfile, | fd-enfile-flag | prod | STAYS (attach message text, byte-pinned) |
 | `src/attach/probes_multi.rs:897` | exhausted_enfile, | fd-enfile-flag | prod | STAYS (attach message text, byte-pinned) |
-| `src/attach/probes_single.rs:351` | let enfile = attach_chain_errno(error) == Some(libc::ENFILE); | fd-chain-errno,fd-enfile | prod | STAYS (attach summary policy: which table to name) |
-| `src/attach/probes_single.rs:358` | exhaustion_remedy(enfile) | fd-remedy | prod | STAYS (attach message text, byte-pinned) |
-| `src/attach/probes_single.rs:374` | failures.push(unfinished_after_exhaustion(slot.index, enfile)); | fd-unfinished | prod | STAYS (attach message text, byte-pinned) |
-| `src/attach/probes_single.rs:399` | if is_fd_exhaustion(&error) { | fd-is-exhaustion | prod | STAYS (through the staying attach classifier) |
-| `src/attach/probes_single.rs:400` | let enfile = attach_chain_errno(&error) == Some(libc::ENFILE); | fd-chain-errno,fd-enfile | prod | STAYS (attach summary policy: which table to name) |
-| `src/attach/probes_single.rs:411` | exhausted_enfile: enfile, | fd-enfile-flag | prod | STAYS (attach message text, byte-pinned) |
-| `src/attach/probes_single.rs:468` | if is_fd_exhaustion(&error) { | fd-is-exhaustion | prod | STAYS (through the staying attach classifier) |
-| `src/attach/probes_single.rs:469` | let enfile = attach_chain_errno(&error) == Some(libc::ENFILE); | fd-chain-errno,fd-enfile | prod | STAYS (attach summary policy: which table to name) |
-| `src/attach/probes_single.rs:480` | exhausted_enfile: enfile, | fd-enfile-flag | prod | STAYS (attach message text, byte-pinned) |
-| `src/attach/probes_single.rs:495` | exhausted_enfile: false, | fd-enfile-flag | prod | STAYS (attach message text, byte-pinned) |
-| `src/attach/probes_single.rs:964` | exhausted_enfile: _, | fd-enfile-flag | prod | STAYS (attach message text, byte-pinned) |
-| `src/attach/retire.rs:1491` | exhausted_enfile: _, | fd-enfile-flag | prod | STAYS (attach message text, byte-pinned) |
+| `src/attach/probes_single.rs:345` | let enfile = attach_chain_errno(error) == Some(libc::ENFILE); | fd-chain-errno,fd-enfile | prod | STAYS (attach summary policy: which table to name) |
+| `src/attach/probes_single.rs:352` | exhaustion_remedy(enfile) | fd-remedy | prod | STAYS (attach message text, byte-pinned) |
+| `src/attach/probes_single.rs:368` | failures.push(unfinished_after_exhaustion(slot.index, enfile)); | fd-unfinished | prod | STAYS (attach message text, byte-pinned) |
+| `src/attach/probes_single.rs:393` | if is_fd_exhaustion(&error) { | fd-is-exhaustion | prod | STAYS (through the staying attach classifier) |
+| `src/attach/probes_single.rs:394` | let enfile = attach_chain_errno(&error) == Some(libc::ENFILE); | fd-chain-errno,fd-enfile | prod | STAYS (attach summary policy: which table to name) |
+| `src/attach/probes_single.rs:405` | exhausted_enfile: enfile, | fd-enfile-flag | prod | STAYS (attach message text, byte-pinned) |
+| `src/attach/probes_single.rs:462` | if is_fd_exhaustion(&error) { | fd-is-exhaustion | prod | STAYS (through the staying attach classifier) |
+| `src/attach/probes_single.rs:463` | let enfile = attach_chain_errno(&error) == Some(libc::ENFILE); | fd-chain-errno,fd-enfile | prod | STAYS (attach summary policy: which table to name) |
+| `src/attach/probes_single.rs:474` | exhausted_enfile: enfile, | fd-enfile-flag | prod | STAYS (attach message text, byte-pinned) |
+| `src/attach/probes_single.rs:489` | exhausted_enfile: false, | fd-enfile-flag | prod | STAYS (attach message text, byte-pinned) |
+| `src/attach/probes_single.rs:963` | exhausted_enfile: _, | fd-enfile-flag | prod | STAYS (attach message text, byte-pinned) |
+| `src/attach/retire.rs:1482` | exhausted_enfile: _, | fd-enfile-flag | prod | STAYS (attach message text, byte-pinned) |
 | `src/attach/selected_detailed.rs:1089` | let _ = crate::process::raise_nofile(); | fd-raise | prod | SERVED (same) |
 | `src/attach/selected_detailed/multi.rs:19` | for errno in [libc::EOPNOTSUPP, libc::EMFILE] { | fd-emfile | test |  |
 | `src/attach/session.rs:872` | let sets = crate::caps::read_sets_via_capget()?; | cap-read-capget,caps-path | prod | SERVED (path swap) |
@@ -409,34 +409,34 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/attach/session.rs:874` | if !crate::caps::post_setup_shed_needed(keep, sets) { | cap-post-needed,caps-path | prod | STAYS (profile; the read/drop are SERVED per §5) |
 | `src/attach/session.rs:878` | crate::caps::drop_to_keep(keep)?; | cap-drop,caps-path | prod | SERVED (path swap) |
 | `src/attach/session.rs:1159` | let _ = crate::process::raise_nofile(); | fd-raise | prod | SERVED (same) |
-| `src/attach/tests.rs:6801` | Some(io::Error::from_raw_os_error(libc::EMFILE)) | fd-emfile | test |  |
-| `src/attach/tests.rs:6823` | raise RLIMIT_NOFILE (ulimit -n) and retry" | rlimit-nofile | test |  |
-| `src/attach/tests.rs:6853` | .then(\|\| io::Error::from_raw_os_error(libc::EMFILE)) | fd-emfile | test |  |
-| `src/attach/tests.rs:6894` | for errno in [i32::MIN, libc::EMFILE, i32::MAX] { | fd-emfile | test |  |
-| `src/attach/tests.rs:6921` | unfinished_after_exhaustion(u32::MAX, false), | fd-unfinished | test |  |
-| `src/attach/tests.rs:6922` | unfinished_after_exhaustion(u32::MAX, true), | fd-unfinished | test |  |
-| `src/attach/tests.rs:7199` | for refusal in [None, Some(libc::EOPNOTSUPP), Some(libc::EMFILE)] { | fd-emfile | test |  |
-| `src/attach/tests.rs:7347` | Some(libc::EMFILE) => { | fd-emfile | test |  |
-| `src/attach/tests.rs:7933` | Some(io::Error::from_raw_os_error(libc::EMFILE)) | fd-emfile | test |  |
-| `src/attach/tests.rs:8432` | for error in [libc::EMFILE, libc::ENOTSUP] { | fd-emfile | test |  |
-| `src/attach/tests.rs:8457` | assert_eq!(outcome.exhausted, error == libc::EMFILE); | fd-emfile | test |  |
-| `src/attach/tests.rs:9000` | let exhausted = std::io::Error::from_raw_os_error(libc::EMFILE); | fd-emfile | test |  |
-| `src/attach/tests.rs:9048` | for errno in [libc::EMFILE, libc::ENFILE] { | fd-emfile,fd-enfile | test |  |
-| `src/attach/tests.rs:9052` | is_fd_exhaustion(&error), | fd-is-exhaustion | test |  |
-| `src/attach/tests.rs:9060` | !is_fd_exhaustion(&error), | fd-is-exhaustion | test |  |
-| `src/attach/tests.rs:9072` | (libc::EMFILE, "raise RLIMIT_NOFILE (ulimit -n) and retry"), | fd-emfile,rlimit-nofile | test |  |
-| `src/attach/tests.rs:9073` | (libc::ENFILE, "the system file table is full (ENFILE)"), | fd-enfile | test |  |
-| `src/attach/tests.rs:9114` | for errno in [libc::EMFILE, libc::ENFILE] { | fd-emfile,fd-enfile | test |  |
-| `src/attach/tests.rs:9162` | let exhausted = std::io::Error::from_raw_os_error(libc::EMFILE); | fd-emfile | test |  |
-| `src/attach/tests.rs:9190` | for errno in [libc::EMFILE, libc::ENFILE] { | fd-emfile,fd-enfile | test |  |
-| `src/attach/tests.rs:9248` | (path == "/b.so" && !is_return).then(\|\| io::Error::from_raw_os_error(libc::EMFILE)) | fd-emfile | test |  |
-| `src/attach/tests.rs:9312` | let error = static_attach_error("p11_return", &test_slot(2), aya_attach_errno(libc::EMFILE)); | fd-emfile | test |  |
-| `src/attach/tests.rs:9314` | is_fd_exhaustion(&error), | fd-is-exhaustion | test |  |
-| `src/attach/tests.rs:9315` | "Aya's typed EMFILE must survive: {error:#}" | fd-emfile | test |  |
-| `src/attach/tests.rs:9346` | aya_attach_errno(libc::EMFILE), | fd-emfile | test |  |
-| `src/attach/tests.rs:9360` | "{failed_program} must stop after typed Aya EMFILE" | fd-emfile | test |  |
-| `src/attach/tests.rs:9466` | aya_attach_errno(libc::EMFILE), | fd-emfile | test |  |
-| `src/attach/tests.rs:9534` | bail!("diagnostic mentions EMFILE, but has no errno cause"); | fd-emfile | test |  |
+| `src/attach/tests.rs:6762` | Some(io::Error::from_raw_os_error(libc::EMFILE)) | fd-emfile | test |  |
+| `src/attach/tests.rs:6784` | raise RLIMIT_NOFILE (ulimit -n) and retry" | rlimit-nofile | test |  |
+| `src/attach/tests.rs:6814` | .then(\|\| io::Error::from_raw_os_error(libc::EMFILE)) | fd-emfile | test |  |
+| `src/attach/tests.rs:6855` | for errno in [i32::MIN, libc::EMFILE, i32::MAX] { | fd-emfile | test |  |
+| `src/attach/tests.rs:6882` | unfinished_after_exhaustion(u32::MAX, false), | fd-unfinished | test |  |
+| `src/attach/tests.rs:6883` | unfinished_after_exhaustion(u32::MAX, true), | fd-unfinished | test |  |
+| `src/attach/tests.rs:7160` | for refusal in [None, Some(libc::EOPNOTSUPP), Some(libc::EMFILE)] { | fd-emfile | test |  |
+| `src/attach/tests.rs:7308` | Some(libc::EMFILE) => { | fd-emfile | test |  |
+| `src/attach/tests.rs:7894` | Some(io::Error::from_raw_os_error(libc::EMFILE)) | fd-emfile | test |  |
+| `src/attach/tests.rs:8393` | for error in [libc::EMFILE, libc::ENOTSUP] { | fd-emfile | test |  |
+| `src/attach/tests.rs:8418` | assert_eq!(outcome.exhausted, error == libc::EMFILE); | fd-emfile | test |  |
+| `src/attach/tests.rs:8961` | let exhausted = std::io::Error::from_raw_os_error(libc::EMFILE); | fd-emfile | test |  |
+| `src/attach/tests.rs:9009` | for errno in [libc::EMFILE, libc::ENFILE] { | fd-emfile,fd-enfile | test |  |
+| `src/attach/tests.rs:9013` | is_fd_exhaustion(&error), | fd-is-exhaustion | test |  |
+| `src/attach/tests.rs:9021` | !is_fd_exhaustion(&error), | fd-is-exhaustion | test |  |
+| `src/attach/tests.rs:9033` | (libc::EMFILE, "raise RLIMIT_NOFILE (ulimit -n) and retry"), | fd-emfile,rlimit-nofile | test |  |
+| `src/attach/tests.rs:9034` | (libc::ENFILE, "the system file table is full (ENFILE)"), | fd-enfile | test |  |
+| `src/attach/tests.rs:9075` | for errno in [libc::EMFILE, libc::ENFILE] { | fd-emfile,fd-enfile | test |  |
+| `src/attach/tests.rs:9123` | let exhausted = std::io::Error::from_raw_os_error(libc::EMFILE); | fd-emfile | test |  |
+| `src/attach/tests.rs:9151` | for errno in [libc::EMFILE, libc::ENFILE] { | fd-emfile,fd-enfile | test |  |
+| `src/attach/tests.rs:9209` | (path == "/b.so" && !is_return).then(\|\| io::Error::from_raw_os_error(libc::EMFILE)) | fd-emfile | test |  |
+| `src/attach/tests.rs:9273` | let error = static_attach_error("p11_return", &test_slot(2), aya_attach_errno(libc::EMFILE)); | fd-emfile | test |  |
+| `src/attach/tests.rs:9275` | is_fd_exhaustion(&error), | fd-is-exhaustion | test |  |
+| `src/attach/tests.rs:9276` | "Aya's typed EMFILE must survive: {error:#}" | fd-emfile | test |  |
+| `src/attach/tests.rs:9307` | aya_attach_errno(libc::EMFILE), | fd-emfile | test |  |
+| `src/attach/tests.rs:9321` | "{failed_program} must stop after typed Aya EMFILE" | fd-emfile | test |  |
+| `src/attach/tests.rs:9427` | aya_attach_errno(libc::EMFILE), | fd-emfile | test |  |
+| `src/attach/tests.rs:9495` | bail!("diagnostic mentions EMFILE, but has no errno cause"); | fd-emfile | test |  |
 | `src/capacity.rs:466` | occupancy_source: "history Registry limit (runtime RLIMIT_NOFILE-derived, capped)", | rlimit-nofile | prod | STAYS (message text; not a limit read) |
 | `src/capacity.rs:2729` | pub const T7_ENVELOPE_RESERVE_FDS: u64 = 64; | fd-t7-reserve | prod | STAYS (test-cell policy; takes served values) |
 | `src/capacity.rs:2746` | pub fn t7_boundary_preflight( | fd-t7-preflight | prod | STAYS (test-cell policy; takes served values) |
@@ -821,30 +821,30 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/engine/views.rs:2641` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE.into() | fd-budget-reason,fd-path | prod | STAYS (message text) |
 | `src/discovery/engine/views.rs:2660` | if let Some(tick) = reserve_tick.as_mut() { | fd-reserve-tick-var | prod | SERVED (path swap) |
 | `src/discovery/engine/views.rs:2661` | tick.note_opened_n(self.handle_table.stats().admits - admits_before); | fd-tick-note-n | prod | SERVED (path swap) |
-| `src/discovery/engine_tests.rs:49668` | current.rlim_max >= SOFT, | rlimit-max | test |  |
-| `src/discovery/engine_tests.rs:49677` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1; | fd-path,fd-reserve-const | test |  |
-| `src/discovery/engine_tests.rs:49680` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
-| `src/discovery/engine_tests.rs:49851` | current.rlim_max >= SOFT, | rlimit-max | test |  |
-| `src/discovery/engine_tests.rs:49857` | let target_open = SOFT - crate::fd_budget::FD_RESERVE + 1; | fd-path,fd-reserve-const | test |  |
-| `src/discovery/engine_tests.rs:49860` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
-| `src/discovery/engine_tests.rs:52707` | assert!(!format!("{lost:?}").contains("/proc/self/fd")); | fd-self-fd | test |  |
-| `src/discovery/engine_tests.rs:64416` | let mut tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
-| `src/discovery/engine_tests.rs:64440` | tick.opened_for_test(), | fd-opened-test | test |  |
-| `src/discovery/engine_tests.rs:64488` | let mut tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
-| `src/discovery/engine_tests.rs:64507` | tick.opened_for_test(), | fd-opened-test | test |  |
-| `src/discovery/engine_tests.rs:64949` | current.rlim_max >= SOFT, | rlimit-max | test |  |
-| `src/discovery/engine_tests.rs:64959` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1; | fd-path,fd-reserve-const | test |  |
-| `src/discovery/engine_tests.rs:64962` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
-| `src/discovery/engine_tests.rs:65018` | "no EMFILE: the stop came first: {skipped:?}" | fd-emfile | test |  |
-| `src/discovery/engine_tests.rs:88220` | crate::test_support::isolation::FdLimitGuard::current().rlim_cur >= 32768, | rlimit-cur | test |  |
-| `src/discovery/engine_tests.rs:103209` | .filter(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE) | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103227` | .filter(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE) | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103277` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103308` | skip.subject == crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT | fd-budget-subject,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103309` | && skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103512` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103579` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103733` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:49690` | current.rlim_max >= SOFT, | rlimit-max | test |  |
+| `src/discovery/engine_tests.rs:49699` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1; | fd-path,fd-reserve-const | test |  |
+| `src/discovery/engine_tests.rs:49702` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
+| `src/discovery/engine_tests.rs:49874` | current.rlim_max >= SOFT, | rlimit-max | test |  |
+| `src/discovery/engine_tests.rs:49880` | let target_open = SOFT - crate::fd_budget::FD_RESERVE + 1; | fd-path,fd-reserve-const | test |  |
+| `src/discovery/engine_tests.rs:49883` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
+| `src/discovery/engine_tests.rs:52784` | assert!(!format!("{lost:?}").contains("/proc/self/fd")); | fd-self-fd | test |  |
+| `src/discovery/engine_tests.rs:64495` | let mut tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
+| `src/discovery/engine_tests.rs:64519` | tick.opened_for_test(), | fd-opened-test | test |  |
+| `src/discovery/engine_tests.rs:64567` | let mut tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
+| `src/discovery/engine_tests.rs:64586` | tick.opened_for_test(), | fd-opened-test | test |  |
+| `src/discovery/engine_tests.rs:65028` | current.rlim_max >= SOFT, | rlimit-max | test |  |
+| `src/discovery/engine_tests.rs:65038` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1; | fd-path,fd-reserve-const | test |  |
+| `src/discovery/engine_tests.rs:65041` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
+| `src/discovery/engine_tests.rs:65097` | "no EMFILE: the stop came first: {skipped:?}" | fd-emfile | test |  |
+| `src/discovery/engine_tests.rs:88299` | crate::test_support::isolation::FdLimitGuard::current().rlim_cur >= 32768, | rlimit-cur | test |  |
+| `src/discovery/engine_tests.rs:103291` | .filter(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE) | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103309` | .filter(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE) | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103359` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103390` | skip.subject == crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT | fd-budget-subject,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103391` | && skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103594` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103661` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:103815` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
 | `src/discovery/handle_table.rs:292` | if crate::fd_budget::library_handle_budget_exhausted(self.len(), limit) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
 | `src/discovery/handle_table.rs:294` | if crate::fd_budget::library_handle_budget_exhausted(self.len(), limit) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
 | `src/discovery/handle_table.rs:452` | && crate::fd_budget::library_handle_budget_defers_next_new( | fd-handle-defers,fd-path | prod | SERVED (path swap) |
@@ -917,7 +917,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/inventory_workload.rs:527` | let census_fd = unsafe { libc::dirfd(directory.0) }; | close-dirfd | prod | STAYS (test-support census, production-compiled; leak-delta shape differs from the reserve count) |
 | `src/discovery/inventory_workload.rs:537` | libc::readdir(directory.0) | close-readdir | prod | STAYS (test-support census, production-compiled; leak-delta shape differs from the reserve count) |
 | `src/discovery/inventory_workload.rs:555` | .ok_or_else(\|\| std::io::Error::other("non-descriptor in /proc/self/fd"))?; | fd-self-fd | prod | STAYS (test-support census, production-compiled; leak-delta shape differs from the reserve count) |
-| `src/discovery/inventory_workload_tests.rs:187` | let owned_directory = std::fs::File::open("/proc/self/fd").unwrap(); | fd-self-fd | test |  |
+| `src/discovery/inventory_workload_tests.rs:189` | let owned_directory = std::fs::File::open("/proc/self/fd").unwrap(); | fd-self-fd | test |  |
 | `src/discovery/kernel_identity.rs:138` | pub(crate) owner: ReservationOwner, | fd-reservation | prod | STAYS (confirmation policy) |
 | `src/discovery/kernel_identity.rs:155` | pub(crate) fn new(owner: ReservationOwner, callers: BTreeMap<ObjectKey, usize>) -> Self { | fd-reservation | prod | STAYS (confirmation policy) |
 | `src/discovery/kernel_identity.rs:156` | let cap = owner.examined_capacity().min(EXAMINED_ANCHOR_CAP); | fd-capacity-call | prod | STAYS (confirmation policy) |
@@ -1041,8 +1041,8 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/overlay_witness.rs:752` | Ok(policy) => ReservationOwner::for_examined(policy, 1), | fd-for-examined,fd-reservation | prod | SHAPE (build `LeasePolicy` from the policy fields; census derivation + `IMMEDIATE_FDS` stay app-side per S6) |
 | `src/discovery/overlay_witness.rs:771` | let policy = match SegmentPolicy::try_snapshot_typed(1, 1) { | fd-segment-policy | prod |  |
 | `src/discovery/overlay_witness.rs:781` | if custody.reconcile(policy).is_err() { | fd-reconcile-call | prod |  |
-| `src/discovery/pressure_native_tests.rs:786` | std::fs::read_dir("/proc/self/fd") | fd-self-fd | test |  |
-| `src/discovery/pressure_native_tests.rs:798` | let entries = match std::fs::read_dir("/proc/self/fd") { | fd-self-fd | test |  |
+| `src/discovery/pressure_native_tests.rs:780` | std::fs::read_dir("/proc/self/fd") | fd-self-fd | test |  |
+| `src/discovery/pressure_native_tests.rs:792` | let entries = match std::fs::read_dir("/proc/self/fd") { | fd-self-fd | test |  |
 | `src/discovery/proof_stats.rs:29` | pub(crate) const MAX_PROOF_STAT_THREADS: usize = 4; | fd-max-proof-threads | prod | OUT (generic worker pool shared by lease-gated stat and inspect; not fd mechanism, no lane owns it yet) |
 | `src/discovery/proof_stats.rs:42` | pub(crate) type StatResult = Result<FileIdentity, String>; | fd-stat-result | prod | OUT (generic worker pool shared by lease-gated stat and inspect; not fd mechanism, no lane owns it yet) |
 | `src/discovery/proof_stats.rs:46` | pub(crate) trait RangeStat: Send + Sync { | fd-range-stat | prod | OUT (generic worker pool shared by lease-gated stat and inspect; not fd mechanism, no lane owns it yet) |
@@ -1685,9 +1685,9 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/main.rs:128` | && let Some(effective) = p11scope::caps::read_effective() | cap-read-eff,caps-path | prod | SERVED (path swap) |
 | `src/main.rs:130` | p11scope::caps::set_invoking_effective(effective); | cap-set-invoking,caps-path | prod | STAYS (app startup wiring) |
 | `src/main.rs:137` | p11scope::caps::drop_unneeded_for_command(command) | cap-drop-cmd,caps-path | prod | STAYS (app startup wiring) |
-| `src/metrics/counter_reader.rs:5950` | crate::test_support::isolation::FdLimitGuard::current().rlim_cur as u64 | rlimit-cur | test |  |
-| `src/metrics/counter_reader.rs:5955` | crate::test_support::isolation::FdLimitGuard::current().rlim_max as u64 | rlimit-max | test |  |
-| `src/metrics/counter_reader.rs:6140` | #[ignore = "requires LP64 counter-bank-growth fixtures, authorized native Multi staging as root, and a high hard RLIMIT_NOFILE: soft-1024 start raises through the Engine path"] | rlimit-nofile | test |  |
+| `src/metrics/counter_reader.rs:5973` | crate::test_support::isolation::FdLimitGuard::current().rlim_cur as u64 | rlimit-cur | test |  |
+| `src/metrics/counter_reader.rs:5978` | crate::test_support::isolation::FdLimitGuard::current().rlim_max as u64 | rlimit-max | test |  |
+| `src/metrics/counter_reader.rs:6163` | #[ignore = "requires LP64 counter-bank-growth fixtures, authorized native Multi staging as root, and a high hard RLIMIT_NOFILE: soft-1024 start raises through the Engine path"] | rlimit-nofile | test |  |
 | `src/output.rs:1696` | trace -o links its file through /proc/self/fd, so mount a procfs of this \\ | fd-self-fd | prod | STAYS (message text) |
 | `src/process.rs:37` | const RESERVED_FDS: usize = 64; | fd-reserved-test | test | TEST (stays with its constructor) |
 | `src/process.rs:94` | let limit = raise_nofile().unwrap_or(RESERVED_FDS); | fd-raise,fd-reserved-test | test | TEST (only `#[cfg(test)]` constructor; same path swap) |
@@ -1787,7 +1787,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/process_access.rs:524` | unconfined_first(FIX, "FIX"); | label-fix | test |  |
 | `src/process_access.rs:525` | let sample = AccessSample { | label-sample-type | test |  |
 | `src/process_access.rs:534` | let block = AccessBlock { | label-block-type | test |  |
-| `src/run/capture_profile.rs:606` | crate::inventory::reclaim_pass_heap, | alloc-reclaim | prod | STAYS (same) |
+| `src/run/capture_profile.rs:610` | crate::inventory::reclaim_pass_heap, | alloc-reclaim | prod | STAYS (same) |
 | `src/run/child.rs:237` | if let Err(errno) = close_inherited_descriptors( | close-inherited | prod | STAYS (same path) |
 | `src/run/child.rs:250` | if let Err(errno) = harden_owned_child(&identity) { | close-harden | prod | STAYS (same path) |
 | `src/run/launch_env.rs:644` | pub(super) struct CapHeader { | cap-header | prod | STAYS (acknowledged: FFI layout local to the signal-safe child path; unifying it buys no logic dedup) |
@@ -1822,45 +1822,45 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/run/launch_env.rs:1021` | libc::PR_CAP_AMBIENT_CLEAR_ALL, | cap-ambient-clear | prod | STAYS (verified child zeroing is not the keep-set shed; errno returns, no allocation) |
 | `src/run/launch_env.rs:1032` | let mut actual_caps = [CapData { | cap-data | prod | STAYS (verified child zeroing is not the keep-set shed; errno returns, no allocation) |
 | `src/run/launch_env.rs:1053` | \|\| unsafe { libc::syscall(libc::SYS_capget, &mut header, actual_caps.as_mut_ptr()) } != 0 | cap-sys-get | prod | STAYS (verified child zeroing is not the keep-set shed; errno returns, no allocation) |
-| `src/run/launch_run.rs:126` | let nofile = crate::fd_budget::raise_nofile_soft_to_hard(); | fd-path,fd-raise-hard | prod | SERVED (path swap) |
-| `src/run/launch_run.rs:128` | emit_capture_diagnostic(&crate::fd_budget::nofile_startup_line(&nofile)); | fd-path,fd-startup-line | prod | STAYS (message text) |
-| `src/run/tests.rs:2840` | .any(\|line\| line == "CapEff:\\t0000000000000000"), | cap-eff-line | test |  |
-| `src/run/tests.rs:3033` | let code = match close_inherited_descriptors(keep, use_close_range) { | close-inherited | test |  |
-| `src/run/tests.rs:3097` | "placing a descriptor at or above {at}: {} (the soft RLIMIT_NOFILE must exceed it)", | rlimit-nofile | test |  |
-| `src/run/tests.rs:3130` | rlim_cur: 0, | rlimit-cur | test |  |
-| `src/run/tests.rs:3131` | rlim_max: 0, | rlimit-max | test |  |
-| `src/run/tests.rs:3136` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
-| `src/run/tests.rs:3138` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
-| `src/run/tests.rs:3146` | "reading RLIMIT_NOFILE: {}", | rlimit-nofile | test |  |
-| `src/run/tests.rs:3150` | current.rlim_cur > highest, | rlimit-cur | test |  |
-| `src/run/tests.rs:3152` | current.rlim_cur | rlimit-cur | test |  |
-| `src/run/tests.rs:3154` | let hard_target = hard.unwrap_or(current.rlim_max); | rlimit-max | test |  |
-| `src/run/tests.rs:3167` | rlim_cur: soft, | rlimit-cur | test |  |
-| `src/run/tests.rs:3168` | rlim_max: hard_target, | rlimit-max | test |  |
-| `src/run/tests.rs:3171` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
-| `src/run/tests.rs:3173` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
-| `src/run/tests.rs:3181` | let code = match close_inherited_descriptors(keep, false) { | close-inherited | test |  |
-| `src/run/tests.rs:3260` | rlim_cur: 0, | rlimit-cur | test |  |
-| `src/run/tests.rs:3261` | rlim_max: 0, | rlimit-max | test |  |
-| `src/run/tests.rs:3266` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
-| `src/run/tests.rs:3268` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
-| `src/run/tests.rs:3276` | "reading RLIMIT_NOFILE: {}", | rlimit-nofile | test |  |
-| `src/run/tests.rs:3281` | let hard = current.rlim_max.min(4096); | rlimit-max | test |  |
-| `src/run/tests.rs:3293` | rlim_cur: 512, | rlimit-cur | test |  |
-| `src/run/tests.rs:3294` | rlim_max: hard, | rlimit-max | test |  |
-| `src/run/tests.rs:3297` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
-| `src/run/tests.rs:3299` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
-| `src/run/tests.rs:3308` | let code = match close_sweep_range(target as u32, target as u32) { | close-sweep | test |  |
-| `src/run/tests.rs:3378` | rlim_cur: u64::from(edge), | rlimit-cur | test |  |
-| `src/run/tests.rs:3379` | rlim_max: u64::from(edge), | rlimit-max | test |  |
-| `src/run/tests.rs:3382` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
-| `src/run/tests.rs:3384` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
-| `src/run/tests.rs:3393` | const SELF_FD: &[u8; 14] = b"/proc/self/fd\\0"; | fd-self-fd | test |  |
-| `src/run/tests.rs:3398` | let dense = i32::from(probe < 0 && last_errno() == libc::EMFILE); | fd-emfile | test |  |
-| `src/run/tests.rs:3410` | code = match close_inherited_descriptors(keep, false) { | close-inherited | test |  |
-| `src/run/tests.rs:3529` | k: libc::SYS_close_range as u32, | close-sys | test |  |
-| `src/run/tests.rs:3575` | report[1] = match close_inherited_descriptors(keep, true) { | close-inherited | test |  |
-| `src/run/tests.rs:17950` | if let Err(errno) = unsafe { close_inherited_descriptors([writer.as_raw_fd()], true) } { | close-inherited | test |  |
+| `src/run/launch_run.rs:128` | let nofile = crate::fd_budget::raise_nofile_soft_to_hard(); | fd-path,fd-raise-hard | prod | STAYS (message text) |
+| `src/run/launch_run.rs:130` | emit_capture_diagnostic(&crate::fd_budget::nofile_startup_line(&nofile)); | fd-path,fd-startup-line | prod |  |
+| `src/run/tests.rs:2828` | .any(\|line\| line == "CapEff:\\t0000000000000000"), | cap-eff-line | test |  |
+| `src/run/tests.rs:3021` | let code = match close_inherited_descriptors(keep, use_close_range) { | close-inherited | test |  |
+| `src/run/tests.rs:3085` | "placing a descriptor at or above {at}: {} (the soft RLIMIT_NOFILE must exceed it)", | rlimit-nofile | test |  |
+| `src/run/tests.rs:3118` | rlim_cur: 0, | rlimit-cur | test |  |
+| `src/run/tests.rs:3119` | rlim_max: 0, | rlimit-max | test |  |
+| `src/run/tests.rs:3124` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
+| `src/run/tests.rs:3126` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
+| `src/run/tests.rs:3134` | "reading RLIMIT_NOFILE: {}", | rlimit-nofile | test |  |
+| `src/run/tests.rs:3138` | current.rlim_cur > highest, | rlimit-cur | test |  |
+| `src/run/tests.rs:3140` | current.rlim_cur | rlimit-cur | test |  |
+| `src/run/tests.rs:3142` | let hard_target = hard.unwrap_or(current.rlim_max); | rlimit-max | test |  |
+| `src/run/tests.rs:3155` | rlim_cur: soft, | rlimit-cur | test |  |
+| `src/run/tests.rs:3156` | rlim_max: hard_target, | rlimit-max | test |  |
+| `src/run/tests.rs:3159` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
+| `src/run/tests.rs:3161` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
+| `src/run/tests.rs:3169` | let code = match close_inherited_descriptors(keep, false) { | close-inherited | test |  |
+| `src/run/tests.rs:3248` | rlim_cur: 0, | rlimit-cur | test |  |
+| `src/run/tests.rs:3249` | rlim_max: 0, | rlimit-max | test |  |
+| `src/run/tests.rs:3254` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
+| `src/run/tests.rs:3256` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
+| `src/run/tests.rs:3264` | "reading RLIMIT_NOFILE: {}", | rlimit-nofile | test |  |
+| `src/run/tests.rs:3269` | let hard = current.rlim_max.min(4096); | rlimit-max | test |  |
+| `src/run/tests.rs:3281` | rlim_cur: 512, | rlimit-cur | test |  |
+| `src/run/tests.rs:3282` | rlim_max: hard, | rlimit-max | test |  |
+| `src/run/tests.rs:3285` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
+| `src/run/tests.rs:3287` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
+| `src/run/tests.rs:3296` | let code = match close_sweep_range(target as u32, target as u32) { | close-sweep | test |  |
+| `src/run/tests.rs:3366` | rlim_cur: u64::from(edge), | rlimit-cur | test |  |
+| `src/run/tests.rs:3367` | rlim_max: u64::from(edge), | rlimit-max | test |  |
+| `src/run/tests.rs:3370` | libc::SYS_prlimit64, | rlimit-prlimit | test |  |
+| `src/run/tests.rs:3372` | libc::RLIMIT_NOFILE, | rlimit-nofile | test |  |
+| `src/run/tests.rs:3381` | const SELF_FD: &[u8; 14] = b"/proc/self/fd\\0"; | fd-self-fd | test |  |
+| `src/run/tests.rs:3386` | let dense = i32::from(probe < 0 && last_errno() == libc::EMFILE); | fd-emfile | test |  |
+| `src/run/tests.rs:3398` | code = match close_inherited_descriptors(keep, false) { | close-inherited | test |  |
+| `src/run/tests.rs:3517` | k: libc::SYS_close_range as u32, | close-sys | test |  |
+| `src/run/tests.rs:3563` | report[1] = match close_inherited_descriptors(keep, true) { | close-inherited | test |  |
+| `src/run/tests.rs:17943` | if let Err(errno) = unsafe { close_inherited_descriptors([writer.as_raw_fd()], true) } { | close-inherited | test |  |
 | `src/scope/inventory_cgroup.rs:303` | return Err(incomplete(CgroupIncomplete::FdLimit)); | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
 | `src/scope/inventory_cgroup.rs:352` | FdLimit, | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
 | `src/scope/inventory_cgroup.rs:1027` | Some(CgroupIncomplete::FdLimit) | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |

@@ -76,12 +76,17 @@ pub(super) fn counter_prepare_retained_floor(
     )
 }
 
-/// Fixed kernel map bytes: RV_COUNTS plus START plus STATS, with P possible
+/// Fixed kernel map bytes: RV_COUNTS plus START plus STATS plus the
+/// three nesting maps (SLOT_OBJECT, NEST, INTERNAL), with P possible
 /// CPUs. RV is a preallocated PERCPU_HASH charged like `configured_payload`
 /// for type 5 (key plus aligned value times P, times entries); START is a
-/// plain HASH like type 1; STATS is a PERCPU_ARRAY like type 6. The aggregate
-/// template stays 24 bytes in every mode; only bank cells vary. Growth
-/// constants dominate legacy (RV 4096), which never occurs in production.
+/// plain HASH like type 1; STATS is a PERCPU_ARRAY like type 6;
+/// SLOT_OBJECT is an ARRAY like type 2 with the bank-flavor 8192 slots;
+/// NEST is a plain HASH like type 1, fixed 4096 rows, never resized;
+/// INTERNAL is a PERCPU_ARRAY like type 6 with the bank-flavor 8192
+/// slots. The aggregate template stays 24 bytes in every mode; only
+/// bank cells vary. Growth constants dominate legacy (RV 4096), which
+/// never occurs in production.
 pub(crate) fn counter_fixed_map_bytes(cpus: usize) -> Result<usize, BankRefusal> {
     if cpus == 0 {
         return Err(BankRefusal::Topology);
@@ -95,8 +100,25 @@ pub(crate) fn counter_fixed_map_bytes(cpus: usize) -> Result<usize, BankRefusal>
         .checked_add(24usize.checked_mul(cpus).ok_or(BankRefusal::Budget)?)
         .and_then(|per| per.checked_mul(512))
         .ok_or(BankRefusal::Budget)?;
+    let slot_object = 4usize
+        .checked_add(4)
+        .and_then(|per| per.checked_mul(8192))
+        .ok_or(BankRefusal::Budget)?;
+    // NEST: u64 thread key plus the whole `NestState` value per row,
+    // derived from the shared type so a layout change moves the charge.
+    let nest = 8usize
+        .checked_add(core::mem::size_of::<p11scope_ebpf_common::nest::NestState>())
+        .and_then(|per| per.checked_mul(p11scope_ebpf_common::nest::NEST_ENTRIES as usize))
+        .ok_or(BankRefusal::Budget)?;
+    let internal = 4usize
+        .checked_add(8usize.checked_mul(cpus).ok_or(BankRefusal::Budget)?)
+        .and_then(|per| per.checked_mul(8192))
+        .ok_or(BankRefusal::Budget)?;
     rv.checked_add(start)
         .and_then(|total| total.checked_add(stats))
+        .and_then(|total| total.checked_add(slot_object))
+        .and_then(|total| total.checked_add(nest))
+        .and_then(|total| total.checked_add(internal))
         .ok_or(BankRefusal::Budget)
 }
 
@@ -866,4 +888,108 @@ pub(super) fn admit_detail_child_fds(
     read: impl FnOnce() -> Result<FdSnapshot, BankRefusal>,
 ) -> Result<(), DetailToggleRefusal> {
     check_fd_headroom_with(file_descriptors, read).map_err(|_| DetailToggleRefusal::Budget)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CounterMode;
+    use std::collections::BTreeSet;
+
+    /// Anti-drift: every map in the compiled counter object must be
+    /// classified below. FIXED maps are charged by
+    /// `counter_fixed_map_bytes` (summed against the object by
+    /// `counter_fixed_map_bytes_match_configured_payload`); BANK maps
+    /// are the bank subsystem (outer, META/COMMIT/FAULT/HEALTH,
+    /// SLOT_FILE); METADATA maps are the shared session maps covered
+    /// by the flat 32 MiB metadata allowance, constant across bank
+    /// counts. A newly added map fails both directions here until it
+    /// is classified AND charged in the matching function.
+    #[test]
+    fn counter_object_maps_are_all_charged() {
+        if env!("P11SCOPE_COUNTER_OBJECTS_ENABLED") != "1" {
+            return;
+        }
+        const FIXED: &[&str] = &[
+            "RV_COUNTS",
+            "START",
+            "STATS",
+            "SLOT_OBJECT",
+            "NEST",
+            "INTERNAL",
+        ];
+        const BANK: &[&str] = &[
+            "COUNTER_BANKS",
+            "COUNTER_BANK_META",
+            "COUNTER_BANK_COMMIT",
+            "COUNTER_BANK_FAULT",
+            "COUNTER_HEALTH",
+            "SLOT_FILE",
+        ];
+        const METADATA: &[&str] = &[
+            "ASYNC_FUNCTIONS",
+            "CGROUP_FILTER",
+            "CONFIG",
+            "COOKIE_CTL",
+            "COUNTERS",
+            "DESCRIPTORS",
+            "DISCOVERY",
+            "DISCOVERY_STATE",
+            "EVENTS",
+            "EVIDENCE",
+            "G_EPOCH",
+            "IMAGE_CONTINUITY",
+            "IMAGE_QUERY_CTL",
+            "IMAGE_QUERY_REQUESTS",
+            "IMAGE_TGID_INDEX",
+            "INSTANCE_CALIB",
+            "INSTANCE_COUNT",
+            "INSTANCE_GEN",
+            "INSTANCE_START",
+            "MECH_SHAPE",
+            "OBJECT_DESCRIPTORS",
+            "OBJECT_START",
+            "OBJECT_ZERO",
+            "OWNER_CTL",
+            "PAUSE_PIDS",
+            "PID_FILTER",
+            "PROC_EPOCH",
+            "PRODUCED",
+            "ROOT_AFFILIATION",
+            "ROOT_CTL",
+            "SELECTED_BCTL",
+            "SELECTED_DETAIL",
+            "SELECTED_DSTATE",
+            "STACK_GUARD",
+            "STOP_GATE",
+            "TAIL_CALLS",
+            "TASK_COOKIE",
+            "THREAD_OWNER",
+            "WATCHED_FILES",
+        ];
+        for mode in [
+            CounterMode::Counts,
+            CounterMode::Timestamps,
+            CounterMode::Latency,
+        ] {
+            let embedded = super::super::counter_object_for_mode(mode);
+            let object = aya_obj::Object::parse(embedded).unwrap();
+            let mut unclassified: BTreeSet<&str> = BTreeSet::new();
+            for name in object.maps.keys() {
+                let name = name.as_str();
+                if !FIXED.contains(&name) && !BANK.contains(&name) && !METADATA.contains(&name) {
+                    unclassified.insert(name);
+                }
+            }
+            assert!(
+                unclassified.is_empty(),
+                "{mode:?}: unclassified maps in the counter object: {unclassified:?}"
+            );
+            for name in FIXED.iter().chain(BANK.iter()).chain(METADATA.iter()) {
+                assert!(
+                    object.maps.contains_key(*name),
+                    "{mode:?}: classified map {name} absent from the counter object"
+                );
+            }
+        }
+    }
 }

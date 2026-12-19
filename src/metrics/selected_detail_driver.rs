@@ -51,6 +51,8 @@ use p11scope_ebpf_common::{
     CounterMode, DISCOVERY_KIND_EXEC, DISCOVERY_KIND_LEADER_EXIT, DiscoveryRecord,
 };
 use std::sync::Arc;
+mod refusal_rows;
+use refusal_rows::{reserve_refused_row, start_refused_row};
 
 /// One resolved CLI selection: the unique broad slot plus the pinned
 /// live original the detail child would be prepared for. Resolution
@@ -718,33 +720,6 @@ impl PromotionDriver {
             detail_generation,
         ));
     }
-}
-
-/// One driver refusal row: the reserve attempt that never became a
-/// window, with the adapter's refusal word and the accepted bracket
-/// seq when the refusal came post-acceptance.
-#[cfg_attr(not(test), allow(dead_code))] // STAGED (6.15): called from the staged orchestration entries.
-fn reserve_refused_row(request: &PromotionRequest, refusal: &ReserveRefusal) -> serde_json::Value {
-    serde_json::json!({
-        "event": "reserve_refused",
-        "request": request.id().get(),
-        "caller": request.caller().0,
-        "provider": request.provider().0,
-        "refusal": refusal.refusal.name(),
-        "seq": refusal.bracket.as_ref().map(|bracket| bracket.seq),
-    })
-}
-
-/// One driver refusal row: the start that never spawned a worker.
-#[cfg_attr(not(test), allow(dead_code))] // STAGED (6.15): called from the staged orchestration entries.
-fn start_refused_row(request: &PromotionRequest, reason: PromotionRefusal) -> serde_json::Value {
-    serde_json::json!({
-        "event": "start_refused",
-        "request": request.id().get(),
-        "caller": request.caller().0,
-        "provider": request.provider().0,
-        "reason": reason.label(),
-    })
 }
 
 /// One driver outcome row: a terminal promotion outcome the host also
@@ -1761,7 +1736,7 @@ mod tests {
                 }
             };
             rows.push(
-                CounterRow::fold(slot, mode, cells, Vec::new(), limits_for(plan))
+                CounterRow::fold(slot, mode, cells, Vec::new(), limits_for(plan), 0)
                     .expect("explicit cells fold"),
             );
         }
@@ -4821,7 +4796,8 @@ mod tests {
                 counts[index].1,
             )];
             rows.push(
-                CounterRow::fold(slot, mode, cells, slot_rvs, limits).expect("explicit cells fold"),
+                CounterRow::fold(slot, mode, cells, slot_rvs, limits, 0)
+                    .expect("explicit cells fold"),
             );
         }
         let reservation = ReadReservation::reserve(rows.len(), rows.len(), &pool.reserver())
@@ -7737,7 +7713,8 @@ pub(crate) mod k0_fixtures {
                 )
             });
             rows.push(
-                CounterRow::fold(slot, mode, cells, slot_rvs, limits).expect("explicit cells fold"),
+                CounterRow::fold(slot, mode, cells, slot_rvs, limits, 0)
+                    .expect("explicit cells fold"),
             );
         }
         let reservation =

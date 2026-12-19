@@ -135,7 +135,7 @@ def gate1_kernels(bpf_text):
     from the gate-1 job alone would pass it; this reads the gate-1
     job's own matrix instead.
     """
-    match = re.search(r"bpf-load-gate1-kernels:.*?matrix:\n\s+kernel: \[(.*?)\]",
+    match = re.search(r"gate1-kernel-checks:.*?matrix:\n\s+kernel: \[(.*?)\]",
                       bpf_text, re.S)
     if not match:
         return []
@@ -503,7 +503,7 @@ class BpfKernelsContractTests(unittest.TestCase):
         # Negative control: dropping the cell from the gate-1 job
         # alone must change what this pin reads, while the gate-0 pin
         # still sees all five (it reads the first list only).
-        match = re.search(r"bpf-load-gate1-kernels:.*?kernel: \[(.*?)\]",
+        match = re.search(r"gate1-kernel-checks:.*?kernel: \[(.*?)\]",
                           self.bpf, re.S)
         self.assertTrue(match, "bpf-load-gate1-kernels names no matrix")
         dropped = (self.bpf[:match.start(1)]
@@ -541,7 +541,7 @@ class BpfKernelsContractTests(unittest.TestCase):
                       check_no_tag_triggers(dropped_pr))
 
     def test_lib_cells_run_in_66_and_612_guests(self):
-        match = re.search(r"lib-cells-kernels:.*?matrix:\n\s+kernel: \[(.*?)\]",
+        match = re.search(r"lib-kernel-cells:.*?matrix:\n\s+kernel: \[(.*?)\]",
                           self.bpf, re.S)
         self.assertTrue(match, "lib-cells-kernels names no matrix kernels")
         kernels = [kernel.strip() for kernel in match.group(1).split(",")]
@@ -554,7 +554,7 @@ class BpfKernelsContractTests(unittest.TestCase):
         # The guest shares the runner rootfs, so the provider cells see
         # only what this job installs: SoftHSM plus the p11-kit headers
         # the privileged test shards install.
-        match = re.search(r"lib-cells-kernels:.*?matrix:\n\s+kernel: \[(.*?)\]",
+        match = re.search(r"lib-kernel-cells:.*?matrix:\n\s+kernel: \[(.*?)\]",
                           self.bpf, re.S)
         self.assertTrue(match, "lib-cells-kernels names no matrix kernels")
         job = self.bpf[match.start():self.bpf.index("bpf-load-host:")]
@@ -568,16 +568,14 @@ class BpfKernelsContractTests(unittest.TestCase):
         self.assertEqual(branches, [("v5.15.221", "denied")])
         self.assertIn("--denial \"${{ matrix.denial_branch }}\"", self.bpf)
 
-    def test_kernel_workflow_dedupes_push_and_pr_per_sha(self):
-        # One group per commit: push and pull_request runs on the same
-        # head SHA cancel each other instead of doubling the kernel
-        # matrix. No dispatch trigger, so no dispatch split. Pinned as
-        # exact text, not a live run.
+    def test_full_runs_use_isolated_concurrency_groups(self):
         expected = (
             "concurrency:\n"
-            "  group: bpf-kernels-${{ "
-            "github.event.pull_request.head.sha || github.sha }}\n"
-            "  cancel-in-progress: true\n"
+            "  group: bpf-kernels-${{ github.event_name == 'push' && "
+            "startsWith(github.ref, 'refs/heads/dev/v') && "
+            "format('work-{0}', github.ref) || format('run-{0}', github.run_id) }}\n"
+            "  cancel-in-progress: ${{ github.event_name == 'push' && "
+            "startsWith(github.ref, 'refs/heads/dev/v') }}\n"
         )
         self.assertEqual(self.bpf.count(expected), 1)
         self.assertEqual(self.bpf.count("concurrency:"), 1)

@@ -11,17 +11,18 @@
 use super::KernelEvidence;
 use super::counter_reader::ReaderShapeCause;
 use crate::plan::{AttachKey, Slot};
-use crate::semantics_edge::resources::{
-    OWNED_ALLOCATION_PADDING, ResourceLease, SemanticResourceReserver,
-};
+use crate::semantics_edge::resources::{ResourceLease, SemanticResourceReserver};
 use p11scope_ebpf_common::{
     CountStats, CounterMode, LATENCY_BUCKETS, RvKey, SlotStats, TimestampStats,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::mem::{align_of, size_of};
+use std::mem::align_of;
 use std::num::NonZeroU64;
 use std::ops::Deref;
 use std::sync::Arc;
+
+mod bounds;
+pub(super) use bounds::{CounterHealth, ReadReservation, ReadWindow, tree_bytes, vector_bytes};
 
 /// Physical rows and distinct (slot, full-width RV) keys, per collector.
 #[derive(Clone, Copy)]
@@ -47,6 +48,7 @@ struct CounterLevels {
     max_ns: u64,
     buckets: [u64; LATENCY_BUCKETS],
     rv_counts: BTreeMap<u64, u64>,
+    internal: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +70,7 @@ pub(super) struct CounterRowView<'a> {
     pub(super) max_ns: u64,
     pub(super) buckets: &'a [u64; LATENCY_BUCKETS],
     pub(super) rv_counts: &'a BTreeMap<u64, u64>,
+    pub(super) internal: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +120,7 @@ impl CounterRow {
             max_ns: self.levels.max_ns,
             buckets: &self.levels.buckets,
             rv_counts: &self.levels.rv_counts,
+            internal: self.levels.internal,
         }
     }
 
@@ -128,6 +132,7 @@ impl CounterRow {
         cells: impl IntoIterator<Item = CounterCell<'a>>,
         rvs: impl IntoIterator<Item = (RvKey, u64)>,
         limits: CounterLimits,
+        internal: u64,
     ) -> Result<Self, CounterIssue> {
         if limits.rows == 0 {
             return Err(CounterIssue::Limits);
@@ -187,6 +192,7 @@ impl CounterRow {
                 CounterField::Rv(key.rv),
             )?;
         }
+        levels.internal = internal;
         Ok(Self {
             slot: slot.index,
             target: AttachKey {
@@ -219,77 +225,6 @@ impl CounterRow {
             .rv_counts
             .iter()
             .find_map(|(&rv, &value)| (value == u64::MAX).then_some(CounterField::Rv(rv)))
-    }
-}
-
-/// Bounds encompass component reads, not an atomic kernel snapshot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct ReadWindow {
-    pub(super) started_ns: u64,
-    pub(super) finished_ns: u64,
-}
-
-impl ReadWindow {
-    pub(super) fn new(started_ns: Option<u64>, finished_ns: Option<u64>) -> Option<Self> {
-        let (started_ns, finished_ns) = (started_ns?, finished_ns?);
-        (started_ns <= finished_ns).then_some(Self {
-            started_ns,
-            finished_ns,
-        })
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct CounterHealth {
-    pub(super) saturated: bool,
-    pub(super) contended: bool,
-}
-
-// The existing resources module pins Rust 1.99.1's x86-64 B-tree layout and
-// allocator model. One full internal node per entry dominates retained tree
-// requests; eight extra nodes cover the bounded split/root temporary chain.
-// This is a conservative requested-allocation envelope, never an RSS bound.
-pub(super) fn tree_bytes<K, V>(entries: usize) -> Option<usize> {
-    let node = 16usize
-        .checked_add(11usize.checked_mul(size_of::<K>().checked_add(size_of::<V>())?)?)?
-        .checked_add(12 * 8)?
-        .checked_add(OWNED_ALLOCATION_PADDING)?;
-    entries.checked_add(8)?.checked_mul(node)
-}
-
-fn vector_bytes<T>(capacity: usize) -> Option<usize> {
-    capacity
-        .checked_mul(size_of::<T>())?
-        .checked_add(OWNED_ALLOCATION_PADDING)
-}
-
-/// Reserve before constructing the row Vec or any RV tree. The native reader
-/// holds its separate transient reservation concurrently with this storage.
-pub(super) struct ReadReservation {
-    rows: usize,
-    rv_keys: usize,
-    storage: ResourceLease,
-}
-
-impl ReadReservation {
-    pub(super) fn reserve(
-        rows: usize,
-        rv_keys: usize,
-        reserve: &SemanticResourceReserver,
-    ) -> Result<Self, ReadStage> {
-        let bytes = vector_bytes::<CounterRow>(rows)
-            // Include one potentially empty root per row as well as keys.
-            .and_then(|bytes| {
-                bytes.checked_add(tree_bytes::<u64, u64>(rv_keys.checked_add(rows)?)?)
-            })
-            .and_then(|bytes| bytes.checked_add(size_of::<CounterRows>()))
-            .and_then(|bytes| bytes.checked_add(2 * size_of::<usize>() + OWNED_ALLOCATION_PADDING))
-            .ok_or(ReadStage::Budget)?;
-        Ok(Self {
-            rows,
-            rv_keys,
-            storage: reserve.reserve(bytes).map_err(|_| ReadStage::Budget)?,
-        })
     }
 }
 
@@ -483,21 +418,15 @@ impl CounterRead {
     }
 }
 
-/// The loss-cell list length: the 13 cumulative kernel loss/control
-/// cells `counter_loss_cells` returns in fixed order. This is not
-/// `EVIDENCE_CELLS` (the 11 kernel evidence map cells): the list adds
-/// the 4 owner/identity/root control cells and excludes the evidence
-/// map's non-loss cells.
-pub(super) const COUNTER_LOSS_CELLS: usize = 13;
+/// Width of the selected-detail loss vector. It combines nine loss
+/// counters, four owner/identity/root counters and nesting uncertainty.
+/// The EVIDENCE map also has length-specific and suppression counters,
+/// and the control counters live outside that map.
+pub(super) const COUNTER_LOSS_CELLS: usize = 14;
 
-/// The single owner of the kernel loss-cell list, in fixed order: the
-/// 9 per-item loss evidence cells plus the 4 owner/identity/root
-/// control cells. Used only by the selected-detail interval check,
-/// which compares the before/after vectors instead of refusing
-/// cumulative counts. Forward rule for the nesting lane:
-/// `nest_untracked` joins this list (counted uncertainty, PARTIAL)
-/// while `nest_suppressed` never joins it (not a loss; joining would
-/// mismatch every window containing an internal call).
+/// Compare these cumulative counters at the two ends of the window.
+/// A change in `nest_untracked` makes the interval uncertain. A change
+/// in `nest_suppressed` records successful suppression and is harmless.
 pub(super) fn counter_loss_cells(kernel: &KernelEvidence) -> [u64; COUNTER_LOSS_CELLS] {
     [
         kernel.ring_loss,
@@ -513,6 +442,7 @@ pub(super) fn counter_loss_cells(kernel: &KernelEvidence) -> [u64; COUNTER_LOSS_
         kernel.control.owner_admission_failures,
         kernel.control.identity_unavailable,
         kernel.control.root_failures,
+        kernel.nest_untracked,
     ]
 }
 
@@ -864,6 +794,7 @@ mod tests {
                 )
             }),
             LIMITS,
+            0,
         )
         .unwrap()
     }
@@ -1317,6 +1248,7 @@ mod tests {
                 })],
                 [],
                 LIMITS,
+                0,
             )
             .unwrap()
         };
@@ -1489,6 +1421,30 @@ mod tests {
     }
 
     #[test]
+    fn fold_carries_internal_calls_beside_app_totals() {
+        let row = CounterRow::fold(
+            &slot(3, 1, 0x80),
+            CounterMode::Counts,
+            [CounterCell::Counts(&CountStats {
+                entered: 3,
+                returned: 2,
+                errors: 1,
+            })],
+            [],
+            LIMITS,
+            7,
+        )
+        .unwrap();
+        assert_eq!(row.levels.internal, 7);
+        assert_eq!(row.view().internal, 7);
+        // The internal count rides beside the app totals, never in them.
+        assert_eq!(
+            (row.levels.entered, row.levels.returned, row.levels.errors),
+            (3, 2, 1)
+        );
+    }
+
+    #[test]
     fn folds_use_real_mode_layouts_and_keep_cumulative_maxima() {
         let first = slot(3, 1, 0x80);
         let counts = CounterRow::fold(
@@ -1508,6 +1464,7 @@ mod tests {
             ],
             [],
             LIMITS,
+            0,
         )
         .unwrap();
         assert_eq!(
@@ -1542,6 +1499,7 @@ mod tests {
             ],
             [],
             LIMITS,
+            0,
         )
         .unwrap();
         assert_eq!(
@@ -1586,6 +1544,7 @@ mod tests {
                 5,
             )],
             LIMITS,
+            0,
         )
         .unwrap();
         let after = CounterRow::fold(
@@ -1628,6 +1587,7 @@ mod tests {
                 ),
             ],
             LIMITS,
+            0,
         )
         .unwrap();
         let mut collector = new_collector(LIMITS);
@@ -1660,7 +1620,8 @@ mod tests {
                 CounterMode::Counts,
                 [CounterCell::Timestamps(&TimestampStats::default())],
                 [],
-                LIMITS
+                LIMITS,
+                0,
             )
             .unwrap_err(),
             CounterIssue::Mode
@@ -1678,7 +1639,8 @@ mod tests {
                     },
                     1
                 )],
-                LIMITS
+                LIMITS,
+                0,
             )
             .unwrap_err(),
             CounterIssue::Topology
@@ -1696,7 +1658,8 @@ mod tests {
                     },
                     1
                 )],
-                LIMITS
+                LIMITS,
+                0,
             )
             .unwrap_err(),
             CounterIssue::Topology
@@ -1707,7 +1670,8 @@ mod tests {
                 CounterMode::Counts,
                 std::iter::empty::<CounterCell<'_>>(),
                 [],
-                LIMITS
+                LIMITS,
+                0,
             )
             .unwrap_err(),
             CounterIssue::Topology
@@ -1738,7 +1702,8 @@ mod tests {
                 CounterLimits {
                     rows: 1,
                     rv_keys: 1
-                }
+                },
+                0,
             )
             .unwrap_err(),
             CounterIssue::Limits
@@ -1752,7 +1717,8 @@ mod tests {
                 CounterLimits {
                     rows: 0,
                     rv_keys: 0
-                }
+                },
+                0,
             )
             .unwrap_err(),
             CounterIssue::Limits

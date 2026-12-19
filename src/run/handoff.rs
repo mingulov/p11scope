@@ -3,6 +3,8 @@
 //! split-from: src/run.rs
 
 use super::*;
+mod watch_close;
+pub(super) use watch_close::prearm_stop_ns;
 
 pub(super) const EXEC_HANDOFF_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -50,15 +52,15 @@ impl CaptureEnd {
 /// counts for every owner the target resolves to; truly unresolvable use
 /// counts for every module — a quiet claim needs proven no-use, and
 /// unknown association never proves it (physical counts are still
-/// preserved in the reports themselves).
+/// preserved in the reports themselves). Absent counts yield no use verdict.
 pub(super) fn prearm_used_modules(
-    reports: &[crate::metrics::SlotReport],
+    reports: Option<&[crate::metrics::SlotReport]>,
     plan: &crate::plan::AttachPlan,
     pinned: &crate::discovery::identity::PinnedObjects,
-) -> BTreeSet<crate::plan::ModuleId> {
+) -> Option<BTreeSet<crate::plan::ModuleId>> {
     let mut used = BTreeSet::new();
     let mut unattributable = false;
-    for report in reports {
+    for report in reports? {
         if report.calls == 0 && report.errors == 0 && report.in_flight == 0 {
             continue;
         }
@@ -79,7 +81,7 @@ pub(super) fn prearm_used_modules(
     if unattributable {
         used.extend(plan.modules.iter().map(|module| module.id));
     }
-    used
+    Some(used)
 }
 
 /// Owner modules of one ownerless report, resolved through its recorded
@@ -105,25 +107,6 @@ pub(super) fn prearm_report_owners(
         }
     }
     owners
-}
-
-/// The terminal watch-close boundary (packet 6.13 round-2, F3): the first
-/// effective STOP when the gate recorded one, else the loop-end stamp. The
-/// minimum wins, so a later publication sample never extends the published
-/// interval past the earliest stop. A stop requested at an unknown instant
-/// stays unknown (round-3 re-audit finding 2): the blind tail is never
-/// backfilled with a later request or the loop-end sample.
-pub(super) fn prearm_stop_ns(
-    first_stop: crate::attach::FirstStop,
-    loop_end_ns: Option<u64>,
-) -> Option<u64> {
-    use crate::attach::FirstStop;
-    match (first_stop, loop_end_ns) {
-        (FirstStop::Known(first), Some(loop_end)) => Some(first.min(loop_end)),
-        (FirstStop::Known(first), None) => Some(first),
-        (FirstStop::NotRequested, loop_end) => loop_end,
-        (FirstStop::Unknown, _) => None,
-    }
 }
 
 /// Terminal kernel health for pre-arm watch close (packet 6.13): sampled
@@ -200,8 +183,7 @@ pub(super) fn finish_prearm_terminal(
     session: &impl EngineSession,
     attach_failures: &[(u32, String)],
     end: CaptureEnd,
-    reports: &[metrics::SlotReport],
-    kernel: &metrics::KernelEvidence,
+    read: metrics::PrearmRead<'_>,
     malformed_records: u64,
     stop_ns: Option<u64>,
     hold: Option<crate::discovery::pause::PauseGateHold>,
@@ -209,17 +191,17 @@ pub(super) fn finish_prearm_terminal(
     release_ns: Option<u64>,
 ) {
     let used = if engine.has_prearm_watches() {
-        prearm_used_modules(reports, engine.plan(), engine.pinned())
+        prearm_used_modules(read.reports, engine.plan(), engine.pinned())
     } else {
-        BTreeSet::new()
+        None
     };
     engine.finish_prearm_capture(
         session,
         end.prearm_end_cause(),
-        &used,
+        used.as_ref(),
         attach_failures,
         stop_ns,
-        kernel,
+        &read.kernel,
         malformed_records,
         hold,
         owned_run,
@@ -1014,6 +996,7 @@ pub(super) struct HandoffReportContext<'a> {
     pub(super) resource_start: crate::timing::ResourceSample,
     pub(super) wall_start: SystemTime,
     pub(super) step: &'static str,
+    pub(super) count_internal_calls: bool,
 }
 
 /// Settles an owned-handoff failure and seals its partial report: the
@@ -1042,6 +1025,7 @@ pub(super) fn finish_owned_handoff_error(
     owned_command: Option<&str>,
     resource_start: crate::timing::ResourceSample,
     wall_start: SystemTime,
+    count_internal_calls: bool,
 ) -> anyhow::Error {
     let mut context = HandoffReportContext {
         engine,
@@ -1060,6 +1044,7 @@ pub(super) fn finish_owned_handoff_error(
         resource_start,
         wall_start,
         step,
+        count_internal_calls,
     };
     let error = finish_handoff_error_with(
         error,

@@ -1070,6 +1070,45 @@ static int ack_reclaim_precleared(const char *scenario)
     return 0;
 }
 
+/* Path-3 torn twin: the waiter observes an armed-but-unacknowledged
+ * row (a torn view of a reclaim in flight, or a pending row) and
+ * settles while the orchestrator reclaims. The waiter must resolve to
+ * success once the reclaim lands, with exactly one reclaim counted and
+ * no refusals. */
+static int ack_reclaim_torn_pending(const char *scenario)
+{
+    pthread_t waiter;
+    struct ack_thread_arg arg;
+
+    gate_reset();
+    CHECK(p11_loader_gate_cutover() == 0, "cutover_zero");
+    CHECK(p11_loader_gate_hit(13, 1) == 13, "torn_seed_admits");
+    CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 13), 0) == 0,
+          "torn_seed_retires");
+    gate_hold_exempt = (unsigned long long)pthread_self();
+    gate_hold_ack_settle = 1;
+    gate_hook_ack_settle_held = 0;
+    arg.cookie = TOKEN(1, 13);
+    arg.result = -99;
+    CHECK(pthread_create(&waiter, 0, ack_thread, &arg) == 0, "thread_spawn");
+    if (wait_hold(&gate_hook_ack_settle_held, scenario, "ack_settle")) {
+        gate_hold_ack_settle = 0;
+        (void)pthread_join(waiter, 0);
+        return 1;
+    }
+    gate_rows[13].acked = 1;
+    CHECK(p11_loader_gate_ack(TOKEN(1, 13)) == 0, "torn_peer_reclaimed");
+    gate_hold_ack_settle = 0;
+    CHECK(pthread_join(waiter, 0) == 0, "thread_join");
+    CHECK(arg.result == 0, "torn_waiter_resolves");
+    CHECK(gate_rows[13].state == LOADER_GATE_EMPTY, "torn_row_empty");
+    CHECK(gate_ctl.reclaims == 1, "torn_reclaim_once");
+    CHECK(gate_ctl.refusals == 0, "torn_no_refusals");
+    CHECK(gate_ctl.update_losses == 0, "torn_no_loss");
+    gate_hook_ack_settle_held = 0;
+    return 0;
+}
+
 /* Exhaustion twin: with every saturating-counter CAS forced to fail,
  * settled updates still land through the fallback, and every
  * unsettled update reports through update_losses instead of wrapping
@@ -1167,6 +1206,7 @@ int main(int argc, char **argv)
         { "hit-successor-reclaim-transient", successor_reclaim_transient },
         { "hit-successor-ack-superseded", successor_ack_superseded },
         { "ack-reclaim-precleared", ack_reclaim_precleared },
+        { "ack-reclaim-torn-pending", ack_reclaim_torn_pending },
 #endif
     };
     unsigned i;

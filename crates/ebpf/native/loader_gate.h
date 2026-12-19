@@ -167,9 +167,13 @@ long p11_loader_gate_cutover(void);
  * generation. 0 emptied (reclaims counts it); -2 when the row is
  * retired but userspace has not armed reuse yet (never counted, at any
  * cutover state); the strict refusal rule for malformed, foreign,
- * wrong-generation, wrong-state and corrupted-disposition cookies;
- * -1 on a missing or malformed control. The row is untouched unless
- * 0 returns. */
+ * future wrong-generation, wrong-state and corrupted-disposition
+ * cookies; -1 on a missing or malformed control. An acknowledgement
+ * for a generation the floor has moved past succeeds uncounted: a peer
+ * already reclaimed it, whether the successor claimed, its claim is
+ * still publishing, or its cycle already completed. An acknowledgement
+ * that observes a peer pre-clear settles briefly and succeeds. The row
+ * is untouched unless 0 returns. */
 long p11_loader_gate_ack(u64 cookie);
 /* Read one row's generation for the acknowledgement capability: 0 with
  * *generation_out set for an ARMED or RETIRED row, -1 for EMPTY, an
@@ -184,15 +188,18 @@ long p11_loader_gate_row_generation(u32 slot, u64 *generation_out);
 long p11_loader_gate_cutover_latched(void);
 /* Probe-hit transaction: resolve-or-admit-or-reuse with exactly-once
  * accounting. Returns the slot (>= 0) when this hit resolves: freshly
- * admitted, admitted by a same-generation peer, or claimed after the
- * transaction reclaims a retired predecessor. Returns -2 when the slot
+ * admitted, admitted by a same-generation peer, claimed after the
+ * transaction reclaims a retired predecessor, or resolved against a
+ * successor the peer reclaimed and claimed first. Returns -2 when the slot
  * holds this generation retired but unarmed (acknowledgement-pending,
  * never counted, at any cutover state). Otherwise the strict refusal
  * rule applies (-1 counted after the cutover, -2 untracked before it):
  * malformed slot/generation, a stale generation under the floor, a
- * foreign live row and an ABA-recycled row all refuse. Concurrent
- * same-token and successor-generation hits serialize on the per-slot
- * claim; only one winner counts each admission and each reclaim, so
- * healthy and pending hits keep refusals at zero. */
+ * foreign live row and an ABA-recycled row all refuse. A hit that loses
+ * to a successor is never a refusal: it resolves, claims once, or
+ * supersedes, settling briefly for straight-line peer publishes.
+ * Concurrent same-token and successor-generation hits serialize on the
+ * per-slot claim; only one winner counts each admission and each
+ * reclaim, so healthy and pending hits keep refusals at zero. */
 long p11_loader_gate_hit(u32 slot, u64 generation);
 #endif

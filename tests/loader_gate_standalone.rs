@@ -530,6 +530,22 @@ fn loader_gate_harness_ack_reclaim_precleared() {
     );
 }
 
+/// Path-3 torn twin: a waiter observing an armed-but-unacknowledged
+/// row resolves once the orchestrator's reclaim lands during its settle.
+#[test]
+fn loader_gate_harness_ack_reclaim_torn_pending() {
+    drive_gate_hook(
+        "ack-reclaim-torn-pending",
+        &[
+            "ASSERT hold_ack_settle_reached",
+            "ASSERT torn_peer_reclaimed",
+            "ASSERT torn_waiter_resolves",
+            "ASSERT torn_reclaim_once",
+            "ASSERT torn_no_refusals",
+        ],
+    );
+}
+
 /// Ordered admission/reclaim crossings: the peak equals the true
 /// maximum live count in both orders.
 #[test]

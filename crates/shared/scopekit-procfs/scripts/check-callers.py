@@ -1020,6 +1020,9 @@ DEVTOOLS_READS = {
     ("crates/devtools/regroup/src/verify.rs", "verify_files", "call:read_dir"): (
         1, "walks the argv-given tree",
     ),
+    ("crates/devtools/split-tool/src/dispatch.rs", "run", "call:read_to_string"): (
+        1, "reads the input source file for the offline test ID inventory",
+    ),
 }
 
 # #: UNTABLED_READERS: triage of every wrapper-candidate the §6b survey

@@ -215,7 +215,7 @@ def expectations(doc, driver_path, provider_path):
     return exp
 
 
-def check_shaped(exp, expected):
+def check_shaped(exp, expected, spawned):
     """Doc hygiene plus the outer exactness: discovered, all retired,
     observations live, a verify row present, and verify_recover
     completions exactly the LEDGER total."""
@@ -233,6 +233,11 @@ def check_shaped(exp, expected):
         return False, (
             f"verify_recover completed {exp['outer_completed']}, "
             f"LEDGER says {expected}")
+    # CallerId is minted per process incarnation and never reused. Each
+    # successful driver LEDGER is a separate exec; aggregate totals can
+    # still match if one incarnation receives another's completions.
+    if exp["D"] != spawned:
+        return False, f"{exp['D']} fixture caller(s) for {spawned} driver launches"
     return True, (
         f"D={exp['D']} retired, observations {exp['status']}, "
         f"verify_recover completed={exp['outer_completed']}, "
@@ -312,7 +317,7 @@ def main(argv):
     else:
         try:
             shaped = check_shaped(expectations(doc, driver, provider),
-                                  expected)
+                                  expected, int(spawned))
         except ValueError as exc:
             shaped = (False, str(exc))
     if doc is None:

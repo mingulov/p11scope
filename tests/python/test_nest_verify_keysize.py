@@ -74,6 +74,12 @@ case $scenario in
         callers="$(caller c0 true "$fixture"),$(caller c1 true "$fixture"),$seed"
         rows="$(pair i0 3 "$sized"),$(pair i1 3 "$sized")"
         status=populated ;;
+    lost-caller)
+        # One distinct caller holds both launches' completions. Totals
+        # and per-operation sizes match, but caller attribution cannot.
+        callers="$(caller c0 true "$fixture"),$seed"
+        rows="$(pair i0 6 "$doubled")"
+        status=populated ;;
     departed)
         # The real shape: exited drivers fold into the module's
         # departed_use and leave callers[] and instances[].
@@ -100,6 +106,9 @@ case $scenario in
 esac
 mod=$(printf '%s' "$mod" | sed "s|PROVIDER|$provider|")
 instances='{"id": "i0", "caller": "c0", "module": "m0"}, {"id": "i1", "caller": "c1", "module": "m0"}, {"id": "is", "caller": "cs", "module": "m0"}'
+if [ "$scenario" = lost-caller ]; then
+    instances='{"id":"i0","caller":"c0","module":"m0"},{"id":"is","caller":"cs","module":"m0"}'
+fi
 if [ "$scenario" = departed ]; then
     mod=$(printf '{"id": "m0", "paths": ["%s"], "departed_use": {"identities": [{"caller": "c0", "exe": {"path": "%s"}, "lifecycle": "exited"}, {"caller": "c1", "exe": {"path": "%s"}, "lifecycle": "exited"}], "folded_instances": [{"id": "i0", "caller": "c0"}, {"id": "i1", "caller": "c1"}]}}' "$provider" "$fixture" "$fixture")
     instances='{"id": "is", "caller": "cs", "module": "m0"}'
@@ -204,6 +213,14 @@ class NestVerifyScriptTests(unittest.TestCase):
                       rows["nest-keysize-relayed"]["detail"])
         for name in ("out.json", "observer.stderr", "drivers.log"):
             self.assertTrue((outdir / name).exists(), name)
+
+    def test_matching_totals_do_not_replace_a_missing_caller(self):
+        proc, _, rows = self.run_script("lost-caller")
+        self.assertEqual(proc.returncode, 1, proc.stderr[-2000:])
+        self.assertFalse(rows["nest-keysize-shaped"]["pass"])
+        self.assertIn("1 fixture caller(s) for 2 driver launches",
+                      rows["nest-keysize-shaped"]["detail"])
+        self.assertTrue(rows["nest-keysize-relayed"]["pass"])
 
     def test_departed_callers_pass(self):
         # Exited drivers fold into modules[].departed_use and are
@@ -485,7 +502,7 @@ class CheckHelperTests(unittest.TestCase):
                 "reason": None, "verify_rows": [{}], "sized": [{}],
                 "outer_completed": 6, "verify_completed": 12,
                 "size_completions": 12, "sized_recover": []}
-        self.assertTrue(checks.check_shaped(dict(base), 6)[0])
+        self.assertTrue(checks.check_shaped(dict(base), 6, 2)[0])
         for label, key, value in [
             ("no-callers", "D", 0),
             ("unretired", "D_retired", 1),
@@ -496,7 +513,7 @@ class CheckHelperTests(unittest.TestCase):
             with self.subTest(label=label):
                 exp = dict(base)
                 exp[key] = value
-                passed, _ = checks.check_shaped(exp, 6)
+                passed, _ = checks.check_shaped(exp, 6, 2)
                 self.assertFalse(passed)
 
     def test_compiled_provider_keeps_the_nesting_call_at_o2(self):

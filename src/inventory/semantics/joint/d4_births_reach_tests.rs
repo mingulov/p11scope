@@ -55,6 +55,9 @@ const PINNED: &[&str] = &[
     // Pass roots.
     "src/discovery/inventory_coordinator/semantics/joint.rs|InventoryCoordinator::decide_joint_births",
     "src/discovery/inventory_coordinator/semantics/joint.rs|InventoryCoordinator::prepare_joint_births",
+    "src/discovery/inventory_coordinator/semantics/joint/birth_origin.rs|associate_birth_origins",
+    "src/discovery/inventory_coordinator/semantics/joint/birth_origin.rs|may_reoffer_unmatched_receipt",
+    "src/discovery/inventory_coordinator/semantics/joint/birth_origin.rs|BirthAssociation::origin_key",
     "src/discovery/caller_registry/instance_input/joint_feeds.rs|CallerRegistry::tick_reseed_cooldowns",
     "src/discovery/caller_registry/instance_input/joint_registration.rs|CallerRegistry::queue_reseed_for_awaiting_feeds",
     "src/discovery/inventory_coordinator/semantics/joint.rs|InventoryCoordinator::run_births_tail",
@@ -87,6 +90,7 @@ const PINNED: &[&str] = &[
     "src/semantics_objects/joint_driver.rs|RawQuantumRefusal::code",
     "src/semantics_objects/joint_driver.rs|JointCaptureOwner::adapter",
     "src/semantics_objects/joint_driver.rs|CollectedCallOrigin::in_quantum",
+    "src/semantics_objects/joint_driver/collected_call_origin.rs|CollectedCallOrigin::quantum",
     "src/semantics_objects/joint_driver.rs|IngestedRaw::matches_admission",
     "src/semantics_objects/joint_driver.rs|IngestedRaw::matches_retained_admission",
     "src/semantic_capture.rs|count_birth_receipts",

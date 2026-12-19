@@ -462,6 +462,38 @@ def item_body(path: str, item: str) -> str:
     return result
 
 
+def test_ids(path: str):
+    """Static libtest ids of one integration-test file, or `None`.
+
+    Answered by the Rust tool (`test_ids` op, JSON payload): a sorted
+    list of ids (`name` or `mod::name`) when the file's shape is fully
+    decidable, `None` when it refuses (cfg gates, file-backed `mod`,
+    item macros, generated tests). `None` is never a verdict: callers
+    must fall back to a real listing. Tool failures raise
+    `AssertionError`.
+    """
+    key = _key("test_ids", path)
+    if key not in _CACHE:
+        payload = _run_rust_tool("test_ids", path, None)
+        try:
+            decoded = json.loads(payload)
+        except ValueError as error:
+            raise AssertionError(
+                f"splitsources: Rust split tool test_ids response is not JSON: {error}"
+            )
+        if not isinstance(decoded, dict) or not isinstance(decoded.get("ok"), bool):
+            raise AssertionError("splitsources: Rust split tool test_ids response has no verdict")
+        if decoded["ok"]:
+            ids = decoded.get("ids")
+            if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+                raise AssertionError("splitsources: Rust split tool test_ids list is malformed")
+            _CACHE[key] = list(ids)
+        else:
+            _CACHE[key] = None
+    value = _CACHE[key]
+    return None if value is None else list(value)
+
+
 def _decode_items(payload: str, op: str) -> list:
     """Decode an `items`/`production_items` tool payload: a JSON array
     of `{"name","kind","ty","file","line","body"}` dicts. Anything

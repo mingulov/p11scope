@@ -22,6 +22,15 @@ pub fn run() {
     });
     let path = std::env::var("P11SCOPE_SPLIT_TOOL_PATH")
         .unwrap_or_else(|_| panic!("set P11SCOPE_SPLIT_TOOL_PATH=<rel-path>"));
+    if op == "test_ids" {
+        let root = std::env::var("P11SCOPE_SOURCE_ROOT")
+            .unwrap_or_else(|_| panic!("set P11SCOPE_SOURCE_ROOT=<root>"));
+        let text = std::fs::read_to_string(std::path::Path::new(&root).join(&path))
+            .unwrap_or_else(|error| panic!("missing file {path}: {error}"));
+        let payload = test_ids_response(&text).to_string();
+        print!("SPLIT-TOOL {}\n{}", payload.len(), payload);
+        return;
+    }
     if op == "validate" {
         let response = match crate::split_sources::validate_child_graph(&path) {
             Ok(files) => serde_json::json!({"ok": true, "files": files}),
@@ -81,4 +90,91 @@ pub fn run() {
         }
     };
     print!("SPLIT-TOOL {}\n{}", payload.len(), payload);
+}
+
+/// Static libtest ids of one integration-test file, or a typed refusal.
+///
+/// Decides only shapes whose libtest listing is certain: free or
+/// inline-`mod` functions carrying a bare `#[test]`. Anything that
+/// could add, hide or generate tests (any `cfg`/`cfg_attr` other than
+/// exactly `cfg(test)`, file-backed `mod`, an item macro other than
+/// `macro_rules!`, a `::test`-style or case-generating attribute)
+/// refuses with `{"ok":false,"unsupported":<reason>}`; the caller then
+/// falls back to the real cargo listing. Never guesses.
+fn test_ids_response(text: &str) -> serde_json::Value {
+    let file = match syn::parse_file(text) {
+        Ok(file) => file,
+        Err(error) => {
+            return serde_json::json!({"ok": false, "unsupported": format!("unparsable: {error}")});
+        }
+    };
+    let mut ids = Vec::new();
+    let result =
+        check_attrs(&file.attrs).and_then(|()| collect_test_ids(&file.items, "", &mut ids));
+    match result {
+        Ok(()) => {
+            ids.sort();
+            serde_json::json!({"ok": true, "ids": ids})
+        }
+        Err(reason) => serde_json::json!({"ok": false, "unsupported": reason}),
+    }
+}
+
+fn check_attrs(attrs: &[syn::Attribute]) -> Result<(), String> {
+    for attr in attrs {
+        let path = attr.path();
+        let last = path
+            .segments
+            .last()
+            .map(|s| s.ident.to_string())
+            .unwrap_or_default();
+        if path.is_ident("cfg") {
+            let exactly_test = attr
+                .parse_args::<syn::Ident>()
+                .map(|ident| ident == "test")
+                .unwrap_or(false);
+            if !exactly_test {
+                return Err("cfg other than cfg(test)".to_string());
+            }
+        } else if path.is_ident("cfg_attr") {
+            return Err("cfg_attr".to_string());
+        } else if (path.segments.len() > 1 && last == "test")
+            || matches!(last.as_str(), "test_case" | "rstest" | "case" | "proptest")
+        {
+            return Err(format!("test-generating attribute {last}"));
+        }
+    }
+    Ok(())
+}
+
+fn collect_test_ids(
+    items: &[syn::Item],
+    prefix: &str,
+    out: &mut Vec<String>,
+) -> Result<(), String> {
+    for item in items {
+        match item {
+            syn::Item::Fn(function) => {
+                check_attrs(&function.attrs)?;
+                if function.attrs.iter().any(|a| a.path().is_ident("test")) {
+                    out.push(format!("{prefix}{}", function.sig.ident));
+                }
+            }
+            syn::Item::Mod(module) => {
+                check_attrs(&module.attrs)?;
+                let Some((_, inner)) = &module.content else {
+                    return Err(format!("file-backed mod {}", module.ident));
+                };
+                collect_test_ids(inner, &format!("{prefix}{}::", module.ident), out)?;
+            }
+            syn::Item::Macro(mac) => {
+                if !mac.mac.path.is_ident("macro_rules") {
+                    return Err("item macro invocation".to_string());
+                }
+            }
+            syn::Item::Verbatim(_) => return Err("unparsed item".to_string()),
+            _ => {}
+        }
+    }
+    Ok(())
 }

@@ -640,6 +640,39 @@ def cargo_list_probe(root, row):
     return row["test"] in found
 
 
+def static_test_probe(root, row):
+    """Static discovery of an integration-test id, or None when undecidable.
+
+    A `tests/<stem>.rs` row is decided from the file's own syntax by the
+    detached split-tool crate (seconds, no product build): True/False
+    only when the file's shape is fully decidable (see `test_ids_response`
+    in crates/devtools/split-tool/src/dispatch.rs). Any refusal or tool
+    failure returns None, and the caller uses the real cargo listing.
+    """
+    relative = Path(row["path"])
+    if not (len(relative.parts) == 2 and relative.parts[0] == "tests"
+            and relative.suffix == ".rs" and (root / relative).is_file()):
+        return None
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import splitsources
+    previous = os.environ.get("P11SCOPE_SOURCE_ROOT")
+    os.environ["P11SCOPE_SOURCE_ROOT"] = str(root)
+    try:
+        ids = splitsources.test_ids(row["path"])
+    except AssertionError:
+        return None
+    finally:
+        if previous is None:
+            os.environ.pop("P11SCOPE_SOURCE_ROOT", None)
+        else:
+            os.environ["P11SCOPE_SOURCE_ROOT"] = previous
+    if ids is None:
+        return None
+    return row["test"] in ids
+
+
 def test_exists(root, row):
     try:
         if row["path"].endswith(".py"):
@@ -647,6 +680,9 @@ def test_exists(root, row):
         if row["path"].endswith(".sh"):
             return shell_cells_executable(root, row)
         if row["path"].endswith(".rs"):
+            decided = static_test_probe(root, row)
+            if decided is not None:
+                return decided
             return cargo_list_probe(root, row)
     except (OSError, ValueError):
         return False

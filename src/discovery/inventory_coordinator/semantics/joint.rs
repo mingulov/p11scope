@@ -977,6 +977,10 @@ fn associate_birth_origins(
     Ok(())
 }
 
+fn may_reoffer_unmatched_receipt(links: &[BirthAssociation]) -> bool {
+    !links.iter().any(|link| link.matched_sibling)
+}
+
 #[cfg(test)]
 mod birth_origin_association_tests {
     use super::*;
@@ -1016,6 +1020,40 @@ mod birth_origin_association_tests {
             receipts[1].matched_sibling,
             "an unmatched sibling cannot evict the uniquely matched feed"
         );
+    }
+
+    #[test]
+    fn a_stale_partition_sibling_cannot_reoffer_the_whole_receipt() {
+        let other_router = ((7, 3), 12);
+        let fixture = || {
+            let mut other = receipt(0, 8);
+            other.image_router = other_router;
+            [receipt(0, 8), other, receipt(1, 7)]
+        };
+        let mut receipts = fixture();
+        associate_birth_origins(
+            &mut receipts,
+            [(0, IMAGE_ROUTER, RawQuantumIdentity::scripted(7))].into_iter(),
+        )
+        .expect("one exact origin");
+        assert_eq!((receipts[1].current, receipts[2].current), (0, 0));
+        assert!(receipts[1].matched_sibling);
+        assert!(!receipts[2].matched_sibling);
+        assert!(!may_reoffer_unmatched_receipt(&receipts[1..]));
+
+        // The genuinely matched different router still has its own
+        // candidate: only an unmatched receipt consults the retry guard.
+        let mut receipts = fixture();
+        associate_birth_origins(
+            &mut receipts,
+            [
+                (0, IMAGE_ROUTER, RawQuantumIdentity::scripted(7)),
+                (1, other_router, RawQuantumIdentity::scripted(8)),
+            ]
+            .into_iter(),
+        )
+        .expect("distinct routers retain their own exact origin");
+        assert_eq!(receipts[2].entry, Some(1));
     }
 
     #[test]
@@ -2508,10 +2546,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // A stale sibling cannot re-offer a file beneath a
                 // uniquely matched receipt. The matched candidate owns
                 // its normal retry/refusal policy; this row stays S1.
-                if !association[first..cursor]
-                    .iter()
-                    .any(|link| link.matched_sibling)
-                {
+                if may_reoffer_unmatched_receipt(&association[first..cursor]) {
                     association[first].deferred = retry_without_admission_deferral(
                         receipt.birth_retry(),
                         receipt.image(),

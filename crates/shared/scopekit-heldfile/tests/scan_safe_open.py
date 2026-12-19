@@ -635,7 +635,8 @@ def self_test():
                    "semantic_validation.rs")
     want_roots = {"", "crates/bpf-multi", "crates/devtools/call-extract",
                   "crates/devtools/cutscan", "crates/devtools/movecheck",
-                  "crates/devtools/regroup", "crates/discover",
+                  "crates/devtools/regroup", "crates/devtools/split-tool",
+                  "crates/discover",
                   "crates/ebpf", "crates/ebpf-common", "crates/manifest"}
     want_explicit = {"crates/manifest/tests/elf.rs",
                      "crates/manifest/tests/flood_consumers.rs",
@@ -665,6 +666,7 @@ def self_test():
         "crates/devtools/cutscan/src/main.rs",
         "crates/devtools/movecheck/src/main.rs",
         "crates/devtools/regroup/src/main.rs",
+        "crates/devtools/split-tool/src/main.rs",
         "crates/ebpf/src/main.rs"}
     want_live_prod_roots = {
         "src/lib.rs", "src/main.rs",
@@ -677,6 +679,7 @@ def self_test():
         "crates/devtools/movecheck/src/main.rs",
         "crates/devtools/regroup/src/lib.rs",
         "crates/devtools/regroup/src/main.rs",
+        "crates/devtools/split-tool/src/main.rs",
         "crates/discover/src/lib.rs", "crates/discover/src/main.rs",
         "crates/ebpf/src/main.rs", "crates/ebpf-common/src/lib.rs",
         "crates/manifest/src/lib.rs"}

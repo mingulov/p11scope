@@ -32,10 +32,11 @@
 #   directories from the disk (guest already exited) into OUTDIR,
 #   read-only (ro,norecovery), re-owning them to the invoking user.
 #   Evidence is root-owned; a plain cp fails Permission denied.
-#   The readback mount is retried (VNG_DISK_MOUNT_TRIES, default 15,
-#   VNG_DISK_MOUNT_DELAY seconds apart, default 1) because the nbd
-#   device can lag its attach; each retry is logged, and exhaustion
-#   fails with "readback mount failed".
+# - Every guest command that writes to the disk must leave it clean:
+#   end with $VNG_DISK_GUEST_LEAVE (cd /; sync; umount /mnt; a failed
+#   umount exits 2 with INNER-UMOUNT-FAIL). The host reads the disk
+#   back read-only with norecovery, so a disk the guest never unmounted
+#   can fail to mount or read stale.
 # - vng_disk_cleanup detaches any held nbd device; drivers trap it on
 #   EXIT. One guest at a time: nbd devices nbd0..nbd3 are taken
 #   first-free, and parallel drivers on one host would race.
@@ -48,6 +49,8 @@
 # Apt prerequisites (installed by the calling workflow, not here):
 # qemu-utils (qemu-img, qemu-nbd), e2fsprogs (mkfs.ext4).
 VNG_DISK_GUEST_ENTER='modprobe loop 2>/dev/null; mount /dev/vda /mnt || { echo INNER-MOUNT-FAIL; exit 2; }; cd /mnt'
+
+VNG_DISK_GUEST_LEAVE='cd /; sync; umount /mnt || { echo INNER-UMOUNT-FAIL; exit 2; }'
 
 # Currently held nbd device, if any. Drivers trap vng_disk_cleanup.
 VNG_DISK_NBD=""
@@ -130,27 +133,14 @@ vng_disk_syncback() {
     VNG_DISK_NBD=$(vng_disk_attach "$_vng_img" r) || return 1
     _vng_mnt=$_vng_out/.vng-syncmnt
     mkdir -p "$_vng_mnt"
-    # qemu-nbd -c returns before the kernel has published the device
-    # (size, udev), so the first mount can fail on a healthy disk. Retry
-    # the mount for a bounded number of logged attempts; a disk that
-    # never mounts still fails, naming the image and the last error.
-    _vng_tries=${VNG_DISK_MOUNT_TRIES:-15}
-    _vng_delay=${VNG_DISK_MOUNT_DELAY:-1}
-    _vng_try=1
-    while :; do
-        if _vng_err=$(sudo -n mount -o ro,norecovery "$VNG_DISK_NBD" "$_vng_mnt" 2>&1); then
-            break
-        fi
-        if [ "$_vng_try" -ge "$_vng_tries" ]; then
-            echo "vng-disk-transport: readback mount failed: $_vng_img (attempt $_vng_try of $_vng_tries on $VNG_DISK_NBD: $_vng_err)" >&2
-            vng_disk_cleanup
-            rmdir "$_vng_mnt" 2>/dev/null || true
-            return 1
-        fi
-        echo "vng-disk-transport: readback mount not ready (attempt $_vng_try of $_vng_tries on $VNG_DISK_NBD), retrying: $_vng_err" >&2
-        _vng_try=$((_vng_try + 1))
-        sleep "$_vng_delay"
-    done
+    # One attempt, no retry: a mount failure on an attached device is a
+    # real failure and is reported once, with the mount error.
+    if ! _vng_err=$(sudo -n mount -o ro,norecovery "$VNG_DISK_NBD" "$_vng_mnt" 2>&1); then
+        echo "vng-disk-transport: readback mount failed: $_vng_img ($VNG_DISK_NBD: $_vng_err)" >&2
+        vng_disk_cleanup
+        rmdir "$_vng_mnt" 2>/dev/null || true
+        return 1
+    fi
     _vng_rc=0
     _vng_uid=$(id -u)
     _vng_gid=$(id -g)

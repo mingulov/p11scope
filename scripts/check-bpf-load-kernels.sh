@@ -368,6 +368,7 @@ for KERNEL in "$@"; do
     VNG_SHARE_PATH=$OUTDIR
     GUEST_ENTER="cd $(q "$OUTDIR")"
     ROCKY_DISK=0
+    GUEST_LEAVE=
     case "$KERNEL" in
         rocky-*)
             ROCKY_DISK=1
@@ -410,6 +411,7 @@ for KERNEL in "$@"; do
             VNG_SHARE_FLAG=--disk
             VNG_SHARE_PATH=$DISKIMG
             GUEST_ENTER=$VNG_DISK_GUEST_ENTER
+            GUEST_LEAVE="; $VNG_DISK_GUEST_LEAVE"
             echo "# rocky kimg $VNG_RUN"
             ;;
     esac
@@ -420,8 +422,8 @@ for KERNEL in "$@"; do
     VNG_LOG="$OUTDIR/vng-$KERNEL.log"
     VNG_INV_LOG="$OUTDIR/vng-inv-$KERNEL.log"
     rm -f "$PROBE_JSON" "$DOCTOR_TXT" "$INV_PROBE_JSON" "$INV_TXT" "$VNG_LOG" "$VNG_INV_LOG"
-    EXEC1="$GUEST_ENTER && $STAGE; LD_PRELOAD=$(q "$PROBE") P11SCOPE_VERIFIER_STATS_FD=9 $(q "$OBSERVER") doctor -v 9>$(q "probe-$KERNEL.jsonl") >$(q "doctor-$KERNEL.txt") 2>&1; echo doctor-rc=\$?; echo guest-release=\$(uname -r)"
-    EXEC2="$GUEST_ENTER && $STAGE; ulimit -n 65536; timeout -k 10 -s INT 20 env LD_PRELOAD=$(q "$PROBE") P11SCOPE_VERIFIER_STATS_FD=9 $(q "$OBSERVER") inventory --system --capture native --attach-backend multi --identity-backend userspace --provider-info 9>$(q "inventory-probe-$KERNEL.jsonl") >$(q "inventory-$KERNEL.txt") 2>&1; echo inventory-rc=\$?; echo guest-release=\$(uname -r)"
+    EXEC1="$GUEST_ENTER && $STAGE; LD_PRELOAD=$(q "$PROBE") P11SCOPE_VERIFIER_STATS_FD=9 $(q "$OBSERVER") doctor -v 9>$(q "probe-$KERNEL.jsonl") >$(q "doctor-$KERNEL.txt") 2>&1; echo doctor-rc=\$?; echo guest-release=\$(uname -r)$GUEST_LEAVE"
+    EXEC2="$GUEST_ENTER && $STAGE; ulimit -n 65536; timeout -k 10 -s INT 20 env LD_PRELOAD=$(q "$PROBE") P11SCOPE_VERIFIER_STATS_FD=9 $(q "$OBSERVER") inventory --system --capture native --attach-backend multi --identity-backend userspace --provider-info 9>$(q "inventory-probe-$KERNEL.jsonl") >$(q "inventory-$KERNEL.txt") 2>&1; echo inventory-rc=\$?; echo guest-release=\$(uname -r)$GUEST_LEAVE"
     # Fail fast past the kernel command line: 950 raw bytes encode to
     # ~1270 base64 bytes, which still fits the 2048 budget beside
     # virtme's own arguments; past it the guest silently never runs.
@@ -551,7 +553,7 @@ for KERNEL in "$@"; do
         C_TXT="$OUTDIR/counter-$MODE-$KERNEL.txt"
         C_VNG_LOG="$OUTDIR/vng-counter-$MODE-$KERNEL.log"
         rm -f "$C_PROBE_JSON" "$C_TXT" "$C_VNG_LOG"
-        EXEC_C="$GUEST_ENTER && $STAGE; ulimit -n 65536; timeout -k 10 -s INT 60 env LD_PRELOAD=$(q "$PROBE") P11SCOPE_VERIFIER_STATS_FD=9 $(q "$OBSERVER") profile --system --mode metrics --attach-backend multi --counter-mode $MODE --duration 5s 9>$(q "counter-$MODE-probe-$KERNEL.jsonl") >$(q "counter-$MODE-$KERNEL.txt") 2>&1; echo counter-rc=\$?; echo guest-release=\$(uname -r)"
+        EXEC_C="$GUEST_ENTER && $STAGE; ulimit -n 65536; timeout -k 10 -s INT 60 env LD_PRELOAD=$(q "$PROBE") P11SCOPE_VERIFIER_STATS_FD=9 $(q "$OBSERVER") profile --system --mode metrics --attach-backend multi --counter-mode $MODE --duration 5s 9>$(q "counter-$MODE-probe-$KERNEL.jsonl") >$(q "counter-$MODE-$KERNEL.txt") 2>&1; echo counter-rc=\$?; echo guest-release=\$(uname -r)$GUEST_LEAVE"
         if [ "${#EXEC_C}" -gt 950 ]; then
             echo "# error: counter guest command exceeds the kernel-cmdline budget on $KERNEL"
             FAILED=1
@@ -678,7 +680,7 @@ PY
     W_TXT="$OUTDIR/witness-$KERNEL.txt"
     W_VNG_LOG="$OUTDIR/vng-witness-$KERNEL.log"
     rm -f "$W_PROBE_JSON" "$W_TXT" "$W_VNG_LOG"
-    EXEC_W="$GUEST_ENTER && $STAGE; ulimit -n 65536; timeout -k 10 -s INT 60 env LD_PRELOAD=$(q "$PROBE") P11SCOPE_VERIFIER_STATS_FD=9 $(q "$OBSERVER") profile --cgroup /sys/fs/cgroup --prearm-module /bin/true --attach-backend multi --duration 5s 9>$(q "witness-probe-$KERNEL.jsonl") >$(q "witness-$KERNEL.txt") 2>&1; echo witness-rc=\$?; echo guest-release=\$(uname -r)"
+    EXEC_W="$GUEST_ENTER && $STAGE; ulimit -n 65536; timeout -k 10 -s INT 60 env LD_PRELOAD=$(q "$PROBE") P11SCOPE_VERIFIER_STATS_FD=9 $(q "$OBSERVER") profile --cgroup /sys/fs/cgroup --prearm-module /bin/true --attach-backend multi --duration 5s 9>$(q "witness-probe-$KERNEL.jsonl") >$(q "witness-$KERNEL.txt") 2>&1; echo witness-rc=\$?; echo guest-release=\$(uname -r)$GUEST_LEAVE"
     if [ "${#EXEC_W}" -gt 950 ]; then
         echo "# error: witness guest command exceeds the kernel-cmdline budget on $KERNEL"
         FAILED=1

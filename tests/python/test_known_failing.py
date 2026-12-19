@@ -2637,6 +2637,96 @@ class RustDiscoveryTests(unittest.TestCase):
             self.assertFalse(checker.cargo_list_probe(Path(temporary), rust_row))
 
 
+class StaticTestDiscoveryTests(unittest.TestCase):
+    """A `tests/<stem>.rs` row is decided from syntax, never a product build.
+
+    The old probe ran a cold `cargo test --no-run` of the whole root
+    workspace (over the 120 s budget of the static-green test in a fresh
+    worktree). The detached split-tool decides decidable shapes in
+    seconds and refuses everything else, which keeps the real cargo
+    listing as the fallback.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.checker = load_script(CHECKER, "known_failing_checker_static")
+
+    def probe(self, source, test):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "tests").mkdir()
+            (root / "tests/x.rs").write_text(source, encoding="utf-8")
+            return self.checker.static_test_probe(
+                root, {"path": "tests/x.rs", "test": test})
+
+    SUPPORTED = (
+        "#[test]\nfn a() {}\n"
+        "#[test]\n#[ignore = \"why\"]\nfn b() {}\n"
+        "fn helper() {}\n"
+        "macro_rules! m { () => {}; }\n"
+        "mod m {\n    #[test]\n    fn c() {}\n}\n"
+        "#[cfg(test)]\nmod t {\n    #[test]\n    fn d() {}\n}\n")
+
+    def test_decidable_shape_matches_exact_ids_only(self):
+        for test, want in (("a", True), ("b", True), ("m::c", True), ("t::d", True),
+                           ("helper", False), ("c", False), ("m::a", False),
+                           ("a:", False), ("missing", False)):
+            with self.subTest(test):
+                self.assertIs(self.probe(self.SUPPORTED, test), want)
+
+    def test_undecidable_shapes_refuse_instead_of_guessing(self):
+        shapes = {
+            "feature cfg": "#[cfg(feature = \"x\")]\n#[test]\nfn a() {}\n",
+            "cfg on mod": "#[cfg(unix)]\nmod m {\n#[test]\nfn a() {}\n}\n",
+            "inner cfg": "#![cfg(unix)]\n#[test]\nfn a() {}\n",
+            "cfg_attr": "#[cfg_attr(unix, ignore)]\n#[test]\nfn a() {}\n",
+            "file mod": "mod child;\n#[test]\nfn a() {}\n",
+            "item macro": "gen_tests!{}\n#[test]\nfn a() {}\n",
+            "path attr test": "#[tokio::test]\nasync fn a() {}\n",
+            "case attr": "#[test_case(1)]\nfn a() {}\n",
+            "unparsable": "fn a( {\n",
+        }
+        for name, source in shapes.items():
+            with self.subTest(name):
+                self.assertIsNone(self.probe(source, "a"))
+
+    def test_decided_rows_never_start_cargo(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "tests").mkdir()
+            (root / "tests/x.rs").write_text(self.SUPPORTED, encoding="utf-8")
+            real_run = subprocess.run
+
+            def only_the_tool(command, **kwargs):
+                joined = " ".join(str(part) for part in command)
+                if "split-tool" not in joined or "--workspace" in joined:
+                    raise AssertionError(command)
+                return real_run(command, **kwargs)
+
+            with mock.patch.object(subprocess, "run", side_effect=only_the_tool):
+                self.assertTrue(self.checker.test_exists(root, {"path": "tests/x.rs", "test": "m::c"}))
+                self.assertFalse(self.checker.test_exists(root, {"path": "tests/x.rs", "test": "nope"}))
+
+    def test_undecidable_row_falls_back_to_the_cargo_listing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "tests").mkdir()
+            (root / "tests/x.rs").write_text("gen!{}\n#[test]\nfn a() {}\n", encoding="utf-8")
+            seen = []
+            with mock.patch.object(self.checker, "cargo_list_probe",
+                                   side_effect=lambda r, w: seen.append(w["test"]) or True):
+                self.assertTrue(self.checker.test_exists(root, {"path": "tests/x.rs", "test": "a"}))
+            self.assertEqual(seen, ["a"])
+
+    def test_committed_rust_row_is_decided_statically(self):
+        rows = [r for r in json.loads((ROOT / "tests/known-failing.json").read_text())["rows"]
+                if str(r.get("path", "")).endswith(".rs")]
+        self.assertTrue(rows)
+        for committed in rows:
+            with self.subTest(committed["test"]):
+                self.assertIs(self.checker.static_test_probe(ROOT, committed), True)
+
+
 class ScopedLegacyDeclarationTests(unittest.TestCase):
     def workflow_with_declaration(self, f, runner, option, cell):
         (f.root / ".github/workflows/main.yml").write_text(

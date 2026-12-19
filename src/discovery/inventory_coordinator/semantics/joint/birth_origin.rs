@@ -83,7 +83,10 @@ pub(super) fn may_reoffer_unmatched_receipt(links: &[BirthAssociation]) -> bool 
 
 #[cfg(test)]
 mod birth_origin_association_tests {
-    use super::*;
+    use super::{
+        BirthAssociation, BirthImageRouter, RawQuantumIdentity, RawQuantumRefusal,
+        associate_birth_origins, may_reoffer_unmatched_receipt,
+    };
 
     const IMAGE_ROUTER: BirthImageRouter = ((7, 3), 9);
 

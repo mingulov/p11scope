@@ -837,7 +837,7 @@ pub(crate) fn evidence_for(
             .iter()
             .filter(|report| report.module_unresolved)
             .count(),
-        discovery: facts.discovery().with_export_gap(&plan.skipped),
+        discovery: facts.discovery().clone().with_export_gap(&plan.skipped),
         scheduling,
         stop_quiescence: Default::default(),
         drain_proven: false,

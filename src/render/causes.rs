@@ -826,7 +826,7 @@ pub(crate) fn totals_line(calls: u64, errors: u64, open: u64) -> String {
 }
 
 impl DiscoveryEvidence {
-    pub(crate) fn with_export_gap(&self, skips: &[Skipped]) -> Self {
+    pub(crate) fn with_export_gap(self, skips: &[Skipped]) -> Self {
         self.with_export_gap_from_pairs(
             skips
                 .iter()
@@ -835,14 +835,13 @@ impl DiscoveryEvidence {
     }
 
     fn with_export_gap_from_pairs<'a>(
-        &self,
+        mut self,
         rows: impl IntoIterator<Item = (&'a str, &'a str)>,
     ) -> Self {
-        let mut discovery = self.clone();
-        discovery.unpaid_export_hook_skip = rows.into_iter().any(|(subject, reason)| {
+        self.unpaid_export_hook_skip = rows.into_iter().any(|(subject, reason)| {
             subject == UNPAID_SKIP_SUBJECT && reason == UNPAID_SKIP_REASON
         });
-        discovery
+        self
     }
 }
 

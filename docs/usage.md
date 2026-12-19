@@ -1739,6 +1739,12 @@ Limits that matter in pods:
   either slot links the base pair instead of the length pair,
   for a count-only inner or outer, and when the outer has no
   nested inner at all.
+  Tail-wrapper recognition supports x86-64 wrapper encodings only;
+  ia32 has no separate decoding model. An ia32 tail wrapper can
+  stay unmarked; the counted wrapper can then remain open rather
+  than completing as a continuation. The
+  [observed-profile schema](schema/observed-profile-v3.md) describes
+  the stuck-frame behavior.
   With the option, every displayed function table includes an `INTERNAL`
   column, even when all its values are zero. JSON gains per-row
   `internal_calls` plus `layer_totals.internal`. Without the option,

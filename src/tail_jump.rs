@@ -17,9 +17,13 @@
 //!
 //! The matcher is positional over exact byte patterns, never a
 //! generic length decoder, so it cannot misalign into a false
-//! positive: `[endbr64]? [push rbp]? [mov rsp,rbp]? [pop rbp]?
+//! positive: `[endbr64]? [push rbp]? [mov rbp,rsp]? [pop rbp]?
 //! jmp`, total within [`TAIL_SCAN_MAX`] bytes, `jmp` any unconditional
-//! form (relative 8/32, absolute indirect, register). Anything else —
+//! form (relative 8/32, absolute indirect, register). The supported
+//! wrapper encodings are x86-64; ia32 has no separate decoding model
+//! (`endbr32` and the non-REX frame setup are not recognized). An
+//! ia32 tail wrapper can therefore stay unmarked and leave the stuck
+//! frame described above. Anything else —
 //! calls, returns, branches, syscalls, longer bodies, unreadable
 //! bytes — is not a tail wrapper (fail-open to normal nesting, with
 //! the streak breaker bounding an unrecognized shape).
@@ -99,7 +103,7 @@ mod tests {
 
     // kryoptic 1.5.2-4.fc44 libkryoptic_pkcs11.so, file offsets
     // 0x8e50/0x8e60/0x8e70 (verified against the sm1-pinned sha256):
-    // push rbp; mov rsp,rbp; pop rbp; jmp *[rip+disp].
+    // push rbp; mov rbp,rsp; pop rbp; jmp *[rip+disp].
     const KRYOPTIC_INDIRECT: [u8; 11] = [
         0x55, 0x48, 0x89, 0xE5, 0x5D, 0xFF, 0x25, 0x45, 0xBF, 0x1F, 0x00,
     ];

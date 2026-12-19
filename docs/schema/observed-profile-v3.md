@@ -743,14 +743,17 @@ internal without tripping — that shape is online-indistinguishable
 from a live outer with genuine internal calls. Such calls are counted
 only in `nest_suppressed`/`internal_calls` while the verdict stays
 `COMPLETE`, so a large suppressed total against application-side
-counts points here first. Only suppressed entries, which never opened
-a START row, stay evidence-invisible this way: a counted frame whose
-return is lost — including the counted wrapper of an unmarked tail
-jump, whose stuck frame is counted, not suppressed — leaves an open
-call counted in `in_flight_at_end` and the verdict reads `PARTIAL`,
-beside any separate link-loss disclosure (`coverage_retired_slots`).
-Exact tail marking and entry/return pairing are what keep the
-suppressed shape absent.
+counts points here first. The return loss can come from out-of-band
+link death, from the kernel skipping a uretprobe once a task has 64
+nested ones, or from a multi-group rebuild detaching surviving
+members' links while a call is in flight. Only suppressed entries,
+which never opened a START row, stay evidence-invisible this way: a
+counted frame whose return is lost — including the counted wrapper
+of an unmarked tail jump, whose stuck frame is counted, not
+suppressed — leaves an open call counted in `in_flight_at_end` and
+the verdict reads `PARTIAL`, beside any separate link-loss
+disclosure (`coverage_retired_slots`). Exact tail marking and
+entry/return pairing are what keep the suppressed shape absent.
 
 `scheduling` gains the Phase 2 responsiveness sub-objects, all always
 present with closed keys. `stage_ms` and `stage_invocations` split the
@@ -1179,6 +1182,13 @@ already folded once, at the outermost entry. The per-row values sum
 (saturating) to the same total the evidence key `nest_suppressed`
 reports kernel-side; entry-only inventory lanes refuse the flag
 because unpaired entries cannot nest.
+
+Tail-wrapper recognition supports x86-64 wrapper encodings only;
+ia32 has no separate decoding model. An ia32 tail wrapper can stay
+unmarked; its counted wrapper can then remain open in
+`in_flight_at_end` rather than completing as a continuation, and
+later same-object entries can be suppressed under the stuck-frame
+residual above.
 
 Top-level `layer_totals` gains `internal` (`{"calls": N}`, calls only:
 internal firings carry no error accounting) exactly when the flag is

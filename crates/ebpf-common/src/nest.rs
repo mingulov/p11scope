@@ -44,8 +44,11 @@
 //! next shallower entry or return. A missed return (entry observed, return probe gone
 //! before it fires) would stick its frame; attach never leaves an
 //! entry without its return and replacement/retirement gate on
-//! native ownership quiescence, so only out-of-band link death
-//! could strand one. An unmarked tail-jump wrapper strands frames
+//! native ownership quiescence. Three residual sources can still
+//! strand one: out-of-band link death; the kernel skipping a
+//! uretprobe once a task has 64 nested ones; or a multi-group
+//! rebuild detaching surviving members' links while a call is in
+//! flight. An unmarked tail-jump wrapper strands frames
 //! the same way; the unsettled breaker ([`NEST_UNSETTLED_TRIP`])
 //! drains the row and counts legacy with untracked evidence when
 //! 256 suppressed-or-overflow entries pile without returns, instead

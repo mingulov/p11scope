@@ -71,7 +71,7 @@ DISPOSITION_WORDS = (
 )
 
 # Out-owners: where a non-switched site stays, with a per-row reason.
-OWNERS = ("product", "manifest", "discover", "heldfile", "credit", "ebpf")
+OWNERS = ("product", "manifest", "discover", "heldfile", "credit", "ebpf", "identity")
 
 # #: EXACT_PATTERNS: (label, ERE+Python regex). Byte/layout vocabulary
 # and moved type names. Every non-test mention outside ported bodies

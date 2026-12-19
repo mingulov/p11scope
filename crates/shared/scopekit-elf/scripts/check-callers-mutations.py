@@ -228,6 +228,9 @@ VENDOR_MUTANTS = [
     ("V12", "the owner SPDX copyright line not required",
      "    for prefix in SPDX_PREFIXES:",
      "    for prefix in SPDX_PREFIXES[:1]:"),
+    ("V13", "the generated banner displaces the owner's first-line SPDX header",
+     "    return header + banner + body[len(header):]",
+     "    return banner + body"),
 ]
 
 

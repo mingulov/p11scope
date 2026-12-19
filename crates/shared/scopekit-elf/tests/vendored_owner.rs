@@ -67,6 +67,6 @@ fn vendor_check_refuses_every_planted_defect() {
         .lines()
         .filter(|line| line.starts_with("PASS "))
         .count();
-    assert_eq!(passes, 90, "every planted defect is refused:\n{text}");
+    assert_eq!(passes, 91, "every planted defect is refused:\n{text}");
     assert!(text.contains("vendor-owner self-test: green"));
 }

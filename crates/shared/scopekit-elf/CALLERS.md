@@ -2,7 +2,10 @@
 <!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
 # Caller inventory for `scopekit-elf`
 
-Base: `aa0b9aaf8` (v0.8.1; the worktree matches it outside `crates/shared/scopekit-elf/`, `Cargo.toml` and `Cargo.lock`). Rows are keyed by item identity (file, enclosing item, kind); the `path:line` cell is a hint, re-anchored at this base.
+Base: `aa0b9aaf8` (v0.8.1; the original ELF caller inventory and
+vendor source pin). The site set also covers the rolling development
+tree, including the identity file module. Rows are keyed by item
+identity (file, enclosing item, kind); the `path:line` cell is a hint.
 
 Mechanical inventory: every ELF-reader call and every ELF-shape or
 ELF-type mention in non-test code under `src/` and `crates/`, plus the
@@ -394,6 +397,8 @@ rows name a bare owner plus a reason. TEST blanket rows keep the
 
 | Site | Symbol | Kind | Target-or-owner | Test-or-dash | IN-or-OUT | Notes |
 |------|--------|------|-----------------|--------------|-----------|-------|
+| `crates/shared/scopekit-identity/src/file/change.rs:74` | `pin_of_fd` | `exact:st_size` | identity stat metadata for a held file, not an ELF section size | - | OUT | - |
+| `crates/shared/scopekit-identity/src/file/change.rs:84` | `pin_from_stat` | `exact:st_size` | identity stat metadata for a file pin, not an ELF section size | - | OUT | - |
 | `src/discovery/d4_zombie_cells.rs:400` | `d4_zombie_helper_main` | `exact:st_size` | product libc stat field, not an ELF section size | - | OUT | - |
 | `src/discovery/elf_needed.rs:1109` | `read_elf_needed` | `exact:p_filesz` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |
 | `src/discovery/elf_needed.rs:1109` | `read_elf_needed` | `exact:p_offset` | `needed::read_needed` | `port:read_elf_needed` | IN | inside ported item |

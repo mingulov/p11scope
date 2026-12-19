@@ -480,6 +480,8 @@ pub(super) fn note_semantic_lane_sealed(
         SEMANTIC_SEAL_LINE
     };
     inventory_diagnostic(line);
+    #[cfg(feature = "custody-diag")]
+    crate::discovery::engine::inventory_coordinator::semantics::custody_diag::mark_ready();
     #[cfg(test)]
     record_sealed_for_test(line);
 }

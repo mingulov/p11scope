@@ -418,7 +418,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         .find(|pin| pin.existing() == Some(attempt.caller))
                         .and_then(|pin| self.prepare_scoped_semantic_candidate(pin, lane.domain()));
                     let Some(candidate) = candidate else {
-                        self.semantic_admission_refused(attempt.caller, "caller_custody_unproven");
+                        #[cfg(feature = "custody-diag")]
+                        let diag = self.diagnose_scoped_custody(
+                            attempt.caller,
+                            lane.domain(),
+                            prepared
+                                .values()
+                                .find(|pin| pin.existing() == Some(attempt.caller)),
+                        );
+                        self.semantic_custody_unproven(
+                            attempt.caller,
+                            #[cfg(feature = "custody-diag")]
+                            diag,
+                        );
                         continue;
                     };
                     match lane.prepare_caller_admission(

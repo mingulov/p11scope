@@ -4,6 +4,12 @@
 
 use super::*;
 
+#[cfg(feature = "custody-diag")]
+#[path = "semantics/custody_diag.rs"]
+pub(crate) mod custody_diag;
+#[cfg(test)]
+#[path = "semantics/custody_unproven_tests.rs"]
+mod custody_unproven_tests;
 #[path = "semantics/finalizer.rs"]
 mod finalizer;
 #[path = "semantics/joint.rs"]
@@ -2840,6 +2846,29 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             pid: None,
             subject: "semantic admission deferred".into(),
             reason: reason.to_string(),
+            budget: None,
+            units: None,
+        });
+    }
+
+    /// The `caller_custody_unproven` refusal, naming the caller's pid when
+    /// the registry knows it (the gap's existing `pid` field; no new field).
+    /// With the `custody-diag` feature it also writes the typed diagnosis of
+    /// the refusing exit to stderr.
+    pub(crate) fn semantic_custody_unproven(
+        &mut self,
+        caller: CallerId,
+        #[cfg(feature = "custody-diag")] diag: custody_diag::CustodyDiag,
+    ) {
+        #[cfg(feature = "custody-diag")]
+        self.emit_custody_diag(caller, &diag);
+        let pid = self.adapter.record(caller).map(|record| record.pid);
+        self.registry.record_gap(RegistryGap {
+            caller: Some(caller),
+            module: None,
+            pid,
+            subject: "semantic admission refused".into(),
+            reason: "caller_custody_unproven".into(),
             budget: None,
             units: None,
         });

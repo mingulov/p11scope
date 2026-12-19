@@ -30,6 +30,11 @@ stub-object-attributes = []
 skip-attribution = []
 # Internal, bounded stderr metadata for one PID/Singles exec diagnostic.
 h6-reexec-diagnostic = []
+# Internal diagnostic, off by default and never in a release build: one typed
+# JSON line on stderr per `caller_custody_unproven` refusal naming the refusing
+# exit (src/discovery/inventory_coordinator/semantics/custody_diag.rs). The
+# capture document is unchanged by it.
+custody-diag = []
 
 [dependencies]
 anyhow = "1"

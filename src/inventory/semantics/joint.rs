@@ -687,7 +687,13 @@ fn bind_semantic_callers_with_q(
         let Some(candidate) =
             coordinator.prepare_legacy_semantic_candidate(attempt.caller, lane.domain())
         else {
-            coordinator.semantic_admission_refused(attempt.caller, "caller_custody_unproven");
+            #[cfg(feature = "custody-diag")]
+            let diag = coordinator.diagnose_legacy_custody(attempt.caller, lane.domain());
+            coordinator.semantic_custody_unproven(
+                attempt.caller,
+                #[cfg(feature = "custody-diag")]
+                diag,
+            );
             continue;
         };
         let prepared = match collected.as_mut() {

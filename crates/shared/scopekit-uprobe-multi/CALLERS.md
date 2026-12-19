@@ -194,7 +194,7 @@ each PROSE or comment line is reworded.
 | `scripts/release-notices.py:243` | `make_config` | `list` | LIST | project package set; swap the package name |
 | `architecture/crates.toml:41` | `<top>` | `list` | LIST | crate registry name row; swap the package name |
 | `architecture/crates.toml:42` | `<top>` | `list` | LIST | crate registry path row; swap the manifest path |
-| `architecture/crates.toml:96` | `<top>` | `list` | LIST | dependency edge row; repoint to the new crate name |
+| `architecture/crates.toml:102` | `<top>` | `list` | LIST | dependency edge row; repoint to the new crate name |
 | `architecture/size-exceptions.d/b0-bpf-multi-lib.toml:10` | `<top>` | `list` | LIST | size-exception path row; moved with the lib at the swap |
 | `architecture/size-exceptions.d/m2-v081-m2-a5-uprobe-multi.toml:11` | `<top>` | `list` | LIST | own size-exception reason names the old file; reword at the swap |
 | `architecture/size-exceptions.d/m2-v081-m2-a5-uprobe-multi.toml:12` | `<top>` | `list` | LIST | own size-exception fix names the old file; reword at the swap |

@@ -86,6 +86,12 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [[crate]]
+name = "scopekit-elf"
+path = "crates/shared/scopekit-elf"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[crate]]
 name = "p11scope-regroup"
 path = "crates/devtools/regroup"
 license = "GPL-3.0-or-later"
@@ -128,5 +134,10 @@ kind = "dev"
 
 [[edge]]
 from = "scopekit-identity"
+to = "p11scope-manifest"
+kind = "dev"
+
+[[edge]]
+from = "scopekit-elf"
 to = "p11scope-manifest"
 kind = "dev"

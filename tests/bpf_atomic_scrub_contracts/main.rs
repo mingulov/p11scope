@@ -174,20 +174,117 @@ fn native_file_roles_are_complete_and_mechanical() {
         "scan scope drift: register new native units or remove dead ones"
     );
     let build = read_source(&root, "build.rs");
+    let member_stop = read_source(&root, MEMBER_STOP_BUILD);
     for (unit, role) in NATIVE_ROLES {
         let stem = unit.strip_suffix(".c").unwrap_or(unit);
         match *role {
+            "STANDALONE_PROD" if *unit == "member_stop.c" => {
+                member_stop_wiring(&build, &member_stop).unwrap_or_else(|why| {
+                    panic!("role {role} unit {unit} is not wired into the build: {why}")
+                });
+            }
             "LINKED" | "STANDALONE_PROD" | "STANDALONE_TEST" => assert!(
                 build.contains(&format!("\"{stem}\"")) || build.contains(&format!("native/{unit}")),
                 "role {role} unit {unit} is not wired into build.rs"
             ),
             "HOST" => assert!(
-                !build.contains(&format!("\"crates/ebpf/native/{unit}\"")),
+                ![&build, &member_stop]
+                    .iter()
+                    .any(|source| source.contains(&format!("\"crates/ebpf/native/{unit}\""))),
                 "HOST unit {unit} must stay out of BPF linkage"
             ),
             other => panic!("unknown role {other} for {unit}"),
         }
     }
+}
+
+const MEMBER_STOP_BUILD: &str = "build_support/member_stop.rs";
+
+/// A mention in a comment, watch list, or unused helper cannot establish
+/// the relocated standalone producer's build edge.
+fn member_stop_wiring(build: &str, producer: &str) -> Result<(), &'static str> {
+    let build = syn::parse_file(build).map_err(|_| "invalid build script")?;
+    let declaration: syn::Item = syn::parse_quote!(
+        #[path = "build_support/member_stop.rs"]
+        mod member_stop;
+    );
+    if !build.items.contains(&declaration) {
+        return Err("missing external member_stop module");
+    }
+    let dispatch: syn::Stmt = syn::parse_quote!(member_stop::build_member_stop_object(););
+    if !build.items.iter().any(|item| {
+        matches!(item, syn::Item::Fn(f)
+        if f.sig.ident == "main" && f.attrs.is_empty() && f.block.stmts.contains(&dispatch))
+    }) {
+        return Err("missing direct member_stop call in main");
+    }
+
+    let producer = syn::parse_file(producer).map_err(|_| "invalid member_stop module")?;
+    let input: syn::Expr = syn::parse_quote!(manifest_dir.join("crates/ebpf/native/member_stop.c"));
+    let command: syn::Expr = syn::parse_quote!(Command::new(&compiler_path));
+    for f in producer.items.iter().filter_map(|item| match item {
+        syn::Item::Fn(f)
+            if f.sig.ident == "build_member_stop_object"
+                && f.attrs.iter().all(|attr| attr.path().is_ident("doc")) =>
+        {
+            Some(f)
+        }
+        _ => None,
+    }) {
+        for stmt in &f.block.stmts {
+            let syn::Stmt::Local(local) = stmt else {
+                continue;
+            };
+            let Some(init) = &local.init else { continue };
+            let mut expr = init.expr.as_ref();
+            let mut has_input = false;
+            while let syn::Expr::MethodCall(call) = expr {
+                has_input |= call.method == "arg" && call.args.len() == 1 && call.args[0] == input;
+                expr = &call.receiver;
+            }
+            if has_input && expr == &command {
+                return Ok(());
+            }
+        }
+    }
+    Err("missing member_stop.c compiler input")
+}
+
+#[test]
+fn split_member_stop_requires_the_module_dispatch_and_compiler_input() {
+    let root = repo_root();
+    let build = read_source(&root, "build.rs");
+    let producer = read_source(&root, MEMBER_STOP_BUILD);
+    assert_eq!(member_stop_wiring(&build, &producer), Ok(()));
+    assert_eq!(
+        member_stop_wiring(
+            &build.replace("mod member_stop;", "// mod member_stop;"),
+            &producer
+        ),
+        Err("missing external member_stop module"),
+    );
+    assert_eq!(
+        member_stop_wiring(
+            &build.replace(
+                "member_stop::build_member_stop_object();",
+                "// member_stop::build_member_stop_object();",
+            ),
+            &producer,
+        ),
+        Err("missing direct member_stop call in main"),
+    );
+    // The source is still mentioned in docs and the Cargo watch, but is no
+    // longer a compiler argument.
+    assert_eq!(
+        member_stop_wiring(
+            &build,
+            &producer.replace(
+                r#".arg(manifest_dir.join("crates/ebpf/native/member_stop.c"))"#,
+                r#".arg(manifest_dir.join("crates/ebpf/native/prearm_witness.c"))"#,
+            ),
+        ),
+        Err("missing member_stop.c compiler input"),
+    );
 }
 
 /// Assert the observed site set equals the committed table exactly, and

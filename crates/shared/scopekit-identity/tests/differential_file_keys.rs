@@ -64,7 +64,7 @@ mod oracle {
         }
     }
 
-    /// Copy of `FileIdentity` (`src/discovery/identity/file_proofs_keys.rs:54`).
+    /// Copy of `FileIdentity` (`src/output.rs:14`).
     #[derive(Clone, Copy, PartialEq, Eq)]
     pub struct OutputFile {
         pub device: u64,
@@ -81,7 +81,7 @@ mod oracle {
         }
     }
 
-    /// Copy of `FileIdentity` (`src/discovery/identity/file_proofs_keys.rs:54`): the fused shape
+    /// Copy of `FileIdentity` (`src/run/launch_exec.rs:19`): the fused shape
     /// (identity plus change stamp).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct RunFile {
@@ -93,7 +93,7 @@ mod oracle {
     }
 
     impl RunFile {
-        /// Copy of `FileIdentity::of` (`src/discovery/identity/file_proofs_keys.rs:60`).
+        /// Copy of `FileIdentity::of` (`src/run/launch_exec.rs:28`).
         pub fn of(metadata: &std::fs::Metadata) -> Self {
             Self {
                 device: metadata.dev(),

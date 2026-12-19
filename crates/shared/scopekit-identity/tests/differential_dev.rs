@@ -70,7 +70,7 @@ mod oracle {
         }
     }
 
-    /// Copy of `kernel_dev` (`src/discovery/member_stop.rs:422`).
+    /// Copy of `kernel_dev` (`src/discovery/member_stop.rs:407`).
     pub fn kernel_dev(major: u64, minor: u64) -> u64 {
         (major << 20) | minor
     }

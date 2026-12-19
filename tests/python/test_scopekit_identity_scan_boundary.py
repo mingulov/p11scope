@@ -2483,5 +2483,296 @@ class ScanBoundaryTests(unittest.TestCase):
                 self.assertIn("*", pin)
 
 
+MIRROR_HEAD = 'schema = 1\ncrate = "scopekit-identity"\n'
+
+
+def mirror_problems(cc, old_text, copy_text, item="f", copy_item="f", extra=""):
+    """check_mirrors problems for one row over two source texts."""
+    with tempfile.TemporaryDirectory(prefix="identity-mirror-") as work:
+        root = Path(work)
+        lane = root / "crates/shared/scopekit-identity"
+        (lane / "tests").mkdir(parents=True)
+        (root / "src").mkdir()
+        (root / "src/old.rs").write_text(old_text)
+        (lane / "tests/copy.rs").write_text(copy_text)
+        (lane / "MIRRORS.toml").write_text(
+            MIRROR_HEAD
+            + "[[mirrors]]\n"
+            + 'old_file = "src/old.rs"\n'
+            + f'item = "{item}"\n'
+            + 'copy_file = "tests/copy.rs"\n'
+            + f'copy_item = "{copy_item}"\n'
+            + extra
+            + 'state = "mirrored"\n'
+        )
+        # No CALLERS rows here, so a plain `fn` row always lacks its
+        # PORTED row; that cross-check is not what these tests probe.
+        return [
+            problem
+            for problem in cc.check_mirrors(str(root), [])
+            if "is not a PORTED definition row" not in problem
+        ]
+
+
+def differs(problems):
+    return any("frozen copy differs" in problem for problem in problems)
+
+
+class MirrorLiteralTests(unittest.TestCase):
+    """The mirror comparison keeps every literal's exact bytes.
+
+    One twin per literal kind: the same item with one same-length byte
+    changed inside the literal must red; the unchanged item must not.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cc = checker_module()
+
+    def body(self, literal):
+        return "fn f(path: &str) -> bool {\n    path.ends_with(%s)\n}\n" % literal
+
+    def twin(self, good, bad):
+        self.assertFalse(
+            differs(mirror_problems(self.cc, self.body(good), self.body(good))),
+            "an identical copy must stay green",
+        )
+        problems = mirror_problems(self.cc, self.body(good), self.body(bad))
+        self.assertTrue(differs(problems), problems)
+
+    def test_ordinary_string(self):
+        self.twin('" (deleted)"', '" (deletee)"')
+
+    def test_raw_string(self):
+        self.twin('r" (deleted)"', 'r" (deletee)"')
+
+    def test_raw_string_with_hashes_and_inner_quote(self):
+        self.twin('r#" ("deleted") "#', 'r#" ("deletee") "#')
+
+    def test_byte_string(self):
+        self.twin('b" (deleted)"', 'b" (deletee)"')
+
+    def test_raw_byte_string(self):
+        self.twin('br" (deleted)"', 'br" (deletee)"')
+
+    def test_char(self):
+        self.twin("'a'", "'b'")
+
+    def test_byte_char(self):
+        self.twin("b'a'", "b'b'")
+
+    def test_escape_sequences_are_exact(self):
+        self.twin('"a\\"b"', '"a\\"c"')
+        self.twin('"a\\nb"', '"a\\tb"')
+        self.twin("'\\''", "'\\\\'")
+
+    def test_comment_markers_inside_literals_are_data_not_comments(self):
+        self.twin('"// tail"', '"/* tail"')
+        self.twin('r"/* tail */ x"', 'r"/* tail */ y"')
+
+    def test_literal_kind_swap_is_drift(self):
+        # Same content, different literal kind: a str is not a byte str.
+        problems = mirror_problems(self.cc, self.body('"ab"'), self.body('b"ab"'))
+        self.assertTrue(differs(problems), problems)
+
+    def test_only_comments_whitespace_and_visibility_are_normalized(self):
+        old = "pub fn f() -> u8 {\n    // note\n    b'a' /* c */\n}\n"
+        copy = "pub(crate) fn f() -> u8 { b'a' }\n"
+        self.assertEqual(mirror_problems(self.cc, old, copy), [])
+
+    def test_raw_string_holding_braces_and_quotes_does_not_unbalance_the_item(self):
+        old = 'fn f() -> &\'static str {\n    r#"} { " "#\n}\nfn g() {}\n'
+        copy = 'fn f() -> &\'static str {\n    r#"} { " "#\n}\nfn g() { 1 }\n'
+        self.assertEqual(mirror_problems(self.cc, old, copy), [])
+        bad = 'fn f() -> &\'static str {\n    r#"} { ! "#\n}\nfn g() {}\n'
+        self.assertTrue(differs(mirror_problems(self.cc, old, bad)))
+
+    def lexes_cleanly(self, code_with_marker):
+        """Same code, different trailing comment: green; changed code: red.
+
+        A literal the lexer mis-reads swallows the comment after it into
+        a token, so a comment-only difference turns into false drift; the
+        drift twin proves the code itself is still compared exactly.
+        """
+        old = "fn f() -> u8 {\n%s // note one\n    d\n}\n" % code_with_marker
+        same = old.replace("note one", "note two")
+        self.assertEqual(mirror_problems(self.cc, old, same), [])
+        bad = old.replace("d\n}", "e\n}")
+        self.assertTrue(differs(mirror_problems(self.cc, old, bad)))
+
+    def test_raw_string_ending_in_a_backslash_swallows_nothing(self):
+        self.lexes_cleanly('    let a = r"\\"; let d = 1;')
+        self.lexes_cleanly('    let a = br#"\\"#; let d = 1;')
+
+    def test_char_holding_a_quote_swallows_nothing(self):
+        self.lexes_cleanly("    let c = '\"'; let d = 1;")
+        self.lexes_cleanly("    let c = b'\"'; let d = 1;")
+
+    def test_escaped_quote_does_not_close_the_string(self):
+        self.lexes_cleanly('    let s = "a\\"b"; let d = 1;')
+        self.lexes_cleanly("    let c = '\\''; let d = 1;")
+
+    def test_trailing_comma_rewrap_is_normalized_but_a_literal_comma_is_not(self):
+        one = "fn f() -> (u8, u8) { g(1, 2) }\n"
+        wrapped = "fn f() -> (u8, u8) {\n    g(\n        1,\n        2,\n    )\n}\n"
+        self.assertEqual(mirror_problems(self.cc, one, wrapped), [])
+        lit = 'fn f() -> &\'static str { ",)" }\n'
+        lit2 = 'fn f() -> &\'static str { ")" }\n'
+        self.assertTrue(differs(mirror_problems(self.cc, lit, lit2)))
+
+    def test_nested_block_comments_are_comments(self):
+        old = "fn f() -> u8 { /* a /* b */ c */ 2 }\n"
+        self.assertEqual(mirror_problems(self.cc, old, "fn f() -> u8 { 2 }\n"), [])
+
+    def test_lifetimes_are_not_char_literals(self):
+        old = "fn f<'a>(x: &'a [u8]) -> &'a [u8] { x }\n"
+        self.assertEqual(mirror_problems(self.cc, old, old), [])
+        other = "fn f<'b>(x: &'b [u8]) -> &'b [u8] { x }\n"
+        self.assertTrue(differs(mirror_problems(self.cc, old, other)))
+
+
+class MirrorKindRowTests(unittest.TestCase):
+    """Whole-item rows (`trait`, `impl .. for ..`, `struct`, `enum`,
+    `const`, `type`): a missing method, variant, derive, field or
+    constant value reds; a declared rename is honored on the copy side only."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cc = checker_module()
+
+    TRAIT = (
+        "pub trait Probe {\n"
+        "    fn plain(&self) -> bool;\n"
+        "    fn checked(&self) -> Result<bool, String> { Ok(self.plain()) }\n"
+        "    fn key(&self) -> Option<ObjectKey>;\n"
+        "}\n"
+    )
+
+    def row(self, old, copy, item, copy_item=None, extra=""):
+        return mirror_problems(self.cc, old, copy, item, copy_item or item, extra)
+
+    def test_equal_trait_is_green(self):
+        self.assertEqual(self.row(self.TRAIT, self.TRAIT, "trait Probe"), [])
+
+    def test_a_dropped_default_method_reds(self):
+        stale = self.TRAIT.replace(
+            "    fn checked(&self) -> Result<bool, String> { Ok(self.plain()) }\n", ""
+        )
+        self.assertTrue(differs(self.row(self.TRAIT, stale, "trait Probe")))
+
+    def test_a_changed_default_body_reds(self):
+        changed = self.TRAIT.replace("Ok(self.plain())", "Ok(false)")
+        self.assertTrue(differs(self.row(self.TRAIT, changed, "trait Probe")))
+
+    def test_rename_applies_to_the_copy_side_only(self):
+        copy = self.TRAIT.replace("ObjectKey", "MapsFileKey")
+        self.assertTrue(differs(self.row(self.TRAIT, copy, "trait Probe")))
+        self.assertEqual(
+            self.row(
+                self.TRAIT, copy, "trait Probe", extra='rename = ["MapsFileKey=ObjectKey"]\n'
+            ),
+            [],
+        )
+        # A rename must not rewrite the owner side: a copy that already
+        # spells the owner's name still has to equal it.
+        self.assertEqual(
+            self.row(
+                self.TRAIT, self.TRAIT, "trait Probe", extra='rename = ["MapsFileKey=ObjectKey"]\n'
+            ),
+            [],
+        )
+
+    def test_enum_variant_and_derive(self):
+        old = "#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub enum E {\n    A,\n    B(u64),\n}\n"
+        self.assertEqual(self.row(old, old, "enum E"), [])
+        self.assertTrue(differs(self.row(old, old.replace("    B(u64),\n", ""), "enum E")))
+        self.assertTrue(differs(self.row(old, old.replace(", Copy", ""), "enum E")))
+        # cfg/allow/doc attributes are not part of the item.
+        gated = '#[cfg(feature = "identify")]\n/// doc\n' + old
+        self.assertEqual(self.row(gated, old, "enum E"), [])
+
+    def test_const_value_and_type(self):
+        old = "pub const MAGIC: u64 = 0x794c_7630;\n"
+        self.assertEqual(self.row(old, "const MAGIC: u64 = 0x794c_7630;\n", "const MAGIC"), [])
+        self.assertTrue(differs(self.row(old, "pub const MAGIC: u64 = 0x794c_7631;\n", "const MAGIC")))
+        self.assertTrue(differs(self.row(old, "pub const MAGIC: u32 = 0x794c_7630;\n", "const MAGIC")))
+
+    def test_const_array_with_semicolon_in_the_type_ends_at_the_real_semicolon(self):
+        old = "pub const A: [u8; 2] = [1, 2];\npub const B: u8 = 3;\n"
+        copy = "pub const A: [u8; 2] = [1, 3];\npub const B: u8 = 3;\n"
+        self.assertTrue(differs(self.row(old, copy, "const A")))
+        self.assertEqual(self.row(old, old, "const B"), [])
+
+    def test_impl_for_row_is_exact(self):
+        old = "pub struct K;\nimpl Probe for K {\n    fn plain(&self) -> bool { true }\n}\n"
+        bad = old.replace("true", "false")
+        self.assertEqual(self.row(old, old, "impl Probe for K"), [])
+        self.assertTrue(differs(self.row(old, bad, "impl Probe for K")))
+
+    def test_missing_or_duplicate_item_is_a_problem_not_a_pass(self):
+        problems = self.row(self.TRAIT, "pub struct Other;\n", "trait Probe")
+        self.assertTrue(any("expected 1 trait Probe, found 0" in p for p in problems), problems)
+        twice = self.TRAIT + self.TRAIT
+        problems = self.row(self.TRAIT, twice, "trait Probe")
+        self.assertTrue(any("found 2" in p for p in problems), problems)
+
+    def test_kind_mismatch_between_item_and_copy_item(self):
+        problems = self.row(self.TRAIT, self.TRAIT, "trait Probe", "fn Probe")
+        self.assertTrue(problems, "a kind mismatch must be reported")
+        other = "pub struct Probe;\n"
+        problems = self.row(self.TRAIT, other, "trait Probe", "struct Probe")
+        self.assertTrue(
+            any("same kind of item" in problem for problem in problems), problems
+        )
+
+
+class CopyAnchorTests(unittest.TestCase):
+    """`Copy of `Item` (`file:line`)` comments must name a real declaration."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cc = checker_module()
+
+    def anchors(self, comment, old_text="pub fn thing() {}\n"):
+        with tempfile.TemporaryDirectory(prefix="identity-anchor-") as work:
+            root = Path(work)
+            (root / "src").mkdir()
+            (root / "src/old.rs").write_text(old_text)
+            tests = root / "crates/shared/scopekit-identity/tests"
+            tests.mkdir(parents=True)
+            (tests / "t.rs").write_text(comment + "\nfn copy() {}\n")
+            return self.cc.check_copy_anchors(str(root))
+
+    def test_right_anchor_is_green(self):
+        self.assertEqual(self.anchors("/// Copy of `thing` (`src/old.rs:1`)."), [])
+
+    def test_wrong_line_reds(self):
+        self.assertTrue(self.anchors("/// Copy of `thing` (`src/old.rs:40`)."))
+
+    def test_wrong_file_reds(self):
+        self.assertTrue(self.anchors("/// Copy of `thing` (`src/missing.rs:1`)."))
+
+    def test_wrong_item_reds(self):
+        self.assertTrue(self.anchors("/// Copy of `other` (`src/old.rs:1`)."))
+
+    def test_the_main_run_reports_a_bad_anchor(self):
+        with tempfile.TemporaryDirectory(prefix="identity-anchor-main-") as work:
+            root = fixture_root(
+                Path(work),
+                extra_files={
+                    "src/old.rs": "pub fn thing() {}\n",
+                    "crates/shared/scopekit-identity/tests/t.rs": (
+                        "/// Copy of `thing` (`src/old.rs:40`).\nfn copy() {}\n"
+                    ),
+                },
+            )
+            rc, out, err = run_checker(self.cc, root)
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("Copy of `thing` cites src/old.rs:40", err)
+
+    def test_wrapped_anchor_is_read(self):
+        self.assertTrue(self.anchors("/// Copy of `other`\n/// (`src/old.rs:1`)."))
+
+
 if __name__ == "__main__":
     unittest.main()

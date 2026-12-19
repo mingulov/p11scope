@@ -11,6 +11,7 @@ breakage). Survived = self-test still passes (a real gap).
 
 Usage (from the worktree root):
   python3 -I crates/shared/scopekit-elf/scripts/check-callers-mutations.py [--list] [--only=C1,C2]
+  python3 -I crates/shared/scopekit-elf/scripts/check-callers-mutations.py --vendor
 Exit 0 all killed, 1 survivors or internal error.
 """
 import os
@@ -150,9 +151,65 @@ MUTANTS = [
     ("C41", "read #[path] from the string-blanked span view (path lost)",
      "                    for attr in pending_raw:",
      "                    for attr in pending_attrs:"),
+    ("C42", "vendored copy exempt without its byte proof",
+     "    if proc.returncode != 0:\n        detail = (proc.stdout + proc.stderr)",
+     "    if False:\n        detail = (proc.stdout + proc.stderr)"),
+    ("C43", "an item-listed vendored source covers every item",
+     "    if items is None:\n        return module\n    head",
+     "    if True:\n        return module\n    head"),
+    ("C44", "vendor rows may name any target",
+     "            elif tcell != f\"`owner::{module}`\":",
+     "            elif False:"),
+    ("C45", "vendor rows may name any vendored module",
+     "            if module is None or covered is None or module != covered:",
+     "            if module is None or covered is None:"),
+    ("C46", "the exemption covers every lane record, not just the copy",
+     "        exempt = {r for r in records if r[0].startswith(VENDORED_DIR)}",
+     "        exempt = {r for r in records if r[0].startswith(LANE_DIR)}"),
+    ("C47", "def lines in any file skip the PORTED rule",
+     "        if vendored_covers(vendored_spec, path, sym if sym != \"<top>\" else item):",
+     "        if True:"),
+    ("C48", "re-exports of item-listed vendored sources pass",
+     "        if path.startswith(LANE_DIR + \"/\") or path in whole:",
+     "        if path.startswith(LANE_DIR + \"/\") or path in (vendored_spec or {}):"),
+    ("C49", "pub use re-exports never index as public items",
+     "        for match in re.finditer(r\"(?m)^pub use [A-Za-z0-9_:]+",
+     "        for match in re.finditer(r\"(?m)^pub never [A-Za-z0-9_:]+"),
+    ("C50", "pub(crate) use re-exports index as public items",
+     "        for match in re.finditer(r\"(?m)^pub use [A-Za-z0-9_:]+",
+     "        for match in re.finditer(r\"(?m)^pub(?:\\([^)]*\\))? use [A-Za-z0-9_:]+"),
     ("C40", "content anchors count lane copies (lane needles leak in)",
      "        if path.startswith(LANE_DIR + \"/\"):\n            continue\n        for index, line in enumerate(model.raw_lines):",
      "        for index, line in enumerate(model.raw_lines):"),
+]
+
+
+# Mutants of scripts/vendor-owner.py, killed by its own `--self-test`
+# (planted hand edits, owner drift, rewrite counts, twins, stray or
+# missing files, and a one-byte change inside each literal kind).
+VENDOR = f"{LANE_DIR}/scripts/vendor-owner.py"
+VENDOR_MUTANTS = [
+    ("V1", "copy compared through the literal-blanked view",
+     "        if committed != from_base:",
+     "        if blank(committed) != blank(from_base):"),
+    ("V2", "owner drift compared through the literal-blanked view",
+     "        if live != committed:",
+     "        if blank(live) != blank(committed):"),
+    ("V3", "twins compared through the literal-blanked view",
+     "            if ours is None or ours != fn_text(theirs, name):",
+     "            if ours is None or blank(ours) != blank(fn_text(theirs, name) or \"\"):"),
+    ("V4", "owner drift not checked",
+     "        if live != committed:",
+     "        if False:"),
+    ("V5", "counted rewrites not checked",
+     "        if count is not None and HITS.get(pattern, 0) != count * runs:",
+     "        if False:"),
+    ("V6", "test-module count not checked",
+     "        if removed != entry.get(\"test_modules\", 0):",
+     "        if False:"),
+    ("V7", "stray src/owner files pass",
+     "    if owned != dests:",
+     "    if not dests <= owned:"),
 ]
 
 
@@ -196,6 +253,28 @@ def main(argv):
                 print(f"FATAL: unknown or empty --only selection: {sorted(unknown)}")
                 return 2
     survivors = []
+    if "--vendor" in argv:
+        with open(os.path.join(root, VENDOR), encoding="utf-8") as handle:
+            vendor = handle.read()
+        with tempfile.TemporaryDirectory(prefix="elf-vendormut-") as tmp:
+            copy = os.path.join(tmp, "vendor-owner.py")
+            for ident, desc, old, new in VENDOR_MUTANTS:
+                if vendor.count(old) != 1:
+                    print(f"FATAL: mutant {ident} matches {vendor.count(old)}x (want 1)")
+                    return 2
+                with open(copy, "w", encoding="utf-8") as handle:
+                    handle.write(vendor.replace(old, new))
+                proc = subprocess.run([sys.executable, "-I", copy, "--self-test"],
+                                      cwd=root, capture_output=True, text=True)
+                verdict = "SURVIVED" if proc.returncode == 0 else "killed"
+                print(f"{ident} {verdict}: {desc}")
+                if proc.returncode == 0:
+                    survivors.append(ident)
+        if survivors:
+            print(f"vendor-owner mutations: {len(survivors)} SURVIVORS: {survivors}")
+            return 1
+        print(f"vendor-owner mutations: all {len(VENDOR_MUTANTS)} killed")
+        return 0
     with tempfile.TemporaryDirectory(prefix="elf-checkermut-") as tmp:
         checker_copy = os.path.join(tmp, "check-callers.py")
         for ident, desc, old, new in selected:

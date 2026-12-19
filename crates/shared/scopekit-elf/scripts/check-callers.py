@@ -53,6 +53,10 @@ LANE_DIR = "crates/shared/scopekit-elf"
 CALLERS = f"{LANE_DIR}/CALLERS.md"
 CRATE_SRC = f"{LANE_DIR}/src"
 MIRRORS = f"{LANE_DIR}/MIRRORS.toml"
+# The re-extracted v0.8.1 owner: every file here but mod.rs is generated
+# by scripts/vendor-owner.py and proven byte-equal to its owner source.
+VENDORED_DIR = f"{CRATE_SRC}/owner/"
+VENDOR_CHECK = f"{LANE_DIR}/scripts/vendor-owner.py"
 BASE_WANT = "aa0b9aaf8"
 
 # Site-row sections parsed by this script. Section 6 (deltas, list),
@@ -169,6 +173,19 @@ API_PATTERNS = (
     ("call:loader_state_address", "\\bloader_state_address\\s*\\("),
     ("call:elf_may_export_entry_points", "\\belf_may_export_entry_points\\s*\\("),
     ("call:is_elf_launch", "\\bis_elf_launch\\s*\\("),
+    # v0.8.1 owner entry points (bounded and metered reads, the one
+    # loader view): every caller rows like the entries they replaced.
+    ("call:elf_may_export_entry_points_metered", "\\belf_may_export_entry_points_metered\\s*\\("),
+    ("call:symbol_file_offset_bounded", "\\bsymbol_file_offset_bounded\\s*\\("),
+    ("call:exports_matching_bounded", "\\bexports_matching_bounded\\s*\\("),
+    ("call:read_raw_scan_facts_bounded_with_reader", "\\bread_raw_scan_facts_bounded_with_reader\\s*\\("),
+    ("call:ElfSnapshot_read_bounded", "\\bElfSnapshot::read_bounded\\s*\\("),
+    ("call:ElfSnapshot_read_retained", "\\bElfSnapshot::read_retained\\s*\\("),
+    ("call:ElfSnapshot_read_capped", "\\bElfSnapshot::read_capped\\s*\\("),
+    ("call:ElfSnapshot_read_capped_with_reader", "\\bElfSnapshot::read_capped_with_reader\\s*\\("),
+    ("call:is_flood_refusal_reason", "\\bis_flood_refusal_reason\\s*\\("),
+    ("call:LoaderView_new", "\\bLoaderView::new\\s*\\("),
+    ("call:LoaderView_of_object", "\\bLoaderView::of_object\\s*\\("),
     ("call:read_process_table_layout", "\\bread_process_table_layout\\s*\\("),
     ("call:object-parse", "\\bobject::File::parse\\s*\\(|\\bobject::FileKind::parse\\s*\\("),
     ("call:memmap", "\\bmemmap2::[A-Za-z0-9_:]*\\("),
@@ -221,6 +238,12 @@ ZERO_OK = frozenset({
     "call:m.executable_ranges",
     "call:m.loader_state_address",
     "call:m.entry_file_offset",
+    # No mapping reader since the v0.8.1 owner's bounded reads (the
+    # lane maps nothing either): tripwires for a new memmap2 reader.
+    "memmap-use",
+    "call:memmap",
+    # The capped reader-driven constructor: only test code calls it.
+    "call:ElfSnapshot_read_capped_with_reader",
 })
 
 # #: TABLE: differential-test linkage. test -> ((old, new), ...).
@@ -298,6 +321,8 @@ KIND_R3 = {
     # inspection end-to-end; the per-helper edge rides R3 to the query
     # the switch-over substitutes.
     "call:classified_validated_object": {"classify::ValidatedObject"},
+    # The bounded inspection's prefix gate (no segment validation).
+    "call:classified_object": {"classify::classified_object"},
     "call:exports_matching_in_object": {"classify::ValidatedObject::export_walk"},
     "call:function_starts_in_object": {"classify::ValidatedObject::function_starts"},
     # The byte-callback constructor: the switch reads the bytes, then
@@ -306,6 +331,19 @@ KIND_R3 = {
     # (both parse through the shared `from_data`), so the row rides R3
     # to the same composition target.
     "call:ElfSnapshot_read_with_reader": {"snapshot::ElfSnapshot::from_vec"},
+    # The v0.8.1 bounded file constructor: the switch reads the bytes
+    # through the byte owner, then `from_vec` (same parse, d3).
+    "call:ElfSnapshot_read_bounded": {"snapshot::ElfSnapshot::from_vec"},
+    "call:ElfSnapshot_read_capped": {"snapshot::ElfSnapshot::from_vec"},
+    "call:ElfSnapshot_read_capped_with_reader": {"snapshot::ElfSnapshot::from_vec"},
+    "call:is_flood_refusal_reason": {"error::ElfError::is_flood_refusal"},
+    # The prefilter's metered body: the recorded test entry
+    # `elf_may_export_entry_points` is `ProofMeter::tallied` over it, so
+    # the strtab corpus records exactly this composition.
+    "call:elf_may_export_entry_points_metered": {"strtab::may_export_names_metered"},
+    # The bounded symbol lookup composes the bounded read with the
+    # snapshot's `defined_symbol` (d5 proves the unbounded composition).
+    "call:symbol_file_offset_bounded": {"snapshot::ElfSnapshot::defined_symbol"},
     # Refusal predicates (renamed methods on ElfError in the port; d6's
     # assert_predicates_agree proves the composed mapping end-to-end).
     "call:is_table_cap_reason": {"error::ElfError::is_table_cap"},
@@ -756,6 +794,12 @@ MUST_SWITCH = frozenset({
     "call:loader_state_address", "call:elf_may_export_entry_points",
     "call:is_elf_launch", "call:read_process_table_layout",
     "call:ElfSnapshot_read", "call:ElfSnapshot_read_with_reader",
+    "call:elf_may_export_entry_points_metered", "call:symbol_file_offset_bounded",
+    "call:exports_matching_bounded", "call:read_raw_scan_facts_bounded_with_reader",
+    "call:ElfSnapshot_read_bounded", "call:ElfSnapshot_read_retained",
+    "call:ElfSnapshot_read_capped", "call:ElfSnapshot_read_capped_with_reader",
+    "call:is_flood_refusal_reason",
+    "call:LoaderView_new", "call:LoaderView_of_object",
 })
 
 EXACT_LABELS = frozenset(label for label, _ in EXACT_PATTERNS)
@@ -944,6 +988,64 @@ def emit_records(root):
     return models, records, test_hits, inline_test_tally, def_hits, extra_test_files
 
 
+def vendored_copy_proven(root):
+    """Whether the lane's vendored owner copy is proven (fail closed).
+
+    `None` when the root has no vendored copy; else the exit status of
+    `vendor-owner.py --check` is the proof: its hits are the owner's
+    own hits (already rowed at the owner's sites), so they are exempt
+    only while the byte proof holds.
+    """
+    if not os.path.isdir(os.path.join(root, VENDORED_DIR)):
+        return None
+    proc = subprocess.run(
+        [sys.executable, "-I", VENDOR_CHECK, "--check"],
+        cwd=root, capture_output=True, text=True,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stdout + proc.stderr).strip().splitlines()
+        fail(f"vendored copy unproven: {detail[-1] if detail else proc.returncode}")
+        return False
+    return True
+
+
+def load_vendored(root):
+    """VENDORED.toml: {source: (module, items-or-None)} (None = whole)."""
+    import tomllib
+
+    path = os.path.join(root, LANE_DIR, "VENDORED.toml")
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, "rb") as handle:
+            spec = tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        fail(f"VENDORED.toml unreadable: {error}")
+        return {}
+    out = {}
+    for entry in spec.get("file", []):
+        source, dest = entry.get("source"), entry.get("dest")
+        if not isinstance(source, str) or not isinstance(dest, str):
+            fail(f"VENDORED.toml: bad file entry {entry!r}")
+            continue
+        module = os.path.basename(dest)[:-3]
+        items = entry.get("items")
+        out[source] = (module, frozenset(items) if items else None)
+    return out
+
+
+def vendored_covers(vendored, path, sym):
+    """The vendored module holding `path`'s item `sym`, else None."""
+    entry = vendored.get(path)
+    if entry is None:
+        return None
+    module, items = entry
+    if items is None:
+        return module
+    head = sym.split("::")[0]
+    return module if (sym in items or head in items) else None
+
+
 def _is_shape(kind):
     label = kind.split(":", 1)[1] if kind.startswith("exact:") else None
     if label is None:
@@ -991,6 +1093,13 @@ def crate_item_index(root):
             all_items.add((module, item))
             if vis == "pub":
                 pub_items.add((module, item))
+        # A `pub use` re-export is a public item of the re-exporting
+        # module (the facade serves the vendored owner's types).
+        for match in re.finditer(r"(?m)^pub use [A-Za-z0-9_:]+::(?:\{([^}]*)\}|([A-Za-z_][A-Za-z0-9_]*));", text):
+            names = match.group(1) or match.group(2)
+            for name in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", names):
+                all_items.add((module, name))
+                pub_items.add((module, name))
     # Associated items: Type::assoc per impl block (generics allowed).
     impl_rx = re.compile(
         r"impl(?=[\s<])(?:\s*<[^>]*>)?\s*([A-Za-z_][A-Za-z0-9_]*)"
@@ -1267,8 +1376,16 @@ def check_item_anchors(root, models, ported):
             fail(f"PORTED {path} does not hold item {full!r}")
 
 
-def check_reexports(root):
-    """No `pub use` re-export may smuggle ELF vocabulary (staleness)."""
+def check_reexports(root, vendored_spec=None):
+    """No `pub use` re-export may smuggle ELF vocabulary (staleness).
+
+    The owner's own module facade (`pub use` lines of a whole-file
+    vendored source) moves with the proven vendored copy.
+    """
+    whole = {
+        source for source, (_module, items) in (vendored_spec or {}).items()
+        if items is None
+    }
     args = ["grep", "-rEn", "--include=*.rs", r"pub\s+use\b", "src", "crates"]
     proc = subprocess.run(args, cwd=root, capture_output=True, text=True)
     if proc.returncode not in (0, 1):
@@ -1286,7 +1403,7 @@ def check_reexports(root):
         if not line or ".rs-" in line:
             continue
         path, _, rest = line.partition(":")
-        if path.startswith(LANE_DIR + "/"):
+        if path.startswith(LANE_DIR + "/") or path in whole:
             continue
         if vocab.search(rest):
             fail(f"ELF re-export needs a row: {line[:160]}")
@@ -1318,6 +1435,18 @@ def main(argv):
     models, records, test_hits, inline_tally, def_hits, extra_test_files = (
         emit_records(root)
     )
+    vendored = vendored_copy_proven(root)
+    vendored_spec = load_vendored(root) if vendored else {}
+    if vendored:
+        exempt = {r for r in records if r[0].startswith(VENDORED_DIR)}
+        exempt_defs = {d for d in def_hits if d[0].startswith(VENDORED_DIR)}
+        records -= exempt
+        def_hits = def_hits - exempt_defs
+        print(
+            f"vendored copy exempt: {len(exempt)} records, {len(exempt_defs)} defs "
+            "(vendor-owner --check ok)",
+            file=sys.stderr,
+        )
     print(f"records: {len(records)} hit records", file=sys.stderr)
     if emit_only:
         for path, lno, sym, kind in sorted(records):
@@ -1396,6 +1525,18 @@ def main(argv):
             fail(f"CALLERS.md:{rowno}: :self kind outside lane")
         if not is_self and path.startswith(LANE_DIR + "/"):
             fail(f"CALLERS.md:{rowno}: lane row needs :self kind")
+        if disp == "IN" and testcell.startswith("`vendor:"):
+            # A site inside a re-extracted owner item: it moves into the
+            # crate verbatim (src/owner/<module>.rs), proven byte for
+            # byte by vendor-owner.py --check.
+            module = testcell[8:-1] if testcell.endswith("`") else None
+            covered = vendored_covers(vendored_spec, path, sym)
+            # An unproven copy loads no spec, so nothing is covered.
+            if module is None or covered is None or module != covered:
+                fail(f"CALLERS.md:{rowno}: {path} {sym} is not vendored as {testcell}")
+            elif tcell != f"`owner::{module}`":
+                fail(f"CALLERS.md:{rowno}: vendor row target must be `owner::{module}`")
+            continue
         if disp == "IN":
             tspans = re.findall(r"`([^`]+)`", tcell)
             if len(tspans) != 1 or tcell != f"`{tspans[0]}`":
@@ -1528,6 +1669,8 @@ def main(argv):
     for path, item, sym in sorted(def_hits):
         if (path, item) in ported_shorts or (path, item) in ported:
             continue
+        if vendored_covers(vendored_spec, path, sym if sym != "<top>" else item):
+            continue  # the def moves with the vendored copy
         parent = sym.split("::")[-1]
         if (path, parent) in ported_shorts or (path, sym) in ported:
             continue
@@ -1581,7 +1724,7 @@ def main(argv):
     check_item_anchors(root, models, ported)
 
     # Re-export staleness + pattern coverage + pattern fire.
-    check_reexports(root)
+    check_reexports(root, vendored_spec)
     _check_pattern_coverage(root)
     if CHECK_ROOT_OVERRIDE is None:
         _check_pattern_fires(models, extra_test_files)
@@ -1701,6 +1844,14 @@ def _sample_for_api(kind):
         "call:ElfSnapshot_read": "let snap = ElfSnapshot::read(&file)?;",
         "call:ElfSnapshot_read_with_reader":
             "let snap = ElfSnapshot::read_with_reader(&file, reader)?;",
+        "call:ElfSnapshot_read_bounded":
+            "let snap = ElfSnapshot::read_bounded(&file, meter)?;",
+        "call:ElfSnapshot_read_retained": "let snap = ElfSnapshot::read_retained(&file)?;",
+        "call:ElfSnapshot_read_capped": "let snap = ElfSnapshot::read_capped(&file, cap)?;",
+        "call:ElfSnapshot_read_capped_with_reader":
+            "let snap = ElfSnapshot::read_capped_with_reader(&file, cap, reader)?;",
+        "call:LoaderView_new": "let loader = LoaderView::new(loads);",
+        "call:LoaderView_of_object": "let loader = LoaderView::of_object(&object);",
     }
     if kind in special:
         return special[kind]
@@ -2118,6 +2269,105 @@ def run_self_tests():
         for args in (["add", "-A"], ["-c", "user.email=t@t", "-c", "user.name=t",
                                      "commit", "-qm", "reexport gone"]):
             subprocess.run(["git", *args], cwd=root, capture_output=True)
+        # 4b. Vendored owner copy: the lane copy's hits are exempt only
+        # while the byte proof (vendor-owner.py --check) holds; product
+        # sites inside vendored items ride `vendor:<module>` rows; the
+        # owner's own facade re-exports move with a whole-file copy.
+        def commit_all(message):
+            for args in (["add", "-A"], ["-c", "user.email=t@t", "-c", "user.name=t",
+                                         "commit", "-qm", message]):
+                subprocess.run(["git", *args], cwd=root, capture_output=True)
+
+        owned_src = (
+            "pub use crate::elf_part::Part;\n"
+            "pub fn walk() {\n    let _ = object::File::parse(&[]);\n}\n"
+            "pub fn read_export_facts() {}\n"
+        )
+        os.makedirs(os.path.join(root, "crates", "manifest", "src"), exist_ok=True)
+        os.makedirs(os.path.join(root, VENDORED_DIR), exist_ok=True)
+        os.makedirs(os.path.join(root, LANE_DIR, "scripts"), exist_ok=True)
+        with open(os.path.join(root, "crates", "manifest", "src", "owned.rs"), "w") as handle:
+            handle.write(owned_src)
+        with open(os.path.join(root, VENDORED_DIR, "owned.rs"), "w") as handle:
+            handle.write(owned_src)
+        stub = os.path.join(root, VENDOR_CHECK)
+        vendored_whole = (
+            '[[file]]\nsource = "crates/manifest/src/owned.rs"\n'
+            'dest = "src/owner/owned.rs"\n'
+        )
+        vendored_path = os.path.join(root, LANE_DIR, "VENDORED.toml")
+
+        def set_vendor(proof_ok, spec):
+            with open(stub, "w") as handle:
+                handle.write(f"import sys\nsys.exit({0 if proof_ok else 1})\n")
+            with open(vendored_path, "w") as handle:
+                handle.write(spec)
+
+        vendor_row = (
+            "| `crates/manifest/src/owned.rs:3` | `walk` | `call:object-parse` | "
+            "`owner::owned` | `vendor:owned` | IN | vendored verbatim |\n"
+        )
+        anchor = "## 2. src-private parser call sites"
+        assert anchor in callers
+        vend_callers = callers.replace(anchor, vendor_row + "\n" + anchor, 1)
+        set_vendor(True, vendored_whole)
+        with open(os.path.join(root, CALLERS), "w") as handle:
+            handle.write(vend_callers)
+        commit_all("vendored")
+        FAILURES = []
+        code = main([])
+        check(code == 0, f"vendored copy green ({FAILURES[:3]})")
+        vendor_reds = [
+            ("vendored proof fails closed", False, vendored_whole, vend_callers,
+             "vendored copy unproven"),
+            ("unproven copy keeps its lane hits", False, vendored_whole, vend_callers,
+             f"missing row for record ('{VENDORED_DIR}owned.rs', 'walk', 'call:object-parse:self')"),
+            ("vendor cell names another module", True, vendored_whole,
+             vend_callers.replace("`vendor:owned`", "`vendor:other`"), "is not vendored as"),
+            ("vendor row target must be the copy", True, vendored_whole,
+             vend_callers.replace("`owner::owned` | `vendor:owned`",
+                                  "`owner::other` | `vendor:owned`"),
+             "vendor row target must be `owner::owned`"),
+            ("item-listed copy covers only its items", True,
+             vendored_whole + 'items = ["other"]\n', vend_callers, "is not vendored as"),
+            ("an item-listed copy keeps the facade re-export red", True,
+             vendored_whole + 'items = ["walk"]\n', vend_callers,
+             "ELF re-export needs a row: crates/manifest/src/owned.rs:1"),
+            ("a def outside the copy's items needs a PORTED row", True,
+             vendored_whole + 'items = ["walk"]\n', vend_callers,
+             "def crates/manifest/src/owned.rs:read_export_facts skipped without a PORTED row"),
+            ("an unvendored source keeps the facade re-export red", True, "",
+             vend_callers, "ELF re-export needs a row: crates/manifest/src/owned.rs:1"),
+        ]
+        for name, proof_ok, spec, text, fragment in vendor_reds:
+            set_vendor(proof_ok, spec)
+            with open(os.path.join(root, CALLERS), "w") as handle:
+                handle.write(text)
+            commit_all(name)
+            FAILURES = []
+            code = main([])
+            hit = any(fragment in f for f in FAILURES)
+            check(code == 1 and hit, f"red demo: {name}")
+        for path in (os.path.join(root, "crates", "manifest", "src", "owned.rs"),
+                     os.path.join(root, VENDORED_DIR, "owned.rs"), stub, vendored_path):
+            os.remove(path)
+        os.rmdir(os.path.join(root, VENDORED_DIR))
+        with open(os.path.join(root, CALLERS), "w") as handle:
+            handle.write(callers)
+        commit_all("vendored gone")
+        FAILURES = []
+        check(main([]) == 0, f"fixture green after vendored reds ({FAILURES[:3]})")
+        # 4c. A `pub use` re-export is a public item of its module.
+        index_root = os.path.join(tmp, "index-root")
+        os.makedirs(os.path.join(index_root, CRATE_SRC))
+        with open(os.path.join(index_root, CRATE_SRC, "facade.rs"), "w") as handle:
+            handle.write("pub use crate::owner::x::{Alpha, Beta};\npub use crate::owner::y::Gamma;\n"
+                         "pub(crate) use crate::owner::z::Hidden;\n")
+        all_items, pub_items = crate_item_index(index_root)
+        check({("facade", "Alpha"), ("facade", "Beta"), ("facade", "Gamma")} <= pub_items,
+              "pub use re-exports index as public items")
+        check(("facade", "Hidden") not in pub_items and ("facade", "Hidden") not in all_items,
+              "pub(crate) use re-exports stay off the public surface")
         reds = _selftest_reds(callers)
         for name, text, fragment in reds:
             with open(os.path.join(root, CALLERS), "w") as handle:

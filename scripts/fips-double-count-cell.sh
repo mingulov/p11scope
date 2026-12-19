@@ -177,12 +177,22 @@ for name, expected in sorted(want.items()):
     # Names can repeat across providers. Only two actual offsets owned by
     # one identified module and an exercised ledger name prove this cell.
     targets = {}
+    active_modules = set()
     for row in rows:
         module = row.get("module")
+        if not isinstance(module, dict):
+            continue
+        dev = module.get("dev")
+        ino = module.get("ino")
         offset = row.get("target", {}).get("file_offset")
-        if isinstance(module, dict) and type(offset) is int and 0 <= offset < 2**64:
-            targets.setdefault(json.dumps(module, sort_keys=True), set()).add(offset)
-    if expected > 0 and any(len(offsets) >= 2 for offsets in targets.values()):
+        if not isinstance(dev, list) or len(dev) != 2 or not all(
+                type(x) is int and 0 <= x < 2**64 for x in (*dev, ino, offset)):
+            continue
+        owner = (*dev, ino, module.get("sha256"))
+        targets.setdefault(owner, set()).add(offset)
+        if row.get("calls", 0) > 0:
+            active_modules.add(owner)
+    if expected > 0 and any(len(targets[owner]) >= 2 for owner in active_modules):
         both_seen = True
     if total != expected:
         problems.append("%s totals %d, LEDGER says %d" % (name, total, expected))

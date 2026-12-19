@@ -1434,7 +1434,8 @@ class FipsInternalProducerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "report.json"
 
-            def judge(ledger, tolerate, ghost=0, offset=2, other_module=False):
+            def judge(ledger, tolerate, ghost=0, offset=2, other_module=False,
+                      dormant_pair=False, empty_module=False):
                 rows = [{"names": [name], "calls": 2 if name == "C_GetSlotList" else 1,
                          "target": {"file_offset": 1},
                          "module": {"dev": [8, 1], "ino": 10}} for name in names]
@@ -1449,6 +1450,13 @@ class FipsInternalProducerTests(unittest.TestCase):
                               "module": {"dev": [8, 1], "ino": 11 if other_module else 10}},
                              {"names": ["C_Sign"], "calls": ghost, "internal_calls": 2,
                               "target": {"file_offset": 3}}])
+                if dormant_pair:
+                    rows.append({"names": ["C_Initialize"], "calls": 0,
+                                 "target": {"file_offset": 4},
+                                 "module": {"dev": [8, 1], "ino": 11}})
+                if empty_module:
+                    for row in rows:
+                        row["module"] = {}
                 path.write_text(json.dumps({"functions": rows}))
                 return subprocess.run(["bash", "-c", command, "judge", str(path),
                                        ledger, str(int(tolerate))], cwd=ROOT,
@@ -1467,6 +1475,9 @@ class FipsInternalProducerTests(unittest.TestCase):
                     result = judge(full, False, offset=offset, other_module=other_module)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("two probed offsets", result.stdout)
+            for params in ({"other_module": True, "dormant_pair": True},
+                           {"empty_module": True}):
+                self.assertNotEqual(judge(full, False, **params).returncode, 0)
             for ledger in (full.replace(" slots=2", ""), full + " slots=2"):
                 with self.subTest(ledger=ledger):
                     self.assertNotEqual(judge(ledger, False).returncode, 0)

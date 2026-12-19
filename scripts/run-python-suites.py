@@ -301,6 +301,7 @@ RUN = [
     ("test_uprobe_close_throughput_probe.py", []),
     ("test_upgrade_regenerate.py", []),
     ("test_vng_boot_watch.py", []),
+    ("test_vng_disk_transport.py", []),
     ("test_vng_wrapper_exits.py", []),
     ("test_wide_curation_message.py", []),
     ("test_module_only_cli_vng.py", []),

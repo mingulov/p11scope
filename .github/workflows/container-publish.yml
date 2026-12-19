@@ -41,7 +41,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -z "$(git status --porcelain=v1 --untracked-files=all)"
-      - run: sudo apt-get update && sudo apt-get install -y file gcc python3 softhsm2
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y file gcc python3 softhsm2
       - name: Download and verify the release assets
         env:
           GH_TOKEN: ${{ github.token }}

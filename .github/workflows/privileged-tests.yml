@@ -136,7 +136,7 @@ jobs:
       - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
       - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
       - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
-      - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 shellcheck softhsm2
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 shellcheck softhsm2
       - name: Cache keys
         id: keys
         shell: bash
@@ -261,7 +261,7 @@ jobs:
       - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
       - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
       - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
-      - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 shellcheck softhsm2
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 shellcheck softhsm2
       - name: Cache keys
         id: keys
         shell: bash
@@ -351,7 +351,7 @@ jobs:
       # Runtime tools only: gcc (and -m32) for the C fixtures, SoftHSM2 and
       # p11-kit for the provider workloads, opensc (pkcs11-tool) for the
       # pause wrapper cells, e2fsprogs for the ext4 cell.
-      - run: sudo apt-get update && sudo apt-get install -y gcc gcc-multilib jq libp11-kit-dev opensc p11-kit python3 softhsm2 e2fsprogs util-linux
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y gcc gcc-multilib jq libp11-kit-dev opensc p11-kit python3 softhsm2 e2fsprogs util-linux
       - name: Download the build
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -534,7 +534,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - run: sudo apt-get update && sudo apt-get install -y gcc gcc-multilib jq libp11-kit-dev p11-kit python3 softhsm2 e2fsprogs util-linux
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y gcc gcc-multilib jq libp11-kit-dev p11-kit python3 softhsm2 e2fsprogs util-linux
       - name: Download the journal build
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -629,7 +629,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - run: sudo apt-get update && sudo apt-get install -y gcc gcc-multilib jq libp11-kit-dev p11-kit python3 softhsm2 e2fsprogs util-linux
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y gcc gcc-multilib jq libp11-kit-dev p11-kit python3 softhsm2 e2fsprogs util-linux
       - name: Download the journal build
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -724,7 +724,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-      - run: sudo apt-get update && sudo apt-get install -y btrfs-progs gcc python3 softhsm2 util-linux
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y btrfs-progs gcc python3 softhsm2 util-linux
       - name: Download the build
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -834,7 +834,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-      - run: sudo apt-get update && sudo apt-get install -y e2fsprogs gcc python3 softhsm2 util-linux
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y e2fsprogs gcc python3 softhsm2 util-linux
       - name: Download the build
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -915,7 +915,7 @@ jobs:
       - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
       - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
       - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
-      - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 shellcheck softhsm2
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 shellcheck softhsm2
       - name: Cache keys
         id: keys
         shell: bash
@@ -982,7 +982,7 @@ jobs:
           test -d "$work" && test ! -L "$work" && test -O "$work"
           test "$(stat -c %a "$work")" = 700
           echo "TMPDIR=$work" >>"$GITHUB_ENV"
-      - run: sudo -n apt-get update && sudo -n apt-get install -y gcc gnutls-bin jq libengine-pkcs11-openssl libpcsclite1 opensc opensc-pkcs11 openssl p11-kit-modules pkcs11-provider procps python3 softhsm2 util-linux
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y gcc gnutls-bin jq libengine-pkcs11-openssl libpcsclite1 opensc opensc-pkcs11 openssl p11-kit-modules pkcs11-provider procps python3 softhsm2 util-linux
       - name: Download the release observer
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -1147,7 +1147,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-      - run: sudo -n apt-get update && sudo -n apt-get install -y gcc jq libcap2-bin procps python3 softhsm2 util-linux
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y gcc jq libcap2-bin procps python3 softhsm2 util-linux
       - name: Enable KVM and install pinned virtme-ng
         if: matrix.kernel != 'host'
         shell: bash
@@ -1563,7 +1563,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-      - run: sudo -n dpkg --add-architecture i386 && sudo -n apt-get update && sudo -n apt-get install -y gcc jq procps python3 libsofthsm2:i386 softhsm2:i386 gcc-multilib libc6-dev-i386
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n dpkg --add-architecture i386 && sudo -n apt-get update && sudo -n apt-get install -y gcc jq procps python3 libsofthsm2:i386 softhsm2:i386 gcc-multilib libc6-dev-i386
       - name: Download the release observer
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -1615,7 +1615,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-      - run: sudo -n apt-get update && sudo -n apt-get install -y binutils gcc jq procps python3 softhsm2 util-linux
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y binutils gcc jq procps python3 softhsm2 util-linux
       - name: Download the release observer
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -1694,7 +1694,7 @@ jobs:
       - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
       - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
       - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
-      - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 shellcheck softhsm2
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 shellcheck softhsm2
       - name: Cache keys
         id: keys
         shell: bash
@@ -1835,7 +1835,7 @@ jobs:
       - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
       - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
       - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
-      - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm opensc python3 shellcheck softhsm2
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm opensc python3 shellcheck softhsm2
       - name: Cache keys
         id: keys
         shell: bash
@@ -1979,7 +1979,7 @@ jobs:
       - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
       - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
       - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
-      - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm opensc python3 shellcheck softhsm2
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm opensc python3 shellcheck softhsm2
       - name: Cache keys
         id: keys
         shell: bash
@@ -2116,7 +2116,7 @@ jobs:
       - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
       - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
       - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
-      - run: sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 shellcheck softhsm2
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 shellcheck softhsm2
       - name: Cache keys
         id: keys
         shell: bash
@@ -2297,7 +2297,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-      - run: sudo -n apt-get update && sudo -n apt-get install -y libnss3-tools openssl opensc python3 python3-venv softhsm2
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y libnss3-tools openssl opensc python3 python3-venv softhsm2
       - name: Install pinned Playwright and its browsers
         shell: bash
         run: |
@@ -2362,7 +2362,7 @@ jobs:
       - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
       - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
       - run: rustup target add --toolchain "$(cat .release-rust-version)" x86_64-unknown-linux-musl
-      - run: sudo apt-get update && sudo apt-get install -y clang-18 file gcc jq llvm musl-tools python3 softhsm2
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 file gcc jq llvm musl-tools python3 softhsm2
       - name: Cache keys
         id: keys
         shell: bash
@@ -2443,7 +2443,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-      - run: sudo -n apt-get update && sudo -n apt-get install -y python3 python3-venv softhsm2 util-linux
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y python3 python3-venv softhsm2 util-linux
       - name: Install pinned pkcs11-check
         shell: bash
         run: |
@@ -2512,7 +2512,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-      - run: sudo -n apt-get update && sudo -n apt-get install -y python3 python3-venv softhsm2 util-linux
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y python3 python3-venv softhsm2 util-linux
       - name: Install pinned pkcs11-check
         shell: bash
         run: |
@@ -2601,7 +2601,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-      - run: sudo -n apt-get update && sudo -n apt-get install -y python3 python3-venv softhsm2 util-linux opensc rpm libnss3
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y python3 python3-venv softhsm2 util-linux opensc rpm libnss3
       - name: Install pinned pkcs11-check
         shell: bash
         run: |
@@ -2691,7 +2691,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-      - run: sudo -n apt-get update && sudo -n apt-get install -y python3 python3-venv softhsm2 util-linux opensc rpm
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo -n apt-get update && sudo -n apt-get install -y python3 python3-venv softhsm2 util-linux opensc rpm
       - name: Install pinned pkcs11-check
         shell: bash
         run: |

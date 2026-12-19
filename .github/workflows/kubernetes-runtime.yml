@@ -118,6 +118,7 @@ jobs:
           with open("mise.toml", "rb") as source:
               assert tomllib.load(source)["tools"]["kind"] == os.environ["KIND_VERSION"]
           PY
+          scripts/ci/apt-disable-ms-source.sh
           sudo -n apt-get update
           sudo -n apt-get install -y ca-certificates curl jq python3 bpftool
           curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --max-time 120 \

@@ -2183,7 +2183,13 @@ fn assert_hosted_bpf_external_lane_calls(ci: &str) -> Result<(), String> {
             .any(|token| {
                 token.contains("scripts/") && (token.ends_with(".sh") || token.ends_with(".py"))
             });
-        if names_script && line != r#"python3 -I scripts/check-bpf-noninterference.py \"# {
+        // The apt-source helper sits on the package-install line that the
+        // toolchain markers above already pin.
+        let apt_helper_line = "- run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc libseccomp-dev llvm python3";
+        if names_script
+            && line != apt_helper_line
+            && line != r#"python3 -I scripts/check-bpf-noninterference.py \"#
+        {
             return Err(format!(
                 "unreviewed comparison-job lane invocation: {line:?}"
             ));
@@ -31631,7 +31637,11 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
     // separators is what let `scripts/x.sh;` through, and the list was still
     // missing backtick, brackets and comma one round later.
     fn is_lane(token: &str) -> bool {
-        token.contains("scripts/") && (token.ends_with(".sh") || token.ends_with(".py"))
+        // The CI helper that disables the runner image's broken
+        // packages.microsoft.com apt source before `apt-get update` runs no lane.
+        token != "scripts/ci/apt-disable-ms-source.sh"
+            && token.contains("scripts/")
+            && (token.ends_with(".sh") || token.ends_with(".py"))
     }
     fn lane_call(line: &str) -> Option<(&str, bool)> {
         // `- name:` above a step is an ordinary edit, so accept bare `run:` too.
@@ -32037,7 +32047,8 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
             // `dump-owned-bpf-maps.py` are privileged too, and each has a hosted
             // `--self-test` whose green step would otherwise stand unqualified.
             if (name.ends_with(".sh") || name.ends_with(".py"))
-                && !["gates.sh", "lib.sh", "cleanup-traps.sh"].contains(&name)
+                && !["gates.sh", "lib.sh", "cleanup-traps.sh", "apt-disable-ms-source.sh"]
+                    .contains(&name)
                 // Lazily: the walk also yields `scripts/fixtures/`, which is a
                 // directory and cannot be read as a file.
                 && (if name.ends_with(".py") {

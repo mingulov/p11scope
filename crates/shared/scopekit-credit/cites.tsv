@@ -455,8 +455,8 @@ CALLERS.md	160	inventory/dashboard.rs:1316/1824/1930/2027	2	3	lo	budget
 CALLERS.md	160	inventory/present/render_index.rs:183	1	0	lo	remaining
 CALLERS.md	161	src/events.rs:854-1050	1	0	lo	struct OwnedRootTail
 CALLERS.md	161	src/events.rs:854-1050	1	0	hi	if tail.remaining == 0 && current == p.producer {
-CALLERS.md	161	run/handoff_seal.rs:899-916	1	0	lo	enum OriginalRootDrain
-CALLERS.md	161	run/handoff_seal.rs:899-916	1	0	hi	}
+CALLERS.md	161	run/handoff_seal.rs:891-908	1	0	lo	enum OriginalRootDrain
+CALLERS.md	161	run/handoff_seal.rs:891-908	1	0	hi	}
 CALLERS.md	162	src/plan/refusal_admission.rs:119	1	0	lo	struct GroupBudget
 CALLERS.md	163	src/discovery/identity.rs:345	1	0	lo	struct RecordingProbeBudget
 CALLERS.md	163	crates/manifest/src/identity/tests.rs:298/322	1	0	lo	struct CountingBudget

@@ -198,6 +198,9 @@ impl Engine {
         // (which would suppress the stamp its own skipped arm is owed).
         self.startup_arms_attempted.remove(&id);
         self.getter_pass_owed.remove(&id);
+        // The released generation runs no further code through the hooks
+        // it skipped; a later view under this id owes nothing.
+        self.clear_skip_debt(id);
         // Its selection bindings fail closed now, as a retirement's do: a
         // C_GetInterface selection on the released view is never reported
         // as silently covered by a hook that is about to be detached.
@@ -3238,16 +3241,6 @@ pub(super) fn omitted_key_has_live_owner(
 }
 
 #[cfg(test)]
-pub(super) fn candidate_sources_without_view(
-    pinned: &PinnedObjects,
-    modules: &[ReconciledModule],
-    view: ProcessViewId,
-) -> (PinnedObjects, Vec<ScannedModule>) {
-    let pinned = pinned.clone().without_view(view);
-    let modules = modules
-        .iter()
-        .filter(|module| module.scanned.view != view)
-        .map(|module| module.scanned.clone())
-        .collect();
-    (pinned, modules)
-}
+mod tests;
+#[cfg(test)]
+pub(super) use tests::candidate_sources_without_view;

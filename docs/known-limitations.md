@@ -86,7 +86,7 @@ is rare in practice.
 Since: v0.8.0 behaves the same. Planned fix: 0.8.2.
 
 <a id="ki-54"></a>
-### KI-54: A library loaded while p11scope closes its search for new code can stay partly unhooked
+### KI-54: A library loaded while p11scope closes its search for new code can stay partly unhooked (fixed in 0.8.2)
 
 Rarely, when a library loads while p11scope is closing its search for
 new code, some of that library's exported functions stay unhooked
@@ -95,7 +95,13 @@ that loads no further library keeps them unhooked for the rest of the
 capture, and calls through them are not counted. This is usually
 reported as a partial pause, but not always.
 
-Since: v0.8.0 behaves the same. Planned fix: 0.8.2.
+In 0.8.2, discovery requests another pass for the skipped work after
+that batch. If the view is still live and the retry has not run by
+capture end, the discovery engine records an internal partial-coverage
+reason. It does not infer a missed call count. An already-ended view
+does not produce this extra loss row.
+
+Since: v0.8.0 behaves the same. Fixed in: 0.8.2.
 
 ## Known limitations in 0.7.3
 

@@ -30,28 +30,6 @@ impl Engine {
     pub(crate) fn begin_teardown_pass(&mut self) {
         self.teardown_deferral = TeardownDeferralBudget::new();
     }
-    /// Places one loader batch's count-only seeds, folding the cycle's
-    /// required-complete: terminal and placed seeds keep it, a partial
-    /// seed clears it and marks its named gap. The pause-completeness
-    /// twin pins both arms: an unpublished closure alone never poisons
-    /// the cycle, and a solver-selected loss always does.
-    pub(super) fn place_count_only_seeds(
-        &mut self,
-        candidate: &mut LiveCandidate,
-        seeds: &[CountOnlySeedWork],
-        mut required_complete: bool,
-    ) -> bool {
-        for seed in seeds {
-            match place_count_only_seed(candidate, seed) {
-                SeedPlacement::Terminal | SeedPlacement::Placed => {}
-                SeedPlacement::Partial(why) => {
-                    required_complete = false;
-                    self.mark_partial("live export hook", why);
-                }
-            }
-        }
-        required_complete
-    }
     pub(super) fn empty() -> Self {
         Self {
             return_probe_admission: None,
@@ -323,6 +301,7 @@ impl Engine {
             startup_views: BTreeSet::new(),
             getter_unreturned: BTreeSet::new(),
             getter_pass_owed: BTreeSet::new(),
+            closed_skip_debt: BTreeMap::new(),
             selection_claims: BTreeMap::new(),
             selection_tables: BTreeMap::new(),
             loader_contexts: BTreeMap::new(),

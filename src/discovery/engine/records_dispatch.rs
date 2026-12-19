@@ -948,3 +948,15 @@ impl Engine {
         Ok(changed)
     }
 }
+
+/// Whether an unresolvable record of an ended generation could have announced
+/// code that then ran unobserved, so the capture's causal gap is unproven. A
+/// loader hit in RT_ADD or RT_DELETE state cannot: dlopen relocates and
+/// initializes an object only after the transaction's RT_CONSISTENT, and a
+/// deletion adds nothing. Every other record (RT_CONSISTENT or an unreadable
+/// state, an export return, an exec) could.
+fn record_could_publish_callable_code(record: &DiscoveryRecord) -> bool {
+    const RT_ADD: u32 = 1;
+    const RT_DELETE: u32 = 2;
+    !(record.kind == DISCOVERY_KIND_LOADER && matches!(record.announced_count, RT_ADD | RT_DELETE))
+}

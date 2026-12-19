@@ -39,6 +39,12 @@ versioned separately and are opaque, exact dispatch keys.
   same-object nesting, counting once at the outer entry, but the
   inventory family has no separate internal-call count to label.
 
+- When discovery skips hook work while additions are closed, it asks for
+  another pass after the batch. If a live view still owes that work at
+  capture end, discovery records it as incomplete rather than leaving
+  the missed coverage unreported. This addresses
+  [KI-54](docs/known-limitations.md#ki-54).
+
 ## [0.8.1] - 2026-12-18
 
 ### Added

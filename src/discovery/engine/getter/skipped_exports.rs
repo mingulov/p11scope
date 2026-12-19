@@ -19,6 +19,22 @@
 //!
 //! Both cases reach [`Engine::request_skipped_export_views`], which
 //! records its origin for tests. A request is idempotent per pid.
+//!
+//! The loader-record scan (`process_validated_loader_scan`) attaches
+//! inside a record pass, which may run in a tick's cleanup after the
+//! tick fixed its failed set: a request there could be completed away
+//! with the serviced one. Its closed-additions skip (export work, or
+//! static slots the closed apply blocked) is owed to the batch tail
+//! instead ([`Engine::request_batch_tail_skips`], called from
+//! `publish_batch_tail`), which requests it after every completion of
+//! the batch, so the request survives to the next open tick.
+//!
+//! Every closed skip is a debt ([`Engine::owe_skipped_exports`]) until
+//! an export attach attempts the view again
+//! ([`Engine::clear_skip_debt`]) or the view is released. A debt still
+//! unpaid at capture end is the loss the retry could not prevent: it is
+//! named once ([`Engine::name_unpaid_skip_debt_at_capture_end`]) unless
+//! the process ended and can make no further call.
 
 use super::*;
 
@@ -38,6 +54,9 @@ pub(crate) enum SkipOrigin {
     TailFrameDeferred,
     /// The owed getter passes paid at the head of a tick.
     OwedGetterPass,
+    /// The batch tail, for a loader-record scan skip after additions
+    /// closed.
+    BatchTailClosed,
 }
 
 #[cfg(test)]
@@ -49,6 +68,70 @@ thread_local! {
 }
 
 impl Engine {
+    /// Records that `view`'s hook work was skipped while additions were
+    /// closed. `tail_requests` owes the batch tail its refresh request;
+    /// a site whose own owner requests it passes `false`. An owed
+    /// request is never withdrawn by a later booking.
+    pub(in crate::discovery::engine) fn owe_skipped_exports(
+        &mut self,
+        view: ProcessViewId,
+        tail_requests: bool,
+    ) {
+        *self.closed_skip_debt.entry(view).or_insert(false) |= tail_requests;
+    }
+
+    /// An export attach attempted `view` again (it did not skip): its
+    /// debt is paid, whatever the attempt's own outcome files.
+    pub(in crate::discovery::engine) fn clear_skip_debt(&mut self, view: ProcessViewId) {
+        self.closed_skip_debt.remove(&view);
+    }
+
+    /// The batch tail: requests every view the loader-record scan owes,
+    /// once. Runs outside every tick, after the batch's completions, so
+    /// the request is a fresh queue entry or an entry that survived
+    /// completion. A view that is not readable as the same generation
+    /// keeps its debt (its release or capture end settles it), and the
+    /// collected finish requests nothing: no service pass follows it.
+    pub(in crate::discovery::engine) fn request_batch_tail_skips(&mut self) {
+        if self.collected_finish_actions.is_some() {
+            return;
+        }
+        let due: Vec<_> = self
+            .closed_skip_debt
+            .iter()
+            .filter(|(_, owed)| **owed)
+            .filter_map(|(view, _)| {
+                self.views
+                    .iter()
+                    .find(|candidate| candidate.id() == *view)
+                    .filter(|candidate| candidate.still_the_same())
+                    .map(|candidate| (*view, candidate.pid()))
+            })
+            .collect();
+        let origin = SkipOrigin::BatchTailClosed;
+        for (view, pid) in due {
+            #[cfg(test)]
+            SKIPPED_EXPORT_REQUESTS_FOR_TEST.with(|log| log.borrow_mut().push((view, origin)));
+            #[cfg(not(test))]
+            let _ = origin;
+            self.request_refresh(pid, crate::attach::monotonic_ns());
+            self.closed_skip_debt.insert(view, false);
+        }
+    }
+
+    /// Capture end: every debt still unpaid names its loss once, unless
+    /// its process ended (exited, or in its final exit), which can make
+    /// no further call through the skipped hooks.
+    pub(in crate::discovery::engine) fn name_unpaid_skip_debt_at_capture_end(&mut self) {
+        let unpaid = std::mem::take(&mut self.closed_skip_debt);
+        if unpaid
+            .keys()
+            .any(|view| !(self.exit_proven(*view) || self.original_ending(*view)))
+        {
+            self.mark_partial(UNPAID_SKIP_SUBJECT, UNPAID_SKIP_REASON);
+        }
+    }
+
     /// Books one view's export attach outcome (`note_export_attach_outcome`)
     /// and applies the open-additions half of the skipped-work rule:
     /// `additions_allowed` is read after the attach, so work skipped
@@ -65,6 +148,10 @@ impl Engine {
     ) {
         self.note_export_attach_outcome(view, outcome, pending_views, closure, incomplete);
         let (_, complete, skipped, _) = outcome;
+        if !complete && skipped && !additions_allowed {
+            // The closed site's owner requests it: only the debt is new.
+            self.owe_skipped_exports(view, false);
+        }
         if !complete && skipped && additions_allowed {
             self.request_skipped_export_views(SkipOrigin::AttachOpen, &BTreeSet::from([view]));
         }

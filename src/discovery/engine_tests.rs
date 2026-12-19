@@ -129631,3 +129631,6 @@ fn removal_settles_a_held_record_by_the_views_exit_proof() {
 
 #[path = "engine_tests/prearm_health.rs"]
 mod prearm_health;
+
+#[path = "closed_skip_debt_tests.rs"]
+mod closed_skip_debt;

@@ -122,6 +122,7 @@ pub(crate) mod inventory_coordinator;
 
 mod carried;
 mod cgroup;
+mod counter_refusals;
 mod finish;
 mod getter;
 mod graph;
@@ -156,6 +157,9 @@ use self::initial_plan::*;
 pub(crate) use self::module_only::count_trusted_reservation_rows;
 
 use self::cgroup::*;
+pub(crate) use self::counter_refusals::{
+    counter_growth_refusal_text, counter_staging_refusal_text,
+};
 use self::finish::*;
 use self::getter::*;
 use self::graph::*;
@@ -1356,6 +1360,13 @@ pub struct Engine {
     /// a rescan (a refresh would retire the loader context the record
     /// belongs to, with its deferred scans).
     getter_pass_owed: BTreeSet<ProcessViewId>,
+    /// Views whose export or static hook work an attach skipped while
+    /// additions were closed, owed until an export attach attempts the
+    /// view again (`getter/skipped_exports.rs`). `true` while the batch
+    /// tail still owes the refresh request: the loader-record scan has no
+    /// pass of its own that could request it. One still owed at capture
+    /// end is named, never silent.
+    closed_skip_debt: BTreeMap<ProcessViewId, bool>,
     /// The deduplicated bound-context set behind `loader_discovery`'s
     /// strategy/timing/capture counts (design §9.2). Keyed by the exact
     /// internal `{process generation, bound identity state, load kind}` — so
@@ -3558,6 +3569,14 @@ struct RequiredTarget {
 /// shares this bound (kept at 1024 with the raise).
 pub(crate) const MAX_SCAN_PIDS: usize = 1024;
 
+/// The subject of a skip still unattached at capture end.
+pub(crate) const UNPAID_SKIP_SUBJECT: &str = "live export hook";
+
+/// The reason of a skip still unattached at capture end (KI-54): calls
+/// through the hooks it skipped were not counted.
+pub(crate) const UNPAID_SKIP_REASON: &str =
+    "export hooks skipped while additions were closed were not attached again before capture end";
+
 /// What the discovery pass learned besides the plan itself — everything
 /// `discovery_evidence` needs that the plan does not already carry.
 #[derive(Debug, Clone, Default)]
@@ -5155,26 +5174,6 @@ fn candidate_admission(
         targets_ok,
         newly_rejected_keys: candidate_pins.newly_rejected_keys(committed_pins),
     }
-}
-
-/// Finite counter staging refusal text: the shared refusal core behind
-/// the staging prefix.
-pub(crate) fn counter_staging_refusal_text(
-    publication: &BankPublication,
-    check: Option<&str>,
-) -> String {
-    format!(
-        "counter bank staging refused: {}",
-        counter_bank_refusal_core_text(publication, check)
-    )
-}
-
-/// Finite counter growth refusal text: the shared refusal core.
-pub(crate) fn counter_growth_refusal_text(
-    publication: &BankPublication,
-    check: Option<&str>,
-) -> String {
-    counter_bank_refusal_core_text(publication, check)
 }
 
 fn lose_unperformed_dynamic_work(timings: &mut CausalTimings, work: &[DynamicExportWork]) {

@@ -325,6 +325,9 @@ impl Engine {
     /// markers and plan-equal pin commits dirty the revision independently.
     /// Startup staging remains ineligible for public-publication reuse.
     pub(super) fn publish_batch_tail(&mut self, _changed: bool) -> Result<()> {
+        // Every batch owner ends here, outside any tick: the loader-record
+        // scan's closed skips are requested now (`getter/skipped_exports.rs`).
+        self.request_batch_tail_skips();
         if self.facts_revision != self.published_facts_revision
             || self.capture_facts.staged.is_some()
         {
@@ -3698,18 +3701,6 @@ pub(super) fn slot_timing_keys(
         .iter()
         .filter_map(|module| owners.get(module).cloned())
         .collect()
-}
-
-/// Whether an unresolvable record of an ended generation could have announced
-/// code that then ran unobserved, so the capture's causal gap is unproven. A
-/// loader hit in RT_ADD or RT_DELETE state cannot: dlopen relocates and
-/// initializes an object only after the transaction's RT_CONSISTENT, and a
-/// deletion adds nothing. Every other record (RT_CONSISTENT or an unreadable
-/// state, an export return, an exec) could.
-pub(super) fn record_could_publish_callable_code(record: &DiscoveryRecord) -> bool {
-    const RT_ADD: u32 = 1;
-    const RT_DELETE: u32 = 2;
-    !(record.kind == DISCOVERY_KIND_LOADER && matches!(record.announced_count, RT_ADD | RT_DELETE))
 }
 
 pub(super) fn lifecycle_retirement(

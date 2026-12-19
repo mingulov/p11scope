@@ -5651,7 +5651,7 @@ class UpgradeGate6ActivationTests(unittest.TestCase):
             set(self.gate6.B3_FIELDS) < set(self.gate6.B3_COUPLED_FIELDS))
 
     def test_b3_gate_names_the_nesting_pair(self):
-        # The v0.8.0 additive extension names the nesting pair
+        # The v0.8.2 additive extension names the nesting pair
         # explicitly, disjoint from the four.
         self.assertEqual(
             set(self.gate6.B3_NESTING_FIELDS),

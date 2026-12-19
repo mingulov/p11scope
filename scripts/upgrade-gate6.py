@@ -420,7 +420,7 @@ B3_FIELDS = (
 # the accepted contract, coupled by dependentRequired (any one present
 # requires the other three).
 B3_COUPLED_FIELDS = frozenset(B3_FIELDS) | {"coverage_retired_slots"}
-# The v0.8.0 nesting evidence pair: optional, coupled to each other and
+# The v0.8.2 nesting evidence pair: optional, coupled to each other and
 # to the v0.7.2 four (each requires the other plus the four), while the
 # four never require the pair. Additive extension of the accepted B3
 # contract: the four rows are unchanged, so v0.7.2 documents (four, no

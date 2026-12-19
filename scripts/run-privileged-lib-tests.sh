@@ -425,7 +425,7 @@ attach::tests::collected_retirement_stopped_session_q_closes_original_lp64
 attach::tests::revival_probe_clears_a_live_detached_slot_lp64
 attach::tests::revival_probe_never_clears_a_singles_slot_lp64
 attach::tests::revival_probe_skips_a_quarantined_slot_after_a_failed_detach_lp64
-# Nesting-cell lifecycle (v0.8.0): the attach funnel publishes the
+# Nesting-cell lifecycle (v0.8.2): the attach funnel publishes the
 # slot's provider object, a live detach clears the cell to unknown,
 # and a same-index recycle republishes; stale middle or disagreeing
 # reads fail red. Same owned fixture Session shape as the revival

@@ -8424,7 +8424,7 @@ fn privileged_task4_detailed_physical_identity_controls() -> Result<()> {
     // SELECTED_DETAIL/SELECTED_BCTL/SELECTED_DSTATE since feb152a9c,
     // the PRODUCED per-ring submitted map from 7f873bbdd, the
     // SLOT_COUNT_ONLY in-place downgrade switch from the v0.8.0
-    // replace-inplace lane, and the three v0.8.0 nesting maps from the
+    // replace-inplace lane, and the three v0.8.2 nesting maps from the
     // same-provider nesting lane: SLOT_OBJECT (per-slot provider id,
     // 512x4 B base, loader-resized with STATS) and NEST (per-thread
     // state, fixed 4096x136 B values, ~544 KiB plus hash buckets) from

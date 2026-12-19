@@ -135,7 +135,7 @@ mod tests {
     }
 
     #[test]
-    fn table_charge_clamps_to_the_mapped_length() {
+    fn overlapping_tables_past_the_file_refuse_as_unproven() {
         // Overlapping dynamic tables whose raw sizes exceed the file:
         // the v0.8.1 owner proves the exports witness incomplete and
         // refuses, where the mapped read clamped the charge to the

@@ -119,7 +119,11 @@ fn p2_prefilter_negative_implies_no_export() {
     let files = Files::build("p2");
     for (name, path) in &files.paths {
         let file = files.open(path);
-        if scopekit_elf::may_export_names(&file, APP_NAMES) == Ok(false) {
+        let prefilter = scopekit_elf::ProofMeter::tallied(|meter| {
+            scopekit_elf::may_export_names_metered(&file, APP_NAMES, meter)
+        })
+        .0;
+        if prefilter == Ok(false) {
             let exports = p11scope_manifest::elf::exports_matching(&file, APP_WANTED)
                 .unwrap_or_else(|e| panic!("{name}: manifest refuses a well-formed file: {e}"));
             assert!(

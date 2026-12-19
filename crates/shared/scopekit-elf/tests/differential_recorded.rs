@@ -204,7 +204,10 @@ fn r3_strtab_matches_recorded_outcomes() {
         assert_eq!(head.len(), 6, "strtab line head: {line:.80}");
         let (case, hex) = (head[2], head[4]);
         let (file, _) = write_input("strtab", case, hex);
-        let outcome = scopekit_elf::may_export_names(&file, APP_NAMES);
+        let outcome = scopekit_elf::ProofMeter::tallied(|meter| {
+            scopekit_elf::may_export_names_metered(&file, APP_NAMES, meter)
+        })
+        .0;
         let tail: Vec<&str> = head[5].split('|').collect();
         match tail[0] {
             "OK" => {

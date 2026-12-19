@@ -56,7 +56,7 @@ pub use mapped::{
 pub use needed::{NeededError, NeededFacts, NeededLimits, read_needed};
 pub use owner::elf_hash::{ProofCharge, ProofMeter, ProofSpend};
 pub use snapshot::ElfSnapshot;
-pub use strtab::{may_export_names, may_export_names_metered};
+pub use strtab::may_export_names_metered;
 
 #[cfg(test)]
 #[path = "../tests/support/fixture.rs"]

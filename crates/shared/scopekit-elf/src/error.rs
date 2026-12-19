@@ -218,7 +218,10 @@ impl ElfError {
             ElfError::MultipleInterp => "ELF contains more than one PT_INTERP segment".to_string(),
             ElfError::MalformedInterpRange => "malformed PT_INTERP file range".to_string(),
             ElfError::InterpLength { len } => {
-                format!("PT_INTERP length {len} is outside 1..=4096")
+                format!(
+                    "PT_INTERP length {len} is outside 1..={}",
+                    crate::owner::elf::MAX_INTERPRETER_BYTES
+                )
             }
             ElfError::InterpUnterminated => {
                 "PT_INTERP is not terminated by one trailing NUL".to_string()
@@ -400,9 +403,13 @@ impl ElfError {
                 detail: detail.to_string(),
             });
         }
+        let interp_suffix = format!(
+            " is outside 1..={}",
+            crate::owner::elf::MAX_INTERPRETER_BYTES
+        );
         if let Some(len) = text
             .strip_prefix("PT_INTERP length ")
-            .and_then(|rest| rest.strip_suffix(" is outside 1..=4096"))
+            .and_then(|rest| rest.strip_suffix(interp_suffix.as_str()))
         {
             return Some(ElfError::InterpLength {
                 len: len.parse().ok()?,

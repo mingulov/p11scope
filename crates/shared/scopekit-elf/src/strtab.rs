@@ -22,12 +22,15 @@ fn strtab_error(phase: StrtabPhase, error: std::io::Error) -> ElfError {
 }
 
 /// Whether `file` may export one of `names` (product
-/// `elf_may_export_entry_points` on a fresh tally).
-pub fn may_export_names(file: &std::fs::File, names: &[&[u8]]) -> Result<bool, ElfError> {
+/// `elf_may_export_entry_points` on a fresh tally). Tests only, like the
+/// product's own fresh-tally entry: production spends from the open's
+/// meter through [`may_export_names_metered`].
+#[cfg(test)]
+pub(crate) fn may_export_names(file: &std::fs::File, names: &[&[u8]]) -> Result<bool, ElfError> {
     crate::owner::elf::ProofMeter::tallied(|meter| may_export_names_metered(file, names, meter)).0
 }
 
-/// [`may_export_names`] spending from the open's `meter`, the same
+/// The prefilter spending from the open's `meter`, the same
 /// account the full parse uses (product
 /// `elf_may_export_entry_points_metered`); a refused step doubts.
 pub fn may_export_names_metered(

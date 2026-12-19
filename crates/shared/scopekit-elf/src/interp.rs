@@ -13,7 +13,7 @@ use crate::bytes::{le_u16, le_u32, le_u64};
 use crate::classify::ElfAbi;
 
 const MAX_PROGRAM_HEADER_TABLE_BYTES: usize = 64 * 1024;
-const MAX_INTERPRETER_BYTES: usize = 4096;
+use crate::owner::elf::MAX_INTERPRETER_BYTES;
 
 fn read_exact_at(file: &std::fs::File, bytes: &mut [u8], offset: u64) -> Result<(), ElfError> {
     let mut done = 0usize;

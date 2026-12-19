@@ -45,7 +45,7 @@ gates against the stale mutant binary.
 | M45 | drop `min(names.len())` name clamp | `lib snapshot::tests::examined_name_bytes_clamp_to_the_name_table` |
 | M44 | name charge ×9 → ×8 | `manifest d3_snapshot_queries_agree` (structural bytes) |
 | M65a/M65b | table charge → 0 (mmap / raw-scan) | `lib mapped::tests::demand_paged_exports_agree_with_the_snapshot`, `manifest d3_snapshot_queries_agree` |
-| M46 | drop `.min(mmap_len)` table clamp | `lib mapped::tests::table_charge_clamps_to_the_mapped_length` |
+| M46 | drop `.min(mmap_len)` table clamp | `lib mapped::tests::overlapping_tables_past_the_file_refuse_as_unproven` |
 
 ## Flags, rules and refusals
 
@@ -271,5 +271,5 @@ Retired:
   the unreadable-name arm.
 - `M46` (table charge clamped to the mapped length): there is no mapping
   any more; bounded reads charge the retained prefix, and
-  `mapped::tests::table_charge_clamps_to_the_mapped_length` now asserts
+  `mapped::tests::overlapping_tables_past_the_file_refuse_as_unproven` now asserts
   the v0.8.1 refusal.

@@ -4497,6 +4497,8 @@ class HostedFipsTests(unittest.TestCase):
         self.assertIn('sha256sum --status --check SHA256SUMS', body)
         self.assertIn('scripts/fips-double-count-cell.sh "$in/p11scope" "$private/out"', body)
         self.assertIn('>"$private/harness.log" 2>&1', body)
+        self.assertIn('dpkg-query -L libnss3', body)
+        self.assertIn('"$nss_version" "$softokn"', body)
         self.assertNotIn('cat "$private/', body)
         upload = steps["Upload the safe FIPS receipt"]
         self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/nss-fips-receipt.json")
@@ -4507,6 +4509,9 @@ class HostedFipsTests(unittest.TestCase):
         self.assertIn("exit 1", require["run"])
 
     def receipt(self, change=None, harness_rc=0, bad_meta=False):
+        import runpy
+        fixture = runpy.run_path(str(ROOT / "tests/python/test_evidence_boundary.py"))
+        pin = runpy.run_path(str(ROOT / "scripts/mapped-provider-pin.py"))["pin"]
         with tempfile.TemporaryDirectory(prefix="p11-fips-ci-") as temp:
             out = Path(temp)
             (out / "work").mkdir()
@@ -4525,17 +4530,28 @@ class HostedFipsTests(unittest.TestCase):
                                       "discovery": [{"path": self.PRIVATE, "unobserved_windows": [
                                           {"reason": "pre_attach"}]}]}}
                 (out / "work" / f"{cell}.json").write_text(json.dumps(value), encoding="utf-8")
+            provider = out / "fixture-provider"
+            provider.write_bytes(b"disposable fixture identity for the hosted receipt")
+            identity = {k: v for k, v in pin(provider).items() if k in ("dev", "ino", "sha256")}
+            certutil = fixture["profile_with_row"](names=["C_FindObjects"], calls=1, module=identity)
+            certutil["functions"][0]["target"]["object"] = dict(identity)
+            (out / "work/fips-certutil.json").write_text(json.dumps(certutil), encoding="utf-8")
+            listing = "< 0> rsa " + "1" * 40 + "   NSS FIPS DB:fips-cell-key\n"
+            (out / "work/fips-certutil.listing").write_text(listing, encoding="utf-8")
             lines = [json.dumps(row) for row in rows] if change is None else change(rows, out)
             (out / "results.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
             return subprocess.run([sys.executable, "-I", str(ROOT / "scripts/ci/fips-ci-receipt.py"),
                                    str(out), str(harness_rc), "a" * 40, "b" * 64, "c" * 64,
-                                   self.PRIVATE + " untrusted" if bad_meta else "6.17.0-1024-azure", "2:3.119-1ubuntu1"],
+                                   self.PRIVATE + " untrusted" if bad_meta else "6.17.0-1024-azure",
+                                   "2:3.119-1ubuntu1", str(provider)],
                                   capture_output=True, text=True, timeout=20)
 
     def test_fips_receipt_collects_only_known_public_fields(self):
         run = self.receipt()
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertNotIn(self.PRIVATE, run.stdout + run.stderr)
+        self.assertNotIn("1" * 40, run.stdout + run.stderr)
+        self.assertNotIn("fixture-provider", run.stdout + run.stderr)
         result = json.loads(run.stdout)
         self.assertTrue(result["qualified"])
         self.assertEqual({row["cell"] for row in result["cells"]}, set(self.CELLS))
@@ -4543,6 +4559,51 @@ class HostedFipsTests(unittest.TestCase):
         self.assertEqual(evidence["observation_causes"], ["vendor_interfaces"])
         self.assertEqual(evidence["window_reasons"], ["pre_attach"])
         self.assertEqual(evidence["loader"]["hits"], 2)
+
+    def test_readable_but_empty_certutil_capture_cannot_qualify(self):
+        def empty_certutil(rows, out):
+            target = out / "work/fips-certutil.json"
+            report = json.loads(target.read_text())
+            report["functions"] = []
+            target.write_text(json.dumps(report), encoding="utf-8")
+            return [json.dumps(row) for row in rows]
+
+        run = self.receipt(empty_certutil)
+        self.assertNotEqual(run.returncode, 0)
+        receipt = json.loads(run.stdout)
+        self.assertFalse(receipt["qualified"])
+        self.assertIn("certutil_evidence_rejected", receipt["issues"])
+        self.assertFalse(receipt["cells"][-1]["pass"])
+        self.assertEqual(receipt["cells"][-1]["qualification"], "failed")
+        self.assertNotIn(self.PRIVATE, run.stdout + run.stderr)
+
+    def test_certutil_proof_rejects_dry_text_wrong_provider_and_symlink(self):
+        def fixture_change(case):
+            def apply(rows, out):
+                listing = out / "work/fips-certutil.listing"
+                if case == "diagnostic":
+                    listing.write_text(self.PRIVATE + "\n", encoding="utf-8")
+                elif case == "symlink":
+                    moved = out / "owned-duplicate"
+                    listing.rename(moved)
+                    listing.symlink_to(moved)
+                else:
+                    report = out / "work/fips-certutil.json"
+                    content = json.loads(report.read_text())
+                    owner = content["functions"][0]["module"]
+                    owner["ino"] += 1
+                    content["functions"][0]["target"]["object"] = dict(owner)
+                    report.write_text(json.dumps(content), encoding="utf-8")
+                return [json.dumps(row) for row in rows]
+            return apply
+
+        for case in ("diagnostic", "symlink", "different-provider"):
+            with self.subTest(case=case):
+                run = self.receipt(fixture_change(case))
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn("certutil_evidence_rejected", json.loads(run.stdout)["issues"])
+                self.assertNotIn(self.PRIVATE, run.stdout + run.stderr)
+                self.assertNotIn("1" * 40, run.stdout + run.stderr)
 
     def test_driver_report_contradicts_green_rows_but_retains_safe_diagnostics(self):
         def different_report(rows, out):
@@ -4566,6 +4627,8 @@ class HostedFipsTests(unittest.TestCase):
         result = json.loads(run.stdout)
         self.assertIn("driver_evidence_rejected", result["issues"])
         self.assertFalse(result["qualified"])
+        self.assertFalse(result["cells"][1]["pass"])
+        self.assertEqual(result["cells"][1]["qualification"], "failed")
         evidence = result["cells"][1]["evidence"]
         self.assertEqual(evidence["observation_causes"], ["loader_discovery", "skipped", "vendor_interfaces"])
         self.assertEqual(evidence["unrecognized_observation_causes"], 1)

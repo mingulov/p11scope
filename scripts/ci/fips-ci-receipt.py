@@ -80,7 +80,7 @@ def counters(source, keys):
     return {key: source[key] for key in keys if type(source.get(key)) is int and 0 <= source[key] < 2**64}
 
 
-def evidence_receipt(path, oracle, checker, driver):
+def evidence_receipt(path, oracle, checker, softokn_path=None):
     try:
         report = json.loads(read_bounded(path, MAX_REPORT), object_pairs_hook=unique_object)
     except (OSError, ValueError, RecursionError):
@@ -115,16 +115,20 @@ def evidence_receipt(path, oracle, checker, driver):
     project_enums(result, "observation_causes", as_object(gaps.get("observation")).get("causes"), OBSERVATION)
     project_enums(result, "attribution_causes", as_object(gaps.get("attribution")).get("causes"), ATTRIBUTION)
     project_enums(result, "window_reasons", windows, checker.ALLOWED_UNOBSERVED_REASONS)
-    if not driver:
-        return result, True  # certutil's existing narrower structure verdict
     try:
-        exact, _detail = oracle.judge_nss_completeness(report)
-    except (AssertionError, AttributeError, KeyError, TypeError, ValueError, RecursionError):
+        if softokn_path is None:
+            exact, _detail = oracle.judge_nss_completeness(report)
+        else:
+            # This listing is the observed child stdout in the fresh owned
+            # workspace, not a dry listing or the captured shell diagnostics.
+            listing = read_bounded(path.with_suffix(".listing"), 16 * 1024)
+            exact, _detail = oracle.judge_certutil(report, listing, softokn_path)
+    except (OSError, AssertionError, AttributeError, KeyError, TypeError, ValueError, RecursionError):
         exact = False
     return result, exact
 
 
-def inspect(out, harness_exit, meta):
+def inspect(out, harness_exit, meta, softokn_path):
     issues = set()
     accepted = {}
     oracle, checker = load_oracle()
@@ -156,14 +160,18 @@ def inspect(out, harness_exit, meta):
             continue
         if row["pass"] is not True or qualification != "qualified":
             issues.add("nonqualifying_cell")
+        certutil = cell == "fips-certutil"
         projection, exact = evidence_receipt(out / "work" / f"{cell}.json", oracle, checker,
-                                             driver=cell != "fips-certutil")
-        if row["pass"] is True and qualification == "qualified":
+                                             softokn_path if certutil else None)
+        passed = row["pass"]
+        if passed is True and qualification == "qualified":
             if projection is None:
                 issues.add("missing_evidence")
             elif not exact:
-                issues.add("driver_evidence_rejected")
-        accepted[cell] = {"cell": cell, "pass": row["pass"], "qualification": qualification,
+                issues.add("certutil_evidence_rejected" if certutil else "driver_evidence_rejected")
+            if projection is None or not exact:
+                passed, qualification = False, "failed"
+        accepted[cell] = {"cell": cell, "pass": passed, "qualification": qualification,
                           "evidence": projection}
     if set(accepted) != set(CELLS):
         issues.add("missing_cells")
@@ -187,6 +195,7 @@ def main():
     cli.add_argument("harness_exit", type=int, choices=range(256), metavar="HARNESS_EXIT")
     for field in ("source_sha", "observer_sha256", "discover_sha256", "host_kernel", "nss_version"):
         cli.add_argument(field)
+    cli.add_argument("softokn_path", type=Path)
     args = cli.parse_args()
     meta = (
         ("source_sha", args.source_sha, r"[0-9a-f]{40}"),
@@ -195,7 +204,7 @@ def main():
         ("host_kernel", args.host_kernel, r"[A-Za-z0-9._+~-]{1,120}"),
         ("nss_version", args.nss_version, r"[A-Za-z0-9._:+~-]{1,120}"),
     )
-    receipt = inspect(args.out, args.harness_exit, meta)
+    receipt = inspect(args.out, args.harness_exit, meta, args.softokn_path)
     print(json.dumps(receipt, sort_keys=True))
     return 0 if receipt["qualified"] else 1
 

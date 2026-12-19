@@ -2323,6 +2323,11 @@ jobs:
           observer_sha=$(sha256sum "$in/p11scope" | cut -d' ' -f1)
           discover_sha=$(sha256sum "$in/p11scope-discover" | cut -d' ' -f1)
           nss_version=$(dpkg-query -W -f='${Version}' libnss3)
+          softokn=$(dpkg-query -L libnss3 | awk '/\/libsoftokn3\.so$/ { print }')
+          if [[ "$softokn" == *$'\n'* || ! -f "$softokn" ]]; then
+            echo '::error::Expected one Ubuntu NSS Softoken module.'
+            exit 1
+          fi
           private=$(mktemp -d "$RUNNER_TEMP/nss-fips.XXXXXXXX")
           trap 'sudo -n rm -rf -- "$private"' EXIT
           trap 'exit 130' INT
@@ -2337,7 +2342,7 @@ jobs:
               >"$private/harness.log" 2>&1 || rc=$?
           fi
           sudo -n python3 -I scripts/ci/fips-ci-receipt.py "$private/out" "$rc" \
-            "$GITHUB_SHA" "$observer_sha" "$discover_sha" "$(uname -r)" "$nss_version" \
+            "$GITHUB_SHA" "$observer_sha" "$discover_sha" "$(uname -r)" "$nss_version" "$softokn" \
             >"$RUNNER_TEMP/nss-fips-receipt.json" || {
               echo '::error::NSS FIPS host observation did not qualify; see the safe receipt.'
               exit 1

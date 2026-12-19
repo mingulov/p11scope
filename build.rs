@@ -340,6 +340,9 @@ fn main() {
     println!("cargo:rerun-if-env-changed=P11SCOPE_JOURNAL_PROOF");
     println!("cargo:rerun-if-env-changed=P11SCOPE_JOURNAL");
     println!("cargo:rerun-if-env-changed=P11SCOPE_LOADER_GATE");
+    println!("cargo:rerun-if-env-changed=P11SCOPE_BPF_STAGE_ROOT");
+    println!("cargo:rerun-if-env-changed=CARGO_HOME");
+    println!("cargo:rerun-if-env-changed=HOME");
     println!("cargo:rerun-if-env-changed=P11SCOPE_BIRTH_MARKER");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_UNSAFE_UNVALIDATED_METADATA");
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_WIDE_DETAILED_2112");
@@ -1007,9 +1010,11 @@ fn build_variant_with_proof(
         append_flag("--cfg=p11scope_loader_gate");
     }
     // Host-absolute paths must not leak into the BPF objects: remap the
-    // staged sources, the checkout, the cargo home (registry sources),
-    // and the rustup home (toolchain sources) out of embedded paths.
-    for (from, to) in bpf_stage::remap_prefixes(&bpf_stage, &manifest_dir) {
+    // staged sources, the checkout, the cargo home (registry sources)
+    // and the actual inner toolchain sysroot out of embedded paths.
+    for (from, to) in bpf_stage::remap_prefixes(&bpf_stage, &manifest_dir)
+        .unwrap_or_else(|error| panic!("BPF remap prefixes: {error}"))
+    {
         append_flag("--remap-path-prefix");
         append_flag(&format!("{from}={to}"));
     }

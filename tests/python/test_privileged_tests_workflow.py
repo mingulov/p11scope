@@ -4474,5 +4474,128 @@ class CellOutputHandbackTests(unittest.TestCase):
                                  "the verdict still stops at the cell rc")
 
 
+class HostedFipsTests(unittest.TestCase):
+    CELLS = ("fips-fc-single", "fips-c-single", "fips-internal-split", "fips-certutil")
+    PRIVATE = "DO_NOT_PUBLISH_THIS_VALUE"
+
+    def test_existing_browser_job_runs_fips_only_for_full_and_uploads_one_receipt(self):
+        import yaml
+        spec = yaml.safe_load((ROOT / ".github/workflows/privileged-tests.yml").read_text())
+        job = spec["jobs"]["browser-cells"]
+        self.assertEqual((job["needs"], job["runs-on"]), ("release-build", "ubuntu-26.04"))
+        self.assertEqual(job["if"], "github.event_name != 'schedule'")
+        steps = {step.get("name"): step for step in job["steps"] if "name" in step}
+        self.assertIn("Qualify NSS FIPS observation on this host", steps)
+        fips = steps["Qualify NSS FIPS observation on this host"]
+        self.assertEqual(fips["id"], "nss_fips")
+        self.assertTrue(fips["continue-on-error"], "Playwright must still run after a FIPS failure")
+        self.assertIn("github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/dev/v')", fips["if"])
+        self.assertIn("github.event_name != 'workflow_dispatch' || inputs.pkcs11_check_full", fips["if"])
+        self.assertLess(list(steps).index(fips["name"]), list(steps).index("Install pinned Playwright and its browsers"))
+        body = fips["run"]
+        self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', body)
+        self.assertIn('sha256sum --status --check SHA256SUMS', body)
+        self.assertIn('scripts/fips-double-count-cell.sh "$in/p11scope" "$private/out"', body)
+        self.assertIn('>"$private/harness.log" 2>&1', body)
+        self.assertNotIn('cat "$private/', body)
+        upload = steps["Upload the safe FIPS receipt"]
+        self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/nss-fips-receipt.json")
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+        require = steps["Reject an unqualified NSS FIPS result"]
+        self.assertIn("steps.nss_fips.outcome != 'success'", require["if"])
+        self.assertIn("inputs.pkcs11_check_full", require["if"])
+        self.assertIn("exit 1", require["run"])
+
+    def receipt(self, change=None, harness_rc=0, bad_meta=False):
+        with tempfile.TemporaryDirectory(prefix="p11-fips-ci-") as temp:
+            out = Path(temp)
+            (out / "work").mkdir()
+            rows = [{"cell": cell, "pass": True, "qualification": "qualified", "detail": self.PRIVATE}
+                    for cell in self.CELLS]
+            for cell in self.CELLS:
+                value = {"evidence": {"completeness": "PARTIAL", "vendor_interfaces": 3,
+                                      "discovery_conflicts": 1, "coverage_retired_slots": 0,
+                                      "learned_proof_gaps": 0,
+                                      "gap_classes": {
+                                          "observation": {"status": "lossy", "causes": ["vendor_interfaces"]},
+                                          "attribution": {"status": "withheld", "causes": ["discovery_conflicts", "semantic_unverified_slots"]},
+                                          "semantics": {"status": "complete", "causes": []},
+                                          "settlement": "proven", "open_calls": 0},
+                                      "loader_discovery": {"hits": 2, self.PRIVATE: 3},
+                                      "discovery": [{"path": self.PRIVATE, "unobserved_windows": [
+                                          {"reason": "pre_attach"}]}]}}
+                (out / "work" / f"{cell}.json").write_text(json.dumps(value), encoding="utf-8")
+            lines = [json.dumps(row) for row in rows] if change is None else change(rows, out)
+            (out / "results.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            return subprocess.run([sys.executable, "-I", str(ROOT / "scripts/ci/fips-ci-receipt.py"),
+                                   str(out), str(harness_rc), "a" * 40, "b" * 64, "c" * 64,
+                                   self.PRIVATE + " untrusted" if bad_meta else "6.17.0-1024-azure", "2:3.119-1ubuntu1"],
+                                  capture_output=True, text=True, timeout=20)
+
+    def test_fips_receipt_collects_only_known_public_fields(self):
+        run = self.receipt()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertNotIn(self.PRIVATE, run.stdout + run.stderr)
+        result = json.loads(run.stdout)
+        self.assertTrue(result["qualified"])
+        self.assertEqual({row["cell"] for row in result["cells"]}, set(self.CELLS))
+        evidence = result["cells"][1]["evidence"]
+        self.assertEqual(evidence["observation_causes"], ["vendor_interfaces"])
+        self.assertEqual(evidence["window_reasons"], ["pre_attach"])
+        self.assertEqual(evidence["loader"]["hits"], 2)
+
+    def test_driver_report_contradicts_green_rows_but_retains_safe_diagnostics(self):
+        def different_report(rows, out):
+            target = out / "work/fips-c-single.json"
+            report = json.loads(target.read_text())
+            evidence = report["evidence"]
+            evidence["gap_classes"]["observation"]["causes"].extend(
+                ["loader_discovery", "skipped", self.PRIVATE])
+            evidence["discovery"][0]["unobserved_windows"].append({"reason": self.PRIVATE})
+            evidence["skipped"] = [{"name": "C_GetInfo", "reason": "function entry unavailable"},
+                                   {"name": "C_GetInfo", "reason": self.PRIVATE}]
+            evidence["loader_discovery"].update(benign_hits=2, state_read_failures=0,
+                                               dlopen_timing={"known_pre_relocation": 1,
+                                                              self.PRIVATE: 4})
+            target.write_text(json.dumps(report), encoding="utf-8")
+            return [json.dumps(row) for row in rows]
+
+        run = self.receipt(different_report)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertNotIn(self.PRIVATE, run.stdout + run.stderr)
+        result = json.loads(run.stdout)
+        self.assertIn("driver_evidence_rejected", result["issues"])
+        self.assertFalse(result["qualified"])
+        evidence = result["cells"][1]["evidence"]
+        self.assertEqual(evidence["observation_causes"], ["loader_discovery", "skipped", "vendor_interfaces"])
+        self.assertEqual(evidence["unrecognized_observation_causes"], 1)
+        self.assertEqual(evidence["unrecognized_window_reasons"], 1)
+        self.assertEqual(evidence["skip_reasons"], {"function entry unavailable": 1})
+        self.assertEqual(evidence["unrecognized_skip_rows"], 1)
+        self.assertEqual(evidence["loader"]["benign_hits"], 2)
+        self.assertEqual(evidence["loader"]["state_read_failures"], 0)
+        self.assertEqual(evidence["loader"]["dlopen_timing"], {"known_pre_relocation": 1})
+
+    def test_fips_receipt_fails_closed_without_echoing_untrusted_details(self):
+        rows = lambda values: [json.dumps(row) for row in values]
+        for change, code, bad_meta in (
+                (None, 77, False), (None, 1, False), (None, 0, True),
+                (lambda r, d: rows(r[:-1]), 0, False),
+                (lambda r, d: rows([r[0], *r]), 0, False),
+                (lambda r, d: rows([*r[:3], dict(r[-1], cell=self.PRIVATE)]), 0, False),
+                (lambda r, d: rows([*r[:3], dict(r[-1], **{"pass": 1})]), 0, False),
+                (lambda r, d: rows([*r[:3], dict(r[-1], **{"pass": False})]), 0, False),
+                (lambda r, d: rows([*r[:3], dict(r[-1], qualification="nonqualifying")]), 0, False),
+                (lambda r, d: [*rows(r[:3]), rows(r[-1:])[0][:-1] + ', "cell":"fips-certutil"}'], 0, False),
+                (lambda r, d: [*rows(r[:3]), '{not json'], 0, False),
+                (lambda r, d: ((d / "work/fips-certutil.json").unlink(), rows(r))[1], 0, False),
+        ):
+            with self.subTest(change=change, harness_rc=code, bad_meta=bad_meta):
+                run = self.receipt(change, code, bad_meta)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertFalse(json.loads(run.stdout)["qualified"])
+                self.assertNotIn(self.PRIVATE, run.stdout + run.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -991,7 +991,7 @@ jobs:
           UNRUN: scripts/capture-stopped-canary.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
           UNRUN: scripts/check-canary-evidence.py (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
           UNRUN: scripts/dump-owned-bpf-maps.py (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
-          UNRUN: scripts/fips-double-count-cell.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
+          UNRUN: scripts/fips-double-count-cell.sh (not run by ordinary CI; hosted full browser-cells checks NSS FIPS on its own kernel; no 6.6 guest claim)
           UNRUN: scripts/k8s-profile-entry.sh (privileged/container lane body UNRUN hosted; only its unprivileged self-test runs in this job; local run needs owner approval)
           UNRUN: scripts/kubernetes-runtime.py (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)
           UNRUN: scripts/qualify-inventory-c1b.sh (privileged/container lane body UNRUN hosted; no self-test; local run needs owner approval)

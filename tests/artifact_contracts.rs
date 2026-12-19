@@ -31660,9 +31660,15 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
         } else {
             "no self-test"
         };
-        let expected_line = format!(
-            "UNRUN: {path} (privileged/container lane body UNRUN hosted; {note}; local run needs owner approval)"
-        );
+        let expected_line = if path == "scripts/fips-double-count-cell.sh" {
+            format!(
+                "UNRUN: {path} (not run by ordinary CI; hosted full browser-cells checks NSS FIPS on its own kernel; no 6.6 guest claim)"
+            )
+        } else {
+            format!(
+                "UNRUN: {path} (privileged/container lane body UNRUN hosted; {note}; local run needs owner approval)"
+            )
+        };
         assert!(
             block_lines.contains(&expected_line.as_str()),
             "missing verbatim lane line: {expected_line}"

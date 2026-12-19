@@ -272,6 +272,20 @@ class FastLaneTests(unittest.TestCase):
     def test_split_proof_covers_split_and_task(self):
         self.assertEqual(check_branches("split-proof.yml", SPLIT_PUSH_BRANCHES), [])
 
+    def test_split_movecheck_uses_full_history_without_a_branch_fetch(self):
+        steps = load("split-proof.yml")["jobs"]["movecheck"]["steps"]
+        checkouts = [step for step in steps
+                     if step.get("uses", "").startswith("actions/checkout@")]
+        self.assertEqual(len(checkouts), 1)
+        self.assertEqual(checkouts[0]["with"].get("fetch-depth"), 0)
+        proof = [step for step in steps
+                 if step.get("run") == "scripts/ci/split-proof.sh movecheck"]
+        self.assertEqual(len(proof), 1)
+        self.assertNotIn("if", proof[0])
+        self.assertRegex(proof[0]["env"]["SPLIT_RANGE_PIN"], r"^[0-9a-f]{64}$")
+        for step in steps:
+            self.assertNotRegex(step.get("run", ""), r"\bgit\s+fetch\b")
+
     def test_package_preview_has_no_push_trigger(self):
         self.assertEqual(check_no_push("package-preview.yml"), [])
 

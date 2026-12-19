@@ -13,6 +13,7 @@
 //! layeredges layers --tree DIR --ratchet FILE
 //! layeredges layers --tree DIR --ratchet FILE --emit
 //! layeredges hot --tree DIR --ratchet FILE
+//! layeredges hot --tree DIR --ratchet FILE --emit
 //! ```
 
 use std::path::PathBuf;
@@ -108,10 +109,13 @@ fn cmd_hot(args: &[String]) -> i32 {
         }
     };
     if opts.emit {
-        // No emit mode for the hot path: the file list is curated, and
-        // counts are read off the same scan the test runs.
-        usage();
-        return fail("hot", "hot has no --emit: the file list is curated");
+        return match hotpath::emit(&opts.tree, &opts.ratchet) {
+            Ok(text) => {
+                print!("{text}");
+                0
+            }
+            Err(e) => fail("hot", &e.to_string()),
+        };
     }
     match hotpath::check(&opts.tree, &opts.ratchet) {
         Ok(records) => verdict(&records),
@@ -147,4 +151,5 @@ fn usage() {
     eprintln!("  layeredges layers --tree DIR --ratchet FILE");
     eprintln!("  layeredges layers --tree DIR --ratchet FILE --emit");
     eprintln!("  layeredges hot --tree DIR --ratchet FILE");
+    eprintln!("  layeredges hot --tree DIR --ratchet FILE --emit");
 }

@@ -1,29 +1,38 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-# Hot-path file set and dyn/generic ratchet (plan row E4; lane 81-T3).
+# Hot-path file set and dyn/generic ratchet (plan row E4; lane 81-T3,
+# round 2 design: declared hot set + fail-closed name reachability).
 #
-# The file set is DERIVED, not curated: starting at the account_drain
-# per-event loops (the seeds below), the checker follows the call graph
-# (module-tree-precise paths, unique bare names, self-receiver impl
-# lookup, nominal-type assoc lookup) and every reached file must be listed
-# here. A reached-but-unlisted file is red; a listed justification that is
-# no longer reached is red. Each row names the per-event functions that
-# justify its listing. Test code (`#[cfg(test)]`/`#[test]` items and
-# test-only modules) is excluded from counts and from the graph.
+# The files table DECLARES the per-event file set. It lists the files of
+# the per-event modules explicitly, including `src/sink.rs` (the bounded
+# stdout sink every emitted trace line goes through) and `src/output.rs`
+# (the document writer behind it), which a static call graph cannot reach
+# through `dyn Write`. Each row pins the `dyn` and generic-parameter counts
+# of the whole file, EXACTLY: growth is red; shrinkage is red with a
+# suggestion to lower the record. Counting is over-approximate: only
+# `#[test]`, `#[cfg(test)]`, `#[cfg(all(test, ..))]` and
+# `#[cfg(any(<test-only>..))]` items, members, fields, variants and `let`s
+# are excluded; `impl Trait` types count as generics; `any(test, x)` and
+# `not(test)` count.
 #
-# `dyn` counts `dyn Trait` type sites; `generics` counts generic parameters
-# on items; `impl Trait` in argument position counts as neither (see
-# `crates/devtools/layeredges` docs).
+# Reachability (no type resolution): from the seeds below, every
+# identifier a reached function body mentions (path segments, method names,
+# function values, identifiers in macro token streams) reaches EVERY
+# non-test function of that name anywhere in the crate. Reached functions
+# inside the declared files are walked in turn; a reached function in a
+# file outside them is a collision. Over-reaching is expected: names such
+# as `new`, `label` or `run` are defined all over the crate. The
+# pre-existing collisions are therefore recorded exactly in the collisions
+# table as `name = <number of non-hot files defining it>`. A mentioned name
+# with no entry is red and names its files; a count that rises or falls is
+# red; an entry no hot function mentions any more is red. The table is the
+# reviewed baseline of accepted name collisions, not a proof that no
+# per-event function hides behind a collision.
 #
-# Deliberately NOT listed (derivation finds no per-event call into them):
-# `src/sink.rs` and `src/output.rs` sit behind `dyn Write` dispatch on the
-# emit path; `src/ring_accounting.rs` is called from the discovery engine,
-# not the drain loops; `src/semantic_capture.rs` is called from capture
-# setup, not the drain loops; `src/render.rs` is dashboard presentation.
+# Regenerate both tables with `layeredges hot --tree . --ratchet
+# architecture/hot-path.toml --emit` after an intentional change.
 #
-# Ratchet semantics (mode = "ratchet"; deny arrives with 85-D1). The
-# ratchet is EXACT: every recorded count must equal the observed count.
-# Growth is red; shrinkage is red with a suggestion to lower the record.
+# Ratchet semantics (mode = "ratchet"; deny arrives with 85-D1).
 
 mode = "ratchet"
 
@@ -36,26 +45,662 @@ seeds = [
 ]
 
 [files]
-"src/attach/clock.rs" = { dyn = 0, generics = 0, calls = ["monotonic_ns"] }
-"src/attach/detailed_identity.rs" = { dyn = 2, generics = 2, calls = ["matches_discovery", "wire_trace_consumers"] }
-"src/attach/reexec_diagnostic.rs" = { dyn = 0, generics = 2, calls = ["trace_observation"] }
-"src/attach/session.rs" = { dyn = 0, generics = 6, calls = ["event_drain", "producers_detached", "ensure_events_consumer", "event_drain_with_object_table"] }
-"src/attach/snapshot.rs" = { dyn = 0, generics = 12, calls = ["freeze_object_decode_table", "object_transport_rows_with"] }
-"src/events.rs" = { dyn = 0, generics = 22, calls = ["poll_quantum", "poll_events_to_position", "decode_transport_record", "decode_record", "decode_exact", "take_malformed_delta", "domain_id", "event_drain_positions"] }
-"src/history.rs" = { dyn = 0, generics = 0, calls = ["mark_call", "mark_root", "check_root", "push_exit_call_tally"] }
-"src/mechanism_names.rs" = { dyn = 0, generics = 0, calls = ["mechanism_name", "official_mechanism_name"] }
-"src/process.rs" = { dyn = 8, generics = 16, calls = ["check_root_event", "admit_history", "history_birth", "history_call", "history_root"] }
-"src/render/json.rs" = { dyn = 0, generics = 9, calls = ["param_combo_json"] }
-"src/render/verdict.rs" = { dyn = 0, generics = 0, calls = ["escape_controls"] }
-"src/run/account_display.rs" = { dyn = 5, generics = 9, calls = ["emit_bounded_trace_event", "emit_trace_line", "select_and_drain_events", "write_stdout"] }
-"src/run/account_drain.rs" = { dyn = 3, generics = 23, calls = ["drain_profile_events", "drain_profile_events_to_position", "drain_trace_events", "drain_trace_events_to_position", "drain_trace_events_from_with_identities", "reduce_profile_event", "reduce_trace_event_with_identities", "retire_due_exits"] }
-"src/run/account_metrics.rs" = { dyn = 0, generics = 26, calls = ["identify_tracked", "stash_pseudonym_counter", "reseed_reopened_pseudonym"] }
-"src/run/account_sched.rs" = { dyn = 0, generics = 1, calls = ["note_drain_at", "note_live_drain", "note_terminal_drain", "add_phase", "span_stage"] }
-"src/run/account_tick.rs" = { dyn = 1, generics = 2, calls = ["tick", "poll_ready"] }
-"src/run/child.rs" = { dyn = 0, generics = 0, calls = ["observe_fork"] }
-"src/scope.rs" = { dyn = 0, generics = 1, calls = ["label"] }
-"src/semantics.rs" = { dyn = 1, generics = 0, calls = ["observe_process", "fork_process", "retire_processes"] }
-"src/timing.rs" = { dyn = 0, generics = 0, calls = ["observe_ms"] }
-"src/trace.rs" = { dyn = 0, generics = 1, calls = ["on_event_process_with_executable", "on_rejected_history", "count_raw_call", "format_line_with_executable", "format_line_with_owned", "line_pseudonym", "qualified_function"] }
-"src/trace_identity.rs" = { dyn = 0, generics = 2, calls = ["unknown"] }
-"src/vendor_mechanisms.rs" = { dyn = 0, generics = 0, calls = ["vendor_mechanism_name", "name_in_table"] }
+"src/attach/clock.rs" = { dyn = 0, generics = 0 }
+"src/attach/detailed_identity.rs" = { dyn = 0, generics = 10 }
+"src/attach/reexec_diagnostic.rs" = { dyn = 0, generics = 3 }
+"src/attach/session.rs" = { dyn = 0, generics = 20 }
+"src/attach/snapshot.rs" = { dyn = 0, generics = 31 }
+"src/cgroup_stop_acceptance.rs" = { dyn = 0, generics = 1 }
+"src/events.rs" = { dyn = 0, generics = 43 }
+"src/history.rs" = { dyn = 0, generics = 1 }
+"src/key_operation_projection.rs" = { dyn = 1, generics = 0 }
+"src/mechanism_names.rs" = { dyn = 0, generics = 0 }
+"src/output.rs" = { dyn = 8, generics = 5 }
+"src/process.rs" = { dyn = 6, generics = 42 }
+"src/process/cgroup_context.rs" = { dyn = 0, generics = 2 }
+"src/process/leader_exit.rs" = { dyn = 0, generics = 3 }
+"src/process/metered_io.rs" = { dyn = 14, generics = 4 }
+"src/process/view_filesystem.rs" = { dyn = 5, generics = 13 }
+"src/render/json.rs" = { dyn = 0, generics = 9 }
+"src/render/verdict.rs" = { dyn = 0, generics = 1 }
+"src/ring_accounting.rs" = { dyn = 0, generics = 0 }
+"src/run/account_display.rs" = { dyn = 5, generics = 12 }
+"src/run/account_drain.rs" = { dyn = 3, generics = 26 }
+"src/run/account_metrics.rs" = { dyn = 0, generics = 38 }
+"src/run/account_quiesce.rs" = { dyn = 1, generics = 21 }
+"src/run/account_sched.rs" = { dyn = 0, generics = 1 }
+"src/run/account_tick.rs" = { dyn = 1, generics = 15 }
+"src/run/capture_profile.rs" = { dyn = 0, generics = 1 }
+"src/run/capture_trace.rs" = { dyn = 0, generics = 0 }
+"src/run/child.rs" = { dyn = 0, generics = 5 }
+"src/scope.rs" = { dyn = 0, generics = 5 }
+"src/semantic_capture.rs" = { dyn = 4, generics = 45 }
+"src/semantics.rs" = { dyn = 1, generics = 3 }
+"src/semantics_edge.rs" = { dyn = 0, generics = 28 }
+"src/semantics_edge/resources.rs" = { dyn = 0, generics = 4 }
+"src/semantics_key_use.rs" = { dyn = 0, generics = 14 }
+"src/semantics_objects.rs" = { dyn = 0, generics = 3 }
+"src/semantics_objects/credit.rs" = { dyn = 0, generics = 2 }
+"src/semantics_objects/joint_driver.rs" = { dyn = 4, generics = 33 }
+"src/semantics_objects/journal.rs" = { dyn = 0, generics = 0 }
+"src/semantics_objects/journal/adapter.rs" = { dyn = 0, generics = 4 }
+"src/semantics_objects/journal/audit.rs" = { dyn = 0, generics = 2 }
+"src/semantics_objects/journal/births.rs" = { dyn = 0, generics = 0 }
+"src/semantics_objects/journal/ingest.rs" = { dyn = 0, generics = 3 }
+"src/semantics_objects/journal/joint_audit.rs" = { dyn = 0, generics = 19 }
+"src/semantics_objects/journal/leaves.rs" = { dyn = 0, generics = 3 }
+"src/semantics_objects/journal/ledger.rs" = { dyn = 0, generics = 0 }
+"src/semantics_objects/journal/reservations.rs" = { dyn = 0, generics = 8 }
+"src/semantics_objects/journal/seal.rs" = { dyn = 0, generics = 6 }
+"src/semantics_objects/journal/seal_inputs.rs" = { dyn = 0, generics = 7 }
+"src/semantics_objects/journal/seal_replay.rs" = { dyn = 0, generics = 4 }
+"src/semantics_objects/journal/settle.rs" = { dyn = 0, generics = 2 }
+"src/semantics_objects/journal/taint.rs" = { dyn = 0, generics = 1 }
+"src/semantics_objects/recovery_cursor.rs" = { dyn = 0, generics = 1 }
+"src/semantics_objects/state.rs" = { dyn = 0, generics = 5 }
+"src/semantics_objects/state/leaves.rs" = { dyn = 0, generics = 2 }
+"src/sink.rs" = { dyn = 5, generics = 7 }
+"src/timing.rs" = { dyn = 0, generics = 0 }
+"src/trace.rs" = { dyn = 0, generics = 1 }
+"src/trace_identity.rs" = { dyn = 0, generics = 2 }
+"src/vendor_mechanisms.rs" = { dyn = 0, generics = 0 }
+
+[collisions]
+abandon = 3
+abandoned = 1
+abi_for = 1
+absorb = 3
+accepted = 1
+account = 1
+acknowledges = 1
+acquire = 5
+activate = 5
+active = 1
+adapter = 1
+add = 4
+admission_policy = 1
+admit = 8
+after = 1
+agrees = 1
+allocate = 2
+allocation_bytes = 2
+allowed_io = 2
+allows_count_only_armed = 1
+allows_handoff = 1
+allows_track_short_lived = 1
+applied = 1
+arc_bytes = 1
+array = 1
+as_bytes = 1
+as_deref = 1
+as_mut_ptr = 1
+as_ptr = 1
+as_ref = 2
+as_str = 2
+at = 2
+attach = 2
+attach_generation = 1
+attach_lifecycle_program = 1
+attach_path_for = 1
+attach_targets = 2
+attachment = 1
+attempt = 1
+attempted = 1
+audit = 3
+audit_image_continuity = 1
+authorization = 1
+backend = 2
+backlog = 1
+base = 1
+basename = 2
+batch = 1
+begin = 3
+begin_read = 1
+begin_scan_pass = 1
+binding = 1
+birth = 1
+birth_sighting_may_offer = 1
+bit = 1
+bits = 1
+bootstrap = 2
+bounded = 1
+btf = 2
+budget = 4
+budgets = 1
+budgets_json = 1
+bump = 2
+bytes = 5
+bytes_read = 1
+caller = 6
+cancelled = 1
+cancelled_by = 1
+candidate = 2
+cap = 2
+capacity = 1
+capacity_blocked = 1
+capture = 6
+captured = 1
+catalog = 1
+category = 1
+cause = 1
+cell = 1
+census = 2
+cgroup = 1
+changed = 1
+charge = 5
+check = 12
+check_deadline_now = 2
+check_unchanged = 4
+checked = 2
+checked_counter_flavor = 1
+checked_embedded_flavor = 1
+checked_journal_flavor = 1
+claim = 1
+claim_handoff = 1
+claims = 1
+clamp = 1
+class = 3
+classify = 5
+classify_size = 1
+cleanup = 3
+clear = 4
+clone = 5
+close = 7
+closed = 1
+code = 5
+collect = 2
+collected_origin = 1
+combine_finish_errors = 1
+complete = 9
+completed = 2
+config = 1
+config_bit = 1
+conflict = 1
+consumed = 2
+contains = 6
+contains_key = 2
+context = 2
+control = 1
+cookie = 3
+count = 3
+counter = 1
+counter_collection = 1
+counter_mode = 1
+counters = 6
+counts = 1
+coverage = 1
+create = 2
+current = 4
+current_instances = 1
+current_partition_matches = 1
+cursor = 2
+custody = 1
+deadline = 1
+deadline_open_at = 1
+decided = 1
+default = 30
+deferred = 1
+delta = 1
+dequeue = 2
+descriptor = 1
+detach = 2
+detach_registered_link = 1
+detail = 4
+diagnostic = 1
+directory = 1
+discovery = 3
+discovery_dequeue = 2
+disposition = 1
+domain = 12
+drained = 1
+drop = 32
+due = 2
+dynamic_multi_links = 1
+ebpf = 2
+effective_deadline_ns = 2
+effective_semantics = 1
+emit = 3
+empty = 11
+enabled = 6
+end = 2
+endpoint = 3
+endpoints = 1
+entries = 2
+entry = 1
+epochs = 1
+established_kind = 1
+established_type_kind = 1
+event = 1
+events_id = 1
+evicted = 1
+evidence = 2
+evidence_start_entries = 1
+evidence_tag_for_category = 1
+evidence_value = 1
+examined = 1
+excluded = 1
+exec_id = 1
+exhausted = 1
+existing = 1
+exit_code = 2
+exited = 1
+expected_programs = 1
+expire_image = 1
+expired = 1
+extend = 3
+external_read = 1
+facts = 2
+fail_image_coverage = 1
+fail_quantum_coverage = 1
+failed = 2
+failure = 3
+families_compatible = 1
+family_value = 1
+fault = 2
+fault_epoch = 3
+fd = 1
+fence = 2
+field = 1
+file = 2
+file_slot = 1
+finish = 13
+finish_observation_natural_exit = 1
+finish_owned_selection_coverage = 1
+flush = 3
+fold = 2
+for_session = 1
+format_handoff_note = 1
+format_line = 1
+frame = 3
+freeze_map = 1
+fresh = 2
+from = 12
+from_fd = 1
+from_map_fd = 1
+from_metadata = 1
+function_id = 1
+gaps = 2
+gaps_suppressed = 1
+gate = 1
+generation = 12
+get = 10
+get_mut = 3
+groups = 1
+has_slot_link = 2
+hash = 1
+health = 3
+held = 1
+held_bytes = 1
+hints = 1
+history = 2
+hold = 4
+hook = 1
+hook_miss_totals = 1
+host = 1
+host_stats_slots = 1
+id = 5
+identity = 6
+identity_gate_required = 1
+image = 6
+images = 1
+in_flight = 2
+incarnation = 1
+index = 5
+infer_family = 1
+initial_settlement_probe_with = 1
+insert = 4
+insert_exit_rescan_counts = 1
+internal = 1
+interrupted = 1
+into_inner = 2
+into_iter = 2
+into_parts = 4
+invalidate = 7
+is_active = 1
+is_aes_kw_family = 1
+is_aggregate = 1
+is_empty = 12
+is_fd_exhaustion = 1
+is_image_retired = 1
+is_live = 3
+is_standard_layout_slot = 1
+is_stopped = 1
+issue = 1
+iter = 3
+join = 1
+journal_binding = 1
+journal_load_programs = 1
+journal_tag = 1
+json = 3
+keep = 1
+kernel_multi_pid_filter = 1
+key = 3
+keys = 1
+kind = 2
+label = 31
+label_of = 1
+layout = 1
+ledger = 1
+legacy_collection = 1
+len = 9
+lifecycle = 1
+limit = 4
+limits = 3
+line = 2
+lines = 2
+link = 1
+live = 3
+load = 2
+load_bootstrap = 1
+load_capture_object_bytes_with_images = 1
+loads_with_multi_flag = 1
+locator = 1
+lock = 1
+longest = 1
+lookup = 1
+lost = 2
+map = 1
+map_counter_start_error = 1
+map_metadata = 1
+mapped = 1
+maps = 1
+mark = 2
+mark_lost = 1
+marker_never_seen = 1
+matches = 9
+matches_domain = 1
+matches_producers = 2
+max_opt = 1
+measure = 1
+mechanism = 1
+member = 2
+merge = 7
+message = 1
+metadata = 1
+mint = 6
+mode = 4
+module = 7
+module_of_slot = 1
+monotonic_ns = 1
+mount_table_read_reason = 1
+multi_functional_probe = 1
+name = 4
+names = 1
+namespace = 1
+native_domain = 1
+new = 96
+next = 4
+next_after = 1
+node = 1
+note = 7
+note_birth_offer = 1
+note_gap = 2
+note_hook_miss_era = 1
+note_io_refusal = 2
+note_lacking = 1
+note_minted = 1
+note_owned_target_reaped = 1
+note_proven_absence = 1
+note_routed_call = 1
+note_run_tree_gap = 1
+note_storage_null = 1
+now = 2
+now_ns = 3
+numbering = 2
+numbering_agrees = 1
+object = 1
+object_descriptor = 1
+observe = 7
+observe_call = 1
+observe_empty = 1
+observe_failure = 1
+observe_malformed = 1
+observe_record = 2
+observed = 1
+observer = 2
+of = 12
+offered = 1
+old = 1
+one = 1
+open = 9
+open_proc_dir = 1
+ordered = 1
+original = 4
+original_exited = 2
+originals = 1
+outcome = 2
+outcomes = 1
+owner_limit_from_start = 1
+owns = 1
+pair = 2
+pairs = 1
+parent = 1
+parent_pid = 1
+parse = 2
+path = 4
+pause_failure = 1
+peak = 1
+peek = 1
+peeked = 1
+pending = 2
+phase = 1
+pid = 6
+pid_lifecycle_tap_for = 1
+pid_witness_expected = 1
+pidfd = 1
+pin = 2
+pinned = 3
+pins = 1
+plan = 3
+policy = 3
+poll = 7
+pool = 1
+pop = 1
+pop_first = 1
+population = 1
+position = 1
+positions = 1
+pre_start = 1
+preflight = 3
+preparation = 1
+prepare = 15
+prepare_identity = 1
+prepare_journal_marker_control = 1
+prepare_maps = 1
+prepare_marker_control = 1
+presented_label = 1
+probe = 2
+process_creation_capture_enabled = 1
+producers = 1
+production = 1
+program_array_id = 1
+progress = 2
+provider = 2
+ptr_eq = 1
+publish = 3
+publish_journal_classes = 1
+push = 4
+queue = 1
+quiesced = 1
+raise_fault = 1
+raised = 1
+range = 1
+rank = 2
+read = 11
+read_at = 1
+read_bounded = 2
+read_map_metadata = 1
+read_mountinfo = 1
+read_mountinfo_resumable = 1
+ready = 2
+ready_for_audit = 1
+reason = 12
+record = 10
+record_call = 1
+record_io = 4
+record_settlement_result = 1
+records = 2
+reexec_diagnostic = 1
+refresh_with = 1
+refusal = 2
+refusal_error = 2
+refuse = 2
+refuse_exhaustion = 1
+refuse_image_pending = 1
+refused = 6
+register = 1
+registry = 1
+release = 3
+release_member_stops = 1
+remaining = 3
+remove = 4
+removed = 1
+render = 4
+replace = 1
+report = 4
+reports = 1
+request_stop = 2
+requested_bytes = 2
+require_multi_capable_host = 1
+required = 2
+reserve = 11
+reserved = 1
+reserver = 1
+resolve = 8
+result = 1
+resume = 1
+retain = 4
+retained_target = 1
+retire = 4
+retire_image = 1
+retire_task = 1
+retired = 2
+retry_reap_with = 1
+revision = 2
+root = 2
+route = 1
+router = 1
+row = 1
+rows = 2
+run = 10
+same_allocation = 1
+same_object_as = 1
+same_observer = 1
+same_size = 1
+sample = 3
+sampled = 1
+scan = 1
+scan_image = 1
+scope = 2
+scope_pid = 1
+scoped = 2
+seal = 2
+select = 1
+select_session_backend = 1
+selected = 3
+selector = 1
+send = 1
+sequence = 1
+session = 2
+set = 1
+settle_after_signal = 1
+settle_observer_end_without_kill = 1
+shape = 2
+shared = 1
+shed = 1
+size_compatible = 1
+size_family = 1
+skipped = 5
+slot = 1
+slots = 4
+snapshot = 11
+source = 7
+span = 1
+spend = 5
+split = 1
+stage_discovery = 1
+stage_handoff = 1
+stalled = 1
+stamp = 1
+start = 12
+start_ns = 1
+start_time = 4
+started = 1
+started_ns = 1
+stat = 3
+state = 6
+static_sides_stride_from = 1
+stats_map_slots = 1
+status = 6
+step = 7
+sticky = 1
+still_the_same = 2
+stop = 4
+stop_gate_map_data = 1
+stopped = 2
+stopped_now = 2
+storage_bound = 2
+summary = 5
+supports_pidfd_iter_selector = 1
+take = 4
+take_birth_reoffer_cooldown = 1
+take_h3_disposition = 1
+take_observation_losses = 1
+take_reload_not_excluded = 1
+tally = 1
+target = 3
+template = 1
+terminal = 4
+text = 4
+text_is_verbose = 1
+tgid = 1
+tick = 5
+tid = 1
+token = 5
+total = 3
+transition = 1
+try_charge = 2
+try_mint = 1
+try_new = 3
+try_stderr_line = 1
+unavailable = 4
+unit = 1
+unknown = 3
+unproven = 1
+unsettled_child_note = 1
+unsupported_environment_context = 1
+used = 2
+uses_unsafe_decoders = 1
+valid = 1
+validate = 8
+validate_and_load = 1
+validate_journal_inventory = 1
+validate_journal_maps = 1
+validate_map_metadata = 1
+validate_maps = 2
+validate_owner = 1
+validate_pid_start_tick_map = 1
+validate_policy_maps = 1
+validate_program_inventory = 1
+validate_program_inventory_with_roots = 1
+validate_runtime_maps = 1
+validate_slot_index = 1
+validate_stop_gate = 1
+value = 1
+values = 1
+version = 1
+view = 3
+visit = 3
+wait_ready = 1
+wants_instance_hooks = 1
+watched = 1
+window = 1
+with_detail_child_ring_bytes = 1
+with_established_curve = 1
+with_selected_detail = 1
+witness = 1
+word = 2
+work = 2
+write = 3
+write_config = 1
+zero = 1

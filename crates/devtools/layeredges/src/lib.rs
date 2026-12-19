@@ -11,32 +11,31 @@
 //!   edge is red, an edge grown past its recorded count is red, and a
 //!   recorded edge with no observation left is red (a removed edge may
 //!   lower the ratchet by editing the file).
-//! * [`hotpath`] — the hot-path file list with a `dyn` / generic-parameter
-//!   counter per file, gated by `architecture/hot-path.toml` in `ratchet`
-//!   mode: growth past the recorded count is red, a listed file missing
-//!   from the tree is red.
+//! * [`hotpath`] — the declared hot-path file set with a `dyn` /
+//!   generic-parameter counter per file, gated by
+//!   `architecture/hot-path.toml` in `ratchet` mode, plus a by-name
+//!   reachability check from the drain seeds whose pre-existing name
+//!   collisions are recorded exactly.
 //!
-//! # Counting limitations (binding for readers of the ratchets)
+//! # Design (round 2): fail closed by over-approximation
 //!
-//! * Glob imports (`use crate::foo::*`) count as one reference site for
-//!   `foo` at the `use` line. The scan does not resolve which names the
-//!   glob brings in, so later bare uses of those names are not edges.
-//! * Macro invocation paths (`foo::bar!(...)`) count as one reference site
-//!   for `foo` at the invocation. Macro token streams are opaque to `syn`
-//!   and are never descended into.
-//! * `macro_rules!` definitions are skipped: the template body names paths
-//!   that only become references where the macro expands.
-//! * A leading segment that names both an extern crate and a top-level
-//!   module counts as a module edge. No such collision exists in the app
-//!   crate today; if one appears, qualify with `crate::`.
-//! * `#[cfg]`-gated code (including `#[cfg(test)]`) is scanned like any
-//!   other code: the ratchet covers the whole tree, not one build.
-//! * Counts are reference sites (one `use` leaf, one qualified path), not
-//!   source lines.
-//! * Nested `#[path]` modules are followed from their declaring file and
-//!   keep the declaring top-level module as owner, even when the target
-//!   file lives outside `src/` (test-support sources). `include!` is not
-//!   followed: its tokens are opaque like any macro invocation.
+//! Neither check resolves Rust names. The layer counter counts every
+//! textual path mention of a top-level module (no shadowing, no alias
+//! resolution); the hot-path check treats every mentioned identifier as a
+//! call to every same-named function in the crate. Adding a real edge or a
+//! real per-event call can therefore only raise a count; over-counting is
+//! accepted and documented, a miss is not. Details and the full list of
+//! accepted over-counts are in [`scan`] and [`hotpath`] and in the header
+//! comments of the two ratchet files.
+//!
+//! Counting limitations shared by both checks:
+//!
+//! * Glob imports count once at the `use` line; macro invocation paths
+//!   count at the invocation; `macro_rules!` bodies are skipped.
+//! * Only whole `#[cfg(test)]` modules are removed from the layer count;
+//!   the hot counters skip test-only items, members, fields, variants and
+//!   `let`s (`any(test, x)` and `not(test)` count).
+//! * `include!` is not followed: its tokens are opaque like any macro.
 #![deny(missing_docs)]
 
 pub mod hotpath;

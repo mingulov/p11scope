@@ -302,8 +302,9 @@ fn bare_module_import_is_red() {
     );
 }
 
-/// Module renames count at the use site and resolve later uses:
-/// `use crate::module as alias;` plus `alias::...` uses.
+/// Class row "alias resolution" (removed): a new edge through an alias is
+/// still a new edge, because the alias needs its own `use` line, which
+/// counts once. Later `alias::...` uses are NOT counted (no alias map).
 #[test]
 fn renamed_module_import_is_red() {
     let tree = ScratchTree::named(
@@ -323,7 +324,7 @@ fn renamed_module_import_is_red() {
         vec![LayerRecord::NewEdge {
             from: "low".to_string(),
             to: "high".to_string(),
-            count: 3,
+            count: 1,
             direction: Direction::Up,
         }]
     );
@@ -483,7 +484,8 @@ modules = ["foo", "root"]
 
 /// A `mod.rs` anchor with a same-named top-level module elsewhere: the
 /// child's `super::` stays module-internal and invents no edge. The
-/// `use crate::foo as f;` plus `f::...` uses are the only edge.
+/// `use crate::foo as f;` line is the only counted edge (the `f::...` use
+/// is not counted: no alias resolution).
 #[test]
 fn modrs_anchor_child_super_is_internal() {
     let tree = ScratchTree::named(
@@ -524,7 +526,7 @@ modules = ["foo", "root"]
         vec![LayerRecord::NewEdge {
             from: "low".to_string(),
             to: "high".to_string(),
-            count: 2,
+            count: 1,
             direction: Direction::Up,
         }]
     );
@@ -579,19 +581,119 @@ modules = ["root"]
     );
 }
 
-/// Shared hot-path fixture: `a::seed` calls `b::work`. The `calls` tables
-/// list both functions; individual tests vary the bodies and the bounds.
+/// Class row "shadowing resolution" (removed): a local module that
+/// shadows a top-level name still counts as an edge to the namesake (an
+/// accepted over-count; the real edge can never hide behind a shadow).
+#[test]
+fn shadowed_module_counts_as_edge() {
+    let tree = ScratchTree::named(
+        "shadow",
+        &[
+            ("src/lib.rs", LOW_HIGH_LIB),
+            (
+                "src/low.rs",
+                "mod high {\n    pub fn x() {}\n}\npub fn g() {\n    high::x();\n}\n",
+            ),
+            ("src/high.rs", "pub fn x() {}\n"),
+            ("layers.toml", LOW_HIGH_LAYERS),
+        ],
+    );
+    assert_eq!(
+        check_layers(&tree, "layers.toml"),
+        vec![LayerRecord::NewEdge {
+            from: "low".to_string(),
+            to: "high".to_string(),
+            count: 1,
+            direction: Direction::Up,
+        }]
+    );
+}
+
+/// Class row "cfg(test) leak": whole `#[cfg(test)]` modules, inline and
+/// file-backed, are removed; nothing else is.
+#[test]
+fn cfg_test_modules_are_removed_from_layer_counts() {
+    let tree = ScratchTree::named(
+        "cfgtestmods",
+        &[
+            ("src/lib.rs", LOW_HIGH_LIB),
+            (
+                "src/low.rs",
+                concat!(
+                    "#[cfg(test)]\nmod tests {\n    use crate::high::Alpha;\n}\n",
+                    "#[cfg(test)]\nmod filed;\n",
+                    "#[cfg(all(test, unix))]\nmod all_test {\n    use crate::high::Beta;\n}\n",
+                ),
+            ),
+            ("src/low/filed.rs", "use crate::high::Alpha;\n"),
+            ("src/high.rs", "pub struct Alpha;\npub struct Beta;\n"),
+            ("layers.toml", LOW_HIGH_LAYERS),
+        ],
+    );
+    assert_eq!(
+        check_layers(&tree, "layers.toml"),
+        Vec::<LayerRecord>::new()
+    );
+}
+
+/// The twin: test-only `use` items inside a production file and
+/// `cfg(any(test, ..))` modules still count (only whole `cfg(test)` mods
+/// are removed).
+#[test]
+fn cfg_test_items_and_any_test_modules_still_count() {
+    let tree = ScratchTree::named(
+        "cfgtestkept",
+        &[
+            ("src/lib.rs", LOW_HIGH_LIB),
+            (
+                "src/low.rs",
+                concat!(
+                    "#[cfg(test)]\nuse crate::high::Alpha;\n",
+                    "#[cfg(any(test, unix))]\nmod either {\n    use crate::high::Beta;\n}\n",
+                ),
+            ),
+            ("src/high.rs", "pub struct Alpha;\npub struct Beta;\n"),
+            ("layers.toml", LOW_HIGH_LAYERS),
+        ],
+    );
+    assert_eq!(
+        check_layers(&tree, "layers.toml"),
+        vec![LayerRecord::NewEdge {
+            from: "low".to_string(),
+            to: "high".to_string(),
+            count: 2,
+            direction: Direction::Up,
+        }]
+    );
+}
+
+/// Hot-path fixture: `a::seed` mentions `work`, defined in `b.rs`. The
+/// ratchet declares the hot files; tests vary bodies, bounds and tables.
 const HOT_LIB_AB: &str = "pub mod a;\npub mod b;\n";
 const HOT_SEEDS: &str = "mode = \"ratchet\"\nseeds = [\"a::seed\"]\n[files]\n";
 
+fn hot_toml(files_toml: &str, collisions_toml: &str) -> String {
+    format!("{HOT_SEEDS}{files_toml}\n[collisions]\n{collisions_toml}")
+}
+
 fn hot_tree(name: &str, a_rs: &str, b_rs: &str, files_toml: &str) -> ScratchTree {
+    hot_tree_with(name, a_rs, b_rs, files_toml, "")
+}
+
+fn hot_tree_with(
+    name: &str,
+    a_rs: &str,
+    b_rs: &str,
+    files_toml: &str,
+    collisions_toml: &str,
+) -> ScratchTree {
     ScratchTree::named(
         name,
         &[
             ("src/lib.rs", HOT_LIB_AB),
             ("src/a.rs", a_rs),
             ("src/b.rs", b_rs),
-            ("hot.toml", &format!("{HOT_SEEDS}{files_toml}")),
+            ("hot.toml", &hot_toml(files_toml, collisions_toml)),
         ],
     )
 }
@@ -599,9 +701,23 @@ fn hot_tree(name: &str, a_rs: &str, b_rs: &str, files_toml: &str) -> ScratchTree
 const HOT_A: &str = "pub fn seed() {\n    crate::b::work();\n}\n";
 const HOT_B: &str = "pub fn work() {}\n";
 const HOT_FILES_AB: &str = concat!(
-    "\"src/a.rs\" = { dyn = 0, generics = 0, calls = [\"seed\"] }\n",
-    "\"src/b.rs\" = { dyn = 0, generics = 0, calls = [\"work\"] }\n",
+    "\"src/a.rs\" = { dyn = 0, generics = 0 }\n",
+    "\"src/b.rs\" = { dyn = 0, generics = 0 }\n",
 );
+const HOT_FILES_A: &str = "\"src/a.rs\" = { dyn = 0, generics = 0 }\n";
+
+fn hot_b_row(dyn_count: u64, generics: u64) -> String {
+    format!(
+        "\"src/a.rs\" = {{ dyn = 0, generics = 0 }}\n\"src/b.rs\" = {{ dyn = {dyn_count}, generics = {generics} }}\n"
+    )
+}
+
+fn unlisted(file: &str, via: &str) -> HotRecord {
+    HotRecord::UnlistedHotFile {
+        file: file.to_string(),
+        via: via.to_string(),
+    }
+}
 
 /// A planted `dyn` in a hot file is red, with the observed count.
 #[test]
@@ -616,6 +732,38 @@ fn planted_dyn_in_hot_file_is_red() {
         check_hot(&tree, "hot.toml"),
         vec![HotRecord::DynGrew {
             file: "src/b.rs".to_string(),
+            observed: 1,
+            recorded: 0,
+        }]
+    );
+}
+
+/// Class row "sink/output excluded": a planted `dyn` in a declared file
+/// that no seed reaches (the `sink.rs` shape: behind `dyn Write`) is red.
+#[test]
+fn planted_dyn_in_unreached_declared_file_is_red() {
+    let tree = ScratchTree::named(
+        "sinkdyn",
+        &[
+            ("src/lib.rs", "pub mod a;\npub mod sink;\n"),
+            ("src/a.rs", "pub fn seed() {}\n"),
+            (
+                "src/sink.rs",
+                "pub trait W {}\npub struct S;\npub fn plant(_: &dyn W) {}\n",
+            ),
+            (
+                "hot.toml",
+                &hot_toml(
+                    "\"src/a.rs\" = { dyn = 0, generics = 0 }\n\"src/sink.rs\" = { dyn = 0, generics = 0 }\n",
+                    "",
+                ),
+            ),
+        ],
+    );
+    assert_eq!(
+        check_hot(&tree, "hot.toml"),
+        vec![HotRecord::DynGrew {
+            file: "src/sink.rs".to_string(),
             observed: 1,
             recorded: 0,
         }]
@@ -641,6 +789,25 @@ fn planted_generic_growth_is_red() {
     );
 }
 
+/// `impl Trait` in argument position is an anonymous generic and counts.
+#[test]
+fn impl_trait_counts_as_generic() {
+    let tree = hot_tree(
+        "impltrait",
+        HOT_A,
+        "pub fn work(_: impl Sized) {}\n",
+        HOT_FILES_AB,
+    );
+    assert_eq!(
+        check_hot(&tree, "hot.toml"),
+        vec![HotRecord::GenericsGrew {
+            file: "src/b.rs".to_string(),
+            observed: 1,
+            recorded: 0,
+        }]
+    );
+}
+
 /// A listed hot file missing from the tree is red: remove it.
 #[test]
 fn stale_hot_file_is_red() {
@@ -648,9 +815,7 @@ fn stale_hot_file_is_red() {
         "stalehot",
         HOT_A,
         HOT_B,
-        &format!(
-            "{HOT_FILES_AB}\"src/gone.rs\" = {{ dyn = 0, generics = 0, calls = [\"gone\"] }}\n"
-        ),
+        &format!("{HOT_FILES_AB}\"src/gone.rs\" = {{ dyn = 0, generics = 0 }}\n"),
     );
     assert_eq!(
         check_hot(&tree, "hot.toml"),
@@ -667,10 +832,7 @@ fn hot_dyn_shrink_is_red() {
         "dynshrink",
         HOT_A,
         "pub trait T {}\npub fn work(x: &dyn T) {}\n",
-        &HOT_FILES_AB.replace(
-            "\"src/b.rs\" = { dyn = 0, generics = 0, calls = [\"work\"] }",
-            "\"src/b.rs\" = { dyn = 2, generics = 0, calls = [\"work\"] }",
-        ),
+        &hot_b_row(2, 0),
     );
     assert_eq!(
         check_hot(&tree, "hot.toml"),
@@ -690,10 +852,7 @@ fn hot_generics_shrink_is_red() {
         "genshrink",
         HOT_A,
         "pub struct S<A>(A);\npub fn work(_: S<u8>) {}\n",
-        &HOT_FILES_AB.replace(
-            "\"src/b.rs\" = { dyn = 0, generics = 0, calls = [\"work\"] }",
-            "\"src/b.rs\" = { dyn = 0, generics = 2, calls = [\"work\"] }",
-        ),
+        &hot_b_row(0, 2),
     );
     assert_eq!(
         check_hot(&tree, "hot.toml"),
@@ -706,49 +865,188 @@ fn hot_generics_shrink_is_red() {
     );
 }
 
-/// A file reached from the per-event seeds that is not listed is red,
-/// with the caller that pulled it in.
+/// A file outside the declared set that defines a mentioned name is red,
+/// naming the file and the mentioning function.
 #[test]
 fn unlisted_hot_file_is_red() {
+    let tree = hot_tree("unlisted", HOT_A, HOT_B, HOT_FILES_A);
+    assert_eq!(
+        check_hot(&tree, "hot.toml"),
+        vec![unlisted("src/b.rs", "work (src/a.rs::seed)")]
+    );
+}
+
+/// Class row "function values": a callee passed as a value, never called
+/// in the seed, is still a mention and reaches the same-named function.
+#[test]
+fn call_through_fn_value_is_red() {
     let tree = hot_tree(
-        "unlisted",
+        "fnvalue",
+        "pub fn seed() {\n    let f = work;\n    let _ = f;\n}\n",
+        HOT_B,
+        HOT_FILES_A,
+    );
+    assert_eq!(
+        check_hot(&tree, "hot.toml"),
+        vec![unlisted("src/b.rs", "work (src/a.rs::seed)")]
+    );
+}
+
+/// Class row "State method calls": a method call on a receiver of any
+/// type reaches a same-named method in another file (here `impl State`
+/// defined in two files, the Devin F1 shape).
+#[test]
+fn call_through_state_method_is_red() {
+    let tree = ScratchTree::named(
+        "statemethod",
+        &[
+            ("src/lib.rs", HOT_LIB_AB),
+            (
+                "src/a.rs",
+                "pub struct State;\nimpl State {\n    pub fn observe(&mut self) {\n        self.apply_completed();\n    }\n}\npub fn seed(s: &mut State) {\n    s.observe();\n}\n",
+            ),
+            (
+                "src/b.rs",
+                "use crate::a::State;\nimpl State {\n    pub fn apply_completed(&mut self) {}\n}\n",
+            ),
+            ("hot.toml", &hot_toml(HOT_FILES_A, "")),
+        ],
+    );
+    assert_eq!(
+        check_hot(&tree, "hot.toml"),
+        vec![unlisted("src/b.rs", "apply_completed (src/a.rs::observe)")]
+    );
+}
+
+/// Class row "ambiguous names": two same-named functions in two files are
+/// both reached (the unique-name shortcut is gone).
+#[test]
+fn ambiguous_name_reaches_every_definition() {
+    let tree = ScratchTree::named(
+        "ambiguous",
+        &[
+            ("src/lib.rs", "pub mod a;\npub mod b;\npub mod c;\n"),
+            ("src/a.rs", "pub fn seed() {\n    work();\n}\n"),
+            ("src/b.rs", HOT_B),
+            ("src/c.rs", HOT_B),
+            ("hot.toml", &hot_toml(HOT_FILES_A, "")),
+        ],
+    );
+    assert_eq!(
+        check_hot(&tree, "hot.toml"),
+        vec![
+            unlisted("src/b.rs", "work (src/a.rs::seed)"),
+            unlisted("src/c.rs", "work (src/a.rs::seed)"),
+        ]
+    );
+}
+
+/// Class row "macro token streams": a call hidden inside a macro
+/// invocation is a mention.
+#[test]
+fn call_inside_macro_tokens_is_red() {
+    let tree = hot_tree(
+        "macrotokens",
+        "pub fn seed() {\n    println!(\"{}\", work());\n}\n",
+        HOT_B,
+        HOT_FILES_A,
+    );
+    assert_eq!(
+        check_hot(&tree, "hot.toml"),
+        vec![unlisted("src/b.rs", "work (src/a.rs::seed)")]
+    );
+}
+
+/// Class row "trait default methods": a default method body is a function
+/// like any other, reached by name from the seed.
+#[test]
+fn call_to_trait_default_method_is_red() {
+    let tree = hot_tree(
+        "traitdefault",
+        "pub fn seed(x: &dyn crate::b::Run) {\n    x.run_it();\n}\n",
+        "pub trait Run {\n    fn run_it(&self) {}\n}\n",
+        &hot_b_row(0, 0).replace("\"src/b.rs\" = { dyn = 0, generics = 0 }\n", ""),
+    );
+    assert_eq!(
+        check_hot(&tree, "hot.toml"),
+        vec![
+            unlisted("src/b.rs", "run_it (src/a.rs::seed)"),
+            HotRecord::DynGrew {
+                file: "src/a.rs".to_string(),
+                observed: 1,
+                recorded: 0,
+            },
+        ]
+    );
+}
+
+/// A recorded collision is accepted exactly: green when the file count
+/// matches, red when it grows, falls, or no hot function mentions it.
+#[test]
+fn collision_ratchet_is_exact() {
+    let green = hot_tree_with("collgreen", HOT_A, HOT_B, HOT_FILES_A, "work = 1\n");
+    assert_eq!(check_hot(&green, "hot.toml"), Vec::<HotRecord>::new());
+
+    let grew = hot_tree_with("collgrew", HOT_A, HOT_B, HOT_FILES_A, "work = 0\n");
+    assert_eq!(
+        check_hot(&grew, "hot.toml"),
+        vec![HotRecord::CollisionGrew {
+            name: "work".to_string(),
+            observed: 1,
+            recorded: 0,
+            files: vec!["src/b.rs".to_string()],
+        }]
+    );
+
+    let shrank = hot_tree_with("collshrank", HOT_A, HOT_B, HOT_FILES_A, "work = 2\n");
+    assert_eq!(
+        check_hot(&shrank, "hot.toml"),
+        vec![HotRecord::CollisionShrank {
+            name: "work".to_string(),
+            observed: 1,
+            recorded: 2,
+            suggestion: "lower the record to 1".to_string(),
+        }]
+    );
+
+    let stale = hot_tree_with(
+        "collstale",
         HOT_A,
         HOT_B,
-        "\"src/a.rs\" = { dyn = 0, generics = 0, calls = [\"seed\"] }\n",
+        HOT_FILES_A,
+        "work = 1\ngone = 3\n",
     );
     assert_eq!(
-        check_hot(&tree, "hot.toml"),
-        vec![HotRecord::UnlistedHotFile {
-            file: "src/b.rs".to_string(),
-            via: "seed -> work (src/a.rs)".to_string(),
+        check_hot(&stale, "hot.toml"),
+        vec![HotRecord::StaleCollision {
+            name: "gone".to_string(),
+            recorded: 3,
         }]
     );
 }
 
-/// A listed justification that is no longer reached from the seeds is red.
+/// Walking continues through declared files: a callee reached only via a
+/// second declared file's body is found there.
 #[test]
-fn stale_hot_call_is_red() {
-    let tree = hot_tree(
-        "stalecall",
-        HOT_A,
-        "pub fn work() {}\npub fn helper() {}\n",
-        &HOT_FILES_AB.replace(
-            "\"src/b.rs\" = { dyn = 0, generics = 0, calls = [\"work\"] }",
-            "\"src/b.rs\" = { dyn = 0, generics = 0, calls = [\"work\", \"helper\"] }",
-        ),
+fn walk_continues_through_declared_files() {
+    let tree = ScratchTree::named(
+        "chain",
+        &[
+            ("src/lib.rs", "pub mod a;\npub mod b;\npub mod c;\n"),
+            ("src/a.rs", "pub fn seed() {\n    work();\n}\n"),
+            ("src/b.rs", "pub fn work() {\n    leaf();\n}\n"),
+            ("src/c.rs", "pub fn leaf() {}\n"),
+            ("hot.toml", &hot_toml(HOT_FILES_AB, "")),
+        ],
     );
     assert_eq!(
         check_hot(&tree, "hot.toml"),
-        vec![HotRecord::StaleHotCall {
-            file: "src/b.rs".to_string(),
-            call: "helper".to_string(),
-        }]
+        vec![unlisted("src/c.rs", "leaf (src/b.rs::work)")]
     );
 }
 
-/// Test-only code is invisible to the hot path: a `#[cfg(test)]` generic
-/// does not count, and a test-only call into another file does not list
-/// it.
+/// Class row "test code": a test-only call into another file does not
+/// reach it, and a test-only generic does not count.
 #[test]
 fn hot_ignores_test_code() {
     let tree = ScratchTree::named(
@@ -763,46 +1061,55 @@ fn hot_ignores_test_code() {
                 "src/b.rs",
                 "pub fn work_b() {}\n#[cfg(test)]\nmod tests {\n    pub fn extra<T>(x: T) -> T {\n        x\n    }\n}\n",
             ),
-            (
-                "hot.toml",
-                &format!(
-                    "{HOT_SEEDS}\"src/a.rs\" = {{ dyn = 0, generics = 0, calls = [\"seed\", \"work_a\"] }}\n"
-                ),
-            ),
+            ("hot.toml", &hot_toml(HOT_FILES_A, "")),
         ],
-    );
-    // `b.rs` is reached only from test code, and its test-only generic
-    // does not count: the production closure is exactly `a.rs`.
-    assert_eq!(check_hot(&tree, "hot.toml"), Vec::<HotRecord>::new());
-}
-
-/// Test-only generics do not count toward a listed file: the `#[test]`
-/// function below adds a generic parameter that the ratchet must not see.
-#[test]
-fn hot_counts_skip_test_generics() {
-    let tree = hot_tree(
-        "hotnogen",
-        HOT_A,
-        "pub fn work() {}\n#[test]\nfn check<T>(x: T) -> T {\n    x\n}\n",
-        HOT_FILES_AB,
     );
     assert_eq!(check_hot(&tree, "hot.toml"), Vec::<HotRecord>::new());
 }
 
-/// A test-only same-named function does not shadow the production callee:
-/// the bare `work()` call in `seed` resolves to `b.rs` even though `c.rs`
-/// defines a `#[cfg(test)]` `work` too.
+/// Class row "test attribute shapes": `cfg(all(test, x))` items and
+/// members are excluded from counts, and so are `#[test]` fns; each
+/// planted `dyn` or generic below must NOT count.
 #[test]
-fn hot_test_name_does_not_shadow() {
-    let tree = ScratchTree::named(
-        "hotshadow",
-        &[
-            ("src/lib.rs", "pub mod a;\npub mod b;\npub mod c;\n"),
-            ("src/a.rs", "pub fn seed() {\n    work();\n}\n"),
-            ("src/b.rs", HOT_B),
-            ("src/c.rs", "#[cfg(test)]\nfn work() {}\n"),
-            ("hot.toml", &format!("{HOT_SEEDS}{HOT_FILES_AB}")),
-        ],
+fn all_test_attribute_shapes_do_not_count() {
+    let b_rs = concat!(
+        "pub trait T {}\n",
+        "pub struct S {\n    #[cfg(test)]\n    pub t: Box<dyn T>,\n}\n",
+        "impl S {\n",
+        "    #[cfg(all(test, unix))]\n    pub fn a(_: &dyn T) {}\n",
+        "    #[cfg(all(unix, test))]\n    pub fn b<X>(_: X) {}\n",
+        "    #[cfg(any(test, test))]\n    pub fn c(_: &dyn T) {}\n",
+        "}\n",
+        "#[cfg(all(test, unix))]\nfn d(_: &dyn T) {}\n",
+        "#[test]\nfn e<X>(_: X) {}\n",
+        "pub fn work() {}\n",
     );
+    let tree = hot_tree("testshapes", HOT_A, b_rs, HOT_FILES_AB);
     assert_eq!(check_hot(&tree, "hot.toml"), Vec::<HotRecord>::new());
+}
+
+/// The twin: a `dyn` in a non-test impl method counts, and so do
+/// `any(test, x)` and `not(test)` items (not test-only).
+#[test]
+fn non_test_and_any_test_shapes_count() {
+    let b_rs = concat!(
+        "pub trait T {}\n",
+        "pub struct S;\n",
+        "impl S {\n",
+        "    pub fn live(_: &dyn T) {}\n",
+        "    #[cfg(any(test, unix))]\n    pub fn either(_: &dyn T) {}\n",
+        "    #[cfg(not(test))]\n    pub fn prod(_: &dyn T) {}\n",
+        "    #[cfg(any())]\n    pub fn never(_: &dyn T) {}\n",
+        "}\n",
+        "pub fn work() {}\n",
+    );
+    let tree = hot_tree("livedyn", HOT_A, b_rs, HOT_FILES_AB);
+    assert_eq!(
+        check_hot(&tree, "hot.toml"),
+        vec![HotRecord::DynGrew {
+            file: "src/b.rs".to_string(),
+            observed: 4,
+            recorded: 0,
+        }]
+    );
 }

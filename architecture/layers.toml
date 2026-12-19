@@ -20,10 +20,16 @@
 # - same-layer edges are not recorded (a layer is a trust domain);
 # - a top-level module with no layer is red.
 #
-# Counting: `crates/devtools/layeredges` scans `use` leaves and qualified
-# paths per top-level module. Glob imports and macro invocation paths count
-# at the use site; `macro_rules!` bodies are skipped; `#[cfg]`-gated code
-# is included. See that crate's docs for the full limitation list.
+# Counting (round 2, fail closed by over-approximation):
+# `crates/devtools/layeredges` counts every textual path mention of another
+# top-level module per file: `use` leaves, qualified paths, macro invocation
+# paths. There is NO shadowing and NO alias resolution, so a real new edge
+# can only raise a count (an alias needs its own `use` line). A shadowed
+# module name or a same-named local item counting extra is accepted. Only
+# whole `#[cfg(test)]` modules (and files below them) are removed, so the
+# test layer carries no edges; `#[cfg(any(test, ..))]` and test-only items
+# inside production files still count. `macro_rules!` bodies and macro
+# token streams are not descended into. See the crate docs.
 
 mode = "ratchet"
 
@@ -148,39 +154,33 @@ modules = [
 ]
 
 [edges]
-"capture -> command" = 2141
-"capture -> foundation" = 1223
-"capture -> interpret" = 4903
-"capture -> platform" = 1391
-"capture -> present" = 1307
-"command -> capture" = 1113
-"command -> foundation" = 372
-"command -> interpret" = 399
-"command -> platform" = 193
-"command -> present" = 396
-"foundation -> capture" = 25
-"foundation -> command" = 128
-"foundation -> interpret" = 14
-"foundation -> platform" = 9
-"foundation -> present" = 6
-"interpret -> capture" = 754
-"interpret -> command" = 40
-"interpret -> foundation" = 332
-"interpret -> platform" = 281
-"interpret -> present" = 34
-"platform -> capture" = 85
-"platform -> command" = 11
-"platform -> foundation" = 24
-"platform -> interpret" = 24
-"platform -> present" = 8
-"present -> capture" = 799
-"present -> command" = 334
-"present -> foundation" = 124
-"present -> interpret" = 250
-"present -> platform" = 126
-"tests -> capture" = 341
-"tests -> command" = 49
-"tests -> foundation" = 845
-"tests -> interpret" = 844
-"tests -> platform" = 33
-"tests -> present" = 43
+"capture -> command" = 380
+"capture -> foundation" = 366
+"capture -> interpret" = 1707
+"capture -> platform" = 558
+"capture -> present" = 442
+"command -> capture" = 403
+"command -> foundation" = 145
+"command -> interpret" = 69
+"command -> platform" = 102
+"command -> present" = 216
+"foundation -> capture" = 4
+"foundation -> command" = 12
+"foundation -> interpret" = 13
+"foundation -> platform" = 3
+"foundation -> present" = 1
+"interpret -> capture" = 232
+"interpret -> command" = 4
+"interpret -> foundation" = 140
+"interpret -> platform" = 234
+"interpret -> present" = 2
+"platform -> capture" = 35
+"platform -> command" = 5
+"platform -> foundation" = 10
+"platform -> interpret" = 16
+"platform -> present" = 6
+"present -> capture" = 322
+"present -> command" = 67
+"present -> foundation" = 27
+"present -> interpret" = 65
+"present -> platform" = 62

@@ -11,38 +11,36 @@
 //! leaves (terminal module leaves included) and qualified paths — per
 //! `(from, to)` top-level-module pair.
 //!
-//! # Counting limitations (binding for readers of the ratchets)
+//! # Design: fail closed by over-approximation (round 2)
 //!
-//! * Glob imports (`use crate::foo::*`) count as one reference site for
-//!   `foo` at the `use` line. The scan does not resolve which names the
-//!   glob brings in, so later bare uses of those names are not edges.
-//! * Macro invocation paths (`foo::bar!(...)`) count as one reference site
-//!   for `foo` at the invocation. Macro token streams are opaque to `syn`
-//!   and are never descended into.
-//! * `macro_rules!` definitions are skipped: the template body names paths
-//!   that only become references where the macro expands.
-//! * A leading segment that names both an extern crate and a top-level
-//!   module counts as a module edge. No such collision exists in the app
-//!   crate today; if one appears, qualify with `crate::`.
-//! * `#[cfg]`-gated code (including `#[cfg(test)]`) is scanned like any
-//!   other code for the layer ratchet: the ratchet covers the whole tree,
-//!   not one build. (The hot-path checker excludes test code separately.)
-//! * File-local module aliases (`use crate::high as h;`, then `h::T`)
-//!   resolve through a per-file alias map built from the file's own `use`
-//!   renames (fixpoint, so one chaining level works). A generic parameter
-//!   or item sharing the alias name in head position is misattributed to
-//!   the alias target; no such collision exists in the tree today.
-//! * Calls and paths that resolve to several same-named crate items
-//!   (overloaded method names, ambiguous heads) are invisible: only
-//!   unambiguous resolutions count. Method dispatch is therefore covered
-//!   only where the method name is unique in the crate.
-//! * Counts are reference sites (one `use` leaf, one qualified path), not
-//!   source lines.
-//! * Nested `#[path]` modules resolve against their declaring module's
-//!   directory (for inline modules that is the inline module's own
-//!   directory, e.g. `mod tests` in `counter_reader.rs` owns
-//!   `counter_reader/tests/`), and `include!` is not followed: its tokens
-//!   are opaque like any macro invocation.
+//! The counter never tries to resolve Rust names exactly. Every textual
+//! path mention whose head names a top-level module (use leaves, qualified
+//! paths, macro invocation paths) counts once, per file, with NO shadowing
+//! and NO alias resolution. A real new edge therefore always raises a
+//! count, because a new edge needs at least one textual mention (an alias
+//! needs its own `use` line, which counts). Extra counts are accepted and
+//! documented:
+//!
+//! * A local module that shadows a top-level name (`mod render;` inside
+//!   `inventory/cbom`, then `render::x`) counts as an edge to the
+//!   top-level namesake.
+//! * An alias (`use crate::high as h;`) counts at its `use` line only;
+//!   `h::T` later is not a mention of `high`, but cannot exist without the
+//!   `use` line. Item renames behave the same way.
+//! * A plain single-segment path that equals a top-level module name
+//!   (a variable called `render`) counts.
+//! * `super::` chains count against the tree depth: landing on the crate
+//!   root resolves from the root namespace; staying inside the owner
+//!   module resolves nothing.
+//! * Glob imports count once at the `use` line; macro invocation paths
+//!   count at the invocation; `macro_rules!` definition bodies and macro
+//!   token streams are not descended into.
+//! * Only whole `#[cfg(test)]`-gated modules (inline bodies and file
+//!   modules, with everything below them) are removed. Test-only `fn`,
+//!   `impl` or `use` items inside production files still count.
+//!   `#[cfg(any(test, ...))]` is NOT test-only and counts.
+//!
+//! The hot-path counter shares [`attrs_are_test`] with the module tree.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -534,14 +532,17 @@ pub fn layer_edges(parsed: &ParsedTree) -> TreeScan {
     let mut edges: BTreeMap<(String, String), u64> = BTreeMap::new();
     let mut files_scanned = 0u64;
     for (rel, start) in parsed.scan_units() {
+        // Whole `#[cfg(test)]` modules (and everything below them) are
+        // removed; nothing else is.
+        if parsed.nodes[start].cfg_test {
+            continue;
+        }
         let file = parsed.files.get(&rel).expect("scanned file is parsed");
-        let aliases = collect_aliases(parsed, file, start);
         let mut refs = Vec::new();
         {
             let mut visitor = RefVisitor {
                 parsed,
                 node: start,
-                aliases: &aliases,
                 refs: &mut refs,
             };
             visitor.visit_file(file);
@@ -567,39 +568,14 @@ pub fn scan_tree(tree_root: &Path) -> Result<TreeScan, LayeredgesError> {
     Ok(layer_edges(&parsed))
 }
 
-/// File-local module aliases: `use <module-path> as alias;` maps the alias
-/// to the target top-level module. Runs to a fixpoint so one chaining
-/// level (`use h::T as u` after `use crate::high as h`) works; item
-/// renames (`use foo::Bar as B`) map nothing.
-fn collect_aliases(
-    parsed: &ParsedTree,
-    file: &syn::File,
-    start: usize,
-) -> BTreeMap<String, String> {
-    let mut aliases: BTreeMap<String, String> = BTreeMap::new();
-    for _ in 0..8 {
-        let mut round = AliasVisitor {
-            parsed,
-            node: start,
-            aliases: &aliases,
-            fresh: BTreeMap::new(),
-        };
-        round.visit_file(file);
-        if round.fresh.is_empty() {
-            break;
-        }
-        for (alias, target) in round.fresh {
-            aliases.entry(alias).or_insert(target);
-        }
-    }
-    aliases
-}
-
-/// Count `dyn Trait` objects and explicit generic parameters in one file,
-/// skipping `#[cfg(test)]`/`#[test]` items. `dyn_count` is the number of
-/// `dyn Trait` type nodes; `generic_count` is the number of generic
-/// parameters on any item. `impl Trait` in argument position counts as
-/// neither (see crate docs).
+/// Count `dyn Trait` objects and generic parameters in one file,
+/// over-approximately: only items, impl/trait members, fields, variants
+/// and `let` statements that are test-only (see [`attrs_are_test`]) are
+/// skipped; everything else counts. `dyn_count` is the number of
+/// `dyn Trait` type nodes. `generic_count` is the number of generic
+/// parameters on any item plus every `impl Trait` type (an argument-
+/// position `impl Trait` is an anonymous generic; return-position ones
+/// count too, which only over-counts).
 pub fn count_hot_metrics(file: &syn::File) -> (u64, u64) {
     struct V {
         dyn_count: u64,
@@ -612,6 +588,10 @@ pub fn count_hot_metrics(file: &syn::File) -> (u64, u64) {
             }
             syn::visit::visit_type_trait_object(self, node);
         }
+        fn visit_type_impl_trait(&mut self, node: &'ast syn::TypeImplTrait) {
+            self.generic_count += 1;
+            syn::visit::visit_type_impl_trait(self, node);
+        }
         fn visit_generic_param(&mut self, node: &'ast syn::GenericParam) {
             self.generic_count += 1;
             syn::visit::visit_generic_param(self, node);
@@ -622,11 +602,49 @@ pub fn count_hot_metrics(file: &syn::File) -> (u64, u64) {
             }
             syn::visit::visit_item(self, node);
         }
-        fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
+        fn visit_impl_item(&mut self, node: &'ast syn::ImplItem) {
+            let attrs = match node {
+                syn::ImplItem::Const(i) => &i.attrs,
+                syn::ImplItem::Fn(i) => &i.attrs,
+                syn::ImplItem::Type(i) => &i.attrs,
+                syn::ImplItem::Macro(i) => &i.attrs,
+                _ => &[][..],
+            };
+            if attrs_are_test(attrs) {
+                return;
+            }
+            syn::visit::visit_impl_item(self, node);
+        }
+        fn visit_trait_item(&mut self, node: &'ast syn::TraitItem) {
+            let attrs = match node {
+                syn::TraitItem::Const(i) => &i.attrs,
+                syn::TraitItem::Fn(i) => &i.attrs,
+                syn::TraitItem::Type(i) => &i.attrs,
+                syn::TraitItem::Macro(i) => &i.attrs,
+                _ => &[][..],
+            };
+            if attrs_are_test(attrs) {
+                return;
+            }
+            syn::visit::visit_trait_item(self, node);
+        }
+        fn visit_field(&mut self, node: &'ast syn::Field) {
             if attrs_are_test(&node.attrs) {
                 return;
             }
-            syn::visit::visit_item_impl(self, node);
+            syn::visit::visit_field(self, node);
+        }
+        fn visit_variant(&mut self, node: &'ast syn::Variant) {
+            if attrs_are_test(&node.attrs) {
+                return;
+            }
+            syn::visit::visit_variant(self, node);
+        }
+        fn visit_local(&mut self, node: &'ast syn::Local) {
+            if attrs_are_test(&node.attrs) {
+                return;
+            }
+            syn::visit::visit_local(self, node);
         }
     }
     let mut v = V {
@@ -637,10 +655,9 @@ pub fn count_hot_metrics(file: &syn::File) -> (u64, u64) {
     (v.dyn_count, v.generic_count)
 }
 
-/// True for items (modules, functions, ...) carrying `#[cfg(test)]` or
-/// `#[test]`.
-pub fn item_is_test(item: &syn::Item) -> bool {
-    attrs_are_test(match item {
+/// Attributes of an item of any kind (empty for kinds without any).
+pub fn item_attrs(item: &syn::Item) -> &[syn::Attribute] {
+    match item {
         syn::Item::Const(i) => &i.attrs,
         syn::Item::Enum(i) => &i.attrs,
         syn::Item::ExternCrate(i) => &i.attrs,
@@ -656,133 +673,48 @@ pub fn item_is_test(item: &syn::Item) -> bool {
         syn::Item::Type(i) => &i.attrs,
         syn::Item::Union(i) => &i.attrs,
         syn::Item::Use(i) => &i.attrs,
-        syn::Item::Verbatim(_) => return false,
-        _ => return false,
-    })
+        _ => &[],
+    }
 }
 
-/// True for `#[cfg(test)]` (including `any`/`all`/`not` nesting) and bare
-/// `#[test]`.
+/// True for items (modules, functions, ...) that are test-only.
+pub fn item_is_test(item: &syn::Item) -> bool {
+    attrs_are_test(item_attrs(item))
+}
+
+/// True when the attributes make the item test-only: a bare `#[test]`, or
+/// a `#[cfg(...)]` whose predicate is false in every non-test build:
+/// `test`, `all(.., test_only, ..)` (any conjunct test-only), and
+/// `any(..)` only when EVERY alternative is test-only. `not(..)` and every
+/// other predicate are not test-only (they count). A predicate that does
+/// not parse is not test-only: over-counting is the safe side.
 pub fn attrs_are_test(attrs: &[syn::Attribute]) -> bool {
-    fn meta_has_test(meta: &syn::Meta) -> bool {
+    use syn::punctuated::Punctuated;
+    fn pred_test_only(meta: &syn::Meta) -> bool {
         match meta {
             syn::Meta::Path(p) => p.is_ident("test"),
-            syn::Meta::List(list) if list.path.is_ident("cfg") => {
-                match syn::parse2::<syn::Meta>(list.tokens.clone()) {
-                    Ok(nested) => meta_has_test(&nested),
-                    // `cfg(any(test, ...))` does not parse as one Meta;
-                    // fall back to a token scan for the test predicate.
-                    Err(_) => list.tokens.to_string().contains("test"),
+            syn::Meta::List(list) => {
+                let parsed =
+                    list.parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated);
+                let Ok(args) = parsed else { return false };
+                if list.path.is_ident("all") {
+                    args.iter().any(pred_test_only)
+                } else if list.path.is_ident("any") {
+                    !args.is_empty() && args.iter().all(pred_test_only)
+                } else {
+                    false
                 }
             }
-            _ => false,
+            syn::Meta::NameValue(_) => false,
         }
     }
-    attrs.iter().any(|attr| meta_has_test(&attr.meta))
-}
-
-struct AliasVisitor<'a> {
-    parsed: &'a ParsedTree,
-    node: usize,
-    aliases: &'a BTreeMap<String, String>,
-    fresh: BTreeMap<String, String>,
-}
-
-impl<'a> AliasVisitor<'a> {
-    fn walk_use_tree(&mut self, node: usize, tree: &syn::UseTree, prefix: &mut Vec<String>) {
-        match tree {
-            syn::UseTree::Path(p) => {
-                prefix.push(p.ident.to_string());
-                self.walk_use_tree(node, &p.tree, prefix);
-                prefix.pop();
-            }
-            syn::UseTree::Name(n) => {
-                let mut full = prefix.clone();
-                full.push(n.ident.to_string());
-                // `use <head> as ...` is a Rename; a bare Name imports an
-                // item, never a module alias.
-                let _ = (node, full);
-            }
-            syn::UseTree::Rename(r) => {
-                let mut full = prefix.clone();
-                full.push(r.ident.to_string());
-                // Record the alias only when the full path names exactly
-                // a module (`use <mod> as a`, `use crate::<mod> as a`).
-                if let Some(target) = full_names_module(self.parsed, node, &full, self.aliases) {
-                    self.fresh.entry(r.rename.to_string()).or_insert(target);
-                }
-            }
-            syn::UseTree::Glob(_) => {}
-            syn::UseTree::Group(g) => {
-                for item in &g.items {
-                    self.walk_use_tree(node, item, prefix);
-                }
-            }
-        }
-    }
-}
-
-/// The full `use` path (prefix plus the renamed leaf) names exactly one
-/// top-level module: `use <mod> as a` or `use crate::<mod> as a`, with the
-/// head already substituted through known aliases. Longer paths name items
-/// (`use crate::foo::Bar as B` is an item alias and maps nothing), and
-/// `super::`/`self::` heads stay inside the owner module. Returns the
-/// module name for the alias map.
-fn full_names_module(
-    parsed: &ParsedTree,
-    node: usize,
-    full: &[String],
-    aliases: &BTreeMap<String, String>,
-) -> Option<String> {
-    let top = &parsed.nodes[node].top;
-    let single = |name: &String| {
-        if parsed.tops.contains(name) && name != top {
-            Some(name.clone())
-        } else {
-            None
-        }
-    };
-    let (head, rest) = full.split_first()?;
-    if head == "crate" || head == CRATE_NAME {
-        let [only] = rest else { return None };
-        return single(only);
-    }
-    if head == "super" || head == "self" {
-        return None;
-    }
-    if !rest.is_empty() {
-        return None;
-    }
-    single(aliases.get(head).unwrap_or(head))
-}
-
-impl<'ast, 'a> syn::visit::Visit<'ast> for AliasVisitor<'a> {
-    fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
-        let name = node.ident.to_string();
-        if node.content.is_some() {
-            let Ok(child) = self.parsed.child(self.node, &name) else {
-                return;
-            };
-            if !self.parsed.nodes[child].inline {
-                return;
-            }
-            let saved = self.node;
-            self.node = child;
-            if let Some((_, items)) = &node.content {
-                for item in items {
-                    self.visit_item(item);
-                }
-            }
-            self.node = saved;
-        }
-        // File children are scanned under their own node.
-    }
-
-    fn visit_item_use(&mut self, node: &'ast syn::ItemUse) {
-        let mut prefix = Vec::new();
-        let current = self.node;
-        self.walk_use_tree(current, &node.tree, &mut prefix);
-    }
+    attrs.iter().any(|attr| match &attr.meta {
+        syn::Meta::Path(p) => p.is_ident("test"),
+        syn::Meta::List(list) if list.path.is_ident("cfg") => list
+            .parse_args::<syn::Meta>()
+            .is_ok_and(|pred| pred_test_only(&pred)),
+        _ => false,
+    })
 }
 
 /// Reference visitor: `use` leaves (terminal module leaves included) and
@@ -790,13 +722,12 @@ impl<'ast, 'a> syn::visit::Visit<'ast> for AliasVisitor<'a> {
 struct RefVisitor<'a> {
     parsed: &'a ParsedTree,
     node: usize,
-    aliases: &'a BTreeMap<String, String>,
     refs: &'a mut Vec<String>,
 }
 
 impl<'a> RefVisitor<'a> {
     fn resolve(&self, segments: &[String]) -> Option<String> {
-        resolve_path(self.parsed, self.node, segments, self.aliases)
+        resolve_path(self.parsed, self.node, segments)
     }
 
     /// Walk a `use` tree with the segments collected so far; each leaf
@@ -839,6 +770,9 @@ impl<'a> RefVisitor<'a> {
 
 impl<'ast, 'a> syn::visit::Visit<'ast> for RefVisitor<'a> {
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+        if attrs_are_test(&node.attrs) {
+            return;
+        }
         let name = node.ident.to_string();
         if node.content.is_some() {
             let Ok(child) = self.parsed.child(self.node, &name) else {
@@ -903,15 +837,10 @@ impl<'ast, 'a> syn::visit::Visit<'ast> for RefVisitor<'a> {
 /// `super::` chains count against the tree depth (landing on the crate
 /// root resolves from the root namespace; landing inside stays in the
 /// owner module); `self::` at the crate root is `crate::`; `crate::` and
-/// the binary crate name resolve from the root. File-local aliases apply
-/// to plain heads. Anything else (unknown names, self-imports, internal
+/// the binary crate name resolve from the root. Plain heads resolve to
+/// themselves. Anything else (unknown names, self-imports, internal
 /// ancestors) is `None`.
-fn resolve_path(
-    parsed: &ParsedTree,
-    node: usize,
-    segments: &[String],
-    aliases: &BTreeMap<String, String>,
-) -> Option<String> {
+fn resolve_path(parsed: &ParsedTree, node: usize, segments: &[String]) -> Option<String> {
     let depth = parsed.nodes[node].depth;
     let mut segs: &[String] = segments;
     // Relative base: `self` is the current module, each `super` pops one
@@ -936,13 +865,11 @@ fn resolve_path(
         return None;
     }
     let (head, rest) = segs.split_first()?;
-    // File-local aliases apply to plain heads only, never past `crate::`.
-    let owned;
+    // Plain heads resolve to themselves: no shadowing, no alias lookup.
     let target = if head == "crate" || head == CRATE_NAME {
         rest.first()?
     } else {
-        owned = aliases.get(head).cloned().unwrap_or_else(|| head.clone());
-        &owned
+        head
     };
     if target == "super" || target == "self" || target == "crate" {
         return None;

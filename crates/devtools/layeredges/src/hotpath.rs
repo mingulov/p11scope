@@ -1,11 +1,11 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! The hot-path guard (plan row E4).
+//! The hot-path guard (plan row E4), round 2: a declared hot set plus a
+//! fail-closed reachability check.
 //!
-//! `architecture/hot-path.toml` pins the per-event file set, derived from
-//! the drain/reduce/output call path starting at the `account_drain`
-//! per-event loops. Each listed file carries a `dyn` / generic-parameter
-//! counter and the per-event functions that justify its listing.
+//! `architecture/hot-path.toml` DECLARES the per-event file set (the
+//! files of the per-event modules, explicitly, including `src/sink.rs` and
+//! `src/output.rs`) with a `dyn` / generic-parameter counter per file.
 //! [`check`] returns one typed [`HotRecord`] per violation; an empty list
 //! is the pass. The ratchet is EXACT: every recorded count must equal the
 //! observed count.
@@ -14,33 +14,45 @@
 //!   count above the recorded one.
 //! * [`HotRecord::DynShrank`] / [`HotRecord::GenericsShrank`] — an
 //!   observed count below the recorded one, with a suggestion to lower the
-//!   record. The record can never sit above reality as an upper bound.
-//! * [`HotRecord::StaleHotFile`] — a listed file missing from the tree:
-//!   remove it.
-//! * [`HotRecord::UnlistedHotFile`] — a file reached from the per-event
-//!   loops (through the call closure) that is not listed: list it with
-//!   its justifying functions.
-//! * [`HotRecord::StaleHotCall`] — a listed justification that is no
-//!   longer reached from the per-event loops: remove it.
+//!   record.
+//! * [`HotRecord::StaleHotFile`] — a listed file missing from the tree.
+//! * [`HotRecord::UnlistedHotFile`] — a file defining a function reachable
+//!   from the drain seeds, by NAME, that is not in the declared hot set.
 //!
-//! Test code is excluded everywhere: `#[cfg(test)]`/`#[test]` items and
-//! test-only modules contribute neither counts nor call-graph nodes, so a
-//! production generic cannot hide behind a deleted test generic.
-//! `#[cfg(feature = ...)]` code is included like any other code.
+//! # Reachability: over-approximation by name, no type resolution
 //!
-//! # Call resolution limitations
+//! Starting from the seed functions, every identifier mentioned in a
+//! reached function body (any path segment, method name, function value,
+//! and every identifier inside macro token streams) marks EVERY non-test
+//! function in the crate with that name as reached, with no module,
+//! receiver or import resolution: ambiguous names, calls through function
+//! values, calls on `State` methods and same-named functions in different
+//! files all count. A reached function inside the declared hot set is
+//! walked in turn. A reached function in a file OUTSIDE the declared hot
+//! set is a collision.
 //!
-//! Calls resolve through the module tree for qualified paths
-//! (`crate::events::poll_events_to_position`), through a unique-name index
-//! for single-segment calls (`reduce_profile_event`) and method calls with
-//! an uninferable receiver (`tracker.check_root_event`), and through the
-//! enclosing `impl` type for `self` receivers. Qualified paths whose head
-//! is a type rather than a module (`View::unknown`) fall back to the
-//! unique-name guess; multi-segment paths with any other unknown head
-//! resolve to nothing, and ambiguous names (several crate files define the
-//! callee) resolve to nothing. Method dispatch is therefore covered only
-//! where the name is unambiguous; the `dyn` counter is the backstop for
-//! dynamic dispatch.
+//! Over a 400-file crate, name collisions with `new`, `label`, `run`, ...
+//! are unavoidable, so the pre-existing collisions are RECORDED, exactly,
+//! in `[collisions]` as `name = <number of non-hot files defining it>`:
+//!
+//! * a mentioned name with no recorded entry is red and names every
+//!   defining file ([`HotRecord::UnlistedHotFile`]) — a new per-event call
+//!   into an unlisted file is therefore always red;
+//! * a recorded name whose file count rises ([`HotRecord::CollisionGrew`])
+//!   or falls ([`HotRecord::CollisionShrank`]) is red; a recorded name no
+//!   hot function mentions any more is red ([`HotRecord::StaleCollision`]).
+//!
+//! The recorded collisions are accepted-by-review baseline, not proof that
+//! no per-event function hides behind them: that is the documented limit
+//! of resolving by name only. `hot --emit` prints the observed table.
+//!
+//! # Counting: over-approximate, tests excluded only
+//!
+//! `dyn`/generic counts cover whole listed files, excluding only items,
+//! impl/trait members, fields, variants and `let`s that are test-only
+//! (`#[test]`, `#[cfg(test)]`, `#[cfg(all(test, ..))]`, `any` of test-only
+//! predicates); `any(test, x)` and `not(test)` count. `impl Trait` types
+//! count as generics.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -101,26 +113,53 @@ pub enum HotRecord {
         /// Listed file that does not exist.
         file: String,
     },
-    /// A file reached from the per-event loops that is not listed.
+    /// A file outside the declared hot set that defines a function whose
+    /// name a reached hot function mentions, with no recorded collision
+    /// for that name.
     UnlistedHotFile {
         /// Reached but unlisted file, relative to the tree root.
         file: String,
-        /// The reached function that pulled it in.
+        /// The mentioned name and the hot function that mentions it.
         via: String,
     },
-    /// A listed justification no longer reached from the loops.
-    StaleHotCall {
-        /// Hot file carrying the stale justification.
-        file: String,
-        /// Justification that is no longer reached.
-        call: String,
+    /// More non-hot files define a mentioned name than the ratchet records.
+    CollisionGrew {
+        /// The mentioned function name.
+        name: String,
+        /// Observed non-hot defining files.
+        observed: u64,
+        /// Recorded count.
+        recorded: u64,
+        /// Every observed non-hot defining file, sorted.
+        files: Vec<String>,
+    },
+    /// Fewer non-hot files define a mentioned name than recorded.
+    CollisionShrank {
+        /// The mentioned function name.
+        name: String,
+        /// Observed non-hot defining files.
+        observed: u64,
+        /// Recorded count.
+        recorded: u64,
+        /// Human instruction, naming the value to record.
+        suggestion: String,
+    },
+    /// A recorded collision no hot function mentions any more: remove it.
+    StaleCollision {
+        /// The recorded name.
+        name: String,
+        /// Recorded count.
+        recorded: u64,
     },
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RatchetFile {
     mode: String,
     seeds: Vec<String>,
+    #[serde(default)]
+    collisions: BTreeMap<String, u64>,
     files: BTreeMap<String, HotEntry>,
 }
 
@@ -131,8 +170,6 @@ struct HotEntry {
     dyn_count: u64,
     #[serde(default)]
     generics: u64,
-    #[serde(default)]
-    calls: Vec<String>,
 }
 
 /// Scan the hot files of `tree_root` against the ratchet at
@@ -150,34 +187,51 @@ pub fn check_parsed(
     ratchet: &HotRatchet,
 ) -> Result<Vec<HotRecord>, LayeredgesError> {
     let index = FnIndex::build(parsed);
-    let reached = expand_seeds(parsed, &index, &ratchet.seeds)?;
+    let (reached, collisions) = expand_seeds(parsed, &index, &ratchet.seeds, &ratchet.files)?;
+    let _ = reached;
     let mut records = Vec::new();
 
-    // Every reached file must be listed.
-    let mut reached_files: BTreeMap<PathBuf, &String> = BTreeMap::new();
-    for (pos, via) in &reached {
-        let def = &index.fns[*pos];
-        // First caller wins: deterministic (BTreeMap iteration order).
-        reached_files.entry(def.file.clone()).or_insert(via);
-    }
-    for (file, via) in &reached_files {
-        let name = file.to_string_lossy().into_owned();
-        if !ratchet.files.contains_key(&name) {
-            records.push(HotRecord::UnlistedHotFile {
-                file: name,
-                via: (*via).clone(),
-            });
+    // Every non-hot definition of a mentioned name is a reachable file
+    // outside the declared hot set. A name with a recorded collision is
+    // compared exactly by its defining-file count; any other name names
+    // each file.
+    for (name, defs) in &collisions {
+        let observed = defs.len() as u64;
+        match ratchet.collisions.get(name) {
+            None => {
+                for (file, via) in defs {
+                    records.push(HotRecord::UnlistedHotFile {
+                        file: file.clone(),
+                        via: via.clone(),
+                    });
+                }
+            }
+            Some(&recorded) if observed > recorded => {
+                records.push(HotRecord::CollisionGrew {
+                    name: name.clone(),
+                    observed,
+                    recorded,
+                    files: defs.keys().cloned().collect(),
+                });
+            }
+            Some(&recorded) if observed < recorded => {
+                records.push(HotRecord::CollisionShrank {
+                    name: name.clone(),
+                    observed,
+                    recorded,
+                    suggestion: format!("lower the record to {observed}"),
+                });
+            }
+            Some(_) => {}
         }
     }
-
-    // Reached function names per file, for justification checks.
-    let mut reached_names: BTreeMap<PathBuf, BTreeSet<&str>> = BTreeMap::new();
-    for pos in reached.keys() {
-        let def = &index.fns[*pos];
-        reached_names
-            .entry(def.file.clone())
-            .or_default()
-            .insert(def.name.as_str());
+    for (name, &recorded) in &ratchet.collisions {
+        if !collisions.contains_key(name) {
+            records.push(HotRecord::StaleCollision {
+                name: name.clone(),
+                recorded,
+            });
+        }
     }
 
     for (name, entry) in &ratchet.files {
@@ -222,36 +276,45 @@ pub fn check_parsed(
                 suggestion: format!("lower the record to {generics}"),
             });
         }
-        for call in &entry.calls {
-            let defined = index
-                .fns
-                .iter()
-                .any(|def| def.file == *rel && def.name == *call);
-            if !defined {
-                return Err(LayeredgesError::Spec {
-                    message: format!("hot file {name} justification `{call}` names no function"),
-                });
-            }
-            let is_reached = reached_names
-                .get(rel)
-                .is_some_and(|names| names.contains(call.as_str()));
-            if !is_reached {
-                records.push(HotRecord::StaleHotCall {
-                    file: name.clone(),
-                    call: call.clone(),
-                });
-            }
-        }
     }
     Ok(records)
 }
 
-/// A loaded hot-path ratchet: seed function paths plus the file table.
+/// The observed `[files]` counts and `[collisions]` table, formatted for
+/// pasting into the ratchet file.
+pub fn emit(tree_root: &Path, ratchet_path: &Path) -> Result<String, LayeredgesError> {
+    let parsed = scan::parse_tree(tree_root)?;
+    let ratchet = load_ratchet(ratchet_path)?;
+    let index = FnIndex::build(&parsed);
+    let (_, collisions) = expand_seeds(&parsed, &index, &ratchet.seeds, &ratchet.files)?;
+    let mut out = String::from("[files]\n");
+    for name in ratchet.files.keys() {
+        let file = parsed
+            .files
+            .get(Path::new(name))
+            .ok_or_else(|| LayeredgesError::Spec {
+                message: format!("hot file {name} is not in the tree"),
+            })?;
+        let (d, g) = scan::count_hot_metrics(file);
+        out.push_str(&format!("\"{name}\" = {{ dyn = {d}, generics = {g} }}\n"));
+    }
+    out.push_str("\n[collisions]\n");
+    for (name, defs) in &collisions {
+        out.push_str(&format!("{name} = {}\n", defs.len()));
+    }
+    Ok(out)
+}
+
+/// A loaded hot-path ratchet: seed function paths, ignored names and the
+/// declared file table.
 #[derive(Debug)]
 pub struct HotRatchet {
     /// Module-path-qualified seed functions (`a::b::seed_fn`).
     pub seeds: Vec<String>,
-    /// File (tree-relative) -> recorded counters and justifications.
+    /// Mentioned function name -> recorded count of non-hot files that
+    /// define it (accepted name collisions).
+    pub collisions: BTreeMap<String, u64>,
+    /// File (tree-relative) -> recorded counters.
     pub files: BTreeMap<String, HotEntryData>,
 }
 
@@ -262,8 +325,6 @@ pub struct HotEntryData {
     pub dyn_count: u64,
     /// Recorded generic-parameter count.
     pub generics: u64,
-    /// Per-event functions in this file justifying its listing.
-    pub calls: Vec<String>,
 }
 
 /// Load and validate `architecture/hot-path.toml`.
@@ -289,27 +350,22 @@ pub fn load_ratchet(path: &Path) -> Result<HotRatchet, LayeredgesError> {
             message: format!("{}: no per-event seed functions", path.display()),
         });
     }
-    let mut files = BTreeMap::new();
-    for (name, entry) in &file.files {
-        if entry.calls.is_empty() {
-            return Err(LayeredgesError::Spec {
-                message: format!(
-                    "{path}: hot file {name} names no justifying call",
-                    path = path.display()
-                ),
-            });
-        }
-        files.insert(
-            name.clone(),
-            HotEntryData {
-                dyn_count: entry.dyn_count,
-                generics: entry.generics,
-                calls: entry.calls.clone(),
-            },
-        );
-    }
+    let files = file
+        .files
+        .iter()
+        .map(|(name, entry)| {
+            (
+                name.clone(),
+                HotEntryData {
+                    dyn_count: entry.dyn_count,
+                    generics: entry.generics,
+                },
+            )
+        })
+        .collect();
     Ok(HotRatchet {
         seeds: file.seeds.clone(),
+        collisions: file.collisions.clone(),
         files,
     })
 }
@@ -329,13 +385,19 @@ fn owner_of(parsed: &ParsedTree, rel: &Path) -> Result<usize, LayeredgesError> {
         })
 }
 
-/// Expand the seed functions through the call graph: every reachable
-/// non-test function, with the caller that pulled it in.
+/// Non-hot definitions of mentioned names: name -> (defining file -> via).
+type Collisions = BTreeMap<String, BTreeMap<String, String>>;
+
+/// Expand the seed functions by name through the declared hot files: every
+/// reachable non-test function inside the hot set, plus the collisions
+/// (same-named non-test functions outside it). The walk does not continue
+/// through an unlisted file: it is red already.
 fn expand_seeds(
     parsed: &ParsedTree,
     index: &FnIndex,
     seeds: &[String],
-) -> Result<BTreeMap<usize, String>, LayeredgesError> {
+    declared: &BTreeMap<String, HotEntryData>,
+) -> Result<(BTreeMap<usize, String>, Collisions), LayeredgesError> {
     // Resolve each seed to exactly one non-test function.
     let mut starts = Vec::new();
     for seed in seeds {
@@ -374,44 +436,53 @@ fn expand_seeds(
         }
     }
 
-    // Breadth-first expansion over resolved calls.
+    let mut by_name: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (pos, def) in index.fns.iter().enumerate() {
+        by_name.entry(def.name.as_str()).or_default().push(pos);
+    }
+    let is_hot = |pos: usize| declared.contains_key(&*index.fns[pos].file.to_string_lossy());
+
     let mut reached: BTreeMap<usize, String> = BTreeMap::new();
+    let mut collisions: Collisions = BTreeMap::new();
     let mut queue: Vec<usize> = Vec::new();
     for pos in starts {
         if reached.insert(pos, "seed".to_string()).is_none() {
             queue.push(pos);
         }
     }
+    // A name's targets do not depend on the caller: each name is expanded
+    // once, attributed to the first hot function that mentions it.
+    let mut expanded: BTreeSet<&str> = BTreeSet::new();
     while let Some(pos) = queue.pop() {
-        let caller = index.fns[pos].name.clone();
-        let caller_file = index.fns[pos].file.to_string_lossy().into_owned();
-        for (target, callee) in index.resolve_calls(parsed, pos) {
-            let via = format!("{caller} -> {callee} ({caller_file})");
-            if reached.insert(target, via.clone()).is_none() {
-                queue.push(target);
+        let caller = &index.fns[pos];
+        for ident in &caller.idents {
+            let Some(targets) = by_name.get(ident.as_str()) else {
+                continue;
+            };
+            if !expanded.insert(ident.as_str()) {
+                continue;
+            }
+            let via = format!("{ident} ({}::{})", caller.file.display(), caller.name);
+            for target in targets {
+                if !is_hot(*target) {
+                    collisions
+                        .entry(ident.clone())
+                        .or_default()
+                        .entry(index.fns[*target].file.to_string_lossy().into_owned())
+                        .or_insert_with(|| via.clone());
+                } else if reached.insert(*target, via.clone()).is_none() {
+                    queue.push(*target);
+                }
             }
         }
     }
-    // Human audit dump (never a decision input): the full reached set for
-    // reviewing the closure against the real call path.
+    // Human audit dump (never a decision input).
     if std::env::var_os("P11SCOPE_HOT_DUMP").is_some() {
-        let mut rows: Vec<(String, String, String)> = reached
-            .iter()
-            .map(|(pos, via)| {
-                let def = &index.fns[*pos];
-                (
-                    def.file.to_string_lossy().into_owned(),
-                    def.name.clone(),
-                    via.clone(),
-                )
-            })
-            .collect();
-        rows.sort();
-        for (file, name, via) in rows {
-            eprintln!("hot-reached {file} :: {name} <= {via}");
+        for (name, defs) in &collisions {
+            eprintln!("hot-collision {name} = {} ({:?})", defs.len(), defs.keys());
         }
     }
-    Ok(reached)
+    Ok((reached, collisions))
 }
 
 /// True when `inner` is `outer` itself or descends from it.
@@ -428,82 +499,27 @@ fn is_in_subtree(parsed: &ParsedTree, inner: usize, outer: usize) -> bool {
     }
 }
 
-/// One collected call: a path call (`a::b()`) or a method call
-/// (`recv.name()`, possibly on `self`).
-#[derive(Debug)]
-enum Call {
-    Path(Vec<String>),
-    Method {
-        receiver_is_self: bool,
-        name: String,
-    },
-}
-
-/// Method names never resolved by bare-name guess. Each is a standard
-/// library method that outnumbers its same-named crate function at call
-/// sites (`map.keys()`, `opt.map()`, `cell.set()`, `mutex.lock()`); some
-/// are already ambiguous in the tree (`contains`, `set`), the rest are
-/// verified single-definition collisions in the round-1 closure dump.
-/// `Default::default()` used as `X::default()` is handled by the type
-/// index; only bare `default()` guesses are refused here. A per-event
-/// crate method with exactly one of these names, called on a non-`self`
-/// receiver, would be missed: no such method exists in the tree today.
-/// The stoplist is reviewed with every closure change.
-const METHOD_STOPLIST: &[&str] = &[
-    "as_bytes",
-    "as_deref",
-    "as_mut_ptr",
-    "as_ptr",
-    "as_raw_fd",
-    "contains",
-    "default",
-    "entry",
-    "join",
-    "keys",
-    "lock",
-    "map",
-    "pop_first",
-    "replace",
-    "set",
-];
-
-/// The crate-local, non-test function index: free functions and methods by
-/// name, with bodies for expansion and `impl` types for `self` receivers.
+/// The crate-local, non-test function index: free functions, methods and
+/// default trait methods by name, each with the identifiers its body
+/// mentions.
 struct FnIndex {
     fns: Vec<FnDef>,
-    /// Method/self-type name -> files defining an `impl` for it.
-    impl_files: BTreeMap<String, Vec<PathBuf>>,
-    /// Struct/enum/union/trait name -> files defining it (for
-    /// `Type::assoc` calls whose head is not a module).
-    type_files: BTreeMap<String, Vec<PathBuf>>,
 }
 
 struct FnDef {
     name: String,
     file: PathBuf,
     node: usize,
-    /// Steps from the file root to the item (through `mod` bodies and
-    /// `impl` blocks).
-    path: Vec<Step>,
-    /// Enclosing `impl` self type, for methods.
-    self_ty: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy)]
-enum Step {
-    Item(usize),
-    Assoc(usize),
+    /// Every identifier mentioned in the body: path segments, method
+    /// names and identifiers inside macro token streams.
+    idents: BTreeSet<String>,
 }
 
 impl FnIndex {
     /// Index every non-test function in the tree (test-only modules and
-    /// `#[cfg(test)]`/`#[test]` items are skipped).
+    /// test-only items are skipped).
     fn build(parsed: &ParsedTree) -> Self {
-        let mut index = FnIndex {
-            fns: Vec::new(),
-            impl_files: BTreeMap::new(),
-            type_files: BTreeMap::new(),
-        };
+        let mut index = FnIndex { fns: Vec::new() };
         for (rel, start) in parsed.scan_units() {
             let file = &parsed.files[&rel];
             if parsed.nodes[start].cfg_test {
@@ -515,231 +531,14 @@ impl FnIndex {
                 node: start,
                 index: &mut index,
             };
-            collector.collect(file, start);
+            collector.items(&file.items);
         }
         index
     }
-
-    /// Look up a function body by its item path.
-    fn body<'f>(&self, parsed: &'f ParsedTree, def: &FnDef) -> &'f syn::Block {
-        let file = &parsed.files[&def.file];
-        let mut items: &[syn::Item] = &file.items;
-        let mut current_impl: Option<&syn::ItemImpl> = None;
-        for step in &def.path {
-            match step {
-                Step::Item(i) => match &items[*i] {
-                    syn::Item::Fn(f) => return &f.block,
-                    syn::Item::Mod(m) => {
-                        items = m
-                            .content
-                            .as_ref()
-                            .map(|(_, body)| body.as_slice())
-                            .unwrap_or(&[]);
-                    }
-                    syn::Item::Impl(imp) => {
-                        current_impl = Some(imp);
-                    }
-                    _ => panic!("fn index path drifted"),
-                },
-                Step::Assoc(j) => {
-                    let imp = current_impl.expect("assoc step inside impl");
-                    match &imp.items[*j] {
-                        syn::ImplItem::Fn(m) => return &m.block,
-                        _ => panic!("fn index path drifted"),
-                    }
-                }
-            }
-        }
-        panic!("fn index path ended without a body");
-    }
-
-    /// Resolve every call in the function body to reached index positions.
-    /// Returns each target with the callee name for `via` attribution.
-    fn resolve_calls(&self, parsed: &ParsedTree, pos: usize) -> Vec<(usize, String)> {
-        let def = &self.fns[pos];
-        let body = self.body(parsed, def);
-        let mut collector = CallCollector { calls: Vec::new() };
-        collector.visit_block(body);
-        let mut out = Vec::new();
-        for call in &collector.calls {
-            let callee = match call {
-                Call::Path(segs) => segs.last().cloned().unwrap_or_default(),
-                Call::Method { name, .. } => name.clone(),
-            };
-            for target in self.resolve_call(parsed, def, call) {
-                if !out.iter().any(|(pos, _)| *pos == target) {
-                    out.push((target, callee.clone()));
-                }
-            }
-        }
-        out
-    }
-
-    /// Resolve one call to index positions in a single file (or none when
-    /// ambiguous or external).
-    fn resolve_call(&self, parsed: &ParsedTree, caller: &FnDef, call: &Call) -> Vec<usize> {
-        match call {
-            Call::Path(segs) => {
-                if segs.len() > 1 {
-                    // Qualified path: resolve through the module tree
-                    // (`crate::m::f`); a `Type::assoc` call whose head is
-                    // not a module resolves through the type index. Any
-                    // other multi-segment head (e.g. `mem::replace`) is
-                    // external and resolves to nothing: no bare-name
-                    // guess, so an external call can never pull a file
-                    // into the hot set.
-                    if let Some(file) = self.resolve_qualified(parsed, caller.node, segs) {
-                        return self.positions_in_file(&file, &segs[segs.len() - 1]);
-                    }
-                    if segs.len() >= 2
-                        && let Some(files) = self.type_files.get(&segs[segs.len() - 2])
-                        && files.len() == 1
-                    {
-                        return self.positions_in_file(&files[0], &segs[segs.len() - 1]);
-                    }
-                    return Vec::new();
-                }
-                self.positions_by_name(&segs[0])
-            }
-            Call::Method {
-                receiver_is_self,
-                name,
-            } => {
-                if *receiver_is_self
-                    && let Some(ty) = &caller.self_ty
-                    && let Some(files) = self.impl_files.get(ty)
-                    && files.len() == 1
-                {
-                    let hits = self.positions_in_file(&files[0], name);
-                    if !hits.is_empty() {
-                        return hits;
-                    }
-                }
-                if METHOD_STOPLIST.contains(&name.as_str()) {
-                    return Vec::new();
-                }
-                self.positions_by_name(name)
-            }
-        }
-    }
-
-    /// Positions of same-named functions in exactly one file, else none.
-    fn positions_by_name(&self, name: &str) -> Vec<usize> {
-        let mut files = BTreeSet::new();
-        for def in &self.fns {
-            if def.name == name {
-                files.insert(def.file.clone());
-            }
-        }
-        if files.len() != 1 {
-            return Vec::new();
-        }
-        let only = files.iter().next().expect("one file");
-        self.positions_in_file(only, name)
-    }
-
-    /// All index positions with this name in this file.
-    fn positions_in_file(&self, file: &Path, name: &str) -> Vec<usize> {
-        self.fns
-            .iter()
-            .enumerate()
-            .filter(|(_, def)| def.file == file && def.name == name)
-            .map(|(pos, _)| pos)
-            .collect()
-    }
-
-    /// Resolve a multi-segment path call through the module tree to the
-    /// defining file: `self::`/`super::` against the caller node, then
-    /// module descent, with the last segment the function name.
-    fn resolve_qualified(
-        &self,
-        parsed: &ParsedTree,
-        caller: usize,
-        segs: &[String],
-    ) -> Option<PathBuf> {
-        let mut parts: &[String] = segs;
-        // Strip a value head (`Type::assoc`): the head is a type name, not
-        // a module, so only the last segment matters for the file lookup.
-        // Tree descent below handles the module-shaped cases; anything
-        // else falls back to nothing (no bare-name guess for qualified
-        // external-looking paths).
-        let mut node = if parts.first().is_some_and(|s| s == "self") {
-            parts = &parts[1..];
-            if parsed.nodes[caller].depth == 0 {
-                parsed.root
-            } else {
-                return self.self_or_super_file(parsed, caller, 0, parts);
-            }
-        } else {
-            let supers = parts.iter().take_while(|s| *s == "super").count();
-            parts = &parts[supers..];
-            if supers > 0 {
-                let depth = parsed.nodes[caller].depth;
-                if supers > depth {
-                    return None;
-                }
-                if depth - supers > 0 {
-                    return self.self_or_super_file(parsed, caller, supers, parts);
-                }
-                parsed.root
-            } else if parts
-                .first()
-                .is_some_and(|s| s == "crate" || s == crate::scan::CRATE_NAME)
-            {
-                parts = &parts[1..];
-                parsed.root
-            } else {
-                parsed.root
-            }
-        };
-        let (last, mods) = parts.split_last()?;
-        for part in mods {
-            node = parsed.nodes[node].children.get(part).copied()?;
-        }
-        // The function must be defined in this module's subtree.
-        let hit = self
-            .fns
-            .iter()
-            .find(|def| def.name == *last && is_in_subtree(parsed, def.node, node))?;
-        Some(hit.file.clone())
-    }
-
-    /// A `self::`/`super::`-relative remainder names a function in an
-    /// ancestor-or-descendant module: find its defining file when it
-    /// resolves inside the tree.
-    fn self_or_super_file(
-        &self,
-        parsed: &ParsedTree,
-        caller: usize,
-        supers: usize,
-        parts: &[String],
-    ) -> Option<PathBuf> {
-        let mut node = caller;
-        if supers == 0 {
-            // `self::rest`: rest resolves inside the caller module.
-        } else {
-            for _ in 0..supers {
-                if node == parsed.root {
-                    return None;
-                }
-                node = parsed.nodes[node].parent;
-            }
-        }
-        let (last, mods) = parts.split_last()?;
-        for part in mods {
-            node = parsed.nodes[node].children.get(part).copied()?;
-        }
-        let hit = self
-            .fns
-            .iter()
-            .find(|def| def.name == *last && is_in_subtree(parsed, def.node, node))?;
-        Some(hit.file.clone())
-    }
 }
 
-/// Collect function definitions with their item paths. Indexing is manual
-/// (not through `Visit` dispatch) so every body lookup path is exact:
-/// file items, inline module bodies, and `impl` items with their indices.
+/// Collect function definitions, descending through inline modules, impl
+/// blocks and trait bodies.
 struct FnCollector<'a> {
     parsed: &'a ParsedTree,
     rel: PathBuf,
@@ -748,31 +547,31 @@ struct FnCollector<'a> {
 }
 
 impl<'a> FnCollector<'a> {
-    fn collect(&mut self, file: &'a syn::File, start: usize) {
-        self.node = start;
-        for (i, item) in file.items.iter().enumerate() {
-            self.item(item, vec![Step::Item(i)]);
+    fn items(&mut self, items: &'a [syn::Item]) {
+        for item in items {
+            self.item(item);
         }
     }
 
-    fn item(&mut self, item: &'a syn::Item, path: Vec<Step>) {
+    fn push(&mut self, name: &syn::Ident, block: &syn::Block) {
+        let mut idents = IdentCollector::default();
+        idents.visit_block(block);
+        self.index.fns.push(FnDef {
+            name: name.to_string(),
+            file: self.rel.clone(),
+            node: self.node,
+            idents: idents.idents,
+        });
+    }
+
+    fn item(&mut self, item: &'a syn::Item) {
         if scan::item_is_test(item) {
             return;
         }
         match item {
-            syn::Item::Fn(f) => {
-                self.index.fns.push(FnDef {
-                    name: f.sig.ident.to_string(),
-                    file: self.rel.clone(),
-                    node: self.node,
-                    path,
-                    self_ty: None,
-                });
-            }
+            syn::Item::Fn(f) => self.push(&f.sig.ident, &f.block),
             syn::Item::Mod(m) => {
-                if m.content.is_none() {
-                    return;
-                }
+                let Some((_, body)) = &m.content else { return };
                 let name = m.ident.to_string();
                 let Some(child) = self.parsed.nodes[self.node].children.get(&name).copied() else {
                     return;
@@ -782,106 +581,68 @@ impl<'a> FnCollector<'a> {
                 }
                 let saved = self.node;
                 self.node = child;
-                let (_, body) = m.content.as_ref().expect("inline body");
-                for (j, inner) in body.iter().enumerate() {
-                    let mut inner_path = path.clone();
-                    inner_path.push(Step::Item(j));
-                    self.item(inner, inner_path);
-                }
+                self.items(body);
                 self.node = saved;
             }
-            syn::Item::Struct(item) => {
-                self.record_type(item.ident.to_string());
-            }
-            syn::Item::Enum(item) => {
-                self.record_type(item.ident.to_string());
-            }
-            syn::Item::Union(item) => {
-                self.record_type(item.ident.to_string());
-            }
-            syn::Item::Trait(item) => {
-                self.record_type(item.ident.to_string());
-            }
             syn::Item::Impl(imp) => {
-                let self_ty = ty_ident(&imp.self_ty);
-                if let Some(ty) = &self_ty {
-                    let files = self.index.impl_files.entry(ty.clone()).or_default();
-                    if !files.contains(&self.rel) {
-                        files.push(self.rel.clone());
+                for inner in &imp.items {
+                    if let syn::ImplItem::Fn(m) = inner
+                        && !scan::attrs_are_test(&m.attrs)
+                    {
+                        self.push(&m.sig.ident, &m.block);
                     }
                 }
-                for (j, inner) in imp.items.iter().enumerate() {
-                    let syn::ImplItem::Fn(m) = inner else {
-                        continue;
-                    };
-                    if scan::attrs_are_test(&m.attrs) {
-                        continue;
+            }
+            syn::Item::Trait(tr) => {
+                for inner in &tr.items {
+                    if let syn::TraitItem::Fn(m) = inner
+                        && !scan::attrs_are_test(&m.attrs)
+                        && let Some(block) = &m.default
+                    {
+                        self.push(&m.sig.ident, block);
                     }
-                    let mut method_path = path.clone();
-                    method_path.push(Step::Assoc(j));
-                    self.index.fns.push(FnDef {
-                        name: m.sig.ident.to_string(),
-                        file: self.rel.clone(),
-                        node: self.node,
-                        path: method_path,
-                        self_ty: self_ty.clone(),
-                    });
                 }
             }
             _ => {}
         }
     }
+}
 
-    /// Record a nominal type definition for `Type::assoc` resolution.
-    fn record_type(&mut self, name: String) {
-        let files = self.index.type_files.entry(name).or_default();
-        if !files.contains(&self.rel) {
-            files.push(self.rel.clone());
+/// Every identifier a body mentions: all path segments (calls, function
+/// values, `Type::assoc`), method names, and every identifier inside macro
+/// token streams. No resolution of any kind.
+#[derive(Default)]
+struct IdentCollector {
+    idents: BTreeSet<String>,
+}
+
+impl IdentCollector {
+    fn tokens(&mut self, stream: proc_macro2::TokenStream) {
+        for tree in stream {
+            match tree {
+                proc_macro2::TokenTree::Ident(i) => {
+                    self.idents.insert(i.to_string());
+                }
+                proc_macro2::TokenTree::Group(g) => self.tokens(g.stream()),
+                _ => {}
+            }
         }
     }
 }
 
-/// The identifier of an `impl` self type (`Foo` for `impl Foo`,
-/// `impl Foo<T>`, and `impl Trait for Foo`); anything else is not a
-/// plainly named type.
-fn ty_ident(ty: &syn::Type) -> Option<String> {
-    if let syn::Type::Path(p) = ty
-        && let Some(last) = p.path.segments.last()
-    {
-        return Some(last.ident.to_string());
-    }
-    None
-}
-
-/// Collect every call in a function body: path calls (`a::b()`) and method
-/// calls (`recv.name()`, flagging `self` receivers).
-struct CallCollector {
-    calls: Vec<Call>,
-}
-
-impl<'ast> syn::visit::Visit<'ast> for CallCollector {
-    fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
-        if let syn::Expr::Path(p) = node.func.as_ref()
-            && !p.path.segments.is_empty()
-        {
-            self.calls.push(Call::Path(
-                p.path
-                    .segments
-                    .iter()
-                    .map(|s| s.ident.to_string())
-                    .collect(),
-            ));
-        }
-        syn::visit::visit_expr_call(self, node);
+impl<'ast> syn::visit::Visit<'ast> for IdentCollector {
+    fn visit_path_segment(&mut self, node: &'ast syn::PathSegment) {
+        self.idents.insert(node.ident.to_string());
+        syn::visit::visit_path_segment(self, node);
     }
 
     fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
-        let receiver_is_self = matches!(node.receiver.as_ref(),
-            syn::Expr::Path(p) if p.path.segments.len() == 1 && p.path.segments[0].ident == "self");
-        self.calls.push(Call::Method {
-            receiver_is_self,
-            name: node.method.to_string(),
-        });
+        self.idents.insert(node.method.to_string());
         syn::visit::visit_expr_method_call(self, node);
+    }
+
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        syn::visit::visit_macro(self, node);
+        self.tokens(node.tokens.clone());
     }
 }

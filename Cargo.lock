@@ -651,6 +651,7 @@ dependencies = [
 name = "p11scope-layeredges"
 version = "0.8.1"
 dependencies = [
+ "proc-macro2",
  "serde",
  "serde_json",
  "syn 2.0.119",

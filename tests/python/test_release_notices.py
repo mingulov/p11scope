@@ -116,6 +116,21 @@ class ReleaseNoticesTests(unittest.TestCase):
             self.mod.normalize_report(self.report, self.metadata, self.root, self.root,
                                       frozenset(["registry+https://example.test#other@2.0"]))
 
+    def test_devtool_crates_are_project_owned(self):
+        # Lane 81-T3: the new layer-edge devtool has no license file of its
+        # own, so make_config must treat it as project-owned like regroup.
+        import ast
+        tree = ast.parse(SCRIPT.read_text())
+        owned = None
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                    and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "project"
+                    and isinstance(node.value, ast.Set)):
+                owned = {e.value for e in node.value.elts}
+        self.assertIsNotNone(owned, "make_config no longer declares the project package set")
+        for name in ("p11scope-regroup", "p11scope-layeredges"):
+            self.assertIn(name, owned)
+
     def test_missing_package_is_rejected(self):
         self.report["crates"] = []
         with self.assertRaisesRegex(self.mod.NoticeError, "package coverage"):

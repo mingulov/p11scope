@@ -10,7 +10,7 @@ graph: a declared child that is missing, an undeclared header child,
 or an unresolvable `#[path]` raises `ChildGraphError` naming its
 kind. `read_ordered` and `production_ordered` concatenate in
 declaration order instead: the defined cross-file order for
-positional consumers. `production` and `item_body` answer from the
+positional consumers. `production`, `item_body` and `test_ids` answer from the
 same Rust `syn` implementation by shelling out to the detached
 `crates/devtools/split-tool` binary: one parser authority, exact spans
 including visibility and attributes. This module performs no Rust

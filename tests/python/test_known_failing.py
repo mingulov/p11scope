@@ -2685,6 +2685,37 @@ class StaticTestDiscoveryTests(unittest.TestCase):
             "path attr test": "#[tokio::test]\nasync fn a() {}\n",
             "case attr": "#[test_case(1)]\nfn a() {}\n",
             "unparsable": "fn a( {\n",
+            # Round 1: unknown attributes/derives are never inert.
+            "custom attr macro on a test fn":
+                "use shape_macros::erase;\n#[erase]\n#[test]\nfn a() {}\n",
+            "custom attr macro unimported": "#[erase]\n#[test]\nfn a() {}\n",
+            "leading-colon tool path": "#[::rustfmt::skip]\n#[test]\nfn a() {}\n",
+            "path-qualified attr macro": "#[shape::erase]\n#[test]\nfn a() {}\n",
+            "attr macro on a struct": "#[emit_test]\nstruct Fixture;\n#[test]\nfn a() {}\n",
+            "attr macro on an impl": "struct X;\n#[emit]\nimpl X {}\n#[test]\nfn a() {}\n",
+            "attr macro on a const": "#[emit]\nconst C: u8 = 1;\n#[test]\nfn a() {}\n",
+            "attr macro on a use": "#[emit]\nuse std::fmt;\n#[test]\nfn a() {}\n",
+            "attr macro on a trait": "#[emit]\ntrait T {}\n#[test]\nfn a() {}\n",
+            "attr macro on an enum": "#[emit]\nenum E { A }\n#[test]\nfn a() {}\n",
+            "attr macro on a static": "#[emit]\nstatic S: u8 = 1;\n#[test]\nfn a() {}\n",
+            "attr macro on a type alias": "#[emit]\ntype T = u8;\n#[test]\nfn a() {}\n",
+            "attr macro on a mod": "#[emit]\nmod m {}\n#[test]\nfn a() {}\n",
+            "inner custom attr": "#![erase]\n#[test]\nfn a() {}\n",
+            "custom attr in a fn body": "#[test]\nfn a() {\n    #[erase]\n    let _y = 1;\n}\n",
+            "custom derive": "#[derive(GenTest)]\nstruct S;\n#[test]\nfn a() {}\n",
+            "qualified custom derive": "#[derive(evil::Debug)]\nstruct S;\n#[test]\nfn a() {}\n",
+            "malformed derive": "#[derive = \"x\"]\nstruct S;\n#[test]\nfn a() {}\n",
+            "alias of test": "use shape_macros::erase as test;\n#[test]\nfn a() {}\n",
+            "alias of ignore": "use shape_macros::erase as ignore;\n#[test]\nfn a() {}\n",
+            "alias of a std derive": "use evil::Debug;\n#[derive(Debug)]\nstruct S;\n#[test]\nfn a() {}\n",
+            "glob import": "use shape_macros::*;\n#[test]\nfn a() {}\n",
+            "nested glob import": "use shape_macros::{self, *};\n#[test]\nfn a() {}\n",
+            "extern crate": "#[macro_use]\nextern crate shape_macros;\n#[test]\nfn a() {}\n",
+            "extern crate plain": "extern crate shape_macros;\n#[test]\nfn a() {}\n",
+            "macro_use": "#[macro_use]\nmod m {}\n#[test]\nfn a() {}\n",
+            "macro_rules shadows test": "macro_rules! test { () => {}; }\n#[test]\nfn a() {}\n",
+            "use in inline mod aliases test":
+                "mod m {\n    use shape_macros::erase as test;\n    #[test]\n    fn a() {}\n}\n",
         }
         for name, source in shapes.items():
             with self.subTest(name):
@@ -2706,6 +2737,35 @@ class StaticTestDiscoveryTests(unittest.TestCase):
             with mock.patch.object(subprocess, "run", side_effect=only_the_tool):
                 self.assertTrue(self.checker.test_exists(root, {"path": "tests/x.rs", "test": "m::c"}))
                 self.assertFalse(self.checker.test_exists(root, {"path": "tests/x.rs", "test": "nope"}))
+
+    def test_builtin_attribute_allowlist_is_decided(self):
+        source = (
+            "#![allow(dead_code)]\n"
+            "use std::path::Path;\n"
+            "use std::collections::{BTreeMap, HashMap as Map};\n"
+            "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]\n"
+            "struct S;\n"
+            "#[derive(::std::fmt::Debug)]\nstruct Q;\n"
+            "/// documented\n#[doc = \"x\"]\n#[must_use]\n#[inline]\n#[rustfmt::skip]\n"
+            "#[allow(clippy::needless_return)]\n#[warn(unused)]\n#[deny(unused)]\n#[forbid(unsafe_code)]\n"
+            "#[expect(unused)]\nfn helper() {}\n"
+            "#[test]\n#[should_panic(expected = \"boom\")]\n#[ignore = \"slow\"]\nfn a() { panic!(\"boom\"); }\n"
+            "#[cfg(test)]\nmod m {\n    #[test]\n    fn b() {}\n}\n")
+        self.assertIs(self.probe(source, "a"), True)
+        self.assertIs(self.probe(source, "m::b"), True)
+        self.assertIs(self.probe(source, "helper"), False)
+
+    def test_planted_attribute_macro_falls_back_to_cargo(self):
+        planted = "use shape_macros::erase;\n#[erase]\n#[test]\nfn a() {}\n"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "tests").mkdir()
+            (root / "tests/x.rs").write_text(planted, encoding="utf-8")
+            row = {"path": "tests/x.rs", "test": "a"}
+            self.assertIsNone(self.checker.static_test_probe(root, row))
+            with mock.patch.object(self.checker, "cargo_list_probe", return_value=False) as probe:
+                self.assertFalse(self.checker.test_exists(root, row))
+            probe.assert_called_once()
 
     def test_undecidable_row_falls_back_to_the_cargo_listing(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -591,6 +591,17 @@ class ToolCostTests(unittest.TestCase):
         for forbidden in ("test", "--test", "--workspace", "-p", "--package"):
             self.assertNotIn(forbidden, command)
 
+    def test_detached_binary_refuses_an_unset_source_root(self):
+        env = {k: v for k, v in os.environ.items() if k != "P11SCOPE_SOURCE_ROOT"}
+        env.update(P11SCOPE_SPLIT_TOOL_OP="validate", P11SCOPE_SPLIT_TOOL_PATH="src/caps.rs")
+        built = subprocess.run(
+            [str(ROOT / "scripts" / "cargo.sh"), "+1.99.1", "run", "--locked", "--quiet",
+             "--manifest-path", str(self.MANIFEST)],
+            env=env, capture_output=True, timeout=600)
+        self.assertNotEqual(built.returncode, 0)
+        self.assertEqual(built.stdout, b"")
+        self.assertIn(b"P11SCOPE_SOURCE_ROOT", built.stderr)
+
     def test_tool_manifest_is_detached_and_library_free(self):
         manifest = tomllib.loads(self.MANIFEST.read_text(encoding="utf-8"))
         self.assertEqual(manifest["workspace"], {})

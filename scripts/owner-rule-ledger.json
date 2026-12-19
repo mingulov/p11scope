@@ -11,6 +11,7 @@
   "crates/shared/scopekit-credit/oracle/README.md",
   "crates/shared/scopekit-credit/tests/fixtures/anchor-roots/killing-drift/crates/shared/scopekit-credit/oracle/README.md",
   "crates/shared/scopekit-credit/tests/fixtures/anchor-roots/killing/crates/shared/scopekit-credit/oracle/README.md",
+  "crates/shared/scopekit-elf/oracle/README.md",
   "deploy/Dockerfile.holder",
   "deploy/Dockerfile.knative-holder",
   "deploy/Dockerfile.observer",
@@ -2463,6 +2464,18 @@
    "sha256": "5380e2d9ef3a83c8b74f5ee64dfe0ddc6b992508eaaf319a7b508d3431d78e4b",
    "category": "not-advice",
    "reason": "test evidence and procedure",
+   "count": 1
+  },
+  {
+   "file": "crates/shared/scopekit-elf/oracle/README.md",
+   "line": 5,
+   "triggers": [
+    "run"
+   ],
+   "sentence": "To re-apply, run `../scripts/capture-oracle.sh` (it performs the steps below), or by hand:",
+   "sha256": "ab301b52f7463e613b391fa0371d8d373c465bc2e8f622718edff2c667425138",
+   "category": "not-advice",
+   "reason": "scratch-only test oracle capture procedure, not operator guidance",
    "count": 1
   },
   {
@@ -8612,6 +8625,30 @@
   },
   {
    "file": "docs/schema/inventory-v1.md",
+   "line": 1339,
+   "triggers": [
+    "overlap"
+   ],
+   "sentence": "Strict overlap between a forwarding object and its backend object is one such cross-object shape.",
+   "sha256": "50e49b1f997b6493358f44e9894d71842c9081f73eb27317a46dbfb0906e2c69",
+   "category": "describes-a-mode",
+   "reason": "describes same-thread nesting classification and its cross-object boundary",
+   "count": 1
+  },
+  {
+   "file": "docs/schema/inventory-v1.md",
+   "line": 1339,
+   "triggers": [
+    "overlap"
+   ],
+   "sentence": "A call that started and ended on one thread strictly inside another open call on the same session is classified only when that fold does not cover it: the provider object of a slot is unknown, nesting for it is untracked, or the overlap is cross-object.",
+   "sha256": "f4056a82a8bed5648d2e0452d420a8cbadaedf67d509e3e38eaba42828c80d03",
+   "category": "describes-a-mode",
+   "reason": "describes same-thread nesting classification and its cross-object boundary",
+   "count": 1
+  },
+  {
+   "file": "docs/schema/inventory-v1.md",
    "line": 1603,
    "triggers": [
     "run"
@@ -10964,6 +11001,30 @@
    "sha256": "ae68f0ad4f84b022d2e04bc11bdd187b27d2c278afb8cf1bc0d85fa2c424c66b",
    "category": "not-advice",
    "reason": "wording unrelated to scope/host guidance (verbosity, UI labels, measurements, code mechanics, k8s fields)",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
+   "line": 1889,
+   "triggers": [
+    "overlap"
+   ],
+   "sentence": "A call that starts and ends on one thread strictly inside another open call on the same session is classified same-thread nested re-entry only when that fold does not cover it: the provider object of a slot is unknown, nesting for it is untracked, or the overlap crosses provider objects.",
+   "sha256": "402b0f745c5233769547af83ad5016d16fbcab830dba0779eaad8ebbb8d316f5",
+   "category": "describes-a-mode",
+   "reason": "describes same-thread nesting classification and its cross-object boundary",
+   "count": 1
+  },
+  {
+   "file": "docs/usage.md",
+   "line": 1889,
+   "triggers": [
+    "overlap"
+   ],
+   "sentence": "For example, strict overlap between a forwarding object and its backend object can still classify this way; different objects are not folded.",
+   "sha256": "c95152fc0c6b48746aad18d99411e7e6fb880ad79283814f2a29d28cc665d360",
+   "category": "describes-a-mode",
+   "reason": "describes same-thread nesting classification and its cross-object boundary",
    "count": 1
   },
   {

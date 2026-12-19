@@ -5294,7 +5294,10 @@ impl SemanticCapture {
                     self.router.note_routed_call(
                         waiting.record.base.event.image,
                         endpoint.file_slot,
-                        waiting.collected_origin.map(CollectedCallOrigin::quantum),
+                        waiting
+                            .collected_origin
+                            .as_ref()
+                            .map(CollectedCallOrigin::quantum),
                     );
                 }
                 self.emit(

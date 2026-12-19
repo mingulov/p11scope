@@ -915,6 +915,34 @@ static int quarantine_retained(const char *scenario)
     return 0;
 }
 
+/* Reuse twin: a retired row armed for reuse with a stale floor still
+ * goes through the acknowledgement and re-admits instead of arming
+ * over the retired row or refusing. The floor regression is test-only
+ * staging for a descheduled publish racing a retire and an arming. */
+static int hit_reuse_same_gen(const char *scenario)
+{
+    gate_reset();
+    CHECK(p11_loader_gate_cutover() == 0, "cutover_zero");
+    CHECK(p11_loader_gate_hit(13, 1) == 13, "reuse_seed_admits");
+    CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 13), 0) == 0,
+          "reuse_seed_retires");
+    gate_rows[13].acked = 1;
+    CHECK(p11_loader_gate_ack(TOKEN(1, 13)) == 0, "reuse_seed_reclaimed");
+    CHECK(p11_loader_gate_hit(13, 2) == 13, "reuse_successor_admits");
+    CHECK(p11_loader_gate_note_producer_end(TOKEN(2, 13), 0) == 0,
+          "reuse_successor_retires");
+    gate_rows[13].acked = 1;
+    gate_rows[13].last_gen = 1;
+    CHECK(p11_loader_gate_hit(13, 2) == 13, "reuse_same_gen_resolves");
+    CHECK(gate_rows[13].state == LOADER_GATE_ARMED, "reuse_row_armed");
+    CHECK(gate_rows[13].generation == 2, "reuse_row_gen2");
+    CHECK(gate_ctl.admitted == 3, "reuse_admitted_thrice");
+    CHECK(gate_ctl.reclaims == 2, "reuse_reclaim_twice");
+    CHECK(gate_ctl.refusals == 0, "reuse_no_refusals");
+    CHECK(gate_ctl.update_losses == 0, "reuse_no_loss");
+    return 0;
+}
+
 #ifdef GATE_HOST_CAS_HOOK
 /* Direct-ack thread for the successor-race twins: records its own
  * verdict slot (joined before any read, so no atomics). */
@@ -1298,6 +1326,7 @@ int main(int argc, char **argv)
         { "native-ack", native_ack },
         { "hit-transaction", hit_transaction },
         { "hit-stale-floor", hit_stale_floor },
+        { "hit-reuse-same-gen", hit_reuse_same_gen },
         { "hit-concurrent-same-token", hit_concurrent_same_token },
         { "hit-successor-race", hit_successor_race },
         { "admission-reclaim-interleave", admission_reclaim_interleave },

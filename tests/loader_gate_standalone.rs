@@ -452,6 +452,23 @@ fn loader_gate_harness_hit_stale_floor() {
     );
 }
 
+/// A retired row armed for reuse with a stale floor re-admits through
+/// the acknowledgement instead of arming over the retired row.
+#[test]
+fn loader_gate_harness_hit_reuse_same_gen() {
+    drive_gate(
+        "hit-reuse-same-gen",
+        &[
+            "ASSERT reuse_successor_retires",
+            "ASSERT reuse_same_gen_resolves",
+            "ASSERT reuse_row_armed",
+            "ASSERT reuse_admitted_thrice",
+            "ASSERT reuse_reclaim_twice",
+            "ASSERT reuse_no_refusals",
+        ],
+    );
+}
+
 /// Eight threads race one token: all resolve, one admission counts.
 #[test]
 fn loader_gate_harness_hit_concurrent_same_token() {

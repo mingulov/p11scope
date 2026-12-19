@@ -525,6 +525,10 @@ pub struct DiscoveryEvidence {
     /// engine state on every `capture_facts()`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deep_scan_selection: Option<DeepScanSelection>,
+    /// Text-only KI-54 marker; never serialized or used for coverage decisions.
+    #[doc(hidden)]
+    #[serde(skip)]
+    pub unpaid_export_hook_skip: bool,
 }
 /// Deep-scan selection counts over the cap: what the initial pass
 /// examined and what it left to same-shape sharing. All four are
@@ -766,6 +770,7 @@ impl Default for DiscoveryEvidence {
             gap_exit_mappings: None,
             slot_sizing: None,
             deep_scan_selection: None,
+            unpaid_export_hook_skip: false,
         }
     }
 }
@@ -1208,34 +1213,6 @@ pub(super) fn insert_exit_rescan_counts(
     );
 }
 
-/// One text line per listed process: `pid N (executable): K captured
-/// calls`, the executable as its basename when known.
-pub(super) fn exit_rescan_entry_line(entry: &ExitRescanEntry) -> String {
-    let executable = entry
-        .executable
-        .as_deref()
-        .map(|path| {
-            std::path::Path::new(path).file_name().map_or_else(
-                || path.to_string(),
-                |name| name.to_string_lossy().into_owned(),
-            )
-        })
-        .unwrap_or_else(|| "executable unknown".to_string());
-    let calls = entry.calls.map_or_else(
-        || "captured calls unknown".to_string(),
-        |calls| format!("{calls} captured call{}", if calls == 1 { "" } else { "s" }),
-    );
-    let unscanned = if entry.unscanned_mapping {
-        "; a provider mapping was not scanned"
-    } else {
-        ""
-    };
-    format!(
-        "pid {} ({}): {calls}{unscanned}",
-        entry.pid,
-        escape_controls(&executable)
-    )
-}
 pub(super) const DISCOVERY_SUBJECT: &str = "discovery subject";
 /// Run-tree scope gaps file under this subject with finite reasons
 /// (schema v3): the survivor count rides in

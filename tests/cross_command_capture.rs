@@ -176,6 +176,26 @@ fn human(reports: &[SlotReport], ev: &Evidence) -> String {
     )
 }
 
+#[test]
+fn unpaid_export_hook_detail_is_terminal_only() {
+    let capture = capture("pid");
+    let mut ev = evidence();
+    ev.skipped.push(render::SkippedOut {
+        name: "discovery subject".into(),
+        reason: "discovery unavailable".into(),
+    });
+    ev.verdict();
+    assert_eq!(ev.completeness, "PARTIAL");
+    let before = render::json(&[], &ev, &capture, false);
+    let generic = human(&[], &ev);
+    ev.discovery.unpaid_export_hook_skip = true;
+    const DETAIL: &str = "; live export hook: export hooks skipped while additions were closed were not attached again before capture end";
+    let named = human(&[], &ev);
+    assert_eq!(named.matches(DETAIL).count(), 1);
+    assert_eq!(named.replacen(DETAIL, "", 1), generic);
+    assert_eq!(render::json(&[], &ev, &capture, false), before);
+}
+
 // Catch application allocation claims in an aggregate-only mode, and ensure
 // ambiguous and unowned targets retain real counters without invented owners.
 #[test]

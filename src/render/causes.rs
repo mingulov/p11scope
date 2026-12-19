@@ -3,6 +3,7 @@
 //! split-from: src/render.rs
 
 use super::*;
+use crate::discovery::engine::{UNPAID_SKIP_REASON, UNPAID_SKIP_SUBJECT};
 
 /// One `TABLE-NAME: reason xN, …` line per function row with errors, in
 /// table order. Verbose lists every distinct failure code; concise
@@ -725,6 +726,35 @@ pub(super) fn skipped_item_list(ev: &Evidence) -> Vec<String> {
     items
 }
 
+/// One text line per listed process: `pid N (executable): K captured
+/// calls`, the executable as its basename when known.
+pub(super) fn exit_rescan_entry_line(entry: &ExitRescanEntry) -> String {
+    let executable = entry
+        .executable
+        .as_deref()
+        .map(|path| {
+            std::path::Path::new(path).file_name().map_or_else(
+                || path.to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            )
+        })
+        .unwrap_or_else(|| "executable unknown".to_string());
+    let calls = entry.calls.map_or_else(
+        || "captured calls unknown".to_string(),
+        |calls| format!("{calls} captured call{}", if calls == 1 { "" } else { "s" }),
+    );
+    let unscanned = if entry.unscanned_mapping {
+        "; a provider mapping was not scanned"
+    } else {
+        ""
+    };
+    format!(
+        "pid {} ({}): {calls}{unscanned}",
+        entry.pid,
+        escape_controls(&executable)
+    )
+}
+
 /// User words for a discovery retry label in the coverage
 /// fragment. The `process-view` accumulator label is internal jargon
 /// for a scope member the capture could not retain or scan, so it
@@ -795,6 +825,27 @@ pub(crate) fn totals_line(calls: u64, errors: u64, open: u64) -> String {
     )
 }
 
+impl DiscoveryEvidence {
+    pub(crate) fn with_export_gap(&self, skips: &[Skipped]) -> Self {
+        self.with_export_gap_from_pairs(
+            skips
+                .iter()
+                .map(|skip| (skip.subject.as_str(), skip.reason.as_str())),
+        )
+    }
+
+    fn with_export_gap_from_pairs<'a>(
+        &self,
+        rows: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> Self {
+        let mut discovery = self.clone();
+        discovery.unpaid_export_hook_skip = rows.into_iter().any(|(subject, reason)| {
+            subject == UNPAID_SKIP_SUBJECT && reason == UNPAID_SKIP_REASON
+        });
+        discovery
+    }
+}
+
 /// The one coverage line shared by the profile summary and the trace
 /// tail: `coverage: complete`; `coverage: partial — counts complete; …`
 /// when names are the only gap (the text states the same PARTIAL verdict
@@ -803,6 +854,17 @@ pub(crate) fn totals_line(calls: u64, errors: u64, open: u64) -> String {
 /// appended at default verbosity; or `coverage: partial — <reasons>`.
 /// Verbose keeps the full grouped reasons beside the special cases.
 pub(crate) fn coverage_line(ev: &Evidence, verbose: bool) -> String {
+    let mut line = coverage_line_base(ev, verbose);
+    if ev.completeness == "PARTIAL" && ev.discovery.unpaid_export_hook_skip {
+        line.push_str("; ");
+        line.push_str(UNPAID_SKIP_SUBJECT);
+        line.push_str(": ");
+        line.push_str(UNPAID_SKIP_REASON);
+    }
+    line
+}
+
+fn coverage_line_base(ev: &Evidence, verbose: bool) -> String {
     if ev.completeness == "COMPLETE" {
         return "coverage: complete".to_string();
     }
@@ -880,3 +942,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "ki54_tests.rs"]
+mod ki54_tests;

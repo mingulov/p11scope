@@ -350,7 +350,10 @@ fn d3_snapshot_queries_agree() {
                         a.raw_scan_facts(WANTED, meter)
                     })
                     .0,
-                    b.raw_scan_facts(WANTED, GETTERS),
+                    scopekit_elf::ProofMeter::tallied(|meter| {
+                        b.raw_scan_facts(WANTED, GETTERS, meter)
+                    })
+                    .0,
                 ) {
                     (Ok(x), Ok(y)) => {
                         assert_eq!(in_tree_abi_tag(x.abi), abi_tag(y.abi), "{name}: raw abi");
@@ -389,7 +392,10 @@ fn d4_mapped_entries_agree() {
                 p11scope_manifest::elf::read_export_facts(&file, WANTED, meter)
             })
             .0,
-            scopekit_elf::read_export_facts(&file, WANTED),
+            scopekit_elf::ProofMeter::tallied(|meter| {
+                scopekit_elf::read_export_facts(&file, WANTED, meter)
+            })
+            .0,
         ) {
             (Ok(a), Ok(b)) => {
                 assert_eq!(in_tree_abi_tag(a.0), abi_tag(b.0), "{name}: abi");
@@ -408,7 +414,10 @@ fn d4_mapped_entries_agree() {
                     p11scope_manifest::elf::read_export_facts_bounded(&file, WANTED, max, meter)
                 })
                 .0,
-                scopekit_elf::read_export_facts_bounded(&file, WANTED, max),
+                scopekit_elf::ProofMeter::tallied(|meter| {
+                    scopekit_elf::read_export_facts_bounded(&file, WANTED, max, meter)
+                })
+                .0,
             ) {
                 (Ok(a), Ok(b)) => {
                     assert_eq!(in_tree_abi_tag(a.0), abi_tag(b.0), "{name}: bounded {max}");
@@ -422,7 +431,10 @@ fn d4_mapped_entries_agree() {
                     p11scope_manifest::elf::read_raw_scan_facts_bounded(&file, WANTED, max, meter)
                 })
                 .0,
-                scopekit_elf::read_raw_scan_facts_bounded(&file, WANTED, GETTERS, max),
+                scopekit_elf::ProofMeter::tallied(|meter| {
+                    scopekit_elf::read_raw_scan_facts_bounded(&file, WANTED, GETTERS, max, meter)
+                })
+                .0,
             ) {
                 (Ok(a), Ok(b)) => {
                     assert_eq!(a.exports, b.exports, "{name}: raw {max}");
@@ -486,7 +498,8 @@ fn d5_file_conveniences_match_the_composition() {
                 p11scope_manifest::elf::needed_libraries(&file, meter)
             })
             .0,
-            scopekit_elf::needed_libraries(&file),
+            scopekit_elf::ProofMeter::tallied(|meter| scopekit_elf::needed_libraries(&file, meter))
+                .0,
         ) {
             (Ok(a), Ok(b)) => assert_eq!(a, b, "{name}: needed"),
             (Err(a), Err(b)) => {
@@ -591,7 +604,10 @@ fn d7_generated_inputs_agree() {
                 p11scope_manifest::elf::read_export_facts(&file, WANTED, meter)
             })
             .0,
-            scopekit_elf::read_export_facts(&file, WANTED),
+            scopekit_elf::ProofMeter::tallied(|meter| {
+                scopekit_elf::read_export_facts(&file, WANTED, meter)
+            })
+            .0,
         ) {
             (Ok(a), Ok(b)) => assert_eq!((a.1, a.2), (b.1, b.2), "{kind}#{i}: mapped"),
             (Err(a), Err(b)) => assert_eq!(a, b.reason(), "{kind}#{i}: mapped"),
@@ -721,7 +737,10 @@ fn d8_table_caps_agree_on_every_entry_point() {
                 p11scope_manifest::elf::read_export_facts(&file, WANTED, meter)
             })
             .0,
-            scopekit_elf::read_export_facts(&file, WANTED),
+            scopekit_elf::ProofMeter::tallied(|meter| {
+                scopekit_elf::read_export_facts(&file, WANTED, meter)
+            })
+            .0,
         ) {
             (Ok(a), Ok(b)) => assert_eq!((a.1, a.2), (b.1, b.2), "{name}: mapped"),
             (Err(a), Err(b)) => assert_eq!(a, b.reason(), "{name}: mapped"),
@@ -732,7 +751,8 @@ fn d8_table_caps_agree_on_every_entry_point() {
                 p11scope_manifest::elf::needed_libraries(&file, meter)
             })
             .0,
-            scopekit_elf::needed_libraries(&file),
+            scopekit_elf::ProofMeter::tallied(|meter| scopekit_elf::needed_libraries(&file, meter))
+                .0,
         ) {
             (Ok(a), Ok(b)) => assert_eq!(a, b, "{name}: needed"),
             (Err(a), Err(b)) => assert_eq!(a, b.reason(), "{name}: needed"),
@@ -773,7 +793,11 @@ fn d6_inspection_facts_match_validated_object() {
                     assert_eq!(a.exports, walk.exports, "{name}: exports");
                     assert_eq!(a.getter_present, walk.presence_present, "{name}: presence");
                     assert_eq!(a.witness_fault, walk.witness_fault, "{name}: fault");
-                    assert_eq!(a.function_starts, b.function_starts(), "{name}: starts");
+                    assert_eq!(
+                        Ok(&a.function_starts),
+                        b.function_starts().as_ref(),
+                        "{name}: starts"
+                    );
                     assert_eq!(
                         a.executable_ranges.as_slice(),
                         b.executable_ranges(),

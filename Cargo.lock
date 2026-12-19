@@ -898,9 +898,9 @@ version = "0.0.0"
 name = "scopekit-elf"
 version = "0.0.0"
 dependencies = [
- "memmap2",
  "object",
  "p11scope-manifest",
+ "sha2",
  "tempfile",
 ]
 

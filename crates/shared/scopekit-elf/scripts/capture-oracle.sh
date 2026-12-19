@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 # usage: capture-oracle.sh <scratch-dir> <corpus-dir>
-# Capture tests/corpus/*.txt from base 85a4fb307 (see oracle/README.md).
+# Capture tests/corpus/*.txt from base aa0b9aaf8 (v0.8.1; see oracle/README.md).
 # The scratch tree is built by git archive (never committed); shims apply
 # there only. Cargo runs through P11_LOCK_BIN (default below) with the
 # caller's TMPDIR; the script refuses a memory-backed TMPDIR prefix.
 # ORACLE_RESUME=1 reuses an existing scratch tree (setup already applied).
 set -eu
 
-BASE=85a4fb307
+BASE=aa0b9aaf8
 P11_LOCK_BIN=${P11_LOCK_BIN:-/home/user/src/m/p11scope-ws/muse/bin/p11-lock}
 # Remote output forwarding has truncated the stream tail (losing whole
 # oracle lines); capture locally unless the caller overrides.

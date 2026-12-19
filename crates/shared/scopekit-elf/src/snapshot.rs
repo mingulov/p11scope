@@ -1,167 +1,109 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! One bounded read of an already-opened ELF, retained for every later
-//! query. Whole-file reads stay with the byte owner (the callers read
-//! through `scopekit-heldfile` at the switch-over); the snapshot parses
-//! bytes it already holds.
-
-use std::ops::Range;
+//! query, served by the re-extracted owner (`owner::elf_snapshot`).
+//! Whole-file reads stay with the byte owner (the callers read through
+//! `scopekit-heldfile` at the switch-over); the snapshot parses bytes it
+//! already holds.
 
 use object::Object as _;
-use object::ObjectSymbol as _;
 
 use crate::ElfError;
 use crate::bounds::ElfTableBounds;
-use crate::classify::{
-    ElfAbi, SymbolFact, classified_object, file_offset, gate_table_bounds, interpreter,
-    load_memory_contains, parse, validated_segment_ranges,
-};
-use crate::exports::{RawScanElfFacts, exports_matching_in_object, raw_scan_facts_from_bytes};
+use crate::classify::{ElfAbi, SymbolFact, parse};
+use crate::exports::{RawScanElfFacts, raw_scan_facts_from_bytes};
+use crate::owner::elf_hash::ProofMeter;
+use crate::owner::loader_view::LoaderView;
 
-/// One bounded read of an already-opened ELF, retained for every later query.
+/// Validated ELF bytes plus the facts every query needs (owner
+/// `ElfSnapshot`).
 #[derive(Debug)]
 pub struct ElfSnapshot {
-    data: Vec<u8>,
-    abi: ElfAbi,
-    interpreter: Option<Range<usize>>,
-    executable_ranges: Vec<(u64, u64)>,
-    table_bounds: ElfTableBounds,
+    inner: crate::owner::elf::ElfSnapshot,
 }
 
 impl ElfSnapshot {
-    /// Parse already-read object bytes. The caller owns the read (and its
-    /// budget); the snapshot keeps the bytes for every later query.
+    /// Validates already-read ELF bytes once (owner `from_data`): table
+    /// gate, classification, PT_INTERP and segment validation.
     pub fn from_vec(data: Vec<u8>) -> Result<Self, ElfError> {
-        // The bounds are kept for pre-parse charging; `classified_object`
-        // below re-runs the same header-only gate before parsing.
-        let table_bounds = gate_table_bounds(&data)?;
-        let (object, abi) = classified_object(&data)?;
-        let interpreter = interpreter(&object)?;
-        let executable_ranges = validated_segment_ranges(&object, data.len() as u64)?;
-
-        Ok(Self {
-            data,
-            abi,
-            interpreter,
-            executable_ranges,
-            table_bounds,
-        })
+        crate::owner::elf::ElfSnapshot::from_data(data)
+            .map(|inner| Self { inner })
+            .map_err(ElfError::from_owner)
     }
 
+    /// The object's ABI.
     pub fn abi(&self) -> ElfAbi {
-        self.abi
+        self.inner.abi()
     }
 
-    /// The header-table bounds this snapshot was admitted under, for
-    /// pre-parse charging by callers that read the bytes first.
+    /// The table bounds the gate admitted.
     pub fn table_bounds(&self) -> ElfTableBounds {
-        self.table_bounds
+        self.inner.table_bounds().into()
     }
 
+    /// The PT_INTERP path bytes (without the trailing NUL), if any.
     pub fn interpreter(&self) -> Option<&[u8]> {
-        self.interpreter
-            .as_ref()
-            .map(|range| &self.data[range.clone()])
+        self.inner.interpreter()
     }
 
+    /// The unique definition of `name` (owner `defined_symbol`).
     pub fn defined_symbol(&self, name: &str) -> Result<Option<SymbolFact>, ElfError> {
-        let object = parse(&self.data)?;
-        let mut found = None;
-        for symbol in object.dynamic_symbols().chain(object.symbols()) {
-            if symbol.name() != Ok(name) || !symbol.is_definition() {
-                continue;
-            }
-            let Some(file_offset) = file_offset(&object, symbol.address()) else {
-                continue;
-            };
-            let fact = SymbolFact {
-                virtual_address: symbol.address(),
-                file_offset,
-            };
-            match found {
-                None => found = Some(fact),
-                Some(previous) if previous == fact => {}
-                Some(_) => {
-                    return Err(ElfError::DuplicateSymbol {
-                        name: name.to_string(),
-                    });
-                }
-            }
-        }
-        Ok(found)
+        self.inner
+            .defined_symbol(name)
+            .map_err(ElfError::from_owner)
     }
 
-    /// Address of one definition whose complete value lies in PT_LOAD memory.
-    /// Unlike `defined_symbol`, this intentionally accepts zero-filled BSS.
+    /// The unique virtual address of `name` whose `size` bytes lie in
+    /// one load segment's memory (owner
+    /// `defined_symbol_virtual_address`).
     pub fn defined_symbol_virtual_address(
         &self,
         name: &str,
         size: usize,
     ) -> Result<Option<u64>, ElfError> {
-        let object = parse(&self.data)?;
-        let size = u64::try_from(size).map_err(|_| ElfError::SymbolSizeTooBig)?;
-        let mut found = None;
-        for symbol in object.dynamic_symbols().chain(object.symbols()) {
-            if symbol.name() != Ok(name) || !symbol.is_definition() {
-                continue;
-            }
-            let address = symbol.address();
-            let end = address
-                .checked_add(size)
-                .ok_or_else(|| ElfError::SymbolRangeOverflow {
-                    name: name.to_string(),
-                })?;
-            if !load_memory_contains(&object, address, end) {
-                continue;
-            }
-            match found {
-                None => found = Some(address),
-                Some(previous) if previous == address => {}
-                Some(_) => {
-                    return Err(ElfError::DuplicateSymbol {
-                        name: name.to_string(),
-                    });
-                }
-            }
-        }
-        Ok(found)
+        self.inner
+            .defined_symbol_virtual_address(name, size)
+            .map_err(ElfError::from_owner)
     }
 
+    /// Whether `offset` lies in an executable segment's file range.
     pub fn is_executable_offset(&self, offset: u64) -> bool {
-        self.executable_ranges
-            .iter()
-            .any(|(start, end)| *start <= offset && offset < *end)
+        self.inner.is_executable_offset(offset)
     }
 
-    /// File offset of the ELF entry point, or `Ok(None)` when no loaded
-    /// segment covers it.
+    /// The entry point's file offset (owner `entry_file_offset` over the
+    /// retained bytes: the loader view of the parsed object).
     pub fn entry_file_offset(&self) -> Result<Option<u64>, ElfError> {
-        let object = parse(&self.data)?;
-        Ok(file_offset(&object, object.entry()))
+        let object = parse(&self.inner.data)?;
+        let loader = LoaderView::of_object(&object);
+        Ok(loader.file_offset(object.entry(), 1))
     }
 
+    /// Wanted exports with their file offsets (owner
+    /// `exports_matching`).
     pub fn exports_matching(&self, wanted: &[&str]) -> Result<Vec<(String, u64)>, ElfError> {
-        // The bytes were validated at construction, so the shared validation
-        // always passes here; the walk still goes through the one entry.
-        let (object, _, _) = crate::classify::classified_validated_object(&self.data)?;
-        Ok(exports_matching_in_object(&object, wanted, &[]).exports)
+        self.inner
+            .exports_matching(wanted)
+            .map_err(ElfError::from_owner)
     }
 
-    /// Raw-scan facts over the retained bytes. `presence` names
-    /// caller-chosen symbols whose mere presence is reported (see
-    /// [`RawScanElfFacts::presence_present`]).
+    /// Raw-scan facts over the retained bytes (owner `raw_scan_facts`).
+    /// `presence` names caller-chosen symbols whose mere presence is
+    /// reported (see [`RawScanElfFacts::presence_present`]).
     pub fn raw_scan_facts(
         &self,
         wanted: &[&str],
         presence: &[&str],
+        meter: &mut ProofMeter,
     ) -> Result<RawScanElfFacts, ElfError> {
-        raw_scan_facts_from_bytes(&self.data, wanted, presence)
+        raw_scan_facts_from_bytes(&self.inner.data, wanted, presence, meter)
     }
 
     /// The dynamic loader's `r_state` address: the `_r_debug` definition's
     /// virtual address plus the ABI's `r_debug` state offset (24 on Lp64,
     /// 12 on Ilp32), proven only when the whole `_r_debug` value lies in
     /// PT_LOAD memory. `Ok(None)` when the loader defines no `_r_debug`.
+    /// (Product `engine::loader_arm::loader_state_address`.)
     pub fn loader_state_address(&self) -> Result<Option<u64>, ElfError> {
         let offset = match self.abi() {
             ElfAbi::Lp64 => 24,
@@ -518,7 +460,7 @@ mod tests {
             fixture::put_u64(&mut patched, size_at, size);
             ElfSnapshot::from_vec(patched)
                 .unwrap()
-                .raw_scan_facts(&[], &[])
+                .raw_scan_facts(&[], &[], &mut crate::ProofMeter::for_test())
                 .unwrap()
                 .structural_bytes
         };
@@ -531,7 +473,11 @@ mod tests {
         let len = bytes.len();
         let snapshot = ElfSnapshot::from_vec(bytes).unwrap();
         let facts = snapshot
-            .raw_scan_facts(&["C_GetFunctionList"], &["C_GetInterface"])
+            .raw_scan_facts(
+                &["C_GetFunctionList"],
+                &["C_GetInterface"],
+                &mut crate::ProofMeter::for_test(),
+            )
             .unwrap();
         assert_eq!(facts.abi, ElfAbi::Lp64);
         assert_eq!(facts.exports.len(), 1);

@@ -14,8 +14,8 @@ use std::fmt::{Display, Formatter};
 /// `DynstrSpan`, `DynamicSpan`, `TablesSpan`), pre-parse format refusals
 /// (`NotElf`, `NotElfBare`, `Unparseable`, `NotLittleEndian`), structural
 /// refusals (segments, interpreter, symbols, dynamic table), I/O failures
-/// (`Metadata`, `Read`, `MappedBoundExceeded`,
-/// `MappedLengthNotAddressable`, `BoundedPread*`, `StrtabRead`), the
+/// (`Metadata`, `Read`, `MappedBoundExceeded`, `NotRegularFile`,
+/// `BoundedPread*`, `StrtabRead`), the
 /// retained-executable interpreter path (`Retained*`, `Interp*`), the
 /// loader state address (`LoaderStateOverflow`), and the build-id read
 /// (`BuildIdRead`, whose reason is the parser's detail verbatim — the
@@ -84,12 +84,13 @@ pub enum ElfError {
     Metadata { detail: String },
     /// `read failed: {detail}`.
     Read { detail: String },
-    /// `file length {len} exceeds reserved mapped-byte bound {max}` (the
-    /// raw-scan entry's bare text, without the `read failed: ` prefix).
+    /// `file length {len} exceeds reserved byte bound {max}` (the raw-scan
+    /// entry's bare text, without the `read failed: ` prefix). The name
+    /// predates the v0.8.1 owner's retained reads; the text is the
+    /// owner's.
     MappedBoundExceeded { len: u64, max: u64 },
-    /// `ELF file length does not fit address space` (the raw-scan entry's
-    /// bare text).
-    MappedLengthNotAddressable,
+    /// `not a regular file`: the owner reads only regular files.
+    NotRegularFile,
     /// `invalid ELF dynamic table`.
     InvalidDynamicTable,
     /// `invalid DT_NEEDED string`.
@@ -132,6 +133,10 @@ pub enum ElfError {
     BuildIdRead { detail: String },
     /// `{phase}: {detail}` from the dynamic string-table prefilter read.
     StrtabRead { phase: StrtabPhase, detail: String },
+    /// An owner refusal with no typed variant here (the section/dynamic
+    /// agreement, flood, proof-budget and ranged-read refusals the
+    /// v0.8.1 owner added): the owner's text, verbatim.
+    Refusal { reason: String },
 }
 
 /// Which span read of the dynamic string-table prefilter failed.
@@ -145,6 +150,8 @@ pub enum StrtabPhase {
     Dynamic,
     /// The string-table read.
     Strtab,
+    /// The hash-reached dynamic-symbol read.
+    Symbols,
 }
 
 impl Display for StrtabPhase {
@@ -154,6 +161,7 @@ impl Display for StrtabPhase {
             StrtabPhase::Phdr => "phdr",
             StrtabPhase::Dynamic => "dynamic",
             StrtabPhase::Strtab => "strtab",
+            StrtabPhase::Symbols => "symbols",
         };
         formatter.write_str(text)
     }
@@ -230,11 +238,9 @@ impl ElfError {
             ElfError::Metadata { detail } => format!("metadata failed: {detail}"),
             ElfError::Read { detail } => format!("read failed: {detail}"),
             ElfError::MappedBoundExceeded { len, max } => {
-                format!("file length {len} exceeds reserved mapped-byte bound {max}")
+                format!("file length {len} exceeds reserved byte bound {max}")
             }
-            ElfError::MappedLengthNotAddressable => {
-                "ELF file length does not fit address space".to_string()
-            }
+            ElfError::NotRegularFile => "not a regular file".to_string(),
             ElfError::InvalidDynamicTable => "invalid ELF dynamic table".to_string(),
             ElfError::InvalidNeededString => "invalid DT_NEEDED string".to_string(),
             ElfError::NeededNotUtf8 => "DT_NEEDED name is not valid UTF-8".to_string(),
@@ -279,7 +285,187 @@ impl ElfError {
             ElfError::LoaderStateOverflow => "loader r_state address overflows u64".to_string(),
             ElfError::BuildIdRead { detail } => detail.clone(),
             ElfError::StrtabRead { phase, detail } => format!("{phase}: {detail}"),
+            ElfError::Refusal { reason } => reason.clone(),
         }
+    }
+
+    /// The typed view of one owner refusal text: the variant whose
+    /// [`ElfError::reason`] renders exactly `reason`, else
+    /// [`ElfError::Refusal`] carrying it verbatim. Total and lossless:
+    /// `ElfError::from_owner(text).reason() == text` for every text.
+    /// [`ElfError::BuildIdRead`] (an unprefixed detail) is never
+    /// produced; its text maps to the variant that renders it or to
+    /// `Refusal`.
+    pub fn from_owner(reason: String) -> Self {
+        match Self::typed(&reason) {
+            Some(typed) if typed.reason() == reason => typed,
+            _ => ElfError::Refusal { reason },
+        }
+    }
+
+    /// The candidate variant for `text`, before the exact re-render
+    /// check in [`ElfError::from_owner`].
+    fn typed(text: &str) -> Option<Self> {
+        let fixed = [
+            ElfError::NotElfBare,
+            ElfError::NotLittleEndian,
+            ElfError::SegmentVaddrOverflow,
+            ElfError::SegmentFileRangeOverflow,
+            ElfError::SegmentPastEnd,
+            ElfError::MultipleInterp,
+            ElfError::MalformedInterpRange,
+            ElfError::InterpUnterminated,
+            ElfError::InterpEmptyOrEmbeddedNul,
+            ElfError::InterpOffsetTooBig,
+            ElfError::InterpRangeOverflow,
+            ElfError::SymbolSizeTooBig,
+            ElfError::NotRegularFile,
+            ElfError::InvalidDynamicTable,
+            ElfError::InvalidNeededString,
+            ElfError::NeededNotUtf8,
+            ElfError::BoundedPreadShort,
+            ElfError::BoundedPreadOffsetOverflow,
+            ElfError::RetainedUnsupportedClass,
+            ElfError::RetainedUnsupportedElf,
+            ElfError::RetainedNoncanonicalLayout,
+            ElfError::RetainedNoPhdrTable,
+            ElfError::RetainedPhdrTooLarge,
+            ElfError::RetainedPhdrOutOfBounds,
+            ElfError::RetainedMultipleInterp,
+            ElfError::InterpLengthTooBig,
+            ElfError::RetainedInterpLength,
+            ElfError::RetainedInterpOutOfBounds,
+            ElfError::RetainedInterpNotAbsolute,
+            ElfError::LoaderStateOverflow,
+        ];
+        if let Some(found) = fixed.into_iter().find(|error| error.reason() == text) {
+            return Some(found);
+        }
+        let number = |text: &str| text.parse::<u64>().ok();
+        // `<head><a> bytes; limit is <b>` table refusals.
+        let table = |head: &str| -> Option<(u64, u64)> {
+            let rest = text.strip_prefix(head)?;
+            let (a, b) = rest.split_once(" bytes; limit is ")?;
+            Some((number(a)?, number(b)?))
+        };
+        if let Some((table_bytes, _)) = table("ELF program-header table is ") {
+            return Some(ElfError::ProgramTableTooBig { table_bytes });
+        }
+        if let Some((table_bytes, _)) = table("ELF section-header table is ") {
+            return Some(ElfError::SectionTableTooBig { table_bytes });
+        }
+        if let Some((span_bytes, window_bytes)) = table("ELF dynamic-symbol table is ") {
+            return Some(ElfError::DynsymSpan {
+                span_bytes,
+                window_bytes,
+            });
+        }
+        if let Some((span_bytes, window_bytes)) = table("ELF dynamic-string table is ") {
+            return Some(ElfError::DynstrSpan {
+                span_bytes,
+                window_bytes,
+            });
+        }
+        if let Some((span_bytes, window_bytes)) = table("ELF dynamic table is ") {
+            return Some(ElfError::DynamicSpan {
+                span_bytes,
+                window_bytes,
+            });
+        }
+        if let Some(rest) = text.strip_prefix("ELF tables are ") {
+            let (a, b) = rest.split_once(" bytes; limit is ")?;
+            return Some(ElfError::TablesSpan {
+                table_bytes: number(a)?,
+                window_bytes: number(b)?,
+            });
+        }
+        if let Some(rest) = text.strip_prefix("not a conventional x86 Linux ELF object (class ") {
+            let (class, rest) = rest.split_once(", architecture ")?;
+            let (architecture, _) = rest.split_once("); ")?;
+            return Some(ElfError::Unconventional {
+                is_64: class == "64",
+                architecture: architecture.to_string(),
+            });
+        }
+        if let Some(format) = text
+            .strip_prefix("not an ELF object (")
+            .and_then(|rest| rest.strip_suffix(')'))
+        {
+            return Some(ElfError::NotElf {
+                format: format.to_string(),
+            });
+        }
+        if let Some(detail) = text.strip_prefix("not parseable as an ELF object: ") {
+            return Some(ElfError::Unparseable {
+                detail: detail.to_string(),
+            });
+        }
+        if let Some(len) = text
+            .strip_prefix("PT_INTERP length ")
+            .and_then(|rest| rest.strip_suffix(" is outside 1..=4096"))
+        {
+            return Some(ElfError::InterpLength {
+                len: len.parse().ok()?,
+            });
+        }
+        // `{name:?}` renders a Rust string literal; only a name whose
+        // literal needs no escapes is recovered (the re-render check
+        // rejects anything else into `Refusal`).
+        let quoted = |rest: &str| {
+            rest.strip_prefix('"')
+                .and_then(|rest| rest.strip_suffix('"'))
+                .map(str::to_string)
+        };
+        if let Some(name) = text
+            .strip_prefix("ELF contains duplicate definitions of symbol ")
+            .and_then(quoted)
+        {
+            return Some(ElfError::DuplicateSymbol { name });
+        }
+        if let Some(name) = text
+            .strip_prefix("symbol ")
+            .and_then(|rest| rest.strip_suffix(" memory range overflows u64"))
+            .and_then(quoted)
+        {
+            return Some(ElfError::SymbolRangeOverflow { name });
+        }
+        if let Some(detail) = text.strip_prefix("metadata failed: ") {
+            return Some(ElfError::Metadata {
+                detail: detail.to_string(),
+            });
+        }
+        if let Some(rest) = text.strip_prefix("file length ") {
+            let (len, max) = rest.split_once(" exceeds reserved byte bound ")?;
+            return Some(ElfError::MappedBoundExceeded {
+                len: number(len)?,
+                max: number(max)?,
+            });
+        }
+        if let Some(detail) = text.strip_prefix("read failed: ") {
+            return Some(ElfError::Read {
+                detail: detail.to_string(),
+            });
+        }
+        if let Some(detail) = text.strip_prefix("bounded ELF pread failed: ") {
+            return Some(ElfError::BoundedPreadFailed {
+                detail: detail.to_string(),
+            });
+        }
+        for phase in [
+            StrtabPhase::Ehdr,
+            StrtabPhase::Phdr,
+            StrtabPhase::Dynamic,
+            StrtabPhase::Strtab,
+            StrtabPhase::Symbols,
+        ] {
+            if let Some(detail) = text.strip_prefix(&format!("{phase}: ")) {
+                return Some(ElfError::StrtabRead {
+                    phase,
+                    detail: detail.to_string(),
+                });
+            }
+        }
+        None
     }
 
     /// Whether this refusal names an over-cap table: the fixed header
@@ -287,35 +473,28 @@ impl ElfError {
     /// refusals. The scan caches exactly these per file identity.
     /// (In-tree `is_table_cap_reason`.)
     pub fn is_table_cap(&self) -> bool {
-        matches!(
-            self,
-            ElfError::ProgramTableTooBig { .. }
-                | ElfError::SectionTableTooBig { .. }
-                | ElfError::DynsymSpan { .. }
-                | ElfError::DynstrSpan { .. }
-                | ElfError::DynamicSpan { .. }
-                | ElfError::TablesSpan { .. }
-        )
+        crate::owner::elf::is_table_cap_reason(&self.reason())
     }
 
     /// Whether this refusal names a file refused before any parse:
     /// non-ELF magic (including unknown class and short files), non-ELF
     /// kinds, and big-endian ELF. (In-tree `is_format_refusal_reason`.)
     pub fn is_format_refusal(&self) -> bool {
-        matches!(
-            self,
-            ElfError::NotElf { .. }
-                | ElfError::NotElfBare
-                | ElfError::Unparseable { .. }
-                | ElfError::NotLittleEndian
-        )
+        crate::owner::elf::is_format_refusal_reason(&self.reason())
+    }
+
+    /// Whether this refusal names a hostile flood: a duplicate-export
+    /// flood past the per-name bound, or function starts past the
+    /// bound. (Owner `is_flood_refusal_reason`.)
+    pub fn is_flood_refusal(&self) -> bool {
+        crate::owner::elf::is_flood_refusal_reason(&self.reason())
     }
 
     /// Whether this refusal is cacheable per file identity: over-cap
     /// tables plus the pre-parse format refusals. (In-tree
     /// `is_gate_refusal_reason`.)
     pub fn is_gate_refusal(&self) -> bool {
-        self.is_table_cap() || self.is_format_refusal()
+        crate::owner::elf::is_gate_refusal_reason(&self.reason())
     }
 }
 
@@ -470,12 +649,9 @@ mod tests {
             ),
             (
                 ElfError::MappedBoundExceeded { len: 10, max: 9 },
-                "file length 10 exceeds reserved mapped-byte bound 9",
+                "file length 10 exceeds reserved byte bound 9",
             ),
-            (
-                ElfError::MappedLengthNotAddressable,
-                "ELF file length does not fit address space",
-            ),
+            (ElfError::NotRegularFile, "not a regular file"),
             (ElfError::InvalidDynamicTable, "invalid ELF dynamic table"),
             (ElfError::InvalidNeededString, "invalid DT_NEEDED string"),
             (ElfError::NeededNotUtf8, "DT_NEEDED name is not valid UTF-8"),
@@ -637,5 +813,51 @@ mod tests {
             assert!(!error.is_format_refusal(), "{error:?}");
             assert!(!error.is_gate_refusal(), "{error:?}");
         }
+    }
+
+    #[test]
+    fn owner_texts_type_exactly_or_ride_verbatim() {
+        // Every owner text the typed variants render comes back as that
+        // variant; texts no variant renders (or renders differently)
+        // ride `Refusal` verbatim. Lossless both ways.
+        let typed = [
+            "invalid ELF dynamic table",
+            "not a regular file",
+            "read failed: Is a directory (os error 21)",
+            "file length 10 exceeds reserved byte bound 9",
+            "symbol \"big\" memory range overflows u64",
+            "PT_INTERP length 5000 is outside 1..=4096",
+            "symbols: EIO",
+        ];
+        for text in typed {
+            let error = ElfError::from_owner(text.to_string());
+            assert!(
+                !matches!(error, ElfError::Refusal { .. }),
+                "{text}: {error:?}"
+            );
+            assert_eq!(error.reason(), text);
+        }
+        let verbatim = [
+            "the section and dynamic-segment views disagree; needed libraries are unproven",
+            "export facts unproven: the exports witness is incomplete; exports are unproven",
+            // The pre-v0.8.1 mapped text is no owner text any more.
+            "file length 10 exceeds reserved mapped-byte bound 9",
+            // A typed prefix whose tail does not re-render exactly.
+            "PT_INTERP length 05000 is outside 1..=4096",
+            "",
+        ];
+        for text in verbatim {
+            assert_eq!(
+                ElfError::from_owner(text.to_string()),
+                ElfError::Refusal {
+                    reason: text.to_string()
+                },
+                "{text}"
+            );
+        }
+        assert_eq!(
+            ElfError::from_owner("not a regular file".to_string()),
+            ElfError::NotRegularFile
+        );
     }
 }

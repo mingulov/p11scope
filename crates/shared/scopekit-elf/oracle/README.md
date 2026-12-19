@@ -4,12 +4,14 @@
 
 The `src/oracle_*.rs` files beside this note are the exact test-only
 harness sources used to capture `../tests/corpus/*.txt` from base
-`85a4fb307`. They compile only as in-crate shims (child modules use
+`aa0b9aaf8` (v0.8.1; first captured at `85a4fb307`, re-captured at
+v0.8.1 with two import paths moved to the split engine and launch
+modules). They compile only as in-crate shims (child modules use
 `super::` for private items); they are never committed to product
 source and never edited into `src/`. To re-apply, run
 `../scripts/capture-oracle.sh` (it performs the steps below), or by hand:
 
-1. `git archive 85a4fb307 | tar -x -C <scratch>`; copy
+1. `git archive aa0b9aaf8 | tar -x -C <scratch>`; copy
    `../tests/support/fixture.rs` to `<scratch>/src/oracle_fixture.rs`.
 2. Copy each file below to the same relative path in scratch and append
    its declaration line to the target file (all scratch-only):

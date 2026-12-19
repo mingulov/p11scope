@@ -1,32 +1,18 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Structural classification (ELF magic, endianness, class/machine),
-//! segment-range validation, and address translation. The validated
-//! handle ([`ValidatedObject`]) is the one entry every export walk goes
-//! through, so corrupt headers refuse before any address translation.
+//! segment-range validation, and address translation, served by the
+//! re-extracted owner (`owner::elf_snapshot`, `owner::loader_view`).
+//! The validated handle ([`ValidatedObject`]) is the one entry every
+//! export walk goes through, so corrupt headers refuse before any
+//! address translation.
 
-use object::read::elf::ProgramHeader as _;
-use object::{Architecture, BinaryFormat, Object as _, ObjectSegment as _};
+use object::Object as _;
 
 use crate::ElfError;
-use crate::bounds::{
-    ElfTableBounds, dyn_span_sizes, elf_header_layout, section_table_range, section0_location,
-    table_bounds_from_header,
-};
+use crate::owner::elf_snapshot as owner;
 
-pub(crate) const MAX_INTERPRETER_BYTES: usize = 4096;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct SymbolFact {
-    pub virtual_address: u64,
-    pub file_offset: u64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ElfAbi {
-    Lp64,
-    Ilp32,
-}
+pub use crate::owner::elf::{ElfAbi, SymbolFact};
 
 /// Whether an opened file plausibly starts a conventional x86 ELF:
 /// magic, 32/64-bit class, little-endian, i386/x86-64 machine — the
@@ -46,241 +32,31 @@ pub fn is_conventional_elf(file: &std::fs::File) -> bool {
         && (machine == 3 || machine == 62)
 }
 
-/// Table bounds for bytes already in memory (mappings, snapshots):
-/// the ELF header prefix plus section 0 sliced from the same bytes,
-/// plus the already-bounded section table for the dynamic spans.
-/// Refuses over-cap header tables with their named gap refusals and
-/// non-ELF, unknown-class, and big-endian files with the legacy texts
-/// before any parse; spans are only sized, never refused here, so
-/// snapshots, pins and run's launch classification admit real spans.
-/// Anything else unreadable admits for the parser's fast failure.
-pub(crate) fn gate_table_bounds(data: &[u8]) -> Result<ElfTableBounds, ElfError> {
-    let header = data.get(..64).unwrap_or(data);
-    let section0 = section0_location(header).and_then(|(offset, size)| {
-        usize::try_from(offset)
-            .ok()
-            .and_then(|offset| data.get(offset..offset.checked_add(size)?))
-    });
-    let mut bounds = table_bounds_from_header(header, section0)?;
-    let Some((offset, bytes)) = section_table_range(header, &bounds) else {
-        return Ok(bounds);
-    };
-    let class = header.get(4).copied().unwrap_or(0);
-    let Some(layout) = elf_header_layout(class) else {
-        return Ok(bounds);
-    };
-    let Ok(offset) = usize::try_from(offset) else {
-        return Ok(bounds);
-    };
-    let Some(end) = offset.checked_add(bytes) else {
-        return Ok(bounds);
-    };
-    let Some(table) = data.get(offset..end) else {
-        return Ok(bounds);
-    };
-    let file_len = data.len() as u64;
-    let (dynsym, dynstr, dynamic) = dyn_span_sizes(table, layout, bounds.section_entries, file_len);
-    bounds.dynsym_bytes = dynsym;
-    bounds.dynstr_bytes = dynstr;
-    bounds.dynamic_bytes = dynamic;
-    Ok(bounds)
+/// The classification gate over bytes already in memory (owner
+/// `classified_object`): the table gate, the conventional-ELF check and
+/// the parse, without segment validation (a retained prefix cannot
+/// prove its segments).
+pub fn classified_object(data: &[u8]) -> Result<(object::File<'_>, ElfAbi), ElfError> {
+    owner::classified_object(data).map_err(ElfError::from_owner)
 }
 
-/// Structural classification only (ELF magic, endianness, class/machine);
-/// segment ranges are unchecked. Never translate addresses or offsets from
-/// the returned object — use [`classified_validated_object`] for any export
-/// walk or range query. The table gate runs first, so every entry point
-/// funnelling here refuses over-cap header tables and non-ELF,
-/// unknown-class, and big-endian files before the parser walks them;
-/// dynamic spans are only sized here, never refused. The checks below
-/// are defense in depth for what the gate admits.
-pub(crate) fn classified_object(data: &[u8]) -> Result<(object::File<'_>, ElfAbi), ElfError> {
-    gate_table_bounds(data)?;
-    let object = object::File::parse(data).map_err(|error| ElfError::Unparseable {
-        detail: error.to_string(),
-    })?;
-    if object.format() != BinaryFormat::Elf {
-        return Err(ElfError::NotElf {
-            format: format!("{:?}", object.format()),
-        });
-    }
-    if !object.is_little_endian() {
-        return Err(ElfError::NotLittleEndian);
-    }
-    let abi = match (object.is_64(), object.architecture()) {
-        (true, Architecture::X86_64) => ElfAbi::Lp64,
-        (false, Architecture::I386) => ElfAbi::Ilp32,
-        _ => {
-            return Err(ElfError::Unconventional {
-                is_64: object.is_64(),
-                architecture: format!("{:?}", object.architecture()),
-            });
-        }
-    };
-    Ok((object, abi))
-}
-
+/// The plain parse after the gate (owner `parse`).
 pub(crate) fn parse(data: &[u8]) -> Result<object::File<'_>, ElfError> {
-    classified_object(data).map(|(object, _)| object)
+    owner::parse(data).map_err(ElfError::from_owner)
 }
 
-/// Segment-range validation shared by the snapshot and demand-paged paths:
-/// every segment's virtual range must not overflow `u64`, and every file
-/// range must lie within the `data_len` bytes actually present. Returns the
-/// executable file ranges for the attachability index. Both
-/// query paths refuse corrupt headers here, before any address translation.
-pub(crate) fn validated_segment_ranges(
-    object: &object::File<'_>,
-    data_len: u64,
-) -> Result<Vec<(u64, u64)>, ElfError> {
-    let mut executable_ranges = Vec::new();
-    for segment in object.segments() {
-        segment
-            .address()
-            .checked_add(segment.size())
-            .ok_or(ElfError::SegmentVaddrOverflow)?;
-        let file_range = {
-            let (start, size) = segment.file_range();
-            let end = start
-                .checked_add(size)
-                .ok_or(ElfError::SegmentFileRangeOverflow)?;
-            if end > data_len {
-                return Err(ElfError::SegmentPastEnd);
-            }
-            (start, end)
-        };
-        if segment.permissions().executable() {
-            executable_ranges.push(file_range);
-        }
-    }
-    Ok(executable_ranges)
-}
-
-/// `classified_object` plus the snapshot's segment-range validation, with
-/// the executable file ranges the parse produced. Every export walk goes
-/// through here so corrupt headers refuse before any address translation.
-/// The snapshot constructor keeps its own order (interpreter first) and does
-/// not use this entry, preserving its error precedence for doubly-corrupt
-/// images.
-// The tuple return matches the file's existing export-facts tuples; no alias
-// without a new shared type.
+/// Classification plus segment validation (owner
+/// `classified_validated_object`).
 #[allow(clippy::type_complexity)]
 pub(crate) fn classified_validated_object(
     data: &[u8],
 ) -> Result<(object::File<'_>, ElfAbi, Vec<(u64, u64)>), ElfError> {
-    let (object, abi) = classified_object(data)?;
-    let executable_ranges = validated_segment_ranges(&object, data.len() as u64)?;
-    Ok((object, abi, executable_ranges))
+    owner::classified_validated_object(data).map_err(ElfError::from_owner)
 }
 
-pub(crate) fn file_offset(object: &object::File<'_>, address: u64) -> Option<u64> {
-    translate_file_offset(object, address, false)
-}
-
-/// `file_offset` restricted to executable segments: a function-entry
-/// proof must resolve through a `PF_X` segment, so an address in a
-/// data segment (a decoy symbol, a corrupt unwind entry) translates
-/// to no file offset and contributes no proof. Data lookups keep the
-/// unrestricted `file_offset` above.
-pub(crate) fn executable_file_offset(object: &object::File<'_>, address: u64) -> Option<u64> {
-    translate_file_offset(object, address, true)
-}
-
-fn translate_file_offset(
-    object: &object::File<'_>,
-    address: u64,
-    executable_only: bool,
-) -> Option<u64> {
-    object.segments().find_map(|segment| {
-        if executable_only && !segment.permissions().executable() {
-            return None;
-        }
-        let start = segment.address();
-        let end = start.checked_add(segment.size())?;
-        if !(start..end).contains(&address) {
-            return None;
-        }
-        let (file_start, file_size) = segment.file_range();
-        let delta = address - start;
-        (delta < file_size)
-            .then(|| file_start.checked_add(delta))
-            .flatten()
-    })
-}
-
-pub(crate) fn load_memory_contains(object: &object::File<'_>, address: u64, end: u64) -> bool {
-    macro_rules! contains {
-        ($elf:expr) => {{
-            let endian = $elf.endian();
-            $elf.elf_program_headers()
-                .iter()
-                .filter(|segment| segment.p_type(endian) == object::elf::PT_LOAD)
-                .any(|segment| {
-                    let start: u64 = segment.p_vaddr(endian).into();
-                    let size: u64 = segment.p_memsz(endian).into();
-                    start <= address
-                        && start
-                            .checked_add(size)
-                            .is_some_and(|segment_end| end <= segment_end)
-                })
-        }};
-    }
-    match object {
-        object::File::Elf32(object) => contains!(object),
-        object::File::Elf64(object) => contains!(object),
-        _ => false,
-    }
-}
-
-pub(crate) fn interpreter(
-    object: &object::File<'_>,
-) -> Result<Option<std::ops::Range<usize>>, ElfError> {
-    let mut found = None;
-    macro_rules! read_interpreter {
-        ($elf:expr) => {{
-            for segment in $elf
-                .elf_program_headers()
-                .iter()
-                .filter(|segment| segment.p_type($elf.endian()) == object::elf::PT_INTERP)
-            {
-                if found.is_some() {
-                    return Err(ElfError::MultipleInterp);
-                }
-                let bytes = segment
-                    .data($elf.endian(), $elf.data())
-                    .map_err(|_| ElfError::MalformedInterpRange)?;
-                if bytes.is_empty() || bytes.len() > MAX_INTERPRETER_BYTES {
-                    return Err(ElfError::InterpLength { len: bytes.len() });
-                }
-                let Some(path) = bytes.strip_suffix(&[0]) else {
-                    return Err(ElfError::InterpUnterminated);
-                };
-                if path.is_empty() || path.contains(&0) {
-                    return Err(ElfError::InterpEmptyOrEmbeddedNul);
-                }
-                let (offset, _) = segment.file_range($elf.endian());
-                let start: usize = offset
-                    .try_into()
-                    .map_err(|_| ElfError::InterpOffsetTooBig)?;
-                let end = start
-                    .checked_add(path.len())
-                    .ok_or(ElfError::InterpRangeOverflow)?;
-                found = Some(start..end);
-            }
-        }};
-    }
-    match object {
-        object::File::Elf32(object) => read_interpreter!(object),
-        object::File::Elf64(object) => read_interpreter!(object),
-        _ => return Err(ElfError::NotElfBare),
-    }
-    Ok(found)
-}
-
-/// One classified and segment-validated ELF over borrowed bytes: the
-/// single parse behind the identity inspection's build-id read, export
-/// walk, function-start proof and needed-library list. Every query
-/// refuses corrupt headers before any address translation.
+/// One validated parse of an ELF's bytes: classification, table gate
+/// and segment validation applied once, then every inspection query
+/// served from the same parse.
 #[derive(Debug)]
 pub struct ValidatedObject<'a> {
     object: object::File<'a>,
@@ -289,8 +65,8 @@ pub struct ValidatedObject<'a> {
 }
 
 impl<'a> ValidatedObject<'a> {
-    /// Classify and segment-validate `data`, keeping the executable file
-    /// ranges the parse produced.
+    /// Classify and validate `data`; refuses exactly as the owner's
+    /// `classified_validated_object`.
     pub fn parse(data: &'a [u8]) -> Result<Self, ElfError> {
         let (object, abi, executable_ranges) = classified_validated_object(data)?;
         Ok(Self {
@@ -300,40 +76,40 @@ impl<'a> ValidatedObject<'a> {
         })
     }
 
-    /// The classified ABI (64-bit x86-64 or 32-bit i386).
+    /// The object's ABI.
     pub fn abi(&self) -> ElfAbi {
         self.abi
     }
 
-    /// The validated executable file ranges, for the attachability index.
+    /// Executable `[start, end)` file ranges.
     pub fn executable_ranges(&self) -> &[(u64, u64)] {
         &self.executable_ranges
     }
 
-    /// The shared exports walk over these bytes (see
-    /// [`crate::ExportWalk`]). `presence` names caller-chosen symbols
-    /// whose mere presence is reported.
+    /// The owner's dynamic-symbol export walk for `wanted`, plus the
+    /// presence bit for the caller-chosen `presence` names (any symbol
+    /// type, any `wanted`; the owner's `getter_present` is this bit for
+    /// `["C_GetInterface", "C_GetInterfaceList"]`).
     pub fn export_walk(&self, wanted: &[&str], presence: &[&str]) -> crate::ExportWalk {
-        crate::exports::exports_matching_in_object(&self.object, wanted, presence)
+        crate::exports::export_walk(&self.object, wanted, presence)
     }
 
-    /// File offsets of proven function entries (see
-    /// `function_starts_in_object`): every `STT_FUNC` definition plus
-    /// every `.eh_frame_hdr` FDE start through executable segments only.
-    /// Sorted, deduplicated.
-    pub fn function_starts(&self) -> Vec<u64> {
-        crate::exports::function_starts_in_object(&self.object)
+    /// Function starts proven from symbols and `.eh_frame_hdr` (owner
+    /// `function_starts_in_object`); a flood past the bound refuses.
+    pub fn function_starts(&self) -> Result<Vec<u64>, ElfError> {
+        crate::owner::elf_exports::function_starts_in_object(&self.object)
+            .map_err(ElfError::from_owner)
     }
 
-    /// `DT_NEEDED` library names in dynamic-section order.
+    /// DT_NEEDED names in dynamic order (owner
+    /// `needed_libraries_in_object`).
     pub fn needed_libraries(&self) -> Result<Vec<String>, ElfError> {
-        crate::exports::needed_libraries_in_object(&self.object)
+        crate::owner::elf_needed::needed_libraries_in_object(&self.object)
+            .map_err(ElfError::from_owner)
     }
 
-    /// The GNU build-id (`NT_GNU_BUILD_ID` note, read from notes and
-    /// program headers alike), or `None` when the object carries none.
+    /// The GNU build-id note, if any.
     pub fn build_id(&self) -> Result<Option<Vec<u8>>, ElfError> {
-        use object::Object as _;
         self.object
             .build_id()
             .map(|id| id.map(<[u8]>::to_vec))
@@ -449,7 +225,7 @@ mod tests {
         assert_eq!(needed, vec!["libc.so.6".to_string()]);
         let build_id = validated.build_id().unwrap();
         assert!(build_id.is_some(), "gcc links a GNU build-id by default");
-        assert!(!validated.function_starts().is_empty());
+        assert!(!validated.function_starts().unwrap().is_empty());
     }
 
     #[test]
@@ -494,7 +270,13 @@ mod tests {
         assert!(walk.exports.is_empty());
         assert!(walk.presence_present);
         let walk = validated.export_walk(&["C_GetInterface"], &[]);
-        assert!(walk.exports.is_empty(), "ifunc is not a definition");
+        // v0.8.1: the IFUNC export counts (its offset names the
+        // resolver), but it is never a definition export.
+        assert_eq!(walk.exports.len(), 1, "ifunc exports count");
+        assert!(
+            walk.definition_exports.is_empty(),
+            "ifunc is not a definition"
+        );
         assert!(!walk.presence_present, "empty presence reports nothing");
         let snapshot = crate::ElfSnapshot::from_vec(patched).unwrap();
         assert_eq!(
@@ -564,9 +346,15 @@ mod tests {
         let index = fixture::dynsym_index_of(&patched, "C_GetFunctionList").unwrap();
         let at = fixture::dynsym_at(&patched, index);
         fixture::put_u64(&mut patched, at + 8, data_vaddr + 8);
-        let before = ValidatedObject::parse(&bytes).unwrap().function_starts();
+        let before = ValidatedObject::parse(&bytes)
+            .unwrap()
+            .function_starts()
+            .unwrap();
         assert!(!before.is_empty());
-        let after = ValidatedObject::parse(&patched).unwrap().function_starts();
+        let after = ValidatedObject::parse(&patched)
+            .unwrap()
+            .function_starts()
+            .unwrap();
         // The data address translates through its load to some file
         // offset; whatever it is, it proves no function entry.
         for offset in &after {

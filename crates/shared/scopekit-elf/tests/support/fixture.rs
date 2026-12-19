@@ -447,9 +447,15 @@ pub fn interp32_fixture(interp: &[u8]) -> Vec<u8> {
 }
 
 /// Minimal ELF64 for the string-table prefilter: header, one `PT_LOAD`
-/// (offset 0, vaddr 0x400000, 8 KiB file-backed) and one `PT_DYNAMIC`
-/// (`DT_STRTAB` → 0x400400, `DT_STRSZ` → `table.len()`, `DT_NULL`),
-/// with `table` at 0x400.
+/// (offset 0, vaddr 0x400000, file-backed over the whole file and at
+/// least 8 KiB, so the v0.8.1 prefilter's whole-table translation holds
+/// for any table length) and one `PT_DYNAMIC`
+/// (`DT_STRTAB` → 0x400400, `DT_STRSZ` → `table.len()`, `DT_SYMTAB` →
+/// 0x400340, `DT_HASH` → 0x400300, `DT_NULL`), with `table` at 0x400.
+/// The SysV hash (one bucket, one chain, both 0) reaches the one null
+/// symbol (`st_name` 0), so every name the loader can compare starts
+/// at the table's first byte: the v0.8.1 prefilter's confinement proof
+/// holds whenever the table holds a NUL.
 pub fn strtab_fixture(table: &[u8]) -> Vec<u8> {
     let mut file = vec![0u8; 0x400 + table.len().max(64)];
     file[0..4].copy_from_slice(b"\x7fELF");
@@ -468,21 +474,30 @@ pub fn strtab_fixture(table: &[u8]) -> Vec<u8> {
     put_u32(&mut file, 68, 4);
     put_u64(&mut file, 72, 0);
     put_u64(&mut file, 80, 0x400000);
-    put_u64(&mut file, 96, 0x2000);
-    put_u64(&mut file, 104, 0x2000);
-    // DYNAMIC @0x200: STRTAB, STRSZ, NULL.
+    let load = (0x400 + table.len() as u64).max(0x2000);
+    put_u64(&mut file, 96, load);
+    put_u64(&mut file, 104, load);
+    // DYNAMIC @0x200: STRTAB, STRSZ, SYMTAB, HASH, NULL.
     put_u32(&mut file, 120, 2);
     put_u32(&mut file, 124, 6);
     put_u64(&mut file, 128, 0x200);
     put_u64(&mut file, 136, 0x400200);
-    put_u64(&mut file, 152, 48);
-    put_u64(&mut file, 160, 48);
+    put_u64(&mut file, 152, 80);
+    put_u64(&mut file, 160, 80);
     put_u64(&mut file, 0x200, 5);
     put_u64(&mut file, 0x208, 0x400400);
     put_u64(&mut file, 0x210, 10);
     put_u64(&mut file, 0x218, table.len() as u64);
-    put_u64(&mut file, 0x220, 0);
-    put_u64(&mut file, 0x228, 0);
+    put_u64(&mut file, 0x220, 6);
+    put_u64(&mut file, 0x228, 0x400340);
+    put_u64(&mut file, 0x230, 4);
+    put_u64(&mut file, 0x238, 0x400300);
+    put_u64(&mut file, 0x240, 0);
+    put_u64(&mut file, 0x248, 0);
+    // SysV hash @0x300: nbucket 1, nchain 1, bucket[0] 0, chain[0] 0;
+    // the null symbol @0x340 is all zero.
+    put_u32(&mut file, 0x300, 1);
+    put_u32(&mut file, 0x304, 1);
     file[0x400..0x400 + table.len()].copy_from_slice(table);
     file.truncate(0x400 + table.len());
     file

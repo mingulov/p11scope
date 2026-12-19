@@ -3,38 +3,24 @@
 //! The pre-parse table gate: header-table and dynamic-span sizes one ELF
 //! parse will walk, read from the ELF header (plus section 0 for extended
 //! counts, plus the already-bounded section table for the spans) before
-//! any walked page is touched.
+//! any walked page is touched. Served by the re-extracted owner
+//! (`owner::elf_tables`); this module types its refusals.
 
 use crate::ElfError;
+use crate::owner::elf_tables as owner;
 
-/// Bound on an ELF program-header table any parse may walk: 64 KiB
-/// (1,170 entries at 56 bytes). Tables are demand-paged, but the
-/// export parse builds one map entry per load segment and one range
-/// per executable segment, so an unbounded table is unbounded memory
-/// (a 224 MiB / 4M-segment file reached about 1 GiB RSS). Real tables
-/// are tiny (896 bytes max over 9,467 system ELFs), so the cap refuses
-/// only crafted files — never a size gate on the file itself.
-pub const MAX_PROGRAM_TABLE_BYTES: u64 = 64 * 1024;
+/// Bound on an ELF program-header table any parse may walk (the owner's
+/// `MAX_PROGRAM_TABLE_BYTES`).
+pub const MAX_PROGRAM_TABLE_BYTES: u64 = crate::owner::elf::MAX_PROGRAM_TABLE_BYTES;
 
-/// Bound on an ELF section-header table any parse may walk: 1 MiB
-/// (16,384 entries at 64 bytes). Real tables are kilobytes (4 KiB max
-/// over 9,467 system ELFs, in libc), so the cap refuses only crafted
-/// files — never a size gate on the file itself.
-pub const MAX_SECTION_TABLE_BYTES: u64 = 1024 * 1024;
-
-// Dynamic spans carry no fixed cap here: they are only sized, and the
-// scan refuses them against the whole window it charges them to (see
-// `ElfTableBounds::span_refusal`), cached per object on the demand-paged
-// path. Paths that already read and charged every byte (snapshots, pins)
-// and run's launch classification never apply span refusals, so real
-// spans (pandoc: 11.5 MB `.dynsym`, 43.7 MB `.dynstr`) parse on every
-// path. There is deliberately no `MAX_DYN_SPAN_BYTES`: a fixed per-span
-// cap refuses real files.
+/// Bound on an ELF section-header table any parse may walk (the owner's
+/// `MAX_SECTION_TABLE_BYTES`).
+pub const MAX_SECTION_TABLE_BYTES: u64 = crate::owner::elf::MAX_SECTION_TABLE_BYTES;
 
 /// Header-table and dynamic-span sizes one ELF parse will walk, read
 /// from the ELF header (plus section 0 for extended counts, plus the
 /// already-bounded section table for the spans) before any walked
-/// page is touched.
+/// page is touched. Field for field the owner's `ElfTableBounds`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ElfTableBounds {
     /// ELF header bytes (64 for 64-bit, 52 for 32-bit).
@@ -55,552 +41,101 @@ pub struct ElfTableBounds {
     pub section_entries: u64,
 }
 
-impl ElfTableBounds {
-    /// Bytes the admitted parse will walk: the header, both tables,
-    /// and the dynamic spans.
-    pub fn table_bytes(&self) -> u64 {
-        self.header_bytes
-            .saturating_add(self.program_table_bytes)
-            .saturating_add(self.section_table_bytes)
-            .saturating_add(self.dynsym_bytes)
-            .saturating_add(self.dynstr_bytes)
-            .saturating_add(self.dynamic_bytes)
-    }
-
-    /// Table entries the admitted parse will walk.
-    pub fn table_entries(&self) -> u64 {
-        self.program_entries.saturating_add(self.section_entries)
-    }
-
-    /// The cached per-object refusal when these bounds exceed the whole
-    /// window the walk would be charged to (`window_bytes`: the scan
-    /// policy's production window, never the remaining bytes — a refusal
-    /// cached under a drained window would skip a real file on later
-    /// passes). Checks each dynamic span first, then the walked total,
-    /// so the refusal names the oversized span when one exists. Returns
-    /// `None` when everything fits: real spans (pandoc's 11.5 MB
-    /// `.dynsym` / 43.7 MB `.dynstr`, 55 MB total) fit a 64 MiB window.
-    /// Only the demand-paged scan path applies this; snapshots, pins
-    /// and run's launch classification admit whatever fits here.
-    pub fn span_refusal(&self, window_bytes: u64) -> Option<ElfError> {
-        if self.dynsym_bytes > window_bytes {
-            return Some(ElfError::DynsymSpan {
-                span_bytes: self.dynsym_bytes,
-                window_bytes,
-            });
-        }
-        if self.dynstr_bytes > window_bytes {
-            return Some(ElfError::DynstrSpan {
-                span_bytes: self.dynstr_bytes,
-                window_bytes,
-            });
-        }
-        if self.dynamic_bytes > window_bytes {
-            return Some(ElfError::DynamicSpan {
-                span_bytes: self.dynamic_bytes,
-                window_bytes,
-            });
-        }
-        let total = self.table_bytes();
-        if total > window_bytes {
-            return Some(ElfError::TablesSpan {
-                table_bytes: total,
-                window_bytes,
-            });
-        }
-        None
-    }
-
-    /// Bounds for a header this gate cannot read: admit with nothing
-    /// owed and let the parser rule with its errors.
-    fn unreadable() -> Self {
+impl From<owner::ElfTableBounds> for ElfTableBounds {
+    fn from(bounds: owner::ElfTableBounds) -> Self {
         Self {
-            header_bytes: 0,
-            program_table_bytes: 0,
-            section_table_bytes: 0,
-            dynsym_bytes: 0,
-            dynstr_bytes: 0,
-            dynamic_bytes: 0,
-            program_entries: 0,
-            section_entries: 0,
+            header_bytes: bounds.header_bytes,
+            program_table_bytes: bounds.program_table_bytes,
+            section_table_bytes: bounds.section_table_bytes,
+            dynsym_bytes: bounds.dynsym_bytes,
+            dynstr_bytes: bounds.dynstr_bytes,
+            dynamic_bytes: bounds.dynamic_bytes,
+            program_entries: bounds.program_entries,
+            section_entries: bounds.section_entries,
         }
     }
 }
 
-/// One ELF header's field layout: the header size, the section-table
-/// offset, the program/section entry-size and count offsets, the
-/// section-header size, and section 0's count-carrier offsets. Shared
-/// by the bounds gate and the section-0 locator so the two cannot
-/// drift.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ElfHeaderLayout {
-    ehdr: usize,
-    o_shoff: usize,
-    o_phentsize: usize,
-    o_phnum: usize,
-    o_shentsize: usize,
-    o_shnum: usize,
-    phdr: usize,
-    shdr: usize,
-    o_info: usize,
-    o_size: usize,
-    w_size: usize,
-}
+impl ElfTableBounds {
+    pub(crate) fn to_owner(self) -> owner::ElfTableBounds {
+        owner::ElfTableBounds {
+            header_bytes: self.header_bytes,
+            program_table_bytes: self.program_table_bytes,
+            section_table_bytes: self.section_table_bytes,
+            dynsym_bytes: self.dynsym_bytes,
+            dynstr_bytes: self.dynstr_bytes,
+            dynamic_bytes: self.dynamic_bytes,
+            program_entries: self.program_entries,
+            section_entries: self.section_entries,
+        }
+    }
 
-const ELF_LAYOUT64: ElfHeaderLayout = ElfHeaderLayout {
-    ehdr: 64,
-    o_shoff: 40,
-    o_phentsize: 54,
-    o_phnum: 56,
-    o_shentsize: 58,
-    o_shnum: 60,
-    phdr: 56,
-    shdr: 64,
-    o_info: 44,
-    o_size: 32,
-    w_size: 8,
-};
+    /// Bytes the admitted parse will walk: the header, both tables,
+    /// and the dynamic spans (saturating).
+    pub fn table_bytes(&self) -> u64 {
+        self.to_owner().table_bytes()
+    }
 
-const ELF_LAYOUT32: ElfHeaderLayout = ElfHeaderLayout {
-    ehdr: 52,
-    o_shoff: 32,
-    o_phentsize: 42,
-    o_phnum: 44,
-    o_shentsize: 46,
-    o_shnum: 48,
-    phdr: 32,
-    shdr: 40,
-    o_info: 28,
-    o_size: 20,
-    w_size: 4,
-};
+    /// Entries the admitted parse will walk (saturating).
+    pub fn table_entries(&self) -> u64 {
+        self.to_owner().table_entries()
+    }
 
-pub(crate) fn elf_header_layout(class: u8) -> Option<ElfHeaderLayout> {
-    match class {
-        1 => Some(ELF_LAYOUT32),
-        2 => Some(ELF_LAYOUT64),
-        _ => None,
+    /// The whole-window dynamic-span refusal: each span, then the walked
+    /// total, against `window_bytes` (the owner's text, typed).
+    pub fn span_refusal(&self, window_bytes: u64) -> Option<ElfError> {
+        self.to_owner()
+            .span_refusal(window_bytes)
+            .map(ElfError::from_owner)
     }
 }
 
-/// Table bounds from one ELF header plus section 0 when the extended
-/// counts are used. Mirrors `object` 0.39's extended-count rules
-/// (`FileHeader::phnum`/`shnum`): `e_phnum == PN_XNUM` reads the real
-/// count from section 0's `sh_info`; `e_shnum == 0` with a section
-/// table present reads it from section 0's `sh_size`. Non-ELF magic
-/// (including unknown class and short files), non-ELF kinds, and
-/// big-endian ELF refuse here with the legacy texts, before any
-/// `object::File::parse` walks a table. Anything else this gate
-/// cannot read (short ELF header, wrong entry sizes, missing
-/// section 0) admits with zero bounds: the parser fails fast
-/// on those without a per-entry walk. Over-cap header tables refuse
-/// with the named gap refusal, identical on every entry point so
-/// identical files fold; dynamic spans are only sized by the callers
-/// and refused scan-side against the whole window.
+/// Table bounds from one ELF header (and section 0 for extended
+/// counts). Over-cap header tables refuse with the named gap refusal;
+/// non-ELF and big-endian files refuse before any parse.
 pub fn table_bounds_from_header(
     header: &[u8],
     section0: Option<&[u8]>,
 ) -> Result<ElfTableBounds, ElfError> {
-    fn word<const N: usize>(bytes: &[u8], at: usize) -> Option<u64> {
-        let slice = bytes.get(at..at + N)?;
-        let mut padded = [0u8; 8];
-        padded[..N].copy_from_slice(slice);
-        Some(u64::from_le_bytes(padded))
-    }
-    // C1: refuse before any parse. `FileKind::parse` reads only the
-    // 16-byte magic, so the legacy texts stay byte-exact — except PE,
-    // whose signature sits past the 64 header bytes the gate passes it
-    // (`e_lfanew` points beyond them), so the kind parse fails with
-    // "Unknown MS-DOS file" where the full parser says Pe. DOS magic
-    // keeps the legacy Pe text byte-exact for Wine/Proton DLLs.
-    let kind = match object::FileKind::parse(header) {
-        Ok(kind) => kind,
-        Err(error) => {
-            if header.starts_with(b"MZ") {
-                return Err(ElfError::NotElf {
-                    format: format!("{:?}", object::BinaryFormat::Pe),
-                });
-            }
-            return Err(ElfError::Unparseable {
-                detail: error.to_string(),
-            });
-        }
-    };
-    match kind {
-        object::FileKind::Elf32 | object::FileKind::Elf64 => {}
-        object::FileKind::MachO32 | object::FileKind::MachO64 => {
-            return Err(ElfError::NotElf {
-                format: format!("{:?}", object::BinaryFormat::MachO),
-            });
-        }
-        object::FileKind::Pe32 | object::FileKind::Pe64 => {
-            return Err(ElfError::NotElf {
-                format: format!("{:?}", object::BinaryFormat::Pe),
-            });
-        }
-        object::FileKind::Coff | object::FileKind::CoffBig => {
-            return Err(ElfError::NotElf {
-                format: format!("{:?}", object::BinaryFormat::Coff),
-            });
-        }
-        object::FileKind::Xcoff32 | object::FileKind::Xcoff64 => {
-            return Err(ElfError::NotElf {
-                format: format!("{:?}", object::BinaryFormat::Xcoff),
-            });
-        }
-        _ => {
-            return Err(ElfError::Unparseable {
-                detail: "Unsupported file format".to_string(),
-            });
-        }
-    }
-    if header.get(5).copied() != Some(1) {
-        return Err(ElfError::NotLittleEndian);
-    }
-    let class = header.get(4).copied().unwrap_or(0);
-    let Some(layout) = elf_header_layout(class) else {
-        return Err(ElfError::Unparseable {
-            detail: "Unknown file magic".to_string(),
-        });
-    };
-    let ElfHeaderLayout {
-        ehdr,
-        o_shoff,
-        o_phentsize,
-        o_phnum,
-        o_shentsize,
-        o_shnum,
-        phdr,
-        shdr,
-        o_info,
-        o_size,
-        w_size,
-    } = layout;
-    if header.len() < ehdr {
-        return Ok(ElfTableBounds::unreadable());
-    }
-    let Some(phentsize) = word::<2>(header, o_phentsize) else {
-        return Ok(ElfTableBounds::unreadable());
-    };
-    let Some(e_phnum) = word::<2>(header, o_phnum) else {
-        return Ok(ElfTableBounds::unreadable());
-    };
-    let Some(shentsize) = word::<2>(header, o_shentsize) else {
-        return Ok(ElfTableBounds::unreadable());
-    };
-    let Some(e_shnum) = word::<2>(header, o_shnum) else {
-        return Ok(ElfTableBounds::unreadable());
-    };
-    // Extended counts need section 0 with the exact entry size the
-    // parser requires; anything else admits and the parser rules it.
-    let section0 = (e_phnum == 0xffff || e_shnum == 0).then(|| {
-        let bytes = section0?;
-        if shentsize as usize != shdr || bytes.len() < shdr {
-            return None;
-        }
-        Some(bytes)
-    });
-    // A wrong entry size zeroes that table's count before any
-    // bounds or charging: the parser requires the exact class size
-    // and refuses the file without a per-entry walk, so the counts
-    // would bill a walk that never happens — a zero program size
-    // with PN_XNUM computes 0 bytes against a billion-scale count
-    // and would otherwise stop the scan pass for later providers.
-    let phnum = if phentsize as usize != phdr {
-        0
-    } else if e_phnum < 0xffff {
-        e_phnum
-    } else {
-        let Some(section0) = section0.flatten() else {
-            return Ok(ElfTableBounds::unreadable());
-        };
-        word::<4>(section0, o_info).unwrap_or(0)
-    };
-    let shnum = if shentsize as usize != shdr {
-        0
-    } else if e_shnum > 0 {
-        e_shnum
-    } else {
-        let shoff = if class == 2 {
-            word::<8>(header, o_shoff).unwrap_or(0)
-        } else {
-            word::<4>(header, o_shoff).unwrap_or(0)
-        };
-        if shoff == 0 {
-            0
-        } else {
-            let Some(section0) = section0.flatten() else {
-                return Ok(ElfTableBounds::unreadable());
-            };
-            if w_size == 8 {
-                word::<8>(section0, o_size).unwrap_or(0)
-            } else {
-                word::<4>(section0, o_size).unwrap_or(0)
-            }
-        }
-    };
-    let program_table_bytes = phnum.saturating_mul(phentsize);
-    if program_table_bytes > MAX_PROGRAM_TABLE_BYTES {
-        return Err(ElfError::ProgramTableTooBig {
-            table_bytes: program_table_bytes,
-        });
-    }
-    let section_table_bytes = shnum.saturating_mul(shentsize);
-    if section_table_bytes > MAX_SECTION_TABLE_BYTES {
-        return Err(ElfError::SectionTableTooBig {
-            table_bytes: section_table_bytes,
-        });
-    }
-    Ok(ElfTableBounds {
-        header_bytes: ehdr as u64,
-        program_table_bytes,
-        section_table_bytes,
-        // Dynamic spans are sized from the section table by the callers
-        // (`read_table_bounds_with`, `gate_table_bounds`); only the
-        // demand-paged scan path refuses them, against the whole window
-        // (`span_refusal`), before any walk.
-        dynsym_bytes: 0,
-        dynstr_bytes: 0,
-        dynamic_bytes: 0,
-        program_entries: phnum,
-        section_entries: shnum,
-    })
+    owner::table_bounds_from_header(header, section0)
+        .map(ElfTableBounds::from)
+        .map_err(ElfError::from_owner)
 }
 
-/// Section 0's file offset and size when the header's counts may need
-/// it (`e_phnum == PN_XNUM`, or `e_shnum == 0` with a section table
-/// present): `None` when unneeded or undeterminable, in which case
-/// the gate admits and the parser rules.
-pub(crate) fn section0_location(header: &[u8]) -> Option<(u64, usize)> {
-    let class = header.get(4).copied()?;
-    let layout = elf_header_layout(class)?;
-    let ElfHeaderLayout {
-        ehdr,
-        o_shoff,
-        o_phnum,
-        o_shentsize,
-        o_shnum,
-        shdr,
-        ..
-    } = layout;
-    if header.len() < ehdr {
-        return None;
-    }
-    let at = |offset: usize| -> Option<u16> {
-        u16::from_le_bytes(header.get(offset..offset + 2)?.try_into().ok()?).into()
-    };
-    let shoff = {
-        let width = if class == 2 { 8 } else { 4 };
-        let slice = header.get(o_shoff..o_shoff + width)?;
-        let mut padded = [0u8; 8];
-        padded[..width].copy_from_slice(slice);
-        u64::from_le_bytes(padded)
-    };
-    let extended = at(o_phnum)? == 0xffff || (at(o_shnum)? == 0 && shoff != 0);
-    if !extended {
-        return None;
-    }
-    // Extended counts need section 0 with the exact entry size the
-    // parser requires; anything else admits and the parser rules it.
-    if at(o_shentsize)? as usize != shdr || shoff == 0 {
-        return None;
-    }
-    Some((shoff, shdr))
-}
-
-/// Dynamic spans from one already-bounded section table (little-endian
-/// only; big-endian never reaches here): the summed `SHT_DYNSYM` and
-/// `SHT_DYNAMIC` sizes plus each `SHT_DYNSYM`'s linked string-table
-/// size. Only sizes, never refuses: `file_len` is the file (or mapped)
-/// length, and a span claiming more than the file is lying (I-1) — the
-/// lazy walk skips it and it charges nothing, so it sizes as zero. A
-/// truncated table sizes as zeros and the parser fails fast. The scan
-/// refuses oversized spans against the whole window (`span_refusal`).
-pub(crate) fn dyn_span_sizes(
-    section_table: &[u8],
-    layout: ElfHeaderLayout,
-    shnum: u64,
-    file_len: u64,
-) -> (u64, u64, u64) {
-    let ElfHeaderLayout {
-        shdr,
-        o_size,
-        o_info,
-        w_size,
-        ..
-    } = layout;
-    let o_link = o_info.saturating_sub(4);
-    let shnum_usize = usize::try_from(shnum).unwrap_or(usize::MAX);
-    if section_table.len() < shnum_usize.saturating_mul(shdr) {
-        return (0, 0, 0);
-    }
-    let mut dynsym_bytes = 0u64;
-    let mut dynamic_bytes = 0u64;
-    let mut dynsym_links = Vec::new();
-    for index in 0..shnum_usize {
-        let base = index.saturating_mul(shdr);
-        let sh_type = u32::from_le_bytes(
-            section_table[base + 4..base + 8]
-                .try_into()
-                .unwrap_or([0u8; 4]),
-        );
-        let sh_size_raw = {
-            let slice = &section_table[base + o_size..base + o_size + w_size];
-            let mut padded = [0u8; 8];
-            padded[..w_size].copy_from_slice(slice);
-            u64::from_le_bytes(padded)
-        };
-        // Lying spans (bigger than the file) size as zero: the lazy
-        // walk skips them (I-1), so they charge nothing.
-        let sh_size = if sh_size_raw > file_len {
-            0
-        } else {
-            sh_size_raw
-        };
-        if sh_type == 11 {
-            dynsym_bytes = dynsym_bytes.saturating_add(sh_size);
-            let link = u32::from_le_bytes(
-                section_table[base + o_link..base + o_link + 4]
-                    .try_into()
-                    .unwrap_or([0u8; 4]),
-            );
-            dynsym_links.push(link);
-        } else if sh_type == 6 {
-            dynamic_bytes = dynamic_bytes.saturating_add(sh_size);
-        }
-    }
-    let mut dynstr_bytes = 0u64;
-    for link in dynsym_links {
-        if link == 0 {
-            continue;
-        }
-        let Ok(index) = usize::try_from(link) else {
-            continue;
-        };
-        if index >= shnum_usize {
-            continue;
-        }
-        let base = index.saturating_mul(shdr);
-        let sh_size_raw = {
-            let slice = &section_table[base + o_size..base + o_size + w_size];
-            let mut padded = [0u8; 8];
-            padded[..w_size].copy_from_slice(slice);
-            u64::from_le_bytes(padded)
-        };
-        let sh_size = if sh_size_raw > file_len {
-            0
-        } else {
-            sh_size_raw
-        };
-        dynstr_bytes = dynstr_bytes.saturating_add(sh_size);
-    }
-    (dynsym_bytes, dynstr_bytes, dynamic_bytes)
-}
-
-/// Section-table file range from one admitted header: `(offset, bytes)`
-/// when a table is present and bounded, `None` when absent or
-/// unreadable (the parser fails fast on those).
+/// The section-header table's file range (owner `section_table_range`).
+#[cfg(test)]
 pub(crate) fn section_table_range(header: &[u8], bounds: &ElfTableBounds) -> Option<(u64, usize)> {
-    if bounds.section_table_bytes == 0 || bounds.section_entries == 0 {
-        return None;
-    }
-    let class = header.get(4).copied()?;
-    let layout = elf_header_layout(class)?;
-    if header.len() < layout.ehdr {
-        return None;
-    }
-    let width = layout.w_size;
-    let slice = header.get(layout.o_shoff..layout.o_shoff + width)?;
-    let mut padded = [0u8; 8];
-    padded[..width].copy_from_slice(slice);
-    let offset = u64::from_le_bytes(padded);
-    if offset == 0 {
-        return None;
-    }
-    let bytes = usize::try_from(bounds.section_table_bytes).ok()?;
-    Some((offset, bytes))
+    owner::section_table_range(header, &bounds.to_owner())
 }
 
-/// Table bounds for one opened file, read before any mapping: the ELF
-/// header, plus section 0 for extended counts, plus the already-bounded
-/// section table for the dynamic spans. At most 128 bytes move for the
-/// header probe, plus at most 1 MiB for the section table; over-cap
-/// header tables refuse with their named gap refusals, and non-ELF,
-/// unknown-class, and big-endian files refuse with the legacy texts
-/// before any parse. Spans are only sized here; the scan refuses them
-/// against the whole window. A header read failure refuses as a read
-/// error; a short section table admits and the parser fails fast.
-/// Returns the outcome plus the probe bytes read, so refusals charge
-/// exactly what moved.
+/// The bounded table probe over `file`: the ELF header, section 0 and
+/// the section table, sized and capped before any parse. Returns the
+/// outcome plus the probe bytes read, so refusals charge exactly what
+/// moved.
 pub fn read_table_bounds(file: &std::fs::File) -> (Result<ElfTableBounds, ElfError>, u64) {
-    use std::os::unix::fs::FileExt as _;
-    let file_len = file.metadata().map(|meta| meta.len()).unwrap_or(u64::MAX);
-    read_table_bounds_with(|buf, offset| file.read_at(buf, offset), file_len)
+    let (outcome, read) = owner::read_table_bounds(file);
+    (
+        outcome
+            .map(ElfTableBounds::from)
+            .map_err(ElfError::from_owner),
+        read,
+    )
 }
 
-/// [`read_table_bounds`] with an injectable positioned reader (tests
-/// count the probe bytes; production reads the file). `file_len` is the
-/// file length for lying-span clamping (`u64::MAX` fails closed when
-/// unknown).
+/// [`read_table_bounds`] with an injectable positioned reader. `file_len`
+/// is the file length for lying-span clamping (`u64::MAX` fails closed
+/// when unknown).
 pub fn read_table_bounds_with(
-    mut reader: impl FnMut(&mut [u8], u64) -> std::io::Result<usize>,
+    reader: impl FnMut(&mut [u8], u64) -> std::io::Result<usize>,
     file_len: u64,
 ) -> (Result<ElfTableBounds, ElfError>, u64) {
-    let mut header = [0u8; 64];
-    let len = match reader(&mut header, 0) {
-        Ok(len) => len,
-        Err(error) => {
-            return (
-                Err(ElfError::Read {
-                    detail: error.to_string(),
-                }),
-                0,
-            );
-        }
-    };
-    // Own the header bytes: the section-table read below needs them
-    // while the reader borrows mutably.
-    let header_owned = header[..len].to_vec();
-    let header: &[u8] = &header_owned;
-    let mut moved = len as u64;
-    let mut section0 = [0u8; 64];
-    let section0 = section0_location(header).and_then(|(offset, size)| {
-        let buf = &mut section0[..size];
-        let read = reader(buf, offset).ok()?;
-        moved += read as u64;
-        (read == size).then_some(buf as &[u8])
-    });
-    let mut bounds = match table_bounds_from_header(header, section0) {
-        Ok(bounds) => bounds,
-        Err(reason) => return (Err(reason), moved),
-    };
-    let Some((offset, bytes)) = section_table_range(header, &bounds) else {
-        return (Ok(bounds), moved);
-    };
-    let class = header.get(4).copied().unwrap_or(0);
-    let Some(layout) = elf_header_layout(class) else {
-        return (Ok(bounds), moved);
-    };
-    let mut table = vec![0u8; bytes];
-    let mut at = 0usize;
-    while at < bytes {
-        match reader(&mut table[at..], offset + at as u64) {
-            Ok(0) | Err(_) => return (Ok(bounds), moved),
-            Ok(read) => {
-                moved += read as u64;
-                at += read;
-            }
-        }
-    }
-    if at != bytes {
-        return (Ok(bounds), moved);
-    }
-    let (dynsym, dynstr, dynamic) =
-        dyn_span_sizes(&table, layout, bounds.section_entries, file_len);
-    bounds.dynsym_bytes = dynsym;
-    bounds.dynstr_bytes = dynstr;
-    bounds.dynamic_bytes = dynamic;
-    (Ok(bounds), moved)
+    let (outcome, read) = owner::read_table_bounds_with(reader, file_len);
+    (
+        outcome
+            .map(ElfTableBounds::from)
+            .map_err(ElfError::from_owner),
+        read,
+    )
 }
 
 #[cfg(test)]
@@ -743,6 +278,37 @@ mod tests {
         // A short section 0 admits instead of reading the counts.
         let bounds = table_bounds_from_header(&header, Some(&section0[..32])).unwrap();
         assert_eq!(bounds.table_entries(), 0);
+    }
+
+    #[test]
+    fn table_sum_saturates_at_the_first_step() {
+        // One overflowing step with zeros after it: a wrapping add
+        // would come back near zero instead of pinning at the cap.
+        let bounds = ElfTableBounds {
+            header_bytes: u64::MAX,
+            program_table_bytes: 1,
+            section_table_bytes: 0,
+            dynsym_bytes: 0,
+            dynstr_bytes: 0,
+            dynamic_bytes: 0,
+            program_entries: u64::MAX,
+            section_entries: 1,
+        };
+        assert_eq!(bounds.table_bytes(), u64::MAX);
+        assert_eq!(bounds.table_entries(), u64::MAX);
+    }
+
+    #[test]
+    fn extended_phnum_reads_section0_beside_a_real_shnum() {
+        // PN_XNUM alone (a real e_shnum) must still read section 0 for
+        // the program-header count.
+        let mut section0 = vec![0u8; 64];
+        fixture::put_u32(&mut section0, 44, 1000); // sh_info: real phnum
+        let header = header64(0xffff, 56, 3, 64, 0x1000);
+        let bounds = table_bounds_from_header(&header, Some(&section0)).unwrap();
+        assert_eq!(bounds.program_entries, 1000);
+        assert_eq!(bounds.program_table_bytes, 1000 * 56);
+        assert_eq!(bounds.section_entries, 3);
     }
 
     #[test]

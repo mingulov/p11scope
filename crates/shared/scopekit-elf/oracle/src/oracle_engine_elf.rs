@@ -5,7 +5,8 @@
 //! `ORACLE|interp|...` and `ORACLE|loader_state|...` lines; never
 //! committed to product source.
 
-use super::{loader_state_address, read_bounded_interpreter};
+use super::loader::read_bounded_interpreter;
+use super::loader_arm::loader_state_address;
 use crate::oracle_fixture as fx;
 use std::os::unix::ffi::OsStrExt as _;
 

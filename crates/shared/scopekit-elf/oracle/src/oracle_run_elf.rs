@@ -3,7 +3,7 @@
 //! Scratch-only oracle for `is_elf_launch` (see `oracle/README.md`).
 //! Prints `ORACLE|launch|...` lines; never committed to product source.
 
-use super::is_elf_launch;
+use super::launch_exec::is_elf_launch;
 use crate::oracle_fixture as fx;
 
 fn emit(case: &str, bytes: &[u8]) {

@@ -2689,6 +2689,31 @@ class StaticTestDiscoveryTests(unittest.TestCase):
             "custom attr macro on a test fn":
                 "use shape_macros::erase;\n#[erase]\n#[test]\nfn a() {}\n",
             "custom attr macro unimported": "#[erase]\n#[test]\nfn a() {}\n",
+            # Round 2: raw identifiers, derive paths, non-bare attributes.
+            "raw ident in a use": "use shape_macros::erase as r#test;\n#[test]\nfn a() {}\n",
+            "raw ident use of a protected name": "use shape_macros::r#ignore;\n#[test]\nfn a() {}\n",
+            "raw ident fn name": "#[test]\nfn r#a() {}\n",
+            "raw ident in macro_rules": "macro_rules! r#test { () => {}; }\n#[test]\nfn a() {}\n",
+            "raw ident attribute": "#[r#test]\nfn a() {}\n",
+            "raw ident nested in a group": "#[test]\nfn a() { let r#x = 1; }\n",
+            "raw ident in a derive": "#[derive(r#Debug)]\nstruct S;\n#[test]\nfn a() {}\n",
+            "std path derive": "#[derive(std::fmt::Debug)]\nstruct S;\n#[test]\nfn a() {}\n",
+            "core path derive": "#[derive(core::fmt::Debug)]\nstruct S;\n#[test]\nfn a() {}\n",
+            "leading-colon core derive": "#[derive(::core::fmt::Debug)]\nstruct S;\n#[test]\nfn a() {}\n",
+            "leading-colon bare derive": "#[derive(::Debug)]\nstruct S;\n#[test]\nfn a() {}\n",
+            "std-like custom derive path": "#[derive(evil::Debug)]\nstruct S;\n#[test]\nfn a() {}\n",
+            "std path with custom std crate": "#[derive(std::evil::Clone)]\nstruct S;\n#[test]\nfn a() {}\n",
+            "path-qualified builtin attr": "#[std::test]\nfn a() {}\n",
+            "leading-colon builtin attr": "#[::core::prelude::v1::test]\nfn a() {}\n",
+            "rustfmt non-skip": "#[rustfmt::evil]\n#[test]\nfn a() {}\n",
+            "struct field attr": "struct S {\n    #[erase]\n    f: u8,\n}\n#[test]\nfn a() {}\n",
+            "tuple field attr": "struct S(#[erase] u8);\n#[test]\nfn a() {}\n",
+            "enum variant attr": "enum E {\n    #[erase]\n    A,\n}\n#[test]\nfn a() {}\n",
+            "enum variant field attr": "enum E {\n    A(#[erase] u8),\n}\n#[test]\nfn a() {}\n",
+            "fn parameter attr": "fn helper(#[erase] x: u8) {}\n#[test]\nfn a() {}\n",
+            "generic parameter attr": "fn helper<#[erase] T>() {}\n#[test]\nfn a() {}\n",
+            "impl item attr": "struct X;\nimpl X {\n    #[erase]\n    fn f(&self) {}\n}\n#[test]\nfn a() {}\n",
+            "trait item attr": "trait T {\n    #[erase]\n    fn f();\n}\n#[test]\nfn a() {}\n",
             "leading-colon tool path": "#[::rustfmt::skip]\n#[test]\nfn a() {}\n",
             "path-qualified attr macro": "#[shape::erase]\n#[test]\nfn a() {}\n",
             "attr macro on a struct": "#[emit_test]\nstruct Fixture;\n#[test]\nfn a() {}\n",
@@ -2717,6 +2742,7 @@ class StaticTestDiscoveryTests(unittest.TestCase):
             "use in inline mod aliases test":
                 "mod m {\n    use shape_macros::erase as test;\n    #[test]\n    fn a() {}\n}\n",
         }
+        self.assertEqual(len(shapes), 61)
         for name, source in shapes.items():
             with self.subTest(name):
                 self.assertIsNone(self.probe(source, "a"))
@@ -2745,7 +2771,6 @@ class StaticTestDiscoveryTests(unittest.TestCase):
             "use std::collections::{BTreeMap, HashMap as Map};\n"
             "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]\n"
             "struct S;\n"
-            "#[derive(::std::fmt::Debug)]\nstruct Q;\n"
             "/// documented\n#[doc = \"x\"]\n#[must_use]\n#[inline]\n#[rustfmt::skip]\n"
             "#[allow(clippy::needless_return)]\n#[warn(unused)]\n#[deny(unused)]\n#[forbid(unsafe_code)]\n"
             "#[expect(unused)]\nfn helper() {}\n"

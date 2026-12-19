@@ -17,7 +17,7 @@
 pub fn run() {
     let op = std::env::var("P11SCOPE_SPLIT_TOOL_OP").unwrap_or_else(|_| {
         panic!(
-            "set P11SCOPE_SPLIT_TOOL_OP=read|read_ordered|production|production_ordered|item_body|items|production_items|validate"
+            "set P11SCOPE_SPLIT_TOOL_OP=read|read_ordered|production|production_ordered|item_body|items|production_items|validate|test_ids"
         )
     });
     let path = std::env::var("P11SCOPE_SPLIT_TOOL_PATH")
@@ -85,7 +85,7 @@ pub fn run() {
         }
         other => {
             panic!(
-                "P11SCOPE_SPLIT_TOOL_OP: want read|read_ordered|production|production_ordered|item_body|items|production_items|validate, got {other:?}"
+                "P11SCOPE_SPLIT_TOOL_OP: want read|read_ordered|production|production_ordered|item_body|items|production_items|validate|test_ids, got {other:?}"
             )
         }
     };
@@ -164,26 +164,18 @@ fn attr_allowed(attr: &syn::Attribute) -> Result<(), String> {
                 )
                 .map_err(|_| "malformed derive".to_string())?;
             for derived in paths {
-                let names: Vec<String> = derived
-                    .segments
-                    .iter()
-                    .map(|s| s.ident.to_string())
-                    .collect();
-                let std_path = match names.as_slice() {
-                    [name] => STD_DERIVES.contains(&name.as_str()),
-                    [root, .., name] => {
-                        (root == "std" || root == "core") && STD_DERIVES.contains(&name.as_str())
-                    }
-                    [] => false,
+                let Some(name) = derived.get_ident().map(|i| i.to_string()) else {
+                    return Err("derive path (only bare std names are accepted)".to_string());
                 };
-                if !std_path {
-                    return Err(format!("non-std derive {}", names.join("::")));
+                if !STD_DERIVES.contains(&name.as_str()) {
+                    return Err(format!("non-std derive {name}"));
                 }
             }
             Ok(())
         }
         [one] if BUILTIN_ATTRS.contains(&one.as_str()) => Ok(()),
-        [tool, _] if tool == "rustfmt" || tool == "clippy" => Ok(()),
+        [tool, name] if tool == "rustfmt" && name == "skip" => Ok(()),
+        [tool, _] if tool == "clippy" => Ok(()),
         _ => Err(format!("attribute {}", segments.join("::"))),
     }
 }
@@ -272,6 +264,9 @@ fn test_ids_response(text: &str) -> serde_json::Value {
         }
     };
     let mut refusals = Refusals::default();
+    if let Some(raw) = raw_identifier(text) {
+        refusals.refuse(format!("raw identifier {raw}"));
+    }
     syn::visit::Visit::visit_file(&mut refusals, &file);
     let mut ids = Vec::new();
     let result = match refusals.0 {
@@ -310,4 +305,33 @@ fn collect_test_ids(
         }
     }
     Ok(())
+}
+
+/// The first raw identifier (`r#name`) in the file's token stream, if any.
+/// A raw identifier can name a protected builtin (`r#test`) without being
+/// it, so the whole file refuses.
+fn raw_identifier(text: &str) -> Option<String> {
+    fn walk(stream: proc_macro2::TokenStream) -> Option<String> {
+        for tree in stream {
+            match tree {
+                proc_macro2::TokenTree::Ident(ident) => {
+                    let name = ident.to_string();
+                    if name.starts_with("r#") {
+                        return Some(name);
+                    }
+                }
+                proc_macro2::TokenTree::Group(group) => {
+                    if let Some(found) = walk(group.stream()) {
+                        return Some(found);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    match text.parse::<proc_macro2::TokenStream>() {
+        Ok(stream) => walk(stream),
+        Err(_) => Some("unlexable".to_string()),
+    }
 }

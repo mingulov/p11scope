@@ -143,7 +143,7 @@ $REPO/scripts/ci/run-cell-script.sh minimal-setcap $BIN /tmp/qual/minimal-cells 
 minimal_exit=\${PIPESTATUS[0]}
 echo "minimal_exit=\$minimal_exit" | tee -a \$MNT/minimal.log
 cp -r /tmp/qual/minimal-cells \$MNT/minimal-cells
-sync; umount /mnt
+$VNG_DISK_GUEST_LEAVE
 echo INNER-DONE
 INNER
 IMG="$OUT/results.qcow2"

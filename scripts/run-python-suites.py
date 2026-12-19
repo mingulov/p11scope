@@ -118,6 +118,7 @@ RUN = [
     ("test_privileged_verdict.py", []),
     ("test_bpf_load_report.py", []),
     ("test_bpf_noninterference.py", []),
+    ("test_bpf_reproducibility.py", []),
     ("test_mt_system_barrier.py", []),
     ("test_multi_host_refusal.py", []),
     ("test_browser_cells.py", []),

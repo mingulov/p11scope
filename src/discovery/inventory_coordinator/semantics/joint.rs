@@ -13,7 +13,7 @@ use crate::semantics_objects::journal::joint_audit::{
     QuantumSealProgress,
 };
 use crate::semantics_objects::journal::joint_driver::{
-    IngestedRaw, JointCaptureOwner, RawJointQuantum, RawQuantumRefusal,
+    IngestedRaw, JointCaptureOwner, RawJointQuantum, RawQuantumIdentity, RawQuantumRefusal,
 };
 use crate::semantics_objects::journal::{
     AttestationRefusal, JournalAdapter, JournalDomainProof, PredecessorRetireOutcome,
@@ -917,17 +917,122 @@ fn is_capacity_cause(cause: &str) -> bool {
     cause.contains("Capacity") || cause.contains("capacity") || cause.contains("Storage")
 }
 
+type BirthImageRouter = ((u64, u64), u64);
+
 struct BirthAssociation {
-    image: (u64, u64),
-    router: u64,
+    image_router: BirthImageRouter,
+    quantum: RawQuantumIdentity,
     current: usize,
     entry: Option<usize>,
+    matched_sibling: bool,
     // Only the group's first link holds its finite refusal. Publish it
     // after the registration plan releases the original staging index.
     refusal: Option<(Option<CallerId>, BirthRefusal)>,
     // The deferred re-offer for a re-offered refusal, captured while
     // its receipt still sits at `current`.
     deferred: Option<DeferredBirth>,
+}
+
+/// A refresh stash can deliver older H0 receipts beside a new tick.
+/// Validate ambiguity at the exact raw origin, then keep at most one
+/// admissible origin per image/router. This indexes already-checked
+/// admissions; it neither claims their proof nor creates custody.
+fn associate_birth_origins(
+    association: &mut [BirthAssociation],
+    inputs: impl Iterator<Item = (usize, BirthImageRouter, RawQuantumIdentity)>,
+) -> Result<(), RawQuantumRefusal> {
+    let key = |link: &BirthAssociation| (link.image_router, link.quantum);
+    association.sort_unstable_by_key(key);
+    if association
+        .windows(2)
+        .any(|pair| key(&pair[0]) == key(&pair[1]))
+    {
+        return Err(RawQuantumRefusal::Admission);
+    }
+    for (at, image_router, origin) in inputs {
+        if let Ok(index) = association.binary_search_by_key(&(image_router, origin), key) {
+            association[index].entry.get_or_insert(at);
+        }
+    }
+    let mut rest = association;
+    while let Some(first) = rest.first() {
+        let span = rest
+            .iter()
+            .take_while(|link| link.image_router == first.image_router)
+            .count();
+        let (same, tail) = rest.split_at_mut(span);
+        let matches = same.iter().filter(|link| link.entry.is_some()).count();
+        if matches > 1 {
+            return Err(RawQuantumRefusal::Admission);
+        }
+        if matches == 1 {
+            for link in same.iter_mut().filter(|link| link.entry.is_none()) {
+                link.matched_sibling = true;
+            }
+        }
+        rest = tail;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod birth_origin_association_tests {
+    use super::*;
+
+    const IMAGE_ROUTER: BirthImageRouter = ((7, 3), 9);
+
+    fn receipt(index: usize, quantum: u64) -> BirthAssociation {
+        BirthAssociation {
+            image_router: IMAGE_ROUTER,
+            quantum: RawQuantumIdentity::scripted(quantum),
+            current: index,
+            entry: None,
+            matched_sibling: false,
+            refusal: None,
+            deferred: None,
+        }
+    }
+
+    #[test]
+    fn retained_birth_uses_only_its_exact_original_in_a_mixed_tick() {
+        let mut receipts = [receipt(0, 8), receipt(1, 7)];
+        associate_birth_origins(
+            &mut receipts,
+            [
+                (0, IMAGE_ROUTER, RawQuantumIdentity::scripted(7)),
+                (1, IMAGE_ROUTER, RawQuantumIdentity::scripted(7)),
+                (2, ((7, 4), 9), RawQuantumIdentity::scripted(8)),
+                (3, IMAGE_ROUTER, RawQuantumIdentity::scripted(9)),
+            ]
+            .into_iter(),
+        )
+        .expect("one exact origin must not be vetoed by unmatched receipts");
+        assert_eq!((receipts[0].current, receipts[0].entry), (1, Some(0)));
+        assert_eq!((receipts[1].current, receipts[1].entry), (0, None));
+        assert!(!receipts[0].matched_sibling);
+        assert!(
+            receipts[1].matched_sibling,
+            "an unmatched sibling cannot evict the uniquely matched feed"
+        );
+    }
+
+    #[test]
+    fn exact_duplicates_or_two_admissible_origins_are_not_birth_authority() {
+        for quanta in [[7, 7], [7, 8]] {
+            let mut receipts = [receipt(0, quanta[0]), receipt(1, quanta[1])];
+            assert!(matches!(
+                associate_birth_origins(
+                    &mut receipts,
+                    [
+                        (0, IMAGE_ROUTER, RawQuantumIdentity::scripted(7)),
+                        (1, IMAGE_ROUTER, RawQuantumIdentity::scripted(8))
+                    ]
+                    .into_iter(),
+                ),
+                Err(RawQuantumRefusal::Admission)
+            ));
+        }
+    }
 }
 
 /// One deferred birth re-offer: the (image, file) re-offer key plus
@@ -2284,28 +2389,39 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             association.capacity() <= count,
             "original association index was precharged"
         );
-        for (current, receipt) in batch
-            .current
-            .iter()
-            .enumerate()
-            .filter(|(_, receipt)| receipt.birth_quantum().is_some())
-        {
+        for (current, receipt) in batch.current.iter().enumerate() {
+            let Some(quantum) = receipt.birth_quantum() else {
+                continue;
+            };
             let image = receipt.image();
             for router in receipt.instances() {
                 association.push(BirthAssociation {
-                    image: (image.task_cookie, image.exec_id),
-                    router: router.get(),
+                    image_router: ((image.task_cookie, image.exec_id), router.get()),
+                    quantum,
                     current,
                     entry: None,
+                    matched_sibling: false,
                     refusal: None,
                     deferred: None,
                 });
             }
         }
-        association.sort_unstable_by_key(|link| (link.image, link.router));
-        let duplicated = association
-            .windows(2)
-            .any(|pair| (pair[0].image, pair[0].router) == (pair[1].image, pair[1].router));
+        // One increasing admission walk. The first entry for an exact
+        // origin remains authoritative, even if its later claim refused.
+        let inputs = batch.entries.iter().enumerate().filter_map(|(at, entry)| {
+            let input = entry.input.as_ref()?.as_ref().ok()?;
+            if input.plain_s1() {
+                return None;
+            }
+            let (_, image, router, _) = input.journal_binding();
+            let origin = input.collected_origin()?.quantum();
+            Some((
+                at,
+                ((image.task_cookie, image.exec_id), router.get()),
+                origin,
+            ))
+        });
+        let duplicated = associate_birth_origins(&mut association, inputs).is_err();
         #[cfg(test)]
         let duplicated = duplicated
             || Self::take_forced_prepare_refusal(
@@ -2315,37 +2431,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if duplicated {
             note_prepare_birth_drop(batch, &mut self.joint_birth_funnel.prepare_duplicate);
             return Err(RawQuantumRefusal::Admission);
-        }
-        // One increasing admission walk and binary lookup; never scan the
-        // whole retained suffix per key or re-attest a discarded Result arm.
-        for (at, entry) in batch.entries.iter().enumerate() {
-            let Some(Ok(input)) = &entry.input else {
-                continue;
-            };
-            // A retained plain-S1 admission carries no claim: associating
-            // a birth with it would refuse the birth for a missing claim
-            // instead of the honest absence the preamble already skips.
-            if input.plain_s1() {
-                continue;
-            }
-            let (_, image, router, _) = input.journal_binding();
-            if let Ok(index) = association.binary_search_by_key(
-                &((image.task_cookie, image.exec_id), router.get()),
-                |link| (link.image, link.router),
-            ) {
-                let link = &mut association[index];
-                if link.entry.is_none()
-                    && batch.current[link.current]
-                        .birth_quantum()
-                        .is_some_and(|quantum| {
-                            input
-                                .collected_origin()
-                                .is_some_and(|origin| origin.in_quantum(quantum))
-                        })
-                {
-                    link.entry = Some(at);
-                }
-            }
         }
         // Descending original positions allow moving each Current once with
         // swap_remove; earlier indices remain valid without another table.
@@ -2405,11 +2490,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         .map(|binding| binding.caller()),
                     BirthRefusal::NoAdmission,
                 ));
-                association[first].deferred = retry_without_admission_deferral(
-                    receipt.birth_retry(),
-                    receipt.image(),
-                    receipt.endpoint().file_slot,
-                );
+                // A stale sibling cannot re-offer a file beneath a
+                // uniquely matched receipt. The matched candidate owns
+                // its normal retry/refusal policy; this row stays S1.
+                if !association[first..cursor]
+                    .iter()
+                    .any(|link| link.matched_sibling)
+                {
+                    association[first].deferred = retry_without_admission_deferral(
+                        receipt.birth_retry(),
+                        receipt.image(),
+                        receipt.endpoint().file_slot,
+                    );
+                }
                 continue;
             };
             let Some(Ok(input)) = batch.entries[entry].input.as_ref() else {

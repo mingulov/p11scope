@@ -32,7 +32,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_RAW_QUANTUM: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct RawQuantumIdentity(u64);
 impl RawQuantumIdentity {
     /// Test-only identity mint: cache-key twins need distinct
@@ -96,6 +96,10 @@ pub(crate) struct CollectedCallOrigin {
     position: u64,
 }
 impl CollectedCallOrigin {
+    pub(crate) fn quantum(&self) -> RawQuantumIdentity {
+        self.quantum
+    }
+
     pub(crate) fn in_quantum(&self, quantum: RawQuantumIdentity) -> bool {
         self.quantum == quantum
     }

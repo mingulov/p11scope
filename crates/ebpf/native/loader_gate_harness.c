@@ -23,6 +23,7 @@ extern int gate_fallback_interleave_drop;
 extern volatile int gate_hold_tail_entry;
 extern volatile int gate_hold_ack_pre_cas;
 extern volatile int gate_hold_ack_settle;
+extern volatile int gate_hold_reclaim_post_cas;
 extern volatile int gate_hook_tail_held;
 extern volatile int gate_hook_ack_held;
 extern volatile int gate_hook_ack_settle_held;
@@ -988,6 +989,110 @@ static int successor_reclaim_transient(const char *scenario)
     return 0;
 }
 
+/* Path-1b twin: the peer reclaims the predecessor and waits between
+ * its two CAS words (generation zero, state retired) while the loser
+ * completes the empty store and claims the row. The released peer finds
+ * its empty store already done and reports success without counting
+ * again: one admission and one reclaim, refusals and losses zero. */
+static int successor_reclaim_helped(const char *scenario)
+{
+    pthread_barrier_t barrier;
+    pthread_t loser, peer;
+    struct hit_thread_arg larg;
+    struct ack_thread_arg parg;
+
+    gate_reset();
+    CHECK(p11_loader_gate_cutover() == 0, "cutover_zero");
+    CHECK(p11_loader_gate_hit(13, 1) == 13, "helped_seed_admits");
+    CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 13), 0) == 0,
+          "helped_seed_retires");
+    gate_rows[13].acked = 1;
+    gate_hold_exempt = (unsigned long long)pthread_self();
+    gate_hold_tail_entry = 1;
+    gate_hook_tail_held = 0;
+    gate_hold_reclaim_post_cas = 1;
+    gate_hook_ack_held = 0;
+    CHECK(pthread_barrier_init(&barrier, 0, 1) == 0, "barrier_init");
+    larg.slot = 13;
+    larg.gen = 2;
+    larg.result = -99;
+    larg.barrier = &barrier;
+    CHECK(pthread_create(&loser, 0, hit_thread, &larg) == 0, "thread_spawn");
+    if (wait_hold(&gate_hook_tail_held, scenario, "tail_entry")) {
+        gate_hold_tail_entry = 0;
+        gate_hold_reclaim_post_cas = 0;
+        (void)pthread_join(loser, 0);
+        return 1;
+    }
+    parg.cookie = TOKEN(1, 13);
+    parg.result = -99;
+    CHECK(pthread_create(&peer, 0, ack_thread, &parg) == 0, "thread_spawn");
+    if (wait_hold(&gate_hook_ack_held, scenario, "reclaim_post_cas")) {
+        gate_hold_tail_entry = 0;
+        gate_hold_reclaim_post_cas = 0;
+        (void)pthread_join(loser, 0);
+        (void)pthread_join(peer, 0);
+        return 1;
+    }
+    gate_hold_tail_entry = 0;
+    CHECK(pthread_join(loser, 0) == 0, "thread_join");
+    CHECK(larg.result == 13, "helped_loser_claims");
+    CHECK(gate_rows[13].state == LOADER_GATE_ARMED, "helped_row_armed");
+    CHECK(pthread_barrier_destroy(&barrier) == 0, "barrier_destroy");
+    gate_hold_reclaim_post_cas = 0;
+    CHECK(pthread_join(peer, 0) == 0, "thread_join");
+    CHECK(parg.result == 0, "helped_peer_acked");
+    CHECK(gate_ctl.admitted == 2, "helped_admitted_once");
+    CHECK(gate_ctl.reclaims == 1, "helped_reclaim_once");
+    CHECK(gate_ctl.refusals == 0, "helped_no_refusals");
+    CHECK(gate_ctl.update_losses == 0, "helped_no_loss");
+    gate_hook_tail_held = 0;
+    gate_hook_ack_held = 0;
+    return 0;
+}
+
+/* Path-1c twin: the peer reclaims the predecessor and waits between
+ * its two CAS words while the orchestrator's own hit claims the empty
+ * generation and completes the empty store inside the claim. The
+ * released peer finds everything done and reports success: one
+ * admission and one reclaim, refusals and losses zero. */
+static int successor_claim_helps(const char *scenario)
+{
+    pthread_t peer;
+    struct ack_thread_arg parg;
+    long hit_result;
+
+    gate_reset();
+    CHECK(p11_loader_gate_cutover() == 0, "cutover_zero");
+    CHECK(p11_loader_gate_hit(13, 1) == 13, "claim_helped_seed_admits");
+    CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 13), 0) == 0,
+          "claim_helped_seed_retires");
+    gate_rows[13].acked = 1;
+    gate_hold_exempt = (unsigned long long)pthread_self();
+    gate_hold_reclaim_post_cas = 1;
+    gate_hook_ack_held = 0;
+    parg.cookie = TOKEN(1, 13);
+    parg.result = -99;
+    CHECK(pthread_create(&peer, 0, ack_thread, &parg) == 0, "thread_spawn");
+    if (wait_hold(&gate_hook_ack_held, scenario, "reclaim_post_cas")) {
+        gate_hold_reclaim_post_cas = 0;
+        (void)pthread_join(peer, 0);
+        return 1;
+    }
+    hit_result = p11_loader_gate_hit(13, 2);
+    CHECK(hit_result == 13, "claim_helped_admits");
+    CHECK(gate_rows[13].state == LOADER_GATE_ARMED, "claim_helped_row_armed");
+    gate_hold_reclaim_post_cas = 0;
+    CHECK(pthread_join(peer, 0) == 0, "thread_join");
+    CHECK(parg.result == 0, "claim_helped_peer_acked");
+    CHECK(gate_ctl.admitted == 2, "claim_helped_admitted_once");
+    CHECK(gate_ctl.reclaims == 1, "claim_helped_reclaim_once");
+    CHECK(gate_ctl.refusals == 0, "claim_helped_no_refusals");
+    CHECK(gate_ctl.update_losses == 0, "claim_helped_no_loss");
+    gate_hook_ack_held = 0;
+    return 0;
+}
+
 /* Path-2 twin: the peer pre-clears its ack and waits before its reclaim
  * CAS while the orchestrator reclaims and admits the successor. The
  * released peer loses its CAS and must supersede to success instead of
@@ -1204,6 +1309,8 @@ int main(int argc, char **argv)
         { "cas-exhaustion-counts", cas_exhaustion_counts },
         { "retained-fallback-interleave", retained_fallback_interleave },
         { "hit-successor-reclaim-transient", successor_reclaim_transient },
+        { "hit-successor-reclaim-helped", successor_reclaim_helped },
+        { "hit-successor-claim-helps", successor_claim_helps },
         { "hit-successor-ack-superseded", successor_ack_superseded },
         { "ack-reclaim-precleared", ack_reclaim_precleared },
         { "ack-reclaim-torn-pending", ack_reclaim_torn_pending },

@@ -497,6 +497,41 @@ fn loader_gate_harness_hit_successor_reclaim_transient() {
     );
 }
 
+/// Path-1b twin: a hit that observes a reclaim transient completes the
+/// peer empty store and claims the row instead of refusing.
+#[test]
+fn loader_gate_harness_hit_successor_reclaim_helped() {
+    drive_gate_hook(
+        "hit-successor-reclaim-helped",
+        &[
+            "ASSERT hold_tail_entry_reached",
+            "ASSERT hold_reclaim_post_cas_reached",
+            "ASSERT helped_loser_claims",
+            "ASSERT helped_row_armed",
+            "ASSERT helped_peer_acked",
+            "ASSERT helped_reclaim_once",
+            "ASSERT helped_no_refusals",
+        ],
+    );
+}
+
+/// Path-1c twin: a hit that wins the empty generation completes the
+/// peer empty store inside its own claim instead of spinning for it.
+#[test]
+fn loader_gate_harness_hit_successor_claim_helps() {
+    drive_gate_hook(
+        "hit-successor-claim-helps",
+        &[
+            "ASSERT hold_reclaim_post_cas_reached",
+            "ASSERT claim_helped_admits",
+            "ASSERT claim_helped_row_armed",
+            "ASSERT claim_helped_peer_acked",
+            "ASSERT claim_helped_reclaim_once",
+            "ASSERT claim_helped_no_refusals",
+        ],
+    );
+}
+
 /// Path-2 twin: an acknowledgement that loses its reclaim CAS to a
 /// successor claim supersedes to success instead of a counted refusal.
 #[test]

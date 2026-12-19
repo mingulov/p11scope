@@ -166,14 +166,15 @@ long p11_loader_gate_cutover(void);
 /* Empty exactly the acknowledged RETIRED row for one successor
  * generation. 0 emptied (reclaims counts it); -2 when the row is
  * retired but userspace has not armed reuse yet (never counted, at any
- * cutover state); the strict refusal rule for malformed, foreign,
+ * cutover state); the strict refusal rule for malformed, stale or
  * future wrong-generation, wrong-state and corrupted-disposition
  * cookies; -1 on a missing or malformed control. An acknowledgement
- * for a generation the floor has moved past succeeds uncounted: a peer
- * already reclaimed it, whether the successor claimed, its claim is
- * still publishing, or its cycle already completed. An acknowledgement
- * that observes a peer pre-clear settles briefly and succeeds. The row
- * is untouched unless 0 returns. */
+ * for a generation the row has moved past (zero generation, or a
+ * strictly newer one) succeeds uncounted: a peer already reclaimed it.
+ * An acknowledgement that observes a peer pre-clear joins the reclaim
+ * through the shared transition. Every verdict decides from its own
+ * reads; losers complete the observed transition instead of waiting
+ * for the peer. The row is untouched unless 0 returns. */
 long p11_loader_gate_ack(u64 cookie);
 /* Read one row's generation for the acknowledgement capability: 0 with
  * *generation_out set for an ARMED or RETIRED row, -1 for EMPTY, an
@@ -196,10 +197,12 @@ long p11_loader_gate_cutover_latched(void);
  * rule applies (-1 counted after the cutover, -2 untracked before it):
  * malformed slot/generation, a stale generation under the floor, a
  * foreign live row and an ABA-recycled row all refuse. A hit that loses
- * to a successor is never a refusal: it resolves, claims once, or
- * supersedes, settling briefly for straight-line peer publishes.
- * Concurrent same-token and successor-generation hits serialize on the
- * per-slot claim; only one winner counts each admission and each
- * reclaim, so healthy and pending hits keep refusals at zero. */
+ * to a successor is never a refusal: it resolves against the landed
+ * peer claim, completes the observed empty store plus one claim, or
+ * completes the arming of its own generation, each counted exactly
+ * once for the transition winner. Concurrent same-token and
+ * successor-generation hits serialize on the per-slot claim; only one
+ * winner counts each admission and each reclaim, so healthy and
+ * pending hits keep refusals at zero. */
 long p11_loader_gate_hit(u32 slot, u64 generation);
 #endif

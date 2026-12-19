@@ -2,18 +2,17 @@
 /* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
 /* T-L2c token-keyed loader gate (see loader_gate.h). The probe path is
  * serialized in-kernel: concurrent same-token and successor-generation
- * hits meet on the per-slot claim (generation CAS, then state CAS), so
- * exactly one winner counts each admission and each reclaim. A hit that
- * loses to a successor never counts as a refusal: it resolves against
- * the landed successor, claims the settled empty row once, or
- * supersedes through the moved-on floor, settling briefly for
- * straight-line peer publishes first. A serial floor per row
- * (last_gen) refuses stale generations even on emptied rows, so no
- * userspace allocation order can resurrect a reclaimed incarnation.
- * Direct admit/retire/ack keep their strict sequential contracts and
- * fail closed on protocol faults; all counting cells saturate through
- * one bounded protocol that reports every unsettled update instead of
- * wrapping or losing silently. */
+ * hits meet on the per-slot claim (generation CAS, then arming CAS),
+ * so exactly one winner counts each admission and each reclaim. A hit
+ * that loses to a successor never counts as a refusal: losers complete
+ * the peer transition they observe (empty store, arming) instead of
+ * spinning for it, then resolve, claim, or supersede from their own
+ * reads. A serial floor per row (last_gen) refuses stale generations
+ * even on emptied rows, so no userspace allocation order can resurrect
+ * a reclaimed incarnation. Direct admit/retire/ack keep their strict
+ * sequential contracts and fail closed on protocol faults; all
+ * counting cells saturate through one bounded protocol that reports
+ * every unsettled update instead of wrapping or losing silently. */
 #include "loader_gate.h"
 
 #ifdef GATE_HOST_CAS_HOOK
@@ -39,6 +38,7 @@ int gate_fallback_interleave_drop = 0;
 volatile int gate_hold_tail_entry = 0;
 volatile int gate_hold_ack_pre_cas = 0;
 volatile int gate_hold_ack_settle = 0;
+volatile int gate_hold_reclaim_post_cas = 0;
 volatile int gate_hook_tail_held = 0;
 volatile int gate_hook_ack_held = 0;
 volatile int gate_hook_ack_settle_held = 0;
@@ -227,69 +227,88 @@ static __always_inline int gate_gen_ahead(u32 gen, u32 floor)
     return delta != 0 && delta < 0x80000000U;
 }
 
-/* Successor-supersede check: 1 when the row has admitted a generation
- * strictly ahead of pred, so a peer already reclaimed pred and the
- * caller reports success uncounted instead of a counted refusal.
- * Settles briefly for the successor claim's straight-line last_gen
- * publish; a row still holding pred, an empty row, or a
- * foreign/future pred answers 0 fast. A stale duplicate for a fully
- * cycled row also answers 1: the reclaim it asks about already
- * happened exactly once, and nothing here recounts it. */
-static __always_inline int gate_ack_floor_moved_on(struct loader_gate_row *row, u32 pred)
+/* Complete a pending empty store on a zero-generation row: CAS the
+ * state from RETIRED to EMPTY, counting the reclaim exactly once for
+ * the transition winner. Safe against concurrent admissions (an ARMED
+ * row fails the CAS) and idempotent across helping peers. */
+static __always_inline void gate_empty_complete(struct loader_gate_control *ctl,
+                                               struct loader_gate_row *row)
 {
-    int tries;
-
-    for (tries = 0; tries < 4; tries++) {
-        u32 last = *(volatile u32 *)&row->last_gen;
-        u64 gen = *(volatile u64 *)&row->generation;
-        if (gate_gen_ahead(last, pred))
-            return 1;
-        if (gen == 0 || gen == (u64)pred)
-            return 0;
-        if (!gate_gen_ahead((u32)gen, pred))
-            return 0;
+    if (__sync_val_compare_and_swap(&row->state, LOADER_GATE_RETIRED,
+                                    LOADER_GATE_EMPTY) == LOADER_GATE_RETIRED) {
+        gate_count(ctl, &ctl->reclaims);
+        gate_retained_drop(ctl);
     }
-    return gate_gen_ahead(*(volatile u32 *)&row->last_gen, pred);
+}
+
+/* Reclaim transition for a validated retired generation: CAS the
+ * generation to zero, then complete the empty store above. Returns 0
+ * when this call ran the transition (the reclaim is counted exactly
+ * once by the empty-store winner), 1 when a peer completed it first
+ * (the caller rereads; nothing is counted here). Every waiter helps
+ * instead of spinning, so no verdict waits on peer scheduling. The
+ * host-only staging hook pauses the reclaimer between its two CAS
+ * words so the reclaim-help twins can force the transient
+ * deterministically; never defined for BPF. */
+static __always_inline int gate_reclaim_complete(struct loader_gate_control *ctl,
+                                                struct loader_gate_row *row,
+                                                u64 generation)
+{
+    if (__sync_val_compare_and_swap(&row->generation, generation, 0) != generation)
+        return 1;
+#ifdef GATE_HOST_CAS_HOOK
+    if (gate_hold_reclaim_post_cas && gate_hold_mine())
+        gate_hook_ack_held = 1;
+    while (gate_hold_reclaim_post_cas && gate_hold_mine())
+        ;
+#endif
+    gate_empty_complete(ctl, row);
+    return 0;
 }
 
 /* Per-slot claim: refuse generations at or under the serial floor,
  * CAS generation 0->gen (the atomic admission decision), then CAS
- * state EMPTY->ARMED (spinning while an acknowledged reclaim stores
- * EMPTY). Returns 1 claimed, 0 lost (stale floor or a peer holding a
- * nonzero generation), -1 rolled back after spin exhaustion (reported,
- * the caller refuses). The floor stays inside the claim so resolving
- * hits on live rows never consult it: only admission does. */
+ * state EMPTY->ARMED. A RETIRED row is a peer reclaim in flight: this
+ * call completes its empty store (counted) instead of spinning, so no
+ * verdict waits on peer scheduling. Returns 1 claimed (the caller
+ * publishes and counts), 2 already admitted by a same-generation peer
+ * (the caller resolves silently), 0 lost (stale floor or a peer
+ * holding a nonzero generation), -1 on a defensive inconsistency
+ * (reported, the caller refuses). The floor stays inside the claim so
+ * resolving hits on live rows never consult it: only admission does. */
 static __always_inline int gate_claim_row(struct loader_gate_control *ctl,
                                           struct loader_gate_row *row, u64 gen)
 {
-    int tries;
+    u64 state;
     u32 last = *(volatile u32 *)&row->last_gen;
 
     if (last != 0 && !gate_gen_ahead((u32)gen, last))
         return 0;
     if (__sync_val_compare_and_swap(&row->generation, 0, gen) != 0)
         return 0;
-    /* Four store-waits: the acknowledged reclaim stores EMPTY on a
-     * straight line right after its own CAS, so the wait always
-     * settles short of preemption. */
-    for (tries = 0; tries < 4; tries++) {
-        u64 state = *(volatile u64 *)&row->state;
-        u64 check = *(volatile u64 *)&row->generation;
-        if (check != gen)
-            return -1;
+    state = *(volatile u64 *)&row->state;
+    if (state == LOADER_GATE_RETIRED) {
+        gate_empty_complete(ctl, row);
+        state = *(volatile u64 *)&row->state;
+    }
+    if (state == LOADER_GATE_EMPTY) {
         /* Value CAS on the 64-bit state: BPF selects cmpxchg only
          * at 64 bits. Only success matters here; like the
          * generation, reclaim and cutover CAS, this one stays real
          * under the counting-cell failure hook. */
-        if (state == LOADER_GATE_EMPTY &&
-            __sync_val_compare_and_swap(&row->state, LOADER_GATE_EMPTY,
+        if (__sync_val_compare_and_swap(&row->state, LOADER_GATE_EMPTY,
                                         LOADER_GATE_ARMED) == LOADER_GATE_EMPTY)
             return 1;
+        state = *(volatile u64 *)&row->state;
     }
-    /* Spin exhausted: roll the generation back so the row is claimable
-     * again. A failed rollback means the generation already moved on
-     * (nothing to roll back); either way the caller refuses. */
-    __sync_val_compare_and_swap(&row->generation, gen, 0);
+    /* The arm lost: a same-generation peer armed our row first, so this
+     * generation is admitted. Anything else is a defensive
+     * inconsistency (a lost arm with no armer): report and refuse
+     * without rolling back, so a concurrent armer can never meet a
+     * zeroed generation under an ARMED row. */
+    if (state == LOADER_GATE_ARMED &&
+        *(volatile u64 *)&row->generation == gen)
+        return 2;
     gate_report_loss(ctl);
     return -1;
 }
@@ -421,28 +440,29 @@ __attribute__((noinline)) long p11_loader_gate_ack(u64 cookie)
     if (!row)
         return gate_refuse(ctl);
     generation = cookie >> 8;
-    /* Strict first: malformed, wrong-state and foreign/future
+    /* Strict first: malformed, wrong-state and stale or future
      * wrong-generation cookies refuse counted. A zero generation under
-     * our own last mark means a peer already reclaimed: success,
-     * uncounted, so concurrent reuse never double-counts a reclaim
-     * (reclaim races are normal here, not caller faults). A generation
-     * the floor has moved past is likewise already reclaimed by a
-     * peer: success uncounted, never a counted refusal, whether the
-     * successor already claimed, its claim is still publishing, or (for
-     * a stale duplicate) its cycle already completed. Only a
+     * our own last mark, under a moved-on floor, or under a successor
+     * generation means a peer already reclaimed: success, uncounted, so
+     * concurrent reuse never double-counts a reclaim (reclaim races are
+     * normal here, not caller faults). A row holding a strictly newer
+     * generation is likewise already reclaimed, with no floor read and
+     * no wait: the newer claim needed an empty row first. Only a
      * well-formed unarmed acknowledgement for the row's own retired
-     * generation falls through to -2. */
+     * generation falls through to -2. Every branch below decides from
+     * its own reads; nothing waits on peer scheduling except the two
+     * marked settles, whose exhaustions answer -2 or refuse a stable
+     * row rather than guessing. */
     gen = *(volatile u64 *)&row->generation;
     state = *(volatile u64 *)&row->state;
     last = *(volatile u32 *)&row->last_gen;
     if (gen == 0) {
-        if (last == (u32)generation)
+        if (last == (u32)generation || gate_gen_ahead(last, (u32)generation))
             return 0;
-        return gate_ack_floor_moved_on(row, (u32)generation) ? 0 : gate_refuse(ctl);
+        return gate_refuse(ctl);
     }
-    if (gen != generation) {
-        return gate_ack_floor_moved_on(row, (u32)generation) ? 0 : gate_refuse(ctl);
-    }
+    if (gen != generation)
+        return gate_gen_ahead((u32)gen, (u32)generation) ? 0 : gate_refuse(ctl);
     if (state != LOADER_GATE_RETIRED)
         return gate_refuse(ctl);
     {
@@ -457,10 +477,12 @@ __attribute__((noinline)) long p11_loader_gate_ack(u64 cookie)
                 u64 g2 = *(volatile u64 *)&row->generation;
                 if (g2 == 0) {
                     u32 l2 = *(volatile u32 *)&row->last_gen;
-                    return l2 == (u32)generation ? 0 : gate_refuse(ctl);
+                    if (l2 == (u32)generation || gate_gen_ahead(l2, (u32)generation))
+                        return 0;
+                    return gate_refuse(ctl);
                 }
                 if (g2 != generation) {
-                    return gate_ack_floor_moved_on(row, (u32)generation)
+                    return gate_gen_ahead((u32)g2, (u32)generation)
                                ? 0
                                : gate_refuse(ctl);
                 }
@@ -469,26 +491,11 @@ __attribute__((noinline)) long p11_loader_gate_ack(u64 cookie)
         }
         if (disp == LOADER_GATE_DISP_NONE && !armed) {
             /* Peer pre-clear observed: a reclaim for this generation is
-             * in flight, so join it. Exactly one CAS winner counts the
-             * reclaim; losers reread the emptied row. A zero return
-             * therefore always means reclaimed, keeping the hit-path
-             * reuse claim sound for every caller. */
-            if (__sync_val_compare_and_swap(&row->generation, generation, 0) !=
-                generation) {
-                gen = *(volatile u64 *)&row->generation;
-                last = *(volatile u32 *)&row->last_gen;
-                if (gen == 0)
-                    return last == (u32)generation ? 0 : gate_refuse(ctl);
-                if (gen != generation) {
-                    return gate_ack_floor_moved_on(row, (u32)generation)
-                               ? 0
-                               : gate_refuse(ctl);
-                }
-                return gate_refuse(ctl);
-            }
-            row->state = LOADER_GATE_EMPTY;
-            gate_count(ctl, &ctl->reclaims);
-            gate_retained_drop(ctl);
+             * in flight, so join it through the shared transition.
+             * Losers reread below; a zero return always means
+             * reclaimed, keeping the hit-path reuse claim sound. */
+            if (gate_reclaim_complete(ctl, row, generation))
+                goto ack_lost;
             return 0;
         }
         if (!armed) {
@@ -503,10 +510,12 @@ __attribute__((noinline)) long p11_loader_gate_ack(u64 cookie)
                 u64 g2 = *(volatile u64 *)&row->generation;
                 if (g2 == 0) {
                     u32 l2 = *(volatile u32 *)&row->last_gen;
-                    return l2 == (u32)generation ? 0 : gate_refuse(ctl);
+                    if (l2 == (u32)generation || gate_gen_ahead(l2, (u32)generation))
+                        return 0;
+                    return gate_refuse(ctl);
                 }
                 if (g2 != generation) {
-                    return gate_ack_floor_moved_on(row, (u32)generation)
+                    return gate_gen_ahead((u32)g2, (u32)generation)
                                ? 0
                                : gate_refuse(ctl);
                 }
@@ -516,34 +525,29 @@ __attribute__((noinline)) long p11_loader_gate_ack(u64 cookie)
     }
     /* Pre-clear before the reclaim CAS so no same-generation ack can
      * validate on these words mid-reclaim; the stores are idempotent
-     * across losing peers. The CAS below is the single linearization
-     * point of the reclaim. */
+     * across losing peers. */
     row->disposition = LOADER_GATE_DISP_NONE;
     row->acked = 0;
 #ifdef GATE_HOST_CAS_HOOK
     while (gate_hold_ack_pre_cas && gate_hold_mine())
         gate_hook_ack_held = 1;
 #endif
-    if (__sync_val_compare_and_swap(&row->generation, generation, 0) != generation) {
-        /* Lost the reclaim CAS: a peer reclaimed first. Reread the row
-         * instead of guessing: an emptied row under our own mark and a
-         * moved-on floor both mean already reclaimed by a peer. */
-        gen = *(volatile u64 *)&row->generation;
-        last = *(volatile u32 *)&row->last_gen;
-        if (gen == 0) {
-            if (last == (u32)generation)
-                return 0;
-            return gate_ack_floor_moved_on(row, (u32)generation) ? 0 : gate_refuse(ctl);
-        }
-        if (gen != generation) {
-            return gate_ack_floor_moved_on(row, (u32)generation) ? 0 : gate_refuse(ctl);
-        }
+    if (gate_reclaim_complete(ctl, row, generation) == 0)
+        return 0;
+ack_lost:
+    /* Lost the reclaim race: a peer reclaimed first. Reread the row
+     * instead of guessing: an emptied row under our own mark or a
+     * moved-on generation both mean already reclaimed by a peer. */
+    gen = *(volatile u64 *)&row->generation;
+    last = *(volatile u32 *)&row->last_gen;
+    if (gen == 0) {
+        if (last == (u32)generation || gate_gen_ahead(last, (u32)generation))
+            return 0;
         return gate_refuse(ctl);
     }
-    row->state = LOADER_GATE_EMPTY;
-    gate_count(ctl, &ctl->reclaims);
-    gate_retained_drop(ctl);
-    return 0;
+    if (gen != generation)
+        return gate_gen_ahead((u32)gen, (u32)generation) ? 0 : gate_refuse(ctl);
+    return gate_refuse(ctl);
 }
 
 __attribute__((noinline)) long p11_loader_gate_row_generation(u32 slot, u64 *generation_out)
@@ -580,91 +584,108 @@ __attribute__((noinline)) long p11_loader_gate_cutover_latched(void)
     return *(volatile u64 *)&ctl->cutover ? 1 : 0;
 }
 
-/* Loss-path spin: our generation holds the row but the state is not
- * ARMED yet (a peer claim still arming, or a stale read). Settles on
- * ARMED (peer admitted) or on our own stable retired row (pending);
- * anything else fails closed and reported. */
-static __always_inline long gate_hit_spin(struct loader_gate_control *ctl,
-                                          struct loader_gate_row *row, u32 slot,
-                                          u64 gen)
-{
-    int tries;
-
-    for (tries = 0; tries < 4; tries++) {
-        u64 g = *(volatile u64 *)&row->generation;
-        u64 st = *(volatile u64 *)&row->state;
-        u32 last = *(volatile u32 *)&row->last_gen;
-        if (g == gen && st == LOADER_GATE_ARMED)
-            return (long)slot;
-        if (g == gen && st == LOADER_GATE_RETIRED && last == (u32)gen)
-            return -2;
-        if (g != gen)
-            break;
-    }
-    gate_report_loss(ctl);
-    return gate_refuse(ctl);
-}
-
-/* Loss-path tail after a lost claim: settle briefly, then at most one
- * reuse attempt (allow_reuse bounds the recursion: the reuse retry
- * never reuses again and refuses instead). A zero generation is a
- * reclaim transient or a settled empty row, never a refusal: a landed
- * peer claim for our generation resolves, a settled empty row admits
- * once through the floor-checked claim, and only a foreign live row
- * or an unsettled transient refuses. */
+/* Loss-path tail after a lost claim: help a peer transition instead of
+ * spinning for it, then at most one reuse attempt (allow_reuse bounds
+ * the recursion: the reuse retry never reuses again and refuses
+ * instead). Every branch decides from its own reads; the only waits
+ * are two short settles whose exhaustions answer pending (-2,
+ * uncounted) or refuse a stable row rather than guessing. A hit that
+ * loses to a successor always resolves: against the landed peer claim,
+ * through a helped empty store plus one claim, or through a helped
+ * arming of our own generation. Arming our own row here is safe: an
+ * empty row consumed its retire already, and a retired row is never
+ * armed (a retired row with a stale floor settles to pending, and an
+ * armed-for-reuse row goes through the acknowledgement below). */
 static __always_inline long gate_hit_tail(struct loader_gate_control *ctl,
                                           struct loader_gate_row *row, u32 slot,
                                           u64 gen, int allow_reuse)
 {
-    u64 g;
+    u64 g, st;
+    u32 last, acked_flag;
+    u64 pred;
+    long acked;
+    int claimed, tries;
 #ifdef GATE_HOST_CAS_HOOK
     while (gate_hold_tail_entry && gate_hold_mine())
         gate_hook_tail_held = 1;
 #endif
     g = *(volatile u64 *)&row->generation;
-    u64 st = *(volatile u64 *)&row->state;
-    u32 last = *(volatile u32 *)&row->last_gen;
-    u64 pred;
-    long acked;
+    st = *(volatile u64 *)&row->state;
+    last = *(volatile u32 *)&row->last_gen;
 
     if (g == gen && st == LOADER_GATE_ARMED)
         return (long)slot;
     if (g == gen && st == LOADER_GATE_RETIRED && last == (u32)gen)
         return -2;
-    if (g == gen)
-        return gate_hit_spin(ctl, row, slot, gen);
-    if (g == 0) {
-        int tries;
 
-        for (tries = 0; tries < 4; tries++) {
-            g = *(volatile u64 *)&row->generation;
-            st = *(volatile u64 *)&row->state;
-            last = *(volatile u32 *)&row->last_gen;
-            if (g == gen && st == LOADER_GATE_ARMED)
-                return (long)slot;
-            if (g == gen && st == LOADER_GATE_RETIRED && last == (u32)gen)
-                return -2;
-            if (g != 0)
-                break;
-            if (st == LOADER_GATE_EMPTY)
-                break;
-        }
-        if (g == gen)
-            return gate_hit_spin(ctl, row, slot, gen);
-        if (g == 0 && st == LOADER_GATE_EMPTY) {
-            if (!allow_reuse)
-                return gate_refuse(ctl);
-            if (gate_claim_row(ctl, row, gen) == 1) {
+    /* A zero generation with a retired row is a peer reclaim in flight:
+     * complete its empty store (counted once for the winner) instead of
+     * waiting for it. */
+    if (g == 0 && st == LOADER_GATE_RETIRED) {
+        gate_empty_complete(ctl, row);
+        g = *(volatile u64 *)&row->generation;
+        st = *(volatile u64 *)&row->state;
+        last = *(volatile u32 *)&row->last_gen;
+        if (g == gen && st == LOADER_GATE_ARMED)
+            return (long)slot;
+        if (g == gen && st == LOADER_GATE_RETIRED && last == (u32)gen)
+            return -2;
+    }
+
+    if (g == gen) {
+        /* Our generation is mid-flight. An empty row takes our arming
+         * (published and counted once for the arming winner); anything
+         * else settles or reuses below. */
+        if (st == LOADER_GATE_EMPTY) {
+            if (__sync_val_compare_and_swap(&row->state, LOADER_GATE_EMPTY,
+                                            LOADER_GATE_ARMED) == LOADER_GATE_EMPTY) {
                 row->disposition = LOADER_GATE_DISP_NONE;
                 row->last_gen = (u32)gen;
                 gate_count(ctl, &ctl->admitted);
                 gate_retained_add(ctl);
                 return (long)slot;
             }
-            return gate_hit_tail(ctl, row, slot, gen, 0);
-        }
-        if (g == 0)
+            g = *(volatile u64 *)&row->generation;
+            st = *(volatile u64 *)&row->state;
+            if (g == gen && st == LOADER_GATE_ARMED)
+                return (long)slot;
+            gate_report_loss(ctl);
             return gate_refuse(ctl);
+        }
+        if (st == LOADER_GATE_RETIRED && last != (u32)gen) {
+            acked_flag = *(volatile u32 *)&row->acked;
+            if (!acked_flag) {
+                /* Mid-claim publishing, or a retired row with a stale
+                 * floor: never un-retire by arming here. Settle for the
+                 * armer; a stable row answers pending, uncounted. */
+                for (tries = 0; tries < 4; tries++) {
+                    g = *(volatile u64 *)&row->generation;
+                    st = *(volatile u64 *)&row->state;
+                    if (g == gen && st == LOADER_GATE_ARMED)
+                        return (long)slot;
+                    if (g != gen)
+                        break;
+                }
+                if (g == gen && st == LOADER_GATE_ARMED)
+                    return (long)slot;
+                if (g == gen)
+                    return -2;
+            }
+        }
+    } else if (g == 0 && st == LOADER_GATE_EMPTY) {
+        if (!allow_reuse)
+            return gate_refuse(ctl);
+        claimed = gate_claim_row(ctl, row, gen);
+        if (claimed == 1) {
+            row->disposition = LOADER_GATE_DISP_NONE;
+            row->last_gen = (u32)gen;
+            gate_count(ctl, &ctl->admitted);
+            gate_retained_add(ctl);
+            return (long)slot;
+        }
+        return gate_hit_tail(ctl, row, slot, gen, 0);
+    } else if (g == 0) {
+        return gate_refuse(ctl);
     }
     if (st != LOADER_GATE_RETIRED || !allow_reuse)
         return gate_refuse(ctl);
@@ -676,7 +697,8 @@ static __always_inline long gate_hit_tail(struct loader_gate_control *ctl,
         return -2;
     if (acked != 0)
         return -1;
-    if (gate_claim_row(ctl, row, gen) == 1) {
+    claimed = gate_claim_row(ctl, row, gen);
+    if (claimed == 1) {
         row->disposition = LOADER_GATE_DISP_NONE;
         row->last_gen = (u32)gen;
         gate_count(ctl, &ctl->admitted);

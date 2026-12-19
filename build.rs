@@ -27,6 +27,8 @@ use std::{
     process::Command,
 };
 
+#[path = "build_support/bpf_stage.rs"]
+mod bpf_stage;
 #[path = "build_support/bpf_tools.rs"]
 mod bpf_tools;
 #[path = "build_support/clang_resolve.rs"]
@@ -323,6 +325,7 @@ fn main() {
     println!("cargo:rerun-if-changed=crates/ebpf/rust-toolchain.toml");
     println!("cargo:rerun-if-changed=crates/ebpf-common/src");
     println!("cargo:rerun-if-changed=crates/ebpf-common/Cargo.toml");
+    println!("cargo:rerun-if-changed=build_support/bpf_stage.rs");
     println!("cargo:rerun-if-changed=build_support/bpf_tools.rs");
     println!("cargo:rerun-if-changed=build_support/clang_resolve.rs");
     // Gate G2 induced-gap test (Task 7): forces a tiny RING_BYTES so a high
@@ -658,6 +661,16 @@ fn build_variant_with_proof(
     );
     let manifest_dir =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR not set"));
+    // Build the BPF crates from a content-addressed stage at a fixed
+    // absolute path, never from the checkout: cargo feeds an
+    // outside-the-directory path dependency's location into `-C
+    // metadata` and an LLVM layout decision, so identical sources at
+    // different checkout paths build byte-different objects
+    // (build_support/bpf_stage explains the channel). The stage keeps
+    // `ebpf/` and `ebpf-common/` side by side so `../ebpf-common`
+    // resolves inside it.
+    let bpf_stage = bpf_stage::stage_bpf_sources(&manifest_dir)
+        .unwrap_or_else(|error| panic!("staging BPF sources: {error}"));
     let mut out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR not set"));
     if journal_roots {
         out_dir.push(if production_journal {
@@ -772,10 +785,12 @@ fn build_variant_with_proof(
         // The embedded object keeps DWARF/BTF line info. Name the native
         // sources by a fixed prefix, as the compilation directory already
         // is, and do not record the compile command line (some distribution
-        // clangs do by default), so the object never records the build host's
-        // checkout path.
+        // clangs do by default), so the object never records the build
+        // host's checkout path. The sources compile from the BPF stage,
+        // whose fixed path is itself checkout-independent; the prefix
+        // map keeps it out of DWARF as well.
         let mut file_prefix_map = OsString::from("-ffile-prefix-map=");
-        file_prefix_map.push(manifest_dir.as_os_str());
+        file_prefix_map.push(bpf_stage.as_os_str());
         file_prefix_map.push("=/p11scope");
         let mut compile = Command::new("clang-18");
         compile
@@ -798,7 +813,7 @@ fn build_variant_with_proof(
                 "-c",
             ])
             .arg(&file_prefix_map)
-            .arg(manifest_dir.join(format!("crates/ebpf/native/{unit}.c")))
+            .arg(bpf_stage.join(format!("ebpf/native/{unit}.c")))
             .arg("-o")
             .arg(bitcode.file_name().expect("native bitcode basename"));
         if inventory {
@@ -878,7 +893,7 @@ fn build_variant_with_proof(
         native_bitcodes.push(linked_bitcode);
     }
 
-    let ebpf_manifest = manifest_dir.join("crates/ebpf/Cargo.toml");
+    let ebpf_manifest = bpf_stage.join("ebpf/Cargo.toml");
     let target_dir = out_dir.join(if journal_roots {
         if production_journal {
             "ebpf-journal-v1-target"
@@ -990,6 +1005,13 @@ fn build_variant_with_proof(
     append_flag("--check-cfg=cfg(p11scope_loader_gate)");
     if loader_gate {
         append_flag("--cfg=p11scope_loader_gate");
+    }
+    // Host-absolute paths must not leak into the BPF objects: remap the
+    // staged sources, the checkout, the cargo home (registry sources),
+    // and the rustup home (toolchain sources) out of embedded paths.
+    for (from, to) in bpf_stage::remap_prefixes(&bpf_stage, &manifest_dir) {
+        append_flag("--remap-path-prefix");
+        append_flag(&format!("{from}={to}"));
     }
     // Native task storage and typed tracepoint require BTF/CO-RE in every build.
     for flag in [

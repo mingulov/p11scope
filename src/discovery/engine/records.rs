@@ -325,6 +325,9 @@ impl Engine {
     /// markers and plan-equal pin commits dirty the revision independently.
     /// Startup staging remains ineligible for public-publication reuse.
     pub(super) fn publish_batch_tail(&mut self, _changed: bool) -> Result<()> {
+        // Every batch owner ends here, outside any tick: the loader-record
+        // scan's closed skips are requested now (`getter/skipped_exports.rs`).
+        self.request_batch_tail_skips();
         if self.facts_revision != self.published_facts_revision
             || self.capture_facts.staged.is_some()
         {

@@ -806,21 +806,21 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/engine/scan_orch.rs:1652` | reserve: Option<&mut crate::fd_budget::FdReserveTick>, | fd-path,fd-tick | prod | SERVED (type re-point) |
 | `src/discovery/engine/telemetry.rs:833` | subject: crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT.into(), | fd-budget-subject,fd-path | prod | STAYS (message text) |
 | `src/discovery/engine/telemetry.rs:834` | reason: crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE.into(), | fd-budget-reason,fd-path | prod | STAYS (message text) |
-| `src/discovery/engine/views.rs:2312` | let mut reserve_tick = crate::fd_budget::FdReserveTick::sample(); | fd-path,fd-reserve-tick-var,fd-tick | prod | SERVED (path swap) |
-| `src/discovery/engine/views.rs:2313` | if reserve_tick.is_none() && crate::fd_budget::note_unreadable_reported() { | fd-noted,fd-path,fd-reserve-tick-var | prod | SERVED (path swap; gap text stays) |
-| `src/discovery/engine/views.rs:2315` | subject: crate::fd_budget::UNREADABLE_SUBJECT.into(), | fd-path,fd-unreadable-subject | prod | STAYS (message text) |
-| `src/discovery/engine/views.rs:2316` | reason: crate::fd_budget::UNREADABLE_REASON.into(), | fd-path,fd-unreadable-reason | prod | STAYS (message text) |
-| `src/discovery/engine/views.rs:2376` | if crate::fd_budget::reserve_defers(reserve_tick.as_ref()) { | fd-defers,fd-path,fd-reserve-tick-var | prod | SHAPE (pass `FD_RESERVE`, S2) |
-| `src/discovery/engine/views.rs:2395` | if crate::fd_budget::library_handle_budget_exhausted( | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
-| `src/discovery/engine/views.rs:2407` | subject: crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT.into(), | fd-budget-subject,fd-path | prod | STAYS (message text) |
-| `src/discovery/engine/views.rs:2408` | reason: crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE.into(), | fd-budget-reason,fd-path | prod | STAYS (message text) |
-| `src/discovery/engine/views.rs:2539` | if let Some(tick) = reserve_tick.as_mut() { | fd-reserve-tick-var | prod | SERVED (path swap) |
-| `src/discovery/engine/views.rs:2540` | tick.note_opened(); | fd-tick-note | prod | SERVED (path swap) |
-| `src/discovery/engine/views.rs:2567` | reserve_tick.as_mut(), | fd-reserve-tick-var | prod | SERVED (path swap) |
-| `src/discovery/engine/views.rs:2626` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE.into() | fd-budget-reason,fd-path | prod | STAYS (message text) |
-| `src/discovery/engine/views.rs:2641` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE.into() | fd-budget-reason,fd-path | prod | STAYS (message text) |
-| `src/discovery/engine/views.rs:2660` | if let Some(tick) = reserve_tick.as_mut() { | fd-reserve-tick-var | prod | SERVED (path swap) |
-| `src/discovery/engine/views.rs:2661` | tick.note_opened_n(self.handle_table.stats().admits - admits_before); | fd-tick-note-n | prod | SERVED (path swap) |
+| `src/discovery/engine/views.rs:2315` | let mut reserve_tick = crate::fd_budget::FdReserveTick::sample(); | fd-path,fd-reserve-tick-var,fd-tick | prod | SERVED (path swap) |
+| `src/discovery/engine/views.rs:2316` | if reserve_tick.is_none() && crate::fd_budget::note_unreadable_reported() { | fd-noted,fd-path,fd-reserve-tick-var | prod | SERVED (path swap; gap text stays) |
+| `src/discovery/engine/views.rs:2318` | subject: crate::fd_budget::UNREADABLE_SUBJECT.into(), | fd-path,fd-unreadable-subject | prod | STAYS (message text) |
+| `src/discovery/engine/views.rs:2319` | reason: crate::fd_budget::UNREADABLE_REASON.into(), | fd-path,fd-unreadable-reason | prod | STAYS (message text) |
+| `src/discovery/engine/views.rs:2379` | if crate::fd_budget::reserve_defers(reserve_tick.as_ref()) { | fd-defers,fd-path,fd-reserve-tick-var | prod | SHAPE (pass `FD_RESERVE`, S2) |
+| `src/discovery/engine/views.rs:2398` | if crate::fd_budget::library_handle_budget_exhausted( | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
+| `src/discovery/engine/views.rs:2410` | subject: crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT.into(), | fd-budget-subject,fd-path | prod | STAYS (message text) |
+| `src/discovery/engine/views.rs:2411` | reason: crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE.into(), | fd-budget-reason,fd-path | prod | STAYS (message text) |
+| `src/discovery/engine/views.rs:2542` | if let Some(tick) = reserve_tick.as_mut() { | fd-reserve-tick-var | prod | SERVED (path swap) |
+| `src/discovery/engine/views.rs:2543` | tick.note_opened(); | fd-tick-note | prod | SERVED (path swap) |
+| `src/discovery/engine/views.rs:2570` | reserve_tick.as_mut(), | fd-reserve-tick-var | prod | SERVED (path swap) |
+| `src/discovery/engine/views.rs:2629` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE.into() | fd-budget-reason,fd-path | prod | STAYS (message text) |
+| `src/discovery/engine/views.rs:2644` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE.into() | fd-budget-reason,fd-path | prod | STAYS (message text) |
+| `src/discovery/engine/views.rs:2663` | if let Some(tick) = reserve_tick.as_mut() { | fd-reserve-tick-var | prod | SERVED (path swap) |
+| `src/discovery/engine/views.rs:2664` | tick.note_opened_n(self.handle_table.stats().admits - admits_before); | fd-tick-note-n | prod | SERVED (path swap) |
 | `src/discovery/engine_tests.rs:49690` | current.rlim_max >= SOFT, | rlimit-max | test |  |
 | `src/discovery/engine_tests.rs:49699` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1; | fd-path,fd-reserve-const | test |  |
 | `src/discovery/engine_tests.rs:49702` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |

@@ -450,12 +450,18 @@ impl Engine {
     ) -> (bool, bool, bool, bool) {
         let modules = self.attach_refreshed_module_exports(view, session, additions_allowed);
         let getters = self.attach_manifest_getters(view, session, additions_allowed);
-        (
+        let outcome = (
             modules.0 || getters.0,
             modules.1 && getters.1,
             modules.2 || getters.2,
             modules.3 || getters.3,
-        )
+        );
+        // Every module export and getter of the view was attempted: an
+        // earlier closed skip is paid (a skip now is booked by the caller).
+        if !outcome.2 {
+            self.clear_skip_debt(view);
+        }
+        outcome
     }
 
     /// The getters every accepted manifest located (`getters[]`) whose

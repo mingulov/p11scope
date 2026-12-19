@@ -47,6 +47,7 @@ impl Engine {
         for view in unreturned {
             self.note_getter_unreturned(view);
         }
+        self.name_unpaid_skip_debt_at_capture_end();
         self.note_graph_inputs_mutated();
         self.close_remaining_newcomer_gaps_at_finish();
         self.pending_loader_arm_scans.clear();

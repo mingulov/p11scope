@@ -86,7 +86,7 @@ is rare in practice.
 Since: v0.8.0 behaves the same. Planned fix: 0.8.2.
 
 <a id="ki-54"></a>
-### KI-54: A library loaded while p11scope closes its search for new code can stay partly unhooked
+### KI-54: A library loaded while p11scope closes its search for new code can stay partly unhooked (fixed in 0.8.2)
 
 Rarely, when a library loads while p11scope is closing its search for
 new code, some of that library's exported functions stay unhooked
@@ -95,7 +95,14 @@ that loads no further library keeps them unhooked for the rest of the
 capture, and calls through them are not counted. This is usually
 reported as a partial pause, but not always.
 
-Since: v0.8.0 behaves the same. Planned fix: 0.8.2.
+Fixed in 0.8.2: p11scope now rescans such a process as soon as it can
+add hooks again and attaches the functions it skipped. If the capture
+ends first, the run is marked partial with the gap `live export hook`:
+`export hooks skipped while additions were closed were not attached
+again before capture end`, so the miss is never silent. A process that
+has already exited files no gap, because it can make no further calls.
+
+Since: v0.8.0 behaves the same. Fixed in: 0.8.2.
 
 ## Known limitations in 0.7.3
 

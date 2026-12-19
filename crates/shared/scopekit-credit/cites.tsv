@@ -66,7 +66,7 @@ CALLERS.md	42	engine/retire.rs:827/873/1066/1112	1	0	lo	for_final_exit_proof
 CALLERS.md	42	engine/retire.rs:827/873/1066/1112	1	1	lo	for_final_exit_proof
 CALLERS.md	42	engine/retire.rs:827/873/1066/1112	1	2	lo	for_final_exit_proof
 CALLERS.md	42	engine/retire.rs:827/873/1066/1112	1	3	lo	for_final_exit_proof
-CALLERS.md	42	engine/views.rs:1623	1	0	lo	for_final_exit_proof
+CALLERS.md	42	engine/views.rs:1626	1	0	lo	for_final_exit_proof
 CALLERS.md	43	src/discovery/inventory_count_eligibility.rs:141	1	0	lo	struct RecoveryWorkBudget
 CALLERS.md	43	:154	1	0	lo	fn remaining
 CALLERS.md	43	:157-170	2	0	lo	fn visit(&mut self)
@@ -180,11 +180,11 @@ CALLERS.md	60	src/discovery/engine/retire.rs:2226/2237/2247/2257/2266	1	3	lo	fn 
 CALLERS.md	60	src/discovery/engine/retire.rs:2226/2237/2247/2257/2266	1	4	lo	fn defer_collected_partial_groups
 CALLERS.md	60	src/discovery/engine/graph.rs:84	1	0	lo	fn service_collected_finish_records
 CALLERS.md	60	:380	1	0	lo	fn service_collected_finish_records_with
-CALLERS.md	61	src/discovery/engine.rs:5866/5883/5899/5912/5924	1	0	lo	fn prepare_collected_static_retirement
-CALLERS.md	61	src/discovery/engine.rs:5866/5883/5899/5912/5924	1	1	lo	fn begin_collected_static_retirement
-CALLERS.md	61	src/discovery/engine.rs:5866/5883/5899/5912/5924	1	2	lo	fn poll_collected_static_retirement
-CALLERS.md	61	src/discovery/engine.rs:5866/5883/5899/5912/5924	1	3	lo	fn cancel_collected_static_retirement
-CALLERS.md	61	src/discovery/engine.rs:5866/5883/5899/5912/5924	1	4	lo	fn defer_collected_partial_groups
+CALLERS.md	61	src/discovery/engine.rs:5873/5890/5906/5919/5931	1	0	lo	fn prepare_collected_static_retirement
+CALLERS.md	61	src/discovery/engine.rs:5873/5890/5906/5919/5931	1	1	lo	fn begin_collected_static_retirement
+CALLERS.md	61	src/discovery/engine.rs:5873/5890/5906/5919/5931	1	2	lo	fn poll_collected_static_retirement
+CALLERS.md	61	src/discovery/engine.rs:5873/5890/5906/5919/5931	1	3	lo	fn cancel_collected_static_retirement
+CALLERS.md	61	src/discovery/engine.rs:5873/5890/5906/5919/5931	1	4	lo	fn defer_collected_partial_groups
 CALLERS.md	62	src/discovery/identity/conservative_copy/cursor_reclaim.rs:262/327	1	0	lo	fn reclaim
 CALLERS.md	62	src/discovery/identity/conservative_copy/cursor_reclaim.rs:262/327	1	1	lo	fn reclaim_installed
 CALLERS.md	62	src/discovery/identity/conservative_copy/retire.rs:106	1	0	lo	fn poll_conservative_copy
@@ -253,15 +253,15 @@ CALLERS.md	82	run/account_display.rs:450-452	1	0	lo	const DRAIN_TICK_MAX_RECORDS
 CALLERS.md	82	run/account_display.rs:450-452	1	0	hi	pub(crate) const DRAIN_TICK_WALL: Duration = Duration::from_millis(50);
 CALLERS.md	82	src/run/account_tick.rs:702	2	0	lo	fn poll_ready
 CALLERS.md	83	src/attach/inventory/capture.rs:2090	1	0	lo	fn charge
-CALLERS.md	92	src/discovery/engine.rs:3015	1	0	lo	const GRAPH_STRIDE
-CALLERS.md	92	:701-2448	1	0	lo	saturating_add
-CALLERS.md	92	:701-2448	1	0	hi	let until = len.min(from.saturating_add(GRAPH_STRIDE));
-CALLERS.md	92	:1437-1839	2	0	lo	GRAPH_STRIDE
-CALLERS.md	92	:1437-1839	2	0	hi	.take(GRAPH_STRIDE)
+CALLERS.md	92	src/discovery/engine.rs:3022	1	0	lo	const GRAPH_STRIDE
+CALLERS.md	92	:702-2449	1	0	lo	saturating_add
+CALLERS.md	92	:702-2449	1	0	hi	let until = len.min(from.saturating_add(GRAPH_STRIDE));
+CALLERS.md	92	:1438-1840	2	0	lo	GRAPH_STRIDE
+CALLERS.md	92	:1438-1840	2	0	hi	.take(GRAPH_STRIDE)
 CALLERS.md	92	engine/learn.rs:365	1	0	lo	GRAPH_STRIDE
-CALLERS.md	92	src/discovery/engine/tick.rs:2840	1	0	lo	GRAPH_STRIDE
-CALLERS.md	92	src/discovery/engine/tick.rs:2927-3139	2	0	lo	GRAPH_STRIDE
-CALLERS.md	92	src/discovery/engine/tick.rs:2927-3139	2	0	hi	for _ in 0..GRAPH_STRIDE {
+CALLERS.md	92	src/discovery/engine/tick.rs:2841	1	0	lo	GRAPH_STRIDE
+CALLERS.md	92	src/discovery/engine/tick.rs:2928-3140	2	0	lo	GRAPH_STRIDE
+CALLERS.md	92	src/discovery/engine/tick.rs:2928-3140	2	0	hi	for _ in 0..GRAPH_STRIDE {
 CALLERS.md	93	src/discovery/inventory_coordinator.rs:2360	1	0	lo	struct FoldStride
 CALLERS.md	93	:2372	1	0	lo	fn spend_within
 CALLERS.md	93	:2382	2	0	lo	fn unit
@@ -381,9 +381,9 @@ CALLERS.md	134	:335	10	0	lo	sort_unstable
 CALLERS.md	147	src/events.rs:134	1	0	lo	const LIVE_POLL_QUANTUM
 CALLERS.md	147	:145	1	0	lo	const TERMINAL_DRAIN_BOUND
 CALLERS.md	147	:151	2	0	lo	fn poll_quantum
-CALLERS.md	148	src/discovery/engine.rs:4800	1	0	lo	const LIVE_DISCOVERY_DRAIN_QUANTUM
-CALLERS.md	148	src/discovery/engine/tick.rs:3796	1	0	lo	const LIVE_DISCOVERY_FRAME_QUANTA
-CALLERS.md	148	src/discovery/engine.rs:4809	2	0	lo	const DISCOVERY_HELD_CAP
+CALLERS.md	148	src/discovery/engine.rs:4807	1	0	lo	const LIVE_DISCOVERY_DRAIN_QUANTUM
+CALLERS.md	148	src/discovery/engine/tick.rs:3797	1	0	lo	const LIVE_DISCOVERY_FRAME_QUANTA
+CALLERS.md	148	src/discovery/engine.rs:4816	2	0	lo	const DISCOVERY_HELD_CAP
 CALLERS.md	148	src/inventory/semantics.rs:5645	1	0	lo	const TERMINAL_DRAIN_QUANTUM
 CALLERS.md	148	src/semantic_capture.rs:1965	1	0	lo	const LIVE_DISCOVERY_QUANTUM
 CALLERS.md	148	src/discovery/identity/conservative_copy/selection.rs:7	1	0	lo	const TEXT_QUANTUM
@@ -421,9 +421,9 @@ CALLERS.md	154	crates/discover/src/discover.rs:204	1	0	lo	struct IdentifyBudget
 CALLERS.md	154	:25	1	0	lo	const MAX_TOTAL_OBJECT_BYTES
 CALLERS.md	154	:778-788	2	0	lo	MAX_TOTAL_OBJECT_BYTES
 CALLERS.md	154	:778-788	2	0	hi	.set(budget.spent.get().saturating_add(read as u64));
-CALLERS.md	155	src/discovery/engine.rs:3926	1	0	lo	struct TeardownDeferralBudget
-CALLERS.md	155	:3931	1	0	lo	const TEARDOWN_DEFERRAL_BUDGET
-CALLERS.md	155	:3949	2	0	lo	fn consume(&mut self, elapsed
+CALLERS.md	155	src/discovery/engine.rs:3933	1	0	lo	struct TeardownDeferralBudget
+CALLERS.md	155	:3938	1	0	lo	const TEARDOWN_DEFERRAL_BUDGET
+CALLERS.md	155	:3956	2	0	lo	fn consume(&mut self, elapsed
 CALLERS.md	156	src/inventory/semantics.rs:1173	1	0	lo	const JOINT_FINISH_NO_PROGRESS_LIMIT
 CALLERS.md	156	machine.rs:313-324	1	0	lo	const JOINT_FINISH_NO_PROGRESS_TIMEOUT
 CALLERS.md	156	machine.rs:313-324	1	0	hi	Duration::from_millis(10 * (JOINT_FINISH_NO_PROGRESS_LIMIT as u64) * 2 + 1000);
@@ -463,7 +463,7 @@ CALLERS.md	163	crates/manifest/src/identity/tests.rs:298/322	1	0	lo	struct Count
 CALLERS.md	163	crates/manifest/src/identity/tests.rs:298/322	1	1	lo	struct RefusingBudget
 CALLERS.md	163	src/output.rs:3172	1	0	lo	struct WriteBudgetGuard
 CALLERS.md	163	machine.rs:1949	1	0	lo	fn park_for_test
-CALLERS.md	163	src/discovery/engine.rs:1497	1	0	lo	stamp_stride_for_test
+CALLERS.md	163	src/discovery/engine.rs:1504	1	0	lo	stamp_stride_for_test
 CALLERS.md	164	fanotify.rs:23	1	0	lo	const LEARNED_FILES_PER_CAPTURE_CAP
 CALLERS.md	164	instances.rs:83	1	0	lo	const MAX_PENDING
 CALLERS.md	164	machine.rs:3956/4212	1	0	lo	MAX_PENDING

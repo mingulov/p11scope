@@ -2198,6 +2198,10 @@ impl Engine {
             &collected.count_only_seeds,
             collected.required_seed_complete,
         );
+        // Closed before this apply (the pause cleanup's batch, or an
+        // earlier record of this batch closed them). An apply that closes
+        // additions itself names its own cause and leaves its own retry.
+        let closed_on_entry = !*additions_allowed;
         let outcome = match self.apply_candidate(session, candidate, additions_allowed, false, &[])
         {
             Ok(outcome) => outcome,
@@ -2224,14 +2228,19 @@ impl Engine {
             required_complete = false;
         }
         if terminal_owner.is_none() && outcome.accepted() {
-            let (retire, dynamic_complete, _, _) = self.attach_export_work(
-                self.views[position].id(),
-                &collected.dynamic,
-                session,
-                additions_allowed,
-            );
+            let view = self.views[position].id();
+            let (retire, dynamic_complete, skipped, _) =
+                self.attach_export_work(view, &collected.dynamic, session, additions_allowed);
             if !dynamic_complete {
                 required_complete = false;
+            }
+            // Work this scan left undone because additions were closed
+            // when it began: export hooks it skipped, or static slots the
+            // closed apply blocked. A record pass has no pass end of its
+            // own that could request it safely, so the batch tail owes the
+            // request (`getter/skipped_exports.rs`).
+            if closed_on_entry && (skipped || !outcome.static_failures.is_empty()) {
+                self.owe_skipped_exports(view, true);
             }
             if retire {
                 let view = self.views[position].id();

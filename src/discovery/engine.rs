@@ -1356,6 +1356,13 @@ pub struct Engine {
     /// a rescan (a refresh would retire the loader context the record
     /// belongs to, with its deferred scans).
     getter_pass_owed: BTreeSet<ProcessViewId>,
+    /// Views whose export or static hook work an attach skipped while
+    /// additions were closed, owed until an export attach attempts the
+    /// view again (`getter/skipped_exports.rs`). `true` while the batch
+    /// tail still owes the refresh request: the loader-record scan has no
+    /// pass of its own that could request it. One still owed at capture
+    /// end is named, never silent.
+    closed_skip_debt: BTreeMap<ProcessViewId, bool>,
     /// The deduplicated bound-context set behind `loader_discovery`'s
     /// strategy/timing/capture counts (design §9.2). Keyed by the exact
     /// internal `{process generation, bound identity state, load kind}` — so

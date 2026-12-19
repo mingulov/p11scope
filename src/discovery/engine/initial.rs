@@ -323,6 +323,7 @@ impl Engine {
             startup_views: BTreeSet::new(),
             getter_unreturned: BTreeSet::new(),
             getter_pass_owed: BTreeSet::new(),
+            closed_skip_debt: BTreeMap::new(),
             selection_claims: BTreeMap::new(),
             selection_tables: BTreeMap::new(),
             loader_contexts: BTreeMap::new(),

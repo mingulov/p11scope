@@ -36,6 +36,12 @@ versioned separately and are opaque, exact dispatch keys.
   firing two entry probes with one return) count once as the
   application-called wrapper. The option is refused for `trace` and
   the `inventory` family, which cannot split internal calls.
+- A library loaded while p11scope is closing its search for new code
+  no longer stays partly unhooked: the process is rescanned as soon as
+  hooks can be added again and the skipped functions are attached. If
+  the capture ends first, the run is marked partial with a named
+  `live export hook` gap instead of missing those calls silently. This
+  fixes [KI-54](docs/known-limitations.md#ki-54).
 
 ## [0.8.1] - 2026-12-18
 

@@ -831,13 +831,42 @@ fn export_attach_outcomes_book_through_one_helper() {
         owned(&[("src/discovery/engine/getter.rs", 1)]),
     );
     // The inner attach: the two wrappers above, plus the loader-record
-    // scan, whose skip arises only with additions closed and is filed as
-    // a closure failure with the module's timing lost (no request).
+    // scan, whose skip arises only with additions closed: it owes the
+    // batch tail its request (`owe_skipped_exports`, below).
     assert_eq!(
         table("attach_export_work"),
         owned(&[
             ("src/discovery/engine/getter.rs", 2),
             ("src/discovery/engine/loader_arm.rs", 1),
         ]),
+    );
+    // The closed-skip debt (KI-54): booked by the shared helper and by
+    // the loader-record scan, paid by a full export attach attempt or a
+    // view release, requested by the batch tail and named at capture end.
+    assert_eq!(
+        table("owe_skipped_exports"),
+        owned(&[
+            ("src/discovery/engine/getter/skipped_exports.rs", 1),
+            ("src/discovery/engine/loader_arm.rs", 1),
+        ]),
+        "the helper and the loader-record scan"
+    );
+    assert_eq!(
+        table("clear_skip_debt"),
+        owned(&[
+            ("src/discovery/engine/getter.rs", 1),
+            ("src/discovery/engine/views.rs", 1),
+        ]),
+        "attach_refreshed_exports and release_view_id"
+    );
+    assert_eq!(
+        table("request_batch_tail_skips"),
+        owned(&[("src/discovery/engine/records.rs", 1)]),
+        "publish_batch_tail"
+    );
+    assert_eq!(
+        table("name_unpaid_skip_debt_at_capture_end"),
+        owned(&[("src/discovery/engine/tick.rs", 1)]),
+        "settle_frame_deferrals_at_capture_end"
     );
 }

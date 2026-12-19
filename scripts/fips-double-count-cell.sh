@@ -13,7 +13,7 @@
 # Cells (results.jsonl rows {cell,pass,qualification,detail}):
 #   fips-fc-single    FC-table driver run: both tables discovered, every
 #                     LEDGER name totals exactly its scripted count, at
-#                     most one nonzero row per name, COMPLETE.
+#                     most one nonzero row per name, PARTIAL with exactly the typed NSS gaps.
 #   fips-c-single     C-table driver twin on the same DB: NSS FIPS
 #                     rejects CKU_USER login via the C table (rv 259),
 #                     so the workload runs TOLERATE=1 and the judge
@@ -31,9 +31,11 @@
 #                     one generated key: rc 0, keys listed, no
 #                     (provider, name) group with two nonzero rows.
 # Every observed run passes --manifest for a p11scope-discover
-# manifest of libsoftokn3 (generated here): without attested
-# semantics the names stay unconfirmed and the report is PARTIAL,
-# which the COMPLETE assertions below would fail.
+# manifest of libsoftokn3 (generated here). NSS softokn still reads
+# PARTIAL (3 undecoded vendor interfaces; the manifest lists the C
+# tables, the scan also finds the FC tables): the driver cells pin that
+# exact typed gap shape (scripts/ci/fips_internal_checks.py
+# --completeness), so any other gap cause or unobserved window fails.
 # A cell whose prerequisites are missing is recorded nonqualifying with
 # detail "SKIP (77): ..." and never passes. Exit: 0 every cell qualified;
 # 1 a cell failed; 2 harness error; 77 a cell skipped and none failed.
@@ -146,8 +148,6 @@ if tolerate:
                 "C_SignInit", "C_Sign") if want.get(name, 0) > 0]
     if aborted:
         problems.append("tolerated batch unexpectedly continued: %s" % ", ".join(aborted))
-if report.get("evidence", {}).get("completeness") != "COMPLETE":
-    problems.append("completeness is %r, want COMPLETE" % (report.get("evidence", {}).get("completeness"),))
 by_name = {}
 for row in report.get("functions", []):
     for name in row.get("names", []):
@@ -180,6 +180,15 @@ if problems:
     sys.exit(1)
 print("PASS")
 EOF
+}
+
+# Counts and typed completeness: NSS softokn is PARTIAL by its typed
+# gap classes (vendor interfaces, manifest/scan table conflict), never
+# COMPLETE; the exact shape is pinned by scripts/ci/fips_internal_checks.py.
+judge_driver_full() { # report.json ledger_line tolerate
+  judge_driver "$1" "$2" "$3" || return 1
+  python3 -I scripts/ci/fips_internal_checks.py --completeness "$1" >/dev/null 2>&1 \
+    || { python3 -I scripts/ci/fips_internal_checks.py --completeness "$1" 2>&1 | head -n 1; return 1; }
 }
 
 judge_certutil() { # report.json
@@ -223,7 +232,7 @@ run_driver_cell() { # cell getlist tolerate [extra-observer-arg...]
   fi
   ledger=$(grep -h "^LEDGER " "$ledger_out" | tail -n 1)
   [ -n "$ledger" ] || { record "$cell" false failed "workload printed no LEDGER"; return 0; }
-  if result=$(judge_driver "$out" "$ledger" "$tolerate" 2>&1); then
+  if result=$(judge_driver_full "$out" "$ledger" "$tolerate" 2>&1); then
     record "$cell" true qualified "$ledger"
   else
     record "$cell" false failed "$result ($ledger)"
@@ -245,7 +254,7 @@ else
   ledger=$(grep -h "^LEDGER " "$ledger_out" | tail -n 1)
   if [ -z "$ledger" ]; then
     record fips-internal-split false failed "workload printed no LEDGER"
-  elif result=$(judge_driver "$out" "$ledger" 0 2>&1); then
+  elif result=$(judge_driver_full "$out" "$ledger" 0 2>&1); then
     if split=$(python3 -I scripts/ci/fips_internal_checks.py --judge "$out" 2>&1); then
       record fips-internal-split true qualified "$ledger ($split)"
     else

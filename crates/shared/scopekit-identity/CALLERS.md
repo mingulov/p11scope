@@ -442,11 +442,11 @@ The file universe rows every production file-identity line: 43 ported definition
 | `crates/discover/src/discover.rs:1918` | `<top>` | `exact:probe-trait` | `file::probe::SelfMappingProbe` | SERVED | impl block; switch: use the crate item |
 | `crates/discover/src/discover.rs:1919` | `<top>` | `exact:probe-budget` | `file::probe::ProbeBudget` | SERVED | switch: use the crate item |
 | `crates/discover/src/discover.rs:1946` | `stable_selection_maps_with_probe` | `exact:self_mapped_fallback_key` | `file::probe::self_mapped_fallback_key` | SERVED | switch: call the crate item |
-| `crates/ebpf-common/src/lib.rs:983` | `<top>` | `exact:bpf-member-key` | - | OUT BPF ABI; host proof type is file::keys::KernelFileId | boundary: see File boundary |
-| `crates/ebpf-common/src/lib.rs:1004` | `classify_exec_task` | `exact:bpf-member-key` | - | OUT BPF ABI; host proof type is file::keys::KernelFileId | boundary: see File boundary |
-| `crates/ebpf-common/src/lib.rs:1417` | `<top>` | `exact:bpf-member-key` | - | OUT BPF ABI; host proof type is file::keys::KernelFileId | boundary: see File boundary |
-| `crates/ebpf-common/src/lib.rs:2056` | `<top>` | `exact:bpf-instance-key` | - | OUT BPF ABI; host proof type is file::keys::KernelFileId | boundary: see File boundary |
-| `crates/ebpf-common/src/lib.rs:2101` | `<top>` | `exact:bpf-instance-key` | - | OUT BPF ABI; host proof type is file::keys::KernelFileId | boundary: see File boundary |
+| `crates/ebpf-common/src/lib.rs:984` | `<top>` | `exact:bpf-member-key` | - | OUT BPF ABI; host proof type is file::keys::KernelFileId | boundary: see File boundary |
+| `crates/ebpf-common/src/lib.rs:1005` | `classify_exec_task` | `exact:bpf-member-key` | - | OUT BPF ABI; host proof type is file::keys::KernelFileId | boundary: see File boundary |
+| `crates/ebpf-common/src/lib.rs:1433` | `<top>` | `exact:bpf-member-key` | - | OUT BPF ABI; host proof type is file::keys::KernelFileId | boundary: see File boundary |
+| `crates/ebpf-common/src/lib.rs:2072` | `<top>` | `exact:bpf-instance-key` | - | OUT BPF ABI; host proof type is file::keys::KernelFileId | boundary: see File boundary |
+| `crates/ebpf-common/src/lib.rs:2117` | `<top>` | `exact:bpf-instance-key` | - | OUT BPF ABI; host proof type is file::keys::KernelFileId | boundary: see File boundary |
 | `crates/manifest/src/identity.rs:58` | `<top>` | `exact:mapping-key` | - | OUT X3 mount resolution; file-key half is file::keys::MapsFileKey | boundary: see File boundary |
 | `crates/manifest/src/identity.rs:188` | `mapping_file_key` | `exact:mapping-key` | - | OUT X3 mount resolution; file-key half is file::keys::MapsFileKey | boundary: see File boundary |
 | `crates/manifest/src/identity.rs:219` | `<top>` | `exact:mapping-key` | - | OUT X3 mount resolution; file-key half is file::keys::MapsFileKey | boundary: see File boundary |
@@ -708,26 +708,26 @@ The file universe rows every production file-identity line: 43 ported definition
 | `src/discovery/engine/loader.rs:1716` | `executable_snapshot_for_fd` | `exact:self_mapped_fallback_key` | `file::probe::self_mapped_fallback_key` | SERVED | switch: call the crate item |
 | `src/discovery/engine/loader.rs:1732` | `<top>` | `exact:probe-trait` | `file::probe::SelfMappingProbe` | SERVED | impl block; switch: use the crate item |
 | `src/discovery/engine/loader.rs:1736` | `loader_snapshot_for_fd` | `exact:self_mapped_fallback_key` | `file::probe::self_mapped_fallback_key` | SERVED | switch: call the crate item |
-| `src/discovery/engine/loader_arm.rs:486` | `<top>` | `exact:probe-trait` | `file::probe::SelfMappingProbe` | SERVED | impl block; switch: use the crate item |
-| `src/discovery/engine/loader_arm.rs:488` | `loader_pin_matches_locator` | `exact:opened_file_matches_maps` | `file::probe::opened_file_matches_maps` | SERVED | switch: call the crate item |
-| `src/discovery/engine/loader_arm.rs:508` | `resolve_probe_split` | `exact:fallback-enum` | `file::probe::SelfMappedFallback` | SERVED | switch: use the crate item |
+| `src/discovery/engine/loader_arm.rs:488` | `<top>` | `exact:probe-trait` | `file::probe::SelfMappingProbe` | SERVED | impl block; switch: use the crate item |
+| `src/discovery/engine/loader_arm.rs:490` | `loader_pin_matches_locator` | `exact:opened_file_matches_maps` | `file::probe::opened_file_matches_maps` | SERVED | switch: call the crate item |
 | `src/discovery/engine/loader_arm.rs:510` | `resolve_probe_split` | `exact:fallback-enum` | `file::probe::SelfMappedFallback` | SERVED | switch: use the crate item |
-| `src/discovery/engine/loader_arm.rs:511` | `resolve_probe_split` | `exact:fallback-enum` | `file::probe::SelfMappedFallback` | SERVED | switch: use the crate item |
 | `src/discovery/engine/loader_arm.rs:512` | `resolve_probe_split` | `exact:fallback-enum` | `file::probe::SelfMappedFallback` | SERVED | switch: use the crate item |
-| `src/discovery/engine/loader_arm.rs:1340` | `loader_arm_scan_authority` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
-| `src/discovery/engine/loader_arm.rs:1368` | `loader_arm_scan_authority` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
-| `src/discovery/engine/loader_arm.rs:1386` | `loader_arm_scan_authority` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
-| `src/discovery/engine/loader_arm.rs:1431` | `loader_arm_scan_authority` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
-| `src/discovery/engine/loader_arm.rs:1448` | `loader_arm_scan_authority` | `exact:self_mapped_fallback_detailed` | `file::probe::self_mapped_fallback_detailed` | SERVED | switch: call the crate item |
-| `src/discovery/engine/loader_arm.rs:1452` | `loader_arm_scan_authority` | `exact:kernel-probe` | `file::probe::KernelSelfMappingProbe` | SERVED | switch: use the crate item |
-| `src/discovery/engine/loader_arm.rs:1461` | `loader_arm_scan_authority` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
-| `src/discovery/engine/loader_arm.rs:1955` | `process_validated_loader_scan` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
-| `src/discovery/engine/loader_arm.rs:1970` | `process_validated_loader_scan` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
-| `src/discovery/engine/loader_arm.rs:2067` | `process_validated_loader_scan` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
-| `src/discovery/engine/loader_arm.rs:2082` | `process_validated_loader_scan` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
-| `src/discovery/engine/loader_arm.rs:2299` | `arm_loader_for_view` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
-| `src/discovery/engine/loader_arm.rs:2688` | `arm_owned_loader_before_release` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
-| `src/discovery/engine/loader_arm.rs:3527` | `active_loader_hook_count` | `exact:kernel-probe` | `file::probe::KernelSelfMappingProbe` | SERVED | switch: use the crate item |
+| `src/discovery/engine/loader_arm.rs:513` | `resolve_probe_split` | `exact:fallback-enum` | `file::probe::SelfMappedFallback` | SERVED | switch: use the crate item |
+| `src/discovery/engine/loader_arm.rs:514` | `resolve_probe_split` | `exact:fallback-enum` | `file::probe::SelfMappedFallback` | SERVED | switch: use the crate item |
+| `src/discovery/engine/loader_arm.rs:1342` | `loader_arm_scan_authority` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
+| `src/discovery/engine/loader_arm.rs:1370` | `loader_arm_scan_authority` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
+| `src/discovery/engine/loader_arm.rs:1388` | `loader_arm_scan_authority` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
+| `src/discovery/engine/loader_arm.rs:1433` | `loader_arm_scan_authority` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
+| `src/discovery/engine/loader_arm.rs:1450` | `loader_arm_scan_authority` | `exact:self_mapped_fallback_detailed` | `file::probe::self_mapped_fallback_detailed` | SERVED | switch: call the crate item |
+| `src/discovery/engine/loader_arm.rs:1454` | `loader_arm_scan_authority` | `exact:kernel-probe` | `file::probe::KernelSelfMappingProbe` | SERVED | switch: use the crate item |
+| `src/discovery/engine/loader_arm.rs:1463` | `loader_arm_scan_authority` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
+| `src/discovery/engine/loader_arm.rs:1957` | `process_validated_loader_scan` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
+| `src/discovery/engine/loader_arm.rs:1972` | `process_validated_loader_scan` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
+| `src/discovery/engine/loader_arm.rs:2069` | `process_validated_loader_scan` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
+| `src/discovery/engine/loader_arm.rs:2084` | `process_validated_loader_scan` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
+| `src/discovery/engine/loader_arm.rs:2301` | `arm_loader_for_view` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
+| `src/discovery/engine/loader_arm.rs:2690` | `arm_owned_loader_before_release` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
+| `src/discovery/engine/loader_arm.rs:3483` | `active_loader_hook_count` | `exact:kernel-probe` | `file::probe::KernelSelfMappingProbe` | SERVED | switch: use the crate item |
 | `src/discovery/engine/records.rs:2246` | `apply_unowned_publication` | `exact:file-pin` | - | OUT loader/timing step enum, not the file pin | boundary |
 | `src/discovery/engine/resume_arm.rs:92` | `arm_refreshed_views_with` | `exact:file-identity` | `file::keys::StatFileId` | SERVED | switch: use the crate item |
 | `src/discovery/engine/resume_arm.rs:105` | `arm_refreshed_views_with` | `exact:file-identity` | `file::keys::StatFileId` | SERVED | switch: use the crate item |
@@ -905,13 +905,13 @@ The file universe rows every production file-identity line: 43 ported definition
 | `src/discovery/identity/pins_aliases.rs:418` | `<top>` | `exact:probe-trait` | `file::probe::SelfMappingProbe` | SERVED | switch: use the crate item |
 | `src/discovery/identity/pins_aliases.rs:458` | `refile_split_manifest_alias` | `exact:opened_file_matches_maps` | `file::probe::opened_file_matches_maps` | SERVED | switch: call the crate item |
 | `src/discovery/identity/pins_basics.rs:413` | `fresh_pins_contradict_module` | `exact:ordinary_identity_equal` | - | OUT app merge verdict, not a proof | boundary: see File boundary |
-| `src/discovery/identity/pins_mutations.rs:38` | `check_unchanged` | `exact:pin_of` | `file::change::pin_of` | SERVED | switch: call the crate item |
-| `src/discovery/identity/pins_mutations.rs:91` | `check_object_unchanged` | `exact:pin_of` | `file::change::pin_of` | SERVED | switch: call the crate item |
-| `src/discovery/identity/pins_mutations.rs:152` | `insert_entry_with_aliases` | `exact:ordinary_identity_equal` | - | OUT app merge verdict, not a proof | boundary: see File boundary |
-| `src/discovery/identity/pins_mutations.rs:197` | `insert_entry_with_aliases` | `exact:ordinary_identity_equal` | - | OUT app merge verdict, not a proof | boundary: see File boundary |
-| `src/discovery/identity/pins_mutations.rs:288` | `insert_entry_with_aliases` | `exact:same_kernel_file` | - | OUT app merge verdict, not a proof | boundary: see File boundary |
-| `src/discovery/identity/pins_mutations.rs:325` | `insert_entry_with_aliases` | `exact:overlay_identity_equal` | - | OUT app merge verdict, not a proof | boundary: see File boundary |
-| `src/discovery/identity/pins_mutations.rs:493` | `rotate_same_file_generation` | `exact:same_kernel_file` | - | OUT app merge verdict, not a proof | boundary: see File boundary |
+| `src/discovery/identity/pins_mutations.rs:44` | `check_unchanged` | `exact:pin_of` | `file::change::pin_of` | SERVED | switch: call the crate item |
+| `src/discovery/identity/pins_mutations.rs:101` | `check_object_unchanged` | `exact:pin_of` | `file::change::pin_of` | SERVED | switch: call the crate item |
+| `src/discovery/identity/pins_mutations.rs:162` | `insert_entry_with_aliases` | `exact:ordinary_identity_equal` | - | OUT app merge verdict, not a proof | boundary: see File boundary |
+| `src/discovery/identity/pins_mutations.rs:207` | `insert_entry_with_aliases` | `exact:ordinary_identity_equal` | - | OUT app merge verdict, not a proof | boundary: see File boundary |
+| `src/discovery/identity/pins_mutations.rs:298` | `insert_entry_with_aliases` | `exact:same_kernel_file` | - | OUT app merge verdict, not a proof | boundary: see File boundary |
+| `src/discovery/identity/pins_mutations.rs:335` | `insert_entry_with_aliases` | `exact:overlay_identity_equal` | - | OUT app merge verdict, not a proof | boundary: see File boundary |
+| `src/discovery/identity/pins_mutations.rs:503` | `rotate_same_file_generation` | `exact:same_kernel_file` | - | OUT app merge verdict, not a proof | boundary: see File boundary |
 | `src/discovery/identity/pins_resolve.rs:251` | `exactly_matches` | `exact:ordinary_identity_equal` | - | OUT app merge verdict, not a proof | boundary: see File boundary |
 | `src/discovery/identity/pins_retire.rs:125` | `object_unchanged` | `exact:pin_of` | `file::change::pin_of` | SERVED | switch: call the crate item |
 | `src/discovery/identity/pins_retire.rs:143` | `nonunique_inode_filesystem` | `exact:filesystem_without_unique_inodes` | - | OUT X3 mount classification | boundary: see File boundary |
@@ -998,7 +998,7 @@ The file universe rows every production file-identity line: 43 ported definition
 | `src/discovery/inventory_coordinator.rs:2163` | `<top>` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
 | `src/discovery/inventory_coordinator.rs:2164` | `live_caller` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
 | `src/discovery/inventory_coordinator.rs:4205` | `of` | `exact:file-of-def` | - | OUT unrelated constructor sharing the name | not a FileIdentity copy (in of) |
-| `src/discovery/inventory_coordinator/catalog.rs:382` | `<top>` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
+| `src/discovery/inventory_coordinator/catalog.rs:310` | `<top>` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
 | `src/discovery/inventory_coordinator/counts.rs:1231` | `<top>` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
 | `src/discovery/inventory_coordinator/exec_stash.rs:422` | `<top>` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
 | `src/discovery/inventory_coordinator/exec_stash.rs:643` | `<top>` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
@@ -1404,6 +1404,7 @@ The file universe rows every production file-identity line: 43 ported definition
 | `src/output.rs:1777` | `metadata_at` | `exact:file-identity` | `file::keys::StatFileId` | SERVED | switch: StatFileId::from_word |
 | `src/pidns.rs:460` | `of` | `exact:file-of-def` | - | OUT unrelated constructor sharing the name | not a FileIdentity copy (in of) |
 | `src/plan/plan_state.rs:86` | `of` | `exact:file-of-def` | - | OUT unrelated constructor sharing the name | not a FileIdentity copy (in of) |
+| `src/prearm_module/health.rs:40` | `of` | `exact:file-of-def` | - | OUT classifies a held-fd recheck result | IdentityRecheck maps an existing Result to watch health; it does not construct a file identity |
 | `src/process.rs:1454` | `requested_bytes` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
 | `src/process.rs:1455` | `requested_bytes` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
 | `src/process.rs:1461` | `reserve` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |

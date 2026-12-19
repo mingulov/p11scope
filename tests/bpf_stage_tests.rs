@@ -76,16 +76,20 @@ fn publish_and_reuse_is_stable() {
     let manifest = fake_manifest(manifest_holder.path());
     let (_root_holder, root) = stage_root("reuse");
     let first = bpf_stage::stage_with_root(&manifest, &root).expect("publish stage");
-    let before = staged_content(&first);
+    let before = staged_content(first.path());
     assert!(!before.is_empty(), "staged tree must hold sources");
-    let witness = first.join("ebpf").join("src").join("lib.rs");
+    let witness = first.path().join("ebpf/src/lib.rs");
     let mtime = witness
         .metadata()
         .expect("stat staged file")
         .modified()
         .expect("mtime");
     let second = bpf_stage::stage_with_root(&manifest, &root).expect("reuse stage");
-    assert_eq!(first, second, "same sources reuse the same stage");
+    assert_eq!(
+        first.path(),
+        second.path(),
+        "same sources reuse the same stage"
+    );
     assert_eq!(
         witness
             .metadata()
@@ -95,7 +99,11 @@ fn publish_and_reuse_is_stable() {
         mtime,
         "reuse must not recopy"
     );
-    assert_eq!(staged_content(&second), before, "reused content is intact");
+    assert_eq!(
+        staged_content(second.path()),
+        before,
+        "reused content is intact"
+    );
 }
 
 #[test]
@@ -104,10 +112,12 @@ fn tampered_content_rebuilds() {
     let manifest = fake_manifest(manifest_holder.path());
     let (_root_holder, root) = stage_root("tamper");
     let stage = bpf_stage::stage_with_root(&manifest, &root).expect("publish stage");
-    let victim = stage.join("ebpf").join("src").join("lib.rs");
+    let address = stage.path().to_path_buf();
+    let victim = address.join("ebpf/src/lib.rs");
+    drop(stage);
     std::fs::write(&victim, "tampered").expect("tamper with staged file");
     let rebuilt = bpf_stage::stage_with_root(&manifest, &root).expect("rebuild stage");
-    assert_eq!(rebuilt, stage, "rebuild keeps the content address");
+    assert_eq!(rebuilt.path(), address, "rebuild keeps the content address");
     assert_eq!(
         std::fs::read(&victim).expect("read rebuilt file"),
         b"pub fn f() {}\n",
@@ -143,11 +153,13 @@ fn staged_symlink_triggers_rebuild() {
     let manifest = fake_manifest(manifest_holder.path());
     let (_root_holder, root) = stage_root("staged-link");
     let stage = bpf_stage::stage_with_root(&manifest, &root).expect("publish stage");
-    let victim = stage.join("ebpf").join("src").join("lib.rs");
+    let address = stage.path().to_path_buf();
+    let victim = address.join("ebpf/src/lib.rs");
+    drop(stage);
     std::fs::remove_file(&victim).expect("remove staged file");
     std::os::unix::fs::symlink("/etc/hostname", &victim).expect("plant staged symlink");
     let rebuilt = bpf_stage::stage_with_root(&manifest, &root).expect("rebuild stage");
-    assert_eq!(rebuilt, stage);
+    assert_eq!(rebuilt.path(), address);
     let metadata = std::fs::symlink_metadata(&victim).expect("stat rebuilt file");
     assert!(metadata.is_file(), "rebuild restores a regular file");
     assert_eq!(
@@ -162,7 +174,8 @@ fn group_writable_staged_file_rebuilds() {
     let manifest = fake_manifest(manifest_holder.path());
     let (_root_holder, root) = stage_root("mode-file");
     let stage = bpf_stage::stage_with_root(&manifest, &root).expect("publish stage");
-    let victim = stage.join("ebpf").join("src").join("lib.rs");
+    let victim = stage.path().join("ebpf/src/lib.rs");
+    drop(stage);
     std::fs::set_permissions(&victim, std::fs::Permissions::from_mode(0o644))
         .expect("loosen staged file");
     bpf_stage::stage_with_root(&manifest, &root).expect("rebuild stage");
@@ -179,11 +192,13 @@ fn group_writable_stage_dir_rebuilds() {
     let manifest = fake_manifest(manifest_holder.path());
     let (_root_holder, root) = stage_root("mode-dir");
     let stage = bpf_stage::stage_with_root(&manifest, &root).expect("publish stage");
-    std::fs::set_permissions(&stage, std::fs::Permissions::from_mode(0o755))
+    let address = stage.path().to_path_buf();
+    drop(stage);
+    std::fs::set_permissions(&address, std::fs::Permissions::from_mode(0o755))
         .expect("loosen stage dir");
     bpf_stage::stage_with_root(&manifest, &root).expect("rebuild stage");
     assert_eq!(
-        stage.metadata().expect("stat rebuilt dir").mode() & 0o777,
+        address.metadata().expect("stat rebuilt dir").mode() & 0o777,
         0o700,
         "rebuild restores owner-only modes"
     );
@@ -233,7 +248,10 @@ fn concurrent_writers_agree() {
         let handles: Vec<_> = (0..8)
             .map(|_| {
                 scope.spawn(|| {
-                    bpf_stage::stage_with_root(&manifest, &root).expect("concurrent stage")
+                    bpf_stage::stage_with_root(&manifest, &root)
+                        .expect("concurrent stage")
+                        .path()
+                        .to_path_buf()
                 })
             })
             .collect();
@@ -256,6 +274,72 @@ fn concurrent_writers_agree() {
         std::fs::read(first.join("ebpf").join("src").join("lib.rs")).expect("read staged"),
         source,
         "staged content matches the source tree"
+    );
+}
+
+#[test]
+fn equal_sources_in_distinct_checkouts_share_a_leased_address() {
+    let left_holder = tempfile::tempdir().expect("left source parent");
+    let right_holder = tempfile::tempdir().expect("right source parent");
+    let left = fake_manifest(left_holder.path());
+    let right = fake_manifest(right_holder.path());
+    assert_ne!(left, right);
+    let source = right.join("crates/ebpf/src/lib.rs");
+    std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o700))
+        .expect("different source metadata");
+    let (_root_holder, root) = stage_root("two-checkouts");
+    let first = bpf_stage::stage_with_root(&left, &root).expect("first checkout");
+    let second = bpf_stage::stage_with_root(&right, &root).expect("second checkout");
+    assert_eq!(first.path(), second.path());
+    let staged = second.path().join("ebpf/src/lib.rs");
+    assert_eq!(
+        std::fs::read(&staged).unwrap(),
+        std::fs::read(&source).unwrap()
+    );
+    assert_eq!(staged.metadata().unwrap().mode() & 0o777, 0o600);
+}
+
+#[test]
+fn aged_stage_cannot_be_pruned_until_reader_finishes() {
+    let source_holder = tempfile::tempdir().expect("source parent");
+    let changed_holder = tempfile::tempdir().expect("changed source parent");
+    let source = fake_manifest(source_holder.path());
+    let changed = fake_manifest(changed_holder.path());
+    std::fs::write(
+        changed.join("crates/ebpf/src/lib.rs"),
+        "pub fn changed() {}\n",
+    )
+    .expect("different source bytes");
+    let (_root_holder, root) = stage_root("lease");
+    let published = bpf_stage::stage_with_root(&source, &root).expect("publish A");
+    let address = published.path().to_path_buf();
+    let token = root.join(format!(
+        ".lock-{}",
+        address.file_name().unwrap().to_string_lossy()
+    ));
+    let lock_inode = token.metadata().expect("A lock token").ino();
+    let staged_file = address.join("ebpf/src/lib.rs");
+    drop(published);
+    let times = std::fs::FileTimes::new()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(8 * 24 * 3600));
+    std::fs::File::open(&address)
+        .expect("open A stage")
+        .set_times(times)
+        .expect("age A");
+    let reader = bpf_stage::stage_with_root(&source, &root).expect("acquire A for use");
+    let other = bpf_stage::stage_with_root(&changed, &root).expect("publish B and prune");
+    assert_ne!(other.path().join("ebpf/src/lib.rs"), staged_file);
+    assert_eq!(
+        std::fs::read(&staged_file).expect("the live reader still needs A"),
+        b"pub fn f() {}\n"
+    );
+    drop(reader);
+    drop(other);
+    bpf_stage::stage_with_root(&changed, &root).expect("prune without A reader");
+    assert!(!address.exists(), "unleased old stage can now be pruned");
+    assert_eq!(
+        token.metadata().expect("A lock token persists").ino(),
+        lock_inode
     );
 }
 
@@ -301,9 +385,9 @@ fn override_root_is_respected() {
     }
     let stage = result.expect("stage under the override root");
     assert!(
-        stage.starts_with(&custom),
+        stage.path().starts_with(&custom),
         "override root is used: {}",
-        stage.display()
+        stage.path().display()
     );
 }
 

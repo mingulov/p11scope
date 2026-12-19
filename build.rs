@@ -672,8 +672,9 @@ fn build_variant_with_proof(
     // (build_support/bpf_stage explains the channel). The stage keeps
     // `ebpf/` and `ebpf-common/` side by side so `../ebpf-common`
     // resolves inside it.
-    let bpf_stage = bpf_stage::stage_bpf_sources(&manifest_dir)
+    let stage_lease = bpf_stage::stage_bpf_sources(&manifest_dir)
         .unwrap_or_else(|error| panic!("staging BPF sources: {error}"));
+    let bpf_stage = stage_lease.path();
     let mut out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR not set"));
     if journal_roots {
         out_dir.push(if production_journal {
@@ -1012,7 +1013,7 @@ fn build_variant_with_proof(
     // Host-absolute paths must not leak into the BPF objects: remap the
     // staged sources, the checkout, the cargo home (registry sources)
     // and the actual inner toolchain sysroot out of embedded paths.
-    for (from, to) in bpf_stage::remap_prefixes(&bpf_stage, &manifest_dir)
+    for (from, to) in bpf_stage::remap_prefixes(bpf_stage, &manifest_dir)
         .unwrap_or_else(|error| panic!("BPF remap prefixes: {error}"))
     {
         append_flag("--remap-path-prefix");
@@ -1267,6 +1268,7 @@ fn build_variant_with_proof(
         .status()
         .expect("failed to spawn selected Cargo for crates/ebpf");
     assert!(status.success(), "building crates/ebpf failed: {status}");
+    drop(stage_lease);
 
     let built = target_dir.join(target).join("release/p11scope-ebpf");
     std::fs::copy(

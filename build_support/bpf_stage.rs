@@ -22,8 +22,8 @@
 //! a failed rebuild refuses. A copy may publish only when its hash
 //! equals the source snapshot whose digest lock is held; an intervening
 //! source edit must retry from a new snapshot.
-//! Same-hash builders serialize on a per-digest `flock`; different
-//! digests never touch each other's directories.
+//! Builders lease a verified stage under a shared per-digest `flock`
+//! while compiling; publication and pruning hold that lock exclusively.
 use sha2::{Digest, Sha256};
 use std::{
     ffi::{CString, OsStr},
@@ -181,9 +181,9 @@ const O_RDONLY: c_int = 0;
 const O_DIRECTORY: c_int = 0o200000;
 const O_NOFOLLOW: c_int = 0o400000;
 const O_CLOEXEC: c_int = 0o2000000;
+const LOCK_SH: c_int = 1;
 const LOCK_EX: c_int = 2;
 const LOCK_NB: c_int = 4;
-const LOCK_UN: c_int = 8;
 const ENOENT: i32 = 2;
 const EACCES: i32 = 13;
 
@@ -525,20 +525,11 @@ fn verify_stage(stage: &Path, root: &Path, expected: &str, euid: u32) -> Result<
     Ok(())
 }
 
-fn stage_name(stage: &Path) -> String {
-    stage
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
-/// Take the per-digest `flock`, returning the open lock file as an
-/// RAII guard: same-hash builders serialize here, and the lock releases
-/// when the guard drops, including on build death.
-fn lock_digest(root: &Path, digest: &str) -> Result<File, StageError> {
+/// Take a shared reader lease or an exclusive publication/pruning lock.
+/// The file stays open for the entire protected operation and is never
+/// unlinked, so even blocked waiters see the same lock inode.
+fn lock_digest(root: &Path, digest: &str, operation: c_int) -> Result<File, StageError> {
     let path = root.join(format!(".lock-{digest}"));
-    // The lock file is a token: never read or written, only flocked,
-    // so its contents are kept as-is on open.
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -550,11 +541,8 @@ fn lock_digest(root: &Path, digest: &str) -> Result<File, StageError> {
             path: path.display().to_string(),
             reason: os_error_reason(&error),
         })?;
-    // SAFETY: `flock` only manipulates the lock state of our own open
-    // file description; blocking LOCK_EX has no timeout because the
-    // critical section is a millisecond-scale verify or a seconds-long
-    // small-tree copy, and a single lock is never nested.
-    let held = unsafe { flock(file.as_raw_fd(), LOCK_EX) } == 0;
+    // SAFETY: flock only changes the lock on this owned descriptor.
+    let held = unsafe { flock(file.as_raw_fd(), operation) } == 0;
     if !held {
         return Err(StageError::LockFailed {
             path: path.display().to_string(),
@@ -760,13 +748,15 @@ fn prune_old_stages(root: &Path, current: &Path, euid: u32) {
         }
         let is_digest = name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit());
         let is_own_tmp = name.starts_with(".tmp-") && name.starts_with(&format!(".tmp-{euid}-"));
-        if is_digest
-            && old_enough(&path, PRUNE_AGE)
-            && digest_lock_free(root, &name)
-            && owned_by(&path, euid)
-        {
-            remove_dir_not_found(&path);
-            remove_dir_not_found(&root.join(format!(".lock-{name}")));
+        if is_digest && old_enough(&path, PRUNE_AGE) {
+            // Recheck age and ownership under the exclusive lock, and
+            // hold it across the removal. Never remove the token itself.
+            if let Ok(_lock) = lock_digest(root, &name, LOCK_EX | LOCK_NB)
+                && old_enough(&path, PRUNE_AGE)
+                && owned_by(&path, euid)
+            {
+                remove_dir_not_found(&path);
+            }
         } else if is_own_tmp && old_enough(&path, TMP_PRUNE_AGE) && owned_by(&path, euid) {
             remove_dir_not_found(&path);
         }
@@ -850,81 +840,67 @@ fn inner_sysroot() -> Result<PathBuf, StageError> {
     Ok(path)
 }
 
-/// Non-blocking probe of a digest lock: true when no builder holds it.
-fn digest_lock_free(root: &Path, digest: &str) -> bool {
-    let path = root.join(format!(".lock-{digest}"));
-    // Token file as in `lock_digest`: probe the lock, keep the contents.
-    let Ok(file) = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(&path)
-    else {
-        return false;
-    };
-    // SAFETY: as in `lock_digest`, on our own lock file.
-    let free = unsafe { flock(file.as_raw_fd(), LOCK_EX | LOCK_NB) } == 0;
-    if free {
-        // SAFETY: releasing our own probe lock.
-        unsafe {
-            flock(file.as_raw_fd(), LOCK_UN);
-        }
-    }
-    free
+/// A verified stage whose files cannot be pruned while this lease lives.
+#[derive(Debug)]
+pub struct StageLease {
+    path: PathBuf,
+    _lock: File,
 }
 
-/// Copy `crates/ebpf` and `crates/ebpf-common` from `manifest_dir` to
-/// the content-addressed stage directory and return the stage root.
-/// The stage holds `ebpf/` and `ebpf-common/` side by side, mirroring
-/// `crates/`, so the `../ebpf-common` path dependency resolves inside
-/// it. The returned directory's fresh content hash always equals its
-/// name; anything else is rebuilt or refused, never used.
-pub fn stage_bpf_sources(manifest_dir: &Path) -> Result<PathBuf, StageError> {
+impl StageLease {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Stage both crates at a fixed content address so `../ebpf-common`
+/// resolves inside the snapshot. Hold the returned lease until all
+/// compiler subprocesses have finished using the sources.
+pub fn stage_bpf_sources(manifest_dir: &Path) -> Result<StageLease, StageError> {
     let root = resolve_stage_root()?;
     stage_with_root(manifest_dir, &root)
 }
 
-/// [`stage_bpf_sources`] with an injected root, so tests exercise the
-/// full flow against temporary directories.
-pub fn stage_with_root(manifest_dir: &Path, root: &Path) -> Result<PathBuf, StageError> {
+/// [`stage_bpf_sources`] with an injected root for tests.
+pub fn stage_with_root(manifest_dir: &Path, root: &Path) -> Result<StageLease, StageError> {
     let euid = euid();
     ensure_verified_root(root, euid)?;
-    let source_digest = hash_sources(manifest_dir)?;
-    // The guard serializes same-hash builders across check and publish;
-    // it releases (unlocking) when it drops at function end.
-    let _guard = lock_digest(root, &source_digest)?;
-    let stage = root.join(&source_digest);
-    if stage.exists() {
-        match verify_stage(&stage, root, &source_digest, euid) {
-            Ok(()) => {
-                prune_old_stages(root, &stage, euid);
-                return Ok(stage);
-            }
-            Err(reason) => {
-                println!("cargo:warning=rebuilding mismatched BPF stage {reason}");
-                // Exclusive per-digest lock held: no same-hash builder
-                // acts on this directory concurrently.
-                remove_dir_not_found(&stage);
+    let digest = hash_sources(manifest_dir)?;
+    let stage = root.join(&digest);
+    let mut lease = lock_digest(root, &digest, LOCK_SH)?;
+    if verify_stage(&stage, root, &digest, euid).is_err() {
+        drop(lease);
+        {
+            let _writer = lock_digest(root, &digest, LOCK_EX)?;
+            // Another writer may already have published while we waited.
+            if let Err(reason) = verify_stage(&stage, root, &digest, euid) {
+                if stage.exists() {
+                    println!("cargo:warning=rebuilding mismatched BPF stage {reason}");
+                    remove_dir_not_found(&stage);
+                }
+                publish_stage(manifest_dir, root, &digest, euid)?;
+                if let Err(reason) = verify_stage(&stage, root, &digest, euid) {
+                    remove_dir_not_found(&stage);
+                    return Err(StageError::PublishFailed {
+                        path: stage.display().to_string(),
+                        reason: format!("rebuilt stage failed verification: {reason}"),
+                    });
+                }
             }
         }
+        // Exclusive-to-shared conversion is not atomic. Verify again
+        // only after reacquiring the lease that stays with the reader.
+        lease = lock_digest(root, &digest, LOCK_SH)?;
+        verify_stage(&stage, root, &digest, euid).map_err(|reason| StageError::PublishFailed {
+            path: stage.display().to_string(),
+            reason: format!("stage changed before acquiring reader lease: {reason}"),
+        })?;
     }
-    let published = publish_stage(manifest_dir, root, &source_digest, euid)?;
-    if let Err(reason) = verify_stage(&published, root, &stage_name(&published), euid) {
-        // A just-published tree that does not verify is corrupt or was
-        // swapped under us: drop it so the next build republishes from
-        // source instead of tripping on the same corpse, then refuse.
-        // Same-hash builders are serialized on the digest lock, so no
-        // legitimate publisher owns this directory right now.
-        remove_dir_not_found(&published);
-        return Err(StageError::PublishFailed {
-            path: published.display().to_string(),
-            reason: format!("rebuilt stage failed verification: {reason}"),
-        });
-    }
-    prune_old_stages(root, &published, euid);
-    Ok(published)
+    prune_old_stages(root, &stage, euid);
+    Ok(StageLease {
+        path: stage,
+        _lock: lease,
+    })
 }
 
 #[cfg(test)]
@@ -1007,7 +983,8 @@ mod unit_tests {
         }
         let root = tempfile::tempdir().expect("private stage");
         let digest = hash_sources(source.path()).expect("capture source snapshot");
-        let _lock = lock_digest(root.path(), &digest).expect("hold snapshot's digest lock");
+        let _lock =
+            lock_digest(root.path(), &digest, LOCK_EX).expect("hold snapshot's digest lock");
         std::fs::write(
             source.path().join("crates/ebpf/Cargo.toml"),
             "# newer bytes\n",

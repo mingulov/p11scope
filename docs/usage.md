@@ -1748,7 +1748,8 @@ Limits that matter in pods:
   and saved files, not application calls: an inventory edge still reports
   "at least N entries observed", counting every entry-probe firing
   including nested ones, because its entry-only probes cannot pair call
-  extents).
+  extents; key-operation rows are separate and fold same-object nesting
+  at the outer call).
 - `--track-short-lived` — profile, trace, run (default off):
   extensive mode. The kernel records the exec-time executable identity (device +
   inode, no path, argv, or environment) in EXEC records, and each novel
@@ -1882,20 +1883,23 @@ Limits that matter in pods:
   ("Returned errors" are calls that returned an error, never observer
   failures.) With `-v`, each provider line pairs its machine instance
   label in parentheses; rows no provider can be proved for read under
-  `unknown keys` instead. Counts are provider-side entry executions,
-  not caller-issued calls: when a provider runs crypto re-entrantly
-  inside another call, the observer counts each real execution. For
-  example, NSS softoken runs an internal single-part sign+verify
-  self-test inside `C_GenerateKeyPair` for EC keys, so one
-  caller-issued EC sign and verify can show two completions each;
-  that is the provider's own activity, not an overcount. A call that
-  starts and ends on one thread strictly inside another open call on
-  the same session is classified same-thread nested re-entry: the
-  name describes the proven shape (one thread, strict nesting, one
-  session), never the issuer — a same-thread nested call from an
-  application signal handler or a provider-invoked application
-  callback re-entering PKCS#11 on the same session nests too. The
-  inner call's key join is withheld and its own terminal is
+  `unknown keys` instead. Key-operation counts fold same-object
+  nesting: when one probed entry calls another probed entry of the
+  same provider object on the same thread, the inner execution adds
+  no completion; the operation counts once at the outer entry. A
+  call that starts and ends on one thread strictly inside another
+  open call on the same session is classified same-thread nested
+  re-entry only when that fold does not cover it: the provider
+  object of a slot is unknown, nesting for it is untracked, or the
+  overlap crosses provider objects. For example, strict overlap
+  between a forwarding object and its backend object can still
+  classify this way; different objects are not folded. The name
+  describes the proven shape (one thread, strict nesting, one
+  session), never the issuer — when such a pair reaches the
+  key-operation model, it may come from an application signal
+  handler or a provider-invoked application callback re-entering
+  PKCS#11 on the same session just as well as from provider code.
+  The inner call's key join is withheld and its own terminal is
   reported on the named `same_thread_nested` unknown row instead of
   `unbound` (with `-v` beside the tallies, and as the row's `reason`
   in `--json`, section version 9); the nested pair alone does not

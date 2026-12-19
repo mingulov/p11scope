@@ -1521,12 +1521,19 @@ never imply S1 loss.
   above-bound lengths park nothing and never count here;
   inference-side; rows intact, coverage populated; versions 1–6
   never carry it). Version 9 adds the `same_thread_nested`
-  unknown-key and gap reasons: a call that started and ended on one
-  thread strictly inside another open call on the same session (the
-  known instance is the NSS softoken EC-keygen pairwise self-test;
-  a same-thread nested call from an application signal handler or a
-  provider callback nests too, so the issuer is never proven). The
-  inner call's key join is withheld under the precise reason and
+  unknown-key and gap reasons. Key-operation accounting folds
+  same-object nesting before rows are built: a nested entry into
+  the same provider object on one thread adds no completion, and
+  the operation counts once at the outer entry. A call that started
+  and ended on one thread strictly inside another open call on the
+  same session is classified only when that fold does not cover it:
+  the provider object of a slot is unknown, nesting for it is
+  untracked, or the overlap is cross-object. Strict overlap between
+  a forwarding object and its backend object is one such
+  cross-object shape. A same-thread nested call from an application
+  signal handler or a provider callback can reach the model too, so
+  the issuer is never proven. The inner call's key join is withheld
+  under the precise reason and
   its terminal routes to the named unknown row; the nested pair
   alone does not obstruct otherwise provable outer outputs
   (versions 1–7 never carry the reason). Plain AES-KW

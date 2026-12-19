@@ -35,7 +35,9 @@ versioned separately and are opaque, exact dispatch keys.
   Tail-jump wrappers (kryoptic's exported bootstrap symbols, one call
   firing two entry probes with one return) count once as the
   application-called wrapper. The option is refused for `trace` and
-  the `inventory` family, which cannot split internal calls.
+  the `inventory` family. Inventory key operations also fold
+  same-object nesting, counting once at the outer entry, but the
+  inventory family has no separate internal-call count to label.
 
 ## [0.8.1] - 2026-12-18
 

@@ -12,9 +12,13 @@ on:
       - '**'
       - '!split/**'
       - '!task/**'
+      # Updates to an open integration PR are qualified by that PR, once.
+      - '!integration/**'
     tags-ignore:
       - '**'
   pull_request:
+  merge_group:
+    types: [checks_requested]
   # Daily full tier (ci-speed approach B). Schedules run only on the
   # default branch, so until these files merge there this fires post-merge;
   # during the split the daily full runs via workflow_dispatch full=true.
@@ -23,26 +27,25 @@ on:
   workflow_dispatch:
     inputs:
       full:
-        description: Run the full tier even on dev/v0.7.3 (daily/checkpoint)
+        description: Run the full tier even on a working dev/v* branch
         type: boolean
         default: false
 permissions:
   contents: read
-# One group per commit: push and pull_request runs on the same head SHA
-# share it, so the second cancels the first instead of doubling the
-# package build. Manual dispatches run in their own group (run id), so
-# a push never cancels a running dispatch.
+# Supersede only disposable working pushes to the same dev/v* ref.
+# PRs test a synthetic merge; exact-ref, nightly and manual runs are separate.
 concurrency:
-  group: upgrade-cells-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.head.sha || github.sha }}
-  cancel-in-progress: true
+  group: upgrade-cells-${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/dev/v') && format('work-{0}', github.ref) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/dev/v') }}
 env:
   CI_TOOL_BPF_LINKER: 0.10.4
   BUILD_JOBS: '2'
 jobs:
   package-v072:
-    # ci-speed B: dev/v0.7.3 fast-lane runs (pushes and default dispatches)
+    name: ${{ (!startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true))) && 'package-v072' || 'package-v072 (not requested)' }}
+    # ci-speed B: dev/v* fast-lane runs (pushes and default dispatches)
     # skip this whole workflow; schedule, full=true and other refs run it.
-    if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+    if: ${{ !startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
     runs-on: ubuntu-26.04
     # Timeout guarantee (tests/python/test_release_timeout_budget.py
     # asserts the sum): stages 6000s + worst kill-after 120s + report
@@ -138,9 +141,10 @@ jobs:
           retention-days: 14
 
   upgrade-deb:
+    name: ${{ (!startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true))) && 'upgrade-deb' || 'upgrade-deb (not requested)' }}
     needs: package-v072
-    # ci-speed B: dev/v0.7.3 fast-lane runs skip this workflow.
-    if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+    # ci-speed B: dev/v* fast-lane runs skip this workflow.
+    if: ${{ !startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -175,9 +179,10 @@ jobs:
         run: cat "$RUNNER_TEMP/gate5-deb/gate5-result.json"
 
   upgrade-rpm:
+    name: ${{ (!startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true))) && 'upgrade-rpm' || 'upgrade-rpm (not requested)' }}
     needs: package-v072
-    # ci-speed B: dev/v0.7.3 fast-lane runs skip this workflow.
-    if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+    # ci-speed B: dev/v* fast-lane runs skip this workflow.
+    if: ${{ !startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -221,9 +226,10 @@ jobs:
         run: cat "$RUNNER_TEMP/gate5-rpm/gate5-result.json"
 
   report-compat:
+    name: ${{ (!startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true))) && 'report-compat' || 'report-compat (not requested)' }}
     needs: package-v072
-    # ci-speed B: dev/v0.7.3 fast-lane runs skip this workflow.
-    if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+    # ci-speed B: dev/v* fast-lane runs skip this workflow.
+    if: ${{ !startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -280,9 +286,10 @@ jobs:
         run: cat "$RUNNER_TEMP/gate6/gate6-result.json"
 
   usr-local-shadow-deb:
+    name: ${{ (!startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true))) && 'usr-local-shadow-deb' || 'usr-local-shadow-deb (not requested)' }}
     needs: package-v072
-    # ci-speed B: dev/v0.7.3 fast-lane runs skip this workflow.
-    if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+    # ci-speed B: dev/v* fast-lane runs skip this workflow.
+    if: ${{ !startsWith(github.ref, 'refs/heads/dev/v') || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

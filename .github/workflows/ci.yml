@@ -16,9 +16,13 @@ on:
       - '**'
       - '!split/**'
       - '!task/**'
+      # Updates to an open integration PR are qualified by that PR, once.
+      - '!integration/**'
     tags-ignore:
       - '**'
   pull_request:
+  merge_group:
+    types: [checks_requested]
   # Daily full tier (ci-speed approach B). Schedules run only on the
   # default branch, so until these files merge there this fires post-merge;
   # during the split the daily full runs via workflow_dispatch full=true.
@@ -29,7 +33,7 @@ on:
   workflow_dispatch:
     inputs:
       full:
-        description: Run the full tier even on dev/v0.7.3 (daily/checkpoint)
+        description: Run the full tier even on a working dev/v* branch
         type: boolean
         default: false
       delivery_task:
@@ -66,16 +70,11 @@ on:
         default: false
 permissions:
   contents: read
-# One group per commit: push and pull_request runs on the same head SHA
-# share it, so the second cancels the first instead of doubling the check
-# matrix (a PR tests a merge commit, but its head SHA is the push SHA).
-# Manual dispatches run in their own group (run id), so a push never
-# cancels a running delivery or release-preview dispatch. Tag pushes
-# trigger nothing. The dedupe job below still skips a same-SHA re-push
-# whose matrix already passed in a completed earlier run.
+# Supersede only disposable working pushes to the same dev/v* ref.
+# PRs test a synthetic merge; exact-ref, nightly and manual runs are separate.
 concurrency:
-  group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.head.sha || github.sha }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/dev/v') && format('work-{0}', github.ref) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/dev/v') }}
 # The cargo-installed CI tools. Each version is read by both the install step
 # and its cache key, so a version bump can never be served an older binary.
 env:
@@ -113,16 +112,11 @@ env:
 # cargo llvm-cov --no-report and merges every shard's profiles and executables
 # in coverage-report, which applies the .coverage-floor gate.
 jobs:
-  # One full check matrix per commit. A push run whose exact commit already
-  # passed the full matrix in an earlier push or dispatch run of this workflow
-  # skips its check and coverage jobs and names that run in its summary. While
-  # an earlier run on the commit is unfinished, this job waits for it (75
-  # minutes at most), so a cancelled or failed earlier run never leaves the
-  # commit without a result: the matrix then runs here. Pull requests (which
-  # test a merge commit) and default manual checks always run it; selected
-  # delivery tasks opt out before the API query. Any API error runs checks.
-  # A covering run must itself have run lint,
-  # coverage-report and bpf-noninterference successfully.
+  # FAST is only for dev/v* working pushes and non-FULL check dispatches.
+  # Only full pushes can reuse a previous result: a completed exact-SHA
+  # push or dispatch that actually passed lint, coverage and BPF comparison.
+  # Only unfinished full pushes are known in advance to be comparable;
+  # never wait on a light working push or a manual run with unknown inputs.
   dedupe:
     runs-on: ubuntu-26.04
     timeout-minutes: 90
@@ -131,25 +125,36 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       DELIVERY_TASK: ${{ inputs.delivery_task || 'checks' }}
+      FULL_REQUESTED: ${{ inputs.full || false }}
     outputs:
       run: ${{ steps.decide.outputs.run }}
+      tier: ${{ steps.decide.outputs.tier }}
     steps:
       - id: decide
         shell: bash
         run: |
+          tier=full
           decide() {
-            echo "run=$1" >>"$GITHUB_OUTPUT"
+            printf 'run=%s\ntier=%s\n' "$1" "$tier" >>"$GITHUB_OUTPUT"
             echo "dedupe: $2"
-            printf '## dedupe\n\n%s\n' "$2" >>"$GITHUB_STEP_SUMMARY"
+            printf '## dedupe (%s)\n\n%s\n' "${tier^^}" "$2" >>"$GITHUB_STEP_SUMMARY"
             exit 0
           }
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             case "$DELIVERY_TASK" in
               checks) ;;
               packages|docker|kubernetes)
+                tier=delivery
                 decide false "delivery task $DELIVERY_TASK selected; ordinary checks were not requested" ;;
               *) echo "invalid delivery task: $DELIVERY_TASK" >&2; exit 1 ;;
             esac
+          fi
+          if [[ "${GITHUB_REF,,}" == refs/heads/dev/v* ]] && {
+            [[ "$GITHUB_EVENT_NAME" == push ]] ||
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$FULL_REQUESTED" != true ]];
+          }; then
+            tier=fast
+            decide true "working ref $GITHUB_REF: running fast checks, not full qualification"
           fi
           if [ "$GITHUB_EVENT_NAME" != push ]; then
             decide true "$GITHUB_EVENT_NAME run: the check matrix runs"
@@ -162,13 +167,15 @@ jobs:
             # Earlier push and dispatch runs of this workflow on this exact
             # commit; a run id is assigned in creation order.
             earlier=$(gh api "$api/workflows/$workflow/runs?head_sha=$GITHUB_SHA&per_page=100" \
-              --jq ".workflow_runs[] | select(.id < $GITHUB_RUN_ID and (.event == \"push\" or .event == \"workflow_dispatch\")) | \"\(.id) \(.status) \(.conclusion)\"") \
+              --jq ".workflow_runs[] | select(.id < $GITHUB_RUN_ID and (.event == \"push\" or .event == \"workflow_dispatch\")) | \"\(.id) \(.status) \(.conclusion) \(.event) \(.head_branch // \"\")\"") \
               || decide true "cannot list the runs on $GITHUB_SHA; the check matrix runs"
             active=
-            while read -r id status conclusion; do
+            while read -r id status conclusion event branch; do
               [ -n "$id" ] || continue
               if [ "$status" != completed ]; then
-                active="$active $id"
+                if [[ "$event" == push && -n "$branch" && "${branch,,}" != dev/v* ]]; then
+                  active="$active $id"
+                fi
               elif [ "$conclusion" = success ]; then
                 ran=$(gh api "$api/runs/$id/jobs?per_page=100" \
                   --jq '[.jobs[] | select((.name == "lint" or .name == "coverage-report" or .name == "bpf-noninterference") and .conclusion == "success")] | unique_by(.name) | length') \
@@ -233,6 +240,21 @@ jobs:
       # The stable toolchain is single-sourced from .release-rust-version,
       # read inline like .coverage-floor; crate rust-version tracks its major.minor.
       - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
+      # Fail closed three ways: the formatter's own exit status (pipefail
+      # propagates it through tee and the captured status exits
+      # explicitly), any reported diff, and a crashed renderer:
+      # rustfmt once aborted mid-diff yet the step exited 0. Each
+      # verdict is an explicit branch: sequential `! grep` shares one
+      # status slot and negated commands are exempt from `bash -e`,
+      # so a diff without the crash marker once exited 0.
+      - shell: bash
+        run: |
+          set -o pipefail
+          cargo +"$(cat .release-rust-version)" fmt --all -- --check 2>&1 | tee "$RUNNER_TEMP/fmt-check.log"
+          fmt_rc=${PIPESTATUS[0]}
+          if [ "$fmt_rc" -ne 0 ]; then exit "$fmt_rc"; fi
+          if grep -q '^Diff in ' "$RUNNER_TEMP/fmt-check.log"; then exit 1; fi
+          if grep -q '^memory allocation of .* bytes failed$' "$RUNNER_TEMP/fmt-check.log"; then exit 1; fi
       - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
       - run: rustup target add --toolchain "$(cat .release-rust-version)" x86_64-unknown-linux-musl
       - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm musl-tools python3 shellcheck softhsm2
@@ -284,21 +306,6 @@ jobs:
             --sources third-party/sources.json \
             --metadata "Cargo.toml=$RUNNER_TEMP/root-metadata.json" \
             --metadata "crates/ebpf/Cargo.toml=$RUNNER_TEMP/bpf-metadata.json" --ledger
-      # Fail closed three ways: the formatter's own exit status (pipefail
-      # propagates it through tee and the captured status exits
-      # explicitly), any reported diff, and a crashed renderer:
-      # rustfmt once aborted mid-diff yet the step exited 0. Each
-      # verdict is an explicit branch: sequential `! grep` shares one
-      # status slot and negated commands are exempt from `bash -e`,
-      # so a diff without the crash marker once exited 0.
-      - shell: bash
-        run: |
-          set -o pipefail
-          cargo +"$(cat .release-rust-version)" fmt --all -- --check 2>&1 | tee "$RUNNER_TEMP/fmt-check.log"
-          fmt_rc=${PIPESTATUS[0]}
-          if [ "$fmt_rc" -ne 0 ]; then exit "$fmt_rc"; fi
-          if grep -q '^Diff in ' "$RUNNER_TEMP/fmt-check.log"; then exit 1; fi
-          if grep -q '^memory allocation of .* bytes failed$' "$RUNNER_TEMP/fmt-check.log"; then exit 1; fi
       - run: cargo +"$(cat .release-rust-version)" check --locked --offline --workspace --all-targets
       - run: cargo +"$(cat .release-rust-version)" clippy --locked --offline --workspace --all-targets -- -D warnings
       # The wide Detailed profile changes the embedded BPF object and the slot
@@ -894,7 +901,8 @@ jobs:
     if: needs.dedupe.outputs.run == 'true'
     runs-on: ubuntu-26.04
     strategy:
-      fail-fast: false
+      # FAST reports the first broken partition; FULL keeps all diagnostics.
+      fail-fast: ${{ needs.dedupe.outputs.tier == 'fast' }}
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
@@ -1070,9 +1078,13 @@ jobs:
       # Private TMPDIR on the runner disk: /tmp is a small tmpfs and the test
       # trees exceed its quota (EDQUOT); later steps inherit this via the env.
       - run: mkdir -m 700 "$RUNNER_TEMP/private-tmp" && echo "TMPDIR=$RUNNER_TEMP/private-tmp" >>"$GITHUB_ENV"
+      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 python3-yaml rpm shellcheck softhsm2
+      - name: Check CI routing, check names and exact-SHA deduplication
+        run: |
+          python3 -I tests/python/test_workflow_fast_lane.py
+          python3 -I tests/python/test_hosted_delivery_dispatch.py
       - run: rustup toolchain install "$(cat .release-rust-version)" --profile minimal --component rustfmt,clippy
       - run: rustup toolchain install nightly-2026-05-20 --profile minimal --component rust-src
-      - run: scripts/ci/apt-disable-ms-source.sh && sudo apt-get update && sudo apt-get install -y clang-18 gcc gcc-multilib jq libseccomp-dev llvm python3 python3-yaml rpm shellcheck softhsm2
       # Cache keys (see the header): the runner image, and the apt C toolchain
       # that build scripts invoke.
       - name: Cache keys
@@ -1148,119 +1160,119 @@ jobs:
       # inventory workload and runs every mode against the softhsm2 package
       # installed above. The two container-less live lanes follow the block.
       # ci-speed B: every shell --self-test step below carries the fast-lane if:
-      # dev/v0.7.3 pushes and default dispatches skip them; schedule, full=true
+      # dev/v* pushes and default dispatches skip them; schedule, full=true
       # and other refs run them. Python self-tests and full lanes below keep running.
       - run: scripts/verify-inspect-doctor.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/verify-attach-e2e.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/verify-induced-gaps.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/verify-discover-containers.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/verify-capability-tier.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/verify-live-discovery-preflight.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/verify-p11kit-pid-startup.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/verify-p11kit-remote.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/verify-canaries.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/verify-provider-matrix.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/release-gate.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/verify-receipt-lane02.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/verify-receipt-lane16.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/verify-spy-forwarding.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/verify-unidentified-exe-name.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/attach-pod.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/build-release.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/bench-overhead.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/bench-stagea-overhead.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/bench-marker-cost.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/bench-v070-overhead.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/bench-count-overhead.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/bench-profile-overhead.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/bench-discovery.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/bench-profile-overhead.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/k8s-profile-entry.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/kind-e2e.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/kind-attach-pod-e2e.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/cold-pod-e2e.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/knative-e2e.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/docker-copyup-changed-e2e.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/docker-shared-layer-e2e.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/demo.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/late-provider-negative.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/tsprobe.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/qualify-inventory-native.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
         timeout-minutes: 10
       - run: scripts/bench-inventory-native.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/measure-c5-campaign.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/qualify-release-matrix.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/qualify-stop-races.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/upgrade-gate5.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/matrix/verify-fork-scope.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/matrix/verify-ia32-compat.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/matrix/verify-oracle.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/matrix/verify-shared-layer.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/matrix/verify-uretprobe-seccomp.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/ci/build-counter-fixtures.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/ci/build-wrap-fixtures.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/ci/joint-stall-live.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/ci/key-operations-shortlived.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/ci/key-operations-system.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/ci/run-root-integration.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/ci/run-witness-cli.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/ci/run-module-only-cli.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: scripts/ci/run-run-tree.sh --self-test
-        if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+        if: ${{ needs.dedupe.outputs.tier == 'full' }}
       - run: python3 -I scripts/check-bpf-map-defs.py --self-test
       - run: python3 -I scripts/check-canary-evidence.py --self-test
       - run: python3 -I scripts/check-capture-evidence.py --self-test
@@ -1315,7 +1327,7 @@ jobs:
   # token gets actions: read and nothing else; upload-artifact uses the runtime
   # token, not GITHUB_TOKEN. It neither restores nor saves a cache.
   archive-log:
-    needs: [lint, audit, tests, bpf-noninterference, contracts, scripts]
+    needs: [dedupe, lint, audit, tests, bpf-noninterference, contracts, scripts]
     # Not always(): a cancelled run's log is truncated by definition, and
     # publishing it produces an artifact that looks like evidence of a
     # completed job and is not. Failures still archive. A run the dedupe job
@@ -1326,6 +1338,7 @@ jobs:
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
+      CHECK_TIER: ${{ needs.dedupe.outputs.tier }}
       CHECK_JOBS: lint audit tests bpf-noninterference contracts-1 contracts-2 contracts-3 contracts-4 contracts-5 contracts-6 contracts-7 contracts-8 scripts
     steps:
       - run: |
@@ -1333,11 +1346,11 @@ jobs:
           for job in $CHECK_JOBS; do
             # The jobs list can flake (a transient 502 killed a real run's
             # archive) or carry one name twice after a rerun, so fetch
-            # id+created_at pairs with the same bounded 3x5s retry the log
+            # id+created_at+conclusion rows with the same bounded 3x5s retry the log
             # fetch below uses, then pick the latest attempt.
             JOB_ROWS=""
             for list_attempt in 1 2 3; do
-              if JOB_ROWS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq ".jobs[] | select(.name == \"$job\") | \"\(.id) \(.created_at)\""); then
+              if JOB_ROWS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq ".jobs[] | select(.name == \"$job\") | \"\(.id) \(.created_at) \(.conclusion)\""); then
                 if [ -n "$JOB_ROWS" ]; then
                   break
                 fi
@@ -1363,6 +1376,12 @@ jobs:
             if [ -z "$JOB_ID" ]; then
               echo "job $job: no numeric job id among rows: [$JOB_ROWS]" >&2
               exit 1
+            fi
+            JOB_RESULT=$(printf '%s\n' "$JOB_ROWS" | awk -v id="$JOB_ID" '$1 == id {print $3}')
+            if [[ "$CHECK_TIER" == fast && "$job" == contracts-* && "$JOB_RESULT" == cancelled ]]; then
+              printf 'Contract shard %s (job %s) was cancelled; not a complete log or a pass.\n' "$job" "$JOB_ID" \
+                | tee "$RUNNER_TEMP/checks-logs/$job.cancelled.txt"
+              continue
             fi
             echo "job $job: archiving job id $JOB_ID ($JOB_COUNT listed: $JOB_IDS)"
             # .../jobs/<id>/logs answers 302 to blob storage and gh api follows it: a 302 in a
@@ -1511,7 +1530,7 @@ jobs:
   # suffice (passwordless sudo covers the receipt steps); no special labels
   # needed.
   release-preview:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.delivery_task == 'checks' && inputs.release_preview && (github.ref != 'refs/heads/dev/v0.7.3' || inputs.full == true) }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.delivery_task == 'checks' && inputs.release_preview && (!startsWith(github.ref, 'refs/heads/dev/v') || inputs.full == true) }}
     # ci-speed B: a default dev dispatch is a fast-lane run and skips
     # packaging; full=true (or any other ref) still builds it.
     runs-on: ubuntu-26.04
@@ -1682,8 +1701,8 @@ jobs:
   # release-preview on dispatch) stays within it.
   coverage:
     needs: dedupe
-    if: ${{ needs.dedupe.outputs.run == 'true' && (github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true))) }}
-    # ci-speed B: dev/v0.7.3 fast-lane runs (pushes and default dispatches)
+    if: ${{ needs.dedupe.outputs.run == 'true' && needs.dedupe.outputs.tier == 'full' }}
+    # ci-speed B: dev/v* fast-lane runs (pushes and default dispatches)
     # skip coverage; schedule, full=true and other refs run it.
     runs-on: ubuntu-26.04
     env:
@@ -1757,10 +1776,13 @@ jobs:
           if-no-files-found: error
           compression-level: 1
           retention-days: 1
-  coverage-report:
-    needs: coverage
-    # ci-speed B: skipped with the coverage shards on fast-lane runs.
-    if: ${{ github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true)) }}
+  coverage-report-gate:
+    needs: [dedupe, coverage]
+    # GitHub treats skipped required jobs as successful. Do not emit the
+    # full context when coverage did not succeed or was never requested.
+    # The internal job ID also differs, so a skipped fallback name is safe.
+    name: ${{ needs.dedupe.outputs.tier == 'full' && needs.coverage.result == 'success' && 'coverage-report' || 'coverage-report (not run)' }}
+    if: ${{ needs.dedupe.outputs.tier == 'full' }}
     runs-on: ubuntu-26.04
     env:
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
@@ -1835,12 +1857,12 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
   # ci-speed B: names the parts this fast-lane run skipped, each with its
-  # last green SHA on dev/v0.7.3. Runs only on fast-lane runs (dev pushes
+  # last green SHA on this branch. Runs only on fast-lane runs (dev pushes
   # and default dispatches); best-effort queries, always exits 0. A part
-  # that never ran green on dev/v0.7.3 reports "none yet".
+  # that never ran green on this branch reports "none yet".
   skip-summary:
     needs: dedupe
-    if: ${{ needs.dedupe.outputs.run == 'true' && github.ref == 'refs/heads/dev/v0.7.3' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.full != true)) }}
+    if: ${{ needs.dedupe.outputs.run == 'true' && needs.dedupe.outputs.tier == 'fast' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -1861,7 +1883,7 @@ jobs:
         run: |
           # Typed lookup with fake-API tests (tests/python/test_last_green.py).
           python3 -I scripts/ci/last-green.py \
-            --branch dev/v0.7.3 \
+            --branch "${GITHUB_REF#refs/heads/}" \
             --exclude-run "$GITHUB_RUN_ID" \
             --repo "$GITHUB_REPOSITORY" \
             --run-sha "$GITHUB_SHA" \

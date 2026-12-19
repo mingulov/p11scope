@@ -30747,7 +30747,7 @@ const CARGO_JOBS: [&str; 8] = [
     "contracts",
     "scripts",
     "coverage",
-    "coverage-report",
+    "coverage-report-gate",
 ];
 
 #[test]
@@ -31818,7 +31818,7 @@ fn hosted_pipeline_names_every_unrun_privileged_lane() {
         ),
         (
             "skip-summary",
-            "github.ref == 'refs/heads/dev/v0.7.3'",
+            "needs.dedupe.outputs.tier == 'fast'",
             &["scripts/ci/last-green.py"],
         ),
     ];
@@ -32504,7 +32504,7 @@ fn hosted_pipeline_retains_the_job_log() {
             names.push(job.to_string());
         }
     }
-    let needs = format!("    needs: [{}]\n", CHECK_JOBS.join(", "));
+    let needs = format!("    needs: [dedupe, {}]\n", CHECK_JOBS.join(", "));
     let listed = format!("      CHECK_JOBS: {}\n", names.join(" "));
     for required in [
         needs.as_str(),
@@ -32520,9 +32520,9 @@ fn hosted_pipeline_retains_the_job_log() {
         "for attempt in ",
         // The jobs-list fetch retries bounded (a transient 502 killed a real
         // run's archive); selection stays exact-name and now fetches
-        // id+created_at pairs so a rerun's duplicate name stays separable.
+        // id+created_at+conclusion so a rerun's name and cancelled peers stay separable.
         "for list_attempt in 1 2 3; do",
-        r#"select(.name == \"$job\") | \"\(.id) \(.created_at)\""#,
+        r#"select(.name == \"$job\") | \"\(.id) \(.created_at) \(.conclusion)\""#,
         // Retry exhaustion fails LOUD with the observed rows, never silent
         // under bash -e.
         r#"echo "job $job: no jobs-list entry after 3 attempts; last rows observed: [${JOB_ROWS:-none}]" >&2"#,
@@ -32557,6 +32557,7 @@ fn hosted_pipeline_retains_the_job_log() {
         "needs.contracts.result == 'failure' || needs.scripts.result == 'failure' || ",
         "needs.bpf-noninterference.result == 'failure') }}\n",
     );
+    let needs = format!("    needs: [{}]\n", CHECK_JOBS.join(", "));
     assert!(
         quarantine.starts_with(&format!("{needs}{quarantine_gate}")),
         "quarantine must need every check job and run only on a relevant test failure"
@@ -32580,15 +32581,19 @@ fn hosted_pipeline_partitions_the_workspace_test_gate() {
     assert!(shards >= 2, "a one-shard split is not a split");
     let contracts = job_block(&ci, "contracts");
     let coverage = job_block(&ci, "coverage");
-    let report = job_block(&ci, "coverage-report");
-    for (job, block) in [("contracts", contracts), ("coverage", coverage)] {
-        // A failing shard must not cancel its siblings: their results are the
-        // rest of the evidence.
-        assert!(
-            block.contains("    strategy:\n      fail-fast: false\n      matrix:\n"),
-            "{job} must run every shard to completion (fail-fast: false)"
-        );
-    }
+    let report = job_block(&ci, "coverage-report-gate");
+    // Coverage and full contract diagnostics retain every shard result;
+    // only the fast contracts matrix cancels siblings on the first failure.
+    assert!(
+        contracts.contains(
+            "      fail-fast: ${{ needs.dedupe.outputs.tier == 'fast' }}\n      matrix:\n"
+        ),
+        "contract shards may fail fast only on the fast route"
+    );
+    assert!(
+        coverage.contains("    strategy:\n      fail-fast: false\n      matrix:\n"),
+        "coverage must retain every shard result"
+    );
     // Exactly the two shares of the gate, and the gate in no other form.
     let rest = format!("{PARTITION_RUN}rest -- {WORKSPACE_TEST_GATE} --no-fail-fast");
     let shard = format!(
@@ -32660,7 +32665,7 @@ fn hosted_pipeline_partitions_the_workspace_test_gate() {
         assert!(block.contains(marker), "the coverage gate lacks {marker:?}");
     }
     assert!(
-        report.starts_with("    needs: coverage\n"),
+        report.starts_with("    needs: [dedupe, coverage]\n"),
         "coverage-report must wait for every coverage shard"
     );
     // Line tables only: full DWARF plus coverage pushes the self-inspecting
@@ -32854,31 +32859,25 @@ fn hosted_caches_hold_only_tool_binaries_and_build_products() {
     }
 }
 
-/// One full ordinary check matrix per commit; manual delivery opts out.
-/// Every check and coverage job waits on
-/// the dedupe job and runs only when it says so (coverage-report follows the
-/// coverage shards). Dedupe reads the manual selection or the Actions API,
-/// and the workflow keeps its per-commit group: push and pull_request runs
-/// on one head SHA cancel each other instead of doubling the matrix, while
-/// manual dispatches run in their own group (run id) that a push never
-/// cancels.
+/// Full pushes may reuse an earlier exact-source full matrix, not a light
+/// run. Merge, manual FULL and nightly runs stay isolated; only working
+/// pushes to the same rolling ref are superseded.
 #[test]
 fn hosted_pipeline_runs_one_full_matrix_per_commit() {
     let ci = read(".github/workflows/ci.yml");
+    let working_push = "github.event_name == 'push' && startsWith(github.ref, 'refs/heads/dev/v')";
     assert!(
-        ci.contains("\nconcurrency:\n  group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.head.sha || github.sha }}\n  cancel-in-progress: true\n"),
-        "push and pull_request runs on one head SHA must share one cancelling group, with dispatches in their own run-id group"
+        ci.contains(&format!("\nconcurrency:\n  group: ci-${{{{ {working_push} && format('work-{{0}}', github.ref) || format('run-{{0}}', github.run_id) }}}}\n  cancel-in-progress: ${{{{ {working_push} }}}}\n")),
+        "only working pushes may share a cancelling group"
     );
     let gate = "    needs: dedupe\n    if: needs.dedupe.outputs.run == 'true'\n";
-    // ci-speed approach B (controller note 2): coverage additionally skips
-    // dev/v0.7.3 fast-lane runs. One exact header pin (needs line plus the
-    // complete if line verbatim): any inserted, dropped or reordered clause
-    // breaks the prefix (the `|| false` insertion is a sweep mutant).
-    let coverage_gate = "    needs: dedupe\n    if: ${{ needs.dedupe.outputs.run == 'true' && (github.ref != 'refs/heads/dev/v0.7.3' || (github.event_name != 'push' && (github.event_name != 'workflow_dispatch' || inputs.full == true))) }}\n";
+    // Coverage additionally requires the full route. Keep the condition exact.
+    let coverage_gate = "    needs: dedupe\n    if: ${{ needs.dedupe.outputs.run == 'true' && needs.dedupe.outputs.tier == 'full' }}\n";
     for job in CARGO_JOBS {
         let block = job_block(&ci, job);
-        if job == "coverage-report" {
-            assert!(block.starts_with("    needs: coverage\n"));
+        if job == "coverage-report-gate" {
+            assert!(block.starts_with("    needs: [dedupe, coverage]\n"));
+            assert!(block.contains("needs.dedupe.outputs.tier == 'full' && needs.coverage.result == 'success' && 'coverage-report' || 'coverage-report (not run)'"));
         } else if job == "coverage" {
             assert!(
                 block.starts_with(coverage_gate),
@@ -32917,7 +32916,8 @@ fn hosted_pipeline_runs_one_full_matrix_per_commit() {
         "select((.name == \"lint\" or .name == \"coverage-report\" or .name == \"bpf-noninterference\") and .conclusion == \"success\")",
         "unique_by(.name) | length",
         "if [ \"$ran\" = 3 ]; then",
-        // An unfinished earlier run is waited for, never trusted.
+        // Only a known full earlier push is waited for, never trusted early.
+        "[[ \"$event\" == push && -n \"$branch\" && \"${branch,,}\" != dev/v* ]]",
         "sleep 60",
     ] {
         assert!(dedupe.contains(marker), "dedupe lacks {marker:?}");
@@ -32928,6 +32928,7 @@ fn hosted_pipeline_runs_one_full_matrix_per_commit() {
         "            case \"$DELIVERY_TASK\" in\n",
         "              checks) ;;\n",
         "              packages|docker|kubernetes)\n",
+        "                tier=delivery\n",
         "                decide false \"delivery task $DELIVERY_TASK selected; ordinary checks were not requested\" ;;\n",
         "              *) echo \"invalid delivery task: $DELIVERY_TASK\" >&2; exit 1 ;;\n",
         "            esac\n",

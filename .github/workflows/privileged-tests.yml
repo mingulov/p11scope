@@ -88,9 +88,13 @@ on:
       - '**'
       - '!split/**'
       - '!task/**'
+      # Updates to an open integration PR are qualified by that PR, once.
+      - '!integration/**'
     tags-ignore:
       - '**'
   pull_request:
+  merge_group:
+    types: [checks_requested]
   schedule:
     # Nightly FULL pkcs11-check on main (schedules run only on the default
     # branch): release-build plus the two FULL jobs; every other job skips.
@@ -108,14 +112,11 @@ on:
         default: false
 permissions:
   contents: read
-# One group per commit: push and pull_request runs on the same head SHA
-# share it, so the second cancels the first instead of doubling the
-# campaign. Manual dispatches (campaigns, FULL pkcs11-check) run in their
-# own group (run id), so a push to the same branch never cancels a
-# running FULL dispatch.
+# Keep exact-ref, synthetic merge, manual FULL and nightly runs isolated.
+# Integration branches run only on their PR event, not also on push.
 concurrency:
-  group: privileged-tests-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.head.sha || github.sha }}
-  cancel-in-progress: true
+  group: privileged-tests-${{ github.run_id }}
+  cancel-in-progress: false
 env:
   CI_TOOL_BPF_LINKER: 0.10.4
   CI_VNG_VERSION: "1.41"

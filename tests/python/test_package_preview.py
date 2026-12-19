@@ -1067,7 +1067,13 @@ else:
         # must not require it the way it requires check gates.
         ordinary = set(standard["jobs"]) - {"contracts", "coverage", "privileged-e2e", "release-preview", "quarantine",
                                              "package-delivery", "docker-delivery", "kubernetes-delivery",
-                                             "skip-summary"}
+                                             "skip-summary", "coverage-report-gate"}
+        # Package acceptance follows the hosted full check's display name,
+        # never its fallback job ID or the name emitted by a light run.
+        report = standard["jobs"]["coverage-report-gate"]
+        self.assertIn("needs.coverage.result == 'success' && 'coverage-report' || 'coverage-report (not run)'",
+                      report["name"])
+        ordinary.add("coverage-report")
         ordinary.update(f"contracts-{index}" for index in standard["jobs"]["contracts"]["strategy"]["matrix"]["shard"])
         ordinary.update(f"coverage ({partition})" for partition in standard["jobs"]["coverage"]["strategy"]["matrix"]["partition"])
         self.assertEqual(ordinary, set(REQUIRED), "new CI gates must update the acceptance helper and its controls")

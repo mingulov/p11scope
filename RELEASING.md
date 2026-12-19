@@ -114,28 +114,35 @@ full checks and qualification again.
 
 ## 3. Get a green hosted CI run on the exact commit
 
-Push the frozen commit to a branch and let `ci` run. Every job of the push
-run must pass on that exact SHA: `dedupe`; the check jobs `lint`, `audit`,
+Push the frozen commit to a release, `rc/**` or `test/**` branch and let
+`ci` run. Keep that branch free of PRs during qualification. Every ordinary
+check must pass on that exact SHA: `dedupe`; the check jobs `lint`, `audit`,
 `tests`, `bpf-noninterference`, the eight `contracts` shards, and `scripts`;
 the seven `coverage` partitions and `coverage-report`; and `archive-log`.
 `quarantine` runs only when a check job failed (`if: failure()`), so a green
 run skips it.
 
-`ci` runs the full matrix once per commit. Push and pull-request runs on
-one head SHA share a cancelling concurrency group, so the second cancels
-the first instead of doubling the matrix; keep the release branch free of
-open pull requests so the surviving run is the push run on the exact SHA.
-When the same commit is pushed again under another ref (the release
-branch, then `main`, then the tag), the later push run's `dedupe` job
-finds the earlier push or dispatch run that already passed `lint`,
-`coverage-report` and `bpf-noninterference` on that SHA, skips its own check
-and coverage jobs, and names the covering run in its summary. If the earlier
-run is still going, `dedupe` waits for it, and runs the full matrix itself
-when that run fails, is cancelled or is still unfinished after 75 minutes.
-Record the URL of the run that executed the matrix, not of a deduplicated
-one; a deduplicated run on the tag is green only because that covering run
-passed. A manual dispatch always runs the full matrix, in its own run-id
-concurrency group that a push never cancels.
+`task/**` and `split/**` pushes run the light split proof. `dev/v*` working
+pushes run the fast ordinary tier; its summary says which checks it skipped.
+`integration/**` updates qualify via their open PR, not with a second full
+push run. PRs and merge queues test merge results, not the frozen release SHA.
+Full pushes, manual dispatches and scheduled runs are isolated; only new
+working pushes to the same `dev/v*` ref cancel superseded working pushes.
+
+When a full push repeats an exact SHA, `dedupe` may reference an earlier
+completed push or check dispatch that passed `lint`, `coverage-report`,
+and `bpf-noninterference`; it never accepts a light or delivery-only green.
+It waits briefly between API checks for a known full earlier push, up to 75
+minutes, but not for a fast push or a manual run whose inputs are unknown.
+Record the run that executed the matrix, not a deduplicated one. The full
+check context is `coverage-report`, not the internal `coverage-report-gate`
+job ID or its skipped display name.
+For a dev-ref checkpoint, dispatch with `full=true`. When comparing
+separate workflows dispatched to a moving ref, verify their actual head
+SHAs; the dispatcher's preflight ref lookup is not a candidate receipt.
+Package delivery still
+requires the exact-source accepted runs below. Ordinary tag pushes do not
+repeat these checks; the release-specific workflows keep their own gates.
 
 `bpf-noninterference` follows `tests`, including when tests fail. It first
 runs the repeat-baseline control on reviewed baseline

@@ -298,17 +298,21 @@ run_capture() {
   log="$2"
   module="$(find_provider_module)" || return 90
   target_out="$log.target"
-  python3 -c 'import ctypes, sys, time; ctypes.CDLL(sys.argv[1]); print("ready", flush=True); time.sleep(20)' "$module" > "$target_out" 2>&1 &
+  # Only the owned child's fresh stdout can carry the readiness line.
+  # A traceback on stderr can quote the source containing print("ready").
+  : > "$target_out" || return 91
+  python3 -c 'import ctypes, sys, time; ctypes.CDLL(sys.argv[1]); print("ready", flush=True); time.sleep(20)' "$module" > "$target_out" 2> "$target_out.stderr" &
   target_pid=$!
   ready=0
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    if grep -q ready "$target_out" 2>/dev/null; then
+    kill -0 "$target_pid" 2>/dev/null || break
+    if grep -Fxq -- ready "$target_out" 2>/dev/null; then
       ready=1
       break
     fi
     sleep 0.1
   done
-  if [ "$ready" != 1 ]; then
+  if [ "$ready" != 1 ] || ! kill -0 "$target_pid" 2>/dev/null; then
     kill "$target_pid" 2>/dev/null || true
     wait "$target_pid" 2>/dev/null || true
     return 91

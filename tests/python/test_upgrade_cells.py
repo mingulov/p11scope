@@ -1864,6 +1864,46 @@ class UpgradeGate5SimulationTests(unittest.TestCase):
                     self.assertEqual(result["old_leftover_dirs"], [])
                     self.assertEqual(result["new_leftover_dirs"], [])
 
+    def test_stand_in_diagnostics_cannot_mark_ready(self):
+        real_python = shutil.which("python3")
+        self.assertIsNotNone(real_python)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            launched = root / "launched"
+            write_executable(
+                root / "python3",
+                "#!/bin/sh\n"
+                'if [ "${1:-}" = "-c" ] && [ -n "${SIM_FAKE_ROOT:-}" ] && '
+                '[ "${3:-}" = "$SIM_FAKE_ROOT/no-provider.so" ]; then\n'
+                f"    printf 'launch\\n' >> {shlex.quote(str(launched))}\n"
+                '    case "$GATE5_STAND_IN_DIAGNOSTIC" in\n'
+                '        traceback) printf \'Traceback:\\n    %s\\n\' "$2" >&2 ;;\n'
+                # Keep the other two stand-ins alive through the readiness
+                # window so a liveness check alone cannot pass the control.
+                "        stderr-line) printf 'ready\\n' >&2; exec sleep 20 ;;\n"
+                "        stdout-fragment) printf 'not ready\\n'; exec sleep 20 ;;\n"
+                "    esac\n"
+                "    exit 1\n"
+                "fi\n"
+                f'exec {shlex.quote(real_python)} "$@"\n',
+            )
+            for diagnostic in ("traceback", "stderr-line", "stdout-fragment"):
+                with self.subTest(diagnostic=diagnostic):
+                    launched.unlink(missing_ok=True)
+                    with mock.patch.dict(os.environ, {
+                        "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                        "GATE5_STAND_IN_DIAGNOSTIC": diagnostic,
+                    }):
+                        rc, stderr, result = run_gate5_simulation(
+                            "deb", controls={"dead-capture-target": ""}
+                        )
+                    self.assertEqual(rc, 1, stderr)
+                    self.assertEqual(launched.read_text(), "launch\n")
+                    self.assertIsNotNone(result, stderr)
+                    self.assertEqual(result["status"], "fail")
+                    self.assertEqual(result["capture_old_rc"], 91)
+                    self.assertEqual(result["fail_reason"], "old capture rc=91")
+
     def test_explicit_v081_predecessor_uses_its_pin_and_upgrades_only_to_v082(self):
         for fmt in ("deb", "rpm"):
             with self.subTest(format=fmt):

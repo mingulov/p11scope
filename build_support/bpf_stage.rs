@@ -19,9 +19,9 @@
 //! bits; anything else is a typed refusal, never a silent build. A
 //! staged tree is used only when its fresh content hash equals both its
 //! directory name and the source hash; on a mismatch it is rebuilt, and
-//! a failed rebuild refuses. Names are always the hash of the bytes the
-//! directory holds (copy first, hash the copy, publish under its digest),
-//! so a hash/copy race can never pin wrong bytes under a right name.
+//! a failed rebuild refuses. A copy may publish only when its hash
+//! equals the source snapshot whose digest lock is held; an intervening
+//! source edit must retry from a new snapshot.
 //! Same-hash builders serialize on a per-digest `flock`; different
 //! digests never touch each other's directories.
 use sha2::{Digest, Sha256};
@@ -564,11 +564,14 @@ fn lock_digest(root: &Path, digest: &str) -> Result<File, StageError> {
     Ok(file)
 }
 
-/// Copy both trees into a process-unique temporary directory, hash the
-/// copy, and atomically publish it under its own digest. The directory
-/// name is therefore always the hash of the bytes it holds, even if the
-/// sources moved mid-copy. Returns the published path.
-fn publish_stage(manifest_dir: &Path, root: &Path, euid: u32) -> Result<PathBuf, StageError> {
+/// Copy both trees into a process-unique temporary directory, verify
+/// the copy against the locked source snapshot, and publish atomically.
+fn publish_stage(
+    manifest_dir: &Path,
+    root: &Path,
+    expected: &str,
+    euid: u32,
+) -> Result<PathBuf, StageError> {
     let tmp = root.join(format!(
         ".tmp-{euid}-{}-{}",
         std::process::id(),
@@ -603,13 +606,19 @@ fn publish_stage(manifest_dir: &Path, root: &Path, euid: u32) -> Result<PathBuf,
                 }
             })?;
         }
-        let owned = hex_digest(&hasher);
-        let dest = root.join(&owned);
+        let actual = hex_digest(&hasher);
+        let dest = root.join(expected);
+        if actual != expected {
+            return Err(StageError::PublishFailed {
+                path: dest.display().to_string(),
+                reason: "source changed during staging; retry from a fresh snapshot".to_string(),
+            });
+        }
         if dest.exists() {
             // Another builder published these exact bytes first (or
             // tampered with the address). Use it only on exact match;
             // never delete another builder's directory.
-            verify_stage(&dest, root, &owned, euid).map_err(|reason| {
+            verify_stage(&dest, root, expected, euid).map_err(|reason| {
                 StageError::PublishFailed {
                     path: dest.display().to_string(),
                     reason,
@@ -901,7 +910,7 @@ pub fn stage_with_root(manifest_dir: &Path, root: &Path) -> Result<PathBuf, Stag
             }
         }
     }
-    let published = publish_stage(manifest_dir, root, euid)?;
+    let published = publish_stage(manifest_dir, root, &source_digest, euid)?;
     if let Err(reason) = verify_stage(&published, root, &stage_name(&published), euid) {
         // A just-published tree that does not verify is corrupt or was
         // swapped under us: drop it so the next build republishes from
@@ -985,6 +994,34 @@ mod unit_tests {
             other => panic!("foreign euid must refuse, got {other:?}"),
         }
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn copy_different_from_locked_source_snapshot_is_not_published() {
+        let source = tempfile::tempdir().expect("source parent");
+        for name in STAGED_CRATES {
+            let crate_path = source.path().join("crates").join(name);
+            std::fs::create_dir_all(&crate_path).expect("crate tree");
+            std::fs::write(crate_path.join("Cargo.toml"), "# source snapshot\n")
+                .expect("initial source");
+        }
+        let root = tempfile::tempdir().expect("private stage");
+        let digest = hash_sources(source.path()).expect("capture source snapshot");
+        let _lock = lock_digest(root.path(), &digest).expect("hold snapshot's digest lock");
+        std::fs::write(
+            source.path().join("crates/ebpf/Cargo.toml"),
+            "# newer bytes\n",
+        )
+        .expect("edit after snapshot");
+        assert!(
+            publish_stage(source.path(), root.path(), &digest, euid()).is_err(),
+            "only materialization of the digest whose lock is held may publish"
+        );
+        assert_eq!(
+            std::fs::read_dir(root.path()).unwrap().count(),
+            1,
+            "refused copy leaves only the digest token"
+        );
     }
 
     #[test]

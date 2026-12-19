@@ -1174,8 +1174,7 @@ impl InstanceRouter {
     /// Whether this key's continued observation still carries a birth:
     /// it was sighted `New` and its retry has not ended (see
     /// [`BirthRetry`]). Test-only: production decisions use
-    /// [`Self::note_birth_offer`], [`Self::birth_sighting_may_offer`]
-    /// and [`Self::end_birth_retry`].
+    /// [`Self::note_birth_offer`] and [`Self::end_birth_retry`].
     #[cfg(test)]
     pub(crate) fn birth_retry_armed(&self, image: ImageIdentity, file: u32) -> bool {
         let key = (ImageKey::from(image), file);
@@ -1188,6 +1187,7 @@ impl InstanceRouter {
     /// never idle). A call-less sighting offers nothing but stays
     /// armed: the retry waits for the first call instead of spending
     /// a re-offer budget on a guaranteed `NoAdmission`.
+    #[cfg(test)]
     pub(crate) fn birth_sighting_may_offer(&self, image: ImageIdentity, file: u32) -> bool {
         let key = (ImageKey::from(image), file);
         self.observed.contains_key(&key)

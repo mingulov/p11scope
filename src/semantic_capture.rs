@@ -5294,7 +5294,7 @@ impl SemanticCapture {
                     self.router.note_routed_call(
                         waiting.record.base.event.image,
                         endpoint.file_slot,
-                        self.tick_quantum,
+                        waiting.collected_origin.map(CollectedCallOrigin::quantum),
                     );
                 }
                 self.emit(
@@ -5748,7 +5748,7 @@ impl SemanticCapture {
             Some(watched) => (watched, true),
             None => (io.retained_attachment(job.slot).ok(), false),
         };
-        let (outcome, resolved) = self.router.observe(proof);
+        let (outcome, mut resolved) = self.router.observe(proof);
         let accepted = matches!(
             outcome,
             ObserveOutcome::New | ObserveOutcome::Continued | ObserveOutcome::AdmittedFirst
@@ -5855,20 +5855,14 @@ impl SemanticCapture {
             ) && let Some(watched) = watched
                 && (identity_checked || watched.check_unchanged() == Ok(true))
             {
-                // A New or AdmittedFirst sighting offers only with a
-                // routed call (probed before the retry note below
-                // consumes): a call-less sighting offers nothing but
-                // stays armed, so the birth arrives with its first
-                // call instead of wedging on a guaranteed NoAdmission.
+                // A proved join restores the pending call before this
+                // same scan spends its mark. Resolving afterwards could
+                // re-arm the just-emitted offer on an unchanged poll.
+                self.resolve(std::mem::take(&mut resolved), report);
                 let sighting =
                     outcome == ObserveOutcome::New || outcome == ObserveOutcome::AdmittedFirst;
-                let sighting_may_offer = sighting
-                    && self
-                        .router
-                        .birth_sighting_may_offer(job.image, job.endpoint.file_slot);
-                // A sighting retry offers this quantum's birth at most
-                // once; a New or AdmittedFirst offer counts as the
-                // quantum's offer too.
+                // Even a new sighting needs the exact original for its
+                // cut; an older armed call cannot authorize this one.
                 let offered = job.birth_cut.as_ref().is_some_and(|(_, quantum)| {
                     self.router
                         .note_birth_offer(job.image, job.endpoint.file_slot, *quantum)
@@ -5884,16 +5878,17 @@ impl SemanticCapture {
                     && self
                         .router
                         .take_birth_reoffer_cooldown(job.image, job.endpoint.file_slot);
-                let birth = if (!cooled && sighting && sighting_may_offer) || birth_retry {
+                let birth = if (!cooled && sighting && offered) || birth_retry {
                     job.birth_cut
                         .clone()
                         .map(|(cut, quantum)| (self.identity, cut, quantum))
                 } else {
                     None
                 };
-                if birth.is_some() {
+                let formed = birth.is_some();
+                if formed {
                     self.birth_offers_formed = self.birth_offers_formed.saturating_add(1);
-                } else if cooled && sighting && sighting_may_offer && job.birth_cut.is_some() {
+                } else if cooled && sighting && offered {
                     self.birth_cooled_withheld = self.birth_cooled_withheld.saturating_add(1);
                 }
                 report.current.push(CurrentPartitionReceipt {
@@ -5915,7 +5910,7 @@ impl SemanticCapture {
                 // key ever reaches the seal. A tick without a birth cut
                 // attaches nothing and notes nothing: the next admission
                 // re-marks the key and the mint retries.
-                if !cooled && outcome == ObserveOutcome::AdmittedFirst && job.birth_cut.is_some() {
+                if formed && outcome == ObserveOutcome::AdmittedFirst {
                     self.router.note_minted(job.image, job.endpoint.file_slot);
                 }
             }

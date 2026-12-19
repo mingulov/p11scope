@@ -512,6 +512,7 @@ pub(crate) const KNOWN_PLAIN_PTR: &[(&str, &str)] = &[
     ("image_bank.c", "bank_route_for"),
     ("image_bank_harness.c", "concurrent_worker"),
     ("loader_gate_harness.c", "ack_then_signal"),
+    ("loader_gate_harness.c", "ack_thread"),
     ("loader_gate_harness.c", "admit_then_signal"),
     ("loader_gate_harness.c", "bulk_ack"),
     ("loader_gate_harness.c", "bulk_admit"),

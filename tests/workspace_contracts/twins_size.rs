@@ -2,7 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: tests/workspace_contracts.rs
 
-use super::checks_size::{check_size_tree, mod_decls_for_test};
+use super::checks_size::{check_size_tree, parse_mods_for_test};
 use super::*;
 
 // ---------- size twins ----------
@@ -581,7 +581,7 @@ fn twin_blank_single_item() {
     );
 }
 
-// ---------- test-file class twins ----------
+// ---------- test-file class twins (fail-closed design) ----------
 
 /// `body` followed by comment filler up to exactly `total` lines.
 fn write_rust_with_body(root: &Path, rel: &str, body: &str, total: usize) {
@@ -620,19 +620,20 @@ fn hardcap(path: &str, lines: usize) -> SizeViolation {
     }
 }
 
+/// Both violations of a rowless production file over the 2,000 limit.
+fn red(path: &str, lines: usize) -> Vec<SizeViolation> {
+    vec![unlisted(path, lines), hardcap(path, lines)]
+}
+
 #[test]
 fn twin_testclass_5001_line_test_file_red() {
-    let tmp = size_fixture(|root| write_rust_lines(root, "tests/big.rs", 5001));
-    assert_eq!(
-        check_size_tree(tmp.path()),
-        (
-            1,
-            vec![
-                unlisted("tests/big.rs", 5001),
-                hardcap("tests/big.rs", 5001)
-            ]
-        )
-    );
+    // The 3,000-line companion needs the class: without classification
+    // it would be Unlisted and this assertion would fail.
+    let tmp = size_fixture(|root| {
+        write_rust_lines(root, "tests/big.rs", 5001);
+        write_rust_lines(root, "tests/ok.rs", 3000);
+    });
+    assert_eq!(check_size_tree(tmp.path()), (2, red("tests/big.rs", 5001)));
 }
 
 #[test]
@@ -654,24 +655,24 @@ fn twin_testclass_3001_line_test_file_without_row_red() {
 }
 
 #[test]
-fn twin_testclass_3000_line_test_file_needs_no_row() {
+fn twin_testclass_3000_line_test_files_need_no_row() {
     let tmp = size_fixture(|root| {
         write_rust_lines(root, "tests/big.rs", 3000);
         write_rust_lines(root, "crates/discover/tests/cli.rs", 3000);
+        write_rust_lines(root, "crates/shared/scopekit-credit/tests/api.rs", 3000);
+        write_rust_lines(
+            root,
+            "crates/shared/scopekit-credit/tests/sub/deep.rs",
+            2001,
+        );
     });
-    assert_eq!(check_size_tree(tmp.path()), (2, Vec::new()));
+    assert_eq!(check_size_tree(tmp.path()), (4, Vec::new()));
 }
 
 #[test]
 fn twin_testclass_2001_line_production_file_red() {
     let tmp = size_fixture(|root| write_rust_lines(root, "src/prod.rs", 2001));
-    assert_eq!(
-        check_size_tree(tmp.path()),
-        (
-            1,
-            vec![unlisted("src/prod.rs", 2001), hardcap("src/prod.rs", 2001)]
-        )
-    );
+    assert_eq!(check_size_tree(tmp.path()), (1, red("src/prod.rs", 2001)));
 }
 
 #[test]
@@ -683,35 +684,41 @@ fn twin_testclass_production_1001_still_unlisted() {
     );
 }
 
-/// Each parent body declares `src/x.rs`-style test files; the declared
-/// 2,001-line file must be classified as a test file (green).
+/// Directories named `tests` below a `src` component are production.
 #[test]
-fn twin_testclass_declared_forms_are_test_files() {
-    // (parent path, parent body, declared file)
+fn twin_testclass_src_tests_dirs_are_production() {
+    for path in [
+        "src/tests/fake.rs",
+        "crates/manifest/src/tests/fake.rs",
+        "crates/shared/scopekit-credit/src/tests/fake.rs",
+        "src/x/tests/fake.rs",
+        "src/tests_helper.rs",
+        "crates/discover/testsupport/fake.rs",
+    ] {
+        let tmp = size_fixture(|root| write_rust_lines(root, path, 2001));
+        assert_eq!(check_size_tree(tmp.path()), (1, red(path, 2001)), "{path}");
+    }
+}
+
+/// Plain `#[cfg(test)] mod name;` declarations (no path, no visibility,
+/// no other attribute, top level) make a 2,001-line file a test file.
+#[test]
+fn twin_testclass_plain_declared_forms_are_test_files() {
     let cases: &[(&str, &str, &str)] = &[
         ("src/lib.rs", "#[cfg(test)]\nmod tests;\n", "src/tests.rs"),
         ("src/lib.rs", "#[cfg(test)] mod tests;\n", "src/tests.rs"),
+        (
+            "src/lib.rs",
+            "#![allow(dead_code)]\n#[cfg(test)]\nmod tests;\n",
+            "src/tests.rs",
+        ),
         (
             "src/lib.rs",
             "#[cfg(test)]\nmod tests;\n",
             "src/tests/mod.rs",
         ),
         ("src/a.rs", "#[cfg(test)]\nmod tests;\n", "src/a/tests.rs"),
-        (
-            "src/a/mod.rs",
-            "#[cfg(test)]\npub(crate) mod t;\n",
-            "src/a/t.rs",
-        ),
-        (
-            "src/a.rs",
-            "#[cfg(test)]\n#[path = \"a_tests.rs\"]\nmod t;\n",
-            "src/a_tests.rs",
-        ),
-        (
-            "src/a.rs",
-            "#[path = \"x/../a_tests.rs\"]\n#[cfg(test)]\n#[allow(dead_code)]\nmod t;\n",
-            "src/a_tests.rs",
-        ),
+        ("src/a/mod.rs", "#[cfg(test)]\nmod t;\n", "src/a/t.rs"),
         (
             "src/main.rs",
             "// header\n#[cfg(test)]\nmod t;\n",
@@ -748,153 +755,346 @@ fn twin_testclass_descendant_of_test_file_is_test() {
 }
 
 #[test]
-fn twin_testclass_deep_descendant_chain_is_test() {
-    // The chain runs against the sort order, so one pass is not enough.
+fn twin_testclass_deep_chain_against_sort_order_is_test() {
+    // src/zz/aaa.rs sorts before its declarer src/zz/mod.rs, so one
+    // fixpoint pass is not enough.
     let tmp = size_fixture(|root| {
-        write_rust_with_body(root, "src/lib.rs", "#[cfg(test)]\nmod tests;\n", 10);
-        write_rust_with_body(root, "src/tests.rs", "#[path = \"mid.rs\"]\nmod mid;\n", 10);
-        write_rust_with_body(root, "src/mid.rs", "#[path = \"aaa.rs\"]\nmod aaa;\n", 10);
-        write_rust_lines(root, "src/aaa.rs", 2001);
+        write_rust_with_body(root, "src/lib.rs", "#[cfg(test)]\nmod zz;\n", 10);
+        write_rust_with_body(root, "src/zz/mod.rs", "mod aaa;\n", 10);
+        write_rust_lines(root, "src/zz/aaa.rs", 2001);
     });
-    assert_eq!(check_size_tree(tmp.path()), (4, Vec::new()));
+    assert_eq!(check_size_tree(tmp.path()), (3, Vec::new()));
 }
 
-/// Files that only claim to be test files stay production: the same
-/// 2,001-line file is red under each claim.
+/// Each case: files (path, body, lines) where `claimant` must stay
+/// production at 2,001 lines.
 #[test]
-fn twin_testclass_claims_without_declaration_are_production() {
-    // (parent path, parent body, claimant, claimant body)
-    let cases: &[(&str, &str, &str, &str)] = &[
-        // comment in the parent
+fn twin_testclass_doubtful_or_claimed_files_are_production() {
+    let cases: &[(&str, &[(&str, &str)])] = &[
+        // comments and literals
         (
-            "src/lib.rs",
-            "// #[cfg(test)]\n// mod tests;\n",
-            "src/tests.rs",
-            "",
-        ),
-        // block comment
-        (
-            "src/lib.rs",
-            "/* #[cfg(test)]\nmod tests; */\n",
-            "src/tests.rs",
-            "",
-        ),
-        // string literal and raw string literal
-        (
-            "src/lib.rs",
-            "const X: &str = \"#[cfg(test)] mod tests;\";\n",
-            "src/tests.rs",
-            "",
+            "c-line",
+            &[("src/lib.rs", "// #[cfg(test)]\n// mod tests;\n")],
         ),
         (
-            "src/lib.rs",
-            "const X: &str = r#\"\n#[cfg(test)]\nmod tests;\n\"#;\n",
-            "src/tests.rs",
-            "",
-        ),
-        // plain mod declaration without the attribute
-        ("src/lib.rs", "mod tests;\n", "src/tests.rs", ""),
-        // other single-word cfg
-        (
-            "src/lib.rs",
-            "#[cfg(unix)]\nmod tests;\n",
-            "src/tests.rs",
-            "",
-        ),
-        // negated and compound cfg
-        (
-            "src/lib.rs",
-            "#[cfg(not(test))]\nmod tests;\n",
-            "src/tests.rs",
-            "",
+            "c-block",
+            &[("src/lib.rs", "/* #[cfg(test)]\nmod tests; */\n")],
         ),
         (
-            "src/lib.rs",
-            "#[cfg(any(test, unix))]\nmod tests;\n",
-            "src/tests.rs",
-            "",
+            "c-string",
+            &[(
+                "src/lib.rs",
+                "const X: &str = \"#[cfg(test)] mod tests;\";\n",
+            )],
         ),
-        // the attribute belongs to a different item
         (
-            "src/lib.rs",
-            "#[cfg(test)]\nfn helper() {}\nmod tests;\n",
-            "src/tests.rs",
-            "",
+            "c-raw",
+            &[(
+                "src/lib.rs",
+                "const X: &str = r#\"\n#[cfg(test)]\nmod tests;\n\"#;\n",
+            )],
         ),
-        // inline test module in the parent: nothing is declared
+        // no attribute / other attributes / cfgs
+        ("bare", &[("src/lib.rs", "mod tests;\n")]),
+        ("not", &[("src/lib.rs", "#[cfg(not(test))]\nmod tests;\n")]),
         (
-            "src/lib.rs",
-            "#[cfg(test)]\nmod tests {\n}\n",
-            "src/tests.rs",
-            "",
+            "any",
+            &[("src/lib.rs", "#[cfg(any(test, unix))]\nmod tests;\n")],
         ),
-        // declaration nested in an inline module (not depth 0)
         (
-            "src/lib.rs",
-            "mod outer {\n#[cfg(test)]\nmod tests;\n}\n",
-            "src/tests.rs",
-            "",
+            "all",
+            &[(
+                "src/lib.rs",
+                "#[cfg(all(test, feature = \"x\"))]\nmod tests;\n",
+            )],
         ),
-        // the claimant mentions the attribute itself
+        ("unix", &[("src/lib.rs", "#[cfg(unix)]\nmod tests;\n")]),
         (
-            "src/lib.rs",
-            "",
-            "src/tests.rs",
-            "#[cfg(test)]\nmod inner {\n}\n",
+            "both-cfg",
+            &[(
+                "src/lib.rs",
+                "#[cfg(test)]\n#[cfg(not(test))]\nmod tests;\n",
+            )],
         ),
-        // a `tests` directory that is not a root or crate test tree
-        ("src/lib.rs", "", "src/tests/fake.rs", ""),
         (
-            "crates/manifest/src/tests/fake.rs",
-            "",
-            "crates/manifest/src/tests/other.rs",
-            "",
+            "both-cfg-rev",
+            &[(
+                "src/lib.rs",
+                "#[cfg(not(test))]\n#[cfg(test)]\nmod tests;\n",
+            )],
         ),
-        // a file name that merely contains the word tests
-        ("src/lib.rs", "", "src/tests_helper.rs", ""),
+        (
+            "extra-attr",
+            &[(
+                "src/lib.rs",
+                "#[cfg(test)]\n#[allow(dead_code)]\nmod tests;\n",
+            )],
+        ),
+        ("pub", &[("src/lib.rs", "#[cfg(test)]\npub mod tests;\n")]),
+        (
+            "pub-crate",
+            &[("src/lib.rs", "#[cfg(test)]\npub(crate) mod tests;\n")],
+        ),
+        // attribute of another item
+        (
+            "other-item",
+            &[("src/lib.rs", "#[cfg(test)]\nfn helper() {}\nmod tests;\n")],
+        ),
+        // inline module and nesting
+        (
+            "inline",
+            &[("src/lib.rs", "#[cfg(test)]\nmod tests {\n}\n")],
+        ),
+        (
+            "nested",
+            &[("src/lib.rs", "mod outer {\n#[cfg(test)]\nmod tests;\n}\n")],
+        ),
+        (
+            "nested-cfg-test-outer",
+            &[("src/lib.rs", "#[cfg(test)]\nmod outer {\nmod tests;\n}\n")],
+        ),
+        // macro token trees of every delimiter kind
+        (
+            "macro-rules",
+            &[(
+                "src/lib.rs",
+                "macro_rules! m {\n() => {\n#[cfg(test)]\nmod tests;\n};\n}\n",
+            )],
+        ),
+        (
+            "macro-paren",
+            &[("src/lib.rs", "swallow!(#[cfg(test)] mod tests;);\n")],
+        ),
+        (
+            "macro-square",
+            &[("src/lib.rs", "swallow![#[cfg(test)] mod tests;];\n")],
+        ),
+        (
+            "macro-brace",
+            &[("src/lib.rs", "swallow! { #[cfg(test)] mod tests; }\n")],
+        ),
+        // #[path] in every position
+        (
+            "path-after",
+            &[(
+                "src/lib.rs",
+                "#[cfg(test)]\n#[path = \"tests.rs\"]\nmod t;\n",
+            )],
+        ),
+        (
+            "path-before",
+            &[(
+                "src/lib.rs",
+                "#[path = \"tests.rs\"]\n#[cfg(test)]\nmod t;\n",
+            )],
+        ),
+        // unterminated attribute: doubt, no panic
+        (
+            "unterminated",
+            &[("src/lib.rs", "#[cfg(test)]\nmod tests;\n#[derive(")],
+        ),
+        (
+            "unterminated-hash-bracket",
+            &[("src/lib.rs", "#[cfg(test)]\nmod tests;\n#[")],
+        ),
         // declared name does not resolve to the claimant
         (
-            "src/lib.rs",
-            "#[cfg(test)]\nmod other;\n",
-            "src/tests.rs",
-            "",
+            "other-name",
+            &[("src/lib.rs", "#[cfg(test)]\nmod other;\n")],
         ),
+        // nobody declares it
+        ("orphan", &[("src/lib.rs", "")]),
     ];
-    for (parent, parent_body, claimant, claimant_body) in cases {
+    for (label, parents) in cases {
         let tmp = size_fixture(|root| {
-            if parent != claimant && !parent.is_empty() {
-                write_rust_with_body(root, parent, parent_body, 10);
+            for (path, body) in *parents {
+                write_rust_with_body(root, path, body, 10);
             }
-            write_rust_with_body(root, claimant, claimant_body, 2001);
+            write_rust_lines(root, "src/tests.rs", 2001);
         });
         let (_, violations) = check_size_tree(tmp.path());
-        assert_eq!(
-            violations,
-            vec![unlisted(claimant, 2001), hardcap(claimant, 2001)],
-            "{parent} claims {claimant}"
-        );
+        assert_eq!(violations, red("src/tests.rs", 2001), "{label}");
     }
 }
 
 #[test]
-fn twin_testclass_declaring_parent_stays_production() {
-    // The parent that declares a test module is itself production.
+fn twin_testclass_unterminated_attribute_yields_doubt() {
+    for text in ["#[", "#[cfg(test)]\nmod tests;\n#[derive(", "#![", "#[a[b]"] {
+        let (refs, doubt) = parse_mods_for_test(text);
+        assert!(doubt, "{text:?}");
+        assert!(refs.is_empty(), "{text:?}");
+    }
+}
+
+#[test]
+fn twin_testclass_path_include_from_test_module_stays_production() {
+    // src/big.rs is production-reachable and merely included by a test.
     let tmp = size_fixture(|root| {
-        write_rust_with_body(root, "src/lib.rs", "#[cfg(test)]\nmod tests;\n", 2001);
-        write_rust_lines(root, "src/tests.rs", 10);
+        write_rust_with_body(
+            root,
+            "src/lib.rs",
+            "mod big;\n#[cfg(test)]\nmod tests;\n",
+            10,
+        );
+        write_rust_with_body(root, "src/tests.rs", "#[path = \"big.rs\"]\nmod b;\n", 10);
+        write_rust_lines(root, "src/big.rs", 2001);
+    });
+    assert_eq!(check_size_tree(tmp.path()), (3, red("src/big.rs", 2001)));
+    // Included only through #[path]: still production.
+    let tmp = size_fixture(|root| {
+        write_rust_with_body(root, "src/lib.rs", "#[cfg(test)]\nmod tests;\n", 10);
+        write_rust_with_body(root, "src/tests.rs", "#[path = \"big.rs\"]\nmod b;\n", 10);
+        write_rust_lines(root, "src/big.rs", 2001);
+    });
+    assert_eq!(check_size_tree(tmp.path()), (3, red("src/big.rs", 2001)));
+}
+
+#[test]
+fn twin_testclass_integration_test_path_include_stays_production() {
+    let tmp = size_fixture(|root| {
+        write_rust_with_body(root, "src/lib.rs", "mod prod;\n", 10);
+        write_rust_with_body(
+            root,
+            "tests/claim.rs",
+            "#[path = \"../src/prod.rs\"]\nmod prod;\n",
+            10,
+        );
+        write_rust_lines(root, "src/prod.rs", 2001);
+    });
+    assert_eq!(check_size_tree(tmp.path()), (3, red("src/prod.rs", 2001)));
+}
+
+#[test]
+fn twin_testclass_file_reached_both_ways_is_production() {
+    // Production declaration of the same file next to a test one.
+    let cases: &[&str] = &[
+        "mod tests;\n#[cfg(test)]\nmod tests;\n",
+        "#[cfg(test)]\nmod tests;\nmod tests;\n",
+        "#[cfg(test)]\nmod tests;\n#[cfg(not(test))]\nmod tests;\n",
+        "#[cfg(test)]\nmod tests;\n#[path = \"tests.rs\"]\nmod again;\n",
+        "#[cfg(test)]\nmod tests;\nmacro_rules! m { () => { mod tests; } }\n",
+    ];
+    for body in cases {
+        let tmp = size_fixture(|root| {
+            write_rust_with_body(root, "src/lib.rs", body, 10);
+            write_rust_lines(root, "src/tests.rs", 2001);
+        });
+        assert_eq!(
+            check_size_tree(tmp.path()),
+            (2, red("src/tests.rs", 2001)),
+            "{body:?}"
+        );
+    }
+    // Reached from two parents: one test, one production.
+    let tmp = size_fixture(|root| {
+        write_rust_with_body(root, "src/lib.rs", "#[cfg(test)]\nmod x;\nmod a;\n", 10);
+        write_rust_with_body(
+            root,
+            "src/a.rs",
+            "#[cfg(test)]\n#[path = \"x.rs\"]\nmod y;\n",
+            10,
+        );
+        write_rust_lines(root, "src/x.rs", 2001);
+    });
+    assert_eq!(check_size_tree(tmp.path()), (3, red("src/x.rs", 2001)));
+}
+
+#[test]
+fn twin_testclass_descendant_declarations_follow_the_same_rule() {
+    // Child of a test file: negated cfg, path, visibility, macro and
+    // inline module declarations do not extend the class.
+    let cases: &[&str] = &[
+        "#[cfg(not(test))]\nmod child;\n",
+        "#[path = \"child.rs\"]\nmod c;\n",
+        "pub mod child;\n",
+        "m! { mod child; }\n",
+        "mod inline {\nmod child;\n}\n",
+    ];
+    for body in cases {
+        let tmp = size_fixture(|root| {
+            write_rust_with_body(root, "src/lib.rs", "#[cfg(test)]\nmod tests;\n", 10);
+            write_rust_with_body(root, "src/tests.rs", body, 10);
+            write_rust_lines(root, "src/tests/child.rs", 2001);
+            write_rust_lines(root, "src/child.rs", 2001);
+        });
+        let (_, violations) = check_size_tree(tmp.path());
+        let mut want = red("src/child.rs", 2001);
+        want.extend(red("src/tests/child.rs", 2001));
+        want.sort();
+        assert_eq!(violations, want, "{body:?}");
+    }
+}
+
+#[test]
+fn twin_testclass_nested_declaration_taints_deeper_same_name_files() {
+    // src/a.rs declares `inner { mod tests; }` (rustc: src/a/inner/tests.rs)
+    // while src/a/inner.rs plainly declares the same file with cfg(test).
+    let tmp = size_fixture(|root| {
+        write_rust_with_body(root, "src/lib.rs", "mod a;\n", 10);
+        write_rust_with_body(root, "src/a.rs", "mod inner {\nmod tests;\n}\n", 10);
+        write_rust_with_body(root, "src/a/inner.rs", "#[cfg(test)]\nmod tests;\n", 10);
+        write_rust_lines(root, "src/a/inner/tests.rs", 2001);
     });
     assert_eq!(
         check_size_tree(tmp.path()),
-        (
-            2,
-            vec![unlisted("src/lib.rs", 2001), hardcap("src/lib.rs", 2001)]
-        )
+        (4, red("src/a/inner/tests.rs", 2001))
     );
 }
 
 #[test]
-fn twin_testclass_existing_rows_keep_their_caps() {
-    // A B0 row and an exception row on a test file stay enforced.
+fn twin_testclass_declaring_parent_stays_production() {
+    let tmp = size_fixture(|root| {
+        write_rust_with_body(root, "src/lib.rs", "#[cfg(test)]\nmod tests;\n", 2001);
+        write_rust_lines(root, "src/tests.rs", 10);
+    });
+    assert_eq!(check_size_tree(tmp.path()), (2, red("src/lib.rs", 2001)));
+}
+
+#[test]
+fn twin_testclass_path_loaded_file_children_resolve_beside_it() {
+    // rustc: a file loaded through #[path] resolves plain children
+    // beside itself, not under a directory named after its stem.
+    let tmp = size_fixture(|root| {
+        write_rust_with_body(
+            root,
+            "src/main.rs",
+            "#[path = \"vendor/loaded.rs\"]\nmod loaded;\n",
+            10,
+        );
+        write_rust_with_body(
+            root,
+            "src/vendor/loaded.rs",
+            "#[cfg(test)]\nmod tests;\n",
+            10,
+        );
+        write_rust_lines(root, "src/vendor/tests.rs", 2001);
+        write_rust_lines(root, "src/vendor/loaded/tests.rs", 2001);
+    });
+    assert_eq!(
+        check_size_tree(tmp.path()),
+        (4, red("src/vendor/loaded/tests.rs", 2001))
+    );
+}
+
+#[test]
+fn twin_testclass_path_escaping_the_root_is_clamped_and_taints() {
+    // `../../src/x.rs` from src/lib.rs leaves the root; clamped, it
+    // aliases src/x.rs, so the second (non-plain) reference makes the
+    // file production instead of vanishing.
+    let tmp = size_fixture(|root| {
+        write_rust_with_body(
+            root,
+            "src/lib.rs",
+            "#[cfg(test)]\nmod x;\n#[cfg(test)]\n#[path = \"../../src/x.rs\"]\nmod y;\n",
+            10,
+        );
+        write_rust_lines(root, "src/x.rs", 2001);
+    });
+    assert_eq!(check_size_tree(tmp.path()), (2, red("src/x.rs", 2001)));
+}
+
+#[test]
+fn twin_testclass_existing_rows_keep_their_caps_and_stay_valid() {
     let tmp = fixture_root();
     let root = tmp.path();
     write_rust_lines(root, "tests/a.rs", 2500);
@@ -902,6 +1102,8 @@ fn twin_testclass_existing_rows_keep_their_caps() {
     write_b0_toml(root, &[("tests/a.rs", 2500)]);
     write_exception_row(root, "b0-b.toml", "tests/b.rs", 2500);
     commit_base(root);
+    // Unchanged: both rows valid, nothing stale, no single item needed.
+    assert_eq!(check_size_tree(root), (2, Vec::new()));
     write_rust_lines(root, "tests/a.rs", 2501);
     write_rust_lines(root, "tests/b.rs", 2501);
     stage_all(root);
@@ -922,26 +1124,77 @@ fn twin_testclass_existing_rows_keep_their_caps() {
         }),
         "{violations:?}"
     );
-    // A test file under the class limit needs no single-item field.
     assert!(
-        !violations
-            .iter()
-            .any(|violation| matches!(violation, SizeViolation::RowMissingField { .. })),
+        !violations.iter().any(|violation| matches!(
+            violation,
+            SizeViolation::Stale { .. } | SizeViolation::RowMissingField { .. }
+        )),
         "{violations:?}"
     );
 }
 
 #[test]
-fn twin_testclass_mod_decl_parser_units() {
-    let decls = mod_decls_for_test(
-        "#[cfg(test)]\n#[path = \"p.rs\"]\npub(in crate::x) mod a;\nmod b;\n#[cfg(test)]\nmod c {\n}\n#[cfg(test)]\nmod d;\n",
-    );
+fn twin_testclass_stale_threshold_stays_1000_for_test_files() {
+    // 1,000 lines: the row is stale (class target does not move it).
+    let tmp = fixture_root();
+    let root = tmp.path();
+    write_rust_lines(root, "tests/a.rs", 1000);
+    write_b0_toml(root, &[]);
+    write_exception_row(root, "b0-a.toml", "tests/a.rs", 1000);
+    commit_base(root);
     assert_eq!(
-        decls,
+        check_size_tree(root),
+        (
+            1,
+            vec![SizeViolation::Stale {
+                path: "tests/a.rs".to_owned()
+            }]
+        )
+    );
+    // 1,001 lines: the row is valid although the file needs none.
+    let tmp = fixture_root();
+    let root = tmp.path();
+    write_rust_lines(root, "tests/a.rs", 1001);
+    write_b0_toml(root, &[]);
+    write_exception_row(root, "b0-a.toml", "tests/a.rs", 1001);
+    commit_base(root);
+    assert_eq!(check_size_tree(root), (1, Vec::new()));
+}
+
+#[test]
+fn twin_testclass_single_item_limit_is_5000_for_test_files() {
+    for (lines, want_item_missing) in [(2001, false), (3001, false), (5000, false), (5001, true)] {
+        let tmp = fixture_root();
+        let root = tmp.path();
+        write_rust_lines(root, "tests/a.rs", lines);
+        write_b0_toml(root, &[]);
+        write_exception_row(root, "b0-a.toml", "tests/a.rs", lines);
+        commit_base(root);
+        let want = if want_item_missing {
+            vec![SizeViolation::RowMissingField {
+                row: "tests/a.rs".to_owned(),
+                field: "single_item".to_owned(),
+            }]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(check_size_tree(root), (1, want), "{lines}");
+    }
+}
+
+#[test]
+fn twin_testclass_parser_units() {
+    let (refs, doubt) = parse_mods_for_test(
+        "#![allow(x)]\n#[cfg(test)]\n#[path = \"p.rs\"]\npub(in crate::x) mod a;\nmod b;\n#[cfg(test)]\nmod c {\n}\n#[cfg(test)]\nmod d;\nfoo!(mod e;);\n",
+    );
+    assert!(!doubt);
+    assert_eq!(
+        refs,
         vec![
-            ("a".to_owned(), Some("p.rs".to_owned()), true),
-            ("b".to_owned(), None, false),
-            ("d".to_owned(), None, true),
+            ("a".to_owned(), Some("p.rs".to_owned()), "other", false),
+            ("b".to_owned(), None, "bare", false),
+            ("d".to_owned(), None, "cfg_test", false),
+            ("e".to_owned(), None, "other", true),
         ]
     );
 }

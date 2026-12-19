@@ -8,8 +8,9 @@
 //!   `git ls-files`) against `architecture/size-ratchet.toml` (B0
 //!   ceilings) and `architecture/size-exceptions.d/*.toml` (one row per
 //!   exception: path, max_lines cap, reason, planned fix, plus the
-//!   single item when the file is over 2,000 lines and not
-//!   legacy-not-split). Fails on an unreadable file, an over-limit
+//!   single item when the file is over its class limit, 2,000 lines or
+//!   5,000 for a test file, and not legacy-not-split; the test-file
+//!   class is fail closed, see `checks_size.rs`). Fails on an unreadable file, an over-limit
 //!   file with neither row, a file over its ceiling, a stale exception
 //!   row, duplicate rows, and rows above the fixed base named in
 //!   `architecture/size-base.txt` (raised B0 rows, new over-limit B0
@@ -152,8 +153,8 @@ enum SizeViolation {
         max: usize,
         base: Option<usize>,
     },
-    /// A file over 2,000 lines with no exception row and a missing or
-    /// base-mismatched B0 row.
+    /// A file over its class limit (2,000 lines, 5,000 for a test file)
+    /// with no exception row and a missing or base-mismatched B0 row.
     HardCap { path: String, lines: usize },
     /// A tracked in-scope file that cannot be read.
     Unreadable { path: String },

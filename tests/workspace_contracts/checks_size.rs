@@ -39,14 +39,48 @@ const TEST_SIZE_TARGET: usize = 3000;
 /// Hard limit of the test-file class (same row semantics as `SIZE_LIMIT`).
 const TEST_SIZE_LIMIT: usize = 5000;
 
-/// One `mod name;` declaration found at brace depth 0 of a file.
+/// What one attribute on a module declaration is, as far as the size
+/// class cares.
+#[derive(Debug, PartialEq, Eq, Clone)]
+enum Attr {
+    /// Exactly `#[cfg(test)]`.
+    CfgTest,
+    /// `#[path = "..."]`.
+    Path(String),
+    /// Anything else (including every other cfg predicate).
+    Other,
+}
+
+/// How a `mod name;` declaration reaches its file.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum RefKind {
+    /// Top level, no visibility, exactly `#[cfg(test)]`.
+    PlainCfgTest,
+    /// Top level, no visibility, no attribute.
+    PlainBare,
+    /// Anything else: `#[path]`, other attributes or cfgs, visibility,
+    /// inside an inline module, a macro or any other delimiter.
+    Other,
+}
+
+/// One `mod name;` found anywhere in a file.
 #[derive(Debug, PartialEq, Eq)]
-struct ModDecl {
+struct ModRef {
     name: String,
-    /// The value of a `#[path = "..."]` attribute on the declaration.
     path: Option<String>,
-    /// The declaration carries exactly the attribute `#[cfg(test)]`.
-    cfg_test: bool,
+    kind: RefKind,
+    /// Seen inside any delimiter pair (inline module, macro, block).
+    nested: bool,
+}
+
+/// Parse result of one file: the declarations plus a doubt flag set
+/// when the token stream could not be read to the end (an unterminated
+/// attribute). A doubtful file contributes no declarations at all, so
+/// nothing it names can become a test file through it.
+#[derive(Debug, PartialEq, Eq, Default)]
+struct ParsedMods {
+    refs: Vec<ModRef>,
+    doubt: bool,
 }
 
 /// Lexical tokens that matter for module declarations. Comments are
@@ -169,127 +203,134 @@ fn lex_string(chars: &[char], mut i: usize) -> (String, usize) {
     (value, i)
 }
 
-/// Every `mod name;` declaration at brace depth 0, with the attributes
-/// that matter (`#[cfg(test)]` exactly, `#[path = "..."]`). Declarations
-/// inside inline modules or blocks are ignored, so a file they would
-/// claim stays production (the conservative side).
-fn mod_decls(text: &str) -> Vec<ModDecl> {
+/// Index of the delimiter matching the opener at `open`, if any.
+fn matching(toks: &[Tok], open: usize) -> Option<usize> {
+    let mut nest = 0usize;
+    for (offset, tok) in toks[open..].iter().enumerate() {
+        match tok {
+            Tok::Punct('(' | '[' | '{') => nest += 1,
+            Tok::Punct(')' | ']' | '}') => {
+                nest = nest.checked_sub(1)?;
+                if nest == 0 {
+                    return Some(open + offset);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Every `mod name;` of a file with its attributes and nesting.
+/// Fail closed: only a top-level, visibility-free declaration carrying
+/// exactly `#[cfg(test)]` or nothing is a plain declaration; everything
+/// else (including macro token trees and inline modules) is `Other`.
+/// An attribute without its closing `]` marks the whole file doubtful
+/// and yields no declarations (no panic).
+fn parse_mods(text: &str) -> ParsedMods {
     let toks = lex(text);
-    let mut decls = Vec::new();
+    let mut out = ParsedMods::default();
     let mut depth = 0usize;
-    let mut cfg_test = false;
-    let mut path: Option<String> = None;
+    let mut attrs: Vec<Attr> = Vec::new();
+    let mut vis = false;
     let mut i = 0;
     while i < toks.len() {
         match &toks[i] {
-            Tok::Punct('{') => {
-                depth += 1;
-                cfg_test = false;
-                path = None;
-                i += 1;
-            }
-            Tok::Punct('}') => {
-                depth = depth.saturating_sub(1);
-                cfg_test = false;
-                path = None;
-                i += 1;
-            }
-            Tok::Punct('#') if depth == 0 && matches!(toks.get(i + 1), Some(Tok::Punct('['))) => {
-                let mut j = i + 2;
-                let mut nest = 1;
-                let start = j;
-                while j < toks.len() && nest > 0 {
-                    match toks[j] {
-                        Tok::Punct('[') => nest += 1,
-                        Tok::Punct(']') => nest -= 1,
-                        _ => {}
-                    }
-                    j += 1;
+            Tok::Punct('#') => {
+                let inner = matches!(toks.get(i + 1), Some(Tok::Punct('!')));
+                let open = i + 1 + usize::from(inner);
+                if !matches!(toks.get(open), Some(Tok::Punct('['))) {
+                    attrs.clear();
+                    vis = false;
+                    i += 1;
+                    continue;
                 }
-                let body = &toks[start..j.saturating_sub(1)];
-                if let [
-                    Tok::Ident(a),
-                    Tok::Punct('('),
-                    Tok::Ident(b),
-                    Tok::Punct(')'),
-                ] = body
-                    && a == "cfg"
-                    && b == "test"
-                {
-                    cfg_test = true;
-                } else if let [Tok::Ident(a), Tok::Punct('='), Tok::Str(value)] = body
-                    && a == "path"
-                {
-                    path = Some(value.clone());
+                let Some(close) = matching(&toks, open) else {
+                    return ParsedMods {
+                        refs: Vec::new(),
+                        doubt: true,
+                    };
+                };
+                if !inner {
+                    let body = &toks[open + 1..close];
+                    attrs.push(match body {
+                        [
+                            Tok::Ident(a),
+                            Tok::Punct('('),
+                            Tok::Ident(b),
+                            Tok::Punct(')'),
+                        ] if a == "cfg" && b == "test" => Attr::CfgTest,
+                        [Tok::Ident(a), Tok::Punct('='), Tok::Str(value)] if a == "path" => {
+                            Attr::Path(value.clone())
+                        }
+                        _ => Attr::Other,
+                    });
                 }
-                i = j;
+                i = close + 1;
             }
-            Tok::Ident(word) if depth == 0 && word == "mod" => {
+            Tok::Ident(word) if word == "pub" => {
+                vis = true;
+                i += 1;
+                if matches!(toks.get(i), Some(Tok::Punct('(')))
+                    && let Some(close) = matching(&toks, i)
+                {
+                    i = close + 1;
+                }
+            }
+            Tok::Ident(word) if word == "mod" => {
                 if let (Some(Tok::Ident(name)), Some(Tok::Punct(';'))) =
                     (toks.get(i + 1), toks.get(i + 2))
                 {
-                    decls.push(ModDecl {
-                        name: name.clone(),
-                        path: path.take(),
-                        cfg_test,
+                    let plain = depth == 0 && !vis;
+                    let kind = match attrs.as_slice() {
+                        [Attr::CfgTest] if plain => RefKind::PlainCfgTest,
+                        [] if plain => RefKind::PlainBare,
+                        _ => RefKind::Other,
+                    };
+                    let path = attrs.iter().rev().find_map(|attr| match attr {
+                        Attr::Path(value) => Some(value.clone()),
+                        _ => None,
                     });
-                }
-                cfg_test = false;
-                path = None;
-                i += 1;
-            }
-            // `pub` / `pub(...)` between the attributes and `mod` keeps them.
-            Tok::Ident(word) if word == "pub" => {
-                i += 1;
-                if matches!(toks.get(i), Some(Tok::Punct('('))) {
-                    while i < toks.len() && toks[i] != Tok::Punct(')') {
-                        i += 1;
-                    }
+                    out.refs.push(ModRef {
+                        name: name.clone(),
+                        path,
+                        kind,
+                        nested: depth > 0,
+                    });
+                    i += 3;
+                } else {
                     i += 1;
                 }
+                attrs.clear();
+                vis = false;
+            }
+            Tok::Punct('(' | '[' | '{') => {
+                depth += 1;
+                attrs.clear();
+                vis = false;
+                i += 1;
+            }
+            Tok::Punct(')' | ']' | '}') => {
+                depth = depth.saturating_sub(1);
+                attrs.clear();
+                vis = false;
+                i += 1;
             }
             _ => {
-                cfg_test = false;
-                path = None;
+                attrs.clear();
+                vis = false;
                 i += 1;
             }
         }
     }
-    decls
+    out
 }
 
-/// Files that a module declaration of `parent` can name: with a
-/// `#[path]` attribute, relative to the parent's directory; otherwise
-/// `name.rs` or `name/mod.rs` under the parent's module directory
-/// (the parent's own directory for crate roots and `mod.rs`, a
-/// directory named after the file otherwise).
-fn decl_targets(parent: &str, decl: &ModDecl) -> Vec<String> {
-    let (dir, file) = parent.rsplit_once('/').unwrap_or(("", parent));
-    let join = |base: &str, rest: &str| {
-        if base.is_empty() {
-            rest.to_owned()
-        } else {
-            format!("{base}/{rest}")
-        }
-    };
-    if let Some(path) = &decl.path {
-        return vec![normalize(&join(dir, path))];
-    }
-    let is_root = matches!(file, "mod.rs" | "lib.rs" | "main.rs" | "build.rs")
-        || dir == "src/bin"
-        || dir.ends_with("/src/bin");
-    let base = if is_root {
-        dir.to_owned()
-    } else {
-        join(dir, file.strip_suffix(".rs").unwrap_or(file))
-    };
-    vec![
-        normalize(&join(&base, &format!("{}.rs", decl.name))),
-        normalize(&join(&base, &format!("{}/mod.rs", decl.name))),
-    ]
-}
-
-/// Collapse `.` and `..` segments lexically.
+/// Lexical normalization. A path that leaves the repository root
+/// (leading `..`) or is absolute is clamped at the root instead of
+/// refused: the result can then only alias a tracked file, which makes
+/// that file production when the reference is not a plain one (fail
+/// closed).
 fn normalize(path: &str) -> String {
     let mut parts: Vec<&str> = Vec::new();
     for part in path.split('/') {
@@ -304,57 +345,132 @@ fn normalize(path: &str) -> String {
     parts.join("/")
 }
 
-/// Under a `tests/` directory of the workspace root or of a workspace
-/// crate (`crates/<name>/tests/`): an integration-test tree.
-fn in_tests_dir(path: &str) -> bool {
-    if path.starts_with("tests/") {
-        return true;
+fn join_dir(dir: &str, rest: &str) -> String {
+    if dir.is_empty() {
+        rest.to_owned()
+    } else {
+        format!("{dir}/{rest}")
     }
-    let mut parts = path.split('/');
-    parts.next() == Some("crates") && parts.next().is_some() && parts.next() == Some("tests")
+}
+
+/// The directory in which `parent`'s plain children live (rustc): the
+/// file's own directory for crate roots, `mod.rs` files and files loaded
+/// through `#[path]`; a directory named after the file otherwise.
+fn child_base(parent: &str, path_loaded: &BTreeSet<String>) -> String {
+    let (dir, file) = parent.rsplit_once('/').unwrap_or(("", parent));
+    let is_root = matches!(file, "mod.rs" | "lib.rs" | "main.rs" | "build.rs")
+        || dir == "src/bin"
+        || dir.ends_with("/src/bin");
+    if is_root || path_loaded.contains(parent) {
+        dir.to_owned()
+    } else {
+        join_dir(dir, file.strip_suffix(".rs").unwrap_or(file))
+    }
+}
+
+/// Tracked files a declaration of `parent` can name. A nested
+/// declaration (inline module, macro, block) cannot be resolved
+/// exactly, so it names every tracked file below the parent's child
+/// directory with a matching name: used only to refuse test status.
+fn ref_targets(
+    parent: &str,
+    decl: &ModRef,
+    path_loaded: &BTreeSet<String>,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> BTreeSet<String> {
+    let dir = parent.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let mut out = BTreeSet::new();
+    if let Some(path) = &decl.path {
+        out.insert(normalize(&join_dir(dir, path)));
+    } else {
+        let base = child_base(parent, path_loaded);
+        out.insert(join_dir(&base, &format!("{}.rs", decl.name)));
+        out.insert(join_dir(&base, &format!("{}/mod.rs", decl.name)));
+        if decl.nested {
+            let prefix = format!("{base}/");
+            let tails = [
+                format!("/{}.rs", decl.name),
+                format!("/{}/mod.rs", decl.name),
+            ];
+            for file in files.keys() {
+                if file.starts_with(&prefix) && tails.iter().any(|tail| file.ends_with(tail)) {
+                    out.insert(file.clone());
+                }
+            }
+        }
+    }
+    out.retain(|target| files.contains_key(target));
+    out
+}
+
+/// A `tests` directory of a workspace crate (any depth, nested crates
+/// included): a component `tests` with no `src` component before it.
+fn in_tests_dir(path: &str) -> bool {
+    let mut parts: Vec<&str> = path.split('/').collect();
+    parts.pop();
+    for part in parts {
+        match part {
+            "src" => return false,
+            "tests" => return true,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The test-file class over the tracked in-scope `.rs` files
-/// (`path -> bytes`). A file is a test file when it
-/// 1. lives under `tests/` (root or `crates/<name>/tests/`), or
-/// 2. is declared by `#[cfg(test)] mod name;` (optionally with a
-///    `#[path]`) in any tracked file, or
-/// 3. is declared by any `mod name;` in a test file (descendants).
+/// (`path -> bytes`), fail closed. A file is a test file only if
+/// 1. it lives under a `tests/` directory of a workspace crate with no
+///    `src` component before it; or
+/// 2. it is reached by at least one declaration and EVERY declaration
+///    that reaches it is either a plain `#[cfg(test)] mod name;`, or a
+///    plain `mod name;` of a file that is itself a test file.
 ///
-/// A file that merely contains `#[cfg(test)]` text, an inline
-/// `#[cfg(test)] mod x { .. }`, or sits in a directory named like a test
-/// directory elsewhere stays production.
+/// Anything else is production: a `#[path]` include, a macro or inline
+/// context, a combined or negated cfg, visibility, an extra attribute,
+/// a second declaration from production code (production wins), a file
+/// nobody declares, and every doubtful parse.
 fn test_file_class(files: &BTreeMap<String, Vec<u8>>) -> BTreeSet<String> {
-    let decls: BTreeMap<&String, Vec<ModDecl>> = files
+    let parsed: BTreeMap<&String, ParsedMods> = files
         .iter()
-        .map(|(path, bytes)| (path, mod_decls(&String::from_utf8_lossy(bytes))))
+        .map(|(path, bytes)| (path, parse_mods(&String::from_utf8_lossy(bytes))))
         .collect();
+    // Files loaded through #[path] resolve their children beside them.
+    let no_loaded = BTreeSet::new();
+    let mut path_loaded = BTreeSet::new();
+    for (parent, parsed) in &parsed {
+        for decl in parsed.refs.iter().filter(|decl| decl.path.is_some()) {
+            path_loaded.extend(ref_targets(parent, decl, &no_loaded, files));
+        }
+    }
+    // target -> (parent, kind) of every declaration reaching it.
+    let mut reached: BTreeMap<String, Vec<(&String, RefKind)>> = BTreeMap::new();
+    for (parent, parsed) in &parsed {
+        for decl in &parsed.refs {
+            for target in ref_targets(parent, decl, &path_loaded, files) {
+                reached.entry(target).or_default().push((parent, decl.kind));
+            }
+        }
+    }
     let mut tests: BTreeSet<String> = files
         .keys()
         .filter(|path| in_tests_dir(path))
         .cloned()
         .collect();
-    for (parent, list) in &decls {
-        for decl in list.iter().filter(|decl| decl.cfg_test) {
-            for target in decl_targets(parent, decl) {
-                if files.contains_key(&target) {
-                    tests.insert(target);
-                }
-            }
-        }
-    }
     loop {
         let mut grew = false;
-        for (parent, list) in &decls {
-            if !tests.contains(*parent) {
+        for (target, refs) in &reached {
+            if tests.contains(target) {
                 continue;
             }
-            for decl in list {
-                for target in decl_targets(parent, decl) {
-                    if files.contains_key(&target) && tests.insert(target) {
-                        grew = true;
-                    }
-                }
+            let all_test = refs.iter().all(|(parent, kind)| match kind {
+                RefKind::PlainCfgTest => true,
+                RefKind::PlainBare => tests.contains(*parent),
+                RefKind::Other => false,
+            });
+            if all_test {
+                tests.insert(target.clone());
+                grew = true;
             }
         }
         if !grew {
@@ -904,10 +1020,24 @@ pub(super) fn check_size_tree(root: &Path) -> (usize, Vec<SizeViolation>) {
     (measured.len(), violations)
 }
 
-/// `(name, path, cfg_test)` triples of `mod_decls`, for parser twins.
-pub(super) fn mod_decls_for_test(text: &str) -> Vec<(String, Option<String>, bool)> {
-    mod_decls(text)
+/// `(name, path, kind, nested)` of one declaration.
+pub(super) type ModRefRow = (String, Option<String>, &'static str, bool);
+
+/// `(name, path, kind, nested)` of every declaration plus the doubt
+/// flag, for parser twins.
+pub(super) fn parse_mods_for_test(text: &str) -> (Vec<ModRefRow>, bool) {
+    let parsed = parse_mods(text);
+    let refs = parsed
+        .refs
         .into_iter()
-        .map(|decl| (decl.name, decl.path, decl.cfg_test))
-        .collect()
+        .map(|decl| {
+            let kind = match decl.kind {
+                RefKind::PlainCfgTest => "cfg_test",
+                RefKind::PlainBare => "bare",
+                RefKind::Other => "other",
+            };
+            (decl.name, decl.path, kind, decl.nested)
+        })
+        .collect();
+    (refs, parsed.doubt)
 }

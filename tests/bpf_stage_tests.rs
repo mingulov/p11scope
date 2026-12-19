@@ -7,9 +7,9 @@
 //! mode refusal, symlinked components, source symlinks, staged-content
 //! tampering, concurrent writers, crash-leftover cleanup, the private
 //! root override, and the remap derivation. The foreign-owner case that
-//! no unprivileged test can fabricate runs through a user namespace
-//! (`unshare -Ur`, skipped loudly where unavailable) plus a
-//! same-process identity simulation.
+//! needs a genuinely distinct UID in the runtime user namespace; the
+//! live fixture reports a skip when its mapping preserves ownership.
+//! A same-process identity simulation always exercises the refusal.
 #[path = "../build_support/bpf_stage.rs"]
 mod bpf_stage;
 
@@ -404,9 +404,9 @@ fn missing_crate_is_refused() {
 }
 
 /// Identity probe with two modes. Without `BPF_STAGE_PROBE_ROOT` this
-/// is the positive control: our own root verifies. Under `unshare -Ur`
-/// the driver sets the root to a directory owned by the outer uid, and
-/// the same call must refuse (the foreign-owner end-to-end case).
+/// is the positive control: our own root verifies. The namespace
+/// driver supplies a root only after verifying that its observed owner
+/// differs from the child EUID.
 #[test]
 fn verified_chain_identity_modes() {
     match std::env::var_os("BPF_STAGE_PROBE_ROOT") {
@@ -443,16 +443,31 @@ fn userns_foreign_owner_refused() {
     std::fs::create_dir_all(&root).expect("create outer-owned root");
     let exe = std::env::current_exe().expect("test binary path");
     let output = std::process::Command::new("unshare")
-        .args(["-Ur"])
+        .args([
+            "-Ur",
+            "sh",
+            "-c",
+            r#"owner=$(stat -c %u -- "$1") && self=$(id -u) || exit 1
+               [ "$owner" != "$self" ] || exit 77
+               shift
+               exec "$@""#,
+            "bpf-stage-owner-probe",
+        ])
+        .arg(&root)
         .arg(&exe)
-        .args(["--exact", "verified_chain_identity_modes"])
+        .args(["--exact", "verified_chain_identity_modes", "--nocapture"])
         .env("BPF_STAGE_PROBE_ROOT", &root)
         .output()
         .expect("run probe under userns");
+    if output.status.code() == Some(77) {
+        eprintln!("SKIP userns_foreign_owner_refused: root owner maps to the child EUID");
+        return;
+    }
     assert!(
         output.status.success(),
-        "probe must refuse the foreign-owned root: {}",
-        String::from_utf8_lossy(&output.stderr)
+        "probe must refuse a distinct foreign owner: {}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
     );
 }
 

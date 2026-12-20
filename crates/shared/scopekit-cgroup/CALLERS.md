@@ -1,10 +1,14 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> -->
-# In-app callers (beside crate; none of these call the crate yet)
+# Cgroup callers and frozen in-app caller map
 
-Base `656260c35`. The crate is a beside build: every entry below still
-calls the in-app copy. The swap lane for 82-Y4 repoints these seams;
-this table tells it where.
+The membership parser is now live in the application. Only its grammar and
+typed results moved. Reads, acquisition, the inventory walk, and the
+systemd and Podman label decisions remain with their current app owners.
+
+The rows below describe base `656260c35` and remain pinned to that base.
+They retain the exact historical reverse census; they do not assert that
+the listed base call sites still use their original bindings.
 
 ## How to read the fence
 

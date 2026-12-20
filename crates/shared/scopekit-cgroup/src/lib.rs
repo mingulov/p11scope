@@ -5,8 +5,9 @@
 //! Build-beside port of the observer's two cgroup owners at base
 //! `656260c35` (`src/scope/inventory_cgroup.rs`, `src/process/cgroup_context.rs`
 //! with its engine `src/caller_metadata/acquisition.rs` and membership parser
-//! `src/caller_metadata.rs`). No callers yet: the application keeps using its
-//! in-app copies until the later switch-over. See `README.md` for the layout,
+//! `src/caller_metadata.rs`). Membership parsing is live in the app; the
+//! inventory walk and retained endpoint engine still use their in-app
+//! owners. See `README.md` for the layout,
 //! `DIFFS.md` for every deliberate per-difference choice, and `ORACLE.md` for
 //! the differential method.
 

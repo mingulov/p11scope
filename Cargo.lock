@@ -609,6 +609,7 @@ dependencies = [
  "pkcs11-module",
  "pkcs11-types",
  "proc-macro2",
+ "scopekit-cgroup",
  "scopekit-procfs",
  "serde",
  "serde_json",

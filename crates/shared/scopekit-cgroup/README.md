@@ -9,9 +9,11 @@ walk) together with the retained endpoint family
 `src/caller_metadata/acquisition.rs` engine,
 `src/process/cgroup_context.rs` backend).
 
-This crate takes no app callers in this lane: it is a behavioral
-reproduction proved against the in-app copies, ready for the
-82-Y4 swap lane to repoint the seams listed in `CALLERS.md`.
+The application now uses this crate's membership grammar for its display
+hints and for the shared path and ID checks in its workload labels. The
+cgroup walk and retained acquisition engines still have their in-app
+owners. The frozen corpus and caller map remain comparisons with the
+original implementation, not evidence that these other engines switched.
 
 - `DIFFS.md` — every difference between the two cgroup owners
   and this crate's deliberate behavior per difference.

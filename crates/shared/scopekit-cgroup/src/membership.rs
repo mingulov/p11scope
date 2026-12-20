@@ -214,7 +214,10 @@ fn valid_controller_list(controllers: &[u8]) -> bool {
         })
 }
 
-fn validate_path(path: &[u8]) -> Result<Vec<&[u8]>, ParseReason> {
+/// Validate an absolute cgroup path and borrow its components from the
+/// caller's input. No bytes are copied into new strings. The application
+/// uses the same component limits and escape grammar for systemd labels.
+pub fn validate_path(path: &[u8]) -> Result<Vec<&[u8]>, ParseReason> {
     if !path.starts_with(b"/") || path.is_empty() {
         return Err(ParseReason::Malformed);
     }
@@ -477,7 +480,8 @@ fn parse_systemd_pod_component(
     parse_pod_uid(&normalized)
 }
 
-fn parse_container_id(bytes: &[u8]) -> Option<ContainerId> {
+/// Canonicalize one exact 64-digit ASCII container identifier.
+pub fn parse_container_id(bytes: &[u8]) -> Option<ContainerId> {
     if bytes.len() != 64 || !bytes.iter().all(u8::is_ascii_hexdigit) {
         return None;
     }
@@ -503,4 +507,22 @@ fn parse_pod_uid(bytes: &[u8]) -> Option<PodUid> {
         *out = byte.to_ascii_lowercase();
     }
     Some(PodUid(uid))
+}
+
+/// Component index of the shared parser's chosen container: the
+/// id-bearing component (`end - 1`) of the innermost exact candidate
+/// matching its hint, re-derived with the same candidate collection
+/// the membership parser walked. A substring search would also match
+/// an unrelated child unit or an inner libpod component repeating
+/// the id and misplace the nesting comparison. `None` when no exact
+/// candidate matches, in which case the caller falls back to the raw
+/// path rather than asserting an ordering it cannot place.
+pub fn shared_container_index(path: &str, hint: ContainerHint) -> Option<usize> {
+    let components: Vec<&[u8]> = path.split('/').map(str::as_bytes).collect();
+    let (containers, _) = collect_candidates(&components);
+    containers
+        .iter()
+        .filter(|candidate| candidate.hint.id == hint.id && candidate.hint.runtime == hint.runtime)
+        .max_by_key(|candidate| candidate.end)
+        .map(|candidate| candidate.end - 1)
 }

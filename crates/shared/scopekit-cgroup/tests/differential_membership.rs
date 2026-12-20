@@ -12,7 +12,10 @@
 #[path = "support/codec.rs"]
 mod codec;
 
-use scopekit_cgroup::membership::{CgroupMembership, parse_cgroup_membership};
+use scopekit_cgroup::membership::{
+    CgroupMembership, ParseReason, parse_cgroup_membership, parse_container_id,
+    shared_container_index, validate_path,
+};
 
 fn fmt_membership(membership: CgroupMembership) -> String {
     let container = membership.container.map_or("-".to_owned(), |hint| {
@@ -53,4 +56,48 @@ fn membership_corpus_replays_oracle_outcomes() {
         replayed += 1;
     }
     assert_eq!(replayed, 59, "every corpus vector must replay");
+}
+
+#[test]
+fn shared_path_validation_keeps_the_existing_application_input_shape() {
+    assert_eq!(
+        validate_path(b"/user.slice/user@1000.service/app.slice"),
+        Ok(vec![
+            b"user.slice".as_slice(),
+            b"user@1000.service",
+            b"app.slice"
+        ])
+    );
+    assert_eq!(validate_path(b"/a//b"), Err(ParseReason::Malformed));
+    assert_eq!(validate_path(b"/a/../b"), Err(ParseReason::Malformed));
+    assert_eq!(
+        validate_path(b"/a/child\\xQ0.scope"),
+        Err(ParseReason::MalformedEscape)
+    );
+    assert_eq!(
+        validate_path(b"/a/child\\x20.scope"),
+        Ok(vec![b"a".as_slice(), b"child\\x20.scope"])
+    );
+}
+
+#[test]
+fn shared_container_position_does_not_confuse_labels_with_matching_ids() {
+    let uppercase = "AB".repeat(32);
+    let id = parse_container_id(uppercase.as_bytes()).expect("full ASCII ID");
+    assert_eq!(id.as_str(), "ab".repeat(32));
+    assert_eq!(parse_container_id(&uppercase.as_bytes()[..63]), None);
+
+    let path = format!("docker/{uppercase}/libpod-{uppercase}.scope/workload-{uppercase}.service");
+    let parsed = parse_cgroup_membership(format!("0::/{path}\n").as_bytes());
+    let hint = parsed.container.expect("known Docker hint");
+    assert_eq!(hint.id, id);
+    assert_eq!(shared_container_index(&path, hint), Some(1));
+    assert_eq!(
+        shared_container_index(&format!("libpod-{uppercase}.scope"), hint),
+        None
+    );
+    assert_eq!(
+        shared_container_index(&format!("docker/{uppercase}/docker/{uppercase}"), hint),
+        Some(3)
+    );
 }

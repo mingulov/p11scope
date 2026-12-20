@@ -124,6 +124,11 @@ kind = "normal"
 
 [[edge]]
 from = "p11scope"
+to = "scopekit-cgroup"
+kind = "normal"
+
+[[edge]]
+from = "p11scope"
 to = "scopekit-procfs"
 kind = "normal"
 

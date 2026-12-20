@@ -5,16 +5,39 @@
 use super::*;
 
 impl CallerRegistry {
+    /// Record a caller's first positively observed call instant for the
+    /// demand-admission shield: only demand admission sets this, once
+    /// the caller binds on its first call. Re-recording keeps the
+    /// earliest instant (first wins); the shield compares, never clears.
+    pub(crate) fn shield_caller(&mut self, caller: CallerId, first_call_ns: u64) {
+        self.demand_shield
+            .entry(caller)
+            .and_modify(|kept| *kept = (*kept).min(first_call_ns))
+            .or_insert(first_call_ns);
+    }
+
     /// Stage one module-absence observation: a pass over the live caller
     /// did not show the module. Only a complete scan ends the edge; an
-    /// incomplete one marks it uncertain.
+    /// incomplete one marks it uncertain. `catalog_start_ns` is the
+    /// collection launch instant behind this observation, if measured:
+    /// a launch strictly before the caller's shielded first call cannot
+    /// prove the absence (the scan may predate the mapping), so the
+    /// note is skipped, not downgraded. `None` keeps old behavior.
     pub(crate) fn note_module_absent(
         &mut self,
         caller: CallerId,
         module: ModuleId,
         complete_scan: bool,
         at_ns: u64,
+        catalog_start_ns: Option<u64>,
     ) {
+        if let (Some(start), Some(first)) =
+            (catalog_start_ns, self.demand_shield.get(&caller).copied())
+        {
+            if start < first {
+                return;
+            }
+        }
         self.staged.push(Mutation::NoteModuleAbsent {
             caller,
             module,

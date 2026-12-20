@@ -149,7 +149,7 @@ pub(super) fn retirement_loss_and_unload_never_erase_witnessed_use() {
     registry.note_witness(CallerId(0), &keys[0], 140);
     registry.publish();
     let b = registry.module_id_for(&keys[1]).unwrap();
-    registry.note_module_absent(CallerId(0), b, true, 150);
+    registry.note_module_absent(CallerId(0), b, true, 150, None);
     registry.note_capture_loss("EVENTS ring lost 4 records".into());
     registry.note_health_regression("USAGE_EVIDENCE rose", 158, 158);
     registry.retire_caller(CallerId(0), "process exited".into(), 160);
@@ -713,7 +713,7 @@ pub(super) fn a_witness_before_a_complete_absence_unload_survives_it() {
     registry.note_witness(CallerId(0), &keys[0], 140);
     registry.publish();
     let id = registry.module_id_for(&keys[0]).unwrap();
-    registry.note_module_absent(CallerId(0), id, true, 150);
+    registry.note_module_absent(CallerId(0), id, true, 150, None);
     registry.publish();
     assert_eq!(
         registry.module(id).unwrap().lifecycle,

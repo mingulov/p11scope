@@ -12,7 +12,7 @@ pub(super) fn complete_absence_unloads_and_reload_recovers_with_history() {
     registry.note_mapping(CallerId(0), 50, info.clone(), 100);
     registry.publish();
     let id = registry.module_id_for(&key).unwrap();
-    registry.note_module_absent(CallerId(0), id, true, 200);
+    registry.note_module_absent(CallerId(0), id, true, 200, None);
     registry.publish();
     let edge = registry.edge(CallerId(0), id).unwrap();
     assert_eq!(edge.mapping, MappingState::Ended);
@@ -63,7 +63,7 @@ pub(super) fn incomplete_absence_then_retire_reads_unknown_never_unloaded() {
     registry.note_mapping(CallerId(0), 50, info, 100);
     registry.publish();
     let id = registry.module_id_for(&key).unwrap();
-    registry.note_module_absent(CallerId(0), id, false, 200);
+    registry.note_module_absent(CallerId(0), id, false, 200, None);
     registry.publish();
     assert_eq!(
         registry.edge(CallerId(0), id).unwrap().mapping,
@@ -202,5 +202,121 @@ pub(super) fn partial_attach_reads_no_use_since_for_the_attached_module_only() {
             .any(|gap| gap.subject == "coverage for an unadmitted module"),
         "{:?}",
         registry.gaps()
+    );
+}
+
+/// A catalog whose collection started before the caller's first
+/// observed call carries no absence verdict: the scan may predate
+/// the mapping. The edge stays mapped, no unload is observed.
+#[test]
+pub(super) fn shield_skips_absence_from_catalog_older_than_first_call() {
+    let mut registry = registry();
+    let info = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+    let key = info.key.clone();
+    registry.note_mapping(CallerId(0), 50, info, 100);
+    registry.publish();
+    let id = registry.module_id_for(&key).unwrap();
+    registry.shield_caller(CallerId(0), 150);
+    registry.note_module_absent(CallerId(0), id, true, 200, Some(100));
+    registry.publish();
+    let edge = registry.edge(CallerId(0), id).unwrap();
+    assert_eq!(edge.mapping, MappingState::Mapped);
+    assert_eq!(edge.mapping_interruptions, 0);
+    assert!(!registry.module(id).unwrap().unloaded_observed);
+}
+
+/// A catalog that started after the first call is authoritative:
+/// its absence ends the edge exactly as without the shield.
+#[test]
+pub(super) fn shield_records_absence_from_catalog_newer_than_first_call() {
+    let mut registry = registry();
+    let info = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+    let key = info.key.clone();
+    registry.note_mapping(CallerId(0), 50, info, 100);
+    registry.publish();
+    let id = registry.module_id_for(&key).unwrap();
+    registry.shield_caller(CallerId(0), 150);
+    registry.note_module_absent(CallerId(0), id, true, 300, Some(200));
+    registry.publish();
+    let edge = registry.edge(CallerId(0), id).unwrap();
+    assert_eq!(edge.mapping, MappingState::Ended);
+    assert!(registry.module(id).unwrap().unloaded_observed);
+}
+
+/// Boundary: a launch at exactly the first-call instant is not
+/// strictly before it, so the absence records.
+#[test]
+pub(super) fn shield_boundary_equal_start_records() {
+    let mut registry = registry();
+    let info = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+    let key = info.key.clone();
+    registry.note_mapping(CallerId(0), 50, info, 100);
+    registry.publish();
+    let id = registry.module_id_for(&key).unwrap();
+    registry.shield_caller(CallerId(0), 150);
+    registry.note_module_absent(CallerId(0), id, true, 200, Some(150));
+    registry.publish();
+    assert_eq!(
+        registry.edge(CallerId(0), id).unwrap().mapping,
+        MappingState::Ended
+    );
+}
+
+/// An unmeasured catalog (no launch stamp) keeps old behavior even
+/// for a shielded caller: the absence records.
+#[test]
+pub(super) fn shield_unmeasured_catalog_records() {
+    let mut registry = registry();
+    let info = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+    let key = info.key.clone();
+    registry.note_mapping(CallerId(0), 50, info, 100);
+    registry.publish();
+    let id = registry.module_id_for(&key).unwrap();
+    registry.shield_caller(CallerId(0), 150);
+    registry.note_module_absent(CallerId(0), id, true, 200, None);
+    registry.publish();
+    assert_eq!(
+        registry.edge(CallerId(0), id).unwrap().mapping,
+        MappingState::Ended
+    );
+}
+
+/// Re-recording keeps the earliest instant: shield(150) then
+/// shield(200) still shields against 160 only if 160 < 150 —
+/// it does not, so the absence records. Last-wins would skip.
+#[test]
+pub(super) fn shield_keeps_earliest_first_call() {
+    let mut registry = registry();
+    let info = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+    let key = info.key.clone();
+    registry.note_mapping(CallerId(0), 50, info, 100);
+    registry.publish();
+    let id = registry.module_id_for(&key).unwrap();
+    registry.shield_caller(CallerId(0), 150);
+    registry.shield_caller(CallerId(0), 200);
+    registry.note_module_absent(CallerId(0), id, true, 200, Some(160));
+    registry.publish();
+    assert_eq!(
+        registry.edge(CallerId(0), id).unwrap().mapping,
+        MappingState::Ended
+    );
+}
+
+/// The shield is per-caller: shielding another caller changes
+/// nothing for this one's absence.
+#[test]
+pub(super) fn shield_other_caller_unshielded() {
+    let mut registry = registry();
+    let info = module_info("/lib/a.so", 11, AdmissionState::Admitted);
+    let key = info.key.clone();
+    registry.note_mapping(CallerId(0), 50, info, 100);
+    registry.publish();
+    let id = registry.module_id_for(&key).unwrap();
+    registry.shield_caller(CallerId(1), 300);
+    registry.note_module_absent(CallerId(0), id, true, 200, Some(100));
+    registry.publish();
+    assert_eq!(
+        registry.edge(CallerId(0), id).unwrap().mapping,
+        MappingState::Ended
     );
 }

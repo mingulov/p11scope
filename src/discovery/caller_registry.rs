@@ -285,6 +285,13 @@ pub(crate) struct CallerRegistry {
     modules: BTreeMap<ModuleId, ModuleRecord>,
     modules_by_key: BTreeMap<ModuleKey, ModuleId>,
     edges: BTreeMap<(CallerId, ModuleId), EdgeRecord>,
+    /// Demand-admission shield: caller to the monotonic instant of its
+    /// first positively observed call. A catalog whose collection
+    /// started strictly before that instant carries no absence verdict
+    /// for the caller (Fable 5.4). CallerIds are never reused, so the
+    /// entries are permanent facts and the comparison self-expires;
+    /// bounded by the caller cap like `callers`.
+    demand_shield: BTreeMap<CallerId, u64>,
     gaps: Vec<RegistryGap>,
     /// Parallel to `gaps`: how many times each retained gap was recorded
     /// this run (>= 1).

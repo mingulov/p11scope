@@ -1163,8 +1163,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .module(edge.0)
                 .is_some_and(|module| committed.contains(&module.key));
             if !shown {
+                // Native commits carry no collection launch stamp (native
+                // scope, not --system): unmeasured, old absence behavior.
                 self.registry
-                    .note_module_absent(caller, edge.0, commit.complete, now_ns);
+                    .note_module_absent(caller, edge.0, commit.complete, now_ns, None);
                 if !commit.complete {
                     self.tail_uncertain.insert(caller);
                 }

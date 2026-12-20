@@ -3874,7 +3874,7 @@ fn instance_s1_mapping_and_caller_retirement_bound_current_authority() {
     let module = h.coordinator().registry().module_id_for(&m).unwrap();
     h.coordinator_mut()
         .registry_mut()
-        .note_module_absent(c, module, false, 110);
+        .note_module_absent(c, module, false, 110, None);
     h.commit();
     let row = h
         .coordinator()
@@ -3890,7 +3890,7 @@ fn instance_s1_mapping_and_caller_retirement_bound_current_authority() {
     );
     h.coordinator_mut()
         .registry_mut()
-        .note_module_absent(c, module, true, 120);
+        .note_module_absent(c, module, true, 120, None);
     h.commit();
     assert_eq!(
         h.coordinator().registry().instances().next().unwrap().state,
@@ -4742,7 +4742,7 @@ fn instance_physical_gap_trace(recover: bool) {
     let module = h.coordinator().registry().module_id_for(&m).unwrap();
     h.coordinator_mut()
         .registry_mut()
-        .note_module_absent(c, module, false, 110);
+        .note_module_absent(c, module, false, 110, None);
     h.coordinator_mut().registry_mut().note_mapping(
         c,
         9000,

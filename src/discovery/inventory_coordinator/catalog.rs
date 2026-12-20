@@ -739,8 +739,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .module(module)
                     .is_some_and(|record| shown.contains(&record.key));
                 if !shown {
-                    self.registry
-                        .note_module_absent(caller, module, complete, now_ns);
+                    self.registry.note_module_absent(
+                        caller,
+                        module,
+                        complete,
+                        now_ns,
+                        catalog.collection_start_ns,
+                    );
                     if !complete {
                         self.tail_uncertain.insert(caller);
                     }

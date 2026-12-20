@@ -193,6 +193,7 @@ impl CallerRegistry {
             modules: BTreeMap::new(),
             modules_by_key: BTreeMap::new(),
             edges: BTreeMap::new(),
+            demand_shield: BTreeMap::new(),
             gaps: Vec::new(),
             gap_repeats: Vec::new(),
             gap_classes: Vec::new(),

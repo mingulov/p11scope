@@ -485,7 +485,7 @@ fn quiet_is_not_unloaded() {
     harness
         .coordinator_mut()
         .registry_mut()
-        .note_module_absent(caller, module, true, now);
+        .note_module_absent(caller, module, true, now, None);
     harness.commit();
     let document = harness.render();
     assert_eq!(document["modules"][0]["lifecycle"], "unloaded");

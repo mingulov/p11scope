@@ -16,6 +16,7 @@ use crate::discovery::engine::inventory::{ImageCheck, ImageGuard, UnavailableIma
 use crate::discovery::engine::inventory_coordinator::{InventoryCoordinator, InventoryScope};
 use crate::discovery::hooks::HookRegistry;
 use crate::discovery::native_binding::BoundImage;
+use crate::discovery::sweep_attribution::AttributionLoss;
 use crate::fixture_guard::DieWithParent as _;
 use p11scope_ebpf_common::ImageIdentity;
 use std::collections::BTreeSet;
@@ -3550,6 +3551,25 @@ mod c1b {
         assert!(reason.contains("2 generation_changed"), "{reason}");
         assert!(reason.contains("1 exec_changed"), "{reason}");
         assert!(reason.contains("1 confirm_unreadable"), "{reason}");
+        // F1: the same pass records every refusal per caller (the
+        // producer pose the aggregate folds away): four refusals, four
+        // distinct callers, same kinds as the row.
+        let refusals = harness.coordinator().join_refusals_for_test();
+        assert_eq!(refusals.len(), 4, "every refusal is recorded: {refusals:?}");
+        let mut kinds: Vec<AttributionLoss> = refusals.iter().map(|(_, loss)| *loss).collect();
+        kinds.sort();
+        assert_eq!(
+            kinds,
+            [
+                AttributionLoss::GenerationChanged,
+                AttributionLoss::GenerationChanged,
+                AttributionLoss::ExecChanged,
+                AttributionLoss::ConfirmUnreadable,
+            ],
+            "recorded kinds match the aggregate row"
+        );
+        let callers: BTreeSet<_> = refusals.iter().map(|(caller, _)| *caller).collect();
+        assert_eq!(callers.len(), 4, "refusals are per-caller: {refusals:?}");
     }
 
     fn join_refusal_reason(document: &serde_json::Value) -> String {

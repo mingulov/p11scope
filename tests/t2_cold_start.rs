@@ -14,6 +14,11 @@
 
 use std::process::Command;
 
+#[path = "support/coverage.rs"]
+mod coverage;
+
+use coverage::RetainCoverageProfile as _;
+
 /// The observer under test: the `P11SCOPE_E2E_OBSERVER` override when the
 /// runner stages a prebuilt binary elsewhere, else the binary Cargo built
 /// beside this test target.
@@ -30,10 +35,14 @@ struct Outcome {
 
 /// Runs the binary with a fully scrubbed environment: no `PATH`, no `HOME`,
 /// no `TMPDIR`, no `SUDO_*`, no `P11SCOPE_*` — the `env -i` cold start.
+/// The coverage profile destination passes through the scrub so an
+/// instrumented binary writes into the coverage target dir instead of the
+/// checkout (a no-op outside coverage runs; the product never reads it).
 fn cold_run(args: &[&str]) -> Outcome {
     let output = Command::new(bin())
         .args(args)
         .env_clear()
+        .retain_coverage_profile()
         .output()
         .unwrap_or_else(|error| panic!("cold run p11scope {args:?}: {error}"));
     Outcome {
@@ -144,6 +153,7 @@ fn cold_start_doctor_ignores_spoofed_sudo_uid() {
         .arg("doctor")
         .arg("-v")
         .env_clear()
+        .retain_coverage_profile()
         .env("SUDO_UID", "0")
         .env("SUDO_GID", "0")
         .output()

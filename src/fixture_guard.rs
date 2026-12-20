@@ -95,6 +95,45 @@ impl DieWithParent for Command {
     }
 }
 
+/// Pass an explicit coverage profile path through to a scrubbed `Command`.
+///
+/// Under `cargo llvm-cov` an instrumented child without `LLVM_PROFILE_FILE`
+/// writes `default_*.profraw` into its working directory; the root
+/// package's tests run with the workspace root as cwd, which tripped the
+/// `scopekit-elf` closure hygiene in the coverage `rest` partition.
+/// Restoring the variable keeps the child's profile in the coverage target
+/// dir (where the report merges it) while every other scrubbed variable
+/// stays scrubbed. `None` (an ordinary non-coverage run) changes nothing.
+/// The name-only `LLVM_PROFILE_FILE_NAME` is intentionally not passed:
+/// the coverage runtime reads `LLVM_PROFILE_FILE` alone.
+///
+/// Integration tests cannot link this `cfg(test)` module; they use the
+/// mirror helper in `tests/support/coverage.rs`. Keep the two bodies in sync.
+pub(crate) fn apply_coverage_profile<'cmd>(
+    cmd: &'cmd mut Command,
+    profile: Option<&std::ffi::OsStr>,
+) -> &'cmd mut Command {
+    if let Some(path) = profile {
+        cmd.env("LLVM_PROFILE_FILE", path);
+    }
+    cmd
+}
+
+/// A `Command` extension restoring the coverage profile destination after
+/// [`Command::env_clear`] (see [`apply_coverage_profile`]). Chainable:
+/// `.env_clear().retain_coverage_profile()` keeps the one-line spawn shape
+/// at every instrumented-child site.
+pub(crate) trait RetainCoverageProfile {
+    fn retain_coverage_profile(&mut self) -> &mut Self;
+}
+
+impl RetainCoverageProfile for Command {
+    fn retain_coverage_profile(&mut self) -> &mut Self {
+        let profile = std::env::var_os("LLVM_PROFILE_FILE");
+        apply_coverage_profile(self, profile.as_deref())
+    }
+}
+
 /// Reap `pid` if it is this process's adopted zombie, without blocking.
 /// A death-signalled descendant adopted by this process (its group was
 /// alive, or a process-wide subreaper window was open) lingers in
@@ -180,6 +219,25 @@ mod tests {
     /// victim's death (delivery is milliseconds; the bound is generous).
     const GONE_DEADLINE: Duration = Duration::from_secs(2);
     const PIDFILE_DEADLINE: Duration = Duration::from_secs(15);
+
+    #[test]
+    fn coverage_profile_passthrough_sets_only_the_variable() {
+        use super::apply_coverage_profile;
+        let mut cmd = Command::new("true");
+        cmd.env_clear();
+        apply_coverage_profile(&mut cmd, Some(std::ffi::OsStr::new("/cov/x-%p-%m.profraw")));
+        let envs: Vec<_> = cmd.get_envs().collect();
+        assert_eq!(envs.len(), 1);
+        assert_eq!(envs[0].0, std::ffi::OsStr::new("LLVM_PROFILE_FILE"));
+        assert_eq!(
+            envs[0].1,
+            Some(std::ffi::OsStr::new("/cov/x-%p-%m.profraw"))
+        );
+        let mut bare = Command::new("true");
+        bare.env_clear();
+        apply_coverage_profile(&mut bare, None);
+        assert_eq!(bare.get_envs().count(), 0);
+    }
 
     /// Start time (field 22) of a live pid, distinguishing it from a
     /// reused pid number.

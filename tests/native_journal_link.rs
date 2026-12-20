@@ -7,6 +7,11 @@ use std::{
     process::Command,
 };
 
+#[path = "support/coverage.rs"]
+mod coverage;
+
+use coverage::RetainCoverageProfile as _;
+
 /// Every child spawn in this binary holds this lock, and the preflight
 /// harnesses hold it while writing their stub tools. A fork in a sibling
 /// test thread can otherwise inherit a stub's still-open write descriptor,
@@ -152,6 +157,7 @@ fn preflight(
     let mut command = Command::new(env!("P11SCOPE_JOURNAL_PROOF_BUILD_SCRIPT"));
     command
         .env_clear()
+        .retain_coverage_profile()
         .env("PATH", &tools)
         .env("RUSTC", tools.join("rustc"))
         .env("CARGO_MANIFEST_DIR", env!("CARGO_MANIFEST_DIR"))
@@ -554,6 +560,7 @@ fn preflight_switch(
     let mut command = Command::new(env!("P11SCOPE_JOURNAL_PROOF_BUILD_SCRIPT"));
     command
         .env_clear()
+        .retain_coverage_profile()
         .env("PATH", &tools)
         .env("RUSTC", tools.join("rustc"))
         .env("CARGO_MANIFEST_DIR", env!("CARGO_MANIFEST_DIR"))

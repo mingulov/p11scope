@@ -3877,6 +3877,57 @@ mod tests {
         );
     }
 
+    /// R7 chain rule: private widens to `pub(super)` only when no
+    /// inline module stands between the item and the file body. A
+    /// private item in `mod inner` is scoped to `inner`, while
+    /// `pub(super)` after a recipe move names the whole child module:
+    /// accepting that transition would be a widening, not R7.
+    /// Transparent containers (`impl`, `extern`, `trait`) keep the
+    /// enclosing module scope, so the transition stays exact there.
+    #[test]
+    fn vis_pair_nested_private_to_super_is_no() {
+        let empty: HashSet<String> = HashSet::new();
+        let graph = proof_graph(&[]);
+        let frame = |container: Container, name: &str| EnvelopeFrame {
+            container,
+            name: name.to_owned(),
+            canon: name.to_owned(),
+            vis: VisDetail::Private,
+        };
+        let nested = [frame(Container::Mod, "inner")];
+        let nested_method = [frame(Container::Mod, "inner"), frame(Container::Impl, "Engine")];
+        // Top level and transparent containers re-express the same scope.
+        for chain in [&[][..], &[frame(Container::Impl, "Engine")][..], &[frame(Container::Trait, "T")][..], &[frame(Container::Extern, "C")][..]] {
+            assert_eq!(
+                vis_pair(
+                    &VisDetail::Private,
+                    &VisDetail::Super,
+                    "src/a.rs",
+                    chain,
+                    &graph,
+                    &empty
+                ),
+                VisVerdict::Ok(Vec::new()),
+                "chain {chain:?}"
+            );
+        }
+        // Any inline module in the chain is a widening.
+        for chain in [&nested[..], &nested_method[..]] {
+            assert_eq!(
+                vis_pair(
+                    &VisDetail::Private,
+                    &VisDetail::Super,
+                    "src/a.rs",
+                    chain,
+                    &graph,
+                    &empty
+                ),
+                VisVerdict::No,
+                "chain {chain:?}"
+            );
+        }
+    }
+
     /// A minimal item carrying only visibility material.
     fn vis_item(file: &str, vis: VisDetail, field_vis: Vec<VisDetail>) -> NormItem {
         NormItem {

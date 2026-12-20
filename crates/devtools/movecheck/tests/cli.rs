@@ -135,6 +135,45 @@ fn cli_verify_violation_reports_json() {
 }
 
 #[test]
+fn cli_verify_nested_private_to_super_is_violation() {
+    // R7 chain rule end to end: a private item inside an inline module
+    // widened to `pub(super)` in the child is a real widening (the
+    // pre-move scope was `inner`, the post-move scope is the whole
+    // child), never a silent MOVE-ONLY.
+    let repo = Scratch::new("verify-nested-vis");
+    repo.write(
+        "src/parent.rs",
+        &format!(
+            "{SPDX}fn top() -> u32 {{\n    2\n}}\n\nmod inner {{\n    fn secret() -> u32 {{\n        7\n    }}\n}}\n"
+        ),
+    );
+    repo.commit("base");
+    repo.write(
+        "src/parent.rs",
+        &format!("{SPDX}mod child;\n\nfn top() -> u32 {{\n    2\n}}\n"),
+    );
+    repo.write(
+        "src/parent/child.rs",
+        &format!(
+            "{SPDX}//! split-from: src/parent.rs\n\nmod inner {{\n    pub(super) fn secret() -> u32 {{\n        7\n    }}\n}}\n"
+        ),
+    );
+    repo.commit("head");
+    let out = repo.run(&["--base", "HEAD~1", "--head", "HEAD"]);
+    assert_eq!(
+        out.code, 1,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stdout.contains("VisibilityWidened"), "{}", out.stdout);
+    assert!(
+        out.stdout.contains("verdict: 1 VIOLATIONS"),
+        "{}",
+        out.stdout
+    );
+}
+
+#[test]
 fn cli_verify_empty_diff_is_usage_error() {
     let repo = split_repo("verify-empty");
     let out = repo.run(&["--base", "HEAD", "--head", "HEAD"]);

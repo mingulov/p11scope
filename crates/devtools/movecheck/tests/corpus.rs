@@ -122,6 +122,8 @@ edit_kinds! {
     NestedInlineEmpty,
     IncludeR16WithUnrelatedManifest,
     VisSuperToPubInNested,
+    VisMethodToSuper,
+    VisSuperToPubInInlineMod,
     AbsoluteIncludeMoves,
     MacroOrderDifferentNames,
     DoubleInlineSameName,
@@ -174,6 +176,11 @@ edit_kinds! {
     PinnedDoctest,
     VisToPub,
     VisToPubCrate,
+    VisNestedPrivateToSuper,
+    VisNestedMethodPrivateToSuper,
+    VisNestedFieldPrivateToSuper,
+    VisNestedEnumFieldPrivateToSuper,
+    VisTestsOutPrivateToSuper,
     VisToPubInPath,
     VisChangedSameFile,
     VisTwoPubInPaths,
@@ -399,6 +406,8 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::NestedInlineEmpty => "NestedInlineEmpty",
         EditKind::IncludeR16WithUnrelatedManifest => "IncludeR16WithUnrelatedManifest",
         EditKind::VisSuperToPubInNested => "VisSuperToPubInNested",
+        EditKind::VisMethodToSuper => "VisMethodToSuper",
+        EditKind::VisSuperToPubInInlineMod => "VisSuperToPubInInlineMod",
         EditKind::AbsoluteIncludeMoves => "AbsoluteIncludeMoves",
         EditKind::MacroOrderDifferentNames => "MacroOrderDifferentNames",
         EditKind::DoubleInlineSameName => "DoubleInlineSameName",
@@ -450,6 +459,11 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::PinnedDoctest => "PinnedDoctest",
         EditKind::VisToPub => "VisToPub",
         EditKind::VisToPubCrate => "VisToPubCrate",
+        EditKind::VisNestedPrivateToSuper => "VisNestedPrivateToSuper",
+        EditKind::VisNestedMethodPrivateToSuper => "VisNestedMethodPrivateToSuper",
+        EditKind::VisNestedFieldPrivateToSuper => "VisNestedFieldPrivateToSuper",
+        EditKind::VisNestedEnumFieldPrivateToSuper => "VisNestedEnumFieldPrivateToSuper",
+        EditKind::VisTestsOutPrivateToSuper => "VisTestsOutPrivateToSuper",
         EditKind::VisToPubInPath => "VisToPubInPath",
         EditKind::VisChangedSameFile => "VisChangedSameFile",
         EditKind::VisTwoPubInPaths => "VisTwoPubInPaths",
@@ -806,6 +820,306 @@ pub fn top() -> u32 {
 //! split-from: src/parent.rs
 pub(super) fn secret() -> u32 {
     7
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Visibility],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::VisNestedPrivateToSuper, name: "vis-nested-private-to-pub-super-is-widening",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn top() -> u32 {
+    2
+}
+
+mod inner {
+    fn secret() -> u32 {
+        7
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+
+mod inner {
+    pub(super) fn secret() -> u32 {
+        7
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("secret"),
+    },
+    Case {
+        kind: EditKind::VisNestedMethodPrivateToSuper, name: "vis-nested-method-private-to-pub-super-is-widening",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn top() -> u32 {
+    2
+}
+
+mod inner {
+    struct Engine {
+        tick: u64,
+    }
+
+    impl Engine {
+        fn rest(&self) -> u64 {
+            self.tick
+        }
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+
+mod inner {
+    struct Engine {
+        tick: u64,
+    }
+
+    impl Engine {
+        pub(super) fn rest(&self) -> u64 {
+            self.tick
+        }
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("rest"),
+    },
+    Case {
+        kind: EditKind::VisNestedFieldPrivateToSuper, name: "vis-nested-field-private-to-pub-super-is-widening",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn top() -> u32 {
+    2
+}
+
+mod inner {
+    struct Bundle {
+        hits: u64,
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+
+mod inner {
+    struct Bundle {
+        pub(super) hits: u64,
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("Bundle"),
+    },
+    Case {
+        kind: EditKind::VisNestedEnumFieldPrivateToSuper, name: "vis-nested-enum-field-private-to-pub-super-is-widening",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn top() -> u32 {
+    2
+}
+
+mod inner {
+    enum Shape {
+        Dot { x: u32 },
+        Blank,
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+
+mod inner {
+    enum Shape {
+        Dot { pub(super) x: u32 },
+        Blank,
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("Shape"),
+    },
+    Case {
+        kind: EditKind::VisTestsOutPrivateToSuper, name: "vis-tests-out-private-to-pub-super-is-widening",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+#[cfg(test)]
+mod tests {
+    fn helper() -> u32 {
+        7
+    }
+
+    #[test]
+    fn counts() {
+        assert_eq!(helper(), 7);
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+#[cfg(test)]
+mod tests;
+"#),
+            ("src/parent/tests.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(super) fn helper() -> u32 {
+    7
+}
+
+#[test]
+fn counts() {
+    assert_eq!(helper(), 7);
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: Some("helper"),
+    },
+    Case {
+        kind: EditKind::VisMethodToSuper, name: "vis-method-private-to-pub-super",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub struct Engine {
+    pub tick: u64,
+}
+
+impl Engine {
+    fn rest(&self) -> u64 {
+        self.tick
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+use self::child::*;
+
+pub struct Engine {
+    pub tick: u64,
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+use super::*;
+
+impl Engine {
+    pub(super) fn rest(&self) -> u64 {
+        self.tick
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade, AllowedKind::Facade, AllowedKind::Visibility],
+        must_mention: None,
+    },
+    Case {
+        kind: EditKind::VisSuperToPubInInlineMod, name: "vis-pub-super-to-exact-inline-path",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn top() -> u32 {
+    2
+}
+
+mod inner {
+    pub(super) fn secret() -> u32 {
+        7
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+
+mod inner {
+    pub(in crate::parent) fn secret() -> u32 {
+        7
+    }
 }
 "#),
         ],
@@ -11428,7 +11742,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 268, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 275, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();

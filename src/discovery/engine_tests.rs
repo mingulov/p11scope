@@ -64158,6 +64158,161 @@ fn order_ledger_pressure_diverted_slice_pins_its_own_proof() {
     );
 }
 
+/// F2 fresh-divert window: a pass's fresh pulls stay in the diverted
+/// local (not yet rejoined to the pending container) while the rest
+/// of the frame dispatches, so their pids pin the ledger until the
+/// frame-end rejoin. Here the parked suffix carries an exit whose tap
+/// retires against the full ledger after the pass pulled the late
+/// exec: without the fresh pin the late head's proof is evicted, the
+/// waiter reads LivePid instead of EndedGeneration, relief admits
+/// the "live" waiter by evicting a filler, and the dropped-work loss
+/// vanishes entirely (1/1 instead of 2/2, not even an unfinished
+/// row). Red before (fresh-pin-drop mutant), green after.
+#[test]
+fn order_ledger_pressure_fresh_divert_survives_later_pass_retirement() {
+    let (mut fixture, mut engine, armed, _record, mut session) = armed_seed_route(1);
+    engine.frame_work_budget_ns = u64::MAX;
+    let proc_root = tempfile::tempdir().expect("hermetic proc root");
+    engine.proc_root = proc_root.path().to_path_buf();
+    let pid = engine.views[0].pid();
+    let pid2 = fixture.spawn_peer();
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
+    engine.next_view_id = 2;
+    engine
+        .begin_terminal_drain(armed, Vec::new(), || {
+            Err::<(), _>(anyhow::anyhow!("deferred"))
+        })
+        .unwrap()
+        .unwrap_err();
+    let head = FAKE_PID_FLOOR + 50_000;
+    let sacrifice = FAKE_PID_FLOOR + 51_000;
+    assert!(engine.request_refresh_consumed(pid, Some(1_000)));
+    assert!(engine.request_refresh_consumed(pid2, Some(1_500)));
+    for offset in 0..254u32 {
+        assert!(engine.request_refresh_consumed_for_view(
+            FAKE_PID_FLOOR + offset,
+            Some(2_000 + u64::from(offset)),
+            ProcessViewId(1000 + offset),
+        ));
+        std::fs::create_dir(proc_root.path().join((FAKE_PID_FLOOR + offset).to_string())).unwrap();
+    }
+    assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
+    for live in [pid, pid2, head, sacrifice] {
+        std::fs::create_dir(proc_root.path().join(live.to_string())).unwrap();
+    }
+    engine.record_all_leader_exit(head, 2_500_000);
+    engine.record_all_leader_exit(sacrifice, 2_500_000);
+    for offset in 0..1022u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
+    }
+    let mut late = exec_record_for(head);
+    late.hook_ts_ns = 2_000_000;
+    session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(late)))].into();
+    let mut sacrifice_exec = exec_record_for(sacrifice);
+    sacrifice_exec.hook_ts_ns = 2_000_000;
+    let mut records: Vec<QueuedDiscoveryRecord> = std::iter::once(sacrifice_exec)
+        .chain((0..254u32).map(|offset| {
+            let mut exec = exec_record_for(FAKE_PID_FLOOR + offset);
+            exec.hook_ts_ns = u64::MAX;
+            exec
+        }))
+        .chain(std::iter::once(exit_record_for(
+            FAKE_PID_FLOOR + 200_000,
+            8_000,
+        )))
+        .map(|record| QueuedDiscoveryRecord {
+            record,
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        })
+        .collect();
+    let mut collect = Engine::collect_discovery_records;
+    engine
+        .process_discovery_records(
+            &mut session,
+            &mut records,
+            &mut PendingViewRetirements::new(),
+            &mut true,
+            &mut collect,
+            &mut PauseClosure::new(true),
+        )
+        .expect("pressure service keeps the batch alive");
+    assert_eq!(
+        engine.pressure_service_passes, 1,
+        "one opportunity runs one selected transaction"
+    );
+    assert_eq!(
+        engine.pending_discovery_records.len(),
+        1,
+        "the fresh late exec waits behind the dispatched prefix"
+    );
+    assert_eq!(
+        engine.pending_discovery_records[0].record.kind, DISCOVERY_KIND_EXEC,
+        "the late exec diverts alone"
+    );
+    assert!(
+        engine
+            .all_leader_exit_events
+            .contains(&(head, 2_500_000)),
+        "the later parked-exit tap retires fillers, not the fresh divert's proof"
+    );
+    engine.counter_snapshot.loader_hits = 1;
+    let mut records = std::mem::take(&mut engine.pending_discovery_records);
+    // Same re-park as the diverted-slice twin: without the parked
+    // suffixes the rotation would service an unprotected fake and
+    // queue the late head instead of refusing it.
+    let mut pid2_exec = exec_record_for(pid2);
+    pid2_exec.hook_ts_ns = u64::MAX;
+    records.push(QueuedDiscoveryRecord {
+        record: pid2_exec,
+        terminal_owner: None,
+        terminal_exports: Vec::new(),
+    });
+    for offset in 0..254u32 {
+        let mut exec = exec_record_for(FAKE_PID_FLOOR + offset);
+        exec.hook_ts_ns = u64::MAX;
+        records.push(QueuedDiscoveryRecord {
+            record: exec,
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        });
+    }
+    engine
+        .process_discovery_records(
+            &mut session,
+            &mut records,
+            &mut PendingViewRetirements::new(),
+            &mut true,
+            &mut collect,
+            &mut PauseClosure::new(true),
+        )
+        .expect("the next opportunity dispatches the diverted late exec");
+    // Two dropped-work units: the parked exit refused in frame 1 (its
+    // own tap is its proof) and the late exec refused in frame 2 (the
+    // fresh-divert pin kept the head's proof across frame 1's
+    // retirement). Without the fresh pin the late exec reads LivePid,
+    // relief admits it, and its unit vanishes (1/1, no unfinished
+    // row).
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 2,
+            dropped: 0,
+            dropped_unknown: 2,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    assert!(
+        engine.exit_order_pin_counts.is_empty(),
+        "frame pins drain on return: {:?}",
+        engine.exit_order_pin_counts,
+    );
+}
+
 /// F2 pin-balance: every pin is released across batch, backlog,
 /// retain and nested frames: after each completes, no pin count
 /// survives. A leaked pin wedges the ledger toward the honest

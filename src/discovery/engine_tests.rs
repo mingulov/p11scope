@@ -63684,6 +63684,14 @@ fn order_ledger_frees_decided_entries_before_honest_overflow() {
 fn order_ledger_terminal_retain_pins_proof_for_undispatched_record() {
     let (_fixture, mut engine, _armed, _loader_record, _session) = armed_seed_route(1);
     engine.frame_work_budget_ns = u64::MAX;
+    let journal_owner = LoaderContextId::from_case_id(250);
+    assert!(
+        engine.loader_registry.context(journal_owner).is_none(),
+        "the synthetic journal owner collides with nothing"
+    );
+    engine
+        .open_terminal_journal(journal_owner, Vec::new())
+        .unwrap();
     let pid = FAKE_PID_FLOOR + 50_000;
     engine.record_all_leader_exit(pid, 6_000);
     for offset in 0..1023u32 {
@@ -63830,7 +63838,10 @@ fn order_ledger_pressure_divert_keeps_parked_head_proof() {
 /// parked suffixes. The divert-time preseed must keep the proof pinned
 /// by the diverted slice alone (the head rides no parked vector and no
 /// container yet); the second opportunity then dispatches the diverted
-/// pair and the head files the R2 loss. EXEC records never take a
+/// pair and the head files the R2 loss. A sacrificial parked head
+/// triggers the service pass (only an unqueued head selects one) and
+/// files its own loss from its own proof; the late head's proof is the
+/// one pinned by the diverted slice alone. EXEC records never take a
 /// terminal tag, so the late exec dispatches as an ordinary record.
 /// Red before, green after.
 #[test]
@@ -63852,6 +63863,7 @@ fn order_ledger_pressure_diverted_slice_pins_its_own_proof() {
         .unwrap()
         .unwrap_err();
     let head = FAKE_PID_FLOOR + 50_000;
+    let sacrifice = FAKE_PID_FLOOR + 51_000;
     assert!(engine.request_refresh_consumed(pid, Some(1_000)));
     assert!(engine.request_refresh_consumed(pid2, Some(1_500)));
     for offset in 0..254u32 {
@@ -63863,11 +63875,12 @@ fn order_ledger_pressure_diverted_slice_pins_its_own_proof() {
         std::fs::create_dir(proc_root.path().join((FAKE_PID_FLOOR + offset).to_string())).unwrap();
     }
     assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
-    for live in [pid, pid2, head] {
+    for live in [pid, pid2, head, sacrifice] {
         std::fs::create_dir(proc_root.path().join(live.to_string())).unwrap();
     }
     engine.record_all_leader_exit(head, 2_500_000);
-    for offset in 0..1023u32 {
+    engine.record_all_leader_exit(sacrifice, 2_500_000);
+    for offset in 0..1022u32 {
         engine.record_all_leader_exit(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
     }
     let trigger = FAKE_PID_FLOOR + 60_000;
@@ -63880,12 +63893,14 @@ fn order_ledger_pressure_diverted_slice_pins_its_own_proof() {
         )))),
     ]
     .into();
-    let mut records: Vec<QueuedDiscoveryRecord> = (0..254u32)
-        .map(|offset| {
+    let mut sacrifice_exec = exec_record_for(sacrifice);
+    sacrifice_exec.hook_ts_ns = 2_000_000;
+    let mut records: Vec<QueuedDiscoveryRecord> = std::iter::once(sacrifice_exec)
+        .chain((0..254u32).map(|offset| {
             let mut exec = exec_record_for(FAKE_PID_FLOOR + offset);
             exec.hook_ts_ns = u64::MAX;
             exec
-        })
+        }))
         .map(|record| QueuedDiscoveryRecord {
             record,
             terminal_owner: None,
@@ -63936,9 +63951,9 @@ fn order_ledger_pressure_diverted_slice_pins_its_own_proof() {
         r2_refusal(&engine, false),
         R2Refusal {
             accepted: false,
-            truncated: 1,
+            truncated: 2,
             dropped: 0,
-            dropped_unknown: 1,
+            dropped_unknown: 2,
             max_dropped_age_ms: None,
             refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
         }

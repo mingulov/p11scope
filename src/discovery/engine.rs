@@ -1312,16 +1312,22 @@ pub struct Engine {
     /// Bounded like the unmatched ledger, with its own honest overflow.
     all_leader_exit_events: BTreeSet<(u32, u64)>,
     exit_order_overflow: bool,
-    /// In-hand pins for the order ledger: refcounts by pid over the
-    /// transient record vectors no container scan can see (the dispatch
-    /// call's entry snapshot, preseed slices, retain/install vectors,
-    /// diverted slices between divert and rejoin). Retirement keeps an
+    /// In-hand pins for the order ledger: refcounts by (dispatch
+    /// depth, pid) over the transient record vectors no container scan
+    /// can see (the dispatch call's entry snapshot, preseed slices,
+    /// retain/install vectors, diverted slices). Retirement keeps an
     /// entry while its pid is pinned here or named by a record parked
     /// in `pending_discovery_records` or `terminal_batch`; views, queue
-    /// slots and /proc liveness pin nothing (no native probes). A pin
-    /// without its unpin wedges toward the honest PARTIAL, never a
-    /// hole; unpinning saturates with a debug assertion.
-    exit_order_pin_counts: BTreeMap<u32, usize>,
+    /// slots and /proc liveness pin nothing (no native probes). Each
+    /// dispatch frame pins at its own depth and the outer wrapper
+    /// drains the frame's depth on every return (Ok or Err), so nested
+    /// frames pair independently and fatal `?` paths cannot leak pins;
+    /// preseed/retain/install pairs pin and unpin within one call. A
+    /// pin without its release wedges toward the honest PARTIAL, never
+    /// a hole; unpinning saturates with a debug assertion.
+    exit_order_pin_counts: BTreeMap<(u32, u32), usize>,
+    /// Current dispatch nesting depth for [`Self::exit_order_pin_counts`].
+    exit_order_pin_depth: u32,
     /// Extensive-mode executable dependency hints (6.14 Option B):
     /// capture-local exe stash, scan-learned paths, and hint counts.
     /// Disabled unless the operator armed `--track-short-lived`.

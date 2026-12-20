@@ -405,8 +405,11 @@ impl Engine {
         // body takes it, parks prefixes and diverts pulls), so its pids
         // pin the order ledger for the call: a tap mid-dispatch must
         // not retire a proof a not-yet-dispatched record still needs.
-        // One pairing around every inner return path; nested frames
-        // refcount independently.
+        // The frame pins at a fresh depth and drains it on the single
+        // funnel below (Ok or Err): nested frames pair independently
+        // and fatal `?` paths cannot leak pins.
+        self.exit_order_pin_depth = self.exit_order_pin_depth.saturating_add(1);
+        let depth = self.exit_order_pin_depth;
         let pids: Vec<u32> = records
             .iter()
             .map(|queued| (queued.record.pid_tgid >> 32) as u32)
@@ -420,7 +423,8 @@ impl Engine {
             collect,
             closure,
         );
-        self.unpin_exit_order_records(&pids);
+        self.drain_exit_order_depth(depth);
+        self.exit_order_pin_depth = depth.saturating_sub(1);
         outcome
     }
 
@@ -598,8 +602,10 @@ impl Engine {
                                 // F2: the pass's fresh diverts stay
                                 // in-hand (not yet rejoined) across the
                                 // rest of the frame, so their pids pin
-                                // the ledger until a rejoin below hands
-                                // them to the pending container's scan.
+                                // the ledger at this frame's depth; the
+                                // wrapper drains them on return (the
+                                // pending container's scan takes over
+                                // at each rejoin).
                                 let fresh: Vec<u32> = diverted_fresh[diverted_base..]
                                     .iter()
                                     .map(|queued| (queued.record.pid_tgid >> 32) as u32)
@@ -626,15 +632,6 @@ impl Engine {
                                     episode.ruled_out.insert(selection.pid);
                                 }
                                 self.pending_discovery_records.extend(parked);
-                                // F2: the rejoin hands every diverted
-                                // record to the pending container's scan
-                                // (the error pass's own diverts were
-                                // never pinned; unpinning saturates).
-                                let rejoining: Vec<u32> = diverted_fresh
-                                    .iter()
-                                    .map(|queued| (queued.record.pid_tgid >> 32) as u32)
-                                    .collect();
-                                self.unpin_exit_order_records(&rejoining);
                                 self.pending_discovery_records.append(&mut diverted_fresh);
                                 return Err(error);
                             }
@@ -723,12 +720,6 @@ impl Engine {
             }
             // Diverted fresh records join the pending queue behind anything
             // the frame deferred: they are newer than every parked record.
-            // F2: the pending container's scan takes over their pins.
-            let rejoining: Vec<u32> = diverted_fresh
-                .iter()
-                .map(|queued| (queued.record.pid_tgid >> 32) as u32)
-                .collect();
-            self.unpin_exit_order_records(&rejoining);
             self.pending_discovery_records.append(&mut diverted_fresh);
             self.settle_deferred_loader_mismatches(deferred_mismatches, &exec_refresh_views);
             if self.pending_global_retirement.is_some() {

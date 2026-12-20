@@ -21,6 +21,7 @@ use crate::semantics_edge::resources::{
     OWNED_ALLOCATION_PADDING, ResourceLease, SemanticResourceRefusal, SemanticResourceReserver,
 };
 use crate::semantics_objects::ObjectSemantics;
+use p11scope_ebpf_common::ImageIdentity;
 use p11scope_ebpf_common::MAX_DESCRIPTORS;
 use p11scope_ebpf_common::SlotSemantics;
 use p11scope_ebpf_common::object_journal::{JournalRecord, ValidatedJournalBegin};
@@ -1453,6 +1454,17 @@ impl RawQuantumRefusal {
     }
 }
 
+/// One distinct pending call source: the demand-admission trigger
+/// facts for one (pid, image, provider slot), with its first-call
+/// instant. First-seen order; a plain snapshot, no authority.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PendingCallSource {
+    pub pid: u32,
+    pub image: ImageIdentity,
+    pub slot: u32,
+    pub first_call_ns: u64,
+}
+
 impl RawJointQuantum {
     pub(crate) fn birth_cut(&self) -> Option<&super::JournalBirthCut> {
         self.cuts.as_ref().map(|cuts| &cuts.birth)
@@ -1688,6 +1700,42 @@ impl RawJointQuantum {
 
     pub(crate) fn pending_h0_records(&self) -> usize {
         self.ordinary.len()
+    }
+
+    /// Demand-admission trigger: the distinct (pid, image, provider
+    /// slot) of the quantum's pending call records with each source's
+    /// first-call instant, in first-seen order. Records without an
+    /// image ticket prove no caller and are skipped. Read-only: it
+    /// grants no admission or custody.
+    pub(crate) fn pending_call_sources(&self) -> Vec<PendingCallSource> {
+        let mut seen: BTreeMap<(u32, u64, u64, u32), usize> = BTreeMap::new();
+        let mut out = Vec::new();
+        for record in &self.ordinary {
+            let event = &record.base.event;
+            if event.image.task_cookie == 0 {
+                continue;
+            }
+            let pid = (event.pid_tgid >> 32) as u32;
+            let key = (
+                pid,
+                event.image.task_cookie,
+                event.image.exec_id,
+                event.slot,
+            );
+            if let Some(&at) = seen.get(&key) {
+                let kept: &mut PendingCallSource = &mut out[at];
+                kept.first_call_ns = kept.first_call_ns.min(event.ts_ns);
+                continue;
+            }
+            seen.insert(key, out.len());
+            out.push(PendingCallSource {
+                pid,
+                image: event.image,
+                slot: event.slot,
+                first_call_ns: event.ts_ns,
+            });
+        }
+        out
     }
 
     /// Scheduling only: whether this quantum holds a journaled START
@@ -5320,6 +5368,80 @@ mod tests {
             .collect();
         let quantum = collect_probe_quantum(overflow);
         assert!(quantum.begin_table_full_or_refused());
+    }
+
+    fn ordinary_record(pid: u32, cookie: u64, exec: u64, slot: u32, ts: u64) -> DecodedEventRecord {
+        use p11scope_ebpf_common::{Event, EventRecord, InstanceContinuity};
+        DecodedEventRecord {
+            base: EventRecord {
+                event: Event {
+                    pid_tgid: u64::from(pid) << 32,
+                    ts_ns: ts,
+                    slot,
+                    image: ImageIdentity {
+                        task_cookie: cookie,
+                        exec_id: exec,
+                    },
+                    ..Event::default()
+                },
+                continuity: InstanceContinuity::default(),
+            },
+            object: None,
+            joint_resource: None,
+        }
+    }
+
+    /// The demand trigger lists each distinct (pid, image, slot) once,
+    /// in first-seen order, with the earliest instant: repeats fold to
+    /// the minimum, unticketed records prove no caller and are skipped,
+    /// and another slot is another source.
+    #[test]
+    fn pending_call_sources_distinct_first_seen_skips_unticketed() {
+        let mut quantum = collect_probe_quantum(vec![]);
+        quantum.ordinary = vec![
+            ordinary_record(50, 11, 1, 3, 200),
+            ordinary_record(50, 11, 1, 3, 100),
+            ordinary_record(51, 0, 0, 3, 50),
+            ordinary_record(51, 12, 1, 3, 150),
+            ordinary_record(50, 11, 1, 4, 120),
+        ];
+        assert_eq!(
+            quantum.pending_call_sources(),
+            vec![
+                PendingCallSource {
+                    pid: 50,
+                    image: ImageIdentity {
+                        task_cookie: 11,
+                        exec_id: 1
+                    },
+                    slot: 3,
+                    first_call_ns: 100,
+                },
+                PendingCallSource {
+                    pid: 51,
+                    image: ImageIdentity {
+                        task_cookie: 12,
+                        exec_id: 1
+                    },
+                    slot: 3,
+                    first_call_ns: 150,
+                },
+                PendingCallSource {
+                    pid: 50,
+                    image: ImageIdentity {
+                        task_cookie: 11,
+                        exec_id: 1
+                    },
+                    slot: 4,
+                    first_call_ns: 120,
+                },
+            ]
+        );
+        assert!(
+            collect_probe_quantum(vec![])
+                .pending_call_sources()
+                .is_empty()
+        );
     }
 
     /// Marks-report twin: a released-tainted disposition consumes

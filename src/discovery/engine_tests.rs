@@ -110568,11 +110568,11 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 878),
             (
                 "src/discovery/inventory_workload_tests.rs".to_string(),
-                1979
+                1980
             ),
             (
                 "src/discovery/inventory_workload_tests.rs".to_string(),
-                1995
+                1996
             ),
         ],
         "unexpected split-half configuration: {splits:?}"
@@ -110617,7 +110617,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/inventory_workload_tests.rs",
-            1995,
+            1996,
             "ChildReaper(child);",
             8,
             &["wait_for("],

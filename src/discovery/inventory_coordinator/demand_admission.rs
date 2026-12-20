@@ -35,9 +35,10 @@ use crate::discovery::instances::MAX_PENDING;
 use crate::discovery::sweep_attribution::{
     MemberProbe, OsMemberProbe, PinnedMemberOutcome, SweepAttribution, attribute_pinned_member,
 };
+use crate::discovery::unbound_exe::real_maps_identity;
 use crate::semantics_objects::journal::joint_driver::{PendingCallSource, RawJointQuantum};
 use p11scope_ebpf_common::ImageIdentity;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 /// Admissions attempted per Binding: the binder's own pick count.
@@ -94,6 +95,7 @@ pub(crate) enum DemandOutcome {
         image: (u64, u64),
         slot: u32,
         calls: u64,
+        exe: Option<DepartedExe>,
     },
     /// The pid now proves another image (reuse or exec): the staged
     /// calls are not routed to it.
@@ -167,6 +169,17 @@ impl AttemptedDemand {
     pub(crate) fn caller(&self) -> CallerId {
         self.caller
     }
+}
+
+/// Stage 3: a departed caller's executable, best effort. The
+/// stashed EXEC identity names the file; the learned path names it
+/// readably when any tracked caller maps the same file. Neither is
+/// guessed: unknown stays unknown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DepartedExe {
+    pub dev: u64,
+    pub ino: u64,
+    pub path: Option<String>,
 }
 
 /// What one Binding's demand step decided before the binder runs:
@@ -485,12 +498,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         let Some(caller) = current else {
             if dead || self.adapter.source().gone(entry.pid) {
-                self.note_demand_exited(&entry);
+                let exe = self.note_demand_exited(lane.domain(), &entry);
                 return DemandAttempt::Outcome(DemandOutcome::Exited {
                     pid: entry.pid,
                     image: (entry.image.task_cookie, entry.image.exec_id),
                     slot: entry.slot,
                     calls: entry.calls,
+                    exe,
                 });
             }
             return DemandAttempt::Outcome(DemandOutcome::FallbackToPass {
@@ -584,12 +598,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .find_map(|(pid, entries)| (*pid == entry.pid).then_some(entries));
         let Some(phase_one) = phase_one else {
             if unavailable.contains(&entry.pid) && self.adapter.source().gone(entry.pid) {
-                self.note_demand_exited(entry);
+                let exe = self.note_demand_exited(lane.domain(), entry);
                 return EdgeOutcome::Outcome(DemandOutcome::Exited {
                     pid: entry.pid,
                     image: (entry.image.task_cookie, entry.image.exec_id),
                     slot: entry.slot,
                     calls: entry.calls,
+                    exe,
                 });
             }
             return EdgeOutcome::Outcome(DemandOutcome::FallbackToPass {
@@ -643,12 +658,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             });
         }
         if attribution.exited.contains(&entry.pid) {
-            self.note_demand_exited(entry);
+            let exe = self.note_demand_exited(lane.domain(), entry);
             return EdgeOutcome::Outcome(DemandOutcome::Exited {
                 pid: entry.pid,
                 image: (entry.image.task_cookie, entry.image.exec_id),
                 slot: entry.slot,
                 calls: entry.calls,
+                exe,
             });
         }
         let mut matches = attribution
@@ -831,19 +847,51 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         floor_mono > first_call_ns
     }
 
-    fn note_demand_exited(&mut self, entry: &DemandEntry) {
+    /// Stage 3: name a departed caller from the stashed EXEC
+    /// identity plus the learned path for that file. Neither the
+    /// stash nor the learners may invent: no stash key, or no live
+    /// maps proof for the path, leaves the name unknown.
+    fn departed_exe_for(&mut self, domain: NativeDomainId, cookie: u64) -> Option<DepartedExe> {
+        let key = DomainCookie::new(domain, cookie);
+        let stashed = self.exec_exe.get(&key)?;
+        let (dev, ino) = (stashed.dev, stashed.ino);
+        // The path resolves from a fresh walk over what tracked
+        // callers still prove: no cache hit may name a file the
+        // filesystem has since replaced under the path.
+        let mut scan_cache = HashMap::new();
+        let (learned, _) =
+            Self::scan_exe_candidates_cached(&self.adapter, &mut scan_cache, real_maps_identity);
+        let path = learned.get(&(dev, ino)).cloned();
+        Some(DepartedExe { dev, ino, path })
+    }
+
+    fn note_demand_exited(
+        &mut self,
+        domain: NativeDomainId,
+        entry: &DemandEntry,
+    ) -> Option<DepartedExe> {
+        let exe = self.departed_exe_for(domain, entry.image.task_cookie);
+        let mut reason = format!(
+            "pid {} exited before demand admission; {} calls unattributed",
+            entry.pid, entry.calls,
+        );
+        if let Some(exe) = &exe {
+            use std::fmt::Write as _;
+            let _ = write!(reason, "; exe {}:{}", exe.dev, exe.ino);
+            if let Some(path) = &exe.path {
+                let _ = write!(reason, " ({path})");
+            }
+        }
         self.registry.record_gap(RegistryGap {
             caller: None,
             module: None,
             pid: Some(entry.pid),
             subject: "caller exited before it could be identified".into(),
-            reason: format!(
-                "pid {} exited before demand admission; {} calls unattributed",
-                entry.pid, entry.calls,
-            ),
+            reason,
             budget: None,
             units: None,
         });
+        exe
     }
 
     fn note_demand_moved(&mut self, entry: &DemandEntry) {
@@ -1342,6 +1390,7 @@ mod tests {
                 image: (11, 1),
                 slot: SLOT,
                 calls: 3,
+                exe: None,
             }]
         );
         assert!(coordinator.demand.queue.is_empty());
@@ -1354,6 +1403,129 @@ mod tests {
         );
         assert!(gaps[0].reason.contains(&dead.to_string()));
         assert!(gaps[0].reason.contains('3'));
+    }
+
+    /// Track the harness pid so the adapter proves the test
+    /// binary's exe path (the learned-path teacher for S3a/S3b).
+    fn track_self_for_departed_exe(coordinator: &mut InventoryCoordinator<OsProcessSource>) {
+        let pid = std::process::id();
+        let now = crate::attach::monotonic_ns().expect("a test clock reads");
+        let live = coordinator.adapter().live_id(pid);
+        let events = coordinator.adapter_mut().reconcile_one(
+            pid,
+            live,
+            &mut |_| ImageAuthority::ScanPinned,
+            now,
+            &mut || Some(now),
+            SuccessorAdmission::Unrestricted,
+        );
+        coordinator.apply_reconcile_events(&events, now);
+    }
+
+    /// S3a: a departed caller whose stashed EXEC pair still maps in
+    /// a tracked caller is named by dev:ino plus the learned path,
+    /// and the path re-probes to the stashed pair.
+    #[test]
+    fn demand_s3a_departed_exe_named() {
+        let mut coordinator = coordinator_for_demand();
+        let lane = lane_for_demand();
+        track_self_for_departed_exe(&mut coordinator);
+        let exe_path = std::env::current_exe().expect("a test binary path");
+        let path = exe_path.to_str().expect("a utf-8 test path");
+        let (dev, ino) = real_maps_identity(path).expect("the test binary probes");
+        let cookie = 11u64;
+        let dead = u32::MAX;
+        coordinator.exec_exe.insert(
+            DomainCookie::new(lane.domain(), cookie),
+            StashedExec {
+                dev,
+                ino,
+                hook_ts_ns: 50,
+                pid_host: dead,
+                gone_since: None,
+            },
+        );
+        let entry = entry_for(dead, cookie, 1, NOW);
+        let exe = coordinator.note_demand_exited(lane.domain(), &entry);
+        let named = exe.expect("the stashed pair still maps in a tracked caller");
+        assert_eq!((named.dev, named.ino), (dev, ino));
+        let shown = named.path.expect("the learned path names the file");
+        assert_eq!(real_maps_identity(&shown), Some((dev, ino)));
+        coordinator.registry_mut().publish();
+        let gaps = coordinator.registry().gaps();
+        assert_eq!(gaps.len(), 1);
+        assert_eq!(
+            gaps[0].reason,
+            format!(
+                "pid {dead} exited before demand admission; 2 calls unattributed; exe {dev}:{ino} ({shown})"
+            )
+        );
+    }
+
+    /// S3b: a stashed pair no tracked caller maps still names the
+    /// file by dev:ino, with no path suffix. The pair comes from a
+    /// plain file, which no exe path ever probes to.
+    #[test]
+    fn demand_s3b_departed_exe_devino_only() {
+        use std::os::unix::fs::MetadataExt as _;
+        let mut coordinator = coordinator_for_demand();
+        let lane = lane_for_demand();
+        track_self_for_departed_exe(&mut coordinator);
+        let tmp = std::env::temp_dir().join(format!("p11-s3b-{}", std::process::id()));
+        std::fs::write(&tmp, b"stage 3 devino-only").expect("a temp file writes");
+        let meta = std::fs::metadata(&tmp).expect("a temp file stats");
+        let (dev, ino) = (meta.dev(), meta.ino());
+        let cookie = 13u64;
+        let dead = u32::MAX - 1;
+        coordinator.exec_exe.insert(
+            DomainCookie::new(lane.domain(), cookie),
+            StashedExec {
+                dev,
+                ino,
+                hook_ts_ns: 50,
+                pid_host: dead,
+                gone_since: None,
+            },
+        );
+        let entry = entry_for(dead, cookie, 1, NOW);
+        let exe = coordinator.note_demand_exited(lane.domain(), &entry);
+        assert_eq!(
+            exe,
+            Some(DepartedExe {
+                dev,
+                ino,
+                path: None
+            })
+        );
+        coordinator.registry_mut().publish();
+        let gaps = coordinator.registry().gaps();
+        assert_eq!(gaps.len(), 1);
+        assert_eq!(
+            gaps[0].reason,
+            format!(
+                "pid {dead} exited before demand admission; 2 calls unattributed; exe {dev}:{ino}"
+            )
+        );
+        std::fs::remove_file(&tmp).expect("the temp file removes");
+    }
+
+    /// S3c: no stash key leaves the name unknown and the reason
+    /// byte-identical to the pre-stage-3 text.
+    #[test]
+    fn demand_s3c_departed_exe_unknown_stays_bare() {
+        let mut coordinator = coordinator_for_demand();
+        let lane = lane_for_demand();
+        let dead = u32::MAX - 2;
+        let entry = entry_for(dead, 17, 1, NOW);
+        let exe = coordinator.note_demand_exited(lane.domain(), &entry);
+        assert_eq!(exe, None);
+        coordinator.registry_mut().publish();
+        let gaps = coordinator.registry().gaps();
+        assert_eq!(gaps.len(), 1);
+        assert_eq!(
+            gaps[0].reason,
+            format!("pid {dead} exited before demand admission; 2 calls unattributed")
+        );
     }
 
     /// T11: Finish never intakes. Whatever is still queued is

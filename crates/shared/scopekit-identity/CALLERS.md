@@ -993,11 +993,11 @@ The file universe rows every production file-identity line: 43 ported definition
 | `src/discovery/inventory_coordinator.rs:515` | `<top>` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
 | `src/discovery/inventory_coordinator.rs:554` | `<top>` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
 | `src/discovery/inventory_coordinator.rs:558` | `admitted_without_joins_reason` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
-| `src/discovery/inventory_coordinator.rs:1187` | `retain_current_tasks` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
-| `src/discovery/inventory_coordinator.rs:1206` | `retain_current_tasks` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
-| `src/discovery/inventory_coordinator.rs:2163` | `<top>` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
-| `src/discovery/inventory_coordinator.rs:2164` | `live_caller` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
-| `src/discovery/inventory_coordinator.rs:4205` | `of` | `exact:file-of-def` | - | OUT unrelated constructor sharing the name | not a FileIdentity copy (in of) |
+| `src/discovery/inventory_coordinator.rs:1194` | `retain_current_tasks` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
+| `src/discovery/inventory_coordinator.rs:1213` | `retain_current_tasks` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
+| `src/discovery/inventory_coordinator.rs:2170` | `<top>` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
+| `src/discovery/inventory_coordinator.rs:2171` | `live_caller` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
+| `src/discovery/inventory_coordinator.rs:4229` | `of` | `exact:file-of-def` | - | OUT unrelated constructor sharing the name | not a FileIdentity copy (in of) |
 | `src/discovery/inventory_coordinator/catalog.rs:310` | `<top>` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
 | `src/discovery/inventory_coordinator/counts.rs:1231` | `<top>` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
 | `src/discovery/inventory_coordinator/exec_stash.rs:422` | `<top>` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |

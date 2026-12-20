@@ -824,23 +824,23 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/engine_tests.rs:49880` | let target_open = SOFT - crate::fd_budget::FD_RESERVE + 1; | fd-path,fd-reserve-const | test |  |
 | `src/discovery/engine_tests.rs:49883` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
 | `src/discovery/engine_tests.rs:52784` | assert!(!format!("{lost:?}").contains("/proc/self/fd")); | fd-self-fd | test |  |
-| `src/discovery/engine_tests.rs:64495` | let mut tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
-| `src/discovery/engine_tests.rs:64519` | tick.opened_for_test(), | fd-opened-test | test |  |
-| `src/discovery/engine_tests.rs:64567` | let mut tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
-| `src/discovery/engine_tests.rs:64586` | tick.opened_for_test(), | fd-opened-test | test |  |
-| `src/discovery/engine_tests.rs:65028` | current.rlim_max >= SOFT, | rlimit-max | test |  |
-| `src/discovery/engine_tests.rs:65038` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1; | fd-path,fd-reserve-const | test |  |
-| `src/discovery/engine_tests.rs:65041` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
-| `src/discovery/engine_tests.rs:65097` | "no EMFILE: the stop came first: {skipped:?}" | fd-emfile | test |  |
-| `src/discovery/engine_tests.rs:88299` | crate::test_support::isolation::FdLimitGuard::current().rlim_cur >= 32768, | rlimit-cur | test |  |
-| `src/discovery/engine_tests.rs:103291` | .filter(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE) | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103309` | .filter(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE) | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103359` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103390` | skip.subject == crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT | fd-budget-subject,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103391` | && skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103594` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103661` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
-| `src/discovery/engine_tests.rs:103815` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:65788` | let mut tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
+| `src/discovery/engine_tests.rs:65812` | tick.opened_for_test(), | fd-opened-test | test |  |
+| `src/discovery/engine_tests.rs:65860` | let mut tick = crate::fd_budget::FdReserveTick::sample().expect("a readable snapshot"); | fd-path,fd-tick | test |  |
+| `src/discovery/engine_tests.rs:65879` | tick.opened_for_test(), | fd-opened-test | test |  |
+| `src/discovery/engine_tests.rs:66321` | current.rlim_max >= SOFT, | rlimit-max | test |  |
+| `src/discovery/engine_tests.rs:66331` | let target_open = SOFT - crate::fd_budget::FD_RESERVE - 1; | fd-path,fd-reserve-const | test |  |
+| `src/discovery/engine_tests.rs:66334` | let open = crate::fd_budget::open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-path,fd-self-fd | test |  |
+| `src/discovery/engine_tests.rs:66390` | "no EMFILE: the stop came first: {skipped:?}" | fd-emfile | test |  |
+| `src/discovery/engine_tests.rs:89592` | crate::test_support::isolation::FdLimitGuard::current().rlim_cur >= 32768, | rlimit-cur | test |  |
+| `src/discovery/engine_tests.rs:104584` | .filter(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE) | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:104602` | .filter(\|skip\| skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE) | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:104652` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:104683` | skip.subject == crate::fd_budget::LIBRARY_HANDLE_BUDGET_SUBJECT | fd-budget-subject,fd-path | test |  |
+| `src/discovery/engine_tests.rs:104684` | && skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LIVE | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:104887` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:104954` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | test |  |
+| `src/discovery/engine_tests.rs:105108` | .any(\|skip\| { skip.reason == crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED }), | fd-budget-reason,fd-path | test |  |
 | `src/discovery/handle_table.rs:292` | if crate::fd_budget::library_handle_budget_exhausted(self.len(), limit) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
 | `src/discovery/handle_table.rs:294` | if crate::fd_budget::library_handle_budget_exhausted(self.len(), limit) { | fd-handle-exhausted,fd-path | prod | SERVED (path swap) |
 | `src/discovery/handle_table.rs:452` | && crate::fd_budget::library_handle_budget_defers_next_new( | fd-handle-defers,fd-path | prod | SERVED (path swap) |
@@ -901,9 +901,9 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/identity/scanned_bind.rs:211` | if crate::fd_budget::reserve_defers_next_open( | fd-defers-next,fd-path | prod | SHAPE (pass `FD_RESERVE`, S2) |
 | `src/discovery/identity/scanned_bind.rs:526` | .is_some_and(crate::fd_budget::is_handle_exhaustion_errno) | fd-is-exhaustion-errno,fd-path | prod | SERVED (errno core re-points at switch-over) |
 | `src/discovery/identity/scanned_bind.rs:591` | .is_some_and(crate::fd_budget::is_handle_exhaustion_errno) | fd-is-exhaustion-errno,fd-path | prod | SERVED (errno core re-points at switch-over) |
-| `src/discovery/inventory_coordinator.rs:14633` | current.rlim_cur >= 48, | rlimit-cur | test |  |
-| `src/discovery/inventory_coordinator.rs:14636` | let marker = current.rlim_cur.saturating_sub(8).min(512) as libc::c_int; | rlimit-cur | test |  |
-| `src/discovery/inventory_coordinator.rs:15207` | crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild::harden_spawn( | close-harden-spawn | test |  |
+| `src/discovery/inventory_coordinator.rs:14657` | current.rlim_cur >= 48, | rlimit-cur | test |  |
+| `src/discovery/inventory_coordinator.rs:14660` | let marker = current.rlim_cur.saturating_sub(8).min(512) as libc::c_int; | rlimit-cur | test |  |
+| `src/discovery/inventory_coordinator.rs:15231` | crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild::harden_spawn( | close-harden-spawn | test |  |
 | `src/discovery/inventory_workload.rs:424` | std::fs::read_dir("/proc/self/fd") | fd-self-fd | prod | STAYS (test-support census, production-compiled; leak-delta shape differs from the reserve count) |
 | `src/discovery/inventory_workload.rs:425` | .expect("/proc/self/fd is readable") | fd-self-fd | prod | STAYS (test-support census, production-compiled; leak-delta shape differs from the reserve count) |
 | `src/discovery/inventory_workload.rs:455` | for entry in std::fs::read_dir("/proc/self/fd") | fd-self-fd | prod | STAYS (test-support census, production-compiled; leak-delta shape differs from the reserve count) |
@@ -913,7 +913,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/inventory_workload.rs:527` | let census_fd = unsafe { libc::dirfd(directory.0) }; | close-dirfd | prod | STAYS (test-support census, production-compiled; leak-delta shape differs from the reserve count) |
 | `src/discovery/inventory_workload.rs:537` | libc::readdir(directory.0) | close-readdir | prod | STAYS (test-support census, production-compiled; leak-delta shape differs from the reserve count) |
 | `src/discovery/inventory_workload.rs:555` | .ok_or_else(\|\| std::io::Error::other("non-descriptor in /proc/self/fd"))?; | fd-self-fd | prod | STAYS (test-support census, production-compiled; leak-delta shape differs from the reserve count) |
-| `src/discovery/inventory_workload_tests.rs:189` | let owned_directory = std::fs::File::open("/proc/self/fd").unwrap(); | fd-self-fd | test |  |
+| `src/discovery/inventory_workload_tests.rs:190` | let owned_directory = std::fs::File::open("/proc/self/fd").unwrap(); | fd-self-fd | test |  |
 | `src/discovery/kernel_identity.rs:138` | pub(crate) owner: ReservationOwner, | fd-reservation | prod | STAYS (confirmation policy) |
 | `src/discovery/kernel_identity.rs:155` | pub(crate) fn new(owner: ReservationOwner, callers: BTreeMap<ObjectKey, usize>) -> Self { | fd-reservation | prod | STAYS (confirmation policy) |
 | `src/discovery/kernel_identity.rs:156` | let cap = owner.examined_capacity().min(EXAMINED_ANCHOR_CAP); | fd-capacity-call | prod | STAYS (confirmation policy) |

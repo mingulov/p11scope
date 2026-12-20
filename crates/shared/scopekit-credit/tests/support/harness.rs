@@ -281,9 +281,9 @@ impl RecoveryT {
     }
 }
 
-// --- D7: HolderScanBudget (`inventory_coordinator.rs:1783-1908`) ----------------
+// --- D7: HolderScanBudget (`inventory_coordinator.rs:1790-1915`) ----------------
 ///
-/// Transcribed from `HolderScanBudget::{try_charge, try_charge_front, charge_against, note_deferral, note_reserved_hold}` (`:1831-1879`)
+/// Transcribed from `HolderScanBudget::{try_charge, try_charge_front, charge_against, note_deferral, note_reserved_hold}` (`:1838-1886`)
 /// with limit `RESIGHT_VISITS_PER_PASS(1024) *
 /// HOLDER_SCAN_UNITS_PER_VISIT(64) = 65536`
 /// (`src/discovery/native_binding.rs:651-658`). `Cell`s become plain
@@ -341,10 +341,10 @@ impl HolderT {
 // --- D8/D9: FoldStride + cert_unit -------------------------------------------
 ///
 /// `FoldStride::{new, spend_within, unit}`
-/// (`src/discovery/inventory_coordinator.rs:2360-2388`) and `cert_unit`
+/// (`src/discovery/inventory_coordinator.rs:2367-2395`) and `cert_unit`
 /// (`src/inventory/dashboard_run.rs:605-611`), minus the test-hook fire (the
 /// hook has its own tests; the stride tests run without the
-/// `test-hook` feature). `FOLD_PLAN_STRIDE = 64` (`src/discovery/inventory_coordinator.rs:2355`).
+/// `test-hook` feature). `FOLD_PLAN_STRIDE = 64` (`src/discovery/inventory_coordinator.rs:2362`).
 #[derive(Debug, Clone, Copy)]
 pub struct FoldT {
     pub used: u64,
@@ -723,7 +723,7 @@ pub fn reclaim_t(work: usize) -> Option<usize> {
 }
 
 /// `quantum = work.min(STRIDE)` slicing
-/// (`inventory_coordinator.rs:3045/3072`, `machine.rs:3023/...`).
+/// (`inventory_coordinator.rs:3054/3081`, `machine.rs:3023/...`).
 pub fn quantum_t(work: usize, stride: usize) -> usize {
     work.min(stride)
 }

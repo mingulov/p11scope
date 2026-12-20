@@ -79,7 +79,7 @@ vectors); sample fields marked keep stay transcription-counted.
 | retained | pattern (`while remaining > 0` + deadline break, `src/inventory/capture.rs:4068-4073`, seal `-= 1` sites) | INSPECTION (5 lines, cited) |
 | cadence | pattern (`*budget < cost` gate + `-= cost`, `semantic_capture.rs:3433-3437`) | INSPECTION (3 lines, cited) |
 | intake | pattern (`.take(64)` + deadline break, `src/discovery/member_stop.rs:784-789`) | INSPECTION (cited) |
-| work | patterns (`work == 0`, `min`, `<=`, `plan/conservative_drain.rs:44`, `src/discovery/inventory_coordinator.rs:3045`, `semantic_capture.rs:2516`) | INSPECTION (single expressions, cited) |
+| work | patterns (`work == 0`, `min`, `<=`, `plan/conservative_drain.rs:44`, `src/discovery/inventory_coordinator.rs:3054`, `semantic_capture.rs:2516`) | INSPECTION (single expressions, cited) |
 
 Rows-counter reconstruction (`rows64`): the real loop counts a row,
 then gates, then calls `find`, so exactly one counted row can go

@@ -63262,6 +63262,135 @@ fn order_ledger_overflow_files_once_and_keeps_earlier_proofs() {
     );
 }
 
+/// Settled exits retire instead of tripping the bound: 1024 exits for
+/// dead pids with no retained view and no queued refresh, then two more
+/// exits, file no PARTIAL and leave room. Long busy-host --system runs
+/// exceed 1024 exits without losing reuse proofs, so the full ledger is
+/// not a loss.
+#[test]
+fn order_ledger_retires_settled_exits_instead_of_false_partial() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    for offset in 0..MAX_SCAN_PIDS as u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 1_000 + u64::from(offset));
+    }
+    assert_eq!(engine.all_leader_exit_events.len(), MAX_SCAN_PIDS);
+    engine.record_all_leader_exit(FAKE_PID_FLOOR + 50_000, 9_000);
+    engine.record_all_leader_exit(FAKE_PID_FLOOR + 50_001, 9_001);
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.reason.contains("exit-order ledger overflowed")),
+        "settled exits retire; no false PARTIAL: {:?}",
+        engine.counters.object_skips,
+    );
+    assert!(
+        engine
+            .all_leader_exit_events
+            .contains(&(FAKE_PID_FLOOR + 50_000, 9_000)),
+        "the new exit lands after settled entries retire"
+    );
+    assert!(
+        engine
+            .all_leader_exit_events
+            .contains(&(FAKE_PID_FLOOR + 50_001, 9_001)),
+        "the second new exit lands after settled entries retire"
+    );
+    assert!(
+        engine.all_leader_exit_events.len() < MAX_SCAN_PIDS,
+        "retirement frees the ledger instead of pinning it at the bound"
+    );
+}
+
+/// Eviction keeps every live entry: a viewed live pid, a viewed pid
+/// whose process already exited (its pending assessment still needs the
+/// proof), queued refresh pids, and a live pid with neither view nor
+/// queue. Dead pids retire; reuse proofs for live work stay exact.
+#[test]
+fn order_ledger_eviction_keeps_live_entries() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    let own = std::process::id();
+    let viewed_live = own;
+    engine.views.push(
+        ProcessView::open(ProcessViewId(7001), viewed_live)
+            .expect("a view on the live test process"),
+    );
+    let mut dead_guard = e06_spawn_sleeps(1);
+    let dead_pid = dead_guard[0].pid();
+    engine.views.push(
+        ProcessView::open(ProcessViewId(7002), dead_pid).expect("a view on the soon-dead child"),
+    );
+    let queued: Vec<u32> = [71_003, 71_004, 71_005]
+        .into_iter()
+        .map(|pid| {
+            engine
+                .refresh_queue
+                .request(pid, None, false, None, &[], false, None);
+            pid
+        })
+        .collect();
+    let proc_alive_no_view = std::os::unix::process::parent_id();
+    let live_hooks: Vec<(u32, u64)> = [
+        (viewed_live, 21_000),
+        (dead_pid, 22_000),
+        (queued[0], 23_000),
+        (queued[1], 23_001),
+        (queued[2], 23_002),
+        (proc_alive_no_view, 24_000),
+    ]
+    .to_vec();
+    for (index, (pid, hook)) in live_hooks.iter().copied().enumerate() {
+        engine.record_all_leader_exit(pid, hook);
+        assert!(
+            engine.all_leader_exit_events.contains(&(pid, hook)),
+            "live entry {index} records"
+        );
+    }
+    dead_guard[0].reap().expect("the viewed child exits");
+    assert!(
+        !std::path::Path::new(&format!("/proc/{dead_pid}")).exists(),
+        "the viewed child is really gone"
+    );
+    let fakes = MAX_SCAN_PIDS - live_hooks.len();
+    for offset in 0..fakes as u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 31_000 + u64::from(offset));
+    }
+    assert_eq!(engine.all_leader_exit_events.len(), MAX_SCAN_PIDS);
+    engine.record_all_leader_exit(FAKE_PID_FLOOR + 60_000, 41_000);
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.reason.contains("exit-order ledger overflowed")),
+        "live entries survive while settled ones retire: {:?}",
+        engine.counters.object_skips,
+    );
+    for (pid, hook) in live_hooks.iter().copied() {
+        assert!(
+            engine.all_leader_exit_events.contains(&(pid, hook)),
+            "live entry ({pid}, {hook}) survives eviction"
+        );
+    }
+    assert!(
+        engine
+            .all_leader_exit_events
+            .contains(&(FAKE_PID_FLOOR + 60_000, 41_000)),
+        "the new exit lands after settled entries retire"
+    );
+    assert!(
+        engine.recorded_exit_at_or_after(viewed_live, 21_000),
+        "a kept exit still proves order for its generation"
+    );
+    assert!(
+        !engine.recorded_exit_at_or_after(viewed_live, 21_001),
+        "the proof stays exact past the kept exit"
+    );
+}
+
 fn polling_engine_with_full_exec_queue(
     count: usize,
 ) -> (Vec<SystemScopeChildGuard>, Engine, Vec<u32>) {

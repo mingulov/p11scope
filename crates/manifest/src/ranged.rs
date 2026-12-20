@@ -23,6 +23,7 @@ use crate::elf::{
 };
 use crate::elf_hash::{HashReads, ProofMeter};
 use crate::io_capped::loop_read_capped_at;
+use crate::target_abi::{HostArch, ImageFacts, admit_target, host_page_size};
 use object::elf;
 use std::os::unix::fs::MetadataExt as _;
 
@@ -381,10 +382,16 @@ fn fetch_ranged_elf_inner(
         return Err("not a current-version ELF object".into());
     }
     let machine = u16::from_le_bytes(ehdr[18..20].try_into().unwrap());
-    let abi = match (class64, machine) {
-        (true, 62) => ElfAbi::Lp64,
-        (false, 3) => ElfAbi::Ilp32,
-        _ => {
+    // Class and endianness are proven by the checks above (a bad class
+    // or big-endian file already returned); the table judges the pair.
+    let image = ImageFacts {
+        class: if class64 { 2 } else { 1 },
+        machine,
+        little_endian: true,
+    };
+    let abi = match admit_target(HostArch::native(), image, host_page_size()) {
+        Ok(abi) => abi,
+        Err(_) => {
             return Err(format!(
                 "not a conventional x86 Linux ELF object (class {}, machine {machine})",
                 if class64 { 64 } else { 32 }

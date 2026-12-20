@@ -18,6 +18,7 @@ use crate::elf_tables::{
     read_table_bounds_with, section_table_range, section0_location, table_bounds_from_header,
 };
 use crate::identity::{read_object_bytes, read_object_bytes_with};
+use crate::target_abi::{HostArch, ImageFacts, admit_target, host_page_size};
 use object::read::elf::ProgramHeader as _;
 use object::{Architecture, BinaryFormat, Object as _, ObjectSegment as _, ObjectSymbol as _, elf};
 
@@ -79,10 +80,25 @@ pub fn classified_object(data: &[u8]) -> Result<(object::File<'_>, ElfAbi), Stri
     if !object.is_little_endian() {
         return Err("not a little-endian ELF object".into());
     }
-    let abi = match (object.is_64(), object.architecture()) {
-        (true, Architecture::X86_64) => ElfAbi::Lp64,
-        (false, Architecture::I386) => ElfAbi::Ilp32,
-        _ => {
+    let class = if object.is_64() { 2u8 } else { 1u8 };
+    let machine = match object.architecture() {
+        Architecture::X86_64 => 62,
+        Architecture::I386 => 3,
+        Architecture::Aarch64 => 183,
+        Architecture::Arm => 40,
+        // Architectures the table does not name collapse to EM_NONE for
+        // the decision; the rendered message keeps the original.
+        _ => 0,
+    };
+    // Little-endian is proven by the check above; the table sees facts only.
+    let image = ImageFacts {
+        class,
+        machine,
+        little_endian: true,
+    };
+    let abi = match admit_target(HostArch::native(), image, host_page_size()) {
+        Ok(abi) => abi,
+        Err(_) => {
             return Err(format!(
                 "not a conventional x86 Linux ELF object (class {}, architecture {:?}); \
                  x32, class/machine mismatches and foreign architectures are refused",

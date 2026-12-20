@@ -95,6 +95,7 @@ use p11scope_manifest::manifest::{
     SelectionNameClass, SelectionRequest, SelectionVersionClass, SurfaceSource,
 };
 use p11scope_manifest::maps::{Device, MapEntry, MapIndex, MappedPath, ObjectKey, Resolved};
+use p11scope_manifest::target_abi::{HostArch, ImageFacts, admit_target, host_page_size};
 use pkcs11_module::{LinuxLayout, read_function_pointer};
 use std::cell::Cell;
 #[cfg(test)]

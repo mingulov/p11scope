@@ -1530,18 +1530,30 @@ pub(super) fn read_bounded_interpreter(
 ) -> std::result::Result<(Option<PathBuf>, ElfAbi), String> {
     let mut ident = [0u8; 16];
     read_exact_at(file, &mut ident, 0)?;
-    let (abi, header_bytes, program_bytes, machine) = match ident[4] {
-        1 => (ElfAbi::Ilp32, 52, 32, 3),
-        2 => (ElfAbi::Lp64, 64, 56, 62),
+    let (abi, header_bytes, program_bytes) = match ident[4] {
+        1 => (ElfAbi::Ilp32, 52, 32),
+        2 => (ElfAbi::Lp64, 64, 56),
         _ => return Err("retained executable has an unsupported ELF class".into()),
     };
     let mut header = vec![0u8; header_bytes];
     read_exact_at(file, &mut header, 0)?;
+    // The class byte is proven 1 or 2 above; the shared table judges the
+    // (class, machine) pair and the page, every kind rendering this
+    // gate's single legacy string.
+    let admitted = admit_target(
+        HostArch::native(),
+        ImageFacts {
+            class: ident[4],
+            machine: little_u16(&header[18..20]),
+            little_endian: header[5] == 1,
+        },
+        host_page_size(),
+    );
     if &header[..4] != b"\x7fELF"
         || header[5] != 1
         || header[6] != 1
         || !matches!(little_u16(&header[16..18]), 2 | 3)
-        || little_u16(&header[18..20]) != machine
+        || admitted.is_err()
         || little_u32(&header[20..24]) != 1
     {
         return Err("retained executable is not a supported conventional x86 ELF".into());

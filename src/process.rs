@@ -1145,8 +1145,8 @@ impl ProcessView {
         &self,
         admit: &mut dyn FnMut() -> bool,
     ) -> Option<ClosingProof> {
-        let namespace = match metered_io::stat_path(&format!("/proc/{}/ns/mnt", self.pid()), admit)?
-        {
+        let namespace_path = format!("/proc/{}/ns/mnt", self.pid());
+        let namespace = match scopekit_procfs::metered::stat_path(&namespace_path, admit)? {
             Ok(stat) => MountNamespaceId {
                 device: stat.st_dev,
                 inode: stat.st_ino,

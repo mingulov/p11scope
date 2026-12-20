@@ -16536,7 +16536,7 @@ fn production_closing_proof_issues_one_native_call_per_debit() {
     for credits in 0..=4u64 {
         let (mut budget, admitted) = credited_resume_budget(credits);
         let before = syscall_test::count();
-        let proof = ProcScanIo::new().final_generation(&view, &mut budget);
+        let proof = syscall_test::record(|| ProcScanIo::new().final_generation(&view, &mut budget));
         let calls = syscall_test::count() - before;
         let debits = admitted.load(Ordering::SeqCst);
         assert!(
@@ -16560,7 +16560,7 @@ fn production_closing_proof_issues_one_native_call_per_debit() {
     let (mut budget, _) = credited_resume_budget(8);
     let before = syscall_test::count();
     syscall_test::fail_nth(NativeOp::Poll, 0, libc::EINTR);
-    let proof = ProcScanIo::new().final_generation(&view, &mut budget);
+    let proof = syscall_test::record(|| ProcScanIo::new().final_generation(&view, &mut budget));
     syscall_test::disarm();
     let polls = syscall_test::since(before)
         .into_iter()
@@ -16593,7 +16593,7 @@ fn closing_namespace_enoent_takes_only_the_cold_proof() {
         let (mut budget, admitted) = credited_resume_budget(credits);
         let before = syscall_test::count();
         syscall_test::fail_nth(NativeOp::Stat, 0, libc::ENOENT);
-        let proof = ProcScanIo::new().final_generation(&view, &mut budget);
+        let proof = syscall_test::record(|| ProcScanIo::new().final_generation(&view, &mut budget));
         syscall_test::disarm();
         let calls = syscall_test::since(before);
         let debits = admitted.load(Ordering::SeqCst);
@@ -16694,7 +16694,7 @@ fn cold_closing_proof_issues_only_metered_calls_per_debit() {
         let (mut budget, admitted) = credited_resume_budget(credits);
         let before = syscall_test::count();
         let reads_before = thread_read_syscalls();
-        let proof = ProcScanIo::new().final_generation(view, &mut budget);
+        let proof = syscall_test::record(|| ProcScanIo::new().final_generation(view, &mut budget));
         let reads = thread_read_syscalls() - reads_before - overhead;
         let calls = syscall_test::since(before);
         let shim_reads = calls
@@ -16870,7 +16870,7 @@ fn every_metered_entry_point_issues_one_native_call_per_debit() {
         (
             "stat_path",
             Box::new(|admit| {
-                let _ = metered_io::stat_path("/proc/self/ns/mnt", admit);
+                let _ = scopekit_procfs::metered::stat_path("/proc/self/ns/mnt", admit);
             }),
         ),
         (
@@ -17342,7 +17342,7 @@ fn resume_io_sites_admit_every_syscall() {
                     .iter()
                     .any(|kw| shared_native.contains(kw))
             );
-            for name in ["fstat", "fstatfs"] {
+            for name in ["fstat", "fstatfs", "stat_path"] {
                 let old = all_fn_bodies(&primitives)
                     .iter()
                     .filter(|(n, _)| n == name)

@@ -175,7 +175,7 @@ pub(crate) mod provider_metadata_read_test {
     ) -> T {
         POST_SAMPLE.with(|flag| flag.set(false));
         let _restore = Restore(OBSERVER.with(|slot| slot.replace(Some(Box::new(observer)))));
-        scopekit_credit::test_hook::admitted_fd::observe(|_| metadata_read(), action)
+        scopekit_credit::test_hook::admitted_fd::observe_held(metadata_read, action)
     }
 
     pub(crate) fn metadata_read() {

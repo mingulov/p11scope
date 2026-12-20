@@ -84,6 +84,7 @@ pub(crate) enum NativeOp {
     Fstat,
     #[cfg(test)]
     Fstatfs,
+    #[cfg(test)]
     Stat,
     Statx,
     Getdents,
@@ -131,13 +132,14 @@ pub(crate) mod syscall_test {
     }
 
     /// Keep the native chronology complete across the two real I/O owners.
-    fn observe_metadata<T>(action: impl FnOnce() -> T) -> T {
+    pub(crate) fn record<T>(action: impl FnOnce() -> T) -> T {
         use scopekit_credit::test_hook::admitted_fd::{self, ReadKind};
         admitted_fd::observe(
             |kind| {
                 let op = match kind {
                     ReadKind::Fstat => NativeOp::Fstat,
                     ReadKind::Fstatfs => NativeOp::Fstatfs,
+                    ReadKind::Stat => NativeOp::Stat,
                 };
                 CALLS.with(|calls| calls.borrow_mut().push(op));
             },
@@ -151,7 +153,7 @@ pub(crate) mod syscall_test {
         action: impl FnOnce(&mut dyn FnMut() -> bool) -> T,
     ) -> (T, u64) {
         let mut admitted = 0;
-        let result = observe_metadata(|| {
+        let result = record(|| {
             action(&mut || {
                 if admitted == credits {
                     return false;
@@ -170,6 +172,7 @@ pub(crate) mod syscall_test {
         match op {
             NativeOp::Fstat => shared::fail_nth(SharedOp::Fstat, nth, errno),
             NativeOp::Fstatfs => shared::fail_nth(SharedOp::Fstatfs, nth, errno),
+            NativeOp::Stat => shared::fail_nth(SharedOp::Stat, nth, errno),
             other => FAULT.with(|fault| fault.set(Some((other, nth, errno)))),
         }
     }
@@ -492,28 +495,6 @@ pub(crate) fn pread_once(
     Some(read.map(|count| count as usize).map_err(Unproven))
 }
 
-/// One `stat(2)` of a path: one unit.
-pub(crate) fn stat_path(path: &str, admit: &mut dyn FnMut() -> bool) -> Option<Native<libc::stat>> {
-    let path = match c_path(path) {
-        Ok(path) => path,
-        Err(error) => return Some(Err(error)),
-    };
-    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
-    if !admit() {
-        return None;
-    }
-    let target = stat.as_mut_ptr();
-    // SAFETY: `path` is NUL-terminated; `stat` is read only on success.
-    let result = native(NativeOp::Stat, || {
-        unsafe { libc::stat(path.as_ptr(), target) }.into()
-    });
-    Some(match result {
-        // SAFETY: initialized by the successful call above.
-        Ok(_) => Ok(unsafe { stat.assume_init() }),
-        Err(error) => Err(Unproven(error)),
-    })
-}
-
 /// The mount-id bit of `statx(2)`'s mask (Linux 5.8).
 const STATX_MNT_ID: u32 = 0x0000_1000;
 /// The inode bit of `statx(2)`'s mask.
@@ -632,4 +613,38 @@ pub(crate) fn pid_absent(pid: u32, admit: &mut dyn FnMut() -> bool) -> Option<Na
             _ => Err(Unproven(error)),
         },
     })
+}
+
+#[cfg(test)]
+mod stat_transfer_tests {
+    use super::{MeteredFile, NativeOp, syscall_test};
+    use scopekit_procfs::metered::stat_path;
+
+    #[test]
+    fn path_stat_remains_between_open_and_close_under_a_single_debit() {
+        let before = syscall_test::count();
+        let ((), used) = syscall_test::with_credits(3, |admit| {
+            let held = MeteredFile::open("/dev/null", admit).unwrap().unwrap();
+            stat_path("/dev/null", admit).unwrap().unwrap();
+            drop(held);
+        });
+        assert_eq!(used, 3);
+        assert_eq!(
+            syscall_test::since(before),
+            [NativeOp::Open, NativeOp::Stat, NativeOp::Close]
+        );
+    }
+
+    #[test]
+    fn path_stat_observes_and_replaces_the_app_injected_permission_failure() {
+        syscall_test::fail_nth(NativeOp::Stat, 0, libc::EACCES);
+        let before = syscall_test::count();
+        let (result, used) = syscall_test::with_credits(1, |admit| stat_path("/dev/null", admit));
+        syscall_test::disarm();
+        let error = result.unwrap().unwrap_err();
+        assert!(error.denied() && !error.entry_absent());
+        assert_eq!(error.io_error().raw_os_error(), Some(libc::EACCES));
+        assert_eq!(used, 1);
+        assert_eq!(syscall_test::since(before), [NativeOp::Stat]);
+    }
 }

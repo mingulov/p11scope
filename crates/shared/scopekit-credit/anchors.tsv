@@ -234,7 +234,7 @@ def	4.1-i	src/process/metered_io.rs	fn poll_ready_once	row 4.1 site
 def	4.1-j	crates/shared/scopekit-procfs/src/metered.rs	fn fstat	row 4.1 site
 def	4.1-k	src/process/metered_io.rs	fn pread_once	row 4.1 site
 def	4.1-l	crates/shared/scopekit-procfs/src/metered.rs	fn fstatfs	row 4.1 site
-def	4.1-m	src/process/metered_io.rs	fn stat_path	row 4.1 site
+def	4.1-m	crates/shared/scopekit-procfs/src/metered.rs	fn stat_path	row 4.1 site
 def	4.1-n	src/process/metered_io.rs	fn statx_path	row 4.1 site
 def	4.1-o	src/process/metered_io.rs	fn pid_absent	row 4.1 site
 def	4.1-p	src/process/metered_io.rs	struct Unproven	row 4.1 site
@@ -248,7 +248,7 @@ text	4.2-f	src/discovery/scan/acquire.rs	File::replay_read_at::"metered_io::prea
 text	4.2-g	src/discovery/scan/acquire.rs	trait ScanIo::"metered_io::readlink_once"	scan admit builders
 text	4.2-h	src/discovery/scan_pass.rs	ScanPassOwner::decode_generation_live_cached::"admit_resume_syscall"	row 4.2 site
 text	4.2-i	src/fanotify.rs	fn read_mount_table::"MeteredFile::open"	fanotify admit builder
-text	4.2-j	src/process.rs	ProcessView::metered_closing_proof::"metered_io::stat_path"	process admit builders
+text	4.2-j	src/process.rs	ProcessView::metered_closing_proof::"scopekit_procfs::metered::stat_path"	process admit builders
 text	4.2-k	src/process.rs	fn metered_start_time::"metered_io::read_record"	process admit builders
 def	4.2-l	src/process.rs	fn metered_pid_generation	generation proof
 text	4.2-m	src/process.rs	PidPin::metered_generation::"metered_io::poll_ready_once"	process admit builders

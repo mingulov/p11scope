@@ -12,6 +12,8 @@ pub enum ReadKind {
     Fstat,
     /// Filesystem metadata of a held descriptor.
     Fstatfs,
+    /// User-space metadata lookup by path, not a held provider read.
+    Stat,
 }
 
 type Observer = Box<dyn FnMut(ReadKind)>;
@@ -23,6 +25,18 @@ std::thread_local! {
 pub fn observe<T>(observer: impl FnMut(ReadKind) + 'static, action: impl FnOnce() -> T) -> T {
     let _restore = Restore(HOOK.with(|held| held.replace(Some(Box::new(observer)))));
     action()
+}
+
+/// Observe only metadata read through a held descriptor on this thread.
+pub fn observe_held<T>(mut observer: impl FnMut() + 'static, action: impl FnOnce() -> T) -> T {
+    observe(
+        move |kind| {
+            if matches!(kind, ReadKind::Fstat | ReadKind::Fstatfs) {
+                observer();
+            }
+        },
+        action,
+    )
 }
 
 struct Restore(Option<Observer>);

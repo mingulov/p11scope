@@ -374,9 +374,9 @@ pub(crate) fn metered_cold_closing_proof(
                 "cold process task census contains an unproven or exiting member".into(),
             ));
         }
-        // `stat(2)`, not `statx`: the retained id is a `st_dev`/`st_ino`
-        // pair, so the comparison stays in that one device domain.
-        let namespace = match metered_io::stat_path(&format!("{base}/ns/mnt"), admit)? {
+        // Keep the retained `st_dev`/`st_ino` device domain (`stat`, not `statx`).
+        let namespace_path = format!("{base}/ns/mnt");
+        let namespace = match scopekit_procfs::metered::stat_path(&namespace_path, admit)? {
             Ok(stat) => MountNamespaceId {
                 device: stat.st_dev,
                 inode: stat.st_ino,

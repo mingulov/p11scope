@@ -655,6 +655,7 @@ fn fire_metadata(op: NativeOp) {
     match op {
         NativeOp::Fstat => fire(ReadKind::Fstat),
         NativeOp::Fstatfs => fire(ReadKind::Fstatfs),
+        NativeOp::Stat => fire(ReadKind::Stat),
         _ => {}
     }
 }
@@ -886,11 +887,47 @@ mod tests {
 
 #[cfg(all(test, feature = "test-hook"))]
 mod metadata_hook_tests {
-    use super::{NativeOp, fstat, fstatfs, pread_once, syscall_test};
+    use super::{NativeOp, fstat, fstatfs, pread_once, stat_path, syscall_test};
     use scopekit_credit::test_hook::{self, admitted_fd, admitted_fd::ReadKind};
     use std::cell::RefCell;
     use std::os::fd::{AsFd, AsRawFd};
     use std::rc::Rc;
+
+    #[test]
+    fn path_stat_is_observed_but_is_not_held_provider_metadata() {
+        let file = std::fs::File::open("/dev/null").expect("owned ordinary fixture descriptor");
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        admitted_fd::observe(
+            {
+                let seen = Rc::clone(&seen);
+                move |kind| seen.borrow_mut().push(kind)
+            },
+            || {
+                assert!(stat_path("/dev/null", &mut || false).is_none());
+                assert!(
+                    stat_path("bad\0path", &mut || panic!("invalid path charged"))
+                        .unwrap()
+                        .is_err()
+                );
+                assert!(seen.borrow().is_empty());
+                stat_path("/dev/null", &mut || true).unwrap().unwrap();
+            },
+        );
+        assert_eq!(*seen.borrow(), [ReadKind::Stat]);
+        let held = Rc::new(std::cell::Cell::new(0));
+        admitted_fd::observe_held(
+            {
+                let held = Rc::clone(&held);
+                move || held.set(held.get() + 1)
+            },
+            || {
+                stat_path("/dev/null", &mut || true).unwrap().unwrap();
+                fstat(file.as_raw_fd(), &mut || true).unwrap().unwrap();
+                fstatfs(file.as_raw_fd(), &mut || true).unwrap().unwrap();
+            },
+        );
+        assert_eq!(held.get(), 2);
+    }
 
     #[test]
     fn only_admitted_metadata_is_reported_before_native_io() {

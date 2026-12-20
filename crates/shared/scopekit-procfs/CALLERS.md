@@ -322,6 +322,7 @@ the switch-over lane rules on each):
 | `src/memory_counters.rs:685` | `for_inventory` | `exact:self_rss_hwm_kb` | `status::status_rss_hwm_kb` | `status_fields_match_the_oracle:oracle::rss_hwm_kb:procfs::status_rss_hwm_kb` | IN | self_rss_hwm_kb \| read /proc/self/status + status::status_rss_hwm_kb |
 | `src/memory_counters.rs:877` | `baseline_rss_if_diagnostics` | `exact:self_rss_hwm_kb` | `status::status_rss_hwm_kb` | `status_fields_match_the_oracle:oracle::rss_hwm_kb:procfs::status_rss_hwm_kb` | IN | self_rss_hwm_kb \| read /proc/self/status + status::status_rss_hwm_kb |
 | `src/memory_counters.rs:908` | `self_rss_hwm_kb` | `exact:self_rss_hwm_kb` | `status::status_rss_hwm_kb` | `status_fields_match_the_oracle:oracle::rss_hwm_kb:procfs::status_rss_hwm_kb` | IN | self_rss_hwm_kb \| read /proc/self/status + status::status_rss_hwm_kb |
+| `src/memory_counters.rs:910` | `self_rss_hwm_kb` | `exact:RssHwm-live` | `status::status_rss_hwm_kb` | `status_fields_match_the_oracle:oracle::rss_hwm_kb:procfs::status_rss_hwm_kb` | IN | live paired, last-valid-value parser; no in-app status scan |
 | `src/pidns.rs:162` | `classify_proc_view` | `exact:nspid_field` | product needs raw NSpid text; crate serves parsed Vec<u32> (consider pub nspid_field) | - | OUT | nspid_field \| needs raw NSpid text; crate serves parsed Vec<u32> (consider pub nspid_field) |
 | `src/pidns.rs:178` | `nspid_field` | `exact:nspid_field` | `status::parse_nspid` | `status_fields_match_the_oracle:oracle::parse_nspid:procfs::parse_nspid` | IN | raw `NSpid:` line finder |
 | `src/pidns.rs:185` | `parse_nspid` | `exact:parse_nspid` | `status::parse_nspid` | `status_fields_match_the_oracle:oracle::parse_nspid:procfs::parse_nspid` | IN | all-or-nothing `Vec<u32>`, nonempty |
@@ -1358,7 +1359,7 @@ owning lane with a reason.
 | `src/manifest_input.rs:26` | `read_manifest` | `call:open_regular:unknown` | product manifest open via staying wrapper | - | OUT |  |
 | `src/memory_counters.rs:868` | `proc_pid_live` | `call:exists:literal` | product pid-liveness probe for the R12 sample (stays; scheduler input) | - | OUT |  |
 | `src/memory_counters.rs:889` | `self_private_dirty_kb` | `call:read_to_string:literal` | product memory-counters policy | - | OUT |  |
-| `src/memory_counters.rs:909` | `self_rss_hwm_kb` | `call:read_to_string:literal` | product status text read stays; status_rss_hwm_kb switches (exact rows) | - | OUT | round-3 SHAPE split: the custom scan is the ported parse (exact rows); the read stays std |
+| `src/memory_counters.rs:909` | `self_rss_hwm_kb` | `call:read_to_string:literal` | product status text read stays; status_rss_hwm_kb owns the parse (exact rows) | - | OUT | round-3 SHAPE split: scopekit-procfs parses the live text; the read stays std |
 | `src/metrics/k0_live_cells.rs:50` | `softhsm_path` | `call:exists:unknown` | product k0 SoftHSM candidate probe | - | OUT |  |
 | `src/metrics/k0_live_cells.rs:67` | `observer_binary` | `call:exists:unknown` | product k0 observer-binary probe (env-provided path) | - | OUT |  |
 | `src/metrics/k0_live_cells.rs:77` | `observer_binary` | `call:exists:unknown` | product k0 observer-binary probe (sibling binary) | - | OUT |  |

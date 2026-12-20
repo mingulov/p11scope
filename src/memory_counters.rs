@@ -907,26 +907,7 @@ pub(crate) fn self_private_dirty_kb() -> Option<u64> {
 /// unreadable (never fatal: the counters stand alone).
 pub(crate) fn self_rss_hwm_kb() -> Option<(u64, u64)> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    let mut rss = None;
-    let mut hwm = None;
-    for line in status.lines() {
-        let Some((key, rest)) = line.split_once(':') else {
-            continue;
-        };
-        let Some(value) = rest
-            .split_whitespace()
-            .next()
-            .and_then(|v| v.parse::<u64>().ok())
-        else {
-            continue;
-        };
-        match key {
-            "VmRSS" => rss = Some(value),
-            "VmHWM" => hwm = Some(value),
-            _ => {}
-        }
-    }
-    Some((rss?, hwm?))
+    scopekit_procfs::status::status_rss_hwm_kb(&status)
 }
 
 /// R5 estimate: heap bytes of one report section `Value` (envelope or

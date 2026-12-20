@@ -765,7 +765,7 @@ const MOVECHECK_REFUSALS_EPOCH_PIN: &str =
 /// SPLIT_REFUSALS_PIN in `.github/workflows/split-proof.yml`; a removal
 /// updates this pin, never the immutable epoch pin.
 const MOVECHECK_REFUSALS_PIN: &str =
-    "664256390b86f609e681214298809d8e322d2e6f392570ee0c0f404c03a509b4";
+    "bb64aa43569a68913d34a098ff12736c8ba7d6f05c2fb21f525aa453a04a5fe0";
 
 /// Approved allowlist size at the merged-split epoch.
 const MOVECHECK_REFUSALS_EPOCH_ROWS: usize = 22;
@@ -1101,7 +1101,7 @@ const MOVECHECK_NONMOVES_EPOCH_PIN: &str =
 /// SPLIT_NONMOVES_PIN in `.github/workflows/split-proof.yml`; a removal
 /// updates this pin, never the immutable epoch pin.
 const MOVECHECK_NONMOVES_PIN: &str =
-    "e5a78371193a79ff41906f2fe6f5aa1ca35449988338d1ae8269a5ece9cfffb4";
+    "1fba753368b92a2a9daf0fe89fceff1a05675c06d38ce44e2397337bd89de84a";
 
 /// Approved non-move allowlist size at the merged-split epoch.
 const MOVECHECK_NONMOVES_EPOCH_ROWS: usize = 90;

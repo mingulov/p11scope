@@ -144,7 +144,19 @@ const SECCOMP_RET_ALLOW: u32 = 0x7fff_0000;
 // The full audit arch token the kernel reports in seccomp_data.arch:
 // EM_X86_64 (62) with the 64-bit and little-endian bits set. Comparing
 // against bare 62 denies every syscall with ENOSYS.
+#[allow(dead_code)]
 const AUDIT_ARCH_X86_64: u32 = 0xC000_003E;
+// EM_AARCH64 (183) with the same 64-bit and little-endian bits.
+#[allow(dead_code)]
+const AUDIT_ARCH_AARCH64: u32 = 0xC000_00B7;
+// The token this build's own syscalls arrive with. Hosts without a
+// proven token refuse to compile rather than fence with a guessed one.
+#[cfg(target_arch = "x86_64")]
+const AUDIT_ARCH_NATIVE: u32 = AUDIT_ARCH_X86_64;
+#[cfg(target_arch = "aarch64")]
+const AUDIT_ARCH_NATIVE: u32 = AUDIT_ARCH_AARCH64;
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+compile_error!("isolation audit token is proven only for x86_64 and aarch64 Linux hosts");
 const ARCH_OFFSET: u32 = 4;
 const NR_OFFSET: u32 = 0;
 const ARG0_LO_OFFSET: u32 = 16;
@@ -178,9 +190,9 @@ const TIOCLINUX: u32 = 0x541C;
 // ioctls only, never needed at discovery.
 // These are the x86-64 (asm-generic) numbers: on powerpc, alpha,
 // sparc and mips FIOCLEX/FIONBIO ride 'f' instead of 'T', so the same
-// bytes would read differently there. The arch gate and the x86-64-only
-// helper admit only x86-64 callers, so these are the only numbers that
-// can arrive.
+// bytes would read differently there. The arch gate admits only
+// x86-64 and aarch64 callers, both asm-generic for these ioctls, so
+// these are the only numbers that can arrive.
 const IOCTL_TYPE_BTRFS: u32 = 0x9400;
 const IOCTL_TYPE_FS: u32 = 0x6600;
 const IOCTL_TYPE_FSXATTR: u32 = 0x5800;
@@ -189,92 +201,195 @@ const IOCTL_TYPE_F2FS: u32 = 0xf500;
 const IOCTL_TYPE_OCFS2: u32 = 0x6f00;
 const IOCTL_TYPE_FAT: u32 = 0x7200;
 
-// x86-64 syscall numbers in the denylist (contract §5).
-const SYS_IOCTL: u32 = 16;
-const SYS_SOCKET: u32 = 41;
-const SYS_PRLIMIT64: u32 = 302;
-const SYS_CLONE: u32 = 56;
-const SYS_CLONE3: u32 = 435;
-const SYS_UNSHARE: u32 = 272;
-const SYS_SETNS: u32 = 308;
-const SYS_CONNECT: u32 = 42;
-const SYS_BIND: u32 = 49;
-const SYS_LISTEN: u32 = 50;
-const SYS_ACCEPT: u32 = 43;
-const SYS_ACCEPT4: u32 = 288;
-const SYS_EXECVE: u32 = 59;
-const SYS_EXECVEAT: u32 = 322;
-const SYS_MOUNT: u32 = 165;
-const SYS_UMOUNT2: u32 = 166;
-const SYS_PIVOT_ROOT: u32 = 155;
-const SYS_MOVE_MOUNT: u32 = 429;
-const SYS_OPEN_TREE: u32 = 428;
-const SYS_OPEN_TREE_ATTR: u32 = 467;
-const SYS_MOUNT_SETATTR: u32 = 442;
-const SYS_FSOPEN: u32 = 430;
-const SYS_FSMOUNT: u32 = 432;
-const SYS_FSCONFIG: u32 = 431;
-const SYS_FSPICK: u32 = 433;
-const SYS_PTRACE: u32 = 101;
-const SYS_PROCESS_VM_WRITEV: u32 = 311;
-// process_vm_readv reads another process's memory and pidfd_getfd steals
-// its descriptors: ptrace-equivalent without ptrace.
-const SYS_PROCESS_VM_READV: u32 = 310;
-const SYS_PIDFD_GETFD: u32 = 438;
-const SYS_PROCESS_MADVISE: u32 = 440;
-const SYS_KCMP: u32 = 312;
-const SYS_MOVE_PAGES: u32 = 279;
-const SYS_MIGRATE_PAGES: u32 = 256;
-const SYS_BPF: u32 = 321;
-const SYS_PERF_EVENT_OPEN: u32 = 298;
-const SYS_USERFAULTFD: u32 = 323;
-const SYS_NAME_TO_HANDLE_AT: u32 = 303;
-const SYS_OPEN_BY_HANDLE_AT: u32 = 304;
-const SYS_KEYCTL: u32 = 250;
-const SYS_ADD_KEY: u32 = 248;
-const SYS_REQUEST_KEY: u32 = 249;
-const SYS_INIT_MODULE: u32 = 175;
-const SYS_FINIT_MODULE: u32 = 313;
-const SYS_DELETE_MODULE: u32 = 176;
-const SYS_KEXEC_LOAD: u32 = 246;
-const SYS_KEXEC_FILE_LOAD: u32 = 320;
-const SYS_REBOOT: u32 = 169;
-const SYS_IOPL: u32 = 172;
-const SYS_IOPERM: u32 = 173;
-const SYS_SWAPON: u32 = 167;
-const SYS_SWAPOFF: u32 = 168;
-const SYS_SETHOSTNAME: u32 = 170;
-const SYS_SETDOMAINNAME: u32 = 171;
-const SYS_ACCT: u32 = 163;
-// io_uring syscalls never hit the seccomp network checks, so the ring
-// itself is denied: otherwise socket/connect run fenced only by Landlock
-// (TCP), leaving UDP and AF_UNIX egress open.
-const SYS_IO_URING_SETUP: u32 = 425;
-const SYS_IO_URING_ENTER: u32 = 426;
-const SYS_IO_URING_REGISTER: u32 = 427;
-// File metadata Landlock cannot restrict (mode, owner, xattr, times,
-// inode flags via file_setattr).
-const SYS_FILE_SETATTR: u32 = 469;
-const SYS_CHMOD: u32 = 90;
-const SYS_FCHMOD: u32 = 91;
-const SYS_FCHMODAT: u32 = 268;
-const SYS_FCHMODAT2: u32 = 452;
-const SYS_CHOWN: u32 = 92;
-const SYS_FCHOWN: u32 = 93;
-const SYS_LCHOWN: u32 = 94;
-const SYS_FCHOWNAT: u32 = 260;
-const SYS_SETXATTR: u32 = 188;
-const SYS_LSETXATTR: u32 = 189;
-const SYS_FSETXATTR: u32 = 190;
-const SYS_REMOVEXATTR: u32 = 197;
-const SYS_LREMOVEXATTR: u32 = 198;
-const SYS_FREMOVEXATTR: u32 = 199;
-const SYS_SETXATTRAT: u32 = 463;
-const SYS_REMOVEXATTRAT: u32 = 466;
-const SYS_UTIME: u32 = 132;
-const SYS_UTIMES: u32 = 235;
-const SYS_FUTIMESAT: u32 = 261;
-const SYS_UTIMENSAT: u32 = 280;
+// Syscall numbers in the denylist (contract §5), per architecture.
+// The aarch64 numbers are asm-generic, verified against
+// <asm-generic/unistd.h> (open_tree_attr, file_setattr, setxattrat
+// and removexattrat postdate the ARM build host's headers and were
+// checked against the newer table at 467/469/463/466). Eight legacy
+// syscalls do not exist on asm-generic at all (chmod, chown, lchown,
+// utime, utimes and futimesat are replaced by their *at forms; iopl
+// and ioperm have no aarch64 form): they deny by SYS_ARCH_ABSENT, a
+// number no syscall carries, so the absence stays explicit instead
+// of denying an unrelated syscall that happens to share the x86-64
+// number.
+#[allow(dead_code)]
+const SYS_ARCH_ABSENT: u32 = u32::MAX;
+
+#[cfg(target_arch = "x86_64")]
+mod nr {
+    pub const SYS_IOCTL: u32 = 16;
+    pub const SYS_SOCKET: u32 = 41;
+    pub const SYS_PRLIMIT64: u32 = 302;
+    pub const SYS_CLONE: u32 = 56;
+    pub const SYS_CLONE3: u32 = 435;
+    pub const SYS_UNSHARE: u32 = 272;
+    pub const SYS_SETNS: u32 = 308;
+    pub const SYS_CONNECT: u32 = 42;
+    pub const SYS_BIND: u32 = 49;
+    pub const SYS_LISTEN: u32 = 50;
+    pub const SYS_ACCEPT: u32 = 43;
+    pub const SYS_ACCEPT4: u32 = 288;
+    pub const SYS_EXECVE: u32 = 59;
+    pub const SYS_EXECVEAT: u32 = 322;
+    pub const SYS_MOUNT: u32 = 165;
+    pub const SYS_UMOUNT2: u32 = 166;
+    pub const SYS_PIVOT_ROOT: u32 = 155;
+    pub const SYS_MOVE_MOUNT: u32 = 429;
+    pub const SYS_OPEN_TREE: u32 = 428;
+    pub const SYS_OPEN_TREE_ATTR: u32 = 467;
+    pub const SYS_MOUNT_SETATTR: u32 = 442;
+    pub const SYS_FSOPEN: u32 = 430;
+    pub const SYS_FSMOUNT: u32 = 432;
+    pub const SYS_FSCONFIG: u32 = 431;
+    pub const SYS_FSPICK: u32 = 433;
+    pub const SYS_PTRACE: u32 = 101;
+    pub const SYS_PROCESS_VM_WRITEV: u32 = 311;
+    // process_vm_readv reads another process's memory and pidfd_getfd steals
+    // its descriptors: ptrace-equivalent without ptrace.
+    pub const SYS_PROCESS_VM_READV: u32 = 310;
+    pub const SYS_PIDFD_GETFD: u32 = 438;
+    pub const SYS_PROCESS_MADVISE: u32 = 440;
+    pub const SYS_KCMP: u32 = 312;
+    pub const SYS_MOVE_PAGES: u32 = 279;
+    pub const SYS_MIGRATE_PAGES: u32 = 256;
+    pub const SYS_BPF: u32 = 321;
+    pub const SYS_PERF_EVENT_OPEN: u32 = 298;
+    pub const SYS_USERFAULTFD: u32 = 323;
+    pub const SYS_NAME_TO_HANDLE_AT: u32 = 303;
+    pub const SYS_OPEN_BY_HANDLE_AT: u32 = 304;
+    pub const SYS_KEYCTL: u32 = 250;
+    pub const SYS_ADD_KEY: u32 = 248;
+    pub const SYS_REQUEST_KEY: u32 = 249;
+    pub const SYS_INIT_MODULE: u32 = 175;
+    pub const SYS_FINIT_MODULE: u32 = 313;
+    pub const SYS_DELETE_MODULE: u32 = 176;
+    pub const SYS_KEXEC_LOAD: u32 = 246;
+    pub const SYS_KEXEC_FILE_LOAD: u32 = 320;
+    pub const SYS_REBOOT: u32 = 169;
+    pub const SYS_IOPL: u32 = 172;
+    pub const SYS_IOPERM: u32 = 173;
+    pub const SYS_SWAPON: u32 = 167;
+    pub const SYS_SWAPOFF: u32 = 168;
+    pub const SYS_SETHOSTNAME: u32 = 170;
+    pub const SYS_SETDOMAINNAME: u32 = 171;
+    pub const SYS_ACCT: u32 = 163;
+    // io_uring syscalls never hit the seccomp network checks, so the ring
+    // itself is denied: otherwise socket/connect run fenced only by Landlock
+    // (TCP), leaving UDP and AF_UNIX egress open.
+    pub const SYS_IO_URING_SETUP: u32 = 425;
+    pub const SYS_IO_URING_ENTER: u32 = 426;
+    pub const SYS_IO_URING_REGISTER: u32 = 427;
+    // File metadata Landlock cannot restrict (mode, owner, xattr, times,
+    // inode flags via file_setattr).
+    pub const SYS_FILE_SETATTR: u32 = 469;
+    pub const SYS_CHMOD: u32 = 90;
+    pub const SYS_FCHMOD: u32 = 91;
+    pub const SYS_FCHMODAT: u32 = 268;
+    pub const SYS_FCHMODAT2: u32 = 452;
+    pub const SYS_CHOWN: u32 = 92;
+    pub const SYS_FCHOWN: u32 = 93;
+    pub const SYS_LCHOWN: u32 = 94;
+    pub const SYS_FCHOWNAT: u32 = 260;
+    pub const SYS_SETXATTR: u32 = 188;
+    pub const SYS_LSETXATTR: u32 = 189;
+    pub const SYS_FSETXATTR: u32 = 190;
+    pub const SYS_REMOVEXATTR: u32 = 197;
+    pub const SYS_LREMOVEXATTR: u32 = 198;
+    pub const SYS_FREMOVEXATTR: u32 = 199;
+    pub const SYS_SETXATTRAT: u32 = 463;
+    pub const SYS_REMOVEXATTRAT: u32 = 466;
+    pub const SYS_UTIME: u32 = 132;
+    pub const SYS_UTIMES: u32 = 235;
+    pub const SYS_FUTIMESAT: u32 = 261;
+    pub const SYS_UTIMENSAT: u32 = 280;
+}
+
+#[cfg(target_arch = "aarch64")]
+mod nr {
+    pub const SYS_IOCTL: u32 = 29;
+    pub const SYS_SOCKET: u32 = 198;
+    pub const SYS_PRLIMIT64: u32 = 261;
+    pub const SYS_CLONE: u32 = 220;
+    pub const SYS_CLONE3: u32 = 435;
+    pub const SYS_UNSHARE: u32 = 97;
+    pub const SYS_SETNS: u32 = 268;
+    pub const SYS_CONNECT: u32 = 203;
+    pub const SYS_BIND: u32 = 200;
+    pub const SYS_LISTEN: u32 = 201;
+    pub const SYS_ACCEPT: u32 = 202;
+    pub const SYS_ACCEPT4: u32 = 242;
+    pub const SYS_EXECVE: u32 = 221;
+    pub const SYS_EXECVEAT: u32 = 281;
+    pub const SYS_MOUNT: u32 = 40;
+    pub const SYS_UMOUNT2: u32 = 39;
+    pub const SYS_PIVOT_ROOT: u32 = 41;
+    pub const SYS_MOVE_MOUNT: u32 = 429;
+    pub const SYS_OPEN_TREE: u32 = 428;
+    pub const SYS_OPEN_TREE_ATTR: u32 = 467;
+    pub const SYS_MOUNT_SETATTR: u32 = 442;
+    pub const SYS_FSOPEN: u32 = 430;
+    pub const SYS_FSMOUNT: u32 = 432;
+    pub const SYS_FSCONFIG: u32 = 431;
+    pub const SYS_FSPICK: u32 = 433;
+    pub const SYS_PTRACE: u32 = 117;
+    pub const SYS_PROCESS_VM_WRITEV: u32 = 271;
+    pub const SYS_PROCESS_VM_READV: u32 = 270;
+    pub const SYS_PIDFD_GETFD: u32 = 438;
+    pub const SYS_PROCESS_MADVISE: u32 = 440;
+    pub const SYS_KCMP: u32 = 272;
+    pub const SYS_MOVE_PAGES: u32 = 239;
+    pub const SYS_MIGRATE_PAGES: u32 = 238;
+    pub const SYS_BPF: u32 = 280;
+    pub const SYS_PERF_EVENT_OPEN: u32 = 241;
+    pub const SYS_USERFAULTFD: u32 = 282;
+    pub const SYS_NAME_TO_HANDLE_AT: u32 = 264;
+    pub const SYS_OPEN_BY_HANDLE_AT: u32 = 265;
+    pub const SYS_KEYCTL: u32 = 219;
+    pub const SYS_ADD_KEY: u32 = 217;
+    pub const SYS_REQUEST_KEY: u32 = 218;
+    pub const SYS_INIT_MODULE: u32 = 105;
+    pub const SYS_FINIT_MODULE: u32 = 273;
+    pub const SYS_DELETE_MODULE: u32 = 106;
+    pub const SYS_KEXEC_LOAD: u32 = 104;
+    pub const SYS_KEXEC_FILE_LOAD: u32 = 294;
+    pub const SYS_REBOOT: u32 = 142;
+    pub const SYS_IOPL: u32 = super::SYS_ARCH_ABSENT;
+    pub const SYS_IOPERM: u32 = super::SYS_ARCH_ABSENT;
+    pub const SYS_SWAPON: u32 = 224;
+    pub const SYS_SWAPOFF: u32 = 225;
+    pub const SYS_SETHOSTNAME: u32 = 161;
+    pub const SYS_SETDOMAINNAME: u32 = 162;
+    pub const SYS_ACCT: u32 = 89;
+    pub const SYS_IO_URING_SETUP: u32 = 425;
+    pub const SYS_IO_URING_ENTER: u32 = 426;
+    pub const SYS_IO_URING_REGISTER: u32 = 427;
+    pub const SYS_FILE_SETATTR: u32 = 469;
+    pub const SYS_CHMOD: u32 = super::SYS_ARCH_ABSENT;
+    pub const SYS_FCHMOD: u32 = 52;
+    pub const SYS_FCHMODAT: u32 = 53;
+    pub const SYS_FCHMODAT2: u32 = 452;
+    pub const SYS_CHOWN: u32 = super::SYS_ARCH_ABSENT;
+    pub const SYS_FCHOWN: u32 = 55;
+    pub const SYS_LCHOWN: u32 = super::SYS_ARCH_ABSENT;
+    pub const SYS_FCHOWNAT: u32 = 54;
+    pub const SYS_SETXATTR: u32 = 5;
+    pub const SYS_LSETXATTR: u32 = 6;
+    pub const SYS_FSETXATTR: u32 = 7;
+    pub const SYS_REMOVEXATTR: u32 = 14;
+    pub const SYS_LREMOVEXATTR: u32 = 15;
+    pub const SYS_FREMOVEXATTR: u32 = 16;
+    pub const SYS_SETXATTRAT: u32 = 463;
+    pub const SYS_REMOVEXATTRAT: u32 = 466;
+    pub const SYS_UTIME: u32 = super::SYS_ARCH_ABSENT;
+    pub const SYS_UTIMES: u32 = super::SYS_ARCH_ABSENT;
+    pub const SYS_FUTIMESAT: u32 = super::SYS_ARCH_ABSENT;
+    pub const SYS_UTIMENSAT: u32 = 88;
+}
+
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+compile_error!("isolation syscall numbers are proven only for x86_64 and aarch64 Linux hosts");
+
+use nr::*;
 
 /// Unconditional denials. `socket`, `ioctl`, `prlimit64`, `clone` and
 /// `clone3` are handled separately: `AF_UNIX` stays allowed while every
@@ -435,14 +550,16 @@ impl FilterBuilder {
     fn build(mut self) -> Result<Vec<SockFilter>, String> {
         // Gate on the native 64-bit ABI; anything else reads as ENOSYS.
         let arch = self.emit(stmt(BPF_LD_W_ABS, ARCH_OFFSET));
-        let arch_ok = self.jeq(AUDIT_ARCH_X86_64);
+        let arch_ok = self.jeq(AUDIT_ARCH_NATIVE);
         let bad_arch = self.emit(stmt(BPF_RET_K, SECCOMP_RET_ERRNO | libc::ENOSYS as u32));
         let load_nr = self.emit(stmt(BPF_LD_W_ABS, NR_OFFSET));
         self.patch(arch_ok, load_nr, bad_arch)?;
         let _ = arch;
 
         // x32 numbers share the audit arch but match no 64-bit equality
-        // check; reject them before any of those checks run.
+        // check; reject them before any of those checks run. On AArch64
+        // no syscall number carries bit 30, so this stays a dead fence
+        // that keeps both programs structurally identical.
         let x32 = self.jge(X32_SYSCALL_BIT);
         let mut deny_jumps = Vec::with_capacity(DENY_ALWAYS.len());
         for nr in DENY_ALWAYS {
@@ -811,8 +928,8 @@ fn apply_landlock(out: Option<&Path>) -> Result<(), String> {
 }
 
 fn apply_seccomp() -> Result<(), String> {
-    if !cfg!(target_arch = "x86_64") {
-        return Err("isolated profile: x86-64 only".into());
+    if !cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
+        return Err("isolated profile: unsupported architecture".into());
     }
     let insns = FilterBuilder::new().build()?;
     let prog = SockFprog {
@@ -836,17 +953,17 @@ fn apply_seccomp() -> Result<(), String> {
 }
 
 /// Apply the isolated fence with injectable stages (test seam): the
-/// architecture gate runs before any raw syscall, so a non-x86-64 build
-/// refuses with `x86-64 only` instead of probing Landlock with the wrong
-/// syscall numbers (contract R6).
+/// architecture gate runs before any raw syscall, so an unsupported
+/// build refuses with `unsupported architecture` instead of probing
+/// Landlock with the wrong syscall numbers (contract R6).
 fn apply_isolated_with(
-    is_x86_64: bool,
+    supported_arch: bool,
     out: Option<&Path>,
     landlock: impl FnOnce(Option<&Path>) -> Result<(), String>,
     seccomp: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
-    if !is_x86_64 {
-        return Err("isolated profile: x86-64 only".into());
+    if !supported_arch {
+        return Err("isolated profile: unsupported architecture".into());
     }
     landlock(out)?;
     seccomp()
@@ -906,7 +1023,7 @@ fn check_fence_context(context: &FenceContext) -> Result<(), String> {
 pub fn apply_isolated(out: Option<&Path>) -> Result<(), String> {
     check_fence_context(&read_fence_context()?)?;
     apply_isolated_with(
-        cfg!(target_arch = "x86_64"),
+        cfg!(any(target_arch = "x86_64", target_arch = "aarch64")),
         out,
         apply_landlock,
         apply_seccomp,
@@ -935,7 +1052,7 @@ mod tests {
         assert_eq!(insns[0].code, BPF_LD_W_ABS);
         assert_eq!(insns[0].k, ARCH_OFFSET);
         assert_eq!(insns[1].code, BPF_JMP_JEQ_K);
-        assert_eq!(insns[1].k, AUDIT_ARCH_X86_64);
+        assert_eq!(insns[1].k, AUDIT_ARCH_NATIVE);
         let jeq: Vec<u32> = insns
             .iter()
             .filter(|insn| insn.code == BPF_JMP_JEQ_K)
@@ -1314,7 +1431,7 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert_eq!(error, "isolated profile: x86-64 only");
+        assert_eq!(error, "isolated profile: unsupported architecture");
         assert!(
             !landlock_called.get(),
             "the arch gate must run before Landlock"
@@ -1407,12 +1524,13 @@ mod tests {
     }
 
     // The libc-keyed coverage below only holds where libc names
-    // every fenced syscall: nine x86 numbers (chmod, chown,
-    // fchmodat2, futimesat, ioperm, iopl, lchown, utime, utimes) do
-    // not exist on AArch64, so this table cannot compile there. The
-    // native ARM denylist, with its own per-arch coverage test, is
-    // later work; until then the x86 audit-arch gate keeps the helper
-    // fail-closed on ARM by denying every syscall.
+    // every fenced syscall: eight x86 numbers (chmod, chown,
+    // futimesat, ioperm, iopl, lchown, utime, utimes) do not exist on
+    // AArch64, and fchmodat2 (452 on both arches) is not named by
+    // libc there, so this table cannot compile on ARM. The per-arch
+    // coverage rows are later work (N1c); until then this table pins
+    // the x86 program while the ARM program comes from the aarch64
+    // module above.
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn every_denied_syscall_evaluates_to_eacces() {
@@ -1833,7 +1951,7 @@ mod tests {
         for (ours, want, name) in cmds {
             assert_eq!(*ours, *want, "wrong number for {name}");
             assert_eq!(
-                eval_filter(&insns, AUDIT_ARCH_X86_64, SYS_IOCTL, 0, *ours),
+                eval_filter(&insns, AUDIT_ARCH_NATIVE, SYS_IOCTL, 0, *ours),
                 denied,
                 "{name} ({ours:#x}) escapes the fence"
             );
@@ -1841,7 +1959,7 @@ mod tests {
         assert_eq!(
             eval_filter(
                 &insns,
-                AUDIT_ARCH_X86_64,
+                AUDIT_ARCH_NATIVE,
                 SYS_IOCTL,
                 0,
                 0x5401 /* TCGETS */
@@ -1880,7 +1998,7 @@ mod tests {
         ];
         for (cmd, name) in cmds {
             assert_eq!(
-                eval_filter(&insns, AUDIT_ARCH_X86_64, SYS_IOCTL, 0, *cmd),
+                eval_filter(&insns, AUDIT_ARCH_NATIVE, SYS_IOCTL, 0, *cmd),
                 denied,
                 "{name} ({cmd:#x}) escapes the fence"
             );
@@ -1899,7 +2017,7 @@ mod tests {
             0x5450, /* FIONCLEX */
         ] {
             assert_eq!(
-                eval_filter(&insns, AUDIT_ARCH_X86_64, SYS_IOCTL, 0, cmd),
+                eval_filter(&insns, AUDIT_ARCH_NATIVE, SYS_IOCTL, 0, cmd),
                 SECCOMP_RET_ALLOW,
                 "ioctl {cmd:#x} must stay allowed"
             );
@@ -1915,7 +2033,7 @@ mod tests {
         // restrict, like the SETFLAGS ioctl above.
         assert_eq!(SYS_FILE_SETATTR, 469, "wrong number for file_setattr");
         assert_eq!(
-            eval_filter(&insns, AUDIT_ARCH_X86_64, SYS_FILE_SETATTR, 0, 0),
+            eval_filter(&insns, AUDIT_ARCH_NATIVE, SYS_FILE_SETATTR, 0, 0),
             denied,
             "file_setattr escapes the fence"
         );
@@ -1981,7 +2099,7 @@ mod tests {
             (SYS_FSPICK, "fspick"),
         ] {
             assert_eq!(
-                eval_filter(&insns, AUDIT_ARCH_X86_64, nr, 0, 0),
+                eval_filter(&insns, AUDIT_ARCH_NATIVE, nr, 0, 0),
                 denied,
                 "{name} escapes the fence"
             );
@@ -2083,7 +2201,7 @@ mod tests {
         assert_eq!(
             eval_filter_args(
                 &insns,
-                AUDIT_ARCH_X86_64,
+                AUDIT_ARCH_NATIVE,
                 SYS_SOCKET,
                 AF_NETLINK,
                 1,
@@ -2104,7 +2222,7 @@ mod tests {
         for (ours, want, name) in denied_protocols {
             assert_eq!(*ours, *want as u32, "wrong NETLINK_{name}");
             assert_eq!(
-                eval_filter_args(&insns, AUDIT_ARCH_X86_64, SYS_SOCKET, AF_NETLINK, 1, *ours),
+                eval_filter_args(&insns, AUDIT_ARCH_NATIVE, SYS_SOCKET, AF_NETLINK, 1, *ours),
                 denied,
                 "AF_NETLINK protocol {name} escapes the fence"
             );
@@ -2122,7 +2240,7 @@ mod tests {
             u32::MAX,
         ] {
             assert_eq!(
-                eval_filter(&insns, AUDIT_ARCH_X86_64, nr, 0, 0),
+                eval_filter(&insns, AUDIT_ARCH_NATIVE, nr, 0, 0),
                 enosys,
                 "x32 nr {nr:#x} escapes the fence"
             );

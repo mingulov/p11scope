@@ -92,13 +92,7 @@ fn join_cap_words(low: u32, high: u32) -> u64 {
 /// `CapEff`; `None` when unreadable or unparsable.
 pub fn read_effective() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    // TODO(wave3-step0): call `scopekit-procfs`'s `CapEff` parser here.
-    // The grammar has one owner (plan §2.8 rule 2); this inline read is
-    // the minimal borrowed shape until the hostenv -> procfs edge lands.
-    let hex = status
-        .lines()
-        .find_map(|line| line.strip_prefix("CapEff:"))?;
-    u64::from_str_radix(hex.trim(), 16).ok()
+    scopekit_procfs::status::status_cap_eff(&status)
 }
 
 /// `capget`/`capset` header (`linux/capability.h`, version 3).

@@ -100,10 +100,30 @@ pub fn status_rss_hwm_kb(status: &str) -> Option<(u64, u64)> {
 /// when the line is missing or malformed. One shape serves the three
 /// in-tree copies (`caps.rs`, `doctor.rs`, `uretprobe_hazard.rs`).
 pub fn status_cap_eff(status: &str) -> Option<u64> {
-    let hex = status
+    status_cap_eff_detailed(status).ok()
+}
+
+/// Why the first effective-capabilities field could not be decoded.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CapEffError<'a> {
+    /// There was no exact `CapEff:` field.
+    Missing,
+    /// The first field existed but its trimmed value was not a hexadecimal u64.
+    Invalid {
+        /// Original field after the colon, including whitespace for diagnostics.
+        field: &'a str,
+        /// Integer parser error; callers own the wording of their diagnostic.
+        error: std::num::ParseIntError,
+    },
+}
+
+/// Same acceptance as [`status_cap_eff`], with a typed diagnostic distinction.
+pub fn status_cap_eff_detailed(status: &str) -> Result<u64, CapEffError<'_>> {
+    let field = status
         .lines()
-        .find_map(|line| line.strip_prefix("CapEff:"))?;
-    u64::from_str_radix(hex.trim(), 16).ok()
+        .find_map(|line| line.strip_prefix("CapEff:"))
+        .ok_or(CapEffError::Missing)?;
+    u64::from_str_radix(field.trim(), 16).map_err(|error| CapEffError::Invalid { field, error })
 }
 
 /// The `Seccomp:` field's trimmed value of a status text, for callers

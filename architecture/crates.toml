@@ -123,6 +123,16 @@ to = "p11scope-manifest"
 kind = "normal"
 
 [[edge]]
+from = "p11scope"
+to = "scopekit-procfs"
+kind = "normal"
+
+[[edge]]
+from = "scopekit-hostenv"
+to = "scopekit-procfs"
+kind = "normal"
+
+[[edge]]
 from = "scopekit-hostenv"
 to = "p11scope"
 kind = "dev"

@@ -53,15 +53,12 @@ and fixtures there touch hostenv vocabulary - e.g.
 universe exclusion is by brief regardless).
 
 Ownership handoff (plan section 2.8 rule 2): `/proc` text parsers
-have one owner, `scopekit-procfs`. Hostenv keeps no copy of the
-`CapEff` or `user:[N]` grammars; its one inline `CapEff` read
-(inside `caps::read_effective`) is marked `TODO(wave3-step0)` and
-the needed `hostenv -> procfs` edge is recorded in the fix-1
-report.
+have one owner, `scopekit-procfs`. Hostenv keeps the status read at
+`caps::read_effective` and calls that crate's `CapEff` parser.
+Capability decisions and task identity still belong to their callers.
 
 Out-of-battery handoffs (prose, not generated rows):
-`parse_cap_eff` in `src/uretprobe_hazard.rs` and in `src/caps.rs`
-(procfs owns CapEff parsing); `parse_user_ns_link` in
+The live CapEff consumers use the procfs parser. `parse_user_ns_link` in
 `src/userns.rs` and its thread-self use in `src/uretprobe_hazard.rs`
 (procfs owns ns-link parsing); the `Threads:` status read in
 `crates/discover/src/isolation.rs` (procfs owns status parsing, not
@@ -502,174 +499,173 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/caps.rs:294` | Ok(CapSets { | cap-sets | prod | PORTED (`caps::CapSets`) |
 | `src/caps.rs:311` | pub(crate) fn post_setup_shed_needed(keep: u64, sets: CapSets) -> bool { | cap-post-needed,cap-sets | prod | STAYS (profile) |
 | `src/caps.rs:320` | pub fn read_effective() -> Option<u64> { | cap-read-eff | prod | PORTED (`caps::read_effective`) |
-| `src/caps.rs:328` | .find_map(\|line\| line.strip_prefix("CapEff:"))?; | cap-eff-line | prod | OUT (procfs owns the grammar; the helper deletes when the caller re-points at wave 3 step 0) |
-| `src/caps.rs:335` | static INVOKING_EFFECTIVE: AtomicU64 = AtomicU64::new(0); | cap-invoking-static | prod | STAYS (app state) |
-| `src/caps.rs:336` | static INVOKING_SET: AtomicBool = AtomicBool::new(false); | cap-invoking-static | prod | STAYS (app state) |
-| `src/caps.rs:339` | pub fn set_invoking_effective(mask: u64) { | cap-set-invoking | prod | STAYS (app state) |
-| `src/caps.rs:340` | INVOKING_EFFECTIVE.store(mask, Ordering::Relaxed); | cap-invoking-static | prod | STAYS (app state) |
-| `src/caps.rs:341` | INVOKING_SET.store(true, Ordering::Relaxed); | cap-invoking-static | prod | STAYS (app state) |
-| `src/caps.rs:345` | pub(crate) fn invoking_effective() -> Option<u64> { | cap-invoking | prod | STAYS (app state) |
-| `src/caps.rs:346` | if INVOKING_SET.load(Ordering::Relaxed) { | cap-invoking-static | prod | STAYS (app state) |
-| `src/caps.rs:347` | Some(INVOKING_EFFECTIVE.load(Ordering::Relaxed)) | cap-invoking-static | prod | STAYS (app state) |
-| `src/caps.rs:358` | pub(crate) fn snapshot_test_guard() -> std::sync::MutexGuard<'static, ()> { | cap-snapshot-guard | test | TEST (stays) |
-| `src/caps.rs:366` | pub(crate) fn clear_invoking_effective_for_test() { | cap-clear-invoking | test |  |
-| `src/caps.rs:367` | INVOKING_SET.store(false, Ordering::Relaxed); | cap-invoking-static | test |  |
-| `src/caps.rs:372` | struct CapHeader { | cap-header | prod | PORTED (private impl detail) |
-| `src/caps.rs:380` | struct CapData { | cap-data | prod | PORTED (private impl detail) |
-| `src/caps.rs:392` | pub(crate) fn drop_to_keep(keep: u64) -> io::Result<()> { | cap-drop | prod | PORTED (`caps::drop_to_keep`) |
-| `src/caps.rs:393` | let mut header = CapHeader { | cap-header | prod | PORTED (`caps::drop_to_keep`) |
-| `src/caps.rs:397` | let mut current = [CapData { | cap-data | prod | PORTED (`caps::drop_to_keep`) |
-| `src/caps.rs:404` | if unsafe { libc::syscall(libc::SYS_capget, &mut header, current.as_mut_ptr()) } != 0 { | cap-sys-get | prod | PORTED (`caps::drop_to_keep`) |
-| `src/caps.rs:409` | let half = \|word: CapData, shift: u32\| { | cap-data | prod | PORTED (`caps::drop_to_keep`) |
-| `src/caps.rs:412` | CapData { | cap-data | prod | PORTED (`caps::drop_to_keep`) |
-| `src/caps.rs:420` | if unsafe { libc::syscall(libc::SYS_capset, &mut header, masked.as_ptr()) } != 0 { | cap-sys-set | prod | PORTED (`caps::drop_to_keep`) |
-| `src/caps.rs:427` | libc::PR_CAP_AMBIENT, | cap-ambient | prod | PORTED (`caps::drop_to_keep`) |
-| `src/caps.rs:428` | libc::PR_CAP_AMBIENT_CLEAR_ALL, | cap-ambient-clear | prod | PORTED (`caps::drop_to_keep`) |
-| `src/caps.rs:458` | pub(crate) fn keep_mask_for_command(command: &crate::cli::Command) -> u64 { | cap-keep-cmd | prod | STAYS (profile) |
-| `src/caps.rs:460` | let live = minimal_live_mask(); | cap-minimal-mask | prod | STAYS (profile) |
-| `src/caps.rs:461` | let sys_admin = 1u64 << CAP_SYS_ADMIN_BIT; | cap-bit | prod | STAYS (profile) |
-| `src/caps.rs:464` | (1u64 << CAP_CHOWN_BIT) \| (1u64 << CAP_DAC_OVERRIDE_BIT) \| (1u64 << CAP_FOWNER_BIT) | cap-bit | prod | STAYS (profile) |
-| `src/caps.rs:485` | let ids = (1u64 << CAP_SETUID_BIT) \| (1u64 << CAP_SETGID_BIT) \| (1u64 << CAP_KILL_BIT); | cap-bit | prod | STAYS (profile) |
-| `src/caps.rs:501` | 1u64 << CAP_DAC_READ_SEARCH_BIT | cap-bit | prod | STAYS (profile) |
-| `src/caps.rs:512` | 1u64 << CAP_DAC_READ_SEARCH_BIT | cap-bit | prod | STAYS (profile) |
-| `src/caps.rs:530` | fn sys_admin_fallback_bits(command: &crate::cli::Command) -> u64 { | cap-fallback-bits | prod | STAYS (profile) |
-| `src/caps.rs:533` | (1u64 << CAP_BPF_BIT) \| (1u64 << CAP_PERFMON_BIT) \| (1u64 << CAP_CHECKPOINT_RESTORE_BIT); | cap-bit | prod | STAYS (profile) |
-| `src/caps.rs:555` | pub(crate) fn keep_mask_for_command_in(effective: u64, command: &crate::cli::Command) -> u64 { | cap-keep-cmd-in | prod | STAYS (profile) |
-| `src/caps.rs:556` | let base = keep_mask_for_command(command); | cap-keep-cmd | prod | STAYS (profile) |
-| `src/caps.rs:557` | let needs = sys_admin_fallback_bits(command); | cap-fallback-bits | prod | STAYS (profile) |
-| `src/caps.rs:559` | base \| (1u64 << CAP_SYS_ADMIN_BIT) | cap-bit | prod | STAYS (profile) |
-| `src/caps.rs:569` | pub fn drop_unneeded_for_command(command: &crate::cli::Command) -> io::Result<u64> { | cap-drop-cmd | prod | STAYS (app startup wiring) |
-| `src/caps.rs:570` | let effective = read_effective().unwrap_or(0); | cap-read-eff | prod | STAYS (app startup wiring) |
-| `src/caps.rs:571` | let keep = keep_mask_for_command_in(effective, command); | cap-keep-cmd-in | prod | STAYS (app startup wiring) |
-| `src/caps.rs:572` | drop_to_keep(keep)?; | cap-drop | prod | STAYS (app startup wiring) |
-| `src/caps.rs:583` | let names: Vec<&str> = MINIMAL_LIVE.iter().map(\|cap\| cap.name).collect(); | cap-minimal | test |  |
-| `src/caps.rs:595` | minimal_live_mask(), | cap-minimal-mask | test |  |
-| `src/caps.rs:596` | (1u64 << CAP_BPF_BIT) | cap-bit | test |  |
-| `src/caps.rs:597` | \| (1u64 << CAP_CHECKPOINT_RESTORE_BIT) | cap-bit | test |  |
-| `src/caps.rs:598` | \| (1u64 << CAP_DAC_READ_SEARCH_BIT) | cap-bit | test |  |
-| `src/caps.rs:599` | \| (1u64 << CAP_PERFMON_BIT) | cap-bit | test |  |
-| `src/caps.rs:600` | \| (1u64 << CAP_SYS_PTRACE_BIT) | cap-bit | test |  |
-| `src/caps.rs:612` | let full = minimal_live_mask(); | cap-minimal-mask | test |  |
-| `src/caps.rs:613` | assert!(missing_for_live(full).is_empty()); | cap-missing-live | test |  |
-| `src/caps.rs:614` | assert!(missing_for_live(u64::MAX).is_empty()); | cap-missing-live | test |  |
-| `src/caps.rs:615` | for cap in &MINIMAL_LIVE { | cap-minimal | test |  |
-| `src/caps.rs:617` | missing_for_live(full) | cap-missing-live | test |  |
-| `src/caps.rs:623` | let missing = missing_for_live(full & !(1u64 << cap.bit)); | cap-missing-live | test |  |
-| `src/caps.rs:626` | needs_line(cap), | cap-needs | test |  |
-| `src/caps.rs:632` | let all_missing = missing_for_live(0); | cap-missing-live | test |  |
-| `src/caps.rs:633` | assert_eq!(all_missing.len(), MINIMAL_LIVE.len()); | cap-minimal | test |  |
-| `src/caps.rs:639` | setcap_command("/usr/local/bin/p11scope"), | cap-setcap | test |  |
-| `src/caps.rs:642` | assert_eq!(setcap_command("/usr/local/bin/p11scope").lines().count(), 1); | cap-setcap | test |  |
-| `src/caps.rs:647` | let line = setcap_command("/tmp/evil dir/p11scope;id"); | cap-setcap | test |  |
-| `src/caps.rs:660` | let full = minimal_live_mask(); | cap-minimal-mask | test |  |
-| `src/caps.rs:661` | assert!(missing_in(full, &LOAD_BITS).is_empty()); | cap-load-bits,cap-missing-in | test |  |
-| `src/caps.rs:662` | assert!(missing_in(u64::MAX, &LOAD_BITS).is_empty()); | cap-load-bits,cap-missing-in | test |  |
-| `src/caps.rs:667` | names(missing_in(full & !(1u64 << CAP_BPF_BIT), &LOAD_BITS)), | cap-bit,cap-load-bits,cap-missing-in | test |  |
-| `src/caps.rs:671` | names(missing_in(full & !(1u64 << CAP_PERFMON_BIT), &LOAD_BITS)), | cap-bit,cap-load-bits,cap-missing-in | test |  |
-| `src/caps.rs:675` | assert!(missing_in(full & !(1u64 << CAP_CHECKPOINT_RESTORE_BIT), &LOAD_BITS).is_empty()); | cap-bit,cap-load-bits,cap-missing-in | test |  |
-| `src/caps.rs:676` | assert!(missing_in(full & !(1u64 << CAP_BPF_BIT), &MAP_FILES_BITS).is_empty()); | cap-bit,cap-map-bits,cap-missing-in | test |  |
-| `src/caps.rs:679` | names(missing_in(0, &TARGET_READ_BITS)), | cap-missing-in,cap-target-bits | test |  |
-| `src/caps.rs:689` | let line = lacking_line(&missing_in(0, &LOAD_BITS), binary); | cap-lacking-line,cap-load-bits,cap-missing-in | test |  |
-| `src/caps.rs:707` | let missing = missing_in(0, &TARGET_READ_BITS); | cap-missing-in,cap-target-bits | test |  |
-| `src/caps.rs:709` | lacking_note(&missing, binary, Some(false)), | cap-lacking-note | test |  |
-| `src/caps.rs:713` | let old = lacking_line(&missing, binary); | cap-lacking-line | test |  |
-| `src/caps.rs:718` | lacking_note(&missing, binary, init_user_ns), | cap-lacking-note | test |  |
-| `src/caps.rs:739` | let sys_admin = 1u64 << CAP_SYS_ADMIN_BIT; | cap-bit | test |  |
-| `src/caps.rs:740` | let live = minimal_live_mask(); | cap-minimal-mask | test |  |
-| `src/caps.rs:741` | assert_eq!(post_setup_keep(true, true, false, live \| sys_admin), live); | cap-post-keep | test |  |
-| `src/caps.rs:742` | assert_eq!(post_setup_keep(true, true, false, live), live); | cap-post-keep | test |  |
-| `src/caps.rs:743` | assert_eq!(post_setup_keep(true, true, false, u64::MAX), !sys_admin); | cap-post-keep | test |  |
-| `src/caps.rs:745` | post_setup_keep(false, false, false, live \| sys_admin), | cap-post-keep | test |  |
-| `src/caps.rs:748` | assert_eq!(post_setup_keep(false, false, false, live), live); | cap-post-keep | test |  |
-| `src/caps.rs:752` | post_setup_keep(true, false, false, live \| sys_admin), | cap-post-keep | test |  |
-| `src/caps.rs:755` | assert_eq!(post_setup_keep(true, false, false, u64::MAX), u64::MAX); | cap-post-keep | test |  |
-| `src/caps.rs:758` | post_setup_keep(true, true, true, live \| sys_admin), | cap-post-keep | test |  |
-| `src/caps.rs:763` | post_setup_keep(true, true, true, u64::MAX), | cap-post-keep | test |  |
-| `src/caps.rs:777` | let sys_admin = 1u64 << CAP_SYS_ADMIN_BIT; | cap-bit | test |  |
-| `src/caps.rs:778` | let live = minimal_live_mask(); | cap-minimal-mask | test |  |
-| `src/caps.rs:781` | for bit in [CAP_BPF_BIT, CAP_PERFMON_BIT, CAP_CHECKPOINT_RESTORE_BIT] { | cap-bit | test |  |
-| `src/caps.rs:784` | post_setup_keep(true, true, false, without), | cap-post-keep | test |  |
-| `src/caps.rs:790` | assert_eq!(post_setup_keep(true, true, false, live \| sys_admin), live); | cap-post-keep | test |  |
-| `src/caps.rs:792` | sys_admin \| (1u64 << CAP_SYS_PTRACE_BIT) \| (1u64 << CAP_DAC_READ_SEARCH_BIT); | cap-bit | test |  |
-| `src/caps.rs:793` | assert_eq!(post_setup_keep(true, true, false, daemonset), daemonset); | cap-post-keep | test |  |
-| `src/caps.rs:796` | post_setup_keep(true, true, true, live \| sys_admin), | cap-post-keep | test |  |
-| `src/caps.rs:809` | let sys_admin = 1u64 << CAP_SYS_ADMIN_BIT; | cap-bit | test |  |
-| `src/caps.rs:810` | let live = minimal_live_mask(); | cap-minimal-mask | test |  |
-| `src/caps.rs:811` | let sets = \|effective: u64, permitted: u64, inheritable: u64\| CapSets { | cap-sets | test |  |
-| `src/caps.rs:817` | assert!(post_setup_shed_needed( | cap-post-needed | test |  |
-| `src/caps.rs:822` | assert!(!post_setup_shed_needed(live, sets(live, live, 0))); | cap-post-needed | test |  |
-| `src/caps.rs:823` | assert!(!post_setup_shed_needed(0, sets(0, 0, 0))); | cap-post-needed | test |  |
-| `src/caps.rs:825` | sys_admin \| (1u64 << CAP_SYS_PTRACE_BIT) \| (1u64 << CAP_DAC_READ_SEARCH_BIT); | cap-bit | test |  |
-| `src/caps.rs:826` | assert!(!post_setup_shed_needed( | cap-post-needed | test |  |
+| `src/caps.rs:328` | static INVOKING_EFFECTIVE: AtomicU64 = AtomicU64::new(0); | cap-invoking-static | prod | STAYS (app state) |
+| `src/caps.rs:329` | static INVOKING_SET: AtomicBool = AtomicBool::new(false); | cap-invoking-static | prod | STAYS (app state) |
+| `src/caps.rs:332` | pub fn set_invoking_effective(mask: u64) { | cap-set-invoking | prod | STAYS (app state) |
+| `src/caps.rs:333` | INVOKING_EFFECTIVE.store(mask, Ordering::Relaxed); | cap-invoking-static | prod | STAYS (app state) |
+| `src/caps.rs:334` | INVOKING_SET.store(true, Ordering::Relaxed); | cap-invoking-static | prod | STAYS (app state) |
+| `src/caps.rs:338` | pub(crate) fn invoking_effective() -> Option<u64> { | cap-invoking | prod | STAYS (app state) |
+| `src/caps.rs:339` | if INVOKING_SET.load(Ordering::Relaxed) { | cap-invoking-static | prod | STAYS (app state) |
+| `src/caps.rs:340` | Some(INVOKING_EFFECTIVE.load(Ordering::Relaxed)) | cap-invoking-static | prod | STAYS (app state) |
+| `src/caps.rs:351` | pub(crate) fn snapshot_test_guard() -> std::sync::MutexGuard<'static, ()> { | cap-snapshot-guard | test | TEST (stays) |
+| `src/caps.rs:359` | pub(crate) fn clear_invoking_effective_for_test() { | cap-clear-invoking | test |  |
+| `src/caps.rs:360` | INVOKING_SET.store(false, Ordering::Relaxed); | cap-invoking-static | test |  |
+| `src/caps.rs:365` | struct CapHeader { | cap-header | prod | PORTED (private impl detail) |
+| `src/caps.rs:373` | struct CapData { | cap-data | prod | PORTED (private impl detail) |
+| `src/caps.rs:385` | pub(crate) fn drop_to_keep(keep: u64) -> io::Result<()> { | cap-drop | prod | PORTED (`caps::drop_to_keep`) |
+| `src/caps.rs:386` | let mut header = CapHeader { | cap-header | prod | PORTED (`caps::drop_to_keep`) |
+| `src/caps.rs:390` | let mut current = [CapData { | cap-data | prod | PORTED (`caps::drop_to_keep`) |
+| `src/caps.rs:397` | if unsafe { libc::syscall(libc::SYS_capget, &mut header, current.as_mut_ptr()) } != 0 { | cap-sys-get | prod | PORTED (`caps::drop_to_keep`) |
+| `src/caps.rs:402` | let half = \|word: CapData, shift: u32\| { | cap-data | prod | PORTED (`caps::drop_to_keep`) |
+| `src/caps.rs:405` | CapData { | cap-data | prod | PORTED (`caps::drop_to_keep`) |
+| `src/caps.rs:413` | if unsafe { libc::syscall(libc::SYS_capset, &mut header, masked.as_ptr()) } != 0 { | cap-sys-set | prod | PORTED (`caps::drop_to_keep`) |
+| `src/caps.rs:420` | libc::PR_CAP_AMBIENT, | cap-ambient | prod | PORTED (`caps::drop_to_keep`) |
+| `src/caps.rs:421` | libc::PR_CAP_AMBIENT_CLEAR_ALL, | cap-ambient-clear | prod | PORTED (`caps::drop_to_keep`) |
+| `src/caps.rs:451` | pub(crate) fn keep_mask_for_command(command: &crate::cli::Command) -> u64 { | cap-keep-cmd | prod | STAYS (profile) |
+| `src/caps.rs:453` | let live = minimal_live_mask(); | cap-minimal-mask | prod | STAYS (profile) |
+| `src/caps.rs:454` | let sys_admin = 1u64 << CAP_SYS_ADMIN_BIT; | cap-bit | prod | STAYS (profile) |
+| `src/caps.rs:457` | (1u64 << CAP_CHOWN_BIT) \| (1u64 << CAP_DAC_OVERRIDE_BIT) \| (1u64 << CAP_FOWNER_BIT) | cap-bit | prod | STAYS (profile) |
+| `src/caps.rs:478` | let ids = (1u64 << CAP_SETUID_BIT) \| (1u64 << CAP_SETGID_BIT) \| (1u64 << CAP_KILL_BIT); | cap-bit | prod | STAYS (profile) |
+| `src/caps.rs:494` | 1u64 << CAP_DAC_READ_SEARCH_BIT | cap-bit | prod | STAYS (profile) |
+| `src/caps.rs:505` | 1u64 << CAP_DAC_READ_SEARCH_BIT | cap-bit | prod | STAYS (profile) |
+| `src/caps.rs:523` | fn sys_admin_fallback_bits(command: &crate::cli::Command) -> u64 { | cap-fallback-bits | prod | STAYS (profile) |
+| `src/caps.rs:526` | (1u64 << CAP_BPF_BIT) \| (1u64 << CAP_PERFMON_BIT) \| (1u64 << CAP_CHECKPOINT_RESTORE_BIT); | cap-bit | prod | STAYS (profile) |
+| `src/caps.rs:548` | pub(crate) fn keep_mask_for_command_in(effective: u64, command: &crate::cli::Command) -> u64 { | cap-keep-cmd-in | prod | STAYS (profile) |
+| `src/caps.rs:549` | let base = keep_mask_for_command(command); | cap-keep-cmd | prod | STAYS (profile) |
+| `src/caps.rs:550` | let needs = sys_admin_fallback_bits(command); | cap-fallback-bits | prod | STAYS (profile) |
+| `src/caps.rs:552` | base \| (1u64 << CAP_SYS_ADMIN_BIT) | cap-bit | prod | STAYS (profile) |
+| `src/caps.rs:562` | pub fn drop_unneeded_for_command(command: &crate::cli::Command) -> io::Result<u64> { | cap-drop-cmd | prod | STAYS (app startup wiring) |
+| `src/caps.rs:563` | let effective = read_effective().unwrap_or(0); | cap-read-eff | prod | STAYS (app startup wiring) |
+| `src/caps.rs:564` | let keep = keep_mask_for_command_in(effective, command); | cap-keep-cmd-in | prod | STAYS (app startup wiring) |
+| `src/caps.rs:565` | drop_to_keep(keep)?; | cap-drop | prod | STAYS (app startup wiring) |
+| `src/caps.rs:576` | let names: Vec<&str> = MINIMAL_LIVE.iter().map(\|cap\| cap.name).collect(); | cap-minimal | test |  |
+| `src/caps.rs:588` | minimal_live_mask(), | cap-minimal-mask | test |  |
+| `src/caps.rs:589` | (1u64 << CAP_BPF_BIT) | cap-bit | test |  |
+| `src/caps.rs:590` | \| (1u64 << CAP_CHECKPOINT_RESTORE_BIT) | cap-bit | test |  |
+| `src/caps.rs:591` | \| (1u64 << CAP_DAC_READ_SEARCH_BIT) | cap-bit | test |  |
+| `src/caps.rs:592` | \| (1u64 << CAP_PERFMON_BIT) | cap-bit | test |  |
+| `src/caps.rs:593` | \| (1u64 << CAP_SYS_PTRACE_BIT) | cap-bit | test |  |
+| `src/caps.rs:605` | let full = minimal_live_mask(); | cap-minimal-mask | test |  |
+| `src/caps.rs:606` | assert!(missing_for_live(full).is_empty()); | cap-missing-live | test |  |
+| `src/caps.rs:607` | assert!(missing_for_live(u64::MAX).is_empty()); | cap-missing-live | test |  |
+| `src/caps.rs:608` | for cap in &MINIMAL_LIVE { | cap-minimal | test |  |
+| `src/caps.rs:610` | missing_for_live(full) | cap-missing-live | test |  |
+| `src/caps.rs:616` | let missing = missing_for_live(full & !(1u64 << cap.bit)); | cap-missing-live | test |  |
+| `src/caps.rs:619` | needs_line(cap), | cap-needs | test |  |
+| `src/caps.rs:625` | let all_missing = missing_for_live(0); | cap-missing-live | test |  |
+| `src/caps.rs:626` | assert_eq!(all_missing.len(), MINIMAL_LIVE.len()); | cap-minimal | test |  |
+| `src/caps.rs:632` | setcap_command("/usr/local/bin/p11scope"), | cap-setcap | test |  |
+| `src/caps.rs:635` | assert_eq!(setcap_command("/usr/local/bin/p11scope").lines().count(), 1); | cap-setcap | test |  |
+| `src/caps.rs:640` | let line = setcap_command("/tmp/evil dir/p11scope;id"); | cap-setcap | test |  |
+| `src/caps.rs:653` | let full = minimal_live_mask(); | cap-minimal-mask | test |  |
+| `src/caps.rs:654` | assert!(missing_in(full, &LOAD_BITS).is_empty()); | cap-load-bits,cap-missing-in | test |  |
+| `src/caps.rs:655` | assert!(missing_in(u64::MAX, &LOAD_BITS).is_empty()); | cap-load-bits,cap-missing-in | test |  |
+| `src/caps.rs:660` | names(missing_in(full & !(1u64 << CAP_BPF_BIT), &LOAD_BITS)), | cap-bit,cap-load-bits,cap-missing-in | test |  |
+| `src/caps.rs:664` | names(missing_in(full & !(1u64 << CAP_PERFMON_BIT), &LOAD_BITS)), | cap-bit,cap-load-bits,cap-missing-in | test |  |
+| `src/caps.rs:668` | assert!(missing_in(full & !(1u64 << CAP_CHECKPOINT_RESTORE_BIT), &LOAD_BITS).is_empty()); | cap-bit,cap-load-bits,cap-missing-in | test |  |
+| `src/caps.rs:669` | assert!(missing_in(full & !(1u64 << CAP_BPF_BIT), &MAP_FILES_BITS).is_empty()); | cap-bit,cap-map-bits,cap-missing-in | test |  |
+| `src/caps.rs:672` | names(missing_in(0, &TARGET_READ_BITS)), | cap-missing-in,cap-target-bits | test |  |
+| `src/caps.rs:682` | let line = lacking_line(&missing_in(0, &LOAD_BITS), binary); | cap-lacking-line,cap-load-bits,cap-missing-in | test |  |
+| `src/caps.rs:700` | let missing = missing_in(0, &TARGET_READ_BITS); | cap-missing-in,cap-target-bits | test |  |
+| `src/caps.rs:702` | lacking_note(&missing, binary, Some(false)), | cap-lacking-note | test |  |
+| `src/caps.rs:706` | let old = lacking_line(&missing, binary); | cap-lacking-line | test |  |
+| `src/caps.rs:711` | lacking_note(&missing, binary, init_user_ns), | cap-lacking-note | test |  |
+| `src/caps.rs:732` | let sys_admin = 1u64 << CAP_SYS_ADMIN_BIT; | cap-bit | test |  |
+| `src/caps.rs:733` | let live = minimal_live_mask(); | cap-minimal-mask | test |  |
+| `src/caps.rs:734` | assert_eq!(post_setup_keep(true, true, false, live \| sys_admin), live); | cap-post-keep | test |  |
+| `src/caps.rs:735` | assert_eq!(post_setup_keep(true, true, false, live), live); | cap-post-keep | test |  |
+| `src/caps.rs:736` | assert_eq!(post_setup_keep(true, true, false, u64::MAX), !sys_admin); | cap-post-keep | test |  |
+| `src/caps.rs:738` | post_setup_keep(false, false, false, live \| sys_admin), | cap-post-keep | test |  |
+| `src/caps.rs:741` | assert_eq!(post_setup_keep(false, false, false, live), live); | cap-post-keep | test |  |
+| `src/caps.rs:745` | post_setup_keep(true, false, false, live \| sys_admin), | cap-post-keep | test |  |
+| `src/caps.rs:748` | assert_eq!(post_setup_keep(true, false, false, u64::MAX), u64::MAX); | cap-post-keep | test |  |
+| `src/caps.rs:751` | post_setup_keep(true, true, true, live \| sys_admin), | cap-post-keep | test |  |
+| `src/caps.rs:756` | post_setup_keep(true, true, true, u64::MAX), | cap-post-keep | test |  |
+| `src/caps.rs:770` | let sys_admin = 1u64 << CAP_SYS_ADMIN_BIT; | cap-bit | test |  |
+| `src/caps.rs:771` | let live = minimal_live_mask(); | cap-minimal-mask | test |  |
+| `src/caps.rs:774` | for bit in [CAP_BPF_BIT, CAP_PERFMON_BIT, CAP_CHECKPOINT_RESTORE_BIT] { | cap-bit | test |  |
+| `src/caps.rs:777` | post_setup_keep(true, true, false, without), | cap-post-keep | test |  |
+| `src/caps.rs:783` | assert_eq!(post_setup_keep(true, true, false, live \| sys_admin), live); | cap-post-keep | test |  |
+| `src/caps.rs:785` | sys_admin \| (1u64 << CAP_SYS_PTRACE_BIT) \| (1u64 << CAP_DAC_READ_SEARCH_BIT); | cap-bit | test |  |
+| `src/caps.rs:786` | assert_eq!(post_setup_keep(true, true, false, daemonset), daemonset); | cap-post-keep | test |  |
+| `src/caps.rs:789` | post_setup_keep(true, true, true, live \| sys_admin), | cap-post-keep | test |  |
+| `src/caps.rs:802` | let sys_admin = 1u64 << CAP_SYS_ADMIN_BIT; | cap-bit | test |  |
+| `src/caps.rs:803` | let live = minimal_live_mask(); | cap-minimal-mask | test |  |
+| `src/caps.rs:804` | let sets = \|effective: u64, permitted: u64, inheritable: u64\| CapSets { | cap-sets | test |  |
+| `src/caps.rs:810` | assert!(post_setup_shed_needed( | cap-post-needed | test |  |
+| `src/caps.rs:815` | assert!(!post_setup_shed_needed(live, sets(live, live, 0))); | cap-post-needed | test |  |
+| `src/caps.rs:816` | assert!(!post_setup_shed_needed(0, sets(0, 0, 0))); | cap-post-needed | test |  |
+| `src/caps.rs:818` | sys_admin \| (1u64 << CAP_SYS_PTRACE_BIT) \| (1u64 << CAP_DAC_READ_SEARCH_BIT); | cap-bit | test |  |
+| `src/caps.rs:819` | assert!(!post_setup_shed_needed( | cap-post-needed | test |  |
+| `src/caps.rs:825` | assert!(post_setup_shed_needed( | cap-post-needed | test |  |
+| `src/caps.rs:829` | assert!(post_setup_shed_needed(live, sets(live, live, sys_admin))); | cap-post-needed | test |  |
+| `src/caps.rs:830` | assert!(post_setup_shed_needed(0, sets(0, live, 0))); | cap-post-needed | test |  |
 | `src/caps.rs:832` | assert!(post_setup_shed_needed( | cap-post-needed | test |  |
-| `src/caps.rs:836` | assert!(post_setup_shed_needed(live, sets(live, live, sys_admin))); | cap-post-needed | test |  |
-| `src/caps.rs:837` | assert!(post_setup_shed_needed(0, sets(0, live, 0))); | cap-post-needed | test |  |
-| `src/caps.rs:839` | assert!(post_setup_shed_needed( | cap-post-needed | test |  |
-| `src/caps.rs:841` | sets(live, 1u64 << CAP_BPF_BIT, 0) | cap-bit | test |  |
-| `src/caps.rs:865` | let live = minimal_live_mask(); | cap-minimal-mask | test |  |
-| `src/caps.rs:867` | for cap in &MINIMAL_LIVE { | cap-minimal | test |  |
-| `src/caps.rs:874` | (1u64 << CAP_CHOWN_BIT) \| (1u64 << CAP_DAC_OVERRIDE_BIT) \| (1u64 << CAP_FOWNER_BIT); | cap-bit | test |  |
-| `src/caps.rs:875` | let sys_admin = 1u64 << CAP_SYS_ADMIN_BIT; | cap-bit | test |  |
-| `src/caps.rs:876` | let set_ids = (1u64 << CAP_SETUID_BIT) \| (1u64 << CAP_SETGID_BIT); | cap-bit | test |  |
-| `src/caps.rs:877` | let kill = 1u64 << CAP_KILL_BIT; | cap-bit | test |  |
-| `src/caps.rs:886` | keep_mask_for_command(&parse(&argv)), | cap-keep-cmd | test |  |
-| `src/caps.rs:897` | assert_eq!(keep_mask_for_command(&parse(&argv)), run_keep, "{argv:?}"); | cap-keep-cmd | test |  |
-| `src/caps.rs:906` | keep_mask_for_command(&parse(&argv)), | cap-keep-cmd | test |  |
-| `src/caps.rs:924` | keep_mask_for_command(&parse(&argv)), | cap-keep-cmd | test |  |
-| `src/caps.rs:954` | keep_mask_for_command(&parse(&argv)), | cap-keep-cmd | test |  |
-| `src/caps.rs:989` | keep_mask_for_command(&parse(&argv)), | cap-keep-cmd | test |  |
-| `src/caps.rs:998` | let mask = keep_mask_for_command(&parse(&argv)); | cap-keep-cmd | test |  |
-| `src/caps.rs:1001` | mask & (1u64 << CAP_BPF_BIT), | cap-bit | test |  |
-| `src/caps.rs:1006` | mask & (1u64 << CAP_PERFMON_BIT), | cap-bit | test |  |
-| `src/caps.rs:1013` | assert_eq!(keep_mask_for_command(&parse(&["doctor"])), live); | cap-keep-cmd | test |  |
-| `src/caps.rs:1017` | 1u64 << CAP_DAC_READ_SEARCH_BIT | cap-bit | test |  |
-| `src/caps.rs:1022` | keep_mask_for_command(&parse(&["inventory", "diff", "a.json", "b.json"])), | cap-keep-cmd | test |  |
-| `src/caps.rs:1026` | keep_mask_for_command(&parse(&[ | cap-keep-cmd | test |  |
-| `src/caps.rs:1036` | assert_eq!(keep_mask_for_command(&parse(&["--version"])), 0); | cap-keep-cmd | test |  |
-| `src/caps.rs:1049` | let live = minimal_live_mask(); | cap-minimal-mask | test |  |
-| `src/caps.rs:1051` | (1u64 << CAP_CHOWN_BIT) \| (1u64 << CAP_DAC_OVERRIDE_BIT) \| (1u64 << CAP_FOWNER_BIT); | cap-bit | test |  |
-| `src/caps.rs:1052` | let sys_admin = 1u64 << CAP_SYS_ADMIN_BIT; | cap-bit | test |  |
-| `src/caps.rs:1065` | let mask = keep_mask_for_command(&parse(&argv)); | cap-keep-cmd | test |  |
-| `src/caps.rs:1068` | mask & (1u64 << CAP_BPF_BIT), | cap-bit | test |  |
-| `src/caps.rs:1073` | mask & (1u64 << CAP_PERFMON_BIT), | cap-bit | test |  |
-| `src/caps.rs:1085` | keep_mask_for_command(&parse(&[ | cap-keep-cmd | test |  |
-| `src/caps.rs:1102` | keep_mask_for_command(&parse(&argv)), | cap-keep-cmd | test |  |
-| `src/caps.rs:1114` | .find_map(\|line\| line.strip_prefix("CapEff:")) | cap-eff-line | test | TEST (stays; the guard must learn the crate path at switch-over) |
-| `src/caps.rs:1116` | assert_eq!(read_effective(), expected); | cap-read-eff | test | TEST (stays; the guard must learn the crate path at switch-over) |
-| `src/caps.rs:1159` | observed = (at("CapEff:"), at("CapAmb:")); | cap-amb-line,cap-eff-line | test |  |
-| `src/caps.rs:1180` | let parent_before = read_effective(); | cap-read-eff | test | TEST (stays; the guard must learn the crate path at switch-over) |
-| `src/caps.rs:1181` | let observed = child_cap_sets_after((0, 0), \|\| drop_to_keep(0).map(\|()\| 0)); | cap-drop | test |  |
-| `src/caps.rs:1187` | assert_eq!(read_effective(), parent_before, "the parent keeps its sets"); | cap-read-eff | test | TEST (stays; the guard must learn the crate path at switch-over) |
-| `src/caps.rs:1196` | let parent_before = read_effective(); | cap-read-eff | test | TEST (stays; the guard must learn the crate path at switch-over) |
-| `src/caps.rs:1198` | let keep = keep_mask_for_command(&command); | cap-keep-cmd | test |  |
-| `src/caps.rs:1200` | let observed = child_cap_sets_after((expected, 0), \|\| drop_unneeded_for_command(&command)); | cap-drop-cmd | test |  |
-| `src/caps.rs:1206` | assert_eq!(read_effective(), parent_before, "the parent keeps its sets"); | cap-read-eff | test | TEST (stays; the guard must learn the crate path at switch-over) |
-| `src/caps.rs:1215` | let daemonset = (1u64 << CAP_SYS_ADMIN_BIT) | cap-bit | test |  |
-| `src/caps.rs:1216` | \| (1u64 << CAP_SYS_PTRACE_BIT) | cap-bit | test |  |
-| `src/caps.rs:1217` | \| (1u64 << CAP_DAC_READ_SEARCH_BIT); | cap-bit | test |  |
-| `src/caps.rs:1218` | let sys_admin = 1u64 << CAP_SYS_ADMIN_BIT; | cap-bit | test |  |
-| `src/caps.rs:1219` | let live = minimal_live_mask(); | cap-minimal-mask | test |  |
-| `src/caps.rs:1224` | keep_mask_for_command_in(daemonset, &doctor) & sys_admin, | cap-keep-cmd-in | test |  |
-| `src/caps.rs:1229` | keep_mask_for_command_in(live, &doctor) & sys_admin, | cap-keep-cmd-in | test |  |
-| `src/caps.rs:1241` | keep_mask_for_command_in(daemonset, &command) & sys_admin, | cap-keep-cmd-in | test |  |
-| `src/caps.rs:1246` | keep_mask_for_command_in(live, &command) & sys_admin, | cap-keep-cmd-in | test |  |
-| `src/caps.rs:1262` | keep_mask_for_command_in(daemonset, &command) & sys_admin, | cap-keep-cmd-in | test |  |
-| `src/caps.rs:1267` | keep_mask_for_command_in(live, &command) & sys_admin, | cap-keep-cmd-in | test |  |
-| `src/caps.rs:1277` | let no_bpf = live & !(1u64 << CAP_BPF_BIT); | cap-bit | test |  |
-| `src/caps.rs:1286` | keep_mask_for_command_in(no_bpf, &command) & sys_admin, | cap-keep-cmd-in | test |  |
-| `src/caps.rs:1299` | keep_mask_for_command_in(daemonset, &command) & sys_admin, | cap-keep-cmd-in | test |  |
-| `src/caps.rs:1308` | post_setup_keep(true, true, false, daemonset), | cap-post-keep | test |  |
-| `src/caps.rs:1313` | post_setup_keep(true, true, false, live \| sys_admin), | cap-post-keep | test |  |
-| `src/caps.rs:1318` | post_setup_keep(true, true, true, live \| sys_admin), | cap-post-keep | test |  |
-| `src/caps.rs:1325` | read_sets_via_capget().map(\|sets\| sets.effective).ok(), | cap-read-capget | test |  |
-| `src/caps.rs:1326` | read_effective(), | cap-read-eff | test | TEST (stays; the guard must learn the crate path at switch-over) |
-| `src/caps.rs:1337` | let _guard = snapshot_test_guard(); | cap-snapshot-guard | test |  |
-| `src/caps.rs:1338` | clear_invoking_effective_for_test(); | cap-clear-invoking | test |  |
-| `src/caps.rs:1339` | assert_eq!(invoking_effective(), None); | cap-invoking | test |  |
-| `src/caps.rs:1340` | set_invoking_effective(0x1234); | cap-set-invoking | test |  |
-| `src/caps.rs:1341` | assert_eq!(invoking_effective(), Some(0x1234)); | cap-invoking | test |  |
-| `src/caps.rs:1342` | clear_invoking_effective_for_test(); | cap-clear-invoking | test |  |
-| `src/caps.rs:1343` | assert_eq!(invoking_effective(), None); | cap-invoking | test |  |
+| `src/caps.rs:834` | sets(live, 1u64 << CAP_BPF_BIT, 0) | cap-bit | test |  |
+| `src/caps.rs:858` | let live = minimal_live_mask(); | cap-minimal-mask | test |  |
+| `src/caps.rs:860` | for cap in &MINIMAL_LIVE { | cap-minimal | test |  |
+| `src/caps.rs:867` | (1u64 << CAP_CHOWN_BIT) \| (1u64 << CAP_DAC_OVERRIDE_BIT) \| (1u64 << CAP_FOWNER_BIT); | cap-bit | test |  |
+| `src/caps.rs:868` | let sys_admin = 1u64 << CAP_SYS_ADMIN_BIT; | cap-bit | test |  |
+| `src/caps.rs:869` | let set_ids = (1u64 << CAP_SETUID_BIT) \| (1u64 << CAP_SETGID_BIT); | cap-bit | test |  |
+| `src/caps.rs:870` | let kill = 1u64 << CAP_KILL_BIT; | cap-bit | test |  |
+| `src/caps.rs:879` | keep_mask_for_command(&parse(&argv)), | cap-keep-cmd | test |  |
+| `src/caps.rs:890` | assert_eq!(keep_mask_for_command(&parse(&argv)), run_keep, "{argv:?}"); | cap-keep-cmd | test |  |
+| `src/caps.rs:899` | keep_mask_for_command(&parse(&argv)), | cap-keep-cmd | test |  |
+| `src/caps.rs:917` | keep_mask_for_command(&parse(&argv)), | cap-keep-cmd | test |  |
+| `src/caps.rs:947` | keep_mask_for_command(&parse(&argv)), | cap-keep-cmd | test |  |
+| `src/caps.rs:982` | keep_mask_for_command(&parse(&argv)), | cap-keep-cmd | test |  |
+| `src/caps.rs:991` | let mask = keep_mask_for_command(&parse(&argv)); | cap-keep-cmd | test |  |
+| `src/caps.rs:994` | mask & (1u64 << CAP_BPF_BIT), | cap-bit | test |  |
+| `src/caps.rs:999` | mask & (1u64 << CAP_PERFMON_BIT), | cap-bit | test |  |
+| `src/caps.rs:1006` | assert_eq!(keep_mask_for_command(&parse(&["doctor"])), live); | cap-keep-cmd | test |  |
+| `src/caps.rs:1010` | 1u64 << CAP_DAC_READ_SEARCH_BIT | cap-bit | test |  |
+| `src/caps.rs:1015` | keep_mask_for_command(&parse(&["inventory", "diff", "a.json", "b.json"])), | cap-keep-cmd | test |  |
+| `src/caps.rs:1019` | keep_mask_for_command(&parse(&[ | cap-keep-cmd | test |  |
+| `src/caps.rs:1029` | assert_eq!(keep_mask_for_command(&parse(&["--version"])), 0); | cap-keep-cmd | test |  |
+| `src/caps.rs:1042` | let live = minimal_live_mask(); | cap-minimal-mask | test |  |
+| `src/caps.rs:1044` | (1u64 << CAP_CHOWN_BIT) \| (1u64 << CAP_DAC_OVERRIDE_BIT) \| (1u64 << CAP_FOWNER_BIT); | cap-bit | test |  |
+| `src/caps.rs:1045` | let sys_admin = 1u64 << CAP_SYS_ADMIN_BIT; | cap-bit | test |  |
+| `src/caps.rs:1058` | let mask = keep_mask_for_command(&parse(&argv)); | cap-keep-cmd | test |  |
+| `src/caps.rs:1061` | mask & (1u64 << CAP_BPF_BIT), | cap-bit | test |  |
+| `src/caps.rs:1066` | mask & (1u64 << CAP_PERFMON_BIT), | cap-bit | test |  |
+| `src/caps.rs:1078` | keep_mask_for_command(&parse(&[ | cap-keep-cmd | test |  |
+| `src/caps.rs:1095` | keep_mask_for_command(&parse(&argv)), | cap-keep-cmd | test |  |
+| `src/caps.rs:1107` | .find_map(\|line\| line.strip_prefix("CapEff:")) | cap-eff-line | test | TEST (stays; the guard must learn the crate path at switch-over) |
+| `src/caps.rs:1109` | assert_eq!(read_effective(), expected); | cap-read-eff | test | TEST (stays; the guard must learn the crate path at switch-over) |
+| `src/caps.rs:1152` | observed = (at("CapEff:"), at("CapAmb:")); | cap-amb-line,cap-eff-line | test |  |
+| `src/caps.rs:1173` | let parent_before = read_effective(); | cap-read-eff | test | TEST (stays; the guard must learn the crate path at switch-over) |
+| `src/caps.rs:1174` | let observed = child_cap_sets_after((0, 0), \|\| drop_to_keep(0).map(\|()\| 0)); | cap-drop | test |  |
+| `src/caps.rs:1180` | assert_eq!(read_effective(), parent_before, "the parent keeps its sets"); | cap-read-eff | test | TEST (stays; the guard must learn the crate path at switch-over) |
+| `src/caps.rs:1189` | let parent_before = read_effective(); | cap-read-eff | test | TEST (stays; the guard must learn the crate path at switch-over) |
+| `src/caps.rs:1191` | let keep = keep_mask_for_command(&command); | cap-keep-cmd | test |  |
+| `src/caps.rs:1193` | let observed = child_cap_sets_after((expected, 0), \|\| drop_unneeded_for_command(&command)); | cap-drop-cmd | test |  |
+| `src/caps.rs:1199` | assert_eq!(read_effective(), parent_before, "the parent keeps its sets"); | cap-read-eff | test | TEST (stays; the guard must learn the crate path at switch-over) |
+| `src/caps.rs:1208` | let daemonset = (1u64 << CAP_SYS_ADMIN_BIT) | cap-bit | test |  |
+| `src/caps.rs:1209` | \| (1u64 << CAP_SYS_PTRACE_BIT) | cap-bit | test |  |
+| `src/caps.rs:1210` | \| (1u64 << CAP_DAC_READ_SEARCH_BIT); | cap-bit | test |  |
+| `src/caps.rs:1211` | let sys_admin = 1u64 << CAP_SYS_ADMIN_BIT; | cap-bit | test |  |
+| `src/caps.rs:1212` | let live = minimal_live_mask(); | cap-minimal-mask | test |  |
+| `src/caps.rs:1217` | keep_mask_for_command_in(daemonset, &doctor) & sys_admin, | cap-keep-cmd-in | test |  |
+| `src/caps.rs:1222` | keep_mask_for_command_in(live, &doctor) & sys_admin, | cap-keep-cmd-in | test |  |
+| `src/caps.rs:1234` | keep_mask_for_command_in(daemonset, &command) & sys_admin, | cap-keep-cmd-in | test |  |
+| `src/caps.rs:1239` | keep_mask_for_command_in(live, &command) & sys_admin, | cap-keep-cmd-in | test |  |
+| `src/caps.rs:1255` | keep_mask_for_command_in(daemonset, &command) & sys_admin, | cap-keep-cmd-in | test |  |
+| `src/caps.rs:1260` | keep_mask_for_command_in(live, &command) & sys_admin, | cap-keep-cmd-in | test |  |
+| `src/caps.rs:1270` | let no_bpf = live & !(1u64 << CAP_BPF_BIT); | cap-bit | test |  |
+| `src/caps.rs:1279` | keep_mask_for_command_in(no_bpf, &command) & sys_admin, | cap-keep-cmd-in | test |  |
+| `src/caps.rs:1292` | keep_mask_for_command_in(daemonset, &command) & sys_admin, | cap-keep-cmd-in | test |  |
+| `src/caps.rs:1301` | post_setup_keep(true, true, false, daemonset), | cap-post-keep | test |  |
+| `src/caps.rs:1306` | post_setup_keep(true, true, false, live \| sys_admin), | cap-post-keep | test |  |
+| `src/caps.rs:1311` | post_setup_keep(true, true, true, live \| sys_admin), | cap-post-keep | test |  |
+| `src/caps.rs:1318` | read_sets_via_capget().map(\|sets\| sets.effective).ok(), | cap-read-capget | test |  |
+| `src/caps.rs:1319` | read_effective(), | cap-read-eff | test | TEST (stays; the guard must learn the crate path at switch-over) |
+| `src/caps.rs:1330` | let _guard = snapshot_test_guard(); | cap-snapshot-guard | test |  |
+| `src/caps.rs:1331` | clear_invoking_effective_for_test(); | cap-clear-invoking | test |  |
+| `src/caps.rs:1332` | assert_eq!(invoking_effective(), None); | cap-invoking | test |  |
+| `src/caps.rs:1333` | set_invoking_effective(0x1234); | cap-set-invoking | test |  |
+| `src/caps.rs:1334` | assert_eq!(invoking_effective(), Some(0x1234)); | cap-invoking | test |  |
+| `src/caps.rs:1335` | clear_invoking_effective_for_test(); | cap-clear-invoking | test |  |
+| `src/caps.rs:1336` | assert_eq!(invoking_effective(), None); | cap-invoking | test |  |
 | `src/discovery/caller_registry/cold_admission.rs:32` | pub(crate) fn cold_member_owner() -> ReservationOwner { | fd-reservation | prod | SERVED (type re-point) |
 | `src/discovery/caller_registry/cold_admission.rs:33` | ReservationOwner::new(SegmentPolicy { | fd-new,fd-reservation,fd-segment-policy | prod | SHAPE (build `LeasePolicy` from the policy fields; census derivation + `IMMEDIATE_FDS` stay app-side per S6) |
 | `src/discovery/confirm_shards.rs:97` | resources: &IoResources, | fd-io-resources | prod | STAYS (confirmation policy) |
@@ -1313,7 +1309,6 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/doctor.rs:760` | let mut names: Vec<&'static str> = CAP_BITS | cap-bits-table | prod | STAYS (diagnosis vocabulary) |
 | `src/doctor.rs:769` | fn read_cap_eff() -> Result<u64, String> { | cap-read-doctor | prod | STAYS (snapshot + `String` shell stay; parse core OUT→procfs) |
 | `src/doctor.rs:770` | if let Some(mask) = crate::caps::invoking_effective() { | cap-invoking,caps-path | prod | STAYS (snapshot + `String` shell stay; parse core OUT→procfs) |
-| `src/doctor.rs:777` | .find_map(\|line\| line.strip_prefix("CapEff:")) | cap-eff-line | prod | STAYS (snapshot + `String` shell stay; parse core OUT→procfs) |
 | `src/doctor.rs:941` | status: capabilities_status(read_cap_eff(), crate::userns::in_init_user_ns()), | cap-read-doctor,userns-init,userns-path | prod | STAYS (doctor rows) |
 | `src/doctor.rs:966` | if init_user_ns == Some(false) \|\| mask & (1u64 << CAP_SYS_ADMIN_BIT) == 0 { | cap-bit | prod | STAYS (diagnosis vocabulary) |
 | `src/doctor.rs:969` | mask \| (1u64 << CAP_BPF_BIT) \| (1u64 << CAP_PERFMON_BIT) \| (1u64 << CAP_CHECKPOINT_RESTORE_BIT) | cap-bit | prod | STAYS (doctor glue) |
@@ -1898,38 +1893,37 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/test_support/isolation.rs:301` | let mut guard = FdLimitGuard::set_soft(before.rlim_cur); | rlimit-cur | test |  |
 | `src/test_support/isolation.rs:304` | assert_eq!(after.rlim_cur, before.rlim_cur); | rlimit-cur | test |  |
 | `src/test_support/isolation.rs:305` | assert_eq!(after.rlim_max, before.rlim_max); | rlimit-max | test |  |
-| `src/uretprobe_hazard.rs:142` | user_namespace: std::fs::read_link("/proc/thread-self/ns/user") | userns-link | prod | STAYS (rekey context policy; CapEff parse via procfs at switch-over) |
-| `src/uretprobe_hazard.rs:144` | .and_then(\|path\| crate::userns::parse_user_ns_link(&path.to_string_lossy())), | userns-path | prod | OUT (procfs serves the parse at switch-over) |
-| `src/uretprobe_hazard.rs:374` | &crate::caps::current_binary() | cap-current-bin,caps-path | prod | STAYS (refusal text) |
-| `src/uretprobe_hazard.rs:619` | std::fs::read_link("/proc/self/ns/user") | userns-link | prod | STAYS (assessment policy; CapEff parse via procfs at switch-over) |
-| `src/uretprobe_hazard.rs:634` | sys_admin: cap_eff.map(\|mask\| mask & (1u64 << CAP_SYS_ADMIN_BIT) != 0), | cap-bit | prod | STAYS (assessment policy; CapEff parse via procfs at switch-over) |
-| `src/uretprobe_hazard.rs:635` | init_user_ns: crate::userns::classify(user_ns).as_bool(), | userns-path | prod | SHAPE (composes `classify_outcome` + procfs parse at switch-over) |
-| `src/uretprobe_hazard.rs:652` | .find_map(\|line\| line.strip_prefix("CapEff:"))?; | cap-eff-line | prod | OUT (procfs owns `CapEff` parsing; both duplicates delete at switch-over) |
-| `src/uretprobe_hazard.rs:718` | let missing_load = crate::caps::missing_in(mask, &crate::caps::LOAD_BITS); | cap-load-bits,cap-missing-in,caps-path | prod | STAYS (refusal text) |
-| `src/uretprobe_hazard.rs:723` | crate::caps::lacking_line(&missing_load, binary) | cap-lacking-line,caps-path | prod | STAYS (refusal text) |
-| `src/uretprobe_hazard.rs:1812` | sys_admin: cap_eff.map(\|mask\| mask & (1u64 << CAP_SYS_ADMIN_BIT) != 0), | cap-bit | test |  |
-| `src/uretprobe_hazard.rs:1866` | crate::userns::parse_user_ns_link("user:[4026531837]"), | userns-path,userns-shape | test |  |
-| `src/uretprobe_hazard.rs:1867` | Some(crate::userns::INIT_USER_NS_INODE) | userns-inode,userns-path | test |  |
-| `src/uretprobe_hazard.rs:1870` | crate::userns::parse_user_ns_link("user:[4026532001]"), | userns-path,userns-shape | test |  |
-| `src/uretprobe_hazard.rs:1873` | assert_eq!(crate::userns::parse_user_ns_link("pid:[4026531837]"), None); | userns-path | test |  |
-| `src/uretprobe_hazard.rs:1874` | assert_eq!(crate::userns::parse_user_ns_link(""), None); | userns-path | test |  |
-| `src/uretprobe_hazard.rs:1975` | let recipe = caps::setcap_command(binary); | cap-setcap,caps-path | test |  |
-| `src/uretprobe_hazard.rs:1976` | let full = caps::minimal_live_mask(); | cap-minimal-mask,caps-path | test |  |
-| `src/uretprobe_hazard.rs:1979` | caps::CAP_BPF_BIT, | cap-bit,caps-path | test |  |
-| `src/uretprobe_hazard.rs:1983` | caps::CAP_PERFMON_BIT, | cap-bit,caps-path | test |  |
-| `src/uretprobe_hazard.rs:2011` | facts(false, Some(1u64 << CAP_SYS_ADMIN_BIT), Some(2)), | cap-bit | test |  |
-| `src/uretprobe_hazard.rs:2077` | let status = "Name:\\tx\\nCapEff:\\t0000000000200000\\n"; | cap-eff-line | test |  |
-| `src/uretprobe_hazard.rs:2079` | assert_eq!(parse_cap_eff("CapEff:\\tzz\\n"), None); | cap-eff-line | test |  |
-| `src/uretprobe_hazard.rs:2084` | Ok("user:[4026531837]".into()), | userns-shape | test |  |
-| `src/uretprobe_hazard.rs:2100` | Ok("user:[4026532001]".into()), | userns-shape | test |  |
-| `src/uretprobe_hazard.rs:2515` | let sets = crate::caps::read_sets_via_capget().expect("capget succeeds"); | cap-read-capget,caps-path | test | TEST (stays; the guard must learn the crate path at switch-over) |
-| `src/uretprobe_hazard.rs:2516` | let keep = crate::caps::post_setup_keep(true, true, false, sets.effective); | cap-post-keep,caps-path | test |  |
-| `src/uretprobe_hazard.rs:2517` | let needed = crate::caps::post_setup_shed_needed(keep, sets); | cap-post-needed,caps-path | test |  |
-| `src/uretprobe_hazard.rs:2537` | let post_sets = crate::caps::read_sets_via_capget().expect("capget succeeds"); | cap-read-capget,caps-path | test | TEST (stays; the guard must learn the crate path at switch-over) |
-| `src/uretprobe_hazard.rs:2598` | let sets = crate::caps::read_sets_via_capget().expect("capget succeeds"); | cap-read-capget,caps-path | test | TEST (stays; the guard must learn the crate path at switch-over) |
-| `src/uretprobe_hazard.rs:2599` | let keep = crate::caps::post_setup_keep(true, true, false, sets.effective); | cap-post-keep,caps-path | test |  |
-| `src/uretprobe_hazard.rs:2600` | let needed = crate::caps::post_setup_shed_needed(keep, sets); | cap-post-needed,caps-path | test |  |
-| `src/uretprobe_hazard.rs:2623` | let post_sets = crate::caps::read_sets_via_capget().expect("capget succeeds"); | cap-read-capget,caps-path | test | TEST (stays; the guard must learn the crate path at switch-over) |
+| `src/uretprobe_hazard.rs:144` | user_namespace: std::fs::read_link("/proc/thread-self/ns/user") | userns-link | prod | STAYS (rekey context policy; CapEff parse via procfs at switch-over) |
+| `src/uretprobe_hazard.rs:146` | .and_then(\|path\| crate::userns::parse_user_ns_link(&path.to_string_lossy())), | userns-path | prod | OUT (procfs serves the parse at switch-over) |
+| `src/uretprobe_hazard.rs:376` | &crate::caps::current_binary() | cap-current-bin,caps-path | prod | STAYS (refusal text) |
+| `src/uretprobe_hazard.rs:621` | std::fs::read_link("/proc/self/ns/user") | userns-link | prod | STAYS (assessment policy; CapEff parse via procfs at switch-over) |
+| `src/uretprobe_hazard.rs:636` | sys_admin: cap_eff.map(\|mask\| mask & (1u64 << CAP_SYS_ADMIN_BIT) != 0), | cap-bit | prod | STAYS (assessment policy; CapEff parse via procfs at switch-over) |
+| `src/uretprobe_hazard.rs:637` | init_user_ns: crate::userns::classify(user_ns).as_bool(), | userns-path | prod | SHAPE (composes `classify_outcome` + procfs parse at switch-over) |
+| `src/uretprobe_hazard.rs:713` | let missing_load = crate::caps::missing_in(mask, &crate::caps::LOAD_BITS); | cap-load-bits,cap-missing-in,caps-path | prod | STAYS (refusal text) |
+| `src/uretprobe_hazard.rs:718` | crate::caps::lacking_line(&missing_load, binary) | cap-lacking-line,caps-path | prod | STAYS (refusal text) |
+| `src/uretprobe_hazard.rs:1807` | sys_admin: cap_eff.map(\|mask\| mask & (1u64 << CAP_SYS_ADMIN_BIT) != 0), | cap-bit | test |  |
+| `src/uretprobe_hazard.rs:1861` | crate::userns::parse_user_ns_link("user:[4026531837]"), | userns-path,userns-shape | test |  |
+| `src/uretprobe_hazard.rs:1862` | Some(crate::userns::INIT_USER_NS_INODE) | userns-inode,userns-path | test |  |
+| `src/uretprobe_hazard.rs:1865` | crate::userns::parse_user_ns_link("user:[4026532001]"), | userns-path,userns-shape | test |  |
+| `src/uretprobe_hazard.rs:1868` | assert_eq!(crate::userns::parse_user_ns_link("pid:[4026531837]"), None); | userns-path | test |  |
+| `src/uretprobe_hazard.rs:1869` | assert_eq!(crate::userns::parse_user_ns_link(""), None); | userns-path | test |  |
+| `src/uretprobe_hazard.rs:1970` | let recipe = caps::setcap_command(binary); | cap-setcap,caps-path | test |  |
+| `src/uretprobe_hazard.rs:1971` | let full = caps::minimal_live_mask(); | cap-minimal-mask,caps-path | test |  |
+| `src/uretprobe_hazard.rs:1974` | caps::CAP_BPF_BIT, | cap-bit,caps-path | test |  |
+| `src/uretprobe_hazard.rs:1978` | caps::CAP_PERFMON_BIT, | cap-bit,caps-path | test |  |
+| `src/uretprobe_hazard.rs:2006` | facts(false, Some(1u64 << CAP_SYS_ADMIN_BIT), Some(2)), | cap-bit | test |  |
+| `src/uretprobe_hazard.rs:2073` | let status = "Name:\\tx\\nCapEff:\\t0000000000200000\\n"; | cap-eff-line | test |  |
+| `src/uretprobe_hazard.rs:2075` | assert_eq!(status_cap_eff("CapEff:\\tzz\\n"), None); | cap-eff-line | test |  |
+| `src/uretprobe_hazard.rs:2080` | Ok("user:[4026531837]".into()), | userns-shape | test |  |
+| `src/uretprobe_hazard.rs:2096` | Ok("user:[4026532001]".into()), | userns-shape | test |  |
+| `src/uretprobe_hazard.rs:2511` | let sets = crate::caps::read_sets_via_capget().expect("capget succeeds"); | cap-read-capget,caps-path | test | TEST (stays; the guard must learn the crate path at switch-over) |
+| `src/uretprobe_hazard.rs:2512` | let keep = crate::caps::post_setup_keep(true, true, false, sets.effective); | cap-post-keep,caps-path | test |  |
+| `src/uretprobe_hazard.rs:2513` | let needed = crate::caps::post_setup_shed_needed(keep, sets); | cap-post-needed,caps-path | test |  |
+| `src/uretprobe_hazard.rs:2533` | let post_sets = crate::caps::read_sets_via_capget().expect("capget succeeds"); | cap-read-capget,caps-path | test | TEST (stays; the guard must learn the crate path at switch-over) |
+| `src/uretprobe_hazard.rs:2594` | let sets = crate::caps::read_sets_via_capget().expect("capget succeeds"); | cap-read-capget,caps-path | test | TEST (stays; the guard must learn the crate path at switch-over) |
+| `src/uretprobe_hazard.rs:2595` | let keep = crate::caps::post_setup_keep(true, true, false, sets.effective); | cap-post-keep,caps-path | test |  |
+| `src/uretprobe_hazard.rs:2596` | let needed = crate::caps::post_setup_shed_needed(keep, sets); | cap-post-needed,caps-path | test |  |
+| `src/uretprobe_hazard.rs:2619` | let post_sets = crate::caps::read_sets_via_capget().expect("capget succeeds"); | cap-read-capget,caps-path | test | TEST (stays; the guard must learn the crate path at switch-over) |
 | `src/userns.rs:25` | pub const INIT_USER_NS_INODE: u64 = 0xEFFF_FFFD; | userns-inode | prod | PORTED (`userns::INIT_USER_NS_INODE`) |
 | `src/userns.rs:29` | pub const CAUSE_CODE: &str = "user-namespace-without-host-capabilities"; | userns-cause-code | prod | STAYS (message text; moves app-side with the cause vocabulary when `src/userns.rs` is replaced whole) |
 | `src/userns.rs:37` | pub const CAUSE_LINE: &str = "capture is unavailable here because BPF and uprobes need \\ | userns-cause-line | prod | STAYS (message text; moves app-side with the cause vocabulary when `src/userns.rs` is replaced whole) |

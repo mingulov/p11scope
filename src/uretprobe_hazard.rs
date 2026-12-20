@@ -138,7 +138,9 @@ impl AssessmentContext {
             euid: unsafe { libc::geteuid() },
             // SAFETY: getegid has no preconditions and cannot fail.
             egid: unsafe { libc::getegid() },
-            capabilities: status.as_deref().and_then(parse_cap_eff),
+            capabilities: scopekit_procfs::status::status_cap_eff(
+                status.as_deref().unwrap_or_default(),
+            ),
             user_namespace: std::fs::read_link("/proc/thread-self/ns/user")
                 .ok()
                 .and_then(|path| crate::userns::parse_user_ns_link(&path.to_string_lossy())),
@@ -610,9 +612,9 @@ impl PrivilegeFacts {
     pub(crate) fn current() -> Self {
         // SAFETY: geteuid has no preconditions and cannot fail.
         let euid = unsafe { libc::geteuid() };
-        let cap_eff = std::fs::read_to_string("/proc/self/status")
-            .ok()
-            .and_then(|status| parse_cap_eff(&status));
+        let status = std::fs::read_to_string("/proc/self/status").ok();
+        let cap_eff =
+            scopekit_procfs::status::status_cap_eff(status.as_deref().unwrap_or_default());
         Self::from_parts(
             euid,
             cap_eff,
@@ -644,13 +646,6 @@ impl PrivilegeFacts {
     fn sys_admin_counts(&self) -> bool {
         self.sys_admin == Some(true) && self.init_user_ns != Some(false)
     }
-}
-
-fn parse_cap_eff(status: &str) -> Option<u64> {
-    let hex = status
-        .lines()
-        .find_map(|line| line.strip_prefix("CapEff:"))?;
-    u64::from_str_radix(hex.trim(), 16).ok()
 }
 
 /// The `kernel.perf_event_paranoid` level from which Debian- and
@@ -2074,10 +2069,11 @@ mod tests {
 
     #[test]
     fn privilege_facts_parse_cap_sys_admin_and_paranoid() {
+        use scopekit_procfs::status::status_cap_eff;
         let status = "Name:\tx\nCapEff:\t0000000000200000\n";
-        assert_eq!(parse_cap_eff(status), Some(1 << 21));
-        assert_eq!(parse_cap_eff("CapEff:\tzz\n"), None);
-        assert_eq!(parse_cap_eff("Name:\tx\n"), None);
+        assert_eq!(status_cap_eff(status), Some(1 << 21));
+        assert_eq!(status_cap_eff("CapEff:\tzz\n"), None);
+        assert_eq!(status_cap_eff("Name:\tx\n"), None);
         let facts = PrivilegeFacts::from_parts(
             0,
             Some(1 << 21),

@@ -312,13 +312,13 @@ the switch-over lane rules on each):
 |------|--------|------|---------------|------------|---------|-------|
 
 | `crates/discover/src/isolation.rs:876` | `read_fence_context` | `exact:Threads-strip` | `status::status_threads` | `status_fields_match_the_oracle:oracle::status_threads:procfs::status_threads` | IN | trim + `u32` |
-| `crates/shared/scopekit-hostenv/src/caps.rs:100` | `read_effective` | `exact:CapEff-strip` | `status::status_cap_eff` | `status_fields_match_the_oracle:oracle::parse_cap_eff:procfs::status_cap_eff` | IN | CapEff-strip \| status::status_cap_eff (beside-crate inline parse; B6 switches it) |
-| `src/caps.rs:328` | `parse_cap_eff` | `exact:CapEff-strip` | `status::status_cap_eff` | `status_fields_match_the_oracle:oracle::parse_cap_eff:procfs::status_cap_eff` | IN | `CapEff:` + trim + hex `u64` |
+| `crates/shared/scopekit-hostenv/src/caps.rs:95` | `read_effective` | `exact:CapEff-live` | `status::status_cap_eff` | `status_fields_match_the_oracle:oracle::parse_cap_eff:procfs::status_cap_eff` | IN | Live call; status read and policy stay with the caller |
+| `src/caps.rs:322` | `read_effective` | `exact:CapEff-live` | `status::status_cap_eff` | `status_fields_match_the_oracle:oracle::parse_cap_eff:procfs::status_cap_eff` | IN | Live call; status read and policy stay with the caller |
 | `src/discovery/caller_registry/process_identity.rs:367` | `capture_launcher_chain` | `exact:nspid_is_container_init` | `status::nspid_is_container_init` | `status_fields_match_the_oracle:oracle::nspid_is_container_init:procfs::nspid_is_container_init` | IN | nspid_is_container_init \| status::nspid_is_container_init |
 | `src/discovery/caller_registry/process_identity.rs:424` | `capture_launcher_chain` | `exact:nspid_is_container_init` | `status::nspid_is_container_init` | `status_fields_match_the_oracle:oracle::nspid_is_container_init:procfs::nspid_is_container_init` | IN | nspid_is_container_init \| status::nspid_is_container_init |
 | `src/discovery/caller_registry/process_identity.rs:530` | `status_nspid` | `exact:parse_nspid` | `status::parse_nspid` | `status_fields_match_the_oracle:oracle::parse_nspid:procfs::parse_nspid` | IN | parse_nspid \| status::parse_nspid |
 | `src/discovery/retained_member.rs:620` | `read_relative_tgid` | `exact:Tgid-strip` | `status::status_tgid` | `status_fields_match_the_oracle:oracle::status_tgid:procfs::status_tgid` | IN | same acceptance |
-| `src/doctor.rs:777` | `read_cap_eff` | `exact:CapEff-strip` | `status::status_cap_eff` | `status_fields_match_the_oracle:oracle::parse_cap_eff:procfs::status_cap_eff` | IN | identical acceptance, own error wrap |
+| `src/doctor.rs:776` | `read_cap_eff` | `exact:CapEff-live-detailed` | `status::status_cap_eff_detailed` | `status_fields_match_the_oracle:oracle::parse_cap_eff:procfs::status_cap_eff_detailed` | IN | Live call; status read and policy stay with the caller |
 | `src/memory_counters.rs:685` | `for_inventory` | `exact:self_rss_hwm_kb` | `status::status_rss_hwm_kb` | `status_fields_match_the_oracle:oracle::rss_hwm_kb:procfs::status_rss_hwm_kb` | IN | self_rss_hwm_kb \| read /proc/self/status + status::status_rss_hwm_kb |
 | `src/memory_counters.rs:877` | `baseline_rss_if_diagnostics` | `exact:self_rss_hwm_kb` | `status::status_rss_hwm_kb` | `status_fields_match_the_oracle:oracle::rss_hwm_kb:procfs::status_rss_hwm_kb` | IN | self_rss_hwm_kb \| read /proc/self/status + status::status_rss_hwm_kb |
 | `src/memory_counters.rs:908` | `self_rss_hwm_kb` | `exact:self_rss_hwm_kb` | `status::status_rss_hwm_kb` | `status_fields_match_the_oracle:oracle::rss_hwm_kb:procfs::status_rss_hwm_kb` | IN | self_rss_hwm_kb \| read /proc/self/status + status::status_rss_hwm_kb |
@@ -336,9 +336,10 @@ the switch-over lane rules on each):
 | `src/timing.rs:508` | `parse_io_bytes` | `exact:parse_io_bytes` | `status::parse_io_bytes` | `io_bytes_match_the_oracle_including_the_colon_rule:oracle::parse_io_bytes:procfs::parse_io_bytes` | IN | `/proc/self/io`, coloned-lines-all rule |
 | `src/timing.rs:554` | `read_resource_sample` | `exact:parse_io_bytes` | `status::parse_io_bytes` | `io_bytes_match_the_oracle_including_the_colon_rule:oracle::parse_io_bytes:procfs::parse_io_bytes` | IN | parse_io_bytes \| status::parse_io_bytes |
 | `src/timing.rs:578` | `read_peak_rss_kb` | `exact:parse_status_hwm_kb` | `status::parse_status_hwm_kb` | `status_fields_match_the_oracle:oracle::parse_status_hwm_kb:procfs::parse_status_hwm_kb` | IN | parse_status_hwm_kb \| status::parse_status_hwm_kb |
-| `src/uretprobe_hazard.rs:149` | `current` | `exact:Seccomp_filters-strip` | `status::status_seccomp_filters` | `status_fields_match_the_oracle:oracle::seccomp_filters:procfs::status_seccomp_filters` | IN | trim + `u64` |
-| `src/uretprobe_hazard.rs:446` | `parse_seccomp_mode` | `exact:Seccomp-strip` | `status::status_seccomp_value` | `status_fields_match_the_oracle:oracle::seccomp_value:procfs::status_seccomp_value` | IN | `Seccomp:` trimmed value → 0/1/2/unknown-`Filter` enum |
-| `src/uretprobe_hazard.rs:652` | `parse_cap_eff` | `exact:CapEff-strip` | `status::status_cap_eff` | `status_fields_match_the_oracle:oracle::parse_cap_eff:procfs::status_cap_eff` | IN | CapEff-strip \| status::status_cap_eff |
+| `src/uretprobe_hazard.rs:151` | `current` | `exact:Seccomp_filters-strip` | `status::status_seccomp_filters` | `status_fields_match_the_oracle:oracle::seccomp_filters:procfs::status_seccomp_filters` | IN | trim + `u64` |
+| `src/uretprobe_hazard.rs:448` | `parse_seccomp_mode` | `exact:Seccomp-strip` | `status::status_seccomp_value` | `status_fields_match_the_oracle:oracle::seccomp_value:procfs::status_seccomp_value` | IN | `Seccomp:` trimmed value → 0/1/2/unknown-`Filter` enum |
+| `src/uretprobe_hazard.rs:141` | `current` | `exact:CapEff-live` | `status::status_cap_eff` | `status_fields_match_the_oracle:oracle::parse_cap_eff:procfs::status_cap_eff` | IN | Live call; status read and policy stay with the caller |
+| `src/uretprobe_hazard.rs:617` | `current` | `exact:CapEff-live` | `status::status_cap_eff` | `status_fields_match_the_oracle:oracle::parse_cap_eff:procfs::status_cap_eff` | IN | Live call; status read and policy stay with the caller |
 | `src/discovery/d4_zombie_cells.rs` | `State:` scan, test liveness poll | TEST (blanket) |
 
 ## 4. `maps` parse and snapshot reads
@@ -453,7 +454,7 @@ the switch-over lane rules on each):
 | `src/inventory/dashboard_run.rs:1896` | `module_json` | `exact:Device::from_kdev` | `maps::Device::from_kdev` | - | IN | Device::from_kdev \| maps::Device::from_kdev |
 | `src/inventory/present/rows.rs:441` | `unknown_exe_label` | `exact:Device::from_kdev` | `maps::Device::from_kdev` | - | IN | Device::from_kdev \| maps::Device::from_kdev |
 | `src/inventory/present/rows.rs:1645` | `render_snapshot_inner` | `exact:Device::from_kdev` | `maps::Device::from_kdev` | - | IN | Device::from_kdev \| maps::Device::from_kdev |
-| `src/uretprobe_hazard.rs:961` | `own_text_file_offset` | `exact:parse_maps` | `maps::parse_maps` | `parse_maps_matches_the_oracle:oracle::parse_maps:procfs::parse_maps` | IN | maps parse |
+| `src/uretprobe_hazard.rs:956` | `own_text_file_offset` | `exact:parse_maps` | `maps::parse_maps` | `parse_maps_matches_the_oracle:oracle::parse_maps:procfs::parse_maps` | IN | maps parse |
 
 | `src/records/skip.rs:27` | `<top>` | `exact:maps-consts-def` | `maps_read::MAPS_CEILING_REASON` | - | IN | same value as the scan const; records-local port |
 | `src/records/skip.rs:30` | `<top>` | `exact:maps-consts-def` | `maps_read::MAPS_ENTRY_CEILING_REASON` | - | IN | same value as the scan const; records-local port |
@@ -670,7 +671,7 @@ the switch-over lane rules on each):
 | `src/scope.rs:238` | `parse_cgroup_v2_relative` | `exact:parse_cgroup_v2_relative` | `cgroup::cgroup_v2_relative` | `cgroup_bounded_shape_matches_and_agrees_unbounded_when_small:oracle::cgroup_v2_relative:cgroupfs::cgroup_v2_relative` | IN | first `0::` line, one `/` stripped (renamed) |
 | `src/scope.rs:240` | `parse_cgroup_v2_relative` | `exact:cgroup-0sep` | `cgroup::cgroup_v2_path` | `cgroup_bounded_shape_matches_and_agrees_unbounded_when_small:oracle::cgroup_v2_line:cgroupfs::cgroup_v2_path` | IN | cgroup-0sep \| cgroup::cgroup_v2_path |
 | `src/scope.rs:254` | `observer_run_cgroup_base_from_text` | `exact:parse_cgroup_v2_relative` | `cgroup::cgroup_v2_relative` | `cgroup_bounded_shape_matches_and_agrees_unbounded_when_small:oracle::cgroup_v2_relative:cgroupfs::cgroup_v2_relative` | IN | parse_cgroup_v2_relative \| cgroup::cgroup_v2_relative (renamed) |
-| `src/uretprobe_hazard.rs:144` | `current` | `exact:parse_user_ns_link` | `ns::parse_ns_link` | `user_ns_shape_matches_frozen_parse:oracle::parse_user_ns_link:nsfs::parse_ns_link` | IN | parse_user_ns_link \| ns::parse_ns_link + kind == user check |
+| `src/uretprobe_hazard.rs:146` | `current` | `exact:parse_user_ns_link` | `ns::parse_ns_link` | `user_ns_shape_matches_frozen_parse:oracle::parse_user_ns_link:nsfs::parse_ns_link` | IN | parse_user_ns_link \| ns::parse_ns_link + kind == user check |
 | `src/userns.rs:96` | `classify` | `exact:parse_user_ns_link` | `ns::parse_ns_link` | `user_ns_shape_matches_frozen_parse:oracle::parse_user_ns_link:nsfs::parse_ns_link` | IN | parse_user_ns_link \| ns::parse_ns_link + kind == user check |
 | `src/userns.rs:107` | `parse_user_ns_link` | `exact:parse_user_ns_link` | `ns::parse_ns_link` | `user_ns_shape_matches_frozen_parse:oracle::parse_user_ns_link:nsfs::parse_ns_link` | IN | parse_user_ns_link \| ns::parse_ns_link + kind == user check |
 
@@ -805,10 +806,10 @@ owning lane with a reason.
 | `crates/shared/scopekit-credit/oracle/src/oracle_common.rs:18` | `load` | `call:read_to_string:unknown` | product credit oracle corpus load from fixture path (harness input, not a /proc read) | - | OUT |  |
 | `crates/shared/scopekit-hostenv/src/allocator.rs:79` | `set_arena_max` | `call:libc-mallopt:unknown` | hostenv allocator arena cap; libc-only, no files | - | OUT |  |
 | `crates/shared/scopekit-hostenv/src/caps.rs:75` | `read_sets_via_capget` | `call:libc-syscall-capget:unknown` | hostenv capability-set read via capget; syscall, no /proc | - | OUT |  |
-| `crates/shared/scopekit-hostenv/src/caps.rs:94` | `read_effective` | `call:read_to_string:literal` | hostenv CapEff status read; B6 switches to the crate parser | - | OUT | feeds the CapEff-strip exact row; TODO(wave3-step0) names the crate parser |
-| `crates/shared/scopekit-hostenv/src/caps.rs:150` | `drop_to_keep` | `call:libc-syscall-capget:unknown` | hostenv capability-set read via capget; syscall, no /proc | - | OUT |  |
-| `crates/shared/scopekit-hostenv/src/caps.rs:160` | `drop_to_keep` | `call:libc-syscall-capset:unknown` | hostenv capability-set write via capset; syscall, no /proc | - | OUT |  |
-| `crates/shared/scopekit-hostenv/src/caps.rs:165` | `drop_to_keep` | `call:libc-syscall-prctl:unknown` | hostenv ambient-cap clear via prctl; syscall, no /proc | - | OUT |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:94` | `read_effective` | `call:read_to_string:literal` | hostenv owns the status read; decoding goes through procfs | - | OUT | feeds the CapEff-live row |
+| `crates/shared/scopekit-hostenv/src/caps.rs:144` | `drop_to_keep` | `call:libc-syscall-capget:unknown` | hostenv capability-set read via capget; syscall, no /proc | - | OUT |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:154` | `drop_to_keep` | `call:libc-syscall-capset:unknown` | hostenv capability-set write via capset; syscall, no /proc | - | OUT |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:159` | `drop_to_keep` | `call:libc-syscall-prctl:unknown` | hostenv ambient-cap clear via prctl; syscall, no /proc | - | OUT |  |
 | `crates/shared/scopekit-hostenv/src/fd.rs:127` | `read_nofile_limits` | `call:libc-getrlimit:unknown` | hostenv rlimit read; syscall, no files | - | OUT |  |
 | `crates/shared/scopekit-hostenv/src/fd.rs:152` | `raise_nofile_soft_to_hard` | `call:libc-setrlimit:unknown` | hostenv soft-limit raise; syscall, no files | - | OUT |  |
 | `crates/shared/scopekit-hostenv/src/fd.rs:176` | `raise_nofile` | `call:libc-setrlimit:unknown` | hostenv beside-crate twin of the product raise_nofile probe | - | OUT |  |
@@ -1009,11 +1010,11 @@ owning lane with a reason.
 | `src/capacity.rs:691` | `mem_total_bytes` | `call:read_to_string:literal` | product capacity sizing policy | - | OUT |  |
 | `src/caps.rs:290` | `read_sets_via_capget` | `call:libc-syscall-capget:unknown` | product capability query, no file contact | - | OUT |  |
 | `src/caps.rs:321` | `read_effective` | `call:read_to_string:literal` | product status read stays; CapEff parse switches (exact row) | - | OUT |  |
-| `src/caps.rs:404` | `drop_to_keep` | `call:libc-syscall-capget:unknown` | product capability query, no file contact | - | OUT |  |
-| `src/caps.rs:420` | `drop_to_keep` | `call:libc-syscall-capset:unknown` | product capability set, no file contact | - | OUT |  |
-| `src/caps.rs:425` | `drop_to_keep` | `call:libc-syscall-prctl:unknown` | product ambient capability clear (PR_CAP_AMBIENT, CLEAR_ALL) | - | OUT |  |
-| `src/caps.rs:500` | `keep_mask_for_command` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
-| `src/caps.rs:511` | `keep_mask_for_command` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/caps.rs:397` | `drop_to_keep` | `call:libc-syscall-capget:unknown` | product capability query, no file contact | - | OUT |  |
+| `src/caps.rs:413` | `drop_to_keep` | `call:libc-syscall-capset:unknown` | product capability set, no file contact | - | OUT |  |
+| `src/caps.rs:418` | `drop_to_keep` | `call:libc-syscall-prctl:unknown` | product ambient capability clear (PR_CAP_AMBIENT, CLEAR_ALL) | - | OUT |  |
+| `src/caps.rs:493` | `keep_mask_for_command` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/caps.rs:504` | `keep_mask_for_command` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
 | `src/cgroup_stop_acceptance.rs:89` | `poll` | `call:libc-poll:unknown` | product stop-descriptor poll | - | OUT |  |
 | `src/cgroup_stop_acceptance.rs:224` | `from_environment` | `call:libc-fcntl:unknown` | product descriptor-flags read on env fd (F_GETFD) | - | OUT |  |
 | `src/cgroup_stop_acceptance.rs:228` | `from_environment` | `call:libc-fcntl:unknown` | product cloexec set on env fd (F_SETFD) | - | OUT |  |
@@ -1674,34 +1675,34 @@ owning lane with a reason.
 | `src/uretprobe_hazard.rs:134` | `current` | `call:read_to_string:literal` | product shared status read stays; cap/seccomp/filters parses switch (own rows) | - | OUT |  |
 | `src/uretprobe_hazard.rs:138` | `current` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
 | `src/uretprobe_hazard.rs:140` | `current` | `call:libc-getegid:unknown` | product egid identity query, no file contact | - | OUT |  |
-| `src/uretprobe_hazard.rs:142` | `current` | `call:read_link:literal` | product user-ns link read stays (hazard policy; parse served) | - | OUT |  |
-| `src/uretprobe_hazard.rs:437` | `target_seccomp_mode` | `call:read_to_string:literal` | product status read stays; Seccomp parse switches (exact row) | - | OUT |  |
-| `src/uretprobe_hazard.rs:459` | `classify_probe_child` | `call:libc-WIFSIGNALED:unknown` | product wait-status decode, no syscall | - | OUT |  |
-| `src/uretprobe_hazard.rs:460` | `classify_probe_child` | `call:libc-WTERMSIG:unknown` | product wait-status decode, no syscall | - | OUT |  |
-| `src/uretprobe_hazard.rs:471` | `classify_probe_child` | `call:libc-WIFEXITED:unknown` | product wait-status decode, no syscall | - | OUT |  |
-| `src/uretprobe_hazard.rs:472` | `classify_probe_child` | `call:libc-WEXITSTATUS:unknown` | product wait-status decode, no syscall | - | OUT |  |
-| `src/uretprobe_hazard.rs:612` | `current` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
-| `src/uretprobe_hazard.rs:613` | `current` | `call:read_to_string:literal` | product status read stays; CapEff parse switches (exact row) | - | OUT |  |
-| `src/uretprobe_hazard.rs:619` | `current` | `call:read_link:literal` | product user-ns link read stays (hazard policy; parse served) | - | OUT |  |
-| `src/uretprobe_hazard.rs:621` | `current` | `call:read_to_string:literal` | product paranoid knob reads; hazard verdicts stay | - | OUT |  |
-| `src/uretprobe_hazard.rs:805` | `probe_kernel_inner` | `call:libc-fork:unknown` | product process spawn, no file contact | - | OUT |  |
-| `src/uretprobe_hazard.rs:814` | `probe_kernel_inner` | `call:libc-close:unknown` | product ready-pipe read-end close (probe handshake) | - | OUT |  |
-| `src/uretprobe_hazard.rs:815` | `probe_kernel_inner` | `call:libc-close:unknown` | product release-pipe write-end close (probe handshake) | - | OUT |  |
-| `src/uretprobe_hazard.rs:817` | `probe_kernel_inner` | `call:libc-_exit:unknown` | product process termination, no file contact | - | OUT |  |
-| `src/uretprobe_hazard.rs:820` | `probe_kernel_inner` | `call:libc-write:unknown` | product probe handshake byte write to held fd | - | OUT |  |
-| `src/uretprobe_hazard.rs:821` | `probe_kernel_inner` | `call:libc-_exit:unknown` | product process termination, no file contact | - | OUT |  |
-| `src/uretprobe_hazard.rs:825` | `probe_kernel_inner` | `call:libc-read:unknown` | product release-pipe byte read (probe handshake) | - | OUT |  |
-| `src/uretprobe_hazard.rs:832` | `probe_kernel_inner` | `call:libc-_exit:unknown` | product process termination, no file contact | - | OUT |  |
-| `src/uretprobe_hazard.rs:839` | `probe_kernel_inner` | `call:libc-_exit:unknown` | product process termination, no file contact | - | OUT |  |
-| `src/uretprobe_hazard.rs:850` | `probe_kernel_inner` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
-| `src/uretprobe_hazard.rs:866` | `probe_parent` | `call:libc-read:unknown` | product ready-pipe byte read (probe handshake) | - | OUT |  |
-| `src/uretprobe_hazard.rs:913` | `pipe_pair` | `call:libc-pipe2:unknown` | product pipe fd plumbing, no path operand | - | OUT |  |
-| `src/uretprobe_hazard.rs:933` | `reap` | `call:libc-waitpid:unknown` | product child reap by pid, no file contact | - | OUT |  |
-| `src/uretprobe_hazard.rs:945` | `reap` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
-| `src/uretprobe_hazard.rs:948` | `reap` | `call:libc-waitpid:unknown` | product child reap by pid, no file contact | - | OUT |  |
-| `src/uretprobe_hazard.rs:960` | `own_text_file_offset` | `call:read:literal` | product maps read stays; parse switches (exact row) | - | OUT |  |
-| `src/uretprobe_hazard.rs:1015` | `arm_deny_uretprobe` | `call:libc-prctl:unknown` | product no-new-privs set before seccomp (PR_SET_NO_NEW_PRIVS) | - | OUT |  |
-| `src/uretprobe_hazard.rs:1018` | `arm_deny_uretprobe` | `call:libc-syscall-seccomp:unknown` | product seccomp filter install (SECCOMP_SET_MODE_FILTER) | - | OUT |  |
+| `src/uretprobe_hazard.rs:144` | `current` | `call:read_link:literal` | product user-ns link read stays (hazard policy; parse served) | - | OUT |  |
+| `src/uretprobe_hazard.rs:439` | `target_seccomp_mode` | `call:read_to_string:literal` | product status read stays; Seccomp parse switches (exact row) | - | OUT |  |
+| `src/uretprobe_hazard.rs:461` | `classify_probe_child` | `call:libc-WIFSIGNALED:unknown` | product wait-status decode, no syscall | - | OUT |  |
+| `src/uretprobe_hazard.rs:462` | `classify_probe_child` | `call:libc-WTERMSIG:unknown` | product wait-status decode, no syscall | - | OUT |  |
+| `src/uretprobe_hazard.rs:473` | `classify_probe_child` | `call:libc-WIFEXITED:unknown` | product wait-status decode, no syscall | - | OUT |  |
+| `src/uretprobe_hazard.rs:474` | `classify_probe_child` | `call:libc-WEXITSTATUS:unknown` | product wait-status decode, no syscall | - | OUT |  |
+| `src/uretprobe_hazard.rs:614` | `current` | `call:libc-geteuid:unknown` | product euid identity query, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:615` | `current` | `call:read_to_string:literal` | product status read stays; CapEff parse switches (exact row) | - | OUT |  |
+| `src/uretprobe_hazard.rs:621` | `current` | `call:read_link:literal` | product user-ns link read stays (hazard policy; parse served) | - | OUT |  |
+| `src/uretprobe_hazard.rs:623` | `current` | `call:read_to_string:literal` | product paranoid knob reads; hazard verdicts stay | - | OUT |  |
+| `src/uretprobe_hazard.rs:800` | `probe_kernel_inner` | `call:libc-fork:unknown` | product process spawn, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:809` | `probe_kernel_inner` | `call:libc-close:unknown` | product ready-pipe read-end close (probe handshake) | - | OUT |  |
+| `src/uretprobe_hazard.rs:810` | `probe_kernel_inner` | `call:libc-close:unknown` | product release-pipe write-end close (probe handshake) | - | OUT |  |
+| `src/uretprobe_hazard.rs:812` | `probe_kernel_inner` | `call:libc-_exit:unknown` | product process termination, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:815` | `probe_kernel_inner` | `call:libc-write:unknown` | product probe handshake byte write to held fd | - | OUT |  |
+| `src/uretprobe_hazard.rs:816` | `probe_kernel_inner` | `call:libc-_exit:unknown` | product process termination, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:820` | `probe_kernel_inner` | `call:libc-read:unknown` | product release-pipe byte read (probe handshake) | - | OUT |  |
+| `src/uretprobe_hazard.rs:827` | `probe_kernel_inner` | `call:libc-_exit:unknown` | product process termination, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:834` | `probe_kernel_inner` | `call:libc-_exit:unknown` | product process termination, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:845` | `probe_kernel_inner` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:861` | `probe_parent` | `call:libc-read:unknown` | product ready-pipe byte read (probe handshake) | - | OUT |  |
+| `src/uretprobe_hazard.rs:908` | `pipe_pair` | `call:libc-pipe2:unknown` | product pipe fd plumbing, no path operand | - | OUT |  |
+| `src/uretprobe_hazard.rs:928` | `reap` | `call:libc-waitpid:unknown` | product child reap by pid, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:940` | `reap` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:943` | `reap` | `call:libc-waitpid:unknown` | product child reap by pid, no file contact | - | OUT |  |
+| `src/uretprobe_hazard.rs:955` | `own_text_file_offset` | `call:read:literal` | product maps read stays; parse switches (exact row) | - | OUT |  |
+| `src/uretprobe_hazard.rs:1010` | `arm_deny_uretprobe` | `call:libc-prctl:unknown` | product no-new-privs set before seccomp (PR_SET_NO_NEW_PRIVS) | - | OUT |  |
+| `src/uretprobe_hazard.rs:1013` | `arm_deny_uretprobe` | `call:libc-syscall-seccomp:unknown` | product seccomp filter install (SECCOMP_SET_MODE_FILTER) | - | OUT |  |
 | `src/userns.rs:118` | `read_own_userns_link` | `call:read_link:literal` | product ns link read stays; parse switches (exact row) | - | OUT |  |
 
 | `crates/manifest/src/elf_snapshot.rs:327` | `read_bounded` | `call:read_retained:wrapper` | elf bounded-retention entry over the held file; elf lane composition stays | - | OUT | ElfSnapshot retained-bytes entry, not the process read_retained wrapper |

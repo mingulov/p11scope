@@ -7,7 +7,7 @@ authors = ["Denis Mingulov <denis@mingulov.com>"]
 edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-or-later"
-description = "Bounded /proc readers and strict byte parsers (build-beside port; no callers yet)"
+description = "Bounded /proc readers and strict byte parsers (with live CapEff callers)"
 publish = false
 
 [lib]

@@ -609,6 +609,7 @@ dependencies = [
  "pkcs11-module",
  "pkcs11-types",
  "proc-macro2",
+ "scopekit-procfs",
  "serde",
  "serde_json",
  "sha2",
@@ -920,6 +921,7 @@ version = "0.0.0"
 dependencies = [
  "libc",
  "p11scope",
+ "scopekit-procfs",
 ]
 
 [[package]]

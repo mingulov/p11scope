@@ -319,14 +319,7 @@ pub(crate) fn post_setup_shed_needed(keep: u64, sets: CapSets) -> bool {
 /// `CapEff`; `None` when unreadable or unparsable.
 pub fn read_effective() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    parse_cap_eff(&status)
-}
-
-fn parse_cap_eff(status: &str) -> Option<u64> {
-    let hex = status
-        .lines()
-        .find_map(|line| line.strip_prefix("CapEff:"))?;
-    u64::from_str_radix(hex.trim(), 16).ok()
+    scopekit_procfs::status::status_cap_eff(&status)
 }
 
 /// The invoking effective set `main` records before the startup drop

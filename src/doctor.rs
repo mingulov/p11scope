@@ -772,11 +772,11 @@ fn read_cap_eff() -> Result<u64, String> {
     }
     let content = std::fs::read_to_string("/proc/self/status")
         .map_err(|e| format!("/proc/self/status: {e}"))?;
-    let hex = content
-        .lines()
-        .find_map(|line| line.strip_prefix("CapEff:"))
-        .ok_or_else(|| "/proc/self/status: no CapEff line".to_string())?;
-    u64::from_str_radix(hex.trim(), 16).map_err(|e| format!("CapEff {hex:?}: {e}"))
+    use scopekit_procfs::status::CapEffError;
+    scopekit_procfs::status::status_cap_eff_detailed(&content).map_err(|error| match error {
+        CapEffError::Missing => "/proc/self/status: no CapEff line".to_string(),
+        CapEffError::Invalid { field, error } => format!("CapEff {field:?}: {error}"),
+    })
 }
 
 fn raw_errno(mut error: &(dyn std::error::Error + 'static)) -> Option<i32> {

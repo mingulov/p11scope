@@ -255,6 +255,11 @@ fn status_fields_match_the_oracle() {
             "capeff {status:?}"
         );
         assert_eq!(
+            procfs::status_cap_eff_detailed(status).ok(),
+            oracle::parse_cap_eff(status),
+            "detailed capeff {status:?}"
+        );
+        assert_eq!(
             procfs::status_seccomp_value(status),
             oracle::seccomp_value(status),
             "seccomp {status:?}"
@@ -314,4 +319,28 @@ fn io_bytes_match_the_oracle_including_the_colon_rule() {
             "{io:?}"
         );
     }
+}
+
+#[test]
+fn cap_eff_detailed_keeps_missing_invalid_and_first_line_distinct() {
+    use procfs::{CapEffError, status_cap_eff_detailed};
+    let missing = "Name:\tfixture\ncapEff:\t10\n";
+    assert!(matches!(
+        status_cap_eff_detailed(missing),
+        Err(CapEffError::Missing)
+    ));
+    assert_eq!(procfs::status_cap_eff(missing), None);
+    let invalid = "CapEff:\t  xx \nCapEff:\t0000000000000007\n";
+    match status_cap_eff_detailed(invalid) {
+        Err(CapEffError::Invalid { field, error }) => {
+            assert_eq!(field, "\t  xx ");
+            assert_eq!(error, u64::from_str_radix("xx", 16).unwrap_err());
+        }
+        got => panic!("expected invalid first field, got {got:?}"),
+    }
+    assert_eq!(procfs::status_cap_eff(invalid), None);
+    let valid = "CapEff:\tFFFFFFFFFFFFFFFF \nCapEff:\t0\n";
+    assert_eq!(status_cap_eff_detailed(valid), Ok(u64::MAX));
+    let zero = "CapEff:\t0\n";
+    assert_eq!(status_cap_eff_detailed(zero), Ok(0));
 }

@@ -174,12 +174,25 @@ pub fn ownership_refusal(uid: u32, euid: u32, mode: u32) -> Option<OwnershipRefu
     None
 }
 
-// Linux UAPI values (<fcntl.h>, <sys/file.h>, <errno.h>); stable on the
-// Linux x86-64 hosts this build supports.
+// Linux UAPI values (<fcntl.h>, <sys/file.h>, <errno.h>). The open
+// flags differ per architecture: x86 numbers O_DIRECTORY/O_NOFOLLOW
+// as 0200000/0400000 while AArch64 overrides them to 040000/0100000
+// in its arch `<asm/fcntl.h>`, so each supported host selects its own
+// pair. Staging with the wrong pair fails closed (openat EINVAL on
+// AArch64); hosts without proven values refuse to compile rather
+// than stage with guessed constants.
 const AT_FDCWD: c_int = -100;
 const O_RDONLY: c_int = 0;
+#[cfg(target_arch = "x86_64")]
 const O_DIRECTORY: c_int = 0o200000;
+#[cfg(target_arch = "x86_64")]
 const O_NOFOLLOW: c_int = 0o400000;
+#[cfg(target_arch = "aarch64")]
+const O_DIRECTORY: c_int = 0o40000;
+#[cfg(target_arch = "aarch64")]
+const O_NOFOLLOW: c_int = 0o100000;
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+compile_error!("bpf_stage open flags are proven only for x86_64 and aarch64 Linux hosts");
 const O_CLOEXEC: c_int = 0o2000000;
 const LOCK_SH: c_int = 1;
 const LOCK_EX: c_int = 2;

@@ -8336,6 +8336,36 @@ fn privileged_joint_first_birth_q2_and_stop_lp64() -> Result<()> {
     let mut driver = joint_finish_driver(&mut coordinator, lane);
     let _completion = finish_stop_take_mint(&mut driver, "r16-stop")?;
     drop(driver);
+    // F1 adverse tail: a controlled member contributing to the
+    // join-refused aggregate fails this gate's live check (the site's
+    // wiring, not the helper in isolation). Runs after the stop
+    // checks, so only this site's wiring can fail it.
+    {
+        use crate::discovery::caller_registry::RegistryGap;
+        use crate::discovery::sweep_attribution::AttributionLoss;
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "caller generation join refused".into(),
+            reason: "adverse tail plant: a member contribution must fail the gate".into(),
+            budget: None,
+            units: None,
+        });
+        coordinator.record_join_refusal_for_test(caller_a, AttributionLoss::ExecChanged);
+        coordinator.registry_mut().publish();
+        let refused = checked_callerless_gap_exemptions(
+            &coordinator,
+            CALLERLESS_AMBIENT_GAP_SUBJECTS,
+            &[caller_a, caller_b],
+            &[],
+        );
+        assert!(
+            refused.is_err(),
+            "a member refusal fails the r16-q2 live check"
+        );
+    }
+    eprintln!("adverse tail r16-q2 ok");
     drop(process_a);
     drop(process_b);
     eprintln!(
@@ -9068,6 +9098,36 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
     let mut stop_driver = joint_finish_driver(&mut *coordinator, lane_b);
     let _completion = finish_stop_take_mint(&mut stop_driver, "r16c-stop")?;
     drop(stop_driver);
+    // F1 adverse tail: a controlled member contributing to the
+    // join-refused aggregate fails this gate's live check (the site's
+    // wiring, not the helper in isolation). Runs after the stop
+    // checks, so only this site's wiring can fail it.
+    {
+        use crate::discovery::caller_registry::RegistryGap;
+        use crate::discovery::sweep_attribution::AttributionLoss;
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "caller generation join refused".into(),
+            reason: "adverse tail plant: a member contribution must fail the gate".into(),
+            budget: None,
+            units: None,
+        });
+        coordinator.record_join_refusal_for_test(caller_a, AttributionLoss::ExecChanged);
+        coordinator.registry_mut().publish();
+        let refused = checked_callerless_gap_exemptions(
+            coordinator,
+            CALLERLESS_AMBIENT_GAP_SUBJECTS,
+            &[caller_a, caller_b],
+            &[],
+        );
+        assert!(
+            refused.is_err(),
+            "a member refusal fails the r16c-qb live check"
+        );
+    }
+    eprintln!("adverse tail r16c-qb ok");
     drop(driver);
     drop(process_a);
     drop(process_b);
@@ -9396,6 +9456,22 @@ mod joint_ledger_parse_tests {
         };
         assert!(assert_quiet_twins_except(&coordinator, "t", &[exemption]).is_err());
         Ok(())
+    }
+
+    /// The ambient subject list is exactly the three caller-less gap
+    /// subjects the joint quiet gates may excuse: widening it excuses
+    /// more (fail-open), narrowing it breaks the ambient cells. Both
+    /// directions fail here, not in a live gate.
+    #[test]
+    fn callerless_ambient_gap_subjects_are_exactly_the_three_listed() {
+        assert_eq!(
+            CALLERLESS_AMBIENT_GAP_SUBJECTS,
+            &[
+                "semantic calls unrouted",
+                "semantic scan refused",
+                "caller generation join refused",
+            ],
+        );
     }
 
     /// A caller-less join-refused gap (ambient churn on a busy host) is
@@ -11183,6 +11259,71 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     let mut driver = joint_finish_driver(&mut coordinator, lane);
     let _completion = finish_stop_take_mint(&mut driver, "r16b-stop")?;
     drop(driver);
+    // F1 declared tail: the scenario's declared pair excuses exactly
+    // itself at this gate's live check. Runs before the adverse plant
+    // below (that refusal would fail this check too).
+    {
+        use crate::discovery::caller_registry::RegistryGap;
+        use crate::discovery::sweep_attribution::AttributionLoss;
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "caller generation join refused".into(),
+            reason: "declared tail plant: the declared pair passes the gate".into(),
+            budget: None,
+            units: None,
+        });
+        coordinator.record_join_refusal_for_test(caller_e, AttributionLoss::ExecChanged);
+        coordinator.registry_mut().publish();
+        let observed = checked_callerless_gap_exemptions(
+            &coordinator,
+            CALLERLESS_AMBIENT_GAP_SUBJECTS,
+            &[caller_s, caller_e, caller_c, caller_h],
+            &[(
+                caller_e,
+                crate::discovery::sweep_attribution::AttributionLoss::ExecChanged,
+            )],
+        );
+        assert!(
+            observed.is_ok(),
+            "the declared pair passes the r16b-q3 live check"
+        );
+    }
+    eprintln!("declared tail r16b-q3 ok");
+    // F1 adverse tail: an undeclared member refusal fails this gate's
+    // live check (the site's wiring, not the helper in isolation).
+    // Runs after the stop checks, so only this site's wiring can fail
+    // it.
+    {
+        use crate::discovery::caller_registry::RegistryGap;
+        use crate::discovery::sweep_attribution::AttributionLoss;
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "caller generation join refused".into(),
+            reason: "adverse tail plant: a member contribution must fail the gate".into(),
+            budget: None,
+            units: None,
+        });
+        coordinator.record_join_refusal_for_test(caller_s, AttributionLoss::GenerationChanged);
+        coordinator.registry_mut().publish();
+        let refused = checked_callerless_gap_exemptions(
+            &coordinator,
+            CALLERLESS_AMBIENT_GAP_SUBJECTS,
+            &[caller_s, caller_e, caller_c, caller_h],
+            &[(
+                caller_e,
+                crate::discovery::sweep_attribution::AttributionLoss::ExecChanged,
+            )],
+        );
+        assert!(
+            refused.is_err(),
+            "an undeclared member refusal fails the r16b-q3 live check"
+        );
+    }
+    eprintln!("adverse tail r16b-q3 ok");
     drop(process_e);
     drop(process_c);
     drop(process_s);

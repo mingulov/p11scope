@@ -157,13 +157,15 @@ fn function_starts_refuse_symbol_floods_loudly() {
             "not a conventional x86 Linux ELF object (class 64, architecture X86_64); \
              x32, class/machine mismatches and foreign architectures are refused"
         );
-        return;
     }
-    let (object, _, _) = classified_validated_object(&bytes).unwrap();
-    assert_eq!(
-        function_starts_in_object(&object).unwrap_err(),
-        FUNCTION_STARTS_REFUSAL
-    );
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let (object, _, _) = classified_validated_object(&bytes).unwrap();
+        assert_eq!(
+            function_starts_in_object(&object).unwrap_err(),
+            FUNCTION_STARTS_REFUSAL
+        );
+    }
 }
 
 #[test]
@@ -188,11 +190,13 @@ fn function_starts_refuse_fde_table_floods_loudly() {
             "not a conventional x86 Linux ELF object (class 64, architecture X86_64); \
              x32, class/machine mismatches and foreign architectures are refused"
         );
-        return;
     }
-    let (object, _, _) = classified_validated_object(&bytes).unwrap();
-    assert_eq!(
-        function_starts_in_object(&object).unwrap_err(),
-        FUNCTION_STARTS_REFUSAL
-    );
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let (object, _, _) = classified_validated_object(&bytes).unwrap();
+        assert_eq!(
+            function_starts_in_object(&object).unwrap_err(),
+            FUNCTION_STARTS_REFUSAL
+        );
+    }
 }

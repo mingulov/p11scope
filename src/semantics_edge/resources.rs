@@ -1,16 +1,21 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Capture-wide S1 allocation charges. This is a requested-allocation
-//! envelope on the pinned Rust x86-64 implementation, never an RSS limit.
+//! envelope on the pinned Rust LP64 implementation (x86-64, aarch64),
+//! never an RSS limit.
 //! One registry owns the pool; reducers retain move-only leases from it.
 
 use std::sync::{Arc, Mutex};
 
 // Compiler host metadata is validated by build.rs; target ABI is a separate
-// guard. Both supported x86-64 Linux libc targets use this alloc layout.
+// guard. The charge model is LP64-neutral (exact per-type size_of, 8-byte
+// pointers, BTreeMap B=6 geometry from the pinned alloc source), and the
+// const premise block below re-checks every size, alignment and dominance
+// margin at compile time on each admitted target: an ABI that violates
+// any premise fails the build with the exact assert, never silently.
 #[cfg(not(all(
     target_os = "linux",
-    target_arch = "x86_64",
+    any(target_arch = "x86_64", target_arch = "aarch64"),
     target_pointer_width = "64",
     any(target_env = "gnu", target_env = "musl")
 )))]

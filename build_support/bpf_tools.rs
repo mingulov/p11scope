@@ -154,3 +154,19 @@ fn executable(name: &str, value: &OsStr) -> Result<PathBuf, String> {
     }
     Ok(path)
 }
+
+#[cfg(test)]
+mod unit_tests {
+    use super::{AT_EACCESS, AT_FDCWD, X_OK};
+
+    #[test]
+    fn kernel_constants_match_host_libc() {
+        // The hand-rolled faccessat constants must equal the building
+        // host's own headers. Unlike the O_DIRECTORY/O_NOFOLLOW pair,
+        // these three are identical on x86-64 and AArch64; the pin
+        // keeps that assumption checked on every build host.
+        assert_eq!(AT_FDCWD, libc::AT_FDCWD);
+        assert_eq!(X_OK, libc::X_OK);
+        assert_eq!(AT_EACCESS, libc::AT_EACCESS);
+    }
+}

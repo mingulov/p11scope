@@ -64253,9 +64253,7 @@ fn order_ledger_pressure_fresh_divert_survives_later_pass_retirement() {
         "the late exec diverts alone"
     );
     assert!(
-        engine
-            .all_leader_exit_events
-            .contains(&(head, 2_500_000)),
+        engine.all_leader_exit_events.contains(&(head, 2_500_000)),
         "the later parked-exit tap retires fillers, not the fresh divert's proof"
     );
     engine.counter_snapshot.loader_hits = 1;
@@ -64350,11 +64348,13 @@ fn order_ledger_terminal_dispatch_pins_proof_for_later_record() {
     // 1023 parked dummies pin every filler exit, so retain-time
     // retirement frees nothing and the batch exit drops honestly.
     for offset in 0..1023u32 {
-        engine.pending_discovery_records.push(QueuedDiscoveryRecord {
-            record: exec_record_for(FAKE_PID_FLOOR + 100_000 + offset),
-            terminal_owner: None,
-            terminal_exports: Vec::new(),
-        });
+        engine
+            .pending_discovery_records
+            .push(QueuedDiscoveryRecord {
+                record: exec_record_for(FAKE_PID_FLOOR + 100_000 + offset),
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            });
     }
     let pid = FAKE_PID_FLOOR + 50_000;
     // The later pid stays live: a successor holds it, so only its exit
@@ -64417,9 +64417,7 @@ fn order_ledger_terminal_dispatch_pins_proof_for_later_record() {
         }
     );
     assert!(
-        engine
-            .all_leader_exit_events
-            .contains(&(pid, 6_000)),
+        engine.all_leader_exit_events.contains(&(pid, 6_000)),
         "the later proof survives terminal dispatch"
     );
     assert!(

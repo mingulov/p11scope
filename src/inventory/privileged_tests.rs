@@ -11206,8 +11206,7 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     use crate::discovery::caller_registry::CallerId;
     use crate::discovery::sweep_attribution::AttributionLoss;
     let q3_members: &[CallerId] = &[caller_s, caller_e, caller_c, caller_h];
-    let q3_declared: &[(CallerId, AttributionLoss)] =
-        &[(caller_e, AttributionLoss::ExecChanged)];
+    let q3_declared: &[(CallerId, AttributionLoss)] = &[(caller_e, AttributionLoss::ExecChanged)];
     let unrouted = checked_callerless_gap_exemptions(
         &coordinator,
         CALLERLESS_AMBIENT_GAP_SUBJECTS,

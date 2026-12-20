@@ -19,6 +19,7 @@
 
 use super::*;
 use crate::fixture_guard::DieWithParent as _;
+use crate::fixture_guard::RetainCoverageProfile as _;
 use anyhow::ensure;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -1473,6 +1474,7 @@ fn build_capacity_tail(directory: &Path, endpoints: usize) -> Result<(PathBuf, P
             "--nocapture",
         ])
         .env_clear()
+        .retain_coverage_profile()
         .env("P11SCOPE_TEST_DISCOVERY_PROVIDER", &provider)
         .env("P11SCOPE_TEST_DISCOVERY_MANIFEST", &manifest_path)
         .stdin(Stdio::null())

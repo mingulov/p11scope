@@ -7,6 +7,7 @@ use crate::discovery::loader_outcome::{
     classify_loader_step_error,
 };
 use crate::fixture_guard::DieWithParent as _;
+use crate::fixture_guard::RetainCoverageProfile as _;
 use crate::observer_fatal::ObserverFatal;
 #[path = "async_global_tests.rs"]
 mod async_global;
@@ -18179,6 +18180,7 @@ impl DiscoveryLifecycleFixture {
                     "--nocapture",
                 ])
                 .env_clear()
+                .retain_coverage_profile()
                 .env("P11SCOPE_TEST_DISCOVERY_PROVIDER", provider)
                 .env("P11SCOPE_TEST_DISCOVERY_MANIFEST", manifest)
                 .stdin(std::process::Stdio::null())

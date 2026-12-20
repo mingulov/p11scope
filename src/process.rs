@@ -2765,6 +2765,7 @@ pub(crate) fn stat_flags_from_stat_text(stat: &str) -> Option<u32> {
 mod tests {
     use super::*;
     use crate::fixture_guard::DieWithParent as _;
+    use crate::fixture_guard::RetainCoverageProfile as _;
     use std::cell::{Cell, RefCell};
     use std::collections::VecDeque;
     use std::os::unix::process::ExitStatusExt as _;
@@ -4381,6 +4382,7 @@ int main(int argc, char **argv) {
                             "--test-threads=1",
                         ])
                         .env_clear()
+                        .retain_coverage_profile()
                         .env(PIDFD_DENIAL_ERRNO, errno.to_string())
                         .env(PIDFD_DENIAL_TARGET, target.to_string())
                         .env(PIDFD_DENIAL_START, start.to_string())

@@ -366,6 +366,18 @@ const PINS: &[Pin] = &[
         disposition: Disposition::Foreign,
         reason: "gcc fixture driver",
     },
+    Pin {
+        file: "src/fixture_guard.rs",
+        func: "coverage_profile_passthrough_sets_only_the_variable",
+        disposition: Disposition::Foreign,
+        reason: "constructed but never spawned; asserts env shape only",
+    },
+    Pin {
+        file: "tests/support/coverage.rs",
+        func: "coverage_profile_passthrough_sets_only_the_variable",
+        disposition: Disposition::Foreign,
+        reason: "constructed but never spawned; asserts env shape only",
+    },
 ];
 
 /// Lexer states for blanking Rust strings, chars and comments (braces and
@@ -381,8 +393,20 @@ enum Lex {
 }
 
 /// `text` with every string, char and comment replaced by blanks (newlines
-/// kept, so line numbers still align with the original).
+/// kept, so line numbers still align with the original). Structure checks
+/// (sites, blocks, chains) run on this; checks that read string contents
+/// ([`blank_comments`]) need the strings kept.
 fn blank_non_code(text: &str) -> String {
+    blank_with(text, true)
+}
+
+/// `text` with only comments replaced by blanks: string and char contents
+/// stay readable for checks that match string literals (flag names).
+fn blank_comments(text: &str) -> String {
+    blank_with(text, false)
+}
+
+fn blank_with(text: &str, blank_strings: bool) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out: Vec<char> = chars.clone();
     let mut blank_from: Option<usize> = None;
@@ -410,7 +434,9 @@ fn blank_non_code(text: &str) -> String {
                     state = Lex::BlockComment(1);
                     index += 2;
                 } else if here == '"' {
-                    blank_from = Some(index);
+                    if blank_strings {
+                        blank_from = Some(index);
+                    }
                     state = Lex::Str;
                     index += 1;
                 } else if here == 'r' && (next == '"' || next == '#') {
@@ -419,7 +445,9 @@ fn blank_non_code(text: &str) -> String {
                         hashes += 1;
                     }
                     if chars.get(index + 1 + hashes) == Some(&'"') {
-                        blank_from = Some(index);
+                        if blank_strings {
+                            blank_from = Some(index);
+                        }
                         state = Lex::RawStr(hashes);
                         index += 2 + hashes;
                     } else {
@@ -431,7 +459,9 @@ fn blank_non_code(text: &str) -> String {
                     let is_char = next == '\\'
                         || chars.get(index + 2).is_some_and(|closing| *closing == '\'');
                     if is_char {
-                        blank_from = Some(index);
+                        if blank_strings {
+                            blank_from = Some(index);
+                        }
                         state = Lex::Char;
                         index += 1;
                     } else {
@@ -673,29 +703,37 @@ fn scrub_sites(blanked: &str) -> Vec<usize> {
 
 /// Chain facts for the window after a scrub site: it ends at the next
 /// `Command::new` (a new chain) or the cap, whichever comes first.
+/// Structure checks read the fully blanked lines; the flag check reads the
+/// comment-only blanked lines (string contents stay visible). Needles are
+/// spelled in fragments so this file never matches its own scan.
 struct ChainFacts {
     has_retain: bool,
     adds_coverage_flags: bool,
     has_terminator: bool,
 }
 
-fn chain_facts(blanked_lines: &[&str], site_line: usize) -> ChainFacts {
+fn chain_facts(blanked_lines: &[&str], comment_lines: &[&str], site_line: usize) -> ChainFacts {
     let mut facts = ChainFacts {
         has_retain: false,
         adds_coverage_flags: false,
         has_terminator: false,
     };
-    for line in blanked_lines.iter().skip(site_line).take(80) {
+    let rustflags: String = [".env(", "\"RUST", "FLAGS\""].concat();
+    let encoded: String = [".env(", "\"CARGO_ENCODED_RUST", "FLAGS\""].concat();
+    for (line, comment) in blanked_lines
+        .iter()
+        .zip(comment_lines.iter())
+        .skip(site_line)
+        .take(80)
+    {
         if line.contains("Command::new") {
             break;
         }
         if line.contains("retain_coverage_profile") {
             facts.has_retain = true;
         }
-        let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
-        if compact.contains("env(\"RUSTFLAGS\"")
-            || compact.contains("env(\"CARGO_ENCODED_RUSTFLAGS\"")
-        {
+        let compact: String = comment.chars().filter(|c| !c.is_whitespace()).collect();
+        if compact.contains(&rustflags) || compact.contains(&encoded) {
             facts.adds_coverage_flags = true;
         }
         if line.contains(".spawn(") || line.contains(".output(") || line.contains(".status(") {
@@ -703,6 +741,18 @@ fn chain_facts(blanked_lines: &[&str], site_line: usize) -> ChainFacts {
         }
     }
     facts
+}
+
+/// Whether comment-blanked `text` explicitly removes the profile variable
+/// from a command. The needle is spelled in fragments so this file never
+/// matches its own scan.
+fn removes_profile(comments: &str) -> bool {
+    let forbid: String = [".env_", "remove", "(\"LLVM", "_PROFILE_FILE\")"].concat();
+    comments
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .contains(&forbid)
 }
 
 fn check_tree(root: &Path) -> Vec<String> {
@@ -740,12 +790,14 @@ fn check_tree(root: &Path) -> Vec<String> {
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
         let blanked = blank_non_code(&text);
-        if blanked.contains("env_remove(\"LLVM_PROFILE_FILE\"") {
+        let comments = blank_comments(&text);
+        if removes_profile(&comments) {
             failures.push(format!(
                 "{rel}: explicit env_remove of LLVM_PROFILE_FILE is forbidden; keep the passthrough"
             ));
         }
         let lines: Vec<&str> = blanked.lines().collect();
+        let comment_lines: Vec<&str> = comments.lines().collect();
         for site in scrub_sites(&blanked) {
             site_count += 1;
             let Some(func) = enclosing_fn(&lines, site) else {
@@ -768,7 +820,7 @@ fn check_tree(root: &Path) -> Vec<String> {
                 ));
                 continue;
             };
-            let facts = chain_facts(&lines, site);
+            let facts = chain_facts(&lines, &comment_lines, site);
             match pin.disposition {
                 Disposition::Retain => {
                     // The terminator proves the chain under check really
@@ -864,6 +916,60 @@ fn spawn_on(\n\
     let blanked = blank_non_code(text);
     let lines: Vec<&str> = blanked.lines().collect();
     assert_eq!(enclosing_fn(&lines, 10).as_deref(), Some("spawn_on"));
+}
+
+/// Chain facts for a blanked fixture whose scrub site is line 1.
+fn chain_facts_for(lines: &[&str]) -> ChainFacts {
+    let blanked: Vec<String> = lines.iter().map(|line| blank_non_code(line)).collect();
+    let comments: Vec<String> = lines.iter().map(|line| blank_comments(line)).collect();
+    let blank_refs: Vec<&str> = blanked.iter().map(String::as_str).collect();
+    let comment_refs: Vec<&str> = comments.iter().map(String::as_str).collect();
+    chain_facts(&blank_refs, &comment_refs, 1)
+}
+
+#[test]
+fn chain_facts_reads_flag_strings_through_comments() {
+    // A flags re-add on a string-bearing line counts, comments don't hide
+    // it, and the terminator still resolves on the blanked side.
+    let facts = chain_facts_for(&[
+        "        .env_clear()",
+        "        .env(\"RUSTFLAGS\", \"--cfg x\") // keep",
+        "        .output()",
+    ]);
+    assert!(facts.adds_coverage_flags);
+    assert!(facts.has_terminator);
+    assert!(!facts.has_retain);
+    // The encoded spelling counts too.
+    let facts = chain_facts_for(&[
+        "        .env_clear()",
+        "        .env(\"CARGO_ENCODED_RUSTFLAGS\", \"-C x\")",
+        "        .spawn()",
+    ]);
+    assert!(facts.adds_coverage_flags);
+    // A clean chain stays clean even next to a comment that names flags.
+    let facts = chain_facts_for(&[
+        "        .env_clear()",
+        "        // never .env(\"RUSTFLAGS\", _) here",
+        "        .env(\"PATH\", \"x\")",
+        "        .output()",
+    ]);
+    assert!(!facts.adds_coverage_flags);
+    assert!(facts.has_terminator);
+}
+
+#[test]
+fn forbid_needle_matches_calls_not_prose() {
+    // Fixtures spelled in fragments: the forbid scan reads this file too.
+    let call = ["    cmd.env_rem", "ove(\"LLVM_PROFILE_FILE\");\n"].concat();
+    let spaced = ["    cmd.env_rem", "ove( \"LLVM_PROFILE_FILE\" );\n"].concat();
+    assert!(removes_profile(&call));
+    assert!(removes_profile(&spaced));
+    assert!(!removes_profile(
+        "// env_remove of LLVM_PROFILE_FILE is forbidden\n"
+    ));
+    assert!(!removes_profile(
+        "check the env_remove(\"LLVM_PROFILE_FILE\") idiom\n"
+    ));
 }
 
 #[test]

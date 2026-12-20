@@ -7,6 +7,7 @@ use super::*;
 use crate::discovery::engine::select_deep_scan_candidates;
 use crate::discovery::proof_stats::{MAX_PROOF_STAT_THREADS, MIN_PARALLEL_BATCH};
 use crate::fixture_guard::DieWithParent as _;
+use crate::fixture_guard::RetainCoverageProfile as _;
 use p11scope_manifest::maps::Device;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -5163,6 +5164,7 @@ impl D4ThreadChild {
                 "--test-threads=1",
             ])
             .env_clear()
+            .retain_coverage_profile()
             .env("P11SCOPE_D4_THREAD_PATH", path)
             .env(
                 "P11SCOPE_D4_THREAD_MODE",
@@ -5835,6 +5837,7 @@ impl D4ThreadChild {
                 "--test-threads=1",
             ])
             .env_clear()
+            .retain_coverage_profile()
             .env("P11SCOPE_D4_CLONE_PATH", path)
             .env("P11SCOPE_D4_CLONE_TOKEN", token)
             .stdin(Stdio::from(OwnedFd::from(helper)))
@@ -6919,6 +6922,7 @@ impl D4ZombieChild {
                 "--test-threads=1",
             ])
             .env_clear()
+            .retain_coverage_profile()
             .env("P11SCOPE_D4_ZOMBIE_PATH", path)
             .stdin(Stdio::from(OwnedFd::from(helper)))
             .stdout(Stdio::null())

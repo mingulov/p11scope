@@ -31,6 +31,8 @@ pub mod maps;
 pub(crate) mod ranged;
 #[cfg(feature = "identify")]
 pub(crate) mod ranged_walk;
+#[cfg(feature = "identify")]
+pub mod target_abi;
 pub mod validate;
 
 pub use identity::{IdentityKind, ObjectIdentity};

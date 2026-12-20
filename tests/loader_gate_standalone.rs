@@ -1937,3 +1937,497 @@ fn assert_loader_producer_size_tripwire(bitcode_dir: &Path) {
 fn tripwire_scores_pass(total: u64, bound: u64) -> bool {
     total <= bound
 }
+
+/// Pinned schedule counts: (explore name, SCHEDULES). Every pin is
+/// nonzero; the driver asserts the observed count equals the pin.
+const EXPLORE_PINS: &[(&str, u64)] = &[
+    ("explore-pair-hit1-hit1-at-virgin", 102),
+    ("explore-pair-hit1-hit1-at-armed1", 6),
+    ("explore-pair-hit1-hit1-at-retired1-unacked", 6),
+    ("explore-pair-hit1-hit1-at-retired1-acked", 6),
+    ("explore-pair-hit1-hit1-at-burned1", 6),
+    ("explore-pair-hit1-hit1-at-armed2", 6),
+    ("explore-pair-hit1-hit1-at-retired2-ack1", 6),
+    ("explore-pair-hit1-hit1-at-retired2-ack2", 6),
+    ("explore-pair-hit1-hit1-at-burned2", 6),
+    ("explore-pair-hit1-hit2-at-virgin", 102),
+    ("explore-pair-hit1-hit2-at-armed1", 6),
+    ("explore-pair-hit1-hit2-at-retired1-unacked", 10),
+    ("explore-pair-hit1-hit2-at-retired1-acked", 21),
+    ("explore-pair-hit1-hit2-at-burned1", 15),
+    ("explore-pair-hit1-hit2-at-armed2", 6),
+    ("explore-pair-hit1-hit2-at-retired2-ack1", 6),
+    ("explore-pair-hit1-hit2-at-retired2-ack2", 6),
+    ("explore-pair-hit1-hit2-at-burned2", 6),
+    ("explore-pair-hit1-retire1-at-virgin", 34),
+    ("explore-pair-hit1-retire1-at-armed1", 10),
+    ("explore-pair-hit1-retire1-at-retired1-unacked", 6),
+    ("explore-pair-hit1-retire1-at-retired1-acked", 6),
+    ("explore-pair-hit1-retire1-at-burned1", 6),
+    ("explore-pair-hit1-retire1-at-armed2", 6),
+    ("explore-pair-hit1-retire1-at-retired2-ack1", 6),
+    ("explore-pair-hit1-retire1-at-retired2-ack2", 6),
+    ("explore-pair-hit1-retire1-at-burned2", 6),
+    ("explore-pair-hit1-ack1-at-virgin", 21),
+    ("explore-pair-hit1-ack1-at-armed1", 6),
+    ("explore-pair-hit1-ack1-at-retired1-unacked", 10),
+    ("explore-pair-hit1-ack1-at-retired1-acked", 21),
+    ("explore-pair-hit1-ack1-at-burned1", 6),
+    ("explore-pair-hit1-ack1-at-armed2", 6),
+    ("explore-pair-hit1-ack1-at-retired2-ack1", 6),
+    ("explore-pair-hit1-ack1-at-retired2-ack2", 6),
+    ("explore-pair-hit1-ack1-at-burned2", 6),
+    ("explore-pair-hit1-ustore1-at-virgin", 6),
+    ("explore-pair-hit1-ustore1-at-armed1", 3),
+    ("explore-pair-hit1-ustore1-at-retired1-unacked", 3),
+    ("explore-pair-hit1-ustore1-at-retired1-acked", 3),
+    ("explore-pair-hit1-ustore1-at-burned1", 3),
+    ("explore-pair-hit1-ustore1-at-armed2", 3),
+    ("explore-pair-hit1-ustore1-at-retired2-ack1", 3),
+    ("explore-pair-hit1-ustore1-at-retired2-ack2", 3),
+    ("explore-pair-hit1-ustore1-at-burned2", 3),
+    ("explore-pair-hit2-hit1-at-virgin", 102),
+    ("explore-pair-hit2-hit1-at-armed1", 6),
+    ("explore-pair-hit2-hit1-at-retired1-unacked", 10),
+    ("explore-pair-hit2-hit1-at-retired1-acked", 21),
+    ("explore-pair-hit2-hit1-at-burned1", 15),
+    ("explore-pair-hit2-hit1-at-armed2", 6),
+    ("explore-pair-hit2-hit1-at-retired2-ack1", 6),
+    ("explore-pair-hit2-hit1-at-retired2-ack2", 6),
+    ("explore-pair-hit2-hit1-at-burned2", 6),
+    ("explore-pair-hit2-hit2-at-virgin", 102),
+    ("explore-pair-hit2-hit2-at-armed1", 6),
+    ("explore-pair-hit2-hit2-at-retired1-unacked", 20),
+    ("explore-pair-hit2-hit2-at-retired1-acked", 222),
+    ("explore-pair-hit2-hit2-at-burned1", 54),
+    ("explore-pair-hit2-hit2-at-armed2", 6),
+    ("explore-pair-hit2-hit2-at-retired2-ack1", 6),
+    ("explore-pair-hit2-hit2-at-retired2-ack2", 6),
+    ("explore-pair-hit2-hit2-at-burned2", 6),
+    ("explore-pair-hit2-retire1-at-virgin", 21),
+    ("explore-pair-hit2-retire1-at-armed1", 13),
+    ("explore-pair-hit2-retire1-at-retired1-unacked", 10),
+    ("explore-pair-hit2-retire1-at-retired1-acked", 21),
+    ("explore-pair-hit2-retire1-at-burned1", 15),
+    ("explore-pair-hit2-retire1-at-armed2", 6),
+    ("explore-pair-hit2-retire1-at-retired2-ack1", 6),
+    ("explore-pair-hit2-retire1-at-retired2-ack2", 6),
+    ("explore-pair-hit2-retire1-at-burned2", 6),
+    ("explore-pair-hit2-ack1-at-virgin", 21),
+    ("explore-pair-hit2-ack1-at-armed1", 6),
+    ("explore-pair-hit2-ack1-at-retired1-unacked", 20),
+    ("explore-pair-hit2-ack1-at-retired1-acked", 327),
+    ("explore-pair-hit2-ack1-at-burned1", 15),
+    ("explore-pair-hit2-ack1-at-armed2", 6),
+    ("explore-pair-hit2-ack1-at-retired2-ack1", 6),
+    ("explore-pair-hit2-ack1-at-retired2-ack2", 6),
+    ("explore-pair-hit2-ack1-at-burned2", 6),
+    ("explore-pair-hit2-ustore1-at-virgin", 6),
+    ("explore-pair-hit2-ustore1-at-armed1", 3),
+    ("explore-pair-hit2-ustore1-at-retired1-unacked", 4),
+    ("explore-pair-hit2-ustore1-at-retired1-acked", 6),
+    ("explore-pair-hit2-ustore1-at-burned1", 5),
+    ("explore-pair-hit2-ustore1-at-armed2", 3),
+    ("explore-pair-hit2-ustore1-at-retired2-ack1", 3),
+    ("explore-pair-hit2-ustore1-at-retired2-ack2", 3),
+    ("explore-pair-hit2-ustore1-at-burned2", 3),
+    ("explore-pair-retire1-hit1-at-virgin", 34),
+    ("explore-pair-retire1-hit1-at-armed1", 10),
+    ("explore-pair-retire1-hit1-at-retired1-unacked", 6),
+    ("explore-pair-retire1-hit1-at-retired1-acked", 6),
+    ("explore-pair-retire1-hit1-at-burned1", 6),
+    ("explore-pair-retire1-hit1-at-armed2", 6),
+    ("explore-pair-retire1-hit1-at-retired2-ack1", 6),
+    ("explore-pair-retire1-hit1-at-retired2-ack2", 6),
+    ("explore-pair-retire1-hit1-at-burned2", 6),
+    ("explore-pair-retire1-hit2-at-virgin", 21),
+    ("explore-pair-retire1-hit2-at-armed1", 13),
+    ("explore-pair-retire1-hit2-at-retired1-unacked", 10),
+    ("explore-pair-retire1-hit2-at-retired1-acked", 21),
+    ("explore-pair-retire1-hit2-at-burned1", 15),
+    ("explore-pair-retire1-hit2-at-armed2", 6),
+    ("explore-pair-retire1-hit2-at-retired2-ack1", 6),
+    ("explore-pair-retire1-hit2-at-retired2-ack2", 6),
+    ("explore-pair-retire1-hit2-at-burned2", 6),
+    ("explore-pair-retire1-retire1-at-virgin", 6),
+    ("explore-pair-retire1-retire1-at-armed1", 14),
+    ("explore-pair-retire1-retire1-at-retired1-unacked", 6),
+    ("explore-pair-retire1-retire1-at-retired1-acked", 6),
+    ("explore-pair-retire1-retire1-at-burned1", 6),
+    ("explore-pair-retire1-retire1-at-armed2", 6),
+    ("explore-pair-retire1-retire1-at-retired2-ack1", 6),
+    ("explore-pair-retire1-retire1-at-retired2-ack2", 6),
+    ("explore-pair-retire1-retire1-at-burned2", 6),
+    ("explore-pair-retire1-ack1-at-virgin", 6),
+    ("explore-pair-retire1-ack1-at-armed1", 13),
+    ("explore-pair-retire1-ack1-at-retired1-unacked", 10),
+    ("explore-pair-retire1-ack1-at-retired1-acked", 21),
+    ("explore-pair-retire1-ack1-at-burned1", 6),
+    ("explore-pair-retire1-ack1-at-armed2", 6),
+    ("explore-pair-retire1-ack1-at-retired2-ack1", 6),
+    ("explore-pair-retire1-ack1-at-retired2-ack2", 6),
+    ("explore-pair-retire1-ack1-at-burned2", 6),
+    ("explore-pair-retire1-ustore1-at-virgin", 3),
+    ("explore-pair-retire1-ustore1-at-armed1", 4),
+    ("explore-pair-retire1-ustore1-at-retired1-unacked", 3),
+    ("explore-pair-retire1-ustore1-at-retired1-acked", 3),
+    ("explore-pair-retire1-ustore1-at-burned1", 3),
+    ("explore-pair-retire1-ustore1-at-armed2", 3),
+    ("explore-pair-retire1-ustore1-at-retired2-ack1", 3),
+    ("explore-pair-retire1-ustore1-at-retired2-ack2", 3),
+    ("explore-pair-retire1-ustore1-at-burned2", 3),
+    ("explore-pair-ack1-hit1-at-virgin", 21),
+    ("explore-pair-ack1-hit1-at-armed1", 6),
+    ("explore-pair-ack1-hit1-at-retired1-unacked", 10),
+    ("explore-pair-ack1-hit1-at-retired1-acked", 21),
+    ("explore-pair-ack1-hit1-at-burned1", 6),
+    ("explore-pair-ack1-hit1-at-armed2", 6),
+    ("explore-pair-ack1-hit1-at-retired2-ack1", 6),
+    ("explore-pair-ack1-hit1-at-retired2-ack2", 6),
+    ("explore-pair-ack1-hit1-at-burned2", 6),
+    ("explore-pair-ack1-hit2-at-virgin", 21),
+    ("explore-pair-ack1-hit2-at-armed1", 6),
+    ("explore-pair-ack1-hit2-at-retired1-unacked", 20),
+    ("explore-pair-ack1-hit2-at-retired1-acked", 327),
+    ("explore-pair-ack1-hit2-at-burned1", 15),
+    ("explore-pair-ack1-hit2-at-armed2", 6),
+    ("explore-pair-ack1-hit2-at-retired2-ack1", 6),
+    ("explore-pair-ack1-hit2-at-retired2-ack2", 6),
+    ("explore-pair-ack1-hit2-at-burned2", 6),
+    ("explore-pair-ack1-retire1-at-virgin", 6),
+    ("explore-pair-ack1-retire1-at-armed1", 13),
+    ("explore-pair-ack1-retire1-at-retired1-unacked", 10),
+    ("explore-pair-ack1-retire1-at-retired1-acked", 21),
+    ("explore-pair-ack1-retire1-at-burned1", 6),
+    ("explore-pair-ack1-retire1-at-armed2", 6),
+    ("explore-pair-ack1-retire1-at-retired2-ack1", 6),
+    ("explore-pair-ack1-retire1-at-retired2-ack2", 6),
+    ("explore-pair-ack1-retire1-at-burned2", 6),
+    ("explore-pair-ack1-ack1-at-virgin", 6),
+    ("explore-pair-ack1-ack1-at-armed1", 6),
+    ("explore-pair-ack1-ack1-at-retired1-unacked", 20),
+    ("explore-pair-ack1-ack1-at-retired1-acked", 222),
+    ("explore-pair-ack1-ack1-at-burned1", 6),
+    ("explore-pair-ack1-ack1-at-armed2", 6),
+    ("explore-pair-ack1-ack1-at-retired2-ack1", 6),
+    ("explore-pair-ack1-ack1-at-retired2-ack2", 6),
+    ("explore-pair-ack1-ack1-at-burned2", 6),
+    ("explore-pair-ack1-ustore1-at-virgin", 3),
+    ("explore-pair-ack1-ustore1-at-armed1", 3),
+    ("explore-pair-ack1-ustore1-at-retired1-unacked", 4),
+    ("explore-pair-ack1-ustore1-at-retired1-acked", 6),
+    ("explore-pair-ack1-ustore1-at-burned1", 3),
+    ("explore-pair-ack1-ustore1-at-armed2", 3),
+    ("explore-pair-ack1-ustore1-at-retired2-ack1", 3),
+    ("explore-pair-ack1-ustore1-at-retired2-ack2", 3),
+    ("explore-pair-ack1-ustore1-at-burned2", 3),
+    ("explore-pair-ustore1-hit1-at-virgin", 6),
+    ("explore-pair-ustore1-hit1-at-armed1", 3),
+    ("explore-pair-ustore1-hit1-at-retired1-unacked", 3),
+    ("explore-pair-ustore1-hit1-at-retired1-acked", 3),
+    ("explore-pair-ustore1-hit1-at-burned1", 3),
+    ("explore-pair-ustore1-hit1-at-armed2", 3),
+    ("explore-pair-ustore1-hit1-at-retired2-ack1", 3),
+    ("explore-pair-ustore1-hit1-at-retired2-ack2", 3),
+    ("explore-pair-ustore1-hit1-at-burned2", 3),
+    ("explore-pair-ustore1-hit2-at-virgin", 6),
+    ("explore-pair-ustore1-hit2-at-armed1", 3),
+    ("explore-pair-ustore1-hit2-at-retired1-unacked", 4),
+    ("explore-pair-ustore1-hit2-at-retired1-acked", 6),
+    ("explore-pair-ustore1-hit2-at-burned1", 5),
+    ("explore-pair-ustore1-hit2-at-armed2", 3),
+    ("explore-pair-ustore1-hit2-at-retired2-ack1", 3),
+    ("explore-pair-ustore1-hit2-at-retired2-ack2", 3),
+    ("explore-pair-ustore1-hit2-at-burned2", 3),
+    ("explore-pair-ustore1-retire1-at-virgin", 3),
+    ("explore-pair-ustore1-retire1-at-armed1", 4),
+    ("explore-pair-ustore1-retire1-at-retired1-unacked", 3),
+    ("explore-pair-ustore1-retire1-at-retired1-acked", 3),
+    ("explore-pair-ustore1-retire1-at-burned1", 3),
+    ("explore-pair-ustore1-retire1-at-armed2", 3),
+    ("explore-pair-ustore1-retire1-at-retired2-ack1", 3),
+    ("explore-pair-ustore1-retire1-at-retired2-ack2", 3),
+    ("explore-pair-ustore1-retire1-at-burned2", 3),
+    ("explore-pair-ustore1-ack1-at-virgin", 3),
+    ("explore-pair-ustore1-ack1-at-armed1", 3),
+    ("explore-pair-ustore1-ack1-at-retired1-unacked", 4),
+    ("explore-pair-ustore1-ack1-at-retired1-acked", 6),
+    ("explore-pair-ustore1-ack1-at-burned1", 3),
+    ("explore-pair-ustore1-ack1-at-armed2", 3),
+    ("explore-pair-ustore1-ack1-at-retired2-ack1", 3),
+    ("explore-pair-ustore1-ack1-at-retired2-ack2", 3),
+    ("explore-pair-ustore1-ack1-at-burned2", 3),
+    ("explore-pair-ustore1-ustore1-at-virgin", 2),
+    ("explore-pair-ustore1-ustore1-at-armed1", 2),
+    ("explore-pair-ustore1-ustore1-at-retired1-unacked", 2),
+    ("explore-pair-ustore1-ustore1-at-retired1-acked", 2),
+    ("explore-pair-ustore1-ustore1-at-burned1", 2),
+    ("explore-pair-ustore1-ustore1-at-armed2", 2),
+    ("explore-pair-ustore1-ustore1-at-retired2-ack1", 2),
+    ("explore-pair-ustore1-ustore1-at-retired2-ack2", 2),
+    ("explore-pair-ustore1-ustore1-at-burned2", 2),
+    ("explore-triple-hit2-hit2-ack1", 5040),
+    ("explore-triple-hit1-retire1-hit2", 11872),
+    ("explore-triple-ack1-ack1-hit2", 756),
+];
+
+/// One parsed SCHED transcript line.
+struct ExploreSched {
+    id: u64,
+    ops: Vec<u32>,
+    path: String,
+    word: u64,
+    ack: u64,
+    admitted: u64,
+    reclaims: u64,
+    retained: u64,
+    refusals: u64,
+    undecided: u64,
+    corrupt: u64,
+    verdicts: Vec<i64>,
+}
+
+fn explore_op_int(token: &str) -> u32 {
+    match token {
+        "hit1" | "hit2" => 0,
+        "retire1" => 2,
+        "ack1" => 3,
+        "ustore1" => 4,
+        other => panic!("unknown explore op token {other}"),
+    }
+}
+
+/// Strictly parse one SCHED line; every token is consumed.
+fn parse_explore_sched(line: &str, nthreads: usize) -> ExploreSched {
+    // SCHED id OPS o.. PATH p FINAL word= ack= adm= rec= rtn= ref= und= cor= V v..
+    let mut it = line.split_whitespace();
+    let mut take = || {
+        it.next()
+            .unwrap_or_else(|| panic!("truncated sched: {line}"))
+    };
+    assert_eq!(take(), "SCHED", "sched tag: {line}");
+    let id: u64 = take()
+        .parse()
+        .unwrap_or_else(|e| panic!("sched id in {line}: {e}"));
+    assert_eq!(take(), "OPS", "sched ops tag: {line}");
+    let mut ops = Vec::new();
+    for _ in 0..nthreads {
+        ops.push(
+            take()
+                .parse()
+                .unwrap_or_else(|e| panic!("sched op in {line}: {e}")),
+        );
+    }
+    assert_eq!(take(), "PATH", "sched path tag: {line}");
+    let path = take().to_string();
+    assert_eq!(take(), "FINAL", "sched final tag: {line}");
+    let mut cells = [0u64; 8];
+    for (k, cell) in ["word", "ack", "adm", "rec", "rtn", "ref", "und", "cor"]
+        .iter()
+        .zip(cells.iter_mut())
+    {
+        let tok = take();
+        let (kk, vv) = tok
+            .split_once('=')
+            .unwrap_or_else(|| panic!("k=v cell in {line}"));
+        assert_eq!(kk, *k, "cell key: {line}");
+        *cell = vv
+            .parse()
+            .unwrap_or_else(|e| panic!("cell value in {line}: {e}"));
+    }
+    assert_eq!(take(), "V", "sched verdicts tag: {line}");
+    let mut verdicts = Vec::new();
+    for _ in 0..nthreads {
+        verdicts.push(
+            take()
+                .parse()
+                .unwrap_or_else(|e| panic!("verdict in {line}: {e}")),
+        );
+    }
+    assert_eq!(it.next(), None, "trailing tokens: {line}");
+    ExploreSched {
+        id,
+        ops,
+        path,
+        word: cells[0],
+        ack: cells[1],
+        admitted: cells[2],
+        reclaims: cells[3],
+        retained: cells[4],
+        refusals: cells[5],
+        undecided: cells[6],
+        corrupt: cells[7],
+        verdicts,
+    }
+}
+
+/// Re-verify one transcript line from scratch (independent of the C leaf).
+fn check_explore_sched(sched: &ExploreSched, expect_ops: &[u32], start_ack: u64) {
+    assert_eq!(sched.ops, expect_ops, "transcript ops match the spec");
+    for ch in sched.path.chars() {
+        assert!(
+            ch == 'A' || ch == 'B' || ch == 'C',
+            "path char in range: {}",
+            sched.path
+        );
+    }
+    let code = sched.word as u32;
+    let live: u64 = if (1..=4).contains(&code) { 1 } else { 0 };
+    assert!(
+        sched.admitted >= sched.reclaims,
+        "i8 counts sane: adm={} rec={}",
+        sched.admitted,
+        sched.reclaims
+    );
+    assert_eq!(
+        sched.admitted - sched.reclaims,
+        live,
+        "i8 adm-rec==live word={}",
+        sched.word
+    );
+    assert_eq!(sched.retained, live, "i8 retained==live");
+    assert_eq!(sched.undecided, 0, "leaf no undecided");
+    assert_eq!(sched.corrupt, 0, "leaf no corrupt");
+    let expect_ref = sched.verdicts.iter().filter(|v| **v == -1).count() as u64;
+    assert_eq!(sched.refusals, expect_ref, "i7 refusals exact");
+    let expect_ack = if expect_ops.contains(&4) {
+        1
+    } else {
+        start_ack
+    };
+    assert_eq!(sched.ack, expect_ack, "ack cell exact");
+    assert_eq!(sched.verdicts.len(), expect_ops.len());
+    for (v, op) in sched.verdicts.iter().zip(expect_ops.iter()) {
+        let ok = match op {
+            0 | 3 => *v == 0 || *v == -1 || *v == -2,
+            2 => *v == 0 || *v == -1,
+            4 => *v == 0,
+            other => panic!("unknown op int {other}"),
+        };
+        assert!(ok, "verdict {v} in op {op} codomain");
+    }
+}
+
+fn explore_start_ack(start: &str, name: &str) -> u64 {
+    match start {
+        "virgin" | "armed1" | "retired1-unacked" => 0,
+        "retired1-acked" | "burned1" | "armed2" | "retired2-ack1" => 1,
+        "retired2-ack2" | "burned2" => 2,
+        other => panic!("unknown explore start {other} in {name}"),
+    }
+}
+
+fn drive_explore(binary: &Path, name: &str, pin: u64) {
+    assert_ne!(pin, 0, "explore pin is nonzero for {name}");
+    let (expect_ops, nthreads, start_ack) = if let Some(rest) = name.strip_prefix("explore-pair-") {
+        // o1-o2-at-start; the start may itself contain '-'.
+        let (ops, start) = rest
+            .rsplit_once("-at-")
+            .unwrap_or_else(|| panic!("pair -at- in {name}"));
+        let (o1, o2) = ops
+            .split_once('-')
+            .unwrap_or_else(|| panic!("pair ops in {name}"));
+        assert!(!o1.contains('-') && !o2.contains('-'), "pair shape: {name}");
+        (
+            vec![explore_op_int(o1), explore_op_int(o2)],
+            2,
+            explore_start_ack(start, name),
+        )
+    } else if let Some(rest) = name.strip_prefix("explore-triple-") {
+        let parts: Vec<&str> = rest.split('-').collect();
+        assert_eq!(parts.len(), 3, "triple shape: {name}");
+        (parts.iter().map(|p| explore_op_int(p)).collect(), 3, 0)
+    } else {
+        panic!("explore name shape: {name}");
+    };
+    let run = std::process::Command::new(binary)
+        .arg(name)
+        .output()
+        .expect("run explore");
+    let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
+    assert!(
+        run.status.success(),
+        "explore {name} must pass:\n{stdout}\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(
+        stdout.contains(&format!("SCENARIO {name} PASS")),
+        "explore {name} must print PASS:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("ASSERT explore_op_encoding"),
+        "explore {name} must pin the op encoding:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("ASSERT explore_nonempty"),
+        "explore {name} must prove nonempty:\n{stdout}"
+    );
+    let mut schedules: Option<u64> = None;
+    let mut sched_lines = 0u64;
+    for line in stdout.lines() {
+        if line.starts_with("SCHED ") {
+            let sched = parse_explore_sched(line, nthreads);
+            assert_eq!(sched.id, sched_lines, "sched ids sequential in {name}");
+            check_explore_sched(&sched, &expect_ops, start_ack);
+            sched_lines += 1;
+        } else if let Some(n) = line.strip_prefix("SCHEDULES ") {
+            assert!(schedules.is_none(), "one SCHEDULES line in {name}");
+            schedules = Some(
+                n.parse()
+                    .unwrap_or_else(|e| panic!("schedules count in {name}: {e}")),
+            );
+        } else if line.starts_with("ASSERT ") || line == format!("SCENARIO {name} PASS") {
+            // Evidence noise + pass line.
+        } else {
+            panic!("unexpected explore output line in {name}: {line}");
+        }
+    }
+    let n = schedules.expect("SCHEDULES line present");
+    assert_eq!(n, sched_lines, "schedules == transcript lines in {name}");
+    assert_eq!(n, pin, "schedules == pin in {name}");
+}
+
+/// 4.3 layer 2: every pair explore from every reachable start word,
+/// plus the three triples from VIRGIN, enumerates a pinned nonzero
+/// schedule count, and every transcript line re-verifies.
+#[test]
+fn loader_gate_explore_schedules_exhaustively() {
+    let (work, binary) = compile_harness("loader_gate_harness.c", "gate-hook", "explore");
+    let ops = ["hit1", "hit2", "retire1", "ack1", "ustore1"];
+    let starts = [
+        "virgin",
+        "armed1",
+        "retired1-unacked",
+        "retired1-acked",
+        "burned1",
+        "armed2",
+        "retired2-ack1",
+        "retired2-ack2",
+        "burned2",
+    ];
+    let pins: std::collections::HashMap<&str, u64> = EXPLORE_PINS.iter().copied().collect();
+    assert_eq!(pins.len(), 228, "one pin per explore");
+    let mut names = Vec::new();
+    for o1 in ops {
+        for o2 in ops {
+            for s in starts {
+                names.push(format!("explore-pair-{o1}-{o2}-at-{s}"));
+            }
+        }
+    }
+    for t in [
+        ("hit2", "hit2", "ack1"),
+        ("hit1", "retire1", "hit2"),
+        ("ack1", "ack1", "hit2"),
+    ] {
+        names.push(format!("explore-triple-{}-{}-{}", t.0, t.1, t.2));
+    }
+    assert_eq!(names.len(), 228);
+    for name in &names {
+        let pin = pins
+            .get(name.as_str())
+            .unwrap_or_else(|| panic!("pin for {name}"));
+        drive_explore(&binary, name, *pin);
+    }
+    let _ = std::fs::remove_dir_all(&work);
+}

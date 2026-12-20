@@ -63266,6 +63266,11 @@ fn order_ledger_overflow_files_once_and_keeps_earlier_proofs() {
         engine.all_leader_exit_events.contains(&(base, 1_000)),
         "earlier entries keep proving order past the overflow"
     );
+    assert!(
+        engine.exit_order_pin_counts.is_empty(),
+        "batch pins balance: {:?}",
+        engine.exit_order_pin_counts,
+    );
 }
 
 /// Settled exits retire instead of tripping the bound: 1024 exits for
@@ -63307,6 +63312,11 @@ fn order_ledger_retires_settled_exits_instead_of_false_partial() {
     assert!(
         engine.all_leader_exit_events.len() < MAX_SCAN_PIDS,
         "retirement frees the ledger instead of pinning it at the bound"
+    );
+    assert!(
+        engine.exit_order_pin_counts.is_empty(),
+        "direct record calls pin nothing: {:?}",
+        engine.exit_order_pin_counts,
     );
 }
 
@@ -63427,6 +63437,11 @@ fn order_ledger_eviction_pins_only_pids_an_undecided_record_names() {
         !engine.recorded_exit_at_or_after(bare, 25_001),
         "the proof stays exact past the kept exit"
     );
+    assert!(
+        engine.exit_order_pin_counts.is_empty(),
+        "direct record calls pin nothing: {:?}",
+        engine.exit_order_pin_counts,
+    );
 }
 
 /// F2: an exit proof must survive while a same-batch record that needs
@@ -63476,6 +63491,11 @@ fn order_ledger_pins_proof_for_undispatched_record_in_batch() {
             ],
         }
     );
+    assert!(
+        engine.exit_order_pin_counts.is_empty(),
+        "batch pins balance: {:?}",
+        engine.exit_order_pin_counts,
+    );
 }
 
 /// F2 backlog-container twin, mechanism-direct: the late record waits
@@ -63505,6 +63525,11 @@ fn order_ledger_pins_proof_for_record_waiting_in_pending_queue() {
     assert!(
         engine.all_leader_exit_events.contains(&(pid, 6_000)),
         "the pending record pins its exit proof"
+    );
+    assert!(
+        engine.exit_order_pin_counts.is_empty(),
+        "direct record calls pin nothing: {:?}",
+        engine.exit_order_pin_counts,
     );
     assert!(
         !engine
@@ -63586,6 +63611,11 @@ fn order_ledger_pins_proof_across_backlog_quanta() {
             refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
         }
     );
+    assert!(
+        engine.exit_order_pin_counts.is_empty(),
+        "backlog pins balance: {:?}",
+        engine.exit_order_pin_counts,
+    );
 }
 
 /// F2 direct-dispatch twin: the late record and its trigger arrive in
@@ -63636,6 +63666,11 @@ fn order_ledger_pins_proof_for_late_record_in_direct_process_call() {
             refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
         }
     );
+    assert!(
+        engine.exit_order_pin_counts.is_empty(),
+        "dispatch pins balance: {:?}",
+        engine.exit_order_pin_counts,
+    );
 }
 
 /// F2 batch twin with a pre-filled ledger: the batch holds only the
@@ -63673,6 +63708,11 @@ fn order_ledger_frees_decided_entries_before_honest_overflow() {
             refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
         }
     );
+    assert!(
+        engine.exit_order_pin_counts.is_empty(),
+        "batch pins balance: {:?}",
+        engine.exit_order_pin_counts,
+    );
 }
 
 /// F2 terminal-retain twin: retaining [trigger exit, late exec] taps
@@ -63709,6 +63749,11 @@ fn order_ledger_terminal_retain_pins_proof_for_undispatched_record() {
     assert!(
         engine.all_leader_exit_events.contains(&(pid, 6_000)),
         "the retained record pins its exit proof"
+    );
+    assert!(
+        engine.exit_order_pin_counts.is_empty(),
+        "retain pins balance: {:?}",
+        engine.exit_order_pin_counts,
     );
     assert!(
         !engine
@@ -63831,6 +63876,11 @@ fn order_ledger_pressure_divert_keeps_parked_head_proof() {
     let diverted = &engine.pending_discovery_records[0].record;
     assert_eq!(diverted.kind, DISCOVERY_KIND_LEADER_EXIT);
     assert_eq!((diverted.pid_tgid >> 32) as u32, trigger);
+    assert!(
+        engine.exit_order_pin_counts.is_empty(),
+        "every diverted pin pairs with its rejoin unpin: {:?}",
+        engine.exit_order_pin_counts,
+    );
 }
 
 /// F2 pressure twin (diverted slice): the late exec itself arrives in
@@ -63957,6 +64007,87 @@ fn order_ledger_pressure_diverted_slice_pins_its_own_proof() {
             max_dropped_age_ms: None,
             refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
         }
+    );
+    assert!(
+        engine.exit_order_pin_counts.is_empty(),
+        "every diverted pin pairs with its rejoin unpin: {:?}",
+        engine.exit_order_pin_counts,
+    );
+}
+
+/// F2 pin-balance: every pin pairs with its unpin across batch,
+/// backlog, retain and nested frames: after each completes, no pin
+/// count survives. A leaked pin wedges the ledger toward the honest
+/// PARTIAL instead of freeing room, so balance is load-bearing for
+/// turnover, not hygiene. (Fix-commit-only: the field does not exist
+/// on v1, so this test has no red run; the per-twin balance asserts
+/// kill unpin-drop mutants on each path.)
+#[test]
+fn order_ledger_pins_balance_across_all_paths() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    // Nested frames refcount independently: the inner pair leaves the
+    // outer pin held, and the outer release empties the map.
+    engine.pin_exit_order_records(&[11, 12, 12]);
+    engine.pin_exit_order_records(&[12, 13]);
+    engine.unpin_exit_order_records(&[12, 13]);
+    assert_eq!(
+        engine.exit_order_pin_counts.get(&12),
+        Some(&2),
+        "the outer frame's two pins survive the inner release"
+    );
+    engine.unpin_exit_order_records(&[11, 12, 12]);
+    assert!(
+        engine.exit_order_pin_counts.is_empty(),
+        "nested pins balance: {:?}",
+        engine.exit_order_pin_counts,
+    );
+    // A small batch (no retirement: the cap is far) still pairs its
+    // entry snapshot and its preseed.
+    let (mut engine, _proc_root) = hg2_full_queue_engine();
+    engine.frame_work_budget_ns = u64::MAX;
+    let pid = FAKE_PID_FLOOR + 50_000;
+    let mut late = exec_record_for(pid);
+    late.hook_ts_ns = 5_000;
+    let mut session = ScriptedSession::default();
+    engine
+        .apply_discovery_batch(&mut session, vec![late, exit_record_for(pid, 6_000)], 0)
+        .expect("the batch applies");
+    assert!(
+        engine.exit_order_pin_counts.is_empty(),
+        "batch pins balance: {:?}",
+        engine.exit_order_pin_counts,
+    );
+    // A backlog quantum pairs its take.
+    let queued = exit_record_for(FAKE_PID_FLOOR + 60_000, 9_000);
+    engine
+        .pending_discovery_records
+        .push(QueuedDiscoveryRecord {
+            record: queued,
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        });
+    engine
+        .service_backlog_quantum(&mut session)
+        .expect("the quantum applies");
+    assert!(
+        engine.exit_order_pin_counts.is_empty(),
+        "backlog pins balance: {:?}",
+        engine.exit_order_pin_counts,
+    );
+    // A terminal retain pairs its tap loop.
+    let (_fixture, mut engine, _armed, _loader_record, _session) = armed_seed_route(1);
+    let journal_owner = LoaderContextId::from_case_id(251);
+    engine
+        .open_terminal_journal(journal_owner, Vec::new())
+        .unwrap();
+    engine
+        .retain_terminal_batch([exit_record_for(FAKE_PID_FLOOR + 62_000, 9_000)], false, 0)
+        .expect("the terminal batch retains");
+    assert!(
+        engine.exit_order_pin_counts.is_empty(),
+        "retain pins balance: {:?}",
+        engine.exit_order_pin_counts,
     );
 }
 

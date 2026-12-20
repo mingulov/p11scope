@@ -401,6 +401,38 @@ impl Engine {
         collect: &mut DiscoveryCollector<'_>,
         closure: &mut PauseClosure,
     ) -> Result<bool> {
+        // F2: the call's whole vector is in hand across dispatch (the
+        // body takes it, parks prefixes and diverts pulls), so its pids
+        // pin the order ledger for the call: a tap mid-dispatch must
+        // not retire a proof a not-yet-dispatched record still needs.
+        // One pairing around every inner return path; nested frames
+        // refcount independently.
+        let pids: Vec<u32> = records
+            .iter()
+            .map(|queued| (queued.record.pid_tgid >> 32) as u32)
+            .collect();
+        self.pin_exit_order_records(&pids);
+        let outcome = self.process_discovery_records_inner(
+            session,
+            records,
+            pending_views,
+            additions_allowed,
+            collect,
+            closure,
+        );
+        self.unpin_exit_order_records(&pids);
+        outcome
+    }
+
+    fn process_discovery_records_inner(
+        &mut self,
+        session: &mut dyn EngineSession,
+        records: &mut Vec<QueuedDiscoveryRecord>,
+        pending_views: &mut PendingViewRetirements,
+        additions_allowed: &mut bool,
+        collect: &mut DiscoveryCollector<'_>,
+        closure: &mut PauseClosure,
+    ) -> Result<bool> {
         if self.module_only_active() {
             // Central module-only gate (see `dispatch_discovery_record`):
             // tap leader exits for semantic retirement, then drop the
@@ -550,6 +582,7 @@ impl Engine {
                     // opportunity instead of manufacturing queue overflow.
                     let clock_ok = crate::attach::monotonic_ns().is_some();
                     if clock_ok && let Some(selection) = self.pressure_select_next(&protection) {
+                        let diverted_base = diverted_fresh.len();
                         match self.pressure_service_pass(
                             session,
                             additions_allowed,
@@ -562,6 +595,16 @@ impl Engine {
                             &mut diverted_fresh,
                         ) {
                             Ok(outcome) => {
+                                // F2: the pass's fresh diverts stay
+                                // in-hand (not yet rejoined) across the
+                                // rest of the frame, so their pids pin
+                                // the ledger until a rejoin below hands
+                                // them to the pending container's scan.
+                                let fresh: Vec<u32> = diverted_fresh[diverted_base..]
+                                    .iter()
+                                    .map(|queued| (queued.record.pid_tgid >> 32) as u32)
+                                    .collect();
+                                self.pin_exit_order_records(&fresh);
                                 changed |= outcome.changed;
                                 if self.pending_global_retirement.is_none()
                                     && let Some(episode) = self.pressure_episode.as_mut()
@@ -583,6 +626,15 @@ impl Engine {
                                     episode.ruled_out.insert(selection.pid);
                                 }
                                 self.pending_discovery_records.extend(parked);
+                                // F2: the rejoin hands every diverted
+                                // record to the pending container's scan
+                                // (the error pass's own diverts were
+                                // never pinned; unpinning saturates).
+                                let rejoining: Vec<u32> = diverted_fresh
+                                    .iter()
+                                    .map(|queued| (queued.record.pid_tgid >> 32) as u32)
+                                    .collect();
+                                self.unpin_exit_order_records(&rejoining);
                                 self.pending_discovery_records.append(&mut diverted_fresh);
                                 return Err(error);
                             }
@@ -671,6 +723,12 @@ impl Engine {
             }
             // Diverted fresh records join the pending queue behind anything
             // the frame deferred: they are newer than every parked record.
+            // F2: the pending container's scan takes over their pins.
+            let rejoining: Vec<u32> = diverted_fresh
+                .iter()
+                .map(|queued| (queued.record.pid_tgid >> 32) as u32)
+                .collect();
+            self.unpin_exit_order_records(&rejoining);
             self.pending_discovery_records.append(&mut diverted_fresh);
             self.settle_deferred_loader_mismatches(deferred_mismatches, &exec_refresh_views);
             if self.pending_global_retirement.is_some() {

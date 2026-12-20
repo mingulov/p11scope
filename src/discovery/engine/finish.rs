@@ -111,9 +111,18 @@ impl Engine {
         // ledger at retain time, before any interim refusal is judged.
         // Dispatch re-records idempotently through the tap.
         let records: Vec<DiscoveryRecord> = records.into_iter().collect();
+        // F2: the retained vector is in hand across its taps; its pids
+        // pin the ledger until the batch below joins the terminal
+        // container's scan.
+        let pids: Vec<u32> = records
+            .iter()
+            .map(|record| (record.pid_tgid >> 32) as u32)
+            .collect();
+        self.pin_exit_order_records(&pids);
         for record in &records {
             self.note_exit_order_record(record);
         }
+        self.unpin_exit_order_records(&pids);
         let batch = self
             .terminal_batch
             .as_mut()
@@ -234,9 +243,16 @@ impl Engine {
         // judged — like `retain_terminal_batch` seeds at retain time.
         // Dispatch re-records idempotently through the tap.
         let records: Vec<DiscoveryRecord> = records.into_iter().collect();
+        // F2: like retain, the installed vector pins across its taps.
+        let pids: Vec<u32> = records
+            .iter()
+            .map(|record| (record.pid_tgid >> 32) as u32)
+            .collect();
+        self.pin_exit_order_records(&pids);
         for record in &records {
             self.note_exit_order_record(record);
         }
+        self.unpin_exit_order_records(&pids);
         batch.extend(records);
         self.terminal_batch = Some(batch);
         Ok(())

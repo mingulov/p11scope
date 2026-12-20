@@ -33,10 +33,10 @@ impl Engine {
     /// ring exit lands here exactly once (set semantics dedupe
     /// redeliveries), before matched/unmatched attribution splits it.
     /// A hook-unknown exit proves no ordering and is skipped. A full
-    /// ledger retires settled entries first — exits no future reuse
-    /// proof can query — and only a ledger full of live work drops
-    /// with one honest PARTIAL: reuse proofs past the bound are
-    /// unavailable, so affected refusals defer instead of filing loss.
+    /// ledger retires settled entries first — exits for pids no
+    /// undecided record names — and only a ledger full of pinned live
+    /// work drops with one honest PARTIAL: reuse proofs past the bound
+    /// are unavailable, so affected refusals defer instead of filing loss.
     pub(super) fn record_all_leader_exit(&mut self, pid: u32, hook_ts_ns: u64) {
         // Scan-only machinery: the ledger's sole consumer is the
         // refresh pid-reuse order proof, and no scan runs in
@@ -78,38 +78,76 @@ impl Engine {
         self.all_leader_exit_events.insert((pid, hook_ts_ns));
     }
 
-    /// Retire scan-only exit-order entries no future reuse proof can
-    /// query: entries for pids with no retained view and no queued
-    /// refresh whose `/proc` directory is gone. A retained view (even
-    /// for an exited group awaiting assessment) or a queued refresh
-    /// keeps its pid's entries; a live pid keeps them too, since a
-    /// recycled pid's later records carry later hooks and a delayed
-    /// ring record may still arrive. Dropping a settled entry errs
-    /// toward admitting dead work (a later scan refuses it with its
-    /// own honest gap), never toward dropping live work. Returns the
-    /// number of entries retired. Runs only when the ledger is full,
-    /// so its cost stays proportional to exit pressure, not to
-    /// capture length.
-    fn retire_settled_exit_order_entries(&mut self) -> usize {
-        let live: BTreeSet<u32> = self
-            .views
-            .iter()
-            .map(ProcessView::pid)
-            .chain(self.refresh_queue.keys().copied())
-            .collect();
-        let before = self.all_leader_exit_events.len();
-        self.all_leader_exit_events
-            .retain(|(pid, _)| live.contains(pid) || Self::proc_pid_alive(*pid));
-        before - self.all_leader_exit_events.len()
+    /// Pins the pids of one transient in-hand record vector across the
+    /// taps it may trigger (dispatch entry snapshot, preseed slice,
+    /// retain/install vector, diverted slice). Refcounted: nested
+    /// dispatch frames pin and unpin the same pid independently, and a
+    /// pid stays pinned until every holder releases it.
+    pub(super) fn pin_exit_order_records(&mut self, pids: &[u32]) {
+        for pid in pids {
+            self.exit_order_pin_counts
+                .entry(*pid)
+                .and_modify(|count| *count = count.saturating_add(1))
+                .or_insert(1);
+        }
     }
 
-    /// Whether `/proc/<pid>` names a live process right now. A recycled
-    /// pid's later records carry later hook times, so keeping its exits is
-    /// sound; a gone pid can grow no new waiter, so its settled exits may
-    /// retire. Only a liveness hint beside the view and queue pins, never
-    /// an identity proof.
-    fn proc_pid_alive(pid: u32) -> bool {
-        std::path::Path::new(&format!("/proc/{pid}")).exists()
+    /// Releases one in-hand pin per pid occurrence. Saturates with a
+    /// debug assertion: a pairing bug must fail loud in tests, while
+    /// production never underflows a count (survivors wedge toward
+    /// the honest PARTIAL, never a hole).
+    pub(super) fn unpin_exit_order_records(&mut self, pids: &[u32]) {
+        for pid in pids {
+            if let Some(count) = self.exit_order_pin_counts.get_mut(pid) {
+                debug_assert!(
+                    *count > 0,
+                    "exit-order pin underflow for pid {pid}: more unpins than pins"
+                );
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    self.exit_order_pin_counts.remove(pid);
+                }
+            } else {
+                debug_assert!(
+                    false,
+                    "exit-order pin underflow for pid {pid}: unpinned without ever pinning"
+                );
+            }
+        }
+    }
+
+    /// Retire scan-only exit-order entries no future reuse proof can
+    /// query: entries for pids named by no undecided record. An entry
+    /// retires only when its pid is pinned by no in-hand vector and
+    /// named by no record parked in `pending_discovery_records` or
+    /// `terminal_batch` — the ledger's sole reader consults it with an
+    /// in-hand record's hook, so a pid no live record names can grow no
+    /// new waiter. Views, queue slots and bare liveness pin nothing: on
+    /// a busy host views alone can cover the ledger, which would wedge
+    /// every reuse proof into deferral. Derived from in-memory state
+    /// only: no `/proc` probe runs here, however full the ledger is.
+    /// Returns the number of entries retired. Runs only when the ledger
+    /// is full, so its cost stays proportional to exit pressure, not to
+    /// capture length.
+    fn retire_settled_exit_order_entries(&mut self) -> usize {
+        let mut pinned: BTreeSet<u32> = self.exit_order_pin_counts.keys().copied().collect();
+        pinned.extend(
+            self.pending_discovery_records
+                .iter()
+                .map(|queued| (queued.record.pid_tgid >> 32) as u32),
+        );
+        if let Some(batch) = self.terminal_batch.as_ref() {
+            pinned.extend(
+                batch
+                    .records
+                    .iter()
+                    .map(|queued| (queued.record.pid_tgid >> 32) as u32),
+            );
+        }
+        let before = self.all_leader_exit_events.len();
+        self.all_leader_exit_events
+            .retain(|(pid, _)| pinned.contains(pid));
+        before - self.all_leader_exit_events.len()
     }
 
     /// hg#2: seed the exit-order ledger from every leader exit in hand
@@ -123,9 +161,15 @@ impl Engine {
     /// tap calls; dispatch re-records idempotently (overflow files the
     /// same deduped row, only earlier in the batch).
     pub(super) fn preseed_exit_order_ledger(&mut self, queued: &[QueuedDiscoveryRecord]) {
+        let pids: Vec<u32> = queued
+            .iter()
+            .map(|queued| (queued.record.pid_tgid >> 32) as u32)
+            .collect();
+        self.pin_exit_order_records(&pids);
         for queued in queued.iter() {
             self.note_exit_order_record(&queued.record);
         }
+        self.unpin_exit_order_records(&pids);
     }
 
     pub(super) fn record_unmatched_cgroup_leader_exit(

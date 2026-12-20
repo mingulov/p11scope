@@ -287,6 +287,7 @@ impl Engine {
             cgroup_ingress_overflow: false,
             all_leader_exit_events: BTreeSet::new(),
             exit_order_overflow: false,
+            exit_order_pin_counts: BTreeMap::new(),
             extensive: elf_needed::ExtensiveState::new(),
             exit_map: ExitMappingState::default(),
             extensive_owned: None,

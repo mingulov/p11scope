@@ -24,6 +24,9 @@ small-discovery-ring = []
 # builds never enable this; FULL stays wired everywhere else.
 stub-object-attributes = []
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(bpf_target_arch, values("aarch64", "x86_64"))'] }
+
 [dependencies]
 aya = { version = "=0.14.0", optional = true }
 pkcs11-module = { version = "0.2.3", default-features = false }

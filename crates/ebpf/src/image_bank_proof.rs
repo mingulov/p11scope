@@ -31,6 +31,21 @@ unsafe extern "C" {
     fn p11_bank_ref(cookie: u64, ip: u64) -> u32;
 }
 
+#[cfg(bpf_target_arch = "aarch64")]
+#[inline(always)]
+fn bank_observed(ctx: &ProbeContext) -> (u64, u64) {
+    let cookie = unsafe { helpers::bpf_get_attach_cookie(ctx.as_ptr()) };
+    let helper_ip = unsafe { helpers::bpf_get_func_ip(ctx.as_ptr()) };
+    let ip = if helper_ip != 0 {
+        helper_ip
+    } else {
+        // Linux aarch64 uprobe pt_regs contains the adjusted runtime IP.
+        unsafe { (*ctx.regs).pc as u64 }
+    };
+    (cookie, ip)
+}
+
+#[cfg(not(bpf_target_arch = "aarch64"))]
 #[inline(always)]
 fn bank_observed(ctx: &ProbeContext) -> (u64, u64) {
     let cookie = unsafe { helpers::bpf_get_attach_cookie(ctx.as_ptr()) };

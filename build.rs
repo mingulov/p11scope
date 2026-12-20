@@ -1013,6 +1013,13 @@ fn build_variant_with_proof(
     if loader_gate {
         append_flag("--cfg=p11scope_loader_gate");
     }
+    // The BPF arch cfg follows the build host, not the BPF target:
+    // aya's bindings derive pt_regs from it. x86-64 hosts emit
+    // nothing, so the SysV arms stay the default byte for byte.
+    append_flag("--check-cfg=cfg(bpf_target_arch, values(\"x86_64\", \"aarch64\"))");
+    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64") {
+        append_flag("--cfg=bpf_target_arch=\"aarch64\"");
+    }
     // Host-absolute paths must not leak into the BPF objects: remap the
     // staged sources, the checkout, the cargo home (registry sources)
     // and the actual inner toolchain sysroot out of embedded paths.

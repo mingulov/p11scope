@@ -661,14 +661,55 @@ fn bump_evidence(index: u32) {
     }
 }
 
+#[cfg(bpf_target_arch = "aarch64")]
+#[inline(always)]
+fn probe_layout(_ctx: &ProbeContext) -> Option<LinuxLayout> {
+    // AArch64 builds admit only the LP64 lane (the manifest gate
+    // refuses 32-bit compat admission there), so there is no selector
+    // to read: the layout is LP64 by construction.
+    Some(LinuxLayout::Lp64)
+}
+
+#[cfg(not(bpf_target_arch = "aarch64"))]
 #[inline(always)]
 fn probe_layout(ctx: &ProbeContext) -> Option<LinuxLayout> {
     target_layout_from_cs(unsafe { (*ctx.regs).cs as u64 })
 }
 
+#[cfg(bpf_target_arch = "aarch64")]
+#[inline(always)]
+fn ret_probe_layout(_ctx: &RetProbeContext) -> Option<LinuxLayout> {
+    Some(LinuxLayout::Lp64)
+}
+
+#[cfg(not(bpf_target_arch = "aarch64"))]
 #[inline(always)]
 fn ret_probe_layout(ctx: &RetProbeContext) -> Option<LinuxLayout> {
     target_layout_from_cs(unsafe { (*ctx.regs).cs as u64 })
+}
+
+/// Stack pointer of the probed task (aarch64 builds only; SysV
+/// sites read `rsp` directly, unchanged from base).
+#[cfg(bpf_target_arch = "aarch64")]
+#[inline(always)]
+fn regs_stack_pointer(ctx: &ProbeContext) -> u64 {
+    unsafe { (*ctx.regs).sp as u64 }
+}
+
+/// Instruction pointer of the probed task (aarch64 builds only;
+/// SysV sites read `rip` directly, unchanged from base).
+#[cfg(bpf_target_arch = "aarch64")]
+#[inline(always)]
+fn regs_instruction_pointer(ctx: &ProbeContext) -> u64 {
+    unsafe { (*ctx.regs).pc as u64 }
+}
+
+/// Stack pointer of the probed task at a return probe (aarch64
+/// builds only; SysV sites read `rsp` directly, unchanged).
+#[cfg(bpf_target_arch = "aarch64")]
+#[inline(always)]
+fn ret_regs_stack_pointer(ctx: &RetProbeContext) -> u64 {
+    unsafe { (*ctx.regs).sp as u64 }
 }
 
 #[inline(always)]
@@ -2046,6 +2087,18 @@ fn loader_cookie_of(ctx: &ProbeContext) -> u64 {
     unsafe { helpers::bpf_get_attach_cookie(ctx.as_ptr()) }
 }
 
+#[cfg(bpf_target_arch = "aarch64")]
+fn loader_runtime_ip(ctx: &ProbeContext) -> u64 {
+    let helper_ip = unsafe { helpers::bpf_get_func_ip(ctx.as_ptr()) };
+    if helper_ip != 0 {
+        helper_ip
+    } else {
+        // Linux aarch64 uprobe pt_regs contains the adjusted runtime IP.
+        regs_instruction_pointer(ctx)
+    }
+}
+
+#[cfg(not(bpf_target_arch = "aarch64"))]
 fn loader_runtime_ip(ctx: &ProbeContext) -> u64 {
     let helper_ip = unsafe { helpers::bpf_get_func_ip(ctx.as_ptr()) };
     if helper_ip != 0 {
@@ -2591,7 +2644,15 @@ fn slot_object_cell(slot: u32) -> u32 {
 /// The nesting identity of an entry (see `NestFrame::ret_sp`): the
 /// stack pointer its own return probe will observe, one return
 /// address (4 bytes for ILP32 tasks, 8 for LP64) above the entry's.
-#[cfg(not(feature = "inventory-only"))]
+#[cfg(all(not(feature = "inventory-only"), bpf_target_arch = "aarch64"))]
+#[inline(always)]
+fn entry_ret_sp(ctx: &ProbeContext, layout: LinuxLayout) -> u32 {
+    let word = if matches!(layout, LinuxLayout::Ilp32) { 4 } else { 8 };
+    // SAFETY: the probe context's register snapshot.
+    nest_ret_sp(regs_stack_pointer(ctx), word)
+}
+
+#[cfg(all(not(feature = "inventory-only"), not(bpf_target_arch = "aarch64")))]
 #[inline(always)]
 fn entry_ret_sp(ctx: &ProbeContext, layout: LinuxLayout) -> u32 {
     let word = if matches!(layout, LinuxLayout::Ilp32) { 4 } else { 8 };
@@ -2601,7 +2662,14 @@ fn entry_ret_sp(ctx: &ProbeContext, layout: LinuxLayout) -> u32 {
 
 /// The stack pointer this return probe observes: the nesting
 /// identity its entry stored (see [`entry_ret_sp`]).
-#[cfg(not(feature = "inventory-only"))]
+#[cfg(all(not(feature = "inventory-only"), bpf_target_arch = "aarch64"))]
+#[inline(always)]
+fn return_sp(ctx: &RetProbeContext) -> u32 {
+    // SAFETY: the probe context's register snapshot.
+    ret_regs_stack_pointer(ctx) as u32
+}
+
+#[cfg(all(not(feature = "inventory-only"), not(bpf_target_arch = "aarch64")))]
 #[inline(always)]
 fn return_sp(ctx: &RetProbeContext) -> u32 {
     // SAFETY: the probe context's register snapshot.
@@ -3222,6 +3290,12 @@ fn walk_template_impl<const IS_ILP32: bool>(
 // Always inlined: a 16-byte `Result` return must never cross a BPF
 // subprogram boundary (the 7.4 verifier rejects the caller-stack
 // out-pointer in R2). The `subprog_return_shape` test enforces this.
+// The per-architecture bodies are split whole so the x86 object
+// code is the base text verbatim. Both keep explicit cases 0..=6
+// only (privacy allowlist v1): arg 7 arrives through its dedicated
+// guarded accessor (never an `arg_u64` case), and arguments 8+
+// have no modeled descriptor, so they refuse.
+#[cfg(not(bpf_target_arch = "aarch64"))]
 #[inline(always)]
 fn arg_u64(ctx: &ProbeContext, index: u8, layout: LinuxLayout) -> Result<u64, ()> {
     if layout == LinuxLayout::Ilp32 {
@@ -3244,6 +3318,60 @@ fn arg_u64(ctx: &ProbeContext, index: u8, layout: LinuxLayout) -> Result<u64, ()
             let address = target_stack_arg_address(rsp, index, layout).ok_or(())?;
             read_word(address, layout)
         }
+        _ => Err(()),
+    }
+}
+
+/// One AAPCS64 argument register, read at its fixed offset from the
+/// unmodified ctx pointer (the `regs` base). The separate noinline
+/// subprogram per register is load-bearing: an inlined switch of
+/// `ctx.arg::<u64>(n)` cases lets LLVM merge the per-case loads into
+/// one shared tail that dereferences a ctx copy already bumped by
+/// the case offset, which the kernel verifier rejects
+/// ("dereference of modified ctx ptr"). A generic const-index
+/// helper is inlined despite `#[inline(never)]`, so each register
+/// is its own exported subprogram with a single fixed-offset load,
+/// like `p11_read_ia32_arg` below.
+macro_rules! aarch64_arg_register {
+    ($name:ident, $index:expr) => {
+        #[cfg(bpf_target_arch = "aarch64")]
+        #[unsafe(no_mangle)]
+        #[inline(never)]
+        pub extern "C" fn $name(regs: *mut aya_ebpf::bindings::pt_regs) -> u64 {
+            unsafe { (*regs).regs[$index] }
+        }
+    };
+}
+aarch64_arg_register!(p11_aarch64_arg_register0, 0);
+aarch64_arg_register!(p11_aarch64_arg_register1, 1);
+aarch64_arg_register!(p11_aarch64_arg_register2, 2);
+aarch64_arg_register!(p11_aarch64_arg_register3, 3);
+aarch64_arg_register!(p11_aarch64_arg_register4, 4);
+aarch64_arg_register!(p11_aarch64_arg_register5, 5);
+aarch64_arg_register!(p11_aarch64_arg_register6, 6);
+
+#[cfg(bpf_target_arch = "aarch64")]
+#[inline(always)]
+fn arg_u64(ctx: &ProbeContext, index: u8, layout: LinuxLayout) -> Result<u64, ()> {
+    if layout == LinuxLayout::Ilp32 {
+        // Unreachable: the manifest gate refuses 32-bit compat
+        // admission on AArch64, so no probe ever carries Ilp32
+        // here. Fail closed rather than reading an ia32 stack.
+        return Err(());
+    }
+    match index {
+        // Keep every register index a compile-time constant (see the
+        // SysV body). AAPCS64 passes args 0..=6 in registers. Each
+        // case calls its own fixed-offset reader (see above): never
+        // `ctx.arg(n)`, whose inlined cases merge into a modified-ctx
+        // dereference.
+        0 => Ok(unsafe { p11_aarch64_arg_register0(ctx.regs) }),
+        1 => Ok(unsafe { p11_aarch64_arg_register1(ctx.regs) }),
+        2 => Ok(unsafe { p11_aarch64_arg_register2(ctx.regs) }),
+        3 => Ok(unsafe { p11_aarch64_arg_register3(ctx.regs) }),
+        4 => Ok(unsafe { p11_aarch64_arg_register4(ctx.regs) }),
+        5 => Ok(unsafe { p11_aarch64_arg_register5(ctx.regs) }),
+        6 => Ok(unsafe { p11_aarch64_arg_register6(ctx.regs) }),
         _ => Err(()),
     }
 }
@@ -3983,6 +4111,12 @@ fn object_entry_kem(
 ) -> bool {
     let descriptor = side.as_ref().map_or(0, |s| s.descriptor_index);
     let row = OBJECT_DESCRIPTORS.get(descriptor);
+    // Transient: the KEM adapter reads SP+16 through this on both
+    // arches; N3b passes AArch64 a lazy X7 closure instead
+    // (controller ruling 2026-12-20: no eager X7 evaluation).
+    #[cfg(bpf_target_arch = "aarch64")]
+    let stack_pointer = regs_stack_pointer(ctx);
+    #[cfg(not(bpf_target_arch = "aarch64"))]
     let stack_pointer = unsafe { (*ctx.regs).rsp as u64 };
     // Negative query gate from the owned call's validated S1
     // output-pointer state: only a positively non-null entry
@@ -4047,6 +4181,12 @@ fn object_entry_results(
         let ptr = if arg == ARG_NONE {
             0
         } else if arg == 7 {
+            // Transient: reads SP+16 through the SysV address helper
+            // on both arches; N3b routes AArch64 through the guarded
+            // X7 accessor instead (controller ruling 2026-12-20).
+            #[cfg(bpf_target_arch = "aarch64")]
+            let rsp = regs_stack_pointer(ctx);
+            #[cfg(not(bpf_target_arch = "aarch64"))]
             let rsp = unsafe { (*ctx.regs).rsp as u64 };
             match object_result_arg7_address(row, rsp, layout) {
                 Some(addr) => read_word(addr, layout).ok().unwrap_or(0),
@@ -4297,7 +4437,13 @@ fn record_aggregate_start(key: &StartKey) {
 /// The probed runtime address: the uprobe `pt_regs` IP is `bp_vaddr`
 /// (kernel `handle_swbp`), normalized to the target width. Private routing
 /// input only (proposed allowlist-v3); never emitted to any renderer.
-#[cfg(not(feature = "inventory-only"))]
+#[cfg(all(not(feature = "inventory-only"), bpf_target_arch = "aarch64"))]
+#[inline(always)]
+fn entry_ip(ctx: &ProbeContext, layout: LinuxLayout) -> u64 {
+    normalize_target_word(regs_instruction_pointer(ctx), layout)
+}
+
+#[cfg(all(not(feature = "inventory-only"), not(bpf_target_arch = "aarch64")))]
 #[inline(always)]
 fn entry_ip(ctx: &ProbeContext, layout: LinuxLayout) -> u64 {
     normalize_target_word(unsafe { (*ctx.regs).rip as u64 }, layout)

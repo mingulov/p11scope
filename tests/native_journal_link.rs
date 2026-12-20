@@ -156,8 +156,7 @@ fn preflight(
     }
     let mut command = Command::new(env!("P11SCOPE_JOURNAL_PROOF_BUILD_SCRIPT"));
     command
-        .env_clear()
-        .retain_coverage_profile()
+        .env_clear_keep_coverage()
         .env("PATH", &tools)
         .env("RUSTC", tools.join("rustc"))
         .env("CARGO_MANIFEST_DIR", env!("CARGO_MANIFEST_DIR"))
@@ -559,8 +558,7 @@ fn preflight_switch(
     }
     let mut command = Command::new(env!("P11SCOPE_JOURNAL_PROOF_BUILD_SCRIPT"));
     command
-        .env_clear()
-        .retain_coverage_profile()
+        .env_clear_keep_coverage()
         .env("PATH", &tools)
         .env("RUSTC", tools.join("rustc"))
         .env("CARGO_MANIFEST_DIR", env!("CARGO_MANIFEST_DIR"))

@@ -5292,8 +5292,7 @@ pub(crate) mod tests {
     use crate::discovery::caller_registry::OsProcessSource;
     use crate::discovery::caller_registry::{ExeResolution, UnboundExe};
     use crate::discovery::native_binding::{BoundImage, OwnerImages, ScanOnlyIdentity};
-    use crate::fixture_guard::DieWithParent as _;
-    use crate::fixture_guard::RetainCoverageProfile as _;
+    use crate::fixture_guard::{DieWithParent as _, RetainCoverageProfile as _};
     use p11scope_ebpf_common::ImageIdentity;
     use std::cell::Cell;
 
@@ -7304,8 +7303,7 @@ pub(crate) mod tests {
                     "--ignored",
                     "--nocapture",
                 ])
-                .env_clear()
-                .retain_coverage_profile()
+                .env_clear_keep_coverage()
                 .env("P11SCOPE_TEST_DISCOVERY_PROVIDER", &provider)
                 .env("P11SCOPE_TEST_DISCOVERY_MANIFEST", &manifest)
                 .output()
@@ -7697,8 +7695,7 @@ pub(crate) mod tests {
                 "--ignored",
                 "--nocapture",
             ])
-            .env_clear()
-            .retain_coverage_profile()
+            .env_clear_keep_coverage()
             .env("P11SCOPE_TEST_DISCOVERY_PROVIDER", &full)
             .env("P11SCOPE_TEST_DISCOVERY_MANIFEST", &full_manifest)
             .output()
@@ -7706,8 +7703,7 @@ pub(crate) mod tests {
         assert!(helper.status.success(), "{helper:?}");
         let proof = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["discovery::identity::tests::count_manifest_actual_full_copy_and_tail_fit_the_cached_read_allowance", "--exact", "--ignored", "--nocapture"])
-            .env_clear()
-            .retain_coverage_profile()
+            .env_clear_keep_coverage()
             .env("P11SCOPE_COUNT_MANIFEST_FULL", &full_manifest)
             .env("P11SCOPE_COUNT_MANIFEST_TAIL", &fixture.manifest)
             .output().unwrap();

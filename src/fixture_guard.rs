@@ -119,16 +119,20 @@ pub(crate) fn apply_coverage_profile<'cmd>(
     cmd
 }
 
-/// A `Command` extension restoring the coverage profile destination after
-/// [`Command::env_clear`] (see [`apply_coverage_profile`]). Chainable:
-/// `.env_clear().retain_coverage_profile()` keeps the one-line spawn shape
-/// at every instrumented-child site.
+/// A `Command` extension replacing [`Command::env_clear`] at
+/// instrumented-child sites (see [`apply_coverage_profile`]): it clears
+/// exactly like `env_clear`, then restores `LLVM_PROFILE_FILE` from the
+/// parent. Outside coverage runs (variable absent) it is exactly
+/// `env_clear`. It swaps onto the existing `env_clear` line so pinned
+/// test files keep their size (`architecture/size-ratchet.toml` forbids
+/// growth past the base commit's counts).
 pub(crate) trait RetainCoverageProfile {
-    fn retain_coverage_profile(&mut self) -> &mut Self;
+    fn env_clear_keep_coverage(&mut self) -> &mut Self;
 }
 
 impl RetainCoverageProfile for Command {
-    fn retain_coverage_profile(&mut self) -> &mut Self {
+    fn env_clear_keep_coverage(&mut self) -> &mut Self {
+        self.env_clear();
         let profile = std::env::var_os("LLVM_PROFILE_FILE");
         apply_coverage_profile(self, profile.as_deref())
     }

@@ -41,8 +41,7 @@ struct Outcome {
 fn cold_run(args: &[&str]) -> Outcome {
     let output = Command::new(bin())
         .args(args)
-        .env_clear()
-        .retain_coverage_profile()
+        .env_clear_keep_coverage()
         .output()
         .unwrap_or_else(|error| panic!("cold run p11scope {args:?}: {error}"));
     Outcome {
@@ -152,8 +151,7 @@ fn cold_start_doctor_ignores_spoofed_sudo_uid() {
     let output = Command::new(bin())
         .arg("doctor")
         .arg("-v")
-        .env_clear()
-        .retain_coverage_profile()
+        .env_clear_keep_coverage()
         .env("SUDO_UID", "0")
         .env("SUDO_GID", "0")
         .output()

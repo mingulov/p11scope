@@ -221,6 +221,7 @@ jobs:
           # Pushes surface the first failure sooner. The independent weekly
           # audit checks both ranges cold and never accepts a cached result.
           FORWARD_FAILURE_MODE: ${{ github.event_name == 'push' && '--stop-at-first-failure' || '' }}
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
         run: |
           set -euo pipefail
           flags=()
@@ -229,9 +230,15 @@ jobs:
             "") ;;
             *) exit 2 ;;
           esac
-          cargo +"$(cat .release-rust-version)" build --locked --offline --jobs 1 --manifest-path crates/devtools/movecheck/Cargo.toml
+          cargo +"$(cat .release-rust-version)" build --locked --offline --jobs 1 \
+            --manifest-path scripts/ci/forward-test-owner/Cargo.toml
+          owner="$CARGO_TARGET_DIR/debug/p11scope-forward-test-owner"
+          test -x "$owner"
+          P11_MOVE_FORWARD_TEST_OWNER="$owner" PYTHONPATH=tests/python python3 -B -m unittest -v \
+            test_movecheck_forward.ForwardMovecheckTests.test_native_test_only_routing \
+            test_movecheck_forward.ForwardMovecheckTests.test_native_ambiguous_test_loader_is_not_authority
           python3 -I scripts/ci/movecheck-forward.py "${flags[@]}" \
-            7c26b49bdd7ac7abb3da7af8f16fae8531e2e371 target/debug/movecheck
+            7c26b49bdd7ac7abb3da7af8f16fae8531e2e371 --test-owner-tool "$owner"
   # Strict lib-test ledger for default and P0. List-only until
   # v073-regtools lands scripts/dev/test-ledger.py; then this step is
   # rewired to compare against the B1 ledger through the rename map.

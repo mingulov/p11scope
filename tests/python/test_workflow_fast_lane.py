@@ -331,6 +331,11 @@ class FastLaneTests(unittest.TestCase):
         forward, = [step for step in job["steps"] if "scripts/ci/movecheck-forward.py" in step.get("run", "")]
         self.assertNotIn("if", forward)
         self.assertNotIn("--prior-receipt", forward["run"], "no unpinned reuse or scheduled reuse")
+        self.assertIn("scripts/ci/forward-test-owner/Cargo.toml", forward["run"])
+        self.assertIn("test_native_test_only_routing", forward["run"])
+        self.assertIn("test_native_ambiguous_test_loader_is_not_authority", forward["run"])
+        self.assertIn('--test-owner-tool "$owner"', forward["run"])
+        self.assertEqual(forward["env"]["CARGO_TARGET_DIR"], "${{ github.workspace }}/target")
         self.assertEqual(forward["env"]["FORWARD_FAILURE_MODE"],
                          "${{ github.event_name == 'push' && '--stop-at-first-failure' || '' }}")
 

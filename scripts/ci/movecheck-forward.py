@@ -18,7 +18,7 @@ PROOF_KEYS = {"schema", "base", "head", "files", "items_base", "items_head", "mo
               "allowed", "renamed_tests", "pub_in_paths", "violations", "move_only"}
 RECEIPT_SCHEMA = "p11scope-forward-receipt/1"
 RECEIPT_LIMIT = 64 * 1024 * 1024
-STATUSES = {"no-rust-or-cargo-change", "ordinary-in-place", "move-only", "cargo-version-only"}
+STATUSES = {"no-rust-or-cargo-change", "ordinary-in-place", "ordinary-test-edit", "move-only", "cargo-version-only"}
 
 
 def git(root, *args):
@@ -79,7 +79,7 @@ def string_rows(rows, keys):
                and all(type(value) is str for value in row.values()) for row in rows)
 
 
-def classify(parent, head, paths, rc, row):
+def classify(parent, head, paths, rc, row, owner=None):
     if type(row) is not dict:
         raise ValueError("incomplete or inconsistent forward movecheck report")
     verdict = row.get("move_only")
@@ -98,6 +98,24 @@ def classify(parent, head, paths, rc, row):
     files = {f["path"]: statuses[f["status"]] for f in row["files"]}
     if not files or files != paths or len(files) != len(row["files"]):
         raise ValueError("forward movecheck file census did not match Git")
+    if owner is not None:
+        numbers = ("line", "kept", "added", "changed", "imports", "local_fields_added")
+        if (type(owner) is not dict or set(owner) != {"path", "loader", "module", *numbers}
+                or any(type(owner[key]) is not int or owner[key] < 0 for key in numbers)
+                or owner["line"] == 0 or owner["loader"] != "src/lib.rs"
+                or type(owner["module"]) is not str or not re.fullmatch(r"[a-z][a-z0-9_]*", owner["module"])
+                or owner["path"] != f'src/{owner["module"]}.rs' or paths != {owner["path"]: "M"}
+                or verdict or any(row[k] for k in ("moved", "allowed", "renamed_tests", "pub_in_paths"))
+                or owner["kept"] <= 0 or owner["kept"] > row["items_base"] or owner["imports"] > 1
+                or owner["local_fields_added"] > owner["changed"]):
+            raise ValueError("invalid test-owner evidence")
+        kinds = [v["kind"] for v in row["violations"]]
+        if (set(kinds) - {"Added", "ChangedTokens", "UseChanged", "CommentLost"}
+                or owner["added"] != kinds.count("Added") or owner["changed"] != kinds.count("ChangedTokens")
+                or 2 * owner["imports"] != kinds.count("UseChanged")
+                or row["items_head"] != row["items_base"] + owner["added"]):
+            raise ValueError("test-owner evidence differs from the native census")
+        return "ordinary-test-edit"
     if verdict:
         return "move-only"
     # Comment differences in otherwise exact existing items are not a move.
@@ -149,7 +167,7 @@ def complete(pairs, results):
         raise ValueError("forward evidence incomplete, skipped, changed, or out of order")
 
 
-def checked_edge(root, parent, head, paths, proof):
+def checked_edge(root, parent, head, paths, proof, test_owner_mode=False):
     rust = {p: s for p, s in paths.items() if p.endswith(".rs")}
     cargo = {p: s for p, s in paths.items() if not p.endswith(".rs")}
     status = "no-rust-or-cargo-change"
@@ -163,8 +181,19 @@ def checked_edge(root, parent, head, paths, proof):
                 or not proof["stdout"].endswith("\n")
                 or hashlib.sha256(proof["stdout"].encode()).hexdigest() != proof["sha256"]):
             raise ValueError("missing, truncated or changed native evidence")
-        row = json.loads(proof["stdout"], object_pairs_hook=unique_object)
-        status = classify(parent, head, rust, proof["rc"], row)
+        raw = json.loads(proof["stdout"], object_pairs_hook=unique_object)
+        owner, row = None, raw
+        if test_owner_mode:
+            if (type(raw) is not dict or set(raw) != {"schema", "report", "test_owner"}
+                    or raw["schema"] != "p11scope-forward-test-owner/1"):
+                raise ValueError("missing complete native test-owner wrapper")
+            owner, row = raw["test_owner"], raw["report"]
+            if owner is not None:
+                actual = git(root, "diff", "--raw", "--no-abbrev", "--no-renames", "-z", parent, head, "--").split(b"\0")
+                if (len(actual) != 3 or actual[2] != b"" or actual[0].split(b" ")[:2] != [b":100644", b"100644"]
+                        or not actual[0].endswith(b" M") or actual[1].decode() not in rust):
+                    raise ValueError("ordinary test edit is mixed or lacks an exact regular-file census")
+        status = classify(parent, head, rust, proof["rc"], row, owner)
     elif proof is not None:
         raise ValueError("unexpected native evidence without a Rust input")
     return status
@@ -221,7 +250,7 @@ def reuse_receipt(root, path, pin, identity, tip, pairs):
         paths = candidate_paths(root, *pair)
         if row["paths"] != paths:
             raise ValueError("prior receipt path census differs from Git")
-        if row["status"] != checked_edge(root, *pair, paths, row["proof"]):
+        if row["status"] != checked_edge(root, *pair, paths, row["proof"], identity["test_owner_mode"]):
             raise ValueError("prior receipt status differs from checked evidence")
         cached[pair] = row
     return cached
@@ -237,13 +266,15 @@ def main():
     parser.add_argument("--write-receipt", type=Path, help="write a complete new receipt on success only")
     parser.add_argument("--prior-receipt", type=Path, help="reuse a complete externally pinned ancestor receipt")
     parser.add_argument("--prior-sha256", help="the independently supplied exact digest of the prior receipt")
+    parser.add_argument("--test-owner-tool", type=Path,
+                        help="native verifier with separate test-only owner evidence; does not change move-only")
     args = parser.parse_args()
     if args.prior_receipt and not re.fullmatch(r"[a-f0-9]{64}", args.prior_sha256 or ""):
         parser.error("--prior-receipt requires an independently supplied --prior-sha256")
     if args.prior_sha256 and not args.prior_receipt:
         parser.error("--prior-sha256 requires --prior-receipt")
     receipts = args.write_receipt or args.prior_receipt
-    if receipts and (args.census or not args.tool):
+    if receipts and (args.census or not (args.tool or args.test_owner_tool)):
         parser.error("receipt operations require the actual native verifier and a non-census audit")
     # Keep both the census and the native verifier on actual immutable Git
     # objects rather than a local replacement, graft or shallow history.
@@ -254,8 +285,10 @@ def main():
         raise ValueError("forward census refuses grafted Git history")
     tip = git(root, "rev-parse", "HEAD").decode().strip()
     pairs = forward_pairs(root, args.end, tip)
-    tool = args.tool.resolve(strict=True) if args.tool else None
-    identity = {"schema": RECEIPT_SCHEMA, "end": args.end,
+    test_owner_mode = args.test_owner_tool is not None
+    executable = args.test_owner_tool or args.tool
+    tool = executable.resolve(strict=True) if executable else None
+    identity = {"schema": RECEIPT_SCHEMA, "end": args.end, "test_owner_mode": test_owner_mode,
                 "validator_sha256": file_sha256(Path(__file__)),
                 "tool_sha256": file_sha256(tool)} if receipts else None
     cached = (reuse_receipt(root, args.prior_receipt, args.prior_sha256, identity, tip, pairs)
@@ -274,13 +307,15 @@ def main():
             if any(path.endswith(".rs") for path in paths):
                 verified += 1
                 proof = native_proof(root, tool, parent, head)
-            status = checked_edge(root, parent, head, paths, proof)
+            status = checked_edge(root, parent, head, paths, proof, test_owner_mode)
         except (ValueError, KeyError, TypeError, OSError, subprocess.TimeoutExpired) as exc:
             print(f"forward movecheck: {parent}..{head}: UNQUALIFIED: {exc}", file=sys.stderr, flush=True)
             status = "unqualified"
             failed += 1
             if args.stop_at_first_failure:
                 sys.exit("forward movecheck: stopped on the first failure; no coverage claim")
+        if status == "ordinary-test-edit":
+            print(f"forward movecheck: {parent}..{head}: ordinary-test-edit (native rc=1, not move-only)")
         row = {"parent": parent, "head": head, "status": status}
         if args.write_receipt:
             row.update(paths=paths, proof=proof)

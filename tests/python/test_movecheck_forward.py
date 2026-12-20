@@ -5,6 +5,7 @@
 import copy
 import hashlib
 import json
+import os
 import sys
 import runpy
 import subprocess
@@ -164,6 +165,103 @@ print(json.dumps(dict(schema="p11scope-movecheck/1", base=base, head=head,
                        {"pub_in_paths":{"src/lib.rs":None}}, {"files":[{"path":"shape.rs","status":"modified","extra":0}]}):
             with self.subTest(update=update), self.assertRaises(ValueError):
                 gate["classify"](*args, {**report, **update})
+
+    def native_test_only_routing(self):
+        tool = Path(os.environ["P11_MOVE_FORWARD_TEST_OWNER"])
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            root = path / "repo"
+            root.mkdir()
+            self.git(root, "init", "-qb", "work")
+            self.git(root, "config", "user.name", "test")
+            self.git(root, "config", "user.email", "test@example.invalid")
+            self.git(root, "config", "commit.gpgsign", "false")
+            (root / "src").mkdir()
+            (root / "Cargo.toml").write_text('[package]\nname = "ordinary-owner"\nversion = "1.0.0"\n')
+            (root / "src/lib.rs").write_text("#[cfg(test)]\nmod probe;\n")
+            self.git(root, "add", ".")
+            self.commit(root, "src/probe.rs", "use std::collections::BTreeMap;\nfn same() -> u8 { const VAL: u8 = 1; struct Local { a: u8 } VAL }\n")
+            base = self.git(root, "rev-parse", "HEAD")
+            good = ("use std::collections::{BTreeMap, BTreeSet};\nfn same() -> u8 { const VAL: u8 = 1; struct Local { a: u8, b: u8 } VAL + 1 }\n"
+                    "const EXTRA: u8 = 3;\n#[test] fn check() { assert_eq!(same(), 2); }\n"
+                    "#[allow(clippy::too_many_arguments)] fn test_helper() {}\n")
+            self.commit(root, "src/probe.rs", good)
+            receipt = path / "ok"
+            passed = self.audit(root, base, tool, "--test-owner-tool", tool, "--write-receipt", receipt)
+            self.assertEqual(passed.returncode, 0, passed.stderr)
+            row, = json.loads(receipt.read_bytes())["results"]
+            self.assertEqual(row["status"], "ordinary-test-edit")
+            self.assertEqual(row["proof"]["rc"], 1)
+            native = json.loads(row["proof"]["stdout"])
+            self.assertFalse(native["report"]["move_only"])
+            self.assertEqual(native["test_owner"]["kept"], 1)
+            self.assertEqual(native["test_owner"]["added"], 3)
+            self.assertEqual(native["test_owner"]["local_fields_added"], 1)
+
+            # A source change coupled with loader, cross-file, or owner
+            # identity changes is not an ordinary single-owner test edit.
+            for index, files in enumerate((
+                {"src/probe.rs": good, "src/lib.rs": "mod probe;\n"},
+                {"src/probe.rs": good, "README": "different path also changed\n"},
+                {"src/probe.rs": good.replace("fn same()", "pub fn same()")},
+                {"src/probe.rs": good.replace("fn same() -> u8 { const VAL: u8 = 1; struct Local { a: u8, b: u8 } VAL + 1 }", "mod child { fn same() -> u8 { 2 } }")},
+                {"src/probe.rs": good.replace("BTreeMap, BTreeSet", "BTreeSet")},
+                {"src/probe.rs": good.replace("const VAL: u8 = 1;", "const VAL: u8 = 2;")},
+                {"src/probe.rs": good.replace("struct Local { a: u8, b: u8 }", "{ struct Local { a: u8, b: u8 } }")},
+                {"src/probe.rs": good.replace("const EXTRA: u8 = 3;", "#[cfg(unix)] const EXTRA: u8 = 3;")},
+                {"src/probe.rs": good.replace("a: u8, b: u8", "a: u16, b: u8")},
+                {"src/probe.rs": good.replace("a: u8, b: u8", "b: u8, a: u8")},
+                {"src/probe.rs": good.replace("a: u8, b: u8", "a: u8, pub b: u8")},
+                {"src/probe.rs": good.replace("allow(clippy::too_many_arguments)", "cfg(unix)")},
+            )):
+                with self.subTest(files=files):
+                    self.git(root, "checkout", "--detach", "-q", base)
+                    for name, body in files.items():
+                        (root / name).write_text(body)
+                    self.git(root, "add", ".")
+                    self.git(root, "commit", "-qm", "negative")
+                    refused = self.audit(root, base, tool, "--test-owner-tool", tool,
+                                         "--write-receipt", path / f"bad{index}")
+                    self.assertNotEqual(refused.returncode, 0)
+                    self.assertIn("UNQUALIFIED", refused.stderr)
+                    self.assertFalse((path / f"bad{index}").exists())
+
+    def native_ambiguous_test_loader_is_not_authority(self):
+        tool = Path(os.environ["P11_MOVE_FORWARD_TEST_OWNER"])
+        for alternative in (
+            'include!(r"probe.rs");',
+            r'include!("\x70robe.rs");',
+            r'#[path = "\x70robe.rs"] mod another;',
+            r'macro_rules! hidden { () => { include!("\x70robe.rs"); } }',
+        ):
+            with self.subTest(alternative=alternative), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                self.git(root, "init", "-qb", "work")
+                self.git(root, "config", "user.name", "test")
+                self.git(root, "config", "user.email", "test@example.invalid")
+                self.git(root, "config", "commit.gpgsign", "false")
+                (root / "src").mkdir()
+                (root / "Cargo.toml").write_text('[package]\nname = "owner-alias"\nversion = "1.0.0"\n')
+                (root / "src/lib.rs").write_text("#[cfg(test)]\nmod probe;\n" + alternative + "\n")
+                self.git(root, "add", ".")
+                base = self.commit(root, "src/probe.rs", "fn same() -> u8 { 1 }\n")
+                head = self.commit(root, "src/probe.rs", "fn same() -> u8 { 2 }\n")
+                actual = subprocess.run([str(tool), "--base", base, "--head", head, "--json"],
+                                        capture_output=True, text=True, cwd=root)
+                self.assertEqual(actual.returncode, 1, actual.stderr)
+                result = json.loads(actual.stdout)
+                self.assertFalse(result["report"]["move_only"])
+                self.assertIsNone(result["test_owner"])
+                receipt = root / "no-proof.json"
+                self.assertFalse(receipt.exists())
+                refused = self.audit(root, base, tool, "--test-owner-tool", tool, "--write-receipt", receipt)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn("UNQUALIFIED", refused.stderr)
+                self.assertFalse(receipt.exists())
+
+    if os.environ.get("P11_MOVE_FORWARD_TEST_OWNER"):
+        test_native_test_only_routing = native_test_only_routing
+        test_native_ambiguous_test_loader_is_not_authority = native_ambiguous_test_loader_is_not_authority
 
     def test_graph_covers_both_ancestries_and_merge_delta(self):
         with tempfile.TemporaryDirectory() as temp:

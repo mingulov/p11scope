@@ -9,12 +9,13 @@ mod revalidate;
 impl Engine {
     /// Whether the owned child `pid` still has a provider whose function
     /// table is not published (GT-4): a loader memory scan deferred at an
-    /// RT_ADD hit, or a provider attached only through its count-only
-    /// `C_GetFunctionList` seed while its table is unknown. The pause keeps
-    /// the child's epoch armed through exactly this window. A seed that
-    /// survives beside published table slots is the export's own endpoint
-    /// row, not pending publication
-    /// (`AttachPlan::object_attached_only_through_seeds`).
+    /// RT_ADD hit, or a live count-only `C_GetFunctionList` seed for an
+    /// object mapped in the child's views while none of that object's
+    /// modules in those views carries a typed live-returned table. A
+    /// typed live-returned table is a table a live provider export
+    /// returned (`live_return`) that is not confined to opaque
+    /// interfaces; only it proves the table the seed awaited. The pause
+    /// keeps the child's epoch armed through exactly this window.
     pub(crate) fn owned_publication_pending(&self, pid: u32) -> bool {
         let views: BTreeSet<_> = self
             .views
@@ -38,7 +39,24 @@ impl Engine {
         self.plan
             .provisional_objects()
             .filter(|object| objects.contains(object))
-            .any(|object| self.plan.object_attached_only_through_seeds(object))
+            .any(|object| {
+                !self.modules.iter().any(|module| {
+                    module.object == object
+                        && views.contains(&module.scanned.view)
+                        && module
+                            .scanned
+                            .tables
+                            .iter()
+                            .enumerate()
+                            .any(|(index, table)| {
+                                table.live_return
+                                    && !table_has_only_opaque_interfaces(
+                                        index,
+                                        &module.scanned.interfaces,
+                                    )
+                            })
+                })
+            })
     }
 
     /// Handed-back run-tree survivors measured at run end (run-lane only).

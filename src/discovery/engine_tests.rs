@@ -20982,6 +20982,801 @@ fn initial_export_route_from_seed(
     assert!(additions_allowed);
     (fixture, engine, session)
 }
+
+/// Fix-round-1 provenance exit (`Engine::owned_publication_pending`):
+/// pending holds only while a seeded object is mapped in the owned pid's
+/// views and no module of that object in those views carries a typed
+/// live-returned table. E1-E9 drive the predicate through the production
+/// seed route, then vary the modules and plan.
+fn seed_route_provenance_setup() -> (LoadedSeedProvider, Engine, ScriptedSession, u32) {
+    // No readable seed table: the rescan admits no table slot, so the
+    // drain cannot absorb the seed at its key; the E-flips use a
+    // stand-in tables[0] instead.
+    let (fixture, mut engine, mut session) =
+        initial_export_route_from_seed(loaded_seed_provider_with_seed_table(false, false));
+    assert!(
+        !engine.modules.is_empty(),
+        "the seed route binds the provider"
+    );
+    session.dynamic_attach_reports_added = true;
+    engine.attach_initial_exports(
+        &mut session,
+        &mut true,
+        &mut PendingViewRetirements::new(),
+        &mut PauseClosure::new(true),
+    );
+    // The seed is a loader-scan artifact: neither the route nor the
+    // export attach places one. A production RT_ADD scan binds the
+    // provider and seeds it (probe: seeds 0 -> 1, scans 0 -> 1); the
+    // drain then retires the deferred scan, leaving seeds == 1.
+    // (`announced_count = 0` in place seeds nothing, so the drain stays.)
+    assert_eq!(engine.views.len(), 1, "the route opens one view");
+    let pid = engine.views[0].pid();
+    session.counters.loader_hits = 2;
+    let context = engine.loader_registry.ids_for_view(ProcessViewId(0))[0];
+    let spec = engine
+        .loader_registry
+        .context(context)
+        .unwrap()
+        .spec
+        .clone();
+    let mapping = spec.mapping.as_ref().unwrap();
+    let mut record = loader_record_for(context, pid);
+    record.table_ptr = mapping.start + (spec.hook.file_offset - mapping.file_offset);
+    record.hook_ts_ns = engine.views[0].admitted_ns();
+    let mut pending_views = PendingViewRetirements::new();
+    engine.update_counter_snapshot(&session).unwrap();
+    record.announced_count = 1;
+    engine
+        .dispatch_discovery_record(
+            QueuedDiscoveryRecord {
+                record,
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            },
+            &mut session,
+            &mut true,
+            &mut pending_views,
+            &mut BTreeSet::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+    assert_eq!(engine.pending_loader_scans.len(), 1);
+    assert_eq!(
+        engine.plan.provisional_objects().count(),
+        1,
+        "the binding scan seeds the provider"
+    );
+    let mut consistent = record;
+    consistent.announced_count = 0;
+    session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(consistent)))].into();
+    engine.frame_work_budget_ns = u64::MAX;
+    engine.drain_discovery_from(&mut session).unwrap();
+    assert!(
+        engine.pending_loader_scans.is_empty(),
+        "the drain retires the deferred scan"
+    );
+    assert_eq!(
+        engine.plan.provisional_objects().count(),
+        1,
+        "the seed survives the drain"
+    );
+    assert_eq!(
+        engine.modules[0].scanned.view,
+        engine.views[0].id(),
+        "the rescan merges into the seed view's module"
+    );
+    // The plain fixture decodes no table; the E-tests flip tables[0],
+    // so stand one in when the scan left none (the flip, never the
+    // fixture's decode, is under test).
+    if engine.modules[0].scanned.tables.is_empty() {
+        let object = engine.modules[0].object;
+        let key = engine.modules[0].scanned.key;
+        let path = engine.modules[0].scanned.path.clone();
+        engine.modules[0].scanned.tables.push(ScannedTable {
+            version: (2, 40),
+            walk: "full",
+            entries: vec![ScannedEntry {
+                name: "C_Initialize",
+                object: key,
+                object_path: path,
+                file_offset: 0x1000,
+            }],
+            null_entries: vec![],
+            unpinned: vec![],
+            address: 0x7000,
+            file_offset: Some(0),
+            live_return: false,
+            manifest_supported: false,
+            extension_impossible: false,
+        });
+        engine.modules[0].entry_objects.push(vec![object]);
+        engine.modules[0].forward_verified.push(vec![false]);
+    }
+    (fixture, engine, session, pid)
+}
+
+/// One interface triple for table 0 with the given name class.
+fn provenance_interface(name_class: &'static str) -> ScannedInterface {
+    ScannedInterface {
+        index: 0,
+        name_class,
+        name_lossy: None,
+        name_private: None,
+        flags: 0,
+        table: Some(0),
+    }
+}
+
+/// A static (non-seed) slot standing in for a production-scan table slot,
+/// per the `complete_initial_arming_files_no_window_gap` precedent: the
+/// seed route binds the provider but reads no tables.
+fn provenance_static_slot(engine: &Engine, file_offset: u64) -> plan::Slot {
+    plan::Slot {
+        index: engine.plan.slots.len() as u32,
+        descriptor_index: 1,
+        object: engine.modules[0].object,
+        object_path: engine.modules[0].scanned.path.clone(),
+        file_offset,
+        names: vec!["C_Sign".into()],
+        aliased: false,
+        semantics: crate::kinds::DESCRIPTORS[1],
+        semantic_authorized: true,
+        semantic_ambiguous: false,
+        fork_safe: false,
+        module_ids: vec![engine.plan.modules[0].id],
+    }
+}
+
+/// E1: seed only. The setup seeds the object through a production
+/// scan, mapping it with no live-returned table, so the publication is
+/// pending.
+#[test]
+fn e1_owned_pending_seed_mapped_without_typed_table() {
+    let (_fixture, engine, _session, pid) = seed_route_provenance_setup();
+    assert_eq!(
+        engine.plan.provisional_objects().count(),
+        1,
+        "the setup seeds exactly one object"
+    );
+    assert!(
+        engine.pending_loader_scans.is_empty(),
+        "no loader scan may mask the seed exit"
+    );
+    assert!(
+        engine.modules.iter().all(|module| module
+            .scanned
+            .tables
+            .iter()
+            .all(|table| !table.live_return)),
+        "the route returns no table live"
+    );
+    assert!(engine.owned_publication_pending(pid));
+}
+
+/// E2: seed plus static slots, `live_return = false` (NSS before
+/// publication). Static interface/exports/heuristic/manifest slots never
+/// prove publication, so the seed stays pending. Kills `7e97d4efb` (any
+/// non-seed slot cleared the seed) and the live_return-drop mutant.
+#[test]
+fn e2_owned_pending_static_slots_without_live_return() {
+    let (_fixture, mut engine, _session, pid) = seed_route_provenance_setup();
+    let offset = engine.plan.slots[0].file_offset.wrapping_add(0x1000);
+    let slot = provenance_static_slot(&engine, offset);
+    engine.plan.slots.push(slot);
+    assert!(
+        engine.modules.iter().all(|module| module
+            .scanned
+            .tables
+            .iter()
+            .all(|table| !table.live_return)),
+        "static slots carry no live return"
+    );
+    assert!(
+        engine.pending_loader_scans.is_empty(),
+        "no loader scan may mask the seed exit"
+    );
+    assert!(engine.owned_publication_pending(pid));
+}
+
+/// E3: seed plus a typed live-returned table on O in the owned view. The
+/// publication event clears the seed. Kills the base (pending forever).
+#[test]
+fn e3_owned_pending_cleared_by_typed_live_return() {
+    let (_fixture, mut engine, _session, pid) = seed_route_provenance_setup();
+    engine.modules[0].scanned.interfaces = vec![provenance_interface("exact_standard")];
+    engine.modules[0].scanned.tables[0].live_return = true;
+    assert_eq!(
+        engine.plan.provisional_objects().count(),
+        1,
+        "the seed is still placed: the live return clears it, not absorption"
+    );
+    assert!(
+        engine.pending_loader_scans.is_empty(),
+        "no loader scan may mask the seed exit"
+    );
+    assert!(!engine.owned_publication_pending(pid));
+}
+
+/// E4: the typed live return exists only in another pid's view. O in the
+/// owned view still awaits its own publication, so the owned pid stays
+/// pending while the other pid is clear. Kills the view-filter drop.
+#[test]
+fn e4_owned_pending_live_return_in_other_view_only() {
+    let (_fixture, mut engine, _session, pid) = seed_route_provenance_setup();
+    let other = ProcessView::open(ProcessViewId(32), std::process::id()).unwrap();
+    let other_pid = other.pid();
+    assert_ne!(other_pid, pid, "the twin view belongs to another pid");
+    engine.views.push(other);
+    let mut twin = engine.modules[0].clone();
+    twin.scanned.view = ProcessViewId(32);
+    twin.scanned.interfaces = vec![provenance_interface("exact_standard")];
+    twin.scanned.tables[0].live_return = true;
+    engine.modules.push(twin);
+    assert!(
+        engine.modules[0]
+            .scanned
+            .tables
+            .iter()
+            .all(|table| !table.live_return),
+        "the owned view's module returns no table live"
+    );
+    assert!(engine.owned_publication_pending(pid));
+    assert!(
+        !engine.owned_publication_pending(other_pid),
+        "the view that saw the publication is clear"
+    );
+}
+
+/// E5: foreign publication. A's table targets O and a live return lands
+/// on B, a module of another object: neither proves O's publication, so
+/// O stays pending. Kills the object-filter drop (and `7e97d4efb`, whose
+/// slot-topology rule the foreign slot targeting O defeats).
+#[test]
+fn e5_owned_pending_foreign_live_return_targets_seed_object() {
+    let (_fixture, mut engine, _session, pid) = seed_route_provenance_setup();
+    let seed_object = engine.modules[0].object;
+    let mut foreign = engine.modules[0].clone();
+    foreign.object = PinnedObjectId(seed_object.0.wrapping_add(4242));
+    assert_ne!(foreign.object, seed_object);
+    foreign.scanned.interfaces = vec![provenance_interface("exact_standard")];
+    foreign.scanned.tables[0].live_return = true;
+    // A's table targets O: every entry of the live table names O.
+    while foreign.entry_objects.len() < foreign.scanned.tables.len() {
+        foreign.entry_objects.push(Vec::new());
+    }
+    foreign.entry_objects[0] = vec![seed_object; foreign.scanned.tables[0].entries.len()];
+    engine.modules.push(foreign);
+    // The foreign table's slot targets O, like a cross-object publication.
+    let offset = engine.plan.slots[0].file_offset.wrapping_add(0x1000);
+    let mut slot = provenance_static_slot(&engine, offset);
+    slot.module_ids = Vec::new();
+    engine.plan.slots.push(slot);
+    assert!(
+        engine.modules[0]
+            .scanned
+            .tables
+            .iter()
+            .all(|table| !table.live_return),
+        "the seed object's own module returns no table live"
+    );
+    assert!(engine.owned_publication_pending(pid));
+}
+
+/// E6: opaque-only live return (a vendor interface triple, no
+/// `exact_standard` name for the table). The table's publisher is still
+/// unproven, so the seed stays pending. Kills the opaque-check drop.
+#[test]
+fn e6_owned_pending_opaque_only_live_return() {
+    let (_fixture, mut engine, _session, pid) = seed_route_provenance_setup();
+    engine.modules[0].scanned.interfaces = vec![provenance_interface("other")];
+    engine.modules[0].scanned.tables[0].live_return = true;
+    assert!(
+        table_has_only_opaque_interfaces(0, &engine.modules[0].scanned.interfaces),
+        "the test's own triple is opaque through the production helper"
+    );
+    assert!(engine.owned_publication_pending(pid));
+}
+
+/// E7: O live-returned, then its slots retired. Once a publication
+/// happened, losing coverage later is the coverage-retired gap's report,
+/// not "publication pending": the seed stays clear. Kills the
+/// must-stay-attached mutant.
+#[test]
+fn e7_owned_pending_cleared_despite_retired_slots() {
+    let (_fixture, mut engine, _session, pid) = seed_route_provenance_setup();
+    let offset = engine.plan.slots[0].file_offset.wrapping_add(0x1000);
+    let slot = provenance_static_slot(&engine, offset);
+    engine.plan.slots.push(slot);
+    engine.modules[0].scanned.interfaces = vec![provenance_interface("exact_standard")];
+    engine.modules[0].scanned.tables[0].live_return = true;
+    engine.plan.deactivate((engine.plan.slots.len() - 1) as u32);
+    assert_eq!(
+        engine.plan.provisional_objects().count(),
+        1,
+        "retiring the static slot leaves the seed placed"
+    );
+    assert!(!engine.owned_publication_pending(pid));
+}
+
+/// E7b: a retired static slot with no live return. Retirement proves no
+/// publication, so the seed stays pending.
+#[test]
+fn e7b_owned_pending_retired_static_without_live_return() {
+    let (_fixture, mut engine, _session, pid) = seed_route_provenance_setup();
+    let offset = engine.plan.slots[0].file_offset.wrapping_add(0x1000);
+    let slot = provenance_static_slot(&engine, offset);
+    engine.plan.slots.push(slot);
+    engine.plan.deactivate((engine.plan.slots.len() - 1) as u32);
+    assert_eq!(
+        engine.plan.provisional_objects().count(),
+        1,
+        "retiring the static slot leaves the seed placed"
+    );
+    assert!(engine.owned_publication_pending(pid));
+}
+
+/// E8: the seed absorbed at its key. A table slot at the seed's own key
+/// ends the seed's pending state through the base exit (no live return
+/// is set, so only the absorption clears it).
+#[test]
+fn e8_owned_pending_seed_absorbed_at_key() {
+    let (_fixture, mut engine, _session, pid) = seed_route_provenance_setup();
+    assert_eq!(
+        engine.plan.slots.len(),
+        1,
+        "the setup admits only the seed slot"
+    );
+    let seed = engine.plan.slots[0].clone();
+    // A table slot arrives at the seed's own key, then the seed retires
+    // into it: the rebuild's absorption, minus the rebuild.
+    let mut absorbed = provenance_static_slot(&engine, seed.file_offset);
+    absorbed.object = seed.object;
+    engine.plan.slots.push(absorbed);
+    engine.plan.deactivate(seed.index);
+    assert_eq!(
+        engine.plan.provisional_objects().count(),
+        0,
+        "the seed is absorbed at its key"
+    );
+    assert_eq!(engine.plan.slots.len(), 2, "both slots stay visible");
+    assert!(
+        engine.modules.iter().all(|module| module
+            .scanned
+            .tables
+            .iter()
+            .all(|table| !table.live_return)),
+        "no live return may mask the absorption exit"
+    );
+    assert!(!engine.owned_publication_pending(pid));
+}
+
+/// E9: the `pending_loader_scans` branch is unchanged. A production
+/// RT_ADD plants a scan for the owned view and seeds the provider it
+/// binds (probe: seeds 0 -> 1, scans 0 -> 1, modules 0 -> 1). Engine A
+/// retires the seed through production retirement, so the scan alone
+/// holds pending; engine B drains the scan, which closes the scan exit
+/// while the seed exit holds undisturbed.
+#[test]
+fn e9_owned_pending_loader_scan_branch_unchanged() {
+    // Engine A: the scan alone holds pending once the seed retires.
+    let (_fixture, mut engine, _context, mut add, mut session) = armed_seed_route(2);
+    let pid = engine.views[0].pid();
+    let mut pending_views = PendingViewRetirements::new();
+    engine.update_counter_snapshot(&session).unwrap();
+    add.announced_count = 1;
+    engine
+        .dispatch_discovery_record(
+            QueuedDiscoveryRecord {
+                record: add,
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            },
+            &mut session,
+            &mut true,
+            &mut pending_views,
+            &mut BTreeSet::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+    assert_eq!(engine.pending_loader_scans.len(), 1);
+    assert_eq!(
+        engine.plan.provisional_objects().count(),
+        1,
+        "the binding scan seeds the provider"
+    );
+    assert!(engine.owned_publication_pending(pid));
+    assert_eq!(
+        engine.plan.slots.len(),
+        1,
+        "the scan admits only the seed slot"
+    );
+    engine.plan.deactivate(0);
+    assert_eq!(
+        engine.plan.provisional_objects().count(),
+        0,
+        "retirement closes the seed exit"
+    );
+    assert_eq!(engine.pending_loader_scans.len(), 1);
+    assert!(
+        engine.owned_publication_pending(pid),
+        "the scan alone holds pending"
+    );
+    // Engine B: draining the scan closes only the scan exit.
+    let (_fixture, mut engine, _context, mut add, mut session) = armed_seed_route(2);
+    let pid = engine.views[0].pid();
+    let mut pending_views = PendingViewRetirements::new();
+    engine.update_counter_snapshot(&session).unwrap();
+    add.announced_count = 1;
+    engine
+        .dispatch_discovery_record(
+            QueuedDiscoveryRecord {
+                record: add,
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            },
+            &mut session,
+            &mut true,
+            &mut pending_views,
+            &mut BTreeSet::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+    let mut consistent = add;
+    consistent.announced_count = 0;
+    session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(consistent)))].into();
+    engine.frame_work_budget_ns = 0;
+    engine.drain_discovery_from(&mut session).unwrap();
+    assert_eq!(
+        engine.pending_loader_scans.len(),
+        1,
+        "an empty budget leaves the scan pending"
+    );
+    assert!(engine.owned_publication_pending(pid));
+    engine.frame_work_budget_ns = u64::MAX;
+    engine.drain_discovery_from(&mut session).unwrap();
+    assert!(engine.pending_loader_scans.is_empty());
+    assert_eq!(
+        engine.plan.provisional_objects().count(),
+        1,
+        "the seed exit is undisturbed by the drain"
+    );
+    assert!(
+        engine.owned_publication_pending(pid),
+        "the seed holds after the scan closes"
+    );
+}
+
+/// An NSS-shaped gcc fixture: `C_GetFunctionList` tail-calls
+/// `NSC_GetFunctionList`, the static v2.40 table's ordinal 0 points to
+/// `NSC_GetFunctionList`, and a `"PKCS 11"` interface triple names the
+/// table (the standard name, so the triple decodes `exact_standard`).
+fn loaded_twin_provider() -> (
+    LoadedSeedProvider,
+    ProcessView,
+    ScannedModule,
+    PinnedObjects,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("twin-provider.so");
+    let source = dir.path().join("twin-provider.c");
+    let runner_source = dir.path().join("twin-runner.c");
+    let runner = dir.path().join("twin-runner");
+    std::fs::write(
+        &source,
+        r#"
+#include <stddef.h>
+int NSC_GetFunctionList(void **out);
+static struct {
+    unsigned char version[2];
+    void *functions[68];
+} twin_table __attribute__((used)) = {
+    {2,40}, {[0] = (void *)NSC_GetFunctionList}
+};
+static struct {
+    const char *name;
+    void *table;
+    unsigned long flags;
+} twin_interface __attribute__((used)) = {"PKCS 11", &twin_table, 0};
+__attribute__((visibility("default"), noinline))
+int NSC_GetFunctionList(void **out) {
+    if (out != NULL) *out = &twin_table;
+    return 0;
+}
+__attribute__((visibility("default"), noinline))
+int C_GetFunctionList(void **out) {
+    return NSC_GetFunctionList(out);
+}
+__attribute__((visibility("default"), noinline))
+int C_GetInterfaceList(void *out, unsigned long *count) {
+    if (out != NULL) *(void **)out = NULL;
+    if (count != NULL) *count = 0;
+    return 0;
+}
+__attribute__((visibility("default"), noinline))
+int C_GetInterface(const char *name, void *version, void **out, unsigned long flags) {
+    (void)name;
+    (void)version;
+    (void)flags;
+    if (out != NULL) *out = &twin_interface;
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    assert!(
+        std::process::Command::new("gcc")
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(&library)
+            .arg(&source)
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::fs::write(
+        &runner_source,
+        r#"
+#include <dlfcn.h>
+#include <stdio.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    if (argc != 2 && argc != 3) return 2;
+    void *handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+    if (handle == NULL) return 3;
+    if (argc == 3) {
+        FILE *ready = fopen(argv[2], "w");
+        if (ready == NULL) return 4;
+        if (fputs("READY\n", ready) < 0 || fclose(ready) != 0) return 4;
+    }
+    for (;;) pause();
+    dlclose(handle);
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    assert!(
+        std::process::Command::new("gcc")
+            .arg("-o")
+            .arg(&runner)
+            .arg(&runner_source)
+            .arg("-ldl")
+            .status()
+            .unwrap()
+            .success()
+    );
+    let child = std::process::Command::new(&runner)
+        .arg(&library)
+        .die_with_parent()
+        .spawn()
+        .unwrap();
+    let fixture = LoadedSeedProvider {
+        child,
+        peers: Vec::new(),
+        _dir: dir,
+    };
+    let view = ProcessView::open(ProcessViewId(0), fixture.child.id()).unwrap();
+    let mut mapped = None;
+    for _ in 0..200 {
+        let maps =
+            parse_maps(&std::fs::read(format!("/proc/{}/maps", fixture.child.id())).unwrap())
+                .unwrap();
+        let map_index = MapIndex::new(&maps).expect("the loaded child maps snapshot is valid");
+        mapped = maps
+            .iter()
+            .find_map(|mapping| match map_index.resolve(mapping.start) {
+                Resolved::File {
+                    path: MappedPath::Usable(path),
+                    ..
+                } if path == library => Some((mapping.clone(), path)),
+                _ => None,
+            });
+        if mapped.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let (mapping, mapped_path) = mapped.expect("the loaded twin provider is mapped");
+    let mut exec_mapped = false;
+    for _ in 0..500 {
+        let maps = std::fs::read_to_string(format!("/proc/{}/maps", fixture.child.id())).unwrap();
+        if maps_have_executable_image(&maps, &library) {
+            exec_mapped = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(exec_mapped, "the loaded twin provider is executable-mapped");
+    let module = mapped_object(&view, &mapping, &mapped_path);
+    let pins = pin_test_module(&view, &module);
+    (fixture, view, module, pins)
+}
+
+/// Scenario twin: the NSS trampoline's paired function-list returns —
+/// `C_GetFunctionList` tail-calling `NSC_GetFunctionList`, both returning
+/// the same table — dispatched through production dispatch. Pending
+/// before the returns, published after.
+#[test]
+fn nss_trampoline_twin_pending_until_paired_returns_dispatched() {
+    let (fixture, view, mut module, pins) = loaded_twin_provider();
+    let pid = view.pid();
+    module.exports = vec![
+        "C_GetFunctionList".into(),
+        "NSC_GetFunctionList".into(),
+        "C_GetInterfaceList".into(),
+        "C_GetInterface".into(),
+    ];
+    let mut engine = Engine::empty();
+    engine.scope = Scope::Pid(pid);
+    engine.next_view_id = 1;
+    engine.views.push(view);
+    let candidate = engine
+        .live_candidate(pins, vec![module], Vec::new())
+        .unwrap();
+    let mut session = ScriptedSession::default();
+    session.dynamic_attach_reports_added = true;
+    let mut additions_allowed = true;
+    let outcome = engine
+        .apply_candidate(&mut session, candidate, &mut additions_allowed, false, &[])
+        .unwrap();
+    assert!(outcome.accepted());
+    engine
+        .arm_loader_or_partial(
+            0,
+            &mut session,
+            &mut additions_allowed,
+            &mut PendingViewRetirements::new(),
+        )
+        .unwrap();
+    assert!(additions_allowed);
+    engine.attach_initial_exports(
+        &mut session,
+        &mut true,
+        &mut PendingViewRetirements::new(),
+        &mut PauseClosure::new(true),
+    );
+    // Function-list returns travel `process_export_record` (attributed by
+    // pid and symbol through the retained view), never the selection
+    // bindings, which are the interface path's only.
+    let hooks = HookRegistry::builtin();
+    let c_id = hooks.id("C_GetFunctionList").unwrap();
+    let nsc_id = hooks.id("NSC_GetFunctionList").unwrap();
+    // Seed via a production RT_ADD scan plus drain, as in the E-setup:
+    // the route and the export attach place no seed by themselves.
+    session.counters.loader_hits = 2;
+    let context = engine.loader_registry.ids_for_view(ProcessViewId(0))[0];
+    let spec = engine
+        .loader_registry
+        .context(context)
+        .unwrap()
+        .spec
+        .clone();
+    let loader_mapping = spec.mapping.as_ref().unwrap();
+    let mut scan = loader_record_for(context, pid);
+    scan.table_ptr = loader_mapping.start + (spec.hook.file_offset - loader_mapping.file_offset);
+    scan.hook_ts_ns = engine.views[0].admitted_ns();
+    engine.update_counter_snapshot(&session).unwrap();
+    scan.announced_count = 1;
+    engine
+        .dispatch_discovery_record(
+            QueuedDiscoveryRecord {
+                record: scan,
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            },
+            &mut session,
+            &mut true,
+            &mut PendingViewRetirements::new(),
+            &mut BTreeSet::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+    assert_eq!(
+        engine.plan.provisional_objects().count(),
+        1,
+        "the binding scan seeds the twin provider"
+    );
+    let mut consistent = scan;
+    consistent.announced_count = 0;
+    session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(consistent)))].into();
+    engine.frame_work_budget_ns = u64::MAX;
+    engine.drain_discovery_from(&mut session).unwrap();
+    assert!(
+        engine.pending_loader_scans.is_empty(),
+        "the drain retires the deferred scan"
+    );
+    assert!(
+        engine.owned_publication_pending(pid),
+        "the seed is pending before the paired returns"
+    );
+    let provider = engine.pinned.summary(engine.modules[0].object).unwrap();
+    let file = engine.pinned.file_for(engine.modules[0].object).unwrap();
+    let snapshot = ElfSnapshot::read(file).unwrap();
+    let table_offset = snapshot
+        .defined_symbol("twin_table")
+        .unwrap()
+        .unwrap()
+        .file_offset;
+    let nsc_offset = snapshot
+        .defined_symbol("NSC_GetFunctionList")
+        .unwrap()
+        .unwrap()
+        .file_offset;
+    let maps = parse_maps(&std::fs::read(format!("/proc/{}/maps", pid)).unwrap()).unwrap();
+    let slide = |offset: u64| {
+        let mapping = maps
+            .iter()
+            .find(|mapping| {
+                ObjectKey::of(mapping) == provider.key
+                    && offset
+                        .checked_sub(mapping.file_offset)
+                        .is_some_and(|delta| delta < mapping.end - mapping.start)
+            })
+            .unwrap();
+        mapping.start + offset - mapping.file_offset
+    };
+    let table_address = slide(table_offset);
+    let nsc_address = slide(nsc_offset);
+    // The trampoline double return: both getters return the same table.
+    for symbol_id in [c_id, nsc_id] {
+        let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
+        record.kind = DISCOVERY_KIND_FUNCTION_LIST_RETURN;
+        record.symbol_id = symbol_id;
+        record.pid_tgid = u64::from(pid) << 32;
+        record.table_ptr = table_address;
+        record.version_major = 2;
+        record.version_minor = 40;
+        record.pointers_attempted = 68;
+        record.completed_prefix = 68;
+        record.usable_n = 68;
+        record.pointers[0] = nsc_address;
+        assert!(
+            valid_discovery_record(&record),
+            "the paired return carries a real address"
+        );
+        let outcome = engine
+            .dispatch_discovery_record(
+                QueuedDiscoveryRecord {
+                    record,
+                    terminal_owner: None,
+                    terminal_exports: Vec::new(),
+                },
+                &mut session,
+                &mut true,
+                &mut PendingViewRetirements::new(),
+                &mut BTreeSet::new(),
+                &mut Vec::new(),
+            )
+            .unwrap();
+        assert_eq!(outcome, DiscoveryRecordOutcome::applied(true, true));
+    }
+    let published = engine
+        .modules
+        .iter()
+        .find_map(|module| {
+            module
+                .scanned
+                .tables
+                .iter()
+                .position(|table| table.address == table_address && table.live_return)
+                .map(|index| (&module.scanned, index))
+        })
+        .expect("the paired returns publish the table live");
+    assert_eq!(published.0.tables[published.1].version, (2, 40));
+    assert_eq!(
+        published.0.tables[published.1].entries[0].file_offset, nsc_offset,
+        "ordinal 0 points to NSC_GetFunctionList"
+    );
+    assert!(
+        !table_has_only_opaque_interfaces(published.1, &published.0.interfaces),
+        "the \"PKCS 11\" triple types the table through production decode"
+    );
+    assert!(
+        !engine.owned_publication_pending(pid),
+        "the paired returns end the pending state"
+    );
+    drop(fixture);
+}
 fn attached_selection_route() -> (
     LoadedSeedProvider,
     Engine,
@@ -108531,7 +109326,7 @@ const CUSTODY_RECEIVING_CTORS: [(&str, &str, usize, &str); 2] = [
     (
         "SystemScopeChildGuard::new",
         "src/discovery/engine_tests.rs",
-        55039,
+        55834,
         "fn new(child: std::process::Child)",
     ),
     (
@@ -108822,7 +109617,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     // all match, and rows and bare occurrences correspond exactly.
     // A shift, a same-line sibling, or a retarget fails loudly; it
     // never blesses a neighboring spawn.
-    const EXEMPT: [(&str, usize, usize, &str, &str, &str); 29] = [
+    const EXEMPT: [(&str, usize, usize, &str, &str, &str); 30] = [
         (
             "src/discovery/engine_tests.rs",
             13155,
@@ -108833,7 +109628,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            46334,
+            47129,
             17,
             "std::process::Command::new(sleep)",
             "parked_sleep_has_a_stable_full_census",
@@ -108841,7 +109636,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            115421,
+            116224,
             22,
             "std::process::Command::new(sh)",
             "owned_tree_watch_exec_restarts_the_backoff_streak",
@@ -108881,7 +109676,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            31143,
+            31938,
             17,
             "std::process::Command::new(&runner)",
             "exit_loader_subject",
@@ -108889,7 +109684,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            26928,
+            27723,
             21,
             "std::process::Command::new(self.dir.path().join(\"tabled-runner\"))",
             "spawn_peer_library",
@@ -108897,7 +109692,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            27000,
+            27795,
             17,
             "std::process::Command::new(&runner)",
             "loaded_tabled_provider",
@@ -109041,7 +109836,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            69810,
+            70605,
             9,
             "std::process::Command::new(sleep)",
             "peer_census_alignment_respawns_a_mismatched_peer",
@@ -109049,11 +109844,19 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            33267,
+            34062,
             17,
             "std::process::Command::new(sleep)",
             "newcomer_dead_and_live_arrive_together_dead_silent_live_admitted",
             "map-collect into ChildrenGuard (Drop kills+reaps); mid-collect spawn-failure stranding is die_with_parent-bounded",
+        ),
+        (
+            "src/discovery/engine_tests.rs",
+            21548,
+            17,
+            "std::process::Command::new(&runner)",
+            "loaded_twin_provider",
+            "moved into LoadedSeedProvider (Drop kills+waits); only infallible moves between",
         ),
     ];
     // Ownership rows (file, line, column, token, enclosing fn,
@@ -109064,7 +109867,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     const TRANSFER: [(&str, usize, usize, &str, &str, &str); 7] = [
         (
             "src/discovery/engine_tests.rs",
-            23688,
+            24483,
             19,
             "forget:self",
             "into_inner",
@@ -109072,7 +109875,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            35488,
+            36283,
             19,
             "forget:child",
             "fd_inheritor_dies_with_spawning_thread",
@@ -109080,7 +109883,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40313,
+            41108,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_keeping_a_grouped_slot_deactivates_it",
@@ -109088,7 +109891,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40418,
+            41213,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_closes_over_the_disturbed_group_only",
@@ -109096,7 +109899,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40507,
+            41302,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_retiring_nothing_keeps_every_grouped_slot",
@@ -109104,7 +109907,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            47437,
+            48232,
             19,
             "swap:&mut survivor",
             "a_foreign_exit_during_arming_requests_the_newcomer_it_left_unarmed",
@@ -109112,7 +109915,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            58381,
+            59176,
             23,
             "manuallydrop:first",
             "review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan",
@@ -109209,40 +110012,40 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     // conversion (bare→guarded moves one unit from the exemption list
     // to the guarded count).
     assert_eq!(guarded_total, 258, "guarded constructor occurrences");
-    assert_eq!(other, 53, "Other (allowlisted literal) occurrences");
+    assert_eq!(other, 55, "Other (allowlisted literal) occurrences");
     assert_eq!(waited, 4, "inline-waited occurrences");
     assert_eq!(
         received,
         [
-            ("src/discovery/engine_tests.rs".to_string(), 23831),
-            ("src/discovery/engine_tests.rs".to_string(), 34900),
-            ("src/discovery/engine_tests.rs".to_string(), 34918),
-            ("src/discovery/engine_tests.rs".to_string(), 82741),
-            ("src/discovery/engine_tests.rs".to_string(), 83214),
-            ("src/discovery/engine_tests.rs".to_string(), 83305),
-            ("src/discovery/engine_tests.rs".to_string(), 83485),
-            ("src/discovery/engine_tests.rs".to_string(), 83808),
-            ("src/discovery/engine_tests.rs".to_string(), 83842),
-            ("src/discovery/engine_tests.rs".to_string(), 84197),
-            ("src/discovery/engine_tests.rs".to_string(), 84509),
-            ("src/discovery/engine_tests.rs".to_string(), 84595),
-            ("src/discovery/engine_tests.rs".to_string(), 84669),
-            ("src/discovery/engine_tests.rs".to_string(), 84703),
-            ("src/discovery/engine_tests.rs".to_string(), 84834),
-            ("src/discovery/engine_tests.rs".to_string(), 85528),
-            ("src/discovery/engine_tests.rs".to_string(), 85882),
-            ("src/discovery/engine_tests.rs".to_string(), 86475),
-            ("src/discovery/engine_tests.rs".to_string(), 86731),
-            ("src/discovery/engine_tests.rs".to_string(), 87283),
-            ("src/discovery/engine_tests.rs".to_string(), 87974),
-            ("src/discovery/engine_tests.rs".to_string(), 89128),
+            ("src/discovery/engine_tests.rs".to_string(), 24626),
+            ("src/discovery/engine_tests.rs".to_string(), 35695),
+            ("src/discovery/engine_tests.rs".to_string(), 35713),
+            ("src/discovery/engine_tests.rs".to_string(), 83536),
+            ("src/discovery/engine_tests.rs".to_string(), 84009),
+            ("src/discovery/engine_tests.rs".to_string(), 84100),
+            ("src/discovery/engine_tests.rs".to_string(), 84280),
+            ("src/discovery/engine_tests.rs".to_string(), 84603),
+            ("src/discovery/engine_tests.rs".to_string(), 84637),
+            ("src/discovery/engine_tests.rs".to_string(), 84992),
+            ("src/discovery/engine_tests.rs".to_string(), 85304),
+            ("src/discovery/engine_tests.rs".to_string(), 85390),
+            ("src/discovery/engine_tests.rs".to_string(), 85464),
+            ("src/discovery/engine_tests.rs".to_string(), 85498),
+            ("src/discovery/engine_tests.rs".to_string(), 85629),
+            ("src/discovery/engine_tests.rs".to_string(), 86323),
+            ("src/discovery/engine_tests.rs".to_string(), 86677),
+            ("src/discovery/engine_tests.rs".to_string(), 87270),
+            ("src/discovery/engine_tests.rs".to_string(), 87526),
+            ("src/discovery/engine_tests.rs".to_string(), 88078),
+            ("src/discovery/engine_tests.rs".to_string(), 88769),
+            ("src/discovery/engine_tests.rs".to_string(), 89923),
         ],
         "unexpected received-transfer set: {received:?}"
     );
     // Exactly one release definition exists, at its pinned site.
     assert_eq!(
         transfer_defs,
-        [("src/discovery/engine_tests.rs".to_string(), 23683)],
+        [("src/discovery/engine_tests.rs".to_string(), 24478)],
         "unexpected release-definition set: {transfer_defs:?}"
     );
     // Each allowlisted constructor is defined where its entry says.
@@ -109266,10 +110069,10 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     assert_eq!(
         splits,
         [
-            ("src/discovery/engine_tests.rs".to_string(), 23302),
-            ("src/discovery/engine_tests.rs".to_string(), 23313),
-            ("src/discovery/engine_tests.rs".to_string(), 23663),
-            ("src/discovery/engine_tests.rs".to_string(), 61683),
+            ("src/discovery/engine_tests.rs".to_string(), 24097),
+            ("src/discovery/engine_tests.rs".to_string(), 24108),
+            ("src/discovery/engine_tests.rs".to_string(), 24458),
+            ("src/discovery/engine_tests.rs".to_string(), 62478),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 104),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 378),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 878),
@@ -109287,19 +110090,19 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
     // Per-split custody needles: (file, split line, guard statement
     // that must appear within `window` lines below, dangerous ops
     // that must not appear between the split and the guard).
-    // Pure builders (22934, trace:104, wl:1986) construct no `Child`,
+    // Pure builders (23729, trace:104, wl:1986) construct no `Child`,
     // so they carry no needle; their spawn halves do.
     const SPLIT_GUARDS: [(&str, usize, &str, usize, &[&str]); 5] = [
         (
             "src/discovery/engine_tests.rs",
-            23313,
+            24108,
             "child: Some(child),",
             12,
             &[],
         ),
         (
             "src/discovery/engine_tests.rs",
-            23663,
+            24458,
             "child: Some(child),",
             6,
             &[],

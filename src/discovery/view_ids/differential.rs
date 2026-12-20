@@ -309,7 +309,7 @@ fn differential_reuse_skips_held_and_keeps_order() {
 }
 
 /// The real holdback vector (`carried_fix2_release_holds_only_named_ids`,
-/// `engine_tests.rs:123085-123169`): modules are assigned with the named
+/// `engine_tests.rs:123888-123972`): modules are assigned with the named
 /// set still empty, so the first release exercises the lazy rebuild;
 /// the carrier rebuild then frees the ID, and a rowless release
 /// recycles at once.
@@ -335,7 +335,7 @@ fn differential_lazy_holdback_carrier_rebuild_and_rowless_recycle() {
 }
 
 /// A named release on already-maintained state holds too, and a second
-/// one joins it (`engine_tests.rs:123194-123232`).
+/// one joins it (`engine_tests.rs:123997-124035`).
 #[test]
 fn differential_maintained_state_named_releases_hold() {
     run_trace(&[
@@ -350,7 +350,7 @@ fn differential_maintained_state_named_releases_hold() {
 
 /// A rowless release consults nothing: with no rows, no verdict can
 /// hold anything even when the named set carries a stale entry
-/// (`engine_tests.rs:123233-123246`).
+/// (`engine_tests.rs:124036-124049`).
 #[test]
 fn differential_rowless_release_ignores_stale_named() {
     run_trace(&[

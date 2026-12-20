@@ -187,36 +187,12 @@ impl AttachPlan {
         rebuilt
     }
 
-    /// Provider objects attached only through a count-only
-    /// `C_GetFunctionList` seed: their function table is not published yet.
+    /// Provider objects with a live count-only `C_GetFunctionList`
+    /// seed: seeds whose key has not acquired table authority. Reads
+    /// the seed map only; whether the object also has published table
+    /// slots is a separate question for the caller.
     pub(crate) fn provisional_objects(&self) -> impl Iterator<Item = PinnedObjectId> + '_ {
         self.provisional_get_function_list.values().copied()
-    }
-
-    /// Whether `object` is attached to this plan only through count-only
-    /// `C_GetFunctionList` seed slots: no published table slot names it.
-    /// A seed that survives beside published table slots is the export's
-    /// own count-only endpoint row (a factory export outside every table,
-    /// such as NSS softokn's dispatch trampoline, never gains a table
-    /// slot at its key), not pending publication. Retired table slots
-    /// still prove publication: their coverage loss is the retirement
-    /// gap's story, never an unpublished table.
-    pub(crate) fn object_attached_only_through_seeds(&self, object: PinnedObjectId) -> bool {
-        let mut saw_seed = false;
-        for slot in &self.slots {
-            if slot.object != object {
-                continue;
-            }
-            if self
-                .provisional_get_function_list
-                .contains_key(&AttachKey::of(slot))
-            {
-                saw_seed = true;
-            } else {
-                return false;
-            }
-        }
-        saw_seed
     }
 
     pub(crate) fn add_provisional_get_function_list(

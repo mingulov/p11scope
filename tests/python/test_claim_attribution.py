@@ -12,6 +12,7 @@ probes and notes-pending twins below.
 """
 import copy
 import json
+import os
 import re
 import runpy
 import shutil
@@ -182,13 +183,50 @@ class ClaimAttribution(unittest.TestCase):
         data = self._mutated_table(mutate)
         self._fails_with(data, "duplicated unit")
 
-    # Fixture SHAs must be fetched by every clone that runs this suite:
-    # unpushed lane branches resolve locally but read as "unknown commit"
-    # in CI. Both pins below ride pushed preserved lane branches;
-    # neither is an ancestor of TIP.
-    OFFLINE_SHA = "7aa0d0de67877f13d2988186655251861ad73b81"
-    LANE_SHA = "9cc5662b071e"
+    # The off-line citation is a lane copy of LANE_TWIN made at test time:
+    # same tree and parent, so the same patch-id, but a different commit
+    # that is no ancestor of TIP. Fixture SHAs of pushed lane branches
+    # read as "unknown commit" in clones that lack those branches (and
+    # the branches were not kept), so the copy lives in a throwaway
+    # object directory layered over the clone's own objects.
     LANE_TWIN = "eff962346e6a0959885786c89697eea56e6b7eac"
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        common = subprocess.run(
+            ["git", "rev-parse", "--git-common-dir"], capture_output=True,
+            text=True, cwd=ROOT, check=True).stdout.strip()
+        common = str((ROOT / common).resolve())
+        cls._scratch = tempfile.mkdtemp(prefix="claim-attr-objects-")
+        cls._saved_env = {key: os.environ.get(key) for key in (
+            "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES")}
+        os.environ["GIT_OBJECT_DIRECTORY"] = cls._scratch
+        os.environ["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = str(
+            Path(common) / "objects")
+        ident = {"GIT_AUTHOR_NAME": "lane", "GIT_AUTHOR_EMAIL": "lane@example.invalid",
+                 "GIT_COMMITTER_NAME": "lane", "GIT_COMMITTER_EMAIL": "lane@example.invalid"}
+        tree = subprocess.run(
+            ["git", "rev-parse", f"{cls.LANE_TWIN}^{{tree}}"], capture_output=True,
+            text=True, cwd=ROOT, check=True).stdout.strip()
+        parent = subprocess.run(
+            ["git", "rev-parse", f"{cls.LANE_TWIN}^"], capture_output=True,
+            text=True, cwd=ROOT, check=True).stdout.strip()
+        cls.LANE_SHA = subprocess.run(
+            ["git", "commit-tree", tree, "-p", parent, "-m", "lane copy of the twin"],
+            capture_output=True, text=True, cwd=ROOT, check=True,
+            env={**os.environ, **ident}).stdout.strip()
+        cls.OFFLINE_SHA = cls.LANE_SHA
+
+    @classmethod
+    def tearDownClass(cls):
+        for key, value in cls._saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        shutil.rmtree(cls._scratch, True)
+        super().tearDownClass()
 
     def test_offline_sha_fails(self):
         def mutate(rows):

@@ -5072,6 +5072,78 @@ fn provisional_get_function_list_seed_is_count_only_without_table_evidence() {
     assert_eq!(plan.provisional_get_function_list.len(), 1);
 }
 
+/// A provider attached only through its count-only seed still owes its
+/// table: the owned-pause chain must stay armed through that window.
+/// Once any table slot names the object, the surviving seed is the
+/// export's own endpoint row, not pending publication (NSS softokn:
+/// `C_GetFunctionList` is a dispatch trampoline outside every table,
+/// so its seed key never gains a table slot).
+#[test]
+fn seed_alone_leaves_its_object_attached_only_through_seeds() {
+    let object = PinnedObjectId(7);
+    let mut plan = provisional_plan(object);
+    plan.add_provisional_get_function_list(ProvisionalGetFunctionList {
+        module: ModuleId(0),
+        object,
+        object_path: "/opt/p11.so".into(),
+        file_offset: 0x10,
+    })
+    .unwrap();
+    assert!(plan.object_attached_only_through_seeds(object));
+    assert!(!plan.object_attached_only_through_seeds(PinnedObjectId(8)));
+}
+
+#[test]
+fn published_table_slot_clears_the_seed_only_attachment() {
+    let object = PinnedObjectId(7);
+    let table = exact_slot(0, object, 0x20, 1, vec![ModuleId(0)]);
+    let mut plan = exact_plan(vec![table], vec![exact_module(0, object)]);
+    plan.add_provisional_get_function_list(ProvisionalGetFunctionList {
+        module: ModuleId(0),
+        object,
+        object_path: "/opt/p11.so".into(),
+        file_offset: 0x10,
+    })
+    .unwrap();
+    assert!(!plan.object_attached_only_through_seeds(object));
+}
+
+#[test]
+fn seed_only_attachment_is_per_object() {
+    let seeded = PinnedObjectId(7);
+    let published = PinnedObjectId(8);
+    let table = exact_slot(0, published, 0x20, 1, vec![ModuleId(1)]);
+    let mut plan = exact_plan(
+        vec![table],
+        vec![exact_module(0, seeded), exact_module(1, published)],
+    );
+    plan.add_provisional_get_function_list(ProvisionalGetFunctionList {
+        module: ModuleId(0),
+        object: seeded,
+        object_path: "/opt/p11.so".into(),
+        file_offset: 0x10,
+    })
+    .unwrap();
+    assert!(plan.object_attached_only_through_seeds(seeded));
+    assert!(!plan.object_attached_only_through_seeds(published));
+}
+
+#[test]
+fn retired_table_slot_still_proves_publication() {
+    let object = PinnedObjectId(7);
+    let table = exact_slot(0, object, 0x20, 1, vec![ModuleId(0)]);
+    let mut plan = exact_plan(vec![table], vec![exact_module(0, object)]);
+    plan.add_provisional_get_function_list(ProvisionalGetFunctionList {
+        module: ModuleId(0),
+        object,
+        object_path: "/opt/p11.so".into(),
+        file_offset: 0x10,
+    })
+    .unwrap();
+    plan.deactivate(0);
+    assert!(!plan.object_attached_only_through_seeds(object));
+}
+
 /// View-collapse fix8 F1: a provisional seed whose retired key
 /// cleared revivable reoccupies its old cell instead of burning a
 /// fresh one per retry. Without clearance, at a wrong position, or

@@ -11,7 +11,10 @@ impl Engine {
     /// table is not published (GT-4): a loader memory scan deferred at an
     /// RT_ADD hit, or a provider attached only through its count-only
     /// `C_GetFunctionList` seed while its table is unknown. The pause keeps
-    /// the child's epoch armed through exactly this window.
+    /// the child's epoch armed through exactly this window. A seed that
+    /// survives beside published table slots is the export's own endpoint
+    /// row, not pending publication
+    /// (`AttachPlan::object_attached_only_through_seeds`).
     pub(crate) fn owned_publication_pending(&self, pid: u32) -> bool {
         let views: BTreeSet<_> = self
             .views
@@ -34,7 +37,8 @@ impl Engine {
             .collect();
         self.plan
             .provisional_objects()
-            .any(|object| objects.contains(&object))
+            .filter(|object| objects.contains(object))
+            .any(|object| self.plan.object_attached_only_through_seeds(object))
     }
 
     /// Handed-back run-tree survivors measured at run end (run-lane only).

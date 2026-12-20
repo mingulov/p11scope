@@ -564,3 +564,38 @@ fn pqc_parameter_set_tail_accepts_kind_seven() {
         "kind 8 still refuses"
     );
 }
+
+#[test]
+fn arg7_guard_names_exactly_the_four_v3_rows() {
+    // Positives: the four allowlist-v3 argument-7 rows.
+    assert!(descriptor_takes_arg7_result(&pair_descriptor()));
+    assert!(descriptor_takes_arg7_result(&unwrap_descriptor()));
+    assert!(descriptor_takes_arg7_result(&encapsulate_descriptor()));
+    assert!(descriptor_takes_arg7_result(&decapsulate_descriptor()));
+    // A named action without 7 in result_args takes nothing.
+    for mut descriptor in [
+        pair_descriptor(),
+        unwrap_descriptor(),
+        encapsulate_descriptor(),
+        decapsulate_descriptor(),
+    ] {
+        descriptor.result_args = [6, N];
+        assert!(!descriptor_takes_arg7_result(&descriptor));
+    }
+    // Any other action takes nothing even when result_args names 7.
+    for action in [
+        OBJECT_ACTION_NONE,
+        OBJECT_ACTION_CREATE,
+        OBJECT_ACTION_DERIVE,
+        OBJECT_ACTION_FIND,
+        OBJECT_ACTION_MAX + 1,
+    ] {
+        let mut descriptor = unwrap_descriptor();
+        descriptor.action = action;
+        assert!(
+            !descriptor_takes_arg7_result(&descriptor),
+            "action {action} must not take arg 7"
+        );
+    }
+    assert!(!descriptor_takes_arg7_result(&create_descriptor()));
+}

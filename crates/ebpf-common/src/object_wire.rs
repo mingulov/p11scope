@@ -696,5 +696,21 @@ pub fn object_result_arg7_address(
     }
 }
 
+/// Whether a descriptor takes an argument-7 result: the pair, unwrap
+/// and KEM actions whose `result_args` name 7. The AAPCS64 X7 reader
+/// gates on this before touching the register (controller ruling
+/// 2026-12-20, allowlist-v3: X7 is argument 7's ABI location on
+/// AArch64 for exactly these rows). Deliberately duplicated from
+/// `object_result_arg7_address`'s guard rather than refactored out
+/// of it, so the SysV helper's compiled shape stays untouched.
+#[inline(always)]
+pub fn descriptor_takes_arg7_result(descriptor: &ObjectDescriptorWire) -> bool {
+    let named_seven = descriptor.action == OBJECT_ACTION_PAIR
+        || descriptor.action == OBJECT_ACTION_UNWRAP
+        || descriptor.action == OBJECT_ACTION_ENCAPSULATE
+        || descriptor.action == OBJECT_ACTION_DECAPSULATE;
+    named_seven && descriptor.result_args.contains(&7)
+}
+
 #[cfg(test)]
 mod tests;

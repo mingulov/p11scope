@@ -4022,6 +4022,69 @@ fn joint_machine_refused_image_production_binding_stays_s1_named() {
     );
 }
 
+/// F-B regression (nesting-66 lane, FAILING until the JK-19b contract
+/// decision lands): the same late production bind as above, but the
+/// bound process is the call's owner (exact ticket), not a foreign
+/// process. A BPF ticket is never reused, so the late exact bind
+/// disproves the shed-time "another caller" verdict: the shed-taint
+/// must lift and the image must enter Joint. Today the 16-batch grace
+/// expires first (binds are pass-gated, ~600-2600 ms after the shed)
+/// and the image stays S1 forever, so short-lived sequential callers
+/// (nest-verify-keysize drivers) lose all key rows. See the lane
+/// report for the full evidence chain; the remote agent owns the
+/// contract decision (lift on bind vs prompt binding).
+#[test]
+fn joint_machine_late_production_binding_lifts_shed_taint() {
+    let mut fixture = MachineScene::new(1);
+    fixture.prime(1);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let foreign = push_unbound_foreign_call(&mut fixture, 2, true);
+    fixture.scene.push(std::process::id(), 0, "C_SignInit", 3);
+    fixture.published_labeled("other-caller-refused", None);
+    // Expire the JK-19b lift window before the late production bind,
+    // exactly like the stays-S1 twin above.
+    for i in 0..24u64 {
+        fixture
+            .scene
+            .push(std::process::id(), 0, "C_SignInit", 100 + i);
+        fixture.published_labeled(&format!("grace-{i}"), None);
+    }
+    let caller = super::super::sem1_feed::admit_mapped(&mut fixture.scene.real, foreign.id());
+    super::super::sem1_feed::production_bind(
+        &mut fixture.scene.real,
+        caller,
+        foreign.id(),
+        FOREIGN,
+    );
+    fixture.scene.push(foreign.id(), 0, "C_SignInit", 4);
+    fixture.scene.push(foreign.id(), 0, "C_SignInit", 5);
+    fixture.published_labeled("late-binding", None);
+    let registry = fixture.scene.real.scene.coordinator.registry();
+    assert_eq!(
+        registry.joint_feeds(),
+        2,
+        "the late-bound owner gains a Joint feed"
+    );
+    assert!(
+        !registry.gaps().iter().any(|gap| gap.caller == Some(caller)
+            && gap.subject == crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT
+            && gap.reason == "joint_image_refused"),
+        "no refused-image row once the owner binds: {:?}",
+        registry.gaps()
+    );
+    assert!(
+        !fixture
+            .scene
+            .real
+            .scene
+            .coordinator
+            .joint_capture()
+            .adapter()
+            .image_tainted_for_test((FOREIGN.task_cookie, FOREIGN.exec_id)),
+        "the exact bind lifts the shed-taint"
+    );
+}
+
 /// JK-18 resolution at machine level: an own-cookie unrouted shed
 /// finalized before any binding is provisionally disposed, and the
 /// first finalize that sees the owner's binding disposes the match

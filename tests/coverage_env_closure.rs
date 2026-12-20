@@ -11,15 +11,17 @@
 //! root as cwd, so re-exec'd test helpers, the cold-start observer runs
 //! and the journal build-script probe littered the checkout and tripped
 //! the `scopekit-elf` closure hygiene (`callers_inventory_closed`) in the
-//! coverage `rest` partition. The fix is one chained call per site,
-//! [`retain_coverage_profile`], which passes the variable through the
-//! scrub (a no-op outside coverage runs); this test pins every site.
+//! coverage `rest` partition. The fix swaps each site's `.env_clear()`
+//! for `.env_clear_keep_coverage()`, which clears identically and passes
+//! the variable through the scrub (a no-op outside coverage runs); this
+//! test pins every site. The swap keeps pinned files at their base size
+//! (`architecture/size-ratchet.toml` forbids growth past the base).
 //!
 //! The scan covers every Rust source under the workspace root except the
 //! build outputs (`target/`, `third-party/src/`), the version-control dir
 //! and `spike/` (asserted below to stay outside the workspace members,
 //! so its helpers never compile). Each `.env_clear()` call site must have
-//! a pin row: `Retain` (the chain restores the profile variable) or
+//! a pin row: `Retain` (the site clears with the keep-coverage swap) or
 //! `Foreign` (the spawned program is provably not instrumented: a system
 //! binary, a gcc-built C fixture, an interpreter, or a script whose
 //! nested builds cannot see coverage flags). An unpinned site, a pin
@@ -32,8 +34,8 @@ use std::path::{Path, PathBuf};
 /// The disposition a scrubbed spawn pin claims for its chain.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Disposition {
-    /// The spawned program is instrumented under coverage: the chain must
-    /// call `retain_coverage_profile` after `env_clear`.
+    /// The spawned program is instrumented under coverage: the site must
+    /// clear with `env_clear_keep_coverage`.
     Retain,
     /// The spawned program is never instrumented: the chain must not add
     /// coverage flags back (`RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`).
@@ -373,6 +375,18 @@ const PINS: &[Pin] = &[
         reason: "constructed but never spawned; asserts env shape only",
     },
     Pin {
+        file: "src/fixture_guard.rs",
+        func: "env_clear_keep_coverage",
+        disposition: Disposition::Foreign,
+        reason: "helper body: clears then restores the profile var itself; never spawns",
+    },
+    Pin {
+        file: "tests/support/coverage.rs",
+        func: "env_clear_keep_coverage",
+        disposition: Disposition::Foreign,
+        reason: "helper body: clears then restores the profile var itself; never spawns",
+    },
+    Pin {
         file: "tests/support/coverage.rs",
         func: "coverage_profile_passthrough_sets_only_the_variable",
         disposition: Disposition::Foreign,
@@ -692,12 +706,18 @@ fn rust_files(root: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// The 1-based line numbers holding an `.env_clear(` call in code.
+/// The 1-based line numbers holding an `.env_clear(` call in code. The
+/// keep-coverage swap (`.env_clear_keep_coverage(`) is a site of the same
+/// class: it matches on its own spelling, never as a bare clear (the bare
+/// needle needs the paren right after `clear`, so one line yields one site).
 fn scrub_sites(blanked: &str) -> Vec<usize> {
     blanked
         .lines()
         .enumerate()
-        .filter_map(|(number, line)| line.contains(".env_clear(").then_some(number + 1))
+        .filter_map(|(number, line)| {
+            (line.contains(".env_clear(") || line.contains(".env_clear_keep_coverage("))
+                .then_some(number + 1)
+        })
         .collect()
 }
 
@@ -707,14 +727,12 @@ fn scrub_sites(blanked: &str) -> Vec<usize> {
 /// comment-only blanked lines (string contents stay visible). Needles are
 /// spelled in fragments so this file never matches its own scan.
 struct ChainFacts {
-    has_retain: bool,
     adds_coverage_flags: bool,
     has_terminator: bool,
 }
 
 fn chain_facts(blanked_lines: &[&str], comment_lines: &[&str], site_line: usize) -> ChainFacts {
     let mut facts = ChainFacts {
-        has_retain: false,
         adds_coverage_flags: false,
         has_terminator: false,
     };
@@ -728,9 +746,6 @@ fn chain_facts(blanked_lines: &[&str], comment_lines: &[&str], site_line: usize)
     {
         if line.contains("Command::new") {
             break;
-        }
-        if line.contains("retain_coverage_profile") {
-            facts.has_retain = true;
         }
         let compact: String = comment.chars().filter(|c| !c.is_whitespace()).collect();
         if compact.contains(&rustflags) || compact.contains(&encoded) {
@@ -824,16 +839,18 @@ fn check_tree(root: &Path) -> Vec<String> {
             match pin.disposition {
                 Disposition::Retain => {
                     // The terminator proves the chain under check really
-                    // executes the instrumented child here (a retain call
-                    // on a chain that never spawns would pass vacuously).
+                    // executes the instrumented child here (a swap on a
+                    // chain that never spawns would pass vacuously).
                     if !facts.has_terminator {
                         failures.push(format!(
                             "{rel}:{site} ({func}): retain pin without a spawn/output/status in the chain window"
                         ));
                     }
-                    if !facts.has_retain {
+                    // The site line itself must carry the swap.
+                    let swapped = lines[site - 1].contains("env_clear_keep_coverage");
+                    if !swapped {
                         failures.push(format!(
-                            "{rel}:{site} ({}): {} loses LLVM_PROFILE_FILE; chain .retain_coverage_profile() after .env_clear() ({})",
+                            "{rel}:{site} ({}): {} loses LLVM_PROFILE_FILE; swap .env_clear() for .env_clear_keep_coverage() ({})",
                             func, pin.reason, rel
                         ));
                     }
@@ -874,9 +891,11 @@ fn every_scrubbed_spawn_is_classified_and_covered() {
 
 #[test]
 fn lexer_blanks_strings_comments_and_chars() {
-    let text = "fn f() {\n    let s = \".env_clear(\"; // .env_clear(\n    /* .env_clear( { */\n    let c = '{';\n    let r = r#\".env_clear(\"#;\n    real.env_clear();\n}\n";
+    let text = "fn f() {\n    let s = \".env_clear(\"; // .env_clear(\n    /* .env_clear( { */\n    let c = '{';\n    let r = r#\".env_clear(\"#;\n    real.env_clear();\n    keep.env_clear_keep_coverage();\n}\n";
     let blanked = blank_non_code(text);
-    assert_eq!(scrub_sites(&blanked), vec![6]);
+    // Both spellings are sites; the swap line counts once (the bare
+    // needle needs the paren right after `clear`).
+    assert_eq!(scrub_sites(&blanked), vec![6, 7]);
     assert_eq!(blanked.matches('{').count(), 1);
     assert_eq!(blanked.matches('}').count(), 1);
 }
@@ -938,7 +957,6 @@ fn chain_facts_reads_flag_strings_through_comments() {
     ]);
     assert!(facts.adds_coverage_flags);
     assert!(facts.has_terminator);
-    assert!(!facts.has_retain);
     // The encoded spelling counts too.
     let facts = chain_facts_for(&[
         "        .env_clear()",

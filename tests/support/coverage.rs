@@ -32,16 +32,21 @@ pub fn apply_coverage_profile<'cmd>(
     cmd
 }
 
-/// A `Command` extension restoring the coverage profile destination after
-/// [`Command::env_clear`] (see [`apply_coverage_profile`]). Chainable:
-/// `.env_clear().retain_coverage_profile()` keeps the one-line spawn shape
-/// at every instrumented-child site.
+/// A `Command` extension replacing [`Command::env_clear`] at
+/// instrumented-child sites (see [`apply_coverage_profile`]): it clears
+/// exactly like `env_clear`, then restores `LLVM_PROFILE_FILE` from the
+/// parent. Outside coverage runs (variable absent) it is exactly
+/// `env_clear`.
+///
+/// Mirror of `src/fixture_guard.rs` (integration tests cannot link that
+/// `cfg(test)` module). Keep the two bodies in sync.
 pub trait RetainCoverageProfile {
-    fn retain_coverage_profile(&mut self) -> &mut Self;
+    fn env_clear_keep_coverage(&mut self) -> &mut Self;
 }
 
 impl RetainCoverageProfile for Command {
-    fn retain_coverage_profile(&mut self) -> &mut Self {
+    fn env_clear_keep_coverage(&mut self) -> &mut Self {
+        self.env_clear();
         let profile = std::env::var_os("LLVM_PROFILE_FILE");
         apply_coverage_profile(self, profile.as_deref())
     }
@@ -49,7 +54,8 @@ impl RetainCoverageProfile for Command {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::apply_coverage_profile;
+    use std::process::Command;
 
     #[test]
     fn coverage_profile_passthrough_sets_only_the_variable() {

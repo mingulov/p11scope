@@ -426,7 +426,7 @@ impl Engine {
             } => {
                 batch.dispatch = Some(dispatch);
                 self.terminal_batch = Some(batch);
-                return Err(error);
+                Err(error)
             }
             TerminalRecordsDone::Suspended {
                 mut batch,
@@ -435,7 +435,7 @@ impl Engine {
             } => {
                 batch.dispatch = Some(dispatch);
                 self.terminal_batch = Some(batch);
-                return Ok(Some(changed));
+                Ok(Some(changed))
             }
             TerminalRecordsDone::Drained { changed } => {
                 if self.loader_registry.remove(owner).is_err() {
@@ -446,10 +446,10 @@ impl Engine {
                         "live loader retirement",
                         "a dispatched tombstoned loader context could not be removed",
                     );
-                    return Ok(Some(changed));
+                } else {
+                    self.terminal_journal = None;
                 }
-                self.terminal_journal = None;
-                return Ok(Some(changed));
+                Ok(Some(changed))
             }
         }
     }

@@ -63346,11 +63346,10 @@ fn order_ledger_eviction_pins_only_pids_an_undecided_record_names() {
     );
     let queued: Vec<u32> = [71_003, 71_004, 71_005]
         .into_iter()
-        .map(|pid| {
+        .inspect(|pid| {
             engine
                 .refresh_queue
-                .request(pid, None, false, None, &[], false, None);
-            pid
+                .request(*pid, None, false, None, &[], false, None);
         })
         .collect();
     let parent = std::os::unix::process::parent_id();
@@ -110135,7 +110134,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            115421,
+            116714,
             22,
             "std::process::Command::new(sh)",
             "owned_tree_watch_exec_restarts_the_backoff_streak",
@@ -110143,7 +110142,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/inventory_workload_tests.rs",
-            338,
+            339,
             17,
             "std::process::Command::new(sh)",
             "workload_fd_deadline_guard_terminates_an_acknowledged_descendant",
@@ -110151,7 +110150,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/inventory_workload_tests.rs",
-            901,
+            902,
             13,
             "std::process::Command::new(sleep)",
             "grow_native_owners_to_257",
@@ -110223,7 +110222,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/inventory_workload_tests.rs",
-            59,
+            60,
             17,
             "Command::new(std::env::current_exe().unwrap())",
             "run_workload_worker",
@@ -110335,7 +110334,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            69810,
+            71103,
             9,
             "std::process::Command::new(sleep)",
             "peer_census_alignment_respawns_a_mismatched_peer",

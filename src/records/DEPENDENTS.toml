@@ -19,6 +19,14 @@ features = []
 uses_default_features = true
 rename = ""
 [[dependents.edges]]
+name = "scopekit-procfs"
+kind = "normal"
+target = ""
+optional = false
+features = []
+uses_default_features = true
+rename = ""
+[[dependents.edges]]
 name = "p11scope"
 kind = "dev"
 target = ""

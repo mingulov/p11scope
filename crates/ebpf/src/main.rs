@@ -121,6 +121,10 @@ use p11scope_ebpf_common::object_wire::{
     OBJECT_GUARD_SCALAR_DERIVE, OBJECT_LAYOUT_ILP32, OBJECT_LAYOUT_LP64, ObjectCallWire,
     ObjectDescriptorWire, ObjectEventRecord, ObjectStart, object_result_arg7_address,
 };
+// Per-architecture result readers: the SysV stack-cell address helper
+// is x86-only, the arg-7 predicate gates only the aarch64 register arm.
+#[cfg(all(not(feature = "inventory-only"), bpf_target_arch = "aarch64"))]
+use p11scope_ebpf_common::object_wire::descriptor_takes_arg7_result;
 #[cfg_attr(feature = "inventory-only", allow(unused_imports))]
 use p11scope_ebpf_common::{
     ARG_NONE, CFG_FLAGS, COALESCED_NO_HELPER_RC, CallStart, CallStartSeed, DISCOVERY_BYTES,
@@ -3349,6 +3353,37 @@ aarch64_arg_register!(p11_aarch64_arg_register3, 3);
 aarch64_arg_register!(p11_aarch64_arg_register4, 4);
 aarch64_arg_register!(p11_aarch64_arg_register5, 5);
 aarch64_arg_register!(p11_aarch64_arg_register6, 6);
+aarch64_arg_register!(p11_aarch64_arg_register7, 7);
+
+/// The AAPCS64 arg-7 register (`x7`), for result retention only.
+/// Deliberately not an `arg_u64` case: arg 7 is a result pointer
+/// resolved by the retention readers (mirroring the SysV stack-cell
+/// readers), never a descriptor-requested fetched argument. Callers
+/// gate on `descriptor_takes_arg7_result` first and read only inside
+/// the final allowed branch (controller ruling 2026-12-20); no
+/// eager evaluation, no helper-argument passing.
+#[cfg(all(not(feature = "inventory-only"), bpf_target_arch = "aarch64"))]
+#[inline(always)]
+fn arg7_register_value(ctx: &ProbeContext) -> Option<u64> {
+    Some(unsafe { p11_aarch64_arg_register7(ctx.regs) })
+}
+
+/// Arg-7 result value for pair/unwrap retention on AAPCS64: the
+/// pointer arrives in `x7`. (SysV retains through the stack-cell
+/// read inlined in `object_entry_results`, unchanged from base.)
+/// A descriptor that does not take arg 7 refuses (`None`).
+#[cfg(all(not(feature = "inventory-only"), bpf_target_arch = "aarch64"))]
+#[inline(always)]
+fn result_arg7_value(
+    ctx: &ProbeContext,
+    row: &ObjectDescriptorWire,
+    _layout: LinuxLayout,
+) -> Option<u64> {
+    if !descriptor_takes_arg7_result(row) {
+        return None;
+    }
+    arg7_register_value(ctx)
+}
 
 #[cfg(bpf_target_arch = "aarch64")]
 #[inline(always)]
@@ -4181,16 +4216,23 @@ fn object_entry_results(
         let ptr = if arg == ARG_NONE {
             0
         } else if arg == 7 {
-            // Transient: reads SP+16 through the SysV address helper
-            // on both arches; N3b routes AArch64 through the guarded
-            // X7 accessor instead (controller ruling 2026-12-20).
+            // AArch64 reads X7 through the guarded accessor inside
+            // this branch (controller ruling 2026-12-20); SysV keeps
+            // its stack-cell read verbatim.
             #[cfg(bpf_target_arch = "aarch64")]
-            let rsp = regs_stack_pointer(ctx);
+            {
+                match result_arg7_value(ctx, row, layout) {
+                    Some(value) => value,
+                    None => return false,
+                }
+            }
             #[cfg(not(bpf_target_arch = "aarch64"))]
-            let rsp = unsafe { (*ctx.regs).rsp as u64 };
-            match object_result_arg7_address(row, rsp, layout) {
-                Some(addr) => read_word(addr, layout).ok().unwrap_or(0),
-                None => return false,
+            {
+                let rsp = unsafe { (*ctx.regs).rsp as u64 };
+                match object_result_arg7_address(row, rsp, layout) {
+                    Some(addr) => read_word(addr, layout).ok().unwrap_or(0),
+                    None => return false,
+                }
             }
         } else {
             arg_u64(ctx, arg, layout).ok().unwrap_or(0)

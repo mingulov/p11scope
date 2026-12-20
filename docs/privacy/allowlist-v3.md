@@ -239,6 +239,15 @@ carry no template authorization: template pointer/count scalars may
 bound span guards, but no template header or value is read. No other
 descriptor may request 7; indices 8 or higher remain forbidden.
 
+AArch64 source of argument 7 = X7 (controller ruling 2026-12-20;
+owner sign-off at v0.9): allowlist-v3 authorizes argument 7 of the
+listed signatures by meaning, and AAPCS64 places that argument in
+X7. Reading X7 for exactly the four rows above, through the
+dedicated guarded accessor evaluated lazily inside the final
+allowed branch, is the same field, not wider capture. Still
+forbidden: any general index-7 reader, indices 8/9, eager
+evaluation as a helper argument, any row not in the v3 matrix.
+
 ## Exact object descriptor combinations
 
 Unlisted combinations add no capture permission. Session argument 0 is the

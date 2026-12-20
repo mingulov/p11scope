@@ -57,18 +57,13 @@ pub(in crate::discovery::engine::inventory_coordinator) struct SessionFinalizerS
     /// Set at the first finalize that sees a binding: holding ends there.
     pub(super) bound_once: bool,
     /// Shed-tainted images eligible to lift their taint (JK-19b): maps
-    /// image (task cookie, exec id) to its first shed-taint stamp: the
-    /// finalize sequence (diagnostic order) and the pass count (grace
-    /// clock). An entry that binds/admits within grace lifts; expired
-    /// entries drop and stay refused. Bounded by distinct images; past
-    /// the cap new taints simply never lift (fail closed).
-    pub(super) taint_lift: BTreeMap<(u64, u64), (u64, u64)>,
-    /// Finalize sequence for lift stamp order. Monotonic per namespace.
-    pub(super) finalize_seq: u64,
-    /// Pass count at the last lift-grace expiry sweep: expiry is a pure
-    /// function of the pass clock, so the sweep runs once per pass
-    /// advance instead of on every finalize.
-    pub(super) taint_expiry_pass: u64,
+    /// image (task cookie, exec id) to the pass count of its first
+    /// shed-taint (the grace clock). The lift is event-driven: a
+    /// binding or admission of the exact image lifts it at once when
+    /// timely, and the pass advance drops expired entries, so no
+    /// finalize-time clock read exists. Bounded by distinct images;
+    /// past the cap new taints simply never lift (fail closed).
+    pub(super) taint_lift: BTreeMap<(u64, u64), u64>,
 }
 
 /// JK-19b grace: passes a shed-tainted image stays eligible to lift
@@ -185,8 +180,6 @@ impl SessionFinalizerState {
             pre_binding: PreBindingHold::new(),
             bound_once: false,
             taint_lift: BTreeMap::new(),
-            finalize_seq: 0,
-            taint_expiry_pass: 0,
         }
     }
 

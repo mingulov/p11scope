@@ -65,7 +65,7 @@ impl AdmissionStorage for SemanticBindingSet {
         self.admission_images.len()
     }
     fn insert_history(&mut self, caller: CallerId, history: SemanticAdmissionHistory) {
-        self.insert_admission_history(caller, history);
+        self.admission_images.insert(caller, history);
     }
     fn insert_binding(
         &mut self,

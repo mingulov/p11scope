@@ -4152,6 +4152,53 @@ fn joint_machine_bind_two_passes_after_shed_lifts_taint() {
     );
 }
 
+/// JK-19b stage 1 (F1 quiet-pass pin): the lift is judged at the
+/// binding event, not at the next finalize. A production bind two
+/// passes after the shed-taint lifts even when one more (quiet) pass
+/// advances before the first post-bind batch: measuring at the later
+/// finalize would compute a difference of three and wrongly expire a
+/// timely bind. Kills a finalize-time grace clock.
+#[test]
+fn joint_machine_timely_bind_then_quiet_pass_still_lifts_taint() {
+    let mut fixture = MachineScene::new(1);
+    fixture.prime(1);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let foreign = push_unbound_foreign_call(&mut fixture, 2, true);
+    fixture.scene.push(std::process::id(), 0, "C_SignInit", 3);
+    fixture.published_labeled("other-caller-refused", None);
+    advance_passes(&mut fixture, 2);
+    let caller = super::super::sem1_feed::admit_mapped(&mut fixture.scene.real, foreign.id());
+    super::super::sem1_feed::production_bind(
+        &mut fixture.scene.real,
+        caller,
+        foreign.id(),
+        FOREIGN,
+    );
+    // One quiet pass between the timely bind and the first post-bind
+    // batch: the lift must already have happened at the bind.
+    advance_passes(&mut fixture, 1);
+    fixture.scene.push(foreign.id(), 0, "C_SignInit", 4);
+    fixture.scene.push(foreign.id(), 0, "C_SignInit", 5);
+    fixture.published_labeled("late-binding", None);
+    let registry = fixture.scene.real.scene.coordinator.registry();
+    assert_eq!(
+        registry.joint_feeds(),
+        2,
+        "a bind two passes after its shed stays timely even when the next batch is quiet for one more pass"
+    );
+    assert!(
+        !fixture
+            .scene
+            .real
+            .scene
+            .coordinator
+            .joint_capture()
+            .adapter()
+            .image_tainted_for_test((FOREIGN.task_cookie, FOREIGN.exec_id)),
+        "the timely bind lifts before the quiet pass"
+    );
+}
+
 /// JK-19b stage 1 (U2, expiry edge): a production bind three passes
 /// after the shed-taint never lifts it — `passes - first_pass == 3`
 /// is expired. The image stays S1, named, and the existing bound feed

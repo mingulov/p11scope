@@ -477,7 +477,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.reconcile_count_eligibility(identity, &mut RecoveryWorkBudget::new());
         let native_callers = native.len();
         let pass = self.passes;
-        self.passes += 1;
+        self.advance_pass_clock();
         // The scan completed: hooks that drained before it are covered
         // (or pre-pass), so only later arrivals count as post-pass.
         // Hooks drained between this collection's end and this apply

@@ -1166,16 +1166,6 @@ pub(crate) struct SemanticBindingSet {
     /// A later Detailed exec cannot silently reuse the chosen scan-pinned
     /// incarnation merely because its executable pathname/inode stayed equal.
     admission_images: HashMap<CallerId, SemanticAdmissionHistory>,
-    /// (Domain, image cookie, image exec) to the callers whose
-    /// accepted-scan history names that image (D3 twin of `by_image`):
-    /// the JK-19b lift check probes this instead of scanning
-    /// `admission_images` once per tainted entry per finalize. Several
-    /// callers may share one image, so each key holds ALL its callers.
-    /// Histories are insert-once per caller (only the pending gap
-    /// mutates in place), so the index moves only on insert, fold
-    /// release, domain retire and capacity install; every path
-    /// maintains it.
-    admission_by_image: HashMap<(NativeDomainId, u64, u64), BTreeSet<CallerId>>,
     /// Negative-only tombstones of folded callers' images (see
     /// [`MAX_FOLDED_IMAGE_NEGATIVES`]).
     folded_images: HashSet<(NativeDomainId, u64)>,
@@ -1280,7 +1270,6 @@ impl SemanticBindingSet {
             #[cfg(test)]
             refresh_find_visits: 0,
             admission_images: HashMap::new(),
-            admission_by_image: HashMap::new(),
             folded_images: HashSet::new(),
             folded_saturated_domains: HashSet::new(),
             #[cfg(test)]
@@ -1331,7 +1320,6 @@ impl SemanticBindingSet {
                 Self::note_binding_image(&mut self.by_image, binding, at);
             }
             self.admission_images = admission_images;
-            self.rebuild_admission_image_index();
             self.cursor = 0;
             self.refresh_cursor = None;
             self.install_lease = Some(storage);
@@ -1381,7 +1369,6 @@ impl SemanticBindingSet {
             }
             self.admission_images
                 .retain(|_, history| history.domain != domain);
-            self.rebuild_admission_image_index();
             self.successors
                 .retain(|_, successor| successor.custody.domain != domain);
             self.refused_successors
@@ -1475,7 +1462,7 @@ impl SemanticBindingSet {
                 self.refresh_cursor = None;
             }
         }
-        if let Some(history) = self.remove_admission_history(caller) {
+        if let Some(history) = self.admission_images.remove(&caller) {
             image.get_or_insert((history.domain, history.image.task_cookie));
             pins.push(history.pin);
         }
@@ -1567,36 +1554,6 @@ impl SemanticBindingSet {
                 found.map(|binding| binding.caller()),
                 scanned.map(|binding| binding.caller()),
                 "image index matches the scan",
-            );
-        }
-        found
-    }
-
-    /// Admission-history twin of [`Self::find_by_image`]: probe the
-    /// exact-image index instead of scanning `admission_images`. Each
-    /// key holds ALL its callers and the find reads the smallest. The
-    /// find differential proves presence equality on every call in
-    /// tests.
-    fn find_history_by_image(
-        &self,
-        domain: NativeDomainId,
-        image: ImageIdentity,
-    ) -> Option<&SemanticAdmissionHistory> {
-        let found = self
-            .admission_by_image
-            .get(&(domain, image.task_cookie, image.exec_id))
-            .and_then(|callers| callers.first())
-            .and_then(|caller| self.admission_images.get(caller));
-        #[cfg(test)]
-        {
-            let scanned = self
-                .admission_images
-                .values()
-                .any(|history| history.domain == domain && history.image == image);
-            debug_assert_eq!(
-                found.is_some(),
-                scanned,
-                "admission image index matches the scan",
             );
         }
         found
@@ -1732,72 +1689,6 @@ impl SemanticBindingSet {
         let image = binding.image();
         let key = (binding.domain(), image.task_cookie, image.exec_id);
         into.entry(key).or_default().insert(at);
-    }
-
-    fn note_admission_image(
-        into: &mut HashMap<(NativeDomainId, u64, u64), BTreeSet<CallerId>>,
-        caller: CallerId,
-        history: &SemanticAdmissionHistory,
-    ) {
-        let key = (
-            history.domain,
-            history.image.task_cookie,
-            history.image.exec_id,
-        );
-        into.entry(key).or_default().insert(caller);
-    }
-
-    fn forget_admission_image(
-        into: &mut HashMap<(NativeDomainId, u64, u64), BTreeSet<CallerId>>,
-        caller: CallerId,
-        history: &SemanticAdmissionHistory,
-    ) {
-        let key = (
-            history.domain,
-            history.image.task_cookie,
-            history.image.exec_id,
-        );
-        // Fail closed: every history is indexed (all four mutation
-        // paths maintain it), so a missing key or caller is a bug,
-        // never a skip.
-        let callers = into
-            .get_mut(&key)
-            .expect("every admission history is image-indexed");
-        assert!(
-            callers.remove(&caller),
-            "the removed caller is indexed under its key"
-        );
-        if callers.is_empty() {
-            into.remove(&key);
-        }
-    }
-
-    fn rebuild_admission_image_index(&mut self) {
-        self.admission_by_image.clear();
-        for (caller, history) in &self.admission_images {
-            Self::note_admission_image(&mut self.admission_by_image, *caller, history);
-        }
-    }
-
-    /// Insert one caller's accepted-scan history, keeping the exact-image
-    /// index exact (a re-insert first forgets the replaced image).
-    fn insert_admission_history(&mut self, caller: CallerId, history: SemanticAdmissionHistory) {
-        if let Some(old) = self.admission_images.insert(caller, history) {
-            Self::forget_admission_image(&mut self.admission_by_image, caller, &old);
-        }
-        let stored = self
-            .admission_images
-            .get(&caller)
-            .expect("the inserted history is stored");
-        Self::note_admission_image(&mut self.admission_by_image, caller, stored);
-    }
-
-    /// Remove one caller's accepted-scan history, keeping the exact-image
-    /// index exact.
-    fn remove_admission_history(&mut self, caller: CallerId) -> Option<SemanticAdmissionHistory> {
-        self.admission_images.remove(&caller).inspect(|history| {
-            Self::forget_admission_image(&mut self.admission_by_image, caller, history);
-        })
     }
 
     /// Select the exact H0 Arc already owned by this incarnation, if any.
@@ -2904,6 +2795,53 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         )
     }
 
+    /// Advance the pass clock by one, expiring shed-taint lift entries
+    /// against it. The single owner of pass-clock expiry: every advance
+    /// site (`apply_catalog`, `apply_cgroup_collection`,
+    /// `observe_empty_pass`) routes through here so no advance can
+    /// forget the sweep.
+    pub(super) fn advance_pass_clock(&mut self) {
+        self.passes += 1;
+        let pass = self.passes;
+        if let Some(state) = self.semantic_finalizer.as_mut() {
+            state
+                .taint_lift
+                .retain(|_, first| pass.saturating_sub(*first) < finalizer::TAINT_LIFT_PASSES);
+        }
+    }
+
+    /// Lift one shed-tainted image at its binding/admission event (JK-19b):
+    /// the exact image (cookie and exec — a process keeps its ticket
+    /// across exec, so another exec must never clear this taint) lifts
+    /// at once when the current pass is still within grace of its
+    /// first shed-taint pass. Every binding/admission accept path calls
+    /// this; a quiet pass between the bind and the next finalize batch
+    /// cannot expire a timely bind. Expired entries are already gone
+    /// (dropped by the pass advance), so no finalize-time check exists.
+    fn lift_shed_taint_for_own_image(&mut self, domain: NativeDomainId, image: ImageIdentity) {
+        let pass = self.passes;
+        let key = (image.task_cookie, image.exec_id);
+        let lift = if let Some(state) = self
+            .semantic_finalizer
+            .as_mut()
+            .filter(|state| state.domain == domain)
+        {
+            let timely = state
+                .taint_lift
+                .get(&key)
+                .is_some_and(|first| pass.saturating_sub(*first) < finalizer::TAINT_LIFT_PASSES);
+            if timely {
+                state.taint_lift.remove(&key);
+            }
+            timely
+        } else {
+            false
+        };
+        if lift {
+            self.joint_capture.adapter_mut().untaint_shed_image(key);
+        }
+    }
+
     /// Consume unchanged owner evidence under the exact current scope guard.
     /// All provider/owner I/O precedes this call. After the final guard, only
     /// retained-record matching and bounded insertion remain.
@@ -2927,6 +2865,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             provider,
             permit,
         );
+        if result.is_ok() {
+            self.lift_shed_taint_for_own_image(receipt.domain(), receipt.image());
+        }
         (receipt, result)
     }
 
@@ -3071,12 +3012,15 @@ impl InventoryCoordinator<OsProcessSource> {
             providers: SemanticProviderAssociations::new(),
             reference_module: Some(module),
         })?;
+        // Name the bind-while-refused before the lift: the binding
+        // landed while refused, and the gap row stays as residue.
         name_refused_image_binding(
             &mut self.registry,
             self.joint_capture.adapter(),
             caller,
             image,
         );
+        self.lift_shed_taint_for_own_image(domain, image);
         Ok(())
     }
 
@@ -3107,12 +3051,16 @@ impl InventoryCoordinator<OsProcessSource> {
                     providers: SemanticProviderAssociations::new(),
                     reference_module: Some(module),
                 })?;
+                // Name the bind-while-refused before the lift: the
+                // binding landed while refused, and the gap row stays
+                // as residue.
                 name_refused_image_binding(
                     &mut self.registry,
                     self.joint_capture.adapter(),
                     caller,
                     image,
                 );
+                self.lift_shed_taint_for_own_image(domain, image);
                 Ok(())
             }
         }
@@ -4435,61 +4383,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // JK-19b: shed-tainted images that bound/admitted within grace
         // lift their taint; their pre-bind sheds were sighted below any
         // future birth cut and stay first-observed / not attributed (the
-        // Exec-to-attach fallback births above them). Expired entries
-        // drop and stay refused. Only shed-taints ever lift;
-        // contradiction taints and taint-overflow states never do.
-        // The lift grace is counted in passes — the unit of the
-        // pass-gated bind it waits for — never in finalize batches.
-        // Read once: expiry is a pure function of the pass clock, so
-        // the expiry sweep runs only when it advanced.
+        // Exec-to-attach fallback births above them). Only shed-taints
+        // ever lift; contradiction taints and taint-overflow states
+        // never do. The lift is event-driven (a binding or admission
+        // of the exact image lifts at once) and expiry runs at the
+        // pass advance, so no finalize-time clock read exists here;
+        // the pass below only stamps fresh taints.
         let pass = self.passes;
-        if let Some(state) = self
-            .semantic_finalizer
-            .as_mut()
-            .filter(|state| state.domain == domain)
-        {
-            state.finalize_seq = state.finalize_seq.saturating_add(1);
-            let sweep = state.taint_expiry_pass != pass;
-            if sweep {
-                state.taint_expiry_pass = pass;
-            }
-            let mut lift: Vec<(u64, u64)> = Vec::new();
-            state.taint_lift.retain(|image, stamped| {
-                // The lift needs the exact image (cookie and exec): a
-                // process keeps its ticket across exec, so another
-                // exec's binding or admission must never clear this
-                // image's taint.
-                let exact = ImageIdentity {
-                    task_cookie: image.0,
-                    exec_id: image.1,
-                };
-                let own = self
-                    .semantic_bindings
-                    .find_by_image(domain, exact)
-                    .is_some()
-                    || self
-                        .semantic_bindings
-                        .find_history_by_image(domain, exact)
-                        .is_some();
-                // Without a pass advance no entry can have expired
-                // since the last sweep (fresh inserts are always
-                // young), so the expiry drop runs on sweep finalizes
-                // only while the lift check stays per finalize.
-                let expired =
-                    sweep && pass.saturating_sub(stamped.1) >= finalizer::TAINT_LIFT_PASSES;
-                if own && !expired {
-                    lift.push(*image);
-                    return false;
-                }
-                !expired
-            });
-            if !lift.is_empty() {
-                let adapter = self.joint_capture.adapter_mut();
-                for image in lift {
-                    adapter.untaint_shed_image(image);
-                }
-            }
-        }
         for outcome in outcomes.into_iter().chain(validation_outcomes) {
             match outcome {
                 TickOutcome::Call(call) => {
@@ -4777,12 +4677,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .as_mut()
                     .filter(|state| state.domain == domain)
             {
-                let seq = state.finalize_seq;
                 for image in fresh {
                     if state.taint_lift.len() >= crate::discovery::instances::MAX_PENDING {
                         break;
                     }
-                    state.taint_lift.insert(image, (seq, pass));
+                    state.taint_lift.insert(image, pass);
                 }
             }
         }
@@ -5332,18 +5231,21 @@ mod binding_window_tests {
             initial_scope_cut: false,
             pending_gap: None,
         };
-        set.insert_admission_history(CallerId(20), history(bound, 55));
+        set.admission_images
+            .insert(CallerId(20), history(bound, 55));
         assert!(
             set.proves_unbound_caller(bound, image(99)),
             "a different same-domain history keeps the proof"
         );
-        set.insert_admission_history(CallerId(21), history(bound, 99));
+        set.admission_images
+            .insert(CallerId(21), history(bound, 99));
         assert!(
             !set.proves_unbound_caller(bound, image(99)),
             "a history entry holding the call's cookie could be that caller"
         );
-        set.remove_admission_history(CallerId(21));
-        set.insert_admission_history(CallerId(22), history(domain, 56));
+        set.admission_images.remove(&CallerId(21));
+        set.admission_images
+            .insert(CallerId(22), history(domain, 56));
         assert!(
             !set.proves_unbound_caller(bound, image(99)),
             "a history entry of another domain is another ticket space"
@@ -5404,12 +5306,14 @@ mod binding_window_tests {
             |candidate: ImageIdentity| candidate.task_cookie == 77 && candidate.exec_id != 5;
         let mut set = SemanticBindingSet::new();
         refused_proof_bind(&mut set, 1, domain, 77, 9);
-        set.insert_admission_history(CallerId(20), refused_proof_history(domain, 77, 9));
+        set.admission_images
+            .insert(CallerId(20), refused_proof_history(domain, 77, 9));
         assert!(
             set.proves_refused_other_caller(domain, refused_proof_image(77, 3), refused),
             "a refused candidate with every same-cookie binding and history refused proves"
         );
-        set.insert_admission_history(CallerId(21), refused_proof_history(domain, 77, 5));
+        set.admission_images
+            .insert(CallerId(21), refused_proof_history(domain, 77, 5));
         assert!(
             !set.proves_refused_other_caller(domain, refused_proof_image(77, 3), refused),
             "one unrefused same-cookie history entry keeps the barrier"
@@ -5418,7 +5322,8 @@ mod binding_window_tests {
         // alone blocks.
         let mut lone = SemanticBindingSet::new();
         refused_proof_bind(&mut lone, 2, domain, 41, 1);
-        lone.insert_admission_history(CallerId(20), refused_proof_history(domain, 77, 5));
+        lone.admission_images
+            .insert(CallerId(20), refused_proof_history(domain, 77, 5));
         assert!(
             !lone.proves_refused_other_caller(domain, refused_proof_image(77, 3), refused),
             "an unrefused same-cookie history blocks with no same-cookie binding"
@@ -5434,7 +5339,8 @@ mod binding_window_tests {
         let refused = |candidate: ImageIdentity| candidate == refused_proof_image(77, 9);
         let mut set = SemanticBindingSet::new();
         refused_proof_bind(&mut set, 1, domain, 77, 9);
-        set.insert_admission_history(CallerId(20), refused_proof_history(domain, 77, 9));
+        set.admission_images
+            .insert(CallerId(20), refused_proof_history(domain, 77, 9));
         assert!(
             !set.proves_refused_other_caller(domain, refused_proof_image(77, 3), refused),
             "an unrefused candidate never proves, however refused its cookie-mates are"
@@ -5501,78 +5407,6 @@ mod binding_window_tests {
                 "retired cookie {cookie} misses"
             );
         }
-    }
-
-    /// D3 twin: the admission-history (domain, image) index serves
-    /// every find — 64 histories, each found by its exact image (the
-    /// per-call differential proves index == scan throughout); folded
-    /// releases drop their keys while survivors keep resolving; a
-    /// re-insert forgets the replaced image; retiring the domain drops
-    /// all keys.
-    #[test]
-    fn admission_image_index_serves_finds_across_mutations() {
-        let domain = NativeDomainId::mint();
-        let image = |cookie| ImageIdentity {
-            task_cookie: cookie,
-            exec_id: 1,
-        };
-        let mut set = SemanticBindingSet::new();
-        for cookie in 0..64u64 {
-            set.insert_admission_history(
-                CallerId(cookie as u32),
-                refused_proof_history(domain, cookie, 1),
-            );
-        }
-        for cookie in 0..64u64 {
-            assert!(
-                set.find_history_by_image(domain, image(cookie))
-                    .is_some_and(|history| history.image == image(cookie)),
-                "cookie {cookie} resolves"
-            );
-        }
-        assert!(
-            set.find_history_by_image(domain, image(999)).is_none(),
-            "an unadmitted image misses"
-        );
-        // Fold out the even callers: their keys drop, odds keep
-        // resolving.
-        let mut pins = Vec::new();
-        for cookie in (0..64u64).step_by(2) {
-            assert!(set.foldable(CallerId(cookie as u32)));
-            set.release_folded_caller(CallerId(cookie as u32), &mut pins);
-        }
-        for cookie in 0..64u64 {
-            let found = set.find_history_by_image(domain, image(cookie)).is_some();
-            if cookie % 2 == 0 {
-                assert!(!found, "folded cookie {cookie} misses");
-            } else {
-                assert!(found, "kept cookie {cookie} resolves");
-            }
-        }
-        // A re-insert forgets the replaced image: caller 1 moves from
-        // cookie 1 to cookie 1000.
-        set.insert_admission_history(CallerId(1), refused_proof_history(domain, 1000, 1));
-        assert!(
-            set.find_history_by_image(domain, image(1)).is_none(),
-            "the replaced image misses after a re-insert"
-        );
-        assert!(
-            set.find_history_by_image(domain, image(1000)).is_some(),
-            "the re-inserted image resolves"
-        );
-        // Retire the domain: every key drops.
-        let retired = set.retire_domain(domain);
-        assert_eq!(retired.len(), 32, "the survivors retire");
-        for cookie in (0..64u64).filter(|cookie| cookie % 2 == 1) {
-            assert!(
-                set.find_history_by_image(domain, image(cookie)).is_none(),
-                "retired cookie {cookie} misses"
-            );
-        }
-        assert!(
-            set.find_history_by_image(domain, image(1000)).is_none(),
-            "the re-inserted image retires with its domain"
-        );
     }
 
     /// D3 corrective: duplicate (domain, image) bindings are legal
@@ -7526,6 +7360,9 @@ mod finalizer_history_tests {
                 Arc::new(PidPin::test_proc_only(1234)),
             ))
             .unwrap();
+        // Production `bind_semantic_caller*` lifts at the accept event;
+        // the scripted insert drives the same production helper.
+        coordinator.lift_shed_taint_for_own_image(domain, image);
     }
 
     fn admit_history(
@@ -7534,7 +7371,7 @@ mod finalizer_history_tests {
         caller: u32,
         image: ImageIdentity,
     ) {
-        coordinator.semantic_bindings.insert_admission_history(
+        coordinator.semantic_bindings.admission_images.insert(
             CallerId(caller),
             SemanticAdmissionHistory {
                 domain,
@@ -7549,6 +7386,9 @@ mod finalizer_history_tests {
                 pending_gap: None,
             },
         );
+        // Production `consume_semantic_admission` lifts at the accept
+        // event; the scripted insert drives the same production helper.
+        coordinator.lift_shed_taint_for_own_image(domain, image);
     }
 
     #[test]
@@ -7958,11 +7798,11 @@ mod finalizer_history_tests {
 
     #[test]
     fn shed_taint_expires_after_three_passes_with_zero_batches() {
-        // JK-19b stage 1 (U3): the lift grace expires on the pass clock
-        // with zero finalize batches between the shed and the late
-        // bind. Background (41) bound; image (77) sheds (tainted at
-        // once); three real passes apply with no batch; the bind at
-        // first_pass + 3 never lifts and the entry drops at the sweep.
+        // JK-19b stage 1 (U3): the lift grace expires AT the pass
+        // advance with zero finalize batches. Background (41) bound;
+        // image (77) sheds (tainted at once); three real passes apply
+        // with no batch; the entry is already gone right after the
+        // third advance; the bind at first_pass + 3 never lifts.
         let (mut coordinator, mut lane, domain) = drop_test_lanes();
         bind_image(
             &mut coordinator,
@@ -7991,6 +7831,13 @@ mod finalizer_history_tests {
             "shed-taints still land at once"
         );
         apply_own_passes(&mut coordinator, 3);
+        assert!(
+            coordinator
+                .semantic_finalizer
+                .as_ref()
+                .is_some_and(|state| state.domain == domain && state.taint_lift.is_empty()),
+            "the expired entry drops at the pass advance, with zero batches"
+        );
         bind_image(
             &mut coordinator,
             domain,
@@ -8000,26 +7847,69 @@ mod finalizer_history_tests {
                 exec_id: 3,
             },
         );
-        commit_outcomes(
-            &mut coordinator,
-            &mut lane,
-            domain,
-            vec![invalidation_at(
-                domain,
-                crate::semantic_capture::InvalidationScope::CoverageFailed,
-                3,
-            )],
-        );
         assert!(
             coordinator.joint_capture.adapter().image_refused((77, 3)),
             "a bind three passes after the shed never lifts"
         );
+    }
+
+    #[test]
+    fn shed_taint_lift_ignores_stale_entry() {
+        // JK-19b stage 1 (F1 defense pin): the lift judges timeliness
+        // itself instead of trusting the sweep alone, so an entry that
+        // somehow survived past grace (a future advance site bypassing
+        // `advance_pass_clock`) still never lifts. A stale entry is
+        // planted directly (the sweep would have dropped a real one);
+        // the bind leaves the image refused. Kills `<=` in the lift.
+        let (mut coordinator, mut lane, domain) = drop_test_lanes();
+        bind_image(
+            &mut coordinator,
+            domain,
+            9,
+            ImageIdentity {
+                task_cookie: 41,
+                exec_id: 1,
+            },
+        );
+        commit_outcomes(
+            &mut coordinator,
+            &mut lane,
+            domain,
+            vec![
+                invalidation_at(
+                    domain,
+                    crate::semantic_capture::InvalidationScope::CoverageFailed,
+                    1,
+                ),
+                unrouted_call(domain, 77, 2),
+            ],
+        );
         assert!(
-            coordinator
-                .semantic_finalizer
-                .as_ref()
-                .is_some_and(|state| state.domain == domain && state.taint_lift.is_empty()),
-            "the expired entry drops at the sweep"
+            coordinator.joint_capture.adapter().image_refused((77, 3)),
+            "shed-taints still land at once"
+        );
+        apply_own_passes(&mut coordinator, 3);
+        // The sweep dropped the real entry; plant a stale one with the
+        // same first pass to prove the lift re-checks timeliness.
+        let stale_first = coordinator.passes.saturating_sub(3);
+        coordinator
+            .semantic_finalizer
+            .as_mut()
+            .expect("a finalizer namespace exists")
+            .taint_lift
+            .insert((77, 3), stale_first);
+        bind_image(
+            &mut coordinator,
+            domain,
+            10,
+            ImageIdentity {
+                task_cookie: 77,
+                exec_id: 3,
+            },
+        );
+        assert!(
+            coordinator.joint_capture.adapter().image_refused((77, 3)),
+            "a stale lift entry never lifts, even at the bind event"
         );
     }
 
@@ -9070,7 +8960,7 @@ mod promotion_lifecycle_tests {
         set.insert_for_test(binding(1, a)).unwrap();
         set.insert_for_test(binding(2, a)).unwrap();
         set.insert_for_test(binding(3, b)).unwrap();
-        set.insert_admission_history(
+        set.admission_images.insert(
             CallerId(1),
             SemanticAdmissionHistory {
                 domain: a,
@@ -9085,7 +8975,7 @@ mod promotion_lifecycle_tests {
                 pending_gap: None,
             },
         );
-        set.insert_admission_history(
+        set.admission_images.insert(
             CallerId(3),
             SemanticAdmissionHistory {
                 domain: b,
@@ -9107,14 +8997,6 @@ mod promotion_lifecycle_tests {
         assert_eq!(set.index.get(&CallerId(3)), Some(&0), "index rebuilt");
         assert!(!set.admission_images.contains_key(&CallerId(1)));
         assert!(set.admission_images.contains_key(&CallerId(3)));
-        assert!(
-            set.find_history_by_image(a, image()).is_none(),
-            "the retired domain's history leaves the image index"
-        );
-        assert!(
-            set.find_history_by_image(b, image()).is_some(),
-            "the surviving domain's history stays image-indexed"
-        );
         assert!(set.retire_domain(a).is_empty(), "second retire is a no-op");
     }
 
@@ -9786,7 +9668,7 @@ mod promotion_lifecycle_tests {
                 binding_pin,
             ))
             .expect("each cycle's binding fits the recycled budget");
-        coordinator.semantic_bindings.insert_admission_history(
+        coordinator.semantic_bindings.admission_images.insert(
             caller,
             SemanticAdmissionHistory {
                 domain,
@@ -9942,7 +9824,7 @@ mod promotion_lifecycle_tests {
                 pin(),
             ))
             .expect("the binding fits");
-        coordinator.semantic_bindings.insert_admission_history(
+        coordinator.semantic_bindings.admission_images.insert(
             caller,
             SemanticAdmissionHistory {
                 domain,

@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 """Forward proof must cover actual Git edges, including merge inputs."""
-import copy
 import hashlib
 import json
 import os

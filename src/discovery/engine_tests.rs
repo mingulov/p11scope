@@ -63772,6 +63772,125 @@ fn order_ledger_terminal_retain_pins_proof_for_undispatched_record() {
     );
 }
 
+/// F2 terminal-install twin: installing [trigger exit, late exec]
+/// taps the trigger at the cap while the late exec is still
+/// undispatched. The install-time retirement must keep the proof.
+/// Mechanism-only like the retain twin. Red before the fence, green
+/// after (red-before proven by the install-pair mutant kill and the
+/// stashed v1 run; the test postdates C2).
+#[test]
+fn order_ledger_terminal_install_pins_proof_for_undispatched_record() {
+    let (_fixture, mut engine, _armed, _loader_record, _session) = armed_seed_route(1);
+    engine.frame_work_budget_ns = u64::MAX;
+    let journal_owner = LoaderContextId::from_case_id(252);
+    assert!(
+        engine.loader_registry.context(journal_owner).is_none(),
+        "the synthetic journal owner collides with nothing"
+    );
+    engine
+        .open_terminal_journal(journal_owner, Vec::new())
+        .unwrap();
+    engine.terminal_batch = None;
+    let pid = FAKE_PID_FLOOR + 50_000;
+    engine.record_all_leader_exit(pid, 6_000);
+    for offset in 0..1023u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
+    }
+    let mut late = exec_record_for(pid);
+    late.hook_ts_ns = 5_000;
+    let batch = TerminalBatch::empty(TerminalAuthority {
+        owner: journal_owner,
+        exports: Vec::new(),
+    });
+    engine
+        .install_terminal_batch(
+            batch,
+            [exit_record_for(FAKE_PID_FLOOR + 200_000, 9_000), late],
+        )
+        .expect("the terminal batch installs");
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 6_000)),
+        "the installed record pins its exit proof"
+    );
+    assert!(
+        engine.exit_order_pin_counts.is_empty(),
+        "install pins balance: {:?}",
+        engine.exit_order_pin_counts,
+    );
+    assert!(
+        !engine
+            .all_leader_exit_events
+            .contains(&(FAKE_PID_FLOOR + 100_000, 7_000)),
+        "unpinned filler entries still retire"
+    );
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.reason.contains("exit-order ledger overflowed")),
+        "retirement freed room; no PARTIAL: {:?}",
+        engine.counters.object_skips,
+    );
+}
+
+/// F2 terminal-container twin: a retained late exec pins its proof
+/// across interim retirement between retain and dispatch. The retain
+/// lands while the ledger has room (no retirement); later exits fill
+/// the ledger and trigger retirement while the late record waits in
+/// the terminal batch. The container scan must keep its proof while
+/// unpinned fillers retire. Red before the fence, green after
+/// (red-before proven by the container-scan mutant kill and the
+/// stashed v1 run; the test postdates C2).
+#[test]
+fn order_ledger_terminal_container_pins_proof_across_interim_retirement() {
+    let (_fixture, mut engine, _armed, _loader_record, _session) = armed_seed_route(1);
+    engine.frame_work_budget_ns = u64::MAX;
+    let journal_owner = LoaderContextId::from_case_id(253);
+    assert!(
+        engine.loader_registry.context(journal_owner).is_none(),
+        "the synthetic journal owner collides with nothing"
+    );
+    engine
+        .open_terminal_journal(journal_owner, Vec::new())
+        .unwrap();
+    let pid = FAKE_PID_FLOOR + 50_000;
+    let mut late = exec_record_for(pid);
+    late.hook_ts_ns = 5_000;
+    engine
+        .retain_terminal_batch([late], false, 0)
+        .expect("the terminal batch retains");
+    engine.record_all_leader_exit(pid, 6_000);
+    for offset in 0..1023u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
+    }
+    engine.record_all_leader_exit(FAKE_PID_FLOOR + 200_000, 9_000);
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 6_000)),
+        "the terminal container pins the waiting record's proof"
+    );
+    assert!(
+        engine.exit_order_pin_counts.is_empty(),
+        "container pins need no refcounts: {:?}",
+        engine.exit_order_pin_counts,
+    );
+    assert!(
+        !engine
+            .all_leader_exit_events
+            .contains(&(FAKE_PID_FLOOR + 100_000, 7_000)),
+        "unpinned filler entries still retire"
+    );
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.reason.contains("exit-order ledger overflowed")),
+        "retirement freed room; no PARTIAL: {:?}",
+        engine.counters.object_skips,
+    );
+}
+
 /// F2 pressure twin (parked vector): the late exec parks for pressure
 /// while the eligible selection's service pass diverts a trigger exit
 /// behind it. The divert-time preseed hits the cap and must keep the

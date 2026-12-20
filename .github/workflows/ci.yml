@@ -1353,6 +1353,7 @@ jobs:
       CHECK_JOBS: lint audit tests bpf-noninterference contracts-1 contracts-2 contracts-3 contracts-4 contracts-5 contracts-6 contracts-7 contracts-8 scripts
     steps:
       - run: |
+          set -euo pipefail
           mkdir "$RUNNER_TEMP/checks-logs"
           for job in $CHECK_JOBS; do
             # The jobs list can flake (a transient 502 killed a real run's
@@ -1378,17 +1379,17 @@ jobs:
             # After a rerun the list can hold one name twice; keep the latest
             # attempt (greatest created_at, greatest id breaking a tie), never
             # splice two ids into one URL.
-            # grep -c exits 1 on zero matches, which under `bash -e` would
-            # kill this step silently, so `|| true` keeps the count while the
-            # loud check below owns the failure.
-            JOB_COUNT=$(printf '%s\n' "$JOB_ROWS" | grep -c '^[0-9][0-9]* ' || true)
-            JOB_IDS=$(printf '%s\n' "$JOB_ROWS" | grep '^[0-9][0-9]* ' | cut -d' ' -f1 | tr '\n' ' ')
-            JOB_ID=$(printf '%s\n' "$JOB_ROWS" | grep '^[0-9][0-9]* ' | sort -k2,2 -k1,1n | tail -n 1 | cut -d' ' -f1)
-            if [ -z "$JOB_ID" ]; then
+            # Filter once. Zero numeric rows are a typed refusal, not a
+            # grep status that aborts a pipeline before the message.
+            NUMERIC_ROWS=$(printf '%s\n' "$JOB_ROWS" | awk '/^[0-9][0-9]* /')
+            if [ -z "$NUMERIC_ROWS" ]; then
               echo "job $job: no numeric job id among rows: [$JOB_ROWS]" >&2
               exit 1
             fi
-            JOB_RESULT=$(printf '%s\n' "$JOB_ROWS" | awk -v id="$JOB_ID" '$1 == id {print $3}')
+            JOB_COUNT=$(printf '%s\n' "$NUMERIC_ROWS" | wc -l)
+            JOB_IDS=$(printf '%s\n' "$NUMERIC_ROWS" | cut -d' ' -f1 | tr '\n' ' ')
+            JOB_ID=$(printf '%s\n' "$NUMERIC_ROWS" | sort -k2,2 -k1,1n | tail -n 1 | cut -d' ' -f1)
+            JOB_RESULT=$(printf '%s\n' "$NUMERIC_ROWS" | awk -v id="$JOB_ID" '$1 == id {print $3}')
             if [[ "$CHECK_TIER" == fast && "$job" == contracts-* && "$JOB_RESULT" == cancelled ]]; then
               printf 'Contract shard %s (job %s) was cancelled; not a complete log or a pass.\n' "$job" "$JOB_ID" \
                 | tee "$RUNNER_TEMP/checks-logs/$job.cancelled.txt"

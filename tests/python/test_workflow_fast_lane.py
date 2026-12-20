@@ -668,6 +668,7 @@ class DispatcherBehaviorTests(unittest.TestCase):
 case "$*" in
   *'/jobs --jq '*'contracts-1'*) echo '1 2026-07-14T08:03:00Z failure' ;;
   *'/jobs --jq '*'contracts-2'*) echo '2 2026-07-14T08:03:00Z cancelled' ;;
+  *'/jobs --jq '*'contracts-3'*) echo 'no usable job-id row' ;;
   *'/jobs/1/logs') echo 'first useful failure' ;;
   *) exit 1 ;;
 esac
@@ -692,6 +693,32 @@ esac
                                     capture_output=True, text=True, timeout=30)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("contracts-2 (2) log fetch produced no content", result.stderr)
+
+            # A nonempty but malformed list must give the typed diagnostic,
+            # even under the runner's pipefail template, not die inside grep.
+            malformed = tmp / "malformed"
+            malformed.mkdir()
+            result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", body],
+                                    env=dict(env, CHECK_JOBS="contracts-3", RUNNER_TEMP=str(malformed)),
+                                    capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("job contracts-3: no numeric job id among rows", result.stderr)
+            self.assertEqual(list((malformed / "checks-logs").iterdir()), [])
+
+            # The step's own shell options must also refuse a failed marker
+            # write when a runner starts plain Bash.
+            tee = tmp / "tee"
+            tee.write_text("#!/bin/sh\necho 'test marker write refused' >&2\nexit 3\n",
+                           encoding="utf-8")
+            tee.chmod(0o755)
+            failed_marker = tmp / "failed-marker"
+            failed_marker.mkdir()
+            result = subprocess.run(["bash", "-c", body],
+                                    env=dict(env, CHECK_JOBS="contracts-2", RUNNER_TEMP=str(failed_marker)),
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+            self.assertIn("test marker write refused", result.stderr)
+            self.assertEqual(list((failed_marker / "checks-logs").iterdir()), [])
 
     def test_only_working_contract_shards_fail_fast(self):
         jobs = load("ci.yml")["jobs"]

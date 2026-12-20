@@ -57,20 +57,30 @@ pub(in crate::discovery::engine::inventory_coordinator) struct SessionFinalizerS
     /// Set at the first finalize that sees a binding: holding ends there.
     pub(super) bound_once: bool,
     /// Shed-tainted images eligible to lift their taint (JK-19b): maps
-    /// image (task cookie, exec id) to the finalize sequence of its
-    /// first shed-taint. An entry that binds/admits within grace lifts;
-    /// expired entries drop and stay refused. Bounded by distinct
-    /// images; past the cap new taints simply never lift (fail closed).
-    pub(super) taint_lift: BTreeMap<(u64, u64), u64>,
-    /// Finalize sequence for lift grace expiry. Monotonic per namespace.
+    /// image (task cookie, exec id) to its first shed-taint stamp: the
+    /// finalize sequence (diagnostic order) and the pass count (grace
+    /// clock). An entry that binds/admits within grace lifts; expired
+    /// entries drop and stay refused. Bounded by distinct images; past
+    /// the cap new taints simply never lift (fail closed).
+    pub(super) taint_lift: BTreeMap<(u64, u64), (u64, u64)>,
+    /// Finalize sequence for lift stamp order. Monotonic per namespace.
     pub(super) finalize_seq: u64,
+    /// Pass count at the last lift-grace expiry sweep: expiry is a pure
+    /// function of the pass clock, so the sweep runs once per pass
+    /// advance instead of on every finalize.
+    pub(super) taint_expiry_pass: u64,
 }
 
-/// JK-19b grace: finalizes a shed-tainted image stays eligible to lift
-/// its taint by binding. Covers slow-scan bind latency with margin (a
-/// bursting browser child binds within ~2); images that never bind
-/// keep today's permanent refusal.
-pub(super) const TAINT_LIFT_GRACE: u64 = 16;
+/// JK-19b grace: passes a shed-tainted image stays eligible to lift
+/// its taint by binding. The grace is counted in passes — the unit of
+/// the pass-gated bind it waits for — never in finalize batches (batch
+/// cadence follows call traffic and runs opposite to bind latency on
+/// a busy host). Three covers: the pass in flight at the taint (which
+/// may have listed processes before the caller existed), the pass that
+/// sees and applies its edge, and the bind at the next Binding phase
+/// with room for one temporary custody refusal. Images that never
+/// bind keep today's permanent refusal.
+pub(super) const TAINT_LIFT_PASSES: u64 = 3;
 
 /// Unrouted calls shed before any binding existed: their distinct images,
 /// lowest position and route labels. They are disclosed and counted
@@ -176,6 +186,7 @@ impl SessionFinalizerState {
             bound_once: false,
             taint_lift: BTreeMap::new(),
             finalize_seq: 0,
+            taint_expiry_pass: 0,
         }
     }
 

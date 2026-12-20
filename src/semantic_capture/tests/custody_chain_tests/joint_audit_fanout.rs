@@ -4,6 +4,7 @@
 
 use super::audit_handoff::{acquire, attachment, claim_and_finish};
 use super::*;
+use crate::discovery::engine::inventory_coordinator::InventoryScope;
 use crate::events::BoundedRecordSource;
 use crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild;
 use crate::semantics_objects::journal::tests::{NativeBirthRows, NativePublisher};
@@ -3748,6 +3749,37 @@ fn unbound_staging(fixture: &MachineScene) -> std::collections::BTreeSet<(u64, u
         .unbound_staging_images_for_test()
 }
 
+/// Advance exactly `count` real coordinator passes (real Pid catalog
+/// collect + apply + commit) for a live helper child, without
+/// publishing any machine quantum: pass-counted clocks move while the
+/// joint machine state stands still. The helper child is unrelated to
+/// the scripted callers, and reconcile proves liveness by pin rather
+/// than catalog membership, so scripted edges survive the applies.
+/// The bare commits publish the pass without the machine; with no
+/// staged semantic batch (the case after a publication), no finalize
+/// batch runs.
+fn advance_passes(fixture: &mut MachineScene, count: usize) {
+    let helper = OwnedStoppedChild::new();
+    let pid = helper.id();
+    for _ in 0..count {
+        let catalog = fixture.scene.real.scene.coordinator.collector(
+            InventoryScope::Pid(pid),
+            None,
+            crate::scope::inventory_cgroup::CollectionProgress::new(),
+        )()
+        .expect("a real catalog for the helper child");
+        let scene = &mut fixture.scene.real.scene;
+        scene.coordinator.apply_catalog(
+            catalog,
+            &mut crate::discovery::engine::inventory::UnavailableImageGuard,
+            &mut scene.identity,
+            u64::MAX,
+            now_ns(),
+        );
+        scene.coordinator.commit_batch(false).unwrap();
+    }
+}
+
 /// A seal that can only be retried, with nothing delivered, is no
 /// progress: the running Audited bound ends it with a named gap instead
 /// of spinning its retry budget until the run deadline. (The orphaned
@@ -3868,14 +3900,9 @@ fn joint_machine_refused_other_caller_binding_later_stays_s1_named() {
     fixture.published_labeled("other-caller-refused", None);
     // JK-19b: expire the lift window before the late S1-only bind, so
     // this twin still exercises the refused-image path (bind after
-    // grace never lifts). Background calls keep publishing; each
-    // publication advances the lift grace.
-    for i in 0..24u64 {
-        fixture
-            .scene
-            .push(std::process::id(), 0, "C_SignInit", 100 + i);
-        fixture.published_labeled(&format!("grace-{i}"), None);
-    }
+    // grace never lifts). The grace is pass-counted: real pass applies
+    // expire it, publications alone never do.
+    advance_passes(&mut fixture, 4);
     let caller = fixture.scene.bind(foreign.id(), FOREIGN, &[0]);
     fixture.scene.push(foreign.id(), 0, "C_SignInit", 4);
     fixture.scene.push(foreign.id(), 0, "C_SignInit", 5);
@@ -3978,14 +4005,9 @@ fn joint_machine_refused_image_production_binding_stays_s1_named() {
     fixture.published_labeled("other-caller-refused", None);
     // JK-19b: expire the lift window before the late production bind, so
     // this twin still exercises the refused-image path (bind after grace
-    // never lifts). Background calls keep publishing; each publication
-    // advances the lift grace.
-    for i in 0..24u64 {
-        fixture
-            .scene
-            .push(std::process::id(), 0, "C_SignInit", 100 + i);
-        fixture.published_labeled(&format!("grace-{i}"), None);
-    }
+    // never lifts). The grace is pass-counted: real pass applies expire
+    // it, publications alone never do.
+    advance_passes(&mut fixture, 4);
     let caller = super::super::sem1_feed::admit_mapped(&mut fixture.scene.real, foreign.id());
     super::super::sem1_feed::production_bind(
         &mut fixture.scene.real,
@@ -4022,28 +4044,24 @@ fn joint_machine_refused_image_production_binding_stays_s1_named() {
     );
 }
 
-/// F-B regression (nesting-66 lane, FAILING until the JK-19b contract
-/// decision lands): the same late production bind as above, but the
-/// bound process is the call's owner (exact ticket), not a foreign
-/// process. A BPF ticket is never reused, so the late exact bind
-/// disproves the shed-time "another caller" verdict: the shed-taint
-/// must lift and the image must enter Joint. Today the 16-batch grace
-/// expires first (binds are pass-gated, ~600-2600 ms after the shed)
-/// and the image stays S1 forever, so short-lived sequential callers
-/// (nest-verify-keysize drivers) lose all key rows. See the lane
-/// report for the full evidence chain; the remote agent owns the
-/// contract decision (lift on bind vs prompt binding).
+/// JK-19b stage 1 (U1): the lift grace is pass-counted, so finalize
+/// batches alone never expire it. The same late production bind as the
+/// stays-S1 twin above, but with 32 publications and zero pass
+/// advances between the shed and the bind: the exact bind still lifts
+/// the shed-taint and the image gains a Joint feed. The bind named
+/// joint_image_refused while the image was still refused, so the gap
+/// row stays as residue while the feed tracks from the lift on.
 #[test]
-fn joint_machine_late_production_binding_lifts_shed_taint() {
+fn joint_machine_late_bind_within_pass_grace_lifts_shed_taint() {
     let mut fixture = MachineScene::new(1);
     fixture.prime(1);
     std::thread::sleep(std::time::Duration::from_millis(100));
     let foreign = push_unbound_foreign_call(&mut fixture, 2, true);
     fixture.scene.push(std::process::id(), 0, "C_SignInit", 3);
     fixture.published_labeled("other-caller-refused", None);
-    // Expire the JK-19b lift window before the late production bind,
-    // exactly like the stays-S1 twin above.
-    for i in 0..24u64 {
+    // Thirty-two finalizes with no pass advance: a batch-counted grace
+    // would expire here, the pass-counted one stays young.
+    for i in 0..32u64 {
         fixture
             .scene
             .push(std::process::id(), 0, "C_SignInit", 100 + i);
@@ -4063,13 +4081,13 @@ fn joint_machine_late_production_binding_lifts_shed_taint() {
     assert_eq!(
         registry.joint_feeds(),
         2,
-        "the late-bound owner gains a Joint feed"
+        "the late-bound image gains a Joint feed"
     );
     assert!(
-        !registry.gaps().iter().any(|gap| gap.caller == Some(caller)
+        registry.gaps().iter().any(|gap| gap.caller == Some(caller)
             && gap.subject == crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT
             && gap.reason == "joint_image_refused"),
-        "no refused-image row once the owner binds: {:?}",
+        "the lifted image keeps its refused gap row: {:?}",
         registry.gaps()
     );
     assert!(
@@ -4081,7 +4099,105 @@ fn joint_machine_late_production_binding_lifts_shed_taint() {
             .joint_capture()
             .adapter()
             .image_tainted_for_test((FOREIGN.task_cookie, FOREIGN.exec_id)),
-        "the exact bind lifts the shed-taint"
+        "the exact bind within the pass grace lifts the shed-taint"
+    );
+}
+
+/// JK-19b stage 1 (U2, lift edge): a production bind two passes after
+/// the shed-taint still lifts it — the pass grace is three, so
+/// `passes - first_pass == 2` stays young. The image gains a Joint
+/// feed, and the bind-while-refused gap row stays as residue.
+#[test]
+fn joint_machine_bind_two_passes_after_shed_lifts_taint() {
+    let mut fixture = MachineScene::new(1);
+    fixture.prime(1);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let foreign = push_unbound_foreign_call(&mut fixture, 2, true);
+    fixture.scene.push(std::process::id(), 0, "C_SignInit", 3);
+    fixture.published_labeled("other-caller-refused", None);
+    advance_passes(&mut fixture, 2);
+    let caller = super::super::sem1_feed::admit_mapped(&mut fixture.scene.real, foreign.id());
+    super::super::sem1_feed::production_bind(
+        &mut fixture.scene.real,
+        caller,
+        foreign.id(),
+        FOREIGN,
+    );
+    fixture.scene.push(foreign.id(), 0, "C_SignInit", 4);
+    fixture.scene.push(foreign.id(), 0, "C_SignInit", 5);
+    fixture.published_labeled("late-binding", None);
+    let registry = fixture.scene.real.scene.coordinator.registry();
+    assert_eq!(
+        registry.joint_feeds(),
+        2,
+        "the image bound two passes after its shed gains a Joint feed"
+    );
+    assert!(
+        registry.gaps().iter().any(|gap| gap.caller == Some(caller)
+            && gap.subject == crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT
+            && gap.reason == "joint_image_refused"),
+        "the lifted image keeps its refused gap row: {:?}",
+        registry.gaps()
+    );
+    assert!(
+        !fixture
+            .scene
+            .real
+            .scene
+            .coordinator
+            .joint_capture()
+            .adapter()
+            .image_tainted_for_test((FOREIGN.task_cookie, FOREIGN.exec_id)),
+        "a bind two passes after the shed lifts the shed-taint"
+    );
+}
+
+/// JK-19b stage 1 (U2, expiry edge): a production bind three passes
+/// after the shed-taint never lifts it — `passes - first_pass == 3`
+/// is expired. The image stays S1, named, and the existing bound feed
+/// is untouched.
+#[test]
+fn joint_machine_bind_three_passes_after_shed_stays_s1_named() {
+    let mut fixture = MachineScene::new(1);
+    fixture.prime(1);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let foreign = push_unbound_foreign_call(&mut fixture, 2, true);
+    fixture.scene.push(std::process::id(), 0, "C_SignInit", 3);
+    fixture.published_labeled("other-caller-refused", None);
+    advance_passes(&mut fixture, 3);
+    let caller = super::super::sem1_feed::admit_mapped(&mut fixture.scene.real, foreign.id());
+    super::super::sem1_feed::production_bind(
+        &mut fixture.scene.real,
+        caller,
+        foreign.id(),
+        FOREIGN,
+    );
+    fixture.scene.push(foreign.id(), 0, "C_SignInit", 4);
+    fixture.scene.push(foreign.id(), 0, "C_SignInit", 5);
+    fixture.published_labeled("late-binding", None);
+    let registry = fixture.scene.real.scene.coordinator.registry();
+    assert_eq!(
+        registry.joint_feeds(),
+        1,
+        "the image bound three passes after its shed never gains a Joint feed"
+    );
+    assert!(
+        registry.gaps().iter().any(|gap| gap.caller == Some(caller)
+            && gap.subject == crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT
+            && gap.reason == "joint_image_refused"),
+        "the late binding names why it stays S1: {:?}",
+        registry.gaps()
+    );
+    assert!(
+        fixture
+            .scene
+            .real
+            .scene
+            .coordinator
+            .joint_capture()
+            .adapter()
+            .image_tainted_for_test((FOREIGN.task_cookie, FOREIGN.exec_id)),
+        "a bind three passes after the shed never lifts"
     );
 }
 

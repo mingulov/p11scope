@@ -1470,7 +1470,7 @@ running sheds its first calls as unrouted before the scan binds it;
 the pre-existing background binding lets the finalizer prove the new
 image an unbound caller, so its image taints at once
 (`joint_image_refused`). When the exact image binds within a bounded
-grace (16 finalizes), its shed-taint lifts and its birth falls back
+grace (3 passes), its shed-taint lifts and its birth falls back
 to attach-observed above the unattributed pre-bind sheds, so per-key
 tracking starts and rows populate. Images with a genuine
 contradiction, images proven only by another exec of the same

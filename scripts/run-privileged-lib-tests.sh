@@ -476,6 +476,10 @@ attach::tests::gate_session_binds_live_gate_and_bank_cells
 # through Session preparation (gate-1 must accept gate-free objects).
 attach::counter_banks::tests::counter_object_preflight_loads_all_modes
 discovery::confirm_shards::tests::privileged_sharded_confirmation_equals_the_serial_production_probe
+# Demand-admission positive (Fable T1a): a live caller with the provider
+# mapped admits with a `Mapped` edge through the real maps proof (needs
+# map_files caps, like every real-proof cell).
+discovery::engine::inventory_coordinator::demand_admission::tests::demand_t1a_mapped_provider_admits_with_edge
 # Stamped-legacy surface cell: a legacy-only fixture whose 68-slot list is
 # stamped 3.0/3.1/3.2 (the Fedora SoftHSM 2.7 shape) decodes to a complete
 # surface with no surface gap. BPF-free; scan, pin, reconcile, plan, verdict.

@@ -1456,13 +1456,46 @@ impl RawQuantumRefusal {
 
 /// One distinct pending call source: the demand-admission trigger
 /// facts for one (pid, image, provider slot), with its first-call
-/// instant. First-seen order; a plain snapshot, no authority.
+/// instant and the quantum's exact record count for it. First-seen
+/// order; a plain snapshot, no authority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PendingCallSource {
     pub pid: u32,
     pub image: ImageIdentity,
     pub slot: u32,
     pub first_call_ns: u64,
+    pub calls: u64,
+}
+
+/// Test-only ordinary record with the demand trigger facts posed:
+/// pid, image ticket, provider slot and call instant. Everything
+/// else is the wire default; no object tail.
+#[cfg(test)]
+pub(crate) fn decoded_record_for_test(
+    pid: u32,
+    cookie: u64,
+    exec: u64,
+    slot: u32,
+    ts: u64,
+) -> DecodedEventRecord {
+    use p11scope_ebpf_common::{Event, EventRecord, InstanceContinuity};
+    DecodedEventRecord {
+        base: EventRecord {
+            event: Event {
+                pid_tgid: u64::from(pid) << 32,
+                ts_ns: ts,
+                slot,
+                image: ImageIdentity {
+                    task_cookie: cookie,
+                    exec_id: exec,
+                },
+                ..Event::default()
+            },
+            continuity: InstanceContinuity::default(),
+        },
+        object: None,
+        joint_resource: None,
+    }
 }
 
 impl RawJointQuantum {
@@ -1704,9 +1737,9 @@ impl RawJointQuantum {
 
     /// Demand-admission trigger: the distinct (pid, image, provider
     /// slot) of the quantum's pending call records with each source's
-    /// first-call instant, in first-seen order. Records without an
-    /// image ticket prove no caller and are skipped. Read-only: it
-    /// grants no admission or custody.
+    /// first-call instant and exact record count, in first-seen order.
+    /// Records without an image ticket prove no caller and are
+    /// skipped. Read-only: it grants no admission or custody.
     pub(crate) fn pending_call_sources(&self) -> Vec<PendingCallSource> {
         let mut seen: BTreeMap<(u32, u64, u64, u32), usize> = BTreeMap::new();
         let mut out = Vec::new();
@@ -1725,6 +1758,7 @@ impl RawJointQuantum {
             if let Some(&at) = seen.get(&key) {
                 let kept: &mut PendingCallSource = &mut out[at];
                 kept.first_call_ns = kept.first_call_ns.min(event.ts_ns);
+                kept.calls = kept.calls.saturating_add(1);
                 continue;
             }
             seen.insert(key, out.len());
@@ -1733,9 +1767,65 @@ impl RawJointQuantum {
                 image: event.image,
                 slot: event.slot,
                 first_call_ns: event.ts_ns,
+                calls: 1,
             });
         }
         out
+    }
+
+    /// Test-only scripted quantum: owned ordinary records over
+    /// stand-in producers, for suites that read the pending records
+    /// without validating or ingesting (demand admission reads
+    /// `ordinary` only). Never ingests or releases against a live
+    /// ledger; never passes a preflight.
+    #[cfg(test)]
+    pub(crate) fn scripted_for_test(ordinary: Vec<DecodedEventRecord>) -> Self {
+        let domain = NativeDomainId::mint();
+        let events = crate::events::EventsDomain::test_standin(0x6e1);
+        let producers = crate::attach::SessionDrainProducers::test_pair(domain, events);
+        let pool = crate::semantics_edge::resources::SemanticResourcePool::default();
+        let charge = pool
+            .reserver()
+            .reserve(std::mem::size_of::<RawJointQuantum>())
+            .expect("a test quantum reserves");
+        let capacity = ordinary.len();
+        Self {
+            identity: RawQuantumIdentity::for_test(0x6e1),
+            ordered: Vec::new(),
+            ordinary,
+            audit: crate::semantics_objects::journal::audit::JournalCollection {
+                ingested: 0,
+                ordinary: 0,
+                malformed_delta: 0,
+                discarded_delta: 0,
+                counter_error: false,
+                resource_refused: false,
+                fault_before: 0,
+                fault_after: 0,
+                fault_error: None,
+                drain_domain: 0,
+                h0_allocated_below: 0,
+            },
+            native: domain,
+            producers,
+            descriptors: [ObjectDescriptorWire::default(); MAX_DESCRIPTORS as usize],
+            capacity,
+            attempted: 0,
+            malformed_seen: 0,
+            discarded_seen: 0,
+            h0_origins: Vec::new(),
+            h0_delivered: 0,
+            completed_delivered: false,
+            h0_pending: false,
+            h0_reported: false,
+            h0_owner: None,
+            finish: None,
+            invocations: Vec::new(),
+            ledger_generation: None,
+            resource_refused: false,
+            cuts: None,
+            _charge: charge,
+        }
     }
 
     /// Scheduling only: whether this quantum holds a journaled START
@@ -5392,9 +5482,10 @@ mod tests {
     }
 
     /// The demand trigger lists each distinct (pid, image, slot) once,
-    /// in first-seen order, with the earliest instant: repeats fold to
-    /// the minimum, unticketed records prove no caller and are skipped,
-    /// and another slot is another source.
+    /// in first-seen order, with the earliest instant and the exact
+    /// count: repeats fold to the minimum and add up, unticketed
+    /// records prove no caller and are skipped, and another slot is
+    /// another source.
     #[test]
     fn pending_call_sources_distinct_first_seen_skips_unticketed() {
         let mut quantum = collect_probe_quantum(vec![]);
@@ -5416,6 +5507,7 @@ mod tests {
                     },
                     slot: 3,
                     first_call_ns: 100,
+                    calls: 2,
                 },
                 PendingCallSource {
                     pid: 51,
@@ -5425,6 +5517,7 @@ mod tests {
                     },
                     slot: 3,
                     first_call_ns: 150,
+                    calls: 1,
                 },
                 PendingCallSource {
                     pid: 50,
@@ -5434,6 +5527,7 @@ mod tests {
                     },
                     slot: 4,
                     first_call_ns: 120,
+                    calls: 1,
                 },
             ]
         );

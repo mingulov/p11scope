@@ -87,6 +87,23 @@ impl CallerRegistry {
         });
     }
 
+    /// Apply one demand-admitted mapping immediately, without staging:
+    /// demand runs at Binding and the eligible binder below must read
+    /// the edge in the same call. The caller was admitted or verified
+    /// edgeless moments before, so no drained edge exists; a pass note
+    /// staged for the same caller drains later and overwrites by
+    /// recency as usual. Same [`MappingEvidence::MapsMatch`] semantics
+    /// as [`Self::note_maps_match`].
+    pub(crate) fn apply_demand_mapping(
+        &mut self,
+        caller: CallerId,
+        pid: u32,
+        info: ModuleInfo,
+        at_ns: u64,
+    ) {
+        self.apply_mapping(caller, pid, info, MappingEvidence::MapsMatch, at_ns);
+    }
+
     /// Stage one mapping observed by exact maps identity (C1b): the same
     /// edge semantics as [`Self::note_mapping`], with the edge's evidence
     /// marked `maps_match`.

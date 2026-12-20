@@ -50,7 +50,7 @@
 
 use crate::discovery::caller_registry::{ColdMint, ExeIdentity};
 use crate::discovery::identity::{
-    ExaminedObject, FileIdentity, MapFilesDir, MappedFile, PinnedObjectId,
+    ExaminedObject, FileIdentity, MapFilesDir, MappedFile, PinnedObjectId, target_paths_equal,
 };
 use crate::discovery::proof_stats::{ProofStatPool, RangeStat, stat_batch};
 use crate::discovery::retained_member::RetainedGroupMember;
@@ -300,6 +300,53 @@ impl KnownKeyIndex {
                 .insert(object.identity);
         }
         (index, refused)
+    }
+
+    /// One object's index over caller-supplied candidate keys (demand
+    /// path): the per-key checks of [`build`](Self::build) without the
+    /// match-keys membership rule. The pass binds keys through deep
+    /// scans; demand selects them from the pid's own maps and the same
+    /// [`attribute_one`] proof decides each range, so an unproven key
+    /// can only add proof work, never a match. No refused census:
+    /// demand files losses into its own attribution, never the pass's.
+    pub(crate) fn single_object(
+        keys: impl IntoIterator<Item = ObjectKey>,
+        object: PinnedObjectId,
+        checks: &dyn ObjectChecks,
+    ) -> Self {
+        let mut index = Self::default();
+        // Both checks are per object, not per key: read once.
+        let nonunique = match checks.nonunique_inodes(object) {
+            Ok(None) => None,
+            Ok(Some(_)) => Some(AttributionLoss::InodeNotUnique),
+            // Unclassifiable: fail closed, never match by key alone.
+            Err(_) => Some(AttributionLoss::KeyRejected),
+        };
+        let mapped = checks.mapped_identity(object);
+        for key in keys {
+            if let Some(loss) = nonunique {
+                index.ineligible.insert(key, loss);
+                continue;
+            }
+            match &mapped {
+                Ok(mapped) => {
+                    if mapped.key_is_identity(key) {
+                        index.identity_keys.insert(key);
+                    }
+                    if mapped.is_overlay_or_unproven() {
+                        index.overlay_keys.insert(key);
+                    }
+                    index.by_key.insert(key, (object, mapped.identity));
+                }
+                // No privilege to read map_files: nothing can be proven.
+                Err(_) => {
+                    index
+                        .ineligible
+                        .insert(key, AttributionLoss::MapFilesUnavailable);
+                }
+            }
+        }
+        index
     }
 
     pub(crate) fn classify(&self, key: ObjectKey) -> KeyClass {
@@ -830,57 +877,68 @@ pub(crate) fn attribute_unselected(
     out
 }
 
-/// One member's attribution against one required object (demand path):
-/// builds the one-key [`KnownKeyIndex`] for `object` from `match_keys`
-/// and runs [`attribute_one`] with empty selected/unavailable sets and
-/// `prove` exactly the key. The object must name exactly one match key
-/// (the same exactly-one rule [`KnownKeyIndex::build`] enforces);
-/// otherwise a `KeyRejected` loss is filed and nothing is probed, and
-/// the caller falls back to the pass path. Returns whether attribution
-/// ran. The budget gate is [`AttributeGate::PreWork`]: a collection
-/// stop files one named `Budget` loss and runs nothing.
+/// What the pinned-member entry did: attribution ran (read members
+/// and losses from the attribution), or nothing ran because no
+/// executable range names the pin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PinnedMemberOutcome {
+    Attributed,
+    PathAbsent,
+}
+
+/// One member's attribution against one required object named by its
+/// retained manifest pin (demand path): selects candidate keys from
+/// the pid's own phase-1 snapshot — executable caller ranges whose
+/// usable path equals the pin's path or whose maps key equals the
+/// pin's retained key — builds the single-object [`KnownKeyIndex`]
+/// over them, and runs [`attribute_one`] with empty
+/// selected/unavailable sets and `prove` exactly those keys.
+///
+/// Selection is not proof: every candidate still passes the
+/// confirmation re-read and `prove_match` against the retained fd's
+/// identity (or the same identity-key shortcut the pass takes), so a
+/// wrong candidate only costs proof work. The path disjunct covers
+/// filesystems where the mapped device differs from the pin's
+/// (btrfs); the key disjunct covers lexically different spellings of
+/// the same file (symlinks). Both use the codebase's own comparators
+/// ([`target_paths_equal`], [`ObjectKey`] equality).
+///
+/// No candidate key means the provider is absent from the fresh
+/// snapshot: nothing is probed, nothing is filed, and the caller maps
+/// [`PinnedMemberOutcome::PathAbsent`] to its unloaded vocabulary.
+/// The budget gate is [`AttributeGate::PreWork`]: a collection stop
+/// files one named `Budget` loss and runs nothing.
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(test), allow(dead_code))] // Production caller lands in stage 2b.
-pub(crate) fn attribute_known_member(
+pub(crate) fn attribute_pinned_member(
     out: &mut SweepAttribution,
     pid: u32,
     phase_one: &[MapEntry],
     object: PinnedObjectId,
-    match_keys: &BTreeMap<ObjectKey, PinnedObjectId>,
+    pin_path: &str,
+    pin_key: ObjectKey,
     checks: &dyn ObjectChecks,
     probe: &mut dyn MemberProbe,
     budget: &mut CaptureWorkBudget,
-) -> bool {
-    let mut keys = match_keys
-        .iter()
-        .filter_map(|(key, id)| (*id == object).then_some(*key));
-    let (first, second) = (keys.next(), keys.next());
-    let Some(key) = first else {
-        let mut seen = BTreeSet::new();
-        out.note_loss(
-            pid,
-            AttributionLoss::KeyRejected,
-            "the required object names no match key".into(),
-            &mut seen,
-        );
-        return false;
-    };
-    if second.is_some() {
-        let mut seen = BTreeSet::new();
-        out.note_loss(
-            pid,
-            AttributionLoss::KeyRejected,
-            "the required object names several match keys".into(),
-            &mut seen,
-        );
-        return false;
+) -> PinnedMemberOutcome {
+    let mut candidates = BTreeSet::new();
+    for entry in phase_one.iter().filter(|entry| is_caller_range(entry)) {
+        let path_hit = entry
+            .raw_path
+            .as_deref()
+            .is_some_and(|raw| match mapped_path(raw) {
+                MappedPath::Usable(path) => path
+                    .to_str()
+                    .is_some_and(|path| target_paths_equal(path, pin_path)),
+                MappedPath::Unusable { .. } => false,
+            });
+        if path_hit || ObjectKey::of(entry) == pin_key {
+            candidates.insert(ObjectKey::of(entry));
+        }
     }
-    let (index, _refused) = KnownKeyIndex::build(
-        [(key, Some(object))],
-        match_keys,
-        std::iter::empty(),
-        checks,
-    );
+    if candidates.is_empty() {
+        return PinnedMemberOutcome::PathAbsent;
+    }
+    let index = KnownKeyIndex::single_object(candidates.iter().copied(), object, checks);
     attribute_one(
         out,
         pid,
@@ -888,12 +946,12 @@ pub(crate) fn attribute_known_member(
         &BTreeSet::new(),
         &BTreeSet::new(),
         &index,
-        &BTreeSet::from([key]),
+        &candidates,
         probe,
         budget,
         AttributeGate::PreWork,
     );
-    true
+    PinnedMemberOutcome::Attributed
 }
 
 /// One swept pid's attribution: [`attribute_unselected`]'s loop body. Its

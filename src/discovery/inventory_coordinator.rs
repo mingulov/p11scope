@@ -106,6 +106,8 @@ pub(crate) mod semantics;
 mod catalog;
 #[path = "inventory_coordinator/counts.rs"]
 mod counts;
+#[path = "inventory_coordinator/demand_admission.rs"]
+pub(crate) mod demand_admission;
 #[path = "inventory_coordinator/diagnostics.rs"]
 mod diagnostics;
 #[path = "inventory_coordinator/exec_stash.rs"]
@@ -646,6 +648,27 @@ const EVER_ENUMERATED_SWEEP: usize = 4_096;
 /// pass; the backstop only bounds the exotic same-maps swap.
 pub(crate) const SKIP_BACKSTOP_EVERY: u64 = 4;
 
+/// Test snapshot of the pass-owned state the demand step must not
+/// touch; see [`InventoryCoordinator::pass_state_snapshot_for_test`].
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PassStateSnapshot {
+    pub(crate) passes: u64,
+    pub(crate) maps_prior: BTreeMap<u32, (Option<u64>, u64)>,
+    pub(crate) mapper_groups_prior: BTreeMap<usize, BTreeSet<u32>>,
+    pub(crate) ever_enumerated: BTreeSet<(u32, Option<u64>)>,
+    pub(crate) post_pass_exec_newcomers: BTreeSet<(u32, Option<u64>)>,
+    pub(crate) pending_exec_newcomers: BTreeMap<u32, u8>,
+    pub(crate) short_lived_never_scanned: u64,
+    pub(crate) short_lived_untracked: u64,
+    pub(crate) last_scan_progress: Option<(usize, usize, usize)>,
+    pub(crate) scanned_owners: BTreeSet<ProcessViewId>,
+    pub(crate) churned_owners: BTreeSet<ProcessViewId>,
+    pub(crate) completed_scan_pass: bool,
+    pub(crate) walk_incomplete_passes: u64,
+    pub(crate) scan_freshness: BTreeSet<(u32, Option<u64>)>,
+}
+
 /// The coordinator: an Inventory-policy engine, the caller adapter, and
 /// the caller registry behind one batch boundary, plus the attach set the
 /// catalog's Inventory lowering feeds every pass.
@@ -784,6 +807,10 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     prearm_stop: Option<Option<u64>>,
     adapter: CallerAdapter<Source>,
     registry: CallerRegistry,
+    /// Demand admission on first call (Fable stage 2b): the queued
+    /// unbound call sources, in first-seen order. Owned here so the
+    /// queue survives across quanta; the pass never reads it.
+    demand: demand_admission::DemandState,
     attach_set: InventoryAttachSet,
     /// Keymeta Task 7 (spec §17.5): the INFO join, fed by the
     /// session drain (decoded records with resolved module, caller
@@ -2566,6 +2593,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             prearm_stop: None,
             adapter,
             registry,
+            demand: demand_admission::DemandState::default(),
             attach_set: InventoryAttachSet::new(endpoint_budget),
             info_join: crate::inventory_provider_info::InfoJoin::new(),
             last_pass_decisions: DecisionLog::default(),
@@ -3421,6 +3449,34 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .pass_owner_ref()
             .cursor()
             .examined_for_test()
+    }
+
+    /// Snapshot of the pass-owned state the demand step must not
+    /// touch (Fable 5.3): pass clock, priors, freshness inputs and
+    /// accumulators. Demand admission owns only its queue, the
+    /// caller record, the edge and the gaps it files; everything
+    /// here reads identical before and after (T6). The binder
+    /// fairness cursor is covered separately (T8); held native
+    /// batches live in the capture, which the demand call site never
+    /// receives.
+    #[cfg(test)]
+    pub(crate) fn pass_state_snapshot_for_test(&self) -> PassStateSnapshot {
+        PassStateSnapshot {
+            passes: self.passes,
+            maps_prior: self.maps_prior.clone(),
+            mapper_groups_prior: self.mapper_groups_prior.clone(),
+            ever_enumerated: self.ever_enumerated.clone(),
+            post_pass_exec_newcomers: self.post_pass_exec_newcomers.clone(),
+            pending_exec_newcomers: self.pending_exec_newcomers.clone(),
+            short_lived_never_scanned: self.short_lived_never_scanned,
+            short_lived_untracked: self.short_lived_untracked,
+            last_scan_progress: self.last_scan_progress,
+            scanned_owners: self.scanned_owners.clone(),
+            churned_owners: self.churned_owners.clone(),
+            completed_scan_pass: self.completed_scan_pass,
+            walk_incomplete_passes: self.walk_incomplete_passes,
+            scan_freshness: self.scan_freshness_for_test(),
+        }
     }
 
     #[cfg(test)]

@@ -33,10 +33,9 @@ impl CallerRegistry {
     ) {
         if let (Some(start), Some(first)) =
             (catalog_start_ns, self.demand_shield.get(&caller).copied())
+            && start < first
         {
-            if start < first {
-                return;
-            }
+            return;
         }
         self.staged.push(Mutation::NoteModuleAbsent {
             caller,

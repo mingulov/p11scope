@@ -1092,6 +1092,8 @@ mod tests {
         // EM_X86_64 | __AUDIT_ARCH_64BIT | __AUDIT_ARCH_LE. Bare 62 never
         // matches seccomp_data.arch and would ENOSYS every syscall.
         assert_eq!(AUDIT_ARCH_X86_64, 62 | 0x8000_0000 | 0x4000_0000);
+        // EM_AARCH64 (183) with the same two bits.
+        assert_eq!(AUDIT_ARCH_AARCH64, 183 | 0x8000_0000 | 0x4000_0000);
     }
 
     // The x86-64 filter program, byte-pinned: the per-arch N1
@@ -1224,6 +1226,23 @@ mod tests {
         (21, 1, 0, 0),
         (6, 0, 0, 327693),
         (6, 0, 0, 2147418112),
+    ];
+
+    // The AArch64 filter program, byte-pinned like the x86 one
+    // above. Captured natively; the const is filled by the capture
+    // run because the program can only be built on ARM.
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn arm_filter_bytes_match_pinned_golden() {
+        let insns = FilterBuilder::new().build().unwrap();
+        let actual: Vec<(u16, u8, u8, u32)> =
+            insns.iter().map(|i| (i.code, i.jt, i.jf, i.k)).collect();
+        assert_eq!(actual, ARM_FILTER_GOLDEN);
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    const ARM_FILTER_GOLDEN: &[(u16, u8, u8, u32)] = &[
+        // FILLED from the native red-run actual output.
     ];
 
     #[test]
@@ -1442,6 +1461,38 @@ mod tests {
         );
     }
 
+    // Twin of the gate test above with no output directory: the
+    // refusal must not depend on output selection. Pure seam, so it
+    // runs everywhere, including hosts without Landlock.
+    #[test]
+    fn isolation_unavailable_refuses_before_load() {
+        use std::cell::Cell;
+        let landlock_called = Cell::new(false);
+        let seccomp_called = Cell::new(false);
+        let error = apply_isolated_with(
+            false,
+            None,
+            |_| {
+                landlock_called.set(true);
+                Ok(())
+            },
+            || {
+                seccomp_called.set(true);
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error, "isolated profile: unsupported architecture");
+        assert!(
+            !landlock_called.get(),
+            "unavailable isolation must refuse before Landlock"
+        );
+        assert!(
+            !seccomp_called.get(),
+            "unavailable isolation must refuse before seccomp"
+        );
+    }
+
     #[test]
     fn supported_arch_runs_both_stages_in_order() {
         use std::cell::RefCell;
@@ -1523,15 +1574,12 @@ mod tests {
         panic!("filter did not return");
     }
 
-    // The libc-keyed coverage below only holds where libc names
-    // every fenced syscall: eight x86 numbers (chmod, chown,
-    // futimesat, ioperm, iopl, lchown, utime, utimes) do not exist on
-    // AArch64, and fchmodat2 (452 on both arches) is not named by
-    // libc there, so this table cannot compile on ARM. The per-arch
-    // coverage rows are later work (N1c); until then this table pins
-    // the x86 program while the ARM program comes from the aarch64
-    // module above.
-    #[cfg(target_arch = "x86_64")]
+    // The libc-keyed coverage below keys each number to the building
+    // host's own headers. Eight x86 numbers (chmod, chown, futimesat,
+    // ioperm, iopl, lchown, utime, utimes) do not exist on AArch64 and
+    // fchmodat2 (452 on both arches) is not named by libc there, so
+    // those rows select per architecture; the absent eight pin
+    // SYS_ARCH_ABSENT and skip evaluation.
     #[test]
     fn every_denied_syscall_evaluates_to_eacces() {
         let insns = FilterBuilder::new().build().unwrap();
@@ -1551,8 +1599,7 @@ mod tests {
             (SYS_PIVOT_ROOT, libc::SYS_pivot_root, "pivot_root"),
             (SYS_MOVE_MOUNT, libc::SYS_move_mount, "move_mount"),
             (SYS_OPEN_TREE, libc::SYS_open_tree, "open_tree"),
-            // open_tree_attr postdates libc 0.2.189; its number is from
-            // asm/unistd_64.h: 467.
+            // open_tree_attr postdates libc 0.2.189; 467 on both arches.
             (SYS_OPEN_TREE_ATTR, 467, "open_tree_attr"),
             (SYS_MOUNT_SETATTR, libc::SYS_mount_setattr, "mount_setattr"),
             (SYS_FSOPEN, libc::SYS_fsopen, "fsopen"),
@@ -1611,8 +1658,14 @@ mod tests {
                 "kexec_file_load",
             ),
             (SYS_REBOOT, libc::SYS_reboot, "reboot"),
+            #[cfg(target_arch = "x86_64")]
             (SYS_IOPL, libc::SYS_iopl, "iopl"),
+            #[cfg(target_arch = "aarch64")]
+            (SYS_IOPL, u32::MAX as libc::c_long, "iopl"),
+            #[cfg(target_arch = "x86_64")]
             (SYS_IOPERM, libc::SYS_ioperm, "ioperm"),
+            #[cfg(target_arch = "aarch64")]
+            (SYS_IOPERM, u32::MAX as libc::c_long, "ioperm"),
             (SYS_SWAPON, libc::SYS_swapon, "swapon"),
             (SYS_SWAPOFF, libc::SYS_swapoff, "swapoff"),
             (SYS_SETHOSTNAME, libc::SYS_sethostname, "sethostname"),
@@ -1633,13 +1686,26 @@ mod tests {
                 libc::SYS_io_uring_register,
                 "io_uring_register",
             ),
+            #[cfg(target_arch = "x86_64")]
             (SYS_CHMOD, libc::SYS_chmod, "chmod"),
+            #[cfg(target_arch = "aarch64")]
+            (SYS_CHMOD, u32::MAX as libc::c_long, "chmod"),
             (SYS_FCHMOD, libc::SYS_fchmod, "fchmod"),
             (SYS_FCHMODAT, libc::SYS_fchmodat, "fchmodat"),
+            #[cfg(target_arch = "x86_64")]
             (SYS_FCHMODAT2, libc::SYS_fchmodat2, "fchmodat2"),
+            // Absent from the aarch64 libc constants; 452 is asm-generic.
+            #[cfg(target_arch = "aarch64")]
+            (SYS_FCHMODAT2, 452, "fchmodat2"),
+            #[cfg(target_arch = "x86_64")]
             (SYS_CHOWN, libc::SYS_chown, "chown"),
+            #[cfg(target_arch = "aarch64")]
+            (SYS_CHOWN, u32::MAX as libc::c_long, "chown"),
             (SYS_FCHOWN, libc::SYS_fchown, "fchown"),
+            #[cfg(target_arch = "x86_64")]
             (SYS_LCHOWN, libc::SYS_lchown, "lchown"),
+            #[cfg(target_arch = "aarch64")]
+            (SYS_LCHOWN, u32::MAX as libc::c_long, "lchown"),
             (SYS_FCHOWNAT, libc::SYS_fchownat, "fchownat"),
             (SYS_SETXATTR, libc::SYS_setxattr, "setxattr"),
             (SYS_LSETXATTR, libc::SYS_lsetxattr, "lsetxattr"),
@@ -1647,16 +1713,24 @@ mod tests {
             (SYS_REMOVEXATTR, libc::SYS_removexattr, "removexattr"),
             (SYS_LREMOVEXATTR, libc::SYS_lremovexattr, "lremovexattr"),
             (SYS_FREMOVEXATTR, libc::SYS_fremovexattr, "fremovexattr"),
-            // setxattrat/removexattrat postdate libc 0.2.189; their
-            // numbers are from asm/unistd_64.h: 463 and 466.
+            // setxattrat/removexattrat postdate libc 0.2.189;
+            // 463 and 466 on both arches.
             (SYS_SETXATTRAT, 463, "setxattrat"),
             (SYS_REMOVEXATTRAT, 466, "removexattrat"),
+            #[cfg(target_arch = "x86_64")]
             (SYS_UTIME, libc::SYS_utime, "utime"),
+            #[cfg(target_arch = "aarch64")]
+            (SYS_UTIME, u32::MAX as libc::c_long, "utime"),
+            #[cfg(target_arch = "x86_64")]
             (SYS_UTIMES, libc::SYS_utimes, "utimes"),
+            #[cfg(target_arch = "aarch64")]
+            (SYS_UTIMES, u32::MAX as libc::c_long, "utimes"),
+            #[cfg(target_arch = "x86_64")]
             (SYS_FUTIMESAT, libc::SYS_futimesat, "futimesat"),
+            #[cfg(target_arch = "aarch64")]
+            (SYS_FUTIMESAT, u32::MAX as libc::c_long, "futimesat"),
             (SYS_UTIMENSAT, libc::SYS_utimensat, "utimensat"),
-            // file_setattr postdates libc 0.2.189; its number is from
-            // asm/unistd_64.h: 469.
+            // file_setattr postdates libc 0.2.189; 469 on both arches.
             (SYS_FILE_SETATTR, 469, "file_setattr"),
         ];
         assert_eq!(
@@ -1666,8 +1740,14 @@ mod tests {
         );
         for (ours, want, name) in keyed {
             assert_eq!(*ours, *want as u32, "wrong number for {name}");
+            // Syscalls that do not exist on this architecture carry
+            // SYS_ARCH_ABSENT; nothing can arrive with that number, so
+            // there is no filter verdict to evaluate.
+            if *ours == SYS_ARCH_ABSENT {
+                continue;
+            }
             assert_eq!(
-                eval_filter(&insns, AUDIT_ARCH_X86_64, *ours, 0, 0),
+                eval_filter(&insns, AUDIT_ARCH_NATIVE, *ours, 0, 0),
                 denied,
                 "{name} escapes the fence"
             );
@@ -1678,7 +1758,7 @@ mod tests {
         assert_eq!(
             eval_filter(
                 &insns,
-                AUDIT_ARCH_X86_64,
+                AUDIT_ARCH_NATIVE,
                 SYS_SOCKET,
                 2, /* AF_INET */
                 0
@@ -1687,26 +1767,23 @@ mod tests {
             "AF_INET socket escapes the fence"
         );
         assert_eq!(
-            eval_filter(&insns, AUDIT_ARCH_X86_64, SYS_SOCKET, AF_UNIX, 0),
+            eval_filter(&insns, AUDIT_ARCH_NATIVE, SYS_SOCKET, AF_UNIX, 0),
             SECCOMP_RET_ALLOW,
             "AF_UNIX socket must stay allowed"
         );
         assert_eq!(
-            eval_filter(&insns, AUDIT_ARCH_X86_64, SYS_SOCKET, AF_NETLINK, 0),
+            eval_filter(&insns, AUDIT_ARCH_NATIVE, SYS_SOCKET, AF_NETLINK, 0),
             SECCOMP_RET_ALLOW,
             "AF_NETLINK socket must stay allowed"
         );
         // An ordinary syscall stays allowed.
         assert_eq!(
-            eval_filter(&insns, AUDIT_ARCH_X86_64, libc::SYS_read as u32, 0, 0),
+            eval_filter(&insns, AUDIT_ARCH_NATIVE, libc::SYS_read as u32, 0, 0),
             SECCOMP_RET_ALLOW,
             "read must stay allowed"
         );
     }
 
-    // x86-64-only like every_denied_syscall_evaluates_to_eacces:
-    // the keyed numbers below are the x86 filter construction.
-    #[cfg(target_arch = "x86_64")]
     #[test]
     fn ptrace_equivalent_remote_access_syscalls_evaluate_to_eacces() {
         let insns = FilterBuilder::new().build().unwrap();
@@ -1732,7 +1809,7 @@ mod tests {
         ] {
             assert_eq!(nr, want as u32, "wrong number for {name}");
             assert_eq!(
-                eval_filter(&insns, AUDIT_ARCH_X86_64, nr, 0, 0),
+                eval_filter(&insns, AUDIT_ARCH_NATIVE, nr, 0, 0),
                 denied,
                 "{name} escapes the fence"
             );
@@ -1745,6 +1822,7 @@ mod tests {
         let enosys = SECCOMP_RET_ERRNO | libc::ENOSYS as u32;
         for arch in [
             62,          // bare EM_X86_64, never the seccomp_data value
+            183,         // bare EM_AARCH64, likewise never the token
             0x4000_0003, // AUDIT_ARCH_I386
         ] {
             assert_eq!(
@@ -1894,9 +1972,6 @@ mod tests {
         );
     }
 
-    // x86-64-only like every_denied_syscall_evaluates_to_eacces:
-    // the keyed numbers below are the x86 filter construction.
-    #[cfg(target_arch = "x86_64")]
     #[test]
     fn terminal_injection_ioctls_evaluate_to_eacces() {
         let insns = FilterBuilder::new().build().unwrap();
@@ -1909,7 +1984,7 @@ mod tests {
         // below, while ordinary ioctls stay allowed.
         for cmd in [TIOCSTI, TIOCLINUX] {
             assert_eq!(
-                eval_filter(&insns, AUDIT_ARCH_X86_64, SYS_IOCTL, 0, cmd),
+                eval_filter(&insns, AUDIT_ARCH_NATIVE, SYS_IOCTL, 0, cmd),
                 denied,
                 "ioctl {cmd:#x} escapes the fence"
             );
@@ -1917,7 +1992,7 @@ mod tests {
         assert_eq!(
             eval_filter(
                 &insns,
-                AUDIT_ARCH_X86_64,
+                AUDIT_ARCH_NATIVE,
                 SYS_IOCTL,
                 0,
                 0x5401 /* TCGETS */
@@ -2028,9 +2103,9 @@ mod tests {
     fn file_setattr_evaluates_to_eacces() {
         let insns = FilterBuilder::new().build().unwrap();
         let denied = SECCOMP_RET_ERRNO | libc::EACCES as u32;
-        // file_setattr postdates libc 0.2.189; the number is from
-        // asm/unistd_64.h: 469. It mutates inode flags Landlock cannot
-        // restrict, like the SETFLAGS ioctl above.
+        // file_setattr postdates libc 0.2.189; 469 on both arches.
+        // It mutates inode flags Landlock cannot restrict, like the
+        // SETFLAGS ioctl above.
         assert_eq!(SYS_FILE_SETATTR, 469, "wrong number for file_setattr");
         assert_eq!(
             eval_filter(&insns, AUDIT_ARCH_NATIVE, SYS_FILE_SETATTR, 0, 0),
@@ -2039,9 +2114,6 @@ mod tests {
         );
     }
 
-    // x86-64-only like every_denied_syscall_evaluates_to_eacces:
-    // the keyed numbers below are the x86 filter construction.
-    #[cfg(target_arch = "x86_64")]
     #[test]
     fn prlimit64_on_other_pids_evaluates_to_eacces() {
         let insns = FilterBuilder::new().build().unwrap();
@@ -2055,13 +2127,13 @@ mod tests {
             "wrong number for prlimit64"
         );
         assert_eq!(
-            eval_filter(&insns, AUDIT_ARCH_X86_64, SYS_PRLIMIT64, 0, 0),
+            eval_filter(&insns, AUDIT_ARCH_NATIVE, SYS_PRLIMIT64, 0, 0),
             SECCOMP_RET_ALLOW,
             "prlimit64 on self must stay allowed"
         );
         for pid in [1u32, 1234u32, u32::MAX] {
             assert_eq!(
-                eval_filter(&insns, AUDIT_ARCH_X86_64, SYS_PRLIMIT64, pid, 0),
+                eval_filter(&insns, AUDIT_ARCH_NATIVE, SYS_PRLIMIT64, pid, 0),
                 denied,
                 "prlimit64 on pid {pid} escapes the fence"
             );
@@ -2073,7 +2145,7 @@ mod tests {
         let insns = FilterBuilder::new().build().unwrap();
         let denied = SECCOMP_RET_ERRNO | libc::EACCES as u32;
         // mount_setattr retunes a mount; open_tree_attr postdates libc
-        // 0.2.189 (asm/unistd_64.h: 467) and opens a detached mount with
+        // 0.2.189 (467 on both arches) and opens a detached mount with
         // attributes. Both escape mount-namespace containment like the
         // already-denied open_tree/move_mount.
         assert_eq!(
@@ -2106,9 +2178,6 @@ mod tests {
         }
     }
 
-    // x86-64-only like every_denied_syscall_evaluates_to_eacces:
-    // the keyed numbers below are the x86 filter construction.
-    #[cfg(target_arch = "x86_64")]
     #[test]
     fn clone_with_namespace_flags_evaluates_to_eacces() {
         let insns = FilterBuilder::new().build().unwrap();
@@ -2132,7 +2201,7 @@ mod tests {
             assert_eq!(*ours, *want as u32, "wrong bit for CLONE_{name}");
             union |= *ours;
             assert_eq!(
-                eval_filter(&insns, AUDIT_ARCH_X86_64, SYS_CLONE, *ours, 0),
+                eval_filter(&insns, AUDIT_ARCH_NATIVE, SYS_CLONE, *ours, 0),
                 denied,
                 "clone(CLONE_{name}) escapes the fence"
             );
@@ -2142,7 +2211,7 @@ mod tests {
             "the fence mask must cover all eight bits"
         );
         assert_eq!(
-            eval_filter(&insns, AUDIT_ARCH_X86_64, SYS_CLONE, union, 0),
+            eval_filter(&insns, AUDIT_ARCH_NATIVE, SYS_CLONE, union, 0),
             denied,
             "clone with every CLONE_NEW* bit escapes the fence"
         );
@@ -2164,7 +2233,7 @@ mod tests {
         );
         for flags in [thread_flags, libc::SIGCHLD as u32] {
             assert_eq!(
-                eval_filter(&insns, AUDIT_ARCH_X86_64, SYS_CLONE, flags, 0),
+                eval_filter(&insns, AUDIT_ARCH_NATIVE, SYS_CLONE, flags, 0),
                 SECCOMP_RET_ALLOW,
                 "clone({flags:#x}) must stay allowed"
             );
@@ -2183,7 +2252,7 @@ mod tests {
             "wrong number for clone3"
         );
         assert_eq!(
-            eval_filter(&insns, AUDIT_ARCH_X86_64, SYS_CLONE3, 0, 0),
+            eval_filter(&insns, AUDIT_ARCH_NATIVE, SYS_CLONE3, 0, 0),
             enosys,
             "clone3 escapes the fence"
         );

@@ -298,25 +298,25 @@ CALLERS.md	100	src/attach/inventory/capture.rs:2055	1	0	lo	const INFO_RETURN_RET
 CALLERS.md	101	src/semantics_objects/journal/ingest.rs:727	1	0	lo	const SCOPED_RECOVERY_SLICE
 CALLERS.md	102	src/discovery/scan_pass.rs:80	1	0	lo	const HASH_RESUME_CAP
 CALLERS.md	103	src/discovery/native_binding.rs:658	1	0	lo	const HOLDER_SCAN_UNITS_PER_VISIT
-CALLERS.md	104	src/process/metered_io.rs:351	1	0	lo	is_multiple_of
+CALLERS.md	104	src/process/metered_io.rs:339	1	0	lo	is_multiple_of
 CALLERS.md	105	inventory_coordinator.rs:2399	1	0	lo	mod test_visit_hook
 CALLERS.md	105	:2385	1	0	lo	test_visit_hook
 CALLERS.md	105	inventory/dashboard_run.rs:608	1	0	lo	test_visit_hook
 CALLERS.md	105	src/discovery/inventory_coordinator.rs:20877/20979	1	0	lo	test_visit_hook
 CALLERS.md	105	src/discovery/inventory_coordinator.rs:20877/20979	1	1	lo	test_visit_hook
 CALLERS.md	105	edge_stream_tests.rs:2202	1	0	lo	test_visit_hook
-CALLERS.md	111	:220/241	1	0	lo	fn open
-CALLERS.md	111	:220/241	1	1	lo	fn directory
-CALLERS.md	111	:263	2	0	lo	fn getdents
-CALLERS.md	111	:281	3	0	lo	fn read(
-CALLERS.md	111	:319	4	0	lo	fn find_line
-CALLERS.md	111	:381	5	0	lo	fn read_record
-CALLERS.md	111	:419	6	0	lo	fn readlink_once
-CALLERS.md	111	:447	7	0	lo	fn poll_ready_once
-CALLERS.md	111	:475	8	0	lo	fn pread_once
+CALLERS.md	111	:208/229	1	0	lo	fn open
+CALLERS.md	111	:208/229	1	1	lo	fn directory
+CALLERS.md	111	:251	2	0	lo	fn getdents
+CALLERS.md	111	:269	3	0	lo	fn read(
+CALLERS.md	111	:307	4	0	lo	fn find_line
+CALLERS.md	111	:369	5	0	lo	fn read_record
+CALLERS.md	111	:407	6	0	lo	fn readlink_once
+CALLERS.md	111	:435	7	0	lo	fn poll_ready_once
+CALLERS.md	111	:463	8	0	lo	fn pread_once
 CALLERS.md	111	crates/shared/scopekit-procfs/src/metered.rs:497	3	0	lo	fn stat_path
-CALLERS.md	111	:538	9	0	lo	fn statx_path
-CALLERS.md	111	:596	10	0	lo	fn pid_absent
+CALLERS.md	111	:526	9	0	lo	fn statx_path
+CALLERS.md	111	:584	10	0	lo	fn pid_absent
 CALLERS.md	111	crates/shared/scopekit-procfs/src/metered.rs:436	1	0	lo	fn fstat(fd
 CALLERS.md	111	crates/shared/scopekit-procfs/src/metered.rs:479	2	0	lo	fn fstatfs
 CALLERS.md	111	scan/tests.rs:17309	1	0	lo	fn resume_io_sites_admit_every_syscall
@@ -573,8 +573,8 @@ tests/support/harness.rs	472	:2251-2260	1	0	lo	fn set_scan_stop
 tests/support/harness.rs	472	:2251-2260	1	0	hi	}
 tests/support/harness.rs	511	provider_info.rs:637-736	1	0	lo	fn fold_step
 tests/support/harness.rs	511	provider_info.rs:637-736	1	0	hi	self.fold_cursor.is_some() || !self.fold_queue.is_empty()
-tests/support/harness.rs	584	metered_io.rs:319-374	1	0	lo	fn find_line
-tests/support/harness.rs	584	metered_io.rs:319-374	1	0	hi	}
+tests/support/harness.rs	584	metered_io.rs:307-362	1	0	lo	fn find_line
+tests/support/harness.rs	584	metered_io.rs:307-362	1	0	hi	}
 tests/support/harness.rs	590	:350-353	1	0	lo	rows += 1
 tests/support/harness.rs	590	:350-353	1	0	hi	}
 tests/support/harness.rs	636	crates/manifest/src/identity.rs:1219-1236	1	0	lo	pub struct UnboundedProbeBudget

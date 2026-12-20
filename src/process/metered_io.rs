@@ -47,18 +47,6 @@ impl Unproven {
     fn invalid(message: &'static str) -> Self {
         Self(io::Error::other(message))
     }
-
-    /// Permission was refused (`EACCES`/`EPERM`): for capability notes.
-    pub(crate) fn denied(&self) -> bool {
-        matches!(self.0.raw_os_error(), Some(libc::EACCES | libc::EPERM))
-    }
-
-    /// The entry was absent (`ENOENT`). A routing hint only (a leader
-    /// that left its namespace link may still have survivors), never a
-    /// proof that a process exited.
-    pub(crate) fn entry_absent(&self) -> bool {
-        self.0.raw_os_error() == Some(libc::ENOENT)
-    }
 }
 
 impl std::fmt::Display for Unproven {

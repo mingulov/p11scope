@@ -63227,30 +63227,29 @@ fn hook_unknown_exit_stays_out_of_the_order_ledger() {
     );
 }
 
-/// Past the bound with nothing settled to retire, further exits drop
-/// with one honest PARTIAL; earlier entries keep proving order. Every
-/// entry here pins the live test process, so no entry is settled and
-/// retirement frees nothing: this is the genuine-overload twin of the
-/// settled-retirement tests below.
+/// Past the bound with every entry still in hand, further exits drop
+/// with one honest PARTIAL; earlier entries keep proving order. All
+/// 1024 exits arrive in one batch, so each is an undecided in-hand
+/// record: retirement can free nothing, and the two triggers file the
+/// overflow row exactly once. Bare liveness pins nothing: only an
+/// undecided record naming the pid keeps an entry (see the eviction
+/// twin below). Red before the causal fence (v1 retirement frees the
+/// unviewed dead batch pids, so no PARTIAL files), green after.
 #[test]
 fn order_ledger_overflow_files_once_and_keeps_earlier_proofs() {
-    let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    let live = std::process::id();
+    let (mut engine, _proc_root) = hg2_full_queue_engine();
+    engine.frame_work_budget_ns = u64::MAX;
+    let base = FAKE_PID_FLOOR + 100_000;
+    let mut records = Vec::new();
     for offset in 0..MAX_SCAN_PIDS as u32 {
-        engine.record_all_leader_exit(live, 1_000 + u64::from(offset));
+        records.push(exit_record_for(base + offset, 1_000 + u64::from(offset)));
     }
-    assert_eq!(engine.all_leader_exit_events.len(), MAX_SCAN_PIDS);
-    assert!(
-        !engine
-            .counters
-            .object_skips
-            .iter()
-            .any(|skip| skip.reason.contains("exit-order ledger overflowed")),
-        "no overflow PARTIAL at the bound"
-    );
-    engine.record_all_leader_exit(live, 9_000);
-    engine.record_all_leader_exit(live, 9_001);
+    records.push(exit_record_for(FAKE_PID_FLOOR + 200_000, 9_000));
+    records.push(exit_record_for(FAKE_PID_FLOOR + 200_001, 9_001));
+    let mut session = ScriptedSession::default();
+    engine
+        .apply_discovery_batch(&mut session, records, 0)
+        .expect("the pinned batch applies");
     assert_eq!(engine.all_leader_exit_events.len(), MAX_SCAN_PIDS);
     let overflows: Vec<_> = engine
         .counters
@@ -63264,7 +63263,7 @@ fn order_ledger_overflow_files_once_and_keeps_earlier_proofs() {
         "the overflow files under its consuming subsystem, leaving ingress counts stable"
     );
     assert!(
-        engine.all_leader_exit_events.contains(&(live, 1_000)),
+        engine.all_leader_exit_events.contains(&(base, 1_000)),
         "earlier entries keep proving order past the overflow"
     );
 }
@@ -63311,47 +63310,70 @@ fn order_ledger_retires_settled_exits_instead_of_false_partial() {
     );
 }
 
-/// Eviction keeps every live entry: a viewed live pid, a viewed pid
-/// whose process already exited (its pending assessment still needs the
-/// proof), queued refresh pids, and a live pid with neither view nor
-/// queue. Dead pids retire; reuse proofs for live work stay exact.
+/// Eviction pins only pids an undecided record names. A viewed live
+/// pid, a viewed pid whose process already exited, queued refresh pids
+/// and a /proc-live pid with neither view nor queue entry all retire
+/// when no record names them; the same pids keep their entries while a
+/// pending record names them. Views, queue slots and bare liveness pin
+/// nothing: on a busy host views alone can cover the ledger, which
+/// would wedge every reuse proof into deferral, and the ledger's sole
+/// reader consults it with an in-hand record's hook. No /proc probe
+/// runs at any point. Red before the causal fence (v1 keeps the
+/// viewed, queued and /proc-live legs and retires the bare named pid),
+/// green after.
 #[test]
-fn order_ledger_eviction_keeps_live_entries() {
+fn order_ledger_eviction_pins_only_pids_an_undecided_record_names() {
     let mut engine = Engine::empty();
     engine.scope = Scope::System;
     let own = std::process::id();
-    let viewed_live = own;
     engine.views.push(
-        ProcessView::open(ProcessViewId(7001), viewed_live)
-            .expect("a view on the live test process"),
+        ProcessView::open(ProcessViewId(7001), own).expect("a view on the live test process"),
     );
     let mut dead_guard = e06_spawn_sleeps(1);
     let dead_pid = dead_guard[0].pid();
     engine.views.push(
         ProcessView::open(ProcessViewId(7002), dead_pid).expect("a view on the soon-dead child"),
     );
-    let mut queued: Vec<u32> = Vec::new();
-    for pid in [71_003, 71_004, 71_005] {
+    let queued: Vec<u32> = [71_003, 71_004, 71_005]
+        .into_iter()
+        .map(|pid| {
+            engine
+                .refresh_queue
+                .request(pid, None, false, None, &[], false, None);
+            pid
+        })
+        .collect();
+    let parent = std::os::unix::process::parent_id();
+    let bare = FAKE_PID_FLOOR + 50_000;
+    // Pending records name the viewed live pid, one queued pid and the
+    // bare fake pid; the viewed dead pid, the other queued pids and the
+    // /proc-live parent stay unnamed by any record.
+    for pid in [own, queued[0], bare] {
+        let mut exec = exec_record_for(pid);
+        exec.hook_ts_ns = 5_000;
         engine
-            .refresh_queue
-            .request(pid, None, false, None, &[], false, None);
-        queued.push(pid);
+            .pending_discovery_records
+            .push(QueuedDiscoveryRecord {
+                record: exec,
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            });
     }
-    let proc_alive_no_view = std::os::unix::process::parent_id();
-    let live_hooks: Vec<(u32, u64)> = [
-        (viewed_live, 21_000),
+    let legs: Vec<(u32, u64)> = [
+        (own, 21_000),
         (dead_pid, 22_000),
         (queued[0], 23_000),
         (queued[1], 23_001),
         (queued[2], 23_002),
-        (proc_alive_no_view, 24_000),
+        (parent, 24_000),
+        (bare, 25_000),
     ]
     .to_vec();
-    for (index, (pid, hook)) in live_hooks.iter().copied().enumerate() {
+    for (index, (pid, hook)) in legs.iter().copied().enumerate() {
         engine.record_all_leader_exit(pid, hook);
         assert!(
             engine.all_leader_exit_events.contains(&(pid, hook)),
-            "live entry {index} records"
+            "leg entry {index} records"
         );
     }
     dead_guard[0].reap().expect("the viewed child exits");
@@ -63359,7 +63381,7 @@ fn order_ledger_eviction_keeps_live_entries() {
         !std::path::Path::new(&format!("/proc/{dead_pid}")).exists(),
         "the viewed child is really gone"
     );
-    let fakes = MAX_SCAN_PIDS - live_hooks.len();
+    let fakes = MAX_SCAN_PIDS - legs.len();
     for offset in 0..fakes as u32 {
         engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 31_000 + u64::from(offset));
     }
@@ -63371,28 +63393,555 @@ fn order_ledger_eviction_keeps_live_entries() {
             .object_skips
             .iter()
             .any(|skip| skip.reason.contains("exit-order ledger overflowed")),
-        "live entries survive while settled ones retire: {:?}",
+        "unpinned entries retire; no false PARTIAL: {:?}",
         engine.counters.object_skips,
     );
-    for (pid, hook) in live_hooks.iter().copied() {
+    for (pid, hook) in [(own, 21_000), (queued[0], 23_000), (bare, 25_000)] {
         assert!(
             engine.all_leader_exit_events.contains(&(pid, hook)),
-            "live entry ({pid}, {hook}) survives eviction"
+            "record-named entry ({pid}, {hook}) survives eviction"
+        );
+    }
+    for (pid, hook) in [
+        (dead_pid, 22_000),
+        (queued[1], 23_001),
+        (queued[2], 23_002),
+        (parent, 24_000),
+    ] {
+        assert!(
+            !engine.all_leader_exit_events.contains(&(pid, hook)),
+            "recordless entry ({pid}, {hook}) retires: view, queue and /proc pin nothing"
         );
     }
     assert!(
         engine
             .all_leader_exit_events
             .contains(&(FAKE_PID_FLOOR + 60_000, 41_000)),
-        "the new exit lands after settled entries retire"
+        "the new exit lands after unpinned entries retire"
     );
     assert!(
-        engine.recorded_exit_at_or_after(viewed_live, 21_000),
+        engine.recorded_exit_at_or_after(bare, 25_000),
         "a kept exit still proves order for its generation"
     );
     assert!(
-        !engine.recorded_exit_at_or_after(viewed_live, 21_001),
+        !engine.recorded_exit_at_or_after(bare, 25_001),
         "the proof stays exact past the kept exit"
+    );
+}
+
+/// F2: an exit proof must survive while a same-batch record that needs
+/// it is still undispatched. The batch holds a late exec (older hook),
+/// its target exit, 1023 filler exits and one trigger: preseed-time
+/// retirement at the cap must not erase the proof the late exec's
+/// refresh refusal still needs. The fully pinned ledger cannot free
+/// room, so the honest overflow files during preseed and the late
+/// exec's generation then provably ended. The late pid reads live in
+/// the hermetic root (a recycled successor stands there): without the
+/// proof the verdict defers as unfinished, so only the surviving proof
+/// files the loss. The frame budget is bypassed to isolate the ledger
+/// mechanics from H-1 deferral. Red before the causal fence (the
+/// refusal defers with no rows), green after.
+#[test]
+fn order_ledger_pins_proof_for_undispatched_record_in_batch() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    engine.frame_work_budget_ns = u64::MAX;
+    let pid = FAKE_PID_FLOOR + 50_000;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    let mut late = exec_record_for(pid);
+    late.hook_ts_ns = 5_000;
+    let mut records = vec![late, exit_record_for(pid, 6_000)];
+    for offset in 0..1023u32 {
+        records.push(exit_record_for(
+            FAKE_PID_FLOOR + 100_000 + offset,
+            7_000 + u64::from(offset),
+        ));
+    }
+    records.push(exit_record_for(FAKE_PID_FLOOR + 200_000, 9_000));
+    let mut session = ScriptedSession::default();
+    engine
+        .apply_discovery_batch(&mut session, records, 0)
+        .expect("the pinned batch applies");
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![
+                "the bounded exit-order ledger overflowed; pid-reuse order proofs past the bound are unavailable"
+                    .to_string(),
+                super::REFRESH_QUEUE_DROPPED_REASON.to_string(),
+            ],
+        }
+    );
+}
+
+/// F2 backlog-container twin, mechanism-direct: the late record waits
+/// in `pending_discovery_records` (undispatched, no batch running)
+/// while later exits fill the ledger and trigger retirement. The
+/// container scan must pin its proof while unpinned fillers still
+/// retire and free room (no PARTIAL). Red before, green after.
+#[test]
+fn order_ledger_pins_proof_for_record_waiting_in_pending_queue() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    let pid = FAKE_PID_FLOOR + 50_000;
+    let mut late = exec_record_for(pid);
+    late.hook_ts_ns = 5_000;
+    engine
+        .pending_discovery_records
+        .push(QueuedDiscoveryRecord {
+            record: late,
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        });
+    engine.record_all_leader_exit(pid, 6_000);
+    for offset in 0..1023u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
+    }
+    engine.record_all_leader_exit(FAKE_PID_FLOOR + 200_000, 9_000);
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 6_000)),
+        "the pending record pins its exit proof"
+    );
+    assert!(
+        !engine
+            .all_leader_exit_events
+            .contains(&(FAKE_PID_FLOOR + 100_000, 7_000)),
+        "unpinned filler entries still retire"
+    );
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.reason.contains("exit-order ledger overflowed")),
+        "retirement freed room; no PARTIAL: {:?}",
+        engine.counters.object_skips,
+    );
+}
+
+/// F2 end-to-end backlog twin: the late record rides the pending queue
+/// across backlog quanta while earlier quanta fill the ledger; the
+/// quantum that reaches the cap keeps the proof (pinned by the late
+/// record itself, whether it already dispatched into the quantum's
+/// hand or still waits in the queue) while freeing decided fillers, so
+/// no PARTIAL files. Red before, green after.
+#[test]
+fn order_ledger_pins_proof_across_backlog_quanta() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    engine.frame_work_budget_ns = u64::MAX;
+    let pid = FAKE_PID_FLOOR + 50_000;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    for offset in 0..1023u32 {
+        let exit = exit_record_for(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
+        engine
+            .pending_discovery_records
+            .push(QueuedDiscoveryRecord {
+                record: exit,
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            });
+    }
+    for record in [
+        exit_record_for(pid, 6_000),
+        exit_record_for(FAKE_PID_FLOOR + 200_000, 9_000),
+    ] {
+        engine
+            .pending_discovery_records
+            .push(QueuedDiscoveryRecord {
+                record,
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            });
+    }
+    let mut late = exec_record_for(pid);
+    late.hook_ts_ns = 5_000;
+    engine
+        .pending_discovery_records
+        .push(QueuedDiscoveryRecord {
+            record: late,
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        });
+    let mut session = ScriptedSession::default();
+    loop {
+        let outcome = engine
+            .service_backlog_quantum(&mut session)
+            .expect("quantum applies");
+        if !outcome.pending {
+            break;
+        }
+    }
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// F2 direct-dispatch twin: the late record and its trigger arrive in
+/// one `process_discovery_records` call with a pre-filled ledger (no
+/// apply-level preseed ran). The trigger dispatches first; its tap
+/// hits the cap and must keep the proof the not-yet-dispatched late
+/// record still needs. Red before, green after.
+#[test]
+fn order_ledger_pins_proof_for_late_record_in_direct_process_call() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    engine.frame_work_budget_ns = u64::MAX;
+    let pid = FAKE_PID_FLOOR + 50_000;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    engine.record_all_leader_exit(pid, 6_000);
+    for offset in 0..1023u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
+    }
+    let mut late = exec_record_for(pid);
+    late.hook_ts_ns = 5_000;
+    let mut records = vec![exit_record_for(FAKE_PID_FLOOR + 200_000, 9_000), late]
+        .into_iter()
+        .map(|record| QueuedDiscoveryRecord {
+            record,
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        })
+        .collect::<Vec<_>>();
+    let mut session = ScriptedSession::default();
+    let mut collect = Engine::collect_discovery_records;
+    engine
+        .process_discovery_records(
+            &mut session,
+            &mut records,
+            &mut PendingViewRetirements::new(),
+            &mut true,
+            &mut collect,
+            &mut PauseClosure::new(true),
+        )
+        .expect("the direct call dispatches");
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// F2 batch twin with a pre-filled ledger: the batch holds only the
+/// late exec and one trigger while 1023 decided filler exits (named by
+/// no live record) already fill the ledger. The trigger's preseed-time
+/// retirement frees the decided fillers and keeps the proof, so no
+/// PARTIAL files and the late exec's generation provably ended. The
+/// complement of the fully-pinned overflow twin above. Red before,
+/// green after.
+#[test]
+fn order_ledger_frees_decided_entries_before_honest_overflow() {
+    let (mut engine, proc_root) = hg2_full_queue_engine();
+    engine.frame_work_budget_ns = u64::MAX;
+    let pid = FAKE_PID_FLOOR + 50_000;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    engine.record_all_leader_exit(pid, 6_000);
+    for offset in 0..1023u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
+    }
+    let mut late = exec_record_for(pid);
+    late.hook_ts_ns = 5_000;
+    let records = vec![late, exit_record_for(FAKE_PID_FLOOR + 200_000, 9_000)];
+    let mut session = ScriptedSession::default();
+    engine
+        .apply_discovery_batch(&mut session, records, 0)
+        .expect("the batch applies");
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+}
+
+/// F2 terminal-retain twin: retaining [trigger exit, late exec] taps
+/// the trigger at the cap while the late exec is still undispatched.
+/// The retain-time retirement must keep the proof. Mechanism-only:
+/// the late record stays retained, so no verdict files here. Red
+/// before, green after.
+#[test]
+fn order_ledger_terminal_retain_pins_proof_for_undispatched_record() {
+    let (_fixture, mut engine, _armed, _loader_record, _session) = armed_seed_route(1);
+    engine.frame_work_budget_ns = u64::MAX;
+    let pid = FAKE_PID_FLOOR + 50_000;
+    engine.record_all_leader_exit(pid, 6_000);
+    for offset in 0..1023u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
+    }
+    let mut late = exec_record_for(pid);
+    late.hook_ts_ns = 5_000;
+    engine
+        .retain_terminal_batch(
+            [exit_record_for(FAKE_PID_FLOOR + 200_000, 9_000), late],
+            false,
+            0,
+        )
+        .expect("the terminal batch retains");
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 6_000)),
+        "the retained record pins its exit proof"
+    );
+    assert!(
+        !engine
+            .all_leader_exit_events
+            .contains(&(FAKE_PID_FLOOR + 100_000, 7_000)),
+        "unpinned filler entries still retire"
+    );
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.reason.contains("exit-order ledger overflowed")),
+        "retirement freed room; no PARTIAL: {:?}",
+        engine.counters.object_skips,
+    );
+}
+
+/// F2 pressure twin (parked vector): the late exec parks for pressure
+/// while the eligible selection's service pass diverts a trigger exit
+/// behind it. The divert-time preseed hits the cap and must keep the
+/// proof, pinned by the parked vector across the service pass; the
+/// head is then refused with the R2 loss in the same pass. The head
+/// is a hermetic-live fake pid: v1 retirement reads real /proc, so a
+/// live sleeper would pin on v1 too and the twin could not
+/// distinguish. Red before, green after.
+#[test]
+fn order_ledger_pressure_divert_keeps_parked_head_proof() {
+    let (mut fixture, mut engine, armed, _record, mut session) = armed_seed_route(1);
+    engine.frame_work_budget_ns = u64::MAX;
+    let proc_root = tempfile::tempdir().expect("hermetic proc root");
+    engine.proc_root = proc_root.path().to_path_buf();
+    let pid = engine.views[0].pid();
+    let pid2 = fixture.spawn_peer();
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
+    engine.next_view_id = 2;
+    engine
+        .begin_terminal_drain(armed, Vec::new(), || {
+            Err::<(), _>(anyhow::anyhow!("deferred"))
+        })
+        .unwrap()
+        .unwrap_err();
+    let head = FAKE_PID_FLOOR + 50_000;
+    assert!(engine.request_refresh_consumed(pid, Some(1_000)));
+    assert!(engine.request_refresh_consumed(pid2, Some(1_500)));
+    for offset in 0..254u32 {
+        assert!(engine.request_refresh_consumed_for_view(
+            FAKE_PID_FLOOR + offset,
+            Some(2_000 + u64::from(offset)),
+            ProcessViewId(1000 + offset),
+        ));
+        std::fs::create_dir(proc_root.path().join((FAKE_PID_FLOOR + offset).to_string())).unwrap();
+    }
+    assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
+    for live in [pid, pid2, head] {
+        std::fs::create_dir(proc_root.path().join(live.to_string())).unwrap();
+    }
+    let pid2_before = engine.refresh_queue[&pid2].clone();
+    engine.record_all_leader_exit(head, 2_500_000);
+    for offset in 0..1023u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
+    }
+    let trigger = FAKE_PID_FLOOR + 60_000;
+    session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(
+        exit_record_for(trigger, 9_000),
+    )))]
+    .into();
+    let mut head_exec = exec_record_for(head);
+    head_exec.hook_ts_ns = 2_000_000;
+    let mut records: Vec<QueuedDiscoveryRecord> = std::iter::once(head_exec)
+        .chain((0..254u32).map(|offset| {
+            let mut exec = exec_record_for(FAKE_PID_FLOOR + offset);
+            exec.hook_ts_ns = u64::MAX;
+            exec
+        }))
+        .map(|record| QueuedDiscoveryRecord {
+            record,
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        })
+        .collect();
+    let mut collect = Engine::collect_discovery_records;
+    engine
+        .process_discovery_records(
+            &mut session,
+            &mut records,
+            &mut PendingViewRetirements::new(),
+            &mut true,
+            &mut collect,
+            &mut PauseClosure::new(true),
+        )
+        .expect("pressure service keeps the batch alive");
+    assert_eq!(
+        engine.pressure_service_passes, 1,
+        "one opportunity runs one selected transaction"
+    );
+    assert_eq!(
+        engine.refresh_queue.get(&pid2),
+        Some(&pid2_before),
+        "the diverting selection keeps its serial and age"
+    );
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
+    );
+    assert_eq!(
+        engine.pending_discovery_records.len(),
+        1,
+        "the diverted trigger waits behind the dispatched prefix"
+    );
+    let diverted = &engine.pending_discovery_records[0].record;
+    assert_eq!(diverted.kind, DISCOVERY_KIND_LEADER_EXIT);
+    assert_eq!((diverted.pid_tgid >> 32) as u32, trigger);
+}
+
+/// F2 pressure twin (diverted slice): the late exec itself arrives in
+/// the nested pull beside the trigger exit, so both divert behind the
+/// parked suffixes. The divert-time preseed must keep the proof pinned
+/// by the diverted slice alone (the head rides no parked vector and no
+/// container yet); the second opportunity then dispatches the diverted
+/// pair and the head files the R2 loss. EXEC records never take a
+/// terminal tag, so the late exec dispatches as an ordinary record.
+/// Red before, green after.
+#[test]
+fn order_ledger_pressure_diverted_slice_pins_its_own_proof() {
+    let (mut fixture, mut engine, armed, _record, mut session) = armed_seed_route(1);
+    engine.frame_work_budget_ns = u64::MAX;
+    let proc_root = tempfile::tempdir().expect("hermetic proc root");
+    engine.proc_root = proc_root.path().to_path_buf();
+    let pid = engine.views[0].pid();
+    let pid2 = fixture.spawn_peer();
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
+    engine.next_view_id = 2;
+    engine
+        .begin_terminal_drain(armed, Vec::new(), || {
+            Err::<(), _>(anyhow::anyhow!("deferred"))
+        })
+        .unwrap()
+        .unwrap_err();
+    let head = FAKE_PID_FLOOR + 50_000;
+    assert!(engine.request_refresh_consumed(pid, Some(1_000)));
+    assert!(engine.request_refresh_consumed(pid2, Some(1_500)));
+    for offset in 0..254u32 {
+        assert!(engine.request_refresh_consumed_for_view(
+            FAKE_PID_FLOOR + offset,
+            Some(2_000 + u64::from(offset)),
+            ProcessViewId(1000 + offset),
+        ));
+        std::fs::create_dir(proc_root.path().join((FAKE_PID_FLOOR + offset).to_string())).unwrap();
+    }
+    assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
+    for live in [pid, pid2, head] {
+        std::fs::create_dir(proc_root.path().join(live.to_string())).unwrap();
+    }
+    engine.record_all_leader_exit(head, 2_500_000);
+    for offset in 0..1023u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
+    }
+    let trigger = FAKE_PID_FLOOR + 60_000;
+    let mut late = exec_record_for(head);
+    late.hook_ts_ns = 2_000_000;
+    session.dequeues = [
+        Ok(Some(crate::events::DiscoveryItem::Record(late))),
+        Ok(Some(crate::events::DiscoveryItem::Record(exit_record_for(
+            trigger, 9_000,
+        )))),
+    ]
+    .into();
+    let mut records: Vec<QueuedDiscoveryRecord> = (0..254u32)
+        .map(|offset| {
+            let mut exec = exec_record_for(FAKE_PID_FLOOR + offset);
+            exec.hook_ts_ns = u64::MAX;
+            exec
+        })
+        .map(|record| QueuedDiscoveryRecord {
+            record,
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        })
+        .collect();
+    let mut collect = Engine::collect_discovery_records;
+    engine
+        .process_discovery_records(
+            &mut session,
+            &mut records,
+            &mut PendingViewRetirements::new(),
+            &mut true,
+            &mut collect,
+            &mut PauseClosure::new(true),
+        )
+        .expect("pressure service keeps the batch alive");
+    assert_eq!(
+        engine.pressure_service_passes, 1,
+        "one opportunity runs one selected transaction"
+    );
+    assert_eq!(
+        engine.pending_discovery_records.len(),
+        2,
+        "the diverted pair waits behind the dispatched prefix"
+    );
+    assert_eq!(
+        engine.pending_discovery_records[0].record.kind, DISCOVERY_KIND_EXEC,
+        "the late exec diverts first"
+    );
+    assert_eq!(
+        engine.pending_discovery_records[1].record.kind, DISCOVERY_KIND_LEADER_EXIT,
+        "the trigger diverts second"
+    );
+    engine.counter_snapshot.loader_hits = 1;
+    let mut records = std::mem::take(&mut engine.pending_discovery_records);
+    engine
+        .process_discovery_records(
+            &mut session,
+            &mut records,
+            &mut PendingViewRetirements::new(),
+            &mut true,
+            &mut collect,
+            &mut PauseClosure::new(true),
+        )
+        .expect("the next opportunity dispatches the diverted pair");
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        }
     );
 }
 

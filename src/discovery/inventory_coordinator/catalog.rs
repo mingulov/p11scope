@@ -649,6 +649,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }
             if let Err(loss) = self.generation_join(caller, process) {
                 *join_losses.entry(loss).or_default() += 1;
+                // F1: the aggregate row below folds the caller away;
+                // the test pose keeps every per-caller refusal so the
+                // quiet gates excuse only non-member churn.
+                #[cfg(test)]
+                {
+                    self.join_refusals_for_test.push((caller, loss));
+                }
                 // The collected mappings belong to another generation or
                 // image: they neither confirm nor refute this caller's.
                 self.registry.note_member_unscanned(caller);

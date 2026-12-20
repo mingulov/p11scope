@@ -112,7 +112,7 @@ pub(super) fn unrouted_row_reads_settle_or_check_pending_first() {
         ),
         (
             "src/inventory/privileged_tests.rs",
-            "observed_callerless_gaps",
+            "checked_callerless_gap_exemptions",
         ),
         (
             "src/semantic_capture/tests/custody_chain_tests/sem1_feed.rs",

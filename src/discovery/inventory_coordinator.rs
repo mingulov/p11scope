@@ -689,6 +689,13 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     /// hold's two trip arms are pinned through it.
     #[cfg(test)]
     joint_watchdog_notes: u64,
+    /// Per-caller generation-join refusals (test pose): every refusal
+    /// the caller-less aggregate row folds away, in refusal order. The
+    /// quiet gates excuse the aggregate only when no controlled member
+    /// contributed; production output is unchanged (the aggregate row
+    /// still files exactly as before).
+    #[cfg(test)]
+    join_refusals_for_test: Vec<(CallerId, AttributionLoss)>,
     /// One-shot forced prepare refusal (test pose): arms one of the
     /// unposeable-triggers gates (duplicate association, capacity
     /// count/bytes overflow) so its variant, funnel field and
@@ -2545,6 +2552,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             #[cfg(test)]
             joint_watchdog_notes: 0,
             #[cfg(test)]
+            join_refusals_for_test: Vec::new(),
+            #[cfg(test)]
             test_force_prepare_refusal: None,
             joint_first_overload: false,
             semantic_inputs: semantics::SemanticInputs::new(Vec::new()),
@@ -3340,6 +3349,21 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     #[allow(dead_code)] // Consumed by T12c.
     pub(crate) fn engine_collected_finish_calls(&self) -> u64 {
         self.engine_collected_finish_calls
+    }
+
+    /// Recorded per-caller generation-join refusals (test pose), in
+    /// refusal order. The aggregate row files regardless; this pose
+    /// lets the quiet gates tell member refusals from ambient churn.
+    #[cfg(test)]
+    pub(crate) fn join_refusals_for_test(&self) -> &[(CallerId, AttributionLoss)] {
+        &self.join_refusals_for_test
+    }
+
+    /// Plants one per-caller refusal (test pose): adverse twins pose a
+    /// member refusal beside a planted aggregate row.
+    #[cfg(test)]
+    pub(crate) fn record_join_refusal_for_test(&mut self, caller: CallerId, loss: AttributionLoss) {
+        self.join_refusals_for_test.push((caller, loss));
     }
 
     /// Test read of the Engine's graph-input generation (§1.3).

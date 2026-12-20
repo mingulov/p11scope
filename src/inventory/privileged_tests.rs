@@ -6401,10 +6401,15 @@ fn assert_semantic_reconciled(
 /// equations and edge asserts stay strict while a busy host degrades
 /// honestly. The join-refused row is scope-aggregated with per-kind
 /// counts in its reason, so no fixed reason can name it.
+/// The caller-less join-refused aggregate subject: the quiet gates
+/// excuse it only through [`checked_callerless_gap_exemptions`],
+/// which fails when a controlled member contributed.
+const JOIN_REFUSED_SUBJECT: &str = "caller generation join refused";
+
 const CALLERLESS_AMBIENT_GAP_SUBJECTS: &[&str] = &[
     "semantic calls unrouted",
     "semantic scan refused",
-    "caller generation join refused",
+    JOIN_REFUSED_SUBJECT,
 ];
 
 /// Observed caller-less gaps with varying reasons (the unrouted shed
@@ -6412,21 +6417,53 @@ const CALLERLESS_AMBIENT_GAP_SUBJECTS: &[&str] = &[
 /// no fixed reason can name them): each observed (subject, reason)
 /// triple for the quiet check to excuse. The reconciliation equation
 /// (not the quiet check) validates the shed counts.
-fn observed_callerless_gaps(
+///
+/// F1: the join-refused aggregate is excused only when its typed
+/// per-caller refusals name no controlled member. A member refusal
+/// hiding in the aggregate fails the gate, as does a join-refused row
+/// with no typed evidence at all (fail-closed). Declared member
+/// losses (the cell's expected-loss list) are excused by exact
+/// (caller, loss) match; any other member refusal fails.
+fn checked_callerless_gap_exemptions(
     coordinator: &InventoryCoordinator<OsProcessSource>,
     subjects: &[&str],
-) -> Vec<(String, String)> {
+    members: &[crate::discovery::caller_registry::CallerId],
+    declared: &[(
+        crate::discovery::caller_registry::CallerId,
+        crate::discovery::sweep_attribution::AttributionLoss,
+    )],
+) -> Result<Vec<(String, String)>> {
     let mut out = Vec::new();
+    let mut join_refused_observed = false;
     for gap in coordinator.registry().settled_gaps_for_test() {
         if gap.caller.is_some() || !subjects.contains(&gap.subject.as_str()) {
             continue;
+        }
+        if gap.subject == JOIN_REFUSED_SUBJECT {
+            join_refused_observed = true;
         }
         let key = (gap.subject.clone(), gap.reason.clone());
         if !out.contains(&key) {
             out.push(key);
         }
     }
-    out
+    if join_refused_observed {
+        let refusals = coordinator.join_refusals_for_test();
+        ensure!(
+            !refusals.is_empty(),
+            "join-refused aggregate observed with no typed per-caller evidence"
+        );
+        for (caller, loss) in refusals {
+            if members.contains(caller) && !declared.contains(&(*caller, *loss)) {
+                bail!(
+                    "controlled member c{} refused to join ({}): the aggregate excuses ambient churn only",
+                    caller.0,
+                    loss.label(),
+                );
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Sorted fingerprint of every semantic edge's observable populations.
@@ -8267,7 +8304,12 @@ fn privileged_joint_first_birth_q2_and_stop_lp64() -> Result<()> {
             max: None,
         },
     ];
-    let unrouted = observed_callerless_gaps(&coordinator, CALLERLESS_AMBIENT_GAP_SUBJECTS);
+    let unrouted = checked_callerless_gap_exemptions(
+        &coordinator,
+        CALLERLESS_AMBIENT_GAP_SUBJECTS,
+        &[caller_a, caller_b],
+        &[],
+    )?;
     for (subject, reason) in &unrouted {
         exemptions.push(QuietExemption {
             subject: subject.as_str(),
@@ -8988,7 +9030,12 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
             max: Some(1),
         },
     ];
-    let unrouted = observed_callerless_gaps(coordinator, CALLERLESS_AMBIENT_GAP_SUBJECTS);
+    let unrouted = checked_callerless_gap_exemptions(
+        coordinator,
+        CALLERLESS_AMBIENT_GAP_SUBJECTS,
+        &[caller_a, caller_b],
+        &[],
+    )?;
     for (subject, reason) in &unrouted {
         exemptions.push(QuietExemption {
             subject: subject.as_str(),
@@ -9043,9 +9090,10 @@ mod joint_ledger_parse_tests {
     use super::{
         CALLERLESS_AMBIENT_GAP_SUBJECTS, JOINT_SOFT_FUNCTIONS, QuietExemption, ShedEdge,
         StoppedEdge, assert_quiet_twins_except, assert_quiet_twins_except_stopped, check_shed_edge,
-        check_stopped_edge, count_disclosed_gaps, disclosed_scope_reason, exactness_diagnosis,
-        joint_edges_fingerprint, joint_gaps_fingerprint, ledger_calls, ledger_semantic_split,
-        ledger_stamp, observed_callerless_gaps, system_joint_coordinator,
+        check_stopped_edge, checked_callerless_gap_exemptions, count_disclosed_gaps,
+        disclosed_scope_reason, exactness_diagnosis, joint_edges_fingerprint,
+        joint_gaps_fingerprint, ledger_calls, ledger_semantic_split, ledger_stamp,
+        system_joint_coordinator,
     };
     use std::collections::BTreeMap;
 
@@ -9353,10 +9401,13 @@ mod joint_ledger_parse_tests {
     /// A caller-less join-refused gap (ambient churn on a busy host) is
     /// excused by the observed-pattern exemption the joint cells build:
     /// the helper reports exactly the observed triple, and the quiet
-    /// gate passes with the min:1 exemption the cells push.
+    /// gate passes with the min:1 exemption the cells push. The typed
+    /// refusal behind the row names a non-member, so the member check
+    /// passes.
     #[test]
     fn callerless_join_refused_gap_is_excused_when_observed() -> anyhow::Result<()> {
-        use crate::discovery::caller_registry::RegistryGap;
+        use crate::discovery::caller_registry::{CallerId, RegistryGap};
+        use crate::discovery::sweep_attribution::AttributionLoss;
         assert!(
             CALLERLESS_AMBIENT_GAP_SUBJECTS.contains(&"caller generation join refused"),
             "the ambient list owns the join-refused subject"
@@ -9373,8 +9424,14 @@ mod joint_ledger_parse_tests {
             budget: None,
             units: None,
         });
+        coordinator.record_join_refusal_for_test(CallerId(99), AttributionLoss::ExecChanged);
         coordinator.registry_mut().publish();
-        let observed = observed_callerless_gaps(&coordinator, CALLERLESS_AMBIENT_GAP_SUBJECTS);
+        let observed = checked_callerless_gap_exemptions(
+            &coordinator,
+            CALLERLESS_AMBIENT_GAP_SUBJECTS,
+            &[CallerId(1), CallerId(2)],
+            &[],
+        )?;
         assert_eq!(
             observed,
             [(
@@ -9421,6 +9478,7 @@ mod joint_ledger_parse_tests {
     #[test]
     fn member_pinned_refusal_still_fails_beside_excused_join_refused_gap() -> anyhow::Result<()> {
         use crate::discovery::caller_registry::{CallerId, RegistryGap};
+        use crate::discovery::sweep_attribution::AttributionLoss;
         let mut coordinator = system_joint_coordinator(&[])?;
         let reason = "members whose collected generation is not the admitted caller incarnation \
              were not projected (their edges read uncertain): 1 exec_changed";
@@ -9443,8 +9501,14 @@ mod joint_ledger_parse_tests {
             budget: None,
             units: None,
         });
+        coordinator.record_join_refusal_for_test(CallerId(99), AttributionLoss::ExecChanged);
         coordinator.registry_mut().publish();
-        let observed = observed_callerless_gaps(&coordinator, CALLERLESS_AMBIENT_GAP_SUBJECTS);
+        let observed = checked_callerless_gap_exemptions(
+            &coordinator,
+            CALLERLESS_AMBIENT_GAP_SUBJECTS,
+            &[CallerId(1), CallerId(2)],
+            &[],
+        )?;
         assert_eq!(
             observed,
             [(
@@ -9464,6 +9528,210 @@ mod joint_ledger_parse_tests {
             })
             .collect();
         assert!(assert_quiet_twins_except(&coordinator, "t", &exemptions).is_err());
+        Ok(())
+    }
+
+    /// F1 adverse twin (r16-q2 shape): a controlled member contributing
+    /// to the join-refused aggregate fails the exemption check, even
+    /// though the aggregate row itself is ambient-listed. This is the
+    /// hole the quiet-gate exemption used to hide: the row carries no
+    /// caller, so only the typed per-caller refusals can fail it.
+    #[test]
+    fn join_refused_aggregate_with_member_refusal_fails_q2() -> anyhow::Result<()> {
+        use crate::discovery::caller_registry::{CallerId, RegistryGap};
+        use crate::discovery::sweep_attribution::AttributionLoss;
+        let mut coordinator = system_joint_coordinator(&[])?;
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "caller generation join refused".into(),
+            reason: "members whose collected generation is not the admitted caller incarnation \
+                 were not projected (their edges read uncertain): 1 generation_changed"
+                .into(),
+            budget: None,
+            units: None,
+        });
+        coordinator.record_join_refusal_for_test(CallerId(1), AttributionLoss::GenerationChanged);
+        coordinator.registry_mut().publish();
+        let refused = checked_callerless_gap_exemptions(
+            &coordinator,
+            CALLERLESS_AMBIENT_GAP_SUBJECTS,
+            &[CallerId(1), CallerId(2)],
+            &[],
+        );
+        assert!(
+            refused.is_err(),
+            "a member refusal in the aggregate fails the q2 check"
+        );
+        Ok(())
+    }
+
+    /// F1 adverse twin (r16c-qb shape): a member refusal hiding among
+    /// ambient refusals still fails. The aggregate reason folds every
+    /// kind together, so the check reads the typed refusals, not the
+    /// row text.
+    #[test]
+    fn join_refused_aggregate_with_member_refusal_fails_qb() -> anyhow::Result<()> {
+        use crate::discovery::caller_registry::{CallerId, RegistryGap};
+        use crate::discovery::sweep_attribution::AttributionLoss;
+        let mut coordinator = system_joint_coordinator(&[])?;
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "caller generation join refused".into(),
+            reason: "members whose collected generation is not the admitted caller incarnation \
+                 were not projected (their edges read uncertain): 1 confirm_unreadable, 1 exec_changed"
+                .into(),
+            budget: None,
+            units: None,
+        });
+        coordinator.record_join_refusal_for_test(CallerId(99), AttributionLoss::ExecChanged);
+        coordinator.record_join_refusal_for_test(CallerId(2), AttributionLoss::ConfirmUnreadable);
+        coordinator.registry_mut().publish();
+        let refused = checked_callerless_gap_exemptions(
+            &coordinator,
+            CALLERLESS_AMBIENT_GAP_SUBJECTS,
+            &[CallerId(1), CallerId(2)],
+            &[],
+        );
+        assert!(
+            refused.is_err(),
+            "a member refusal among ambient refusals fails the qb check"
+        );
+        Ok(())
+    }
+
+    /// F1 declared-loss twin (r16b-q3 shape): the scenario's declared
+    /// member loss (E execs, so its ExecChanged refusal is expected)
+    /// is excused by exact (caller, loss) match beside ambient churn.
+    #[test]
+    fn join_refused_aggregate_with_declared_loss_passes_q3() -> anyhow::Result<()> {
+        use crate::discovery::caller_registry::{CallerId, RegistryGap};
+        use crate::discovery::sweep_attribution::AttributionLoss;
+        let mut coordinator = system_joint_coordinator(&[])?;
+        let reason = "members whose collected generation is not the admitted caller incarnation \
+             were not projected (their edges read uncertain): 2 exec_changed";
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "caller generation join refused".into(),
+            reason: reason.into(),
+            budget: None,
+            units: None,
+        });
+        coordinator.record_join_refusal_for_test(CallerId(99), AttributionLoss::ExecChanged);
+        coordinator.record_join_refusal_for_test(CallerId(2), AttributionLoss::ExecChanged);
+        coordinator.registry_mut().publish();
+        let observed = checked_callerless_gap_exemptions(
+            &coordinator,
+            CALLERLESS_AMBIENT_GAP_SUBJECTS,
+            &[CallerId(1), CallerId(2), CallerId(3), CallerId(4)],
+            &[(CallerId(2), AttributionLoss::ExecChanged)],
+        )?;
+        assert_eq!(
+            observed,
+            [(
+                "caller generation join refused".to_string(),
+                reason.to_string()
+            )],
+            "the declared member loss is excused with the ambient row"
+        );
+        Ok(())
+    }
+
+    /// F1 adverse twin (r16b-q3 shape): an undeclared member refusal
+    /// fails even when a declared loss is present, and a member
+    /// refusing with a different loss than declared fails too: the
+    /// declaration excuses exactly its pair.
+    #[test]
+    fn join_refused_aggregate_with_undeclared_member_fails_q3() -> anyhow::Result<()> {
+        use crate::discovery::caller_registry::{CallerId, RegistryGap};
+        use crate::discovery::sweep_attribution::AttributionLoss;
+        let mut coordinator = system_joint_coordinator(&[])?;
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "caller generation join refused".into(),
+            reason: "members whose collected generation is not the admitted caller incarnation \
+                 were not projected (their edges read uncertain): 1 exec_changed, 1 generation_changed"
+                .into(),
+            budget: None,
+            units: None,
+        });
+        coordinator.record_join_refusal_for_test(CallerId(2), AttributionLoss::ExecChanged);
+        coordinator.record_join_refusal_for_test(CallerId(3), AttributionLoss::GenerationChanged);
+        coordinator.registry_mut().publish();
+        let refused = checked_callerless_gap_exemptions(
+            &coordinator,
+            CALLERLESS_AMBIENT_GAP_SUBJECTS,
+            &[CallerId(1), CallerId(2), CallerId(3), CallerId(4)],
+            &[(CallerId(2), AttributionLoss::ExecChanged)],
+        );
+        assert!(
+            refused.is_err(),
+            "an undeclared member refusal fails the q3 check"
+        );
+        let mut coordinator = system_joint_coordinator(&[])?;
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "caller generation join refused".into(),
+            reason: "members whose collected generation is not the admitted caller incarnation \
+                 were not projected (their edges read uncertain): 1 generation_changed"
+                .into(),
+            budget: None,
+            units: None,
+        });
+        coordinator.record_join_refusal_for_test(CallerId(2), AttributionLoss::GenerationChanged);
+        coordinator.registry_mut().publish();
+        let refused = checked_callerless_gap_exemptions(
+            &coordinator,
+            CALLERLESS_AMBIENT_GAP_SUBJECTS,
+            &[CallerId(1), CallerId(2), CallerId(3), CallerId(4)],
+            &[(CallerId(2), AttributionLoss::ExecChanged)],
+        );
+        assert!(
+            refused.is_err(),
+            "a member refusing with an undeclared loss fails the q3 check"
+        );
+        Ok(())
+    }
+
+    /// F1 fail-closed twin: a join-refused row with no typed
+    /// per-caller evidence fails instead of excusing blindly. Live
+    /// rows always carry recordings (same loop files both); a bare
+    /// row means the evidence is missing, never ambient churn.
+    #[test]
+    fn join_refused_aggregate_without_typed_evidence_fails() -> anyhow::Result<()> {
+        use crate::discovery::caller_registry::{CallerId, RegistryGap};
+        let mut coordinator = system_joint_coordinator(&[])?;
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "caller generation join refused".into(),
+            reason: "members whose collected generation is not the admitted caller incarnation \
+                 were not projected (their edges read uncertain): 1 exec_changed"
+                .into(),
+            budget: None,
+            units: None,
+        });
+        coordinator.registry_mut().publish();
+        let refused = checked_callerless_gap_exemptions(
+            &coordinator,
+            CALLERLESS_AMBIENT_GAP_SUBJECTS,
+            &[CallerId(1), CallerId(2)],
+            &[],
+        );
+        assert!(
+            refused.is_err(),
+            "a row without typed evidence fails fail-closed"
+        );
         Ok(())
     }
 
@@ -10799,7 +11067,18 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     // later checks excuse by edge list, never by exact row count.
     coordinator.registry_mut().stage_settled_aggregates();
     coordinator.registry_mut().publish();
-    let unrouted = observed_callerless_gaps(&coordinator, CALLERLESS_AMBIENT_GAP_SUBJECTS);
+    // E spawns mode "exec": its ExecChanged join refusal is the
+    // scenario's declared loss, excused by exact pair match. Any other
+    // member refusal fails: the aggregate excuses ambient churn only.
+    let unrouted = checked_callerless_gap_exemptions(
+        &coordinator,
+        CALLERLESS_AMBIENT_GAP_SUBJECTS,
+        &[caller_s, caller_e, caller_c, caller_h],
+        &[(
+            caller_e,
+            crate::discovery::sweep_attribution::AttributionLoss::ExecChanged,
+        )],
+    )?;
     for (subject, reason) in &unrouted {
         exemptions.push(QuietExemption {
             subject: subject.as_str(),

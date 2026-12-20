@@ -1013,6 +1013,24 @@ mod unit_tests {
     }
 
     #[test]
+    fn kernel_constants_match_host_libc() {
+        // The hand-rolled UAPI values must equal the building host's
+        // own headers: x86 and AArch64 assign different numbers to
+        // O_DIRECTORY and O_NOFOLLOW, and staging with the wrong pair
+        // fails closed (openat EINVAL on AArch64).
+        assert_eq!(O_RDONLY, libc::O_RDONLY);
+        assert_eq!(O_DIRECTORY, libc::O_DIRECTORY);
+        assert_eq!(O_NOFOLLOW, libc::O_NOFOLLOW);
+        assert_eq!(O_CLOEXEC, libc::O_CLOEXEC);
+        assert_eq!(AT_FDCWD, libc::AT_FDCWD);
+        assert_eq!(LOCK_SH, libc::LOCK_SH);
+        assert_eq!(LOCK_EX, libc::LOCK_EX);
+        assert_eq!(LOCK_NB, libc::LOCK_NB);
+        assert_eq!(ENOENT, libc::ENOENT);
+        assert_eq!(EACCES, libc::EACCES);
+    }
+
+    #[test]
     fn stage_errors_name_path_and_reason() {
         let error = StageError::RootUntrusted {
             path: "/var/tmp/p11scope-bpf-stage".to_string(),

@@ -19,6 +19,10 @@ pub(super) fn collect_identity(
     priors: &ScanPriors,
     one_shot: bool,
 ) -> Result<(Catalog, Option<ExaminedCustody>)> {
+    // The shield launch instant: read at the funnel mouth, before any
+    // scan read, so a call observed later in the pass cannot prove an
+    // absence against this catalog.
+    let collection_start_ns = monotonic_ns();
     let mut timings = StageTimings::new();
     // One table for the run: member pins and manifest objects share
     // the same cap, since member pins stay held across members.
@@ -162,6 +166,9 @@ pub(super) fn collect_identity(
     );
     timings.span(StageKind::Plan, "assemble", assemble_start, monotonic_ns());
     catalog.stage_timings = timings;
+    // A failed clock read stays unmeasured (None): no shield, old
+    // absence behavior. Never a silent zero stamp.
+    catalog.collection_start_ns = collection_start_ns;
     progress!("p11scope: collector {}", handles.diagnostic_line());
     Ok((catalog, custody))
 }
@@ -950,6 +957,8 @@ pub(crate) fn collect_system_with_identity(
     prior_bytes: u64,
     priors: &ScanPriors,
 ) -> Result<Catalog> {
+    // The shield launch instant (see collect_identity).
+    let collection_start_ns = monotonic_ns();
     if !matches!(policy, AdmissionPolicy::Inventory(_)) {
         return Err(anyhow::anyhow!(
             "physical identity collection requires inventory policy"
@@ -1151,6 +1160,9 @@ pub(crate) fn collect_system_with_identity(
     );
     timings.span(StageKind::Plan, "assemble", assemble_start, monotonic_ns());
     catalog.stage_timings = timings;
+    // A failed clock read stays unmeasured (None): no shield, old
+    // absence behavior. Never a silent zero stamp.
+    catalog.collection_start_ns = collection_start_ns;
     progress!("p11scope: collector {}", handles.diagnostic_line());
     Ok(catalog)
 }

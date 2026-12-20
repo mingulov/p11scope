@@ -244,6 +244,14 @@ pub(crate) struct Catalog {
     /// Per-swept-pid (generation start-time, maps digest): the next pass's
     /// deep-scan skip priors. Internal capture memory, never rendered.
     pub sweep_digests: BTreeMap<u32, (Option<u64>, u64)>,
+    /// Monotonic launch instant of this collection, stamped by the
+    /// collection funnel at its entry. The demand-admission shield
+    /// compares it against a caller's first-observed instant: a call
+    /// observed strictly after the launch cannot prove the absence of
+    /// a module this catalog did not see. `None` is unmeasured
+    /// (legacy paths): no shield, old absence behavior. Internal
+    /// capture memory, never rendered.
+    pub collection_start_ns: Option<u64>,
 }
 
 /// The one scan-only lowering behind a catalog's admission verdicts: the
@@ -1460,6 +1468,9 @@ pub(super) fn assemble(
         exclude_inputs,
         stage_timings: StageTimings::new(),
         sweep_digests,
+        // The funnels stamp the launch instant post-hoc (they own the
+        // entry clock); assemble leaves it unmeasured.
+        collection_start_ns: None,
     }
 }
 

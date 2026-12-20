@@ -2871,6 +2871,7 @@ int main(int argc, char **argv) {
             .count();
         let unresolved = objects.len() - admitted - partial - refused;
         Catalog {
+            collection_start_ns: None,
             lowering: None,
             scan_status: "complete",
             enumerated: 2,
@@ -8675,6 +8676,7 @@ mod wrongdata_b196_scope_tests {
 
     fn empty_catalog() -> Catalog {
         Catalog {
+            collection_start_ns: None,
             scan_status: "complete",
             lowering: None,
             enumerated: 0,

@@ -1197,16 +1197,12 @@ impl<'o> State<'o> {
                 if matches!(kind, MatchKind::Same) || !self.may_match(base_item, kind) {
                     continue;
                 }
-                // A nested recipe correspondence strips its declaration
-                // chain for the visibility check; tests-out never
-                // strips (the extracted module scopes the item).
-                let nested = if kind == MatchKind::Recipe {
-                    self.nested_chains
-                        .get(&(base_item.file.clone(), head_item.file.clone()))
-                        .map(Vec::as_slice)
-                } else {
-                    None
-                };
+                let nested = strip_canons(
+                    kind,
+                    &self.nested_chains,
+                    &base_item.file,
+                    &head_item.file,
+                );
                 match vis_transition(
                     base_item,
                     &head_item,
@@ -2066,6 +2062,25 @@ enum VisVerdict {
     /// A `pub(super)`-to-`pub(in …)` transition whose parent module cannot
     /// be proven, with the reason.
     Unprovable(String),
+}
+
+/// Declaration canons to strip for a visibility check: the nested
+/// recipe entry when the match is a recipe correspondence, never for
+/// tests-out extractions (the extracted module scopes the item) even
+/// if a pathological pair sat in both tables.
+fn strip_canons<'a>(
+    kind: MatchKind,
+    nested_chains: &'a HashMap<(String, String), Vec<String>>,
+    base_file: &str,
+    head_file: &str,
+) -> Option<&'a [String]> {
+    if kind == MatchKind::Recipe {
+        nested_chains
+            .get(&(base_file.to_owned(), head_file.to_owned()))
+            .map(Vec::as_slice)
+    } else {
+        None
+    }
 }
 
 /// Check one R7 visibility transition, collecting introduced `pub(in …)`
@@ -4043,6 +4058,39 @@ mod tests {
         // A strip past the chain end falls back to the raw chain.
         assert_eq!(check(&depth1, 5), VisVerdict::No);
         assert_eq!(check(&[], 1), VisVerdict::Ok(Vec::new()));
+    }
+
+    /// The strip gate passes nested canons for recipe matches only:
+    /// tests-out (and anything else) never strips, even against a
+    /// pathological dual-table entry.
+    #[test]
+    fn strip_canons_gate_recipe_only() {
+        let mut chains: HashMap<(String, String), Vec<String>> = HashMap::new();
+        chains.insert(
+            ("src/a.rs".to_owned(), "src/a/child.rs".to_owned()),
+            vec!["m".to_owned()],
+        );
+        assert_eq!(
+            strip_canons(MatchKind::Recipe, &chains, "src/a.rs", "src/a/child.rs"),
+            Some(&["m".to_owned()][..])
+        );
+        assert_eq!(
+            strip_canons(MatchKind::TestsOut, &chains, "src/a.rs", "src/a/child.rs"),
+            None
+        );
+        assert_eq!(
+            strip_canons(MatchKind::Same, &chains, "src/a.rs", "src/a/child.rs"),
+            None
+        );
+        assert_eq!(
+            strip_canons(
+                MatchKind::Recipe,
+                &chains,
+                "src/a.rs",
+                "src/a/other.rs"
+            ),
+            None
+        );
     }
 
     /// `vis_transition` strips exactly the validated declaration

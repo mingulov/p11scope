@@ -1197,11 +1197,22 @@ impl<'o> State<'o> {
                 if matches!(kind, MatchKind::Same) || !self.may_match(base_item, kind) {
                     continue;
                 }
+                // A nested recipe correspondence strips its declaration
+                // chain for the visibility check; tests-out never
+                // strips (the extracted module scopes the item).
+                let nested = if kind == MatchKind::Recipe {
+                    self.nested_chains
+                        .get(&(base_item.file.clone(), head_item.file.clone()))
+                        .map(Vec::as_slice)
+                } else {
+                    None
+                };
                 match vis_transition(
                     base_item,
                     &head_item,
                     &self.opts.base_graph,
                     &self.base_loaded,
+                    nested,
                 ) {
                     VisVerdict::Ok(paths) => {
                         found = Some((position, *base_index, paths));
@@ -2062,19 +2073,41 @@ enum VisVerdict {
 /// and `pub(super)`-to-the-exact-parent-`pub(in …)` widen. A definite
 /// breach beats an unprovable pair: refusal needs every pair to be
 /// acceptable-or-unprovable with at least one unprovable.
+///
+/// `nested` carries the recipe declaration-chain canons (outermost
+/// first) for a nested recipe correspondence, `None` otherwise — in
+/// particular never for tests-out extractions, whose extracted module
+/// frame must keep refusing. When the base chain strips exactly to
+/// the head chain past the declaration chain, the
+/// private-to-`pub(super)` check runs on the residual chain: the
+/// stripped frames name the child's own ancestry, so only a surviving
+/// inline module widens.
 fn vis_transition(
     base: &NormItem,
     head: &NormItem,
     base_graph: &ModuleGraph,
     base_loaded: &HashSet<String>,
+    nested: Option<&[String]>,
 ) -> VisVerdict {
     let root = base.file.as_str();
+    let strip = match nested {
+        Some(canons) if chain_strips_to(&base.chain, canons, &head.chain) => canons.len(),
+        _ => 0,
+    };
     let mut paths = Vec::new();
     let mut unprovable: Option<String> = None;
     for pair in
         std::iter::once((&base.vis, &head.vis)).chain(base.field_vis.iter().zip(&head.field_vis))
     {
-        match vis_pair(pair.0, pair.1, root, &base.chain, base_graph, base_loaded) {
+        match vis_pair(
+            pair.0,
+            pair.1,
+            root,
+            &base.chain,
+            strip,
+            base_graph,
+            base_loaded,
+        ) {
             VisVerdict::Ok(mut found) => paths.append(&mut found),
             VisVerdict::No => return VisVerdict::No,
             VisVerdict::Unprovable(reason) => {
@@ -2093,15 +2126,22 @@ fn vis_transition(
     VisVerdict::Ok(paths)
 }
 
-/// Check one visibility pair: equal, private-to-`pub(super)` with an
-/// empty inline-module chain, or `pub(super)`-to-exactly-the-parent-
-/// `pub(in …)`. `pub(crate)`, `pub(in …)` and `pub` stay identical;
-/// nothing else is R7.
+/// Check one visibility pair: equal, private-to-`pub(super)` with no
+/// residual inline module past the stripped declaration chain, or
+/// `pub(super)`-to-exactly-the-parent-`pub(in …)`. `pub(crate)`,
+/// `pub(in …)` and `pub` stay identical; nothing else is R7.
+///
+/// `strip` counts leading declaration-chain frames of a nested recipe
+/// correspondence to skip in the private-to-`pub(super)` arm only
+/// (the `pub(super)`-to-`pub(in …)` arm proves the parent from the raw
+/// chain). A strip past the chain end falls back to the raw chain:
+/// fail-closed, never silently exact.
 fn vis_pair(
     before: &VisDetail,
     after: &VisDetail,
     root: &str,
     chain: &[EnvelopeFrame],
+    strip: usize,
     graph: &ModuleGraph,
     loaded: &HashSet<String>,
 ) -> VisVerdict {
@@ -2110,17 +2150,21 @@ fn vis_pair(
     }
     match (before, after) {
         (VisDetail::Private, VisDetail::Super) => {
-            // R7 re-expression, never widening: a private item in the
-            // file body (or behind transparent `impl`/`extern`/`trait`
-            // containers) is scoped to the file module, which the
-            // child's `pub(super)` names exactly. Inside an inline
-            // `mod`, the pre-move scope is that inner module while
-            // post-move `pub(super)` names the whole child module:
-            // accepting it would be a widening. No exact transition
-            // carries a `Mod` frame, so the rule is precise, and it
-            // also closes tests-out matches, whose base chain is
-            // never empty.
-            if chain.iter().any(|frame| frame.container == Container::Mod) {
+            // R7 re-expression, never widening: a private item scoped
+            // to the file module (or behind transparent
+            // `impl`/`extern`/`trait` containers) is named exactly by
+            // the child's `pub(super)`. A nested recipe declaration
+            // contributes its own ancestry, which strips first: past
+            // the declaration chain the residual must again be
+            // transparent-only. Any surviving inline `mod` — same-file
+            // nesting, a residual module under a nested declaration,
+            // or an extracted tests module — scopes the item narrower
+            // than the `pub(super)` it would gain: a widening.
+            let residual = chain.get(strip..).unwrap_or(chain);
+            if residual
+                .iter()
+                .any(|frame| frame.container == Container::Mod)
+            {
                 VisVerdict::No
             } else {
                 VisVerdict::Ok(Vec::new())
@@ -3747,7 +3791,7 @@ mod tests {
         loaded: &HashSet<String>,
     ) -> VisVerdict {
         let graph = proof_graph(&[]);
-        vis_pair(&before, &after, root, &[], &graph, loaded)
+        vis_pair(&before, &after, root, &[], 0, &graph, loaded)
     }
 
     /// [`pair`] against a real loader tree (`src/lib.rs` loads
@@ -3768,7 +3812,7 @@ mod tests {
                 ("src/engine/parent.rs", ""),
             ],
         );
-        vis_pair(&before, &after, root, &[], &graph, loaded)
+        vis_pair(&before, &after, root, &[], 0, &graph, loaded)
     }
 
     #[test]
@@ -3854,6 +3898,7 @@ mod tests {
                 &VisDetail::InPath("crate".to_owned()),
                 "src/lib.rs",
                 &[],
+                0,
                 &rooted,
                 &empty
             ),
@@ -3901,6 +3946,7 @@ mod tests {
     /// accepting that transition would be a widening, not R7.
     /// Transparent containers (`impl`, `extern`, `trait`) keep the
     /// enclosing module scope, so the transition stays exact there.
+    /// Declaration-chain strips are covered separately.
     #[test]
     fn vis_pair_nested_private_to_super_is_no() {
         let empty: HashSet<String> = HashSet::new();
@@ -3929,6 +3975,7 @@ mod tests {
                     &VisDetail::Super,
                     "src/a.rs",
                     chain,
+                    0,
                     &graph,
                     &empty
                 ),
@@ -3944,6 +3991,7 @@ mod tests {
                     &VisDetail::Super,
                     "src/a.rs",
                     chain,
+                    0,
                     &graph,
                     &empty
                 ),
@@ -3951,6 +3999,112 @@ mod tests {
                 "chain {chain:?}"
             );
         }
+    }
+
+    /// Declaration-chain stripping: leading nested-recipe frames name
+    /// the child's own ancestry, so only a surviving inline module
+    /// past the strip widens. A strip past the chain end falls back
+    /// to the raw chain (fail-closed).
+    #[test]
+    fn vis_pair_strip_covers_declaration_chain() {
+        let empty: HashSet<String> = HashSet::new();
+        let graph = proof_graph(&[]);
+        let frame = |container: Container, name: &str| EnvelopeFrame {
+            container,
+            name: name.to_owned(),
+            canon: name.to_owned(),
+            vis: VisDetail::Private,
+        };
+        let check = |chain: &[EnvelopeFrame], strip: usize| {
+            vis_pair(
+                &VisDetail::Private,
+                &VisDetail::Super,
+                "src/a.rs",
+                chain,
+                strip,
+                &graph,
+                &empty,
+            )
+        };
+        let depth1 = [frame(Container::Mod, "m")];
+        let depth2 = [frame(Container::Mod, "a"), frame(Container::Mod, "b")];
+        // Exact strips grant.
+        assert_eq!(check(&depth1, 1), VisVerdict::Ok(Vec::new()));
+        assert_eq!(check(&depth2, 2), VisVerdict::Ok(Vec::new()));
+        // A transparent residual still grants.
+        let method = [frame(Container::Mod, "m"), frame(Container::Impl, "Engine")];
+        assert_eq!(check(&method, 1), VisVerdict::Ok(Vec::new()));
+        // Any surviving inline module refuses.
+        let residual = [frame(Container::Mod, "m"), frame(Container::Mod, "inner")];
+        assert_eq!(check(&residual, 1), VisVerdict::No);
+        assert_eq!(check(&depth2, 1), VisVerdict::No);
+        // No strip is the raw-chain rule.
+        assert_eq!(check(&depth1, 0), VisVerdict::No);
+        // A strip past the chain end falls back to the raw chain.
+        assert_eq!(check(&depth1, 5), VisVerdict::No);
+        assert_eq!(check(&[], 1), VisVerdict::Ok(Vec::new()));
+    }
+
+    /// `vis_transition` strips exactly the validated declaration
+    /// chain: the canons must match the leading base frames and the
+    /// residual must equal the head chain, else nothing strips.
+    #[test]
+    fn vis_transition_strips_nested_recipe_chain() {
+        let empty: HashSet<String> = HashSet::new();
+        let graph = proof_graph(&[]);
+        let frame = |container: Container, name: &str| EnvelopeFrame {
+            container,
+            name: name.to_owned(),
+            canon: name.to_owned(),
+            vis: VisDetail::Private,
+        };
+        let item = |chain: Vec<EnvelopeFrame>| {
+            let mut item = vis_item("src/a.rs", VisDetail::Private, Vec::new());
+            item.chain = chain;
+            item
+        };
+        let head = |chain: Vec<EnvelopeFrame>| {
+            let mut item = vis_item("src/a/child.rs", VisDetail::Super, Vec::new());
+            item.chain = chain;
+            item
+        };
+        let decl = |names: &[&str]| {
+            Some(names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>())
+        };
+        let run = |base: &NormItem, head: &NormItem, nested: Option<&[String]>| {
+            vis_transition(base, head, &graph, &empty, nested)
+        };
+        let base = item(vec![frame(Container::Mod, "m")]);
+        let moved = head(vec![]);
+        // An exact nested correspondence strips and grants.
+        let canons = decl(&["m"]);
+        assert_eq!(
+            run(&base, &moved, canons.as_deref()),
+            VisVerdict::Ok(Vec::new())
+        );
+        // Without canons (plain recipe, tests-out) nothing strips.
+        assert_eq!(run(&base, &moved, None), VisVerdict::No);
+        // A canon mismatch strips nothing.
+        let wrong = decl(&["other"]);
+        assert_eq!(run(&base, &moved, wrong.as_deref()), VisVerdict::No);
+        // A residual that does not equal the head chain strips nothing.
+        let same = head(vec![frame(Container::Mod, "m")]);
+        assert_eq!(run(&base, &same, canons.as_deref()), VisVerdict::No);
+        // A stripped residual with an inline module refuses.
+        let deep_base = item(vec![frame(Container::Mod, "m"), frame(Container::Mod, "inner")]);
+        let deep_head = head(vec![frame(Container::Mod, "inner")]);
+        assert_eq!(
+            run(&deep_base, &deep_head, canons.as_deref()),
+            VisVerdict::No
+        );
+        // Fields share the item's strip.
+        let mut field_base = vis_item("src/a.rs", VisDetail::Private, vec![VisDetail::Private]);
+        field_base.chain = vec![frame(Container::Mod, "m")];
+        let field_head = vis_item("src/a/child.rs", VisDetail::Private, vec![VisDetail::Super]);
+        assert_eq!(
+            run(&field_base, &field_head, canons.as_deref()),
+            VisVerdict::Ok(Vec::new())
+        );
     }
 
     /// A minimal item carrying only visibility material.
@@ -4006,7 +4160,7 @@ mod tests {
             vec![VisDetail::InPath("crate :: engine".to_owned())],
         );
         assert!(matches!(
-            vis_transition(&base, &head, &tree, &empty),
+            vis_transition(&base, &head, &tree, &empty, None),
             VisVerdict::Ok(_)
         ));
         // A definite breach beats an unprovable field: violation, not
@@ -4022,7 +4176,7 @@ mod tests {
             vec![VisDetail::InPath("crate :: engine".to_owned())],
         );
         assert_eq!(
-            vis_transition(&base, &head, &graph, &loaded),
+            vis_transition(&base, &head, &graph, &loaded, None),
             VisVerdict::No
         );
         // An unprovable field with no breach refuses.
@@ -4037,13 +4191,16 @@ mod tests {
             vec![VisDetail::InPath("crate :: engine".to_owned())],
         );
         assert!(matches!(
-            vis_transition(&base, &head, &graph, &loaded),
+            vis_transition(&base, &head, &graph, &loaded, None),
             VisVerdict::Unprovable(_)
         ));
         // A field-count change never matches.
         let base = vis_item("src/a.rs", VisDetail::Private, vec![]);
         let head = vis_item("src/a/child.rs", VisDetail::Super, vec![VisDetail::Private]);
-        assert_eq!(vis_transition(&base, &head, &graph, &empty), VisVerdict::No);
+        assert_eq!(
+            vis_transition(&base, &head, &graph, &empty, None),
+            VisVerdict::No
+        );
     }
 
     use crate::collect::EnvelopeFrame;

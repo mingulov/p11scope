@@ -188,6 +188,7 @@ edit_kinds! {
     VisPathNestedStripDepth2Exact,
     VisPathNestedStripDepth1Residual,
     VisPathNestedStripDepth2Residual,
+    VisPathNestedStripSameChain,
     VisToPubInPath,
     VisChangedSameFile,
     VisTwoPubInPaths,
@@ -478,6 +479,7 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::VisPathNestedStripDepth2Exact => "VisPathNestedStripDepth2Exact",
         EditKind::VisPathNestedStripDepth1Residual => "VisPathNestedStripDepth1Residual",
         EditKind::VisPathNestedStripDepth2Residual => "VisPathNestedStripDepth2Residual",
+        EditKind::VisPathNestedStripSameChain => "VisPathNestedStripSameChain",
         EditKind::VisToPubInPath => "VisToPubInPath",
         EditKind::VisChangedSameFile => "VisChangedSameFile",
         EditKind::VisTwoPubInPaths => "VisTwoPubInPaths",
@@ -1326,6 +1328,61 @@ mod inner {
     // extracted from `mod tests` keeps its `impl` frame, but the
     // extracted module frame never strips, so `pub(super)` in the
     // test file still widens past the pre-move test scope.
+    // Same-chain anchor under a nested declaration: a nested `#[path]`
+    // declaration exists for the pair (under `mod n`), but the moved
+    // item keeps its own chain (`mod m` moves whole into the child),
+    // so the base chain does not strip to the head chain past the
+    // declaration chain and no strip applies. Still a widening.
+    Case {
+        kind: EditKind::VisPathNestedStripSameChain, name: "vis-path-nested-same-chain-no-strip-is-widening",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    fn secret() -> u32 {
+        7
+    }
+}
+
+mod n {
+    fn keeper() -> u32 {
+        3
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod n {
+    #[path = "../child.rs"]
+    mod child;
+
+    fn keeper() -> u32 {
+        3
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+mod m {
+    pub(super) fn secret() -> u32 {
+        7
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("secret"),
+    },
     Case {
         kind: EditKind::VisTestsOutMemberPrivateToSuper, name: "vis-tests-out-member-private-to-pub-super-is-widening",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
@@ -11549,6 +11606,14 @@ const MODULE_CONTEXTS: &[ModuleContext] = &[
         occupants: &["src/parent/a/b/occupant.rs"],
     },
     ModuleContext {
+        name: "vis-path-nested-same-chain-no-strip-is-widening",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/n/occupant.rs"],
+    },
+    ModuleContext {
         name: "path-nested-in-mod-rs",
         roots: &[],
         test_roots: &[],
@@ -12121,7 +12186,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 282, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 283, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();

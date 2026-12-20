@@ -3,7 +3,7 @@
 //! split-from: src/discovery/identity.rs
 
 use super::*;
-
+use scopekit_procfs::metered;
 /// `ovl_statfs` reports the underlying filesystem's numbers but overrides
 /// `f_type` with the overlay's own magic, so this answers "was this file
 /// reached *through* an overlay mount", which is the question, and not "what
@@ -108,7 +108,7 @@ pub(super) fn filesystem_without_unique_inodes_metered(
     fd: RawFd,
     admit: &mut dyn FnMut() -> bool,
 ) -> Option<Result<Option<&'static str>, String>> {
-    let stat = match crate::process::metered_io::fstatfs(fd, admit)? {
+    let stat = match metered::fstatfs(fd, admit)? {
         Ok(stat) => stat,
         Err(error) => {
             return Some(Err(format!(
@@ -156,7 +156,7 @@ pub(super) fn filesystem_without_unique_inodes_metered(
         // loader note never joins. A genuinely foreign superblock has
         // no same-device row and still misses below.
         None => {
-            let stat = match crate::process::metered_io::fstat(fd, admit)? {
+            let stat = match metered::fstat(fd, admit)? {
                 Ok(stat) => stat,
                 Err(error) => {
                     return Some(Err(format!(

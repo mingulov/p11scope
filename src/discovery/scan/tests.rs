@@ -16204,15 +16204,8 @@ fn metered_primitives_issue_one_native_call_per_admitted_unit() {
     let pidfd = crate::process::ProcessView::open(ProcessViewId(91), pid).unwrap();
     let run = |what: &str, ample: u64, action: &mut dyn FnMut(&mut dyn FnMut() -> bool) -> bool| {
         for credits in (0..=8u64).chain([ample]) {
-            let mut admitted = 0u64;
             let before = syscall_test::count();
-            let healthy = action(&mut || {
-                if admitted == credits {
-                    return false;
-                }
-                admitted += 1;
-                true
-            });
+            let (healthy, admitted) = syscall_test::with_credits(credits, |admit| action(admit));
             let issued = syscall_test::count() - before;
             assert!(
                 issued <= admitted,
@@ -16247,13 +16240,13 @@ fn metered_primitives_issue_one_native_call_per_admitted_unit() {
     });
     run("fstat", 1, &mut |admit| {
         matches!(
-            metered_io::fstat(std::os::fd::AsRawFd::as_raw_fd(&file), admit),
+            scopekit_procfs::metered::fstat(std::os::fd::AsRawFd::as_raw_fd(&file), admit),
             Some(Ok(_))
         )
     });
     run("fstatfs", 1, &mut |admit| {
         matches!(
-            metered_io::fstatfs(std::os::fd::AsRawFd::as_raw_fd(&file), admit),
+            scopekit_procfs::metered::fstatfs(std::os::fd::AsRawFd::as_raw_fd(&file), admit),
             Some(Ok(_))
         )
     });
@@ -16865,13 +16858,13 @@ fn every_metered_entry_point_issues_one_native_call_per_debit() {
         (
             "fstat",
             Box::new(|admit| {
-                let _ = metered_io::fstat(fd, admit);
+                let _ = scopekit_procfs::metered::fstat(fd, admit);
             }),
         ),
         (
             "fstatfs",
             Box::new(|admit| {
-                let _ = metered_io::fstatfs(fd, admit);
+                let _ = scopekit_procfs::metered::fstatfs(fd, admit);
             }),
         ),
         (
@@ -16923,15 +16916,8 @@ fn every_metered_entry_point_issues_one_native_call_per_debit() {
         ),
     ];
     let measure = |run: &dyn Fn(&mut dyn FnMut() -> bool), credits: u64| {
-        let mut admitted = 0u64;
         let before = syscall_test::count();
-        run(&mut || {
-            if admitted == credits {
-                return false;
-            }
-            admitted += 1;
-            true
-        });
+        let (_, admitted) = syscall_test::with_credits(credits, run);
         (syscall_test::since(before), admitted)
     };
     let mut exercised = 0usize;
@@ -17316,16 +17302,9 @@ fn production_code(relative: &str) -> Option<String> {
     )))
 }
 
-/// Source guard over every syscall reachable from the resume,
-/// cursor-key, replay and closing-bracket code. Raw syscalls live
-/// only in the metered primitives (`process/metered_io.rs`): each
-/// asks `admit()` immediately before its single native call, an open
-/// buys its close with it (the drop closes, prepaid), and none loops
-/// or retries. Every audited caller holds no raw syscall token at all
-/// (closes, polls and their retry wrappers, std readlinks, generation
-/// probes, opens and reads included) and reaches I/O only through
-/// those primitives. All violations are collected, so one run names
-/// every unmetered site.
+/// Audit every native entry reachable from resume, cursor-key, replay
+/// and closing-bracket code: admitted calls only, one prepaid close per
+/// open, no retries, and no raw calls or proof-by-errno in any caller.
 #[test]
 fn resume_io_sites_admit_every_syscall() {
     let mut violations: Vec<String> = Vec::new();
@@ -17352,7 +17331,28 @@ fn resume_io_sites_admit_every_syscall() {
     // 1. The metered primitives.
     match production_code("process/metered_io.rs") {
         None => violations.push("process/metered_io.rs: the metered primitives are missing".into()),
-        Some(primitives) => {
+        Some(mut primitives) => {
+            let shared = code_only(crate::test_support::split_sources::production(
+                "crates/shared/scopekit-procfs/src/metered.rs",
+            ));
+            let shared_native = fn_body(&shared, "native");
+            assert_eq!(shared_native.matches("let result = call();").count(), 1);
+            assert!(
+                !["loop", "while ", "for "]
+                    .iter()
+                    .any(|kw| shared_native.contains(kw))
+            );
+            for name in ["fstat", "fstatfs"] {
+                let old = all_fn_bodies(&primitives)
+                    .iter()
+                    .filter(|(n, _)| n == name)
+                    .count();
+                let bodies = all_fn_bodies(&shared);
+                let mut canonical = bodies.iter().filter(|(n, _)| n == name);
+                let body = canonical.next().map(|(_, body)| *body);
+                assert!(old == 0 && body.is_some() && canonical.next().is_none());
+                primitives.push_str(&format!("\nfn {name}() {}\n", body.unwrap()));
+            }
             for token in PRIMITIVE_FORBIDDEN {
                 if primitives.contains(token) {
                     violations.push(format!(

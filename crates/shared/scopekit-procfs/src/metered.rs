@@ -99,7 +99,7 @@ pub enum NativeOp {
 /// thread, with errno injection: an armed fault makes the `n`th later
 /// call of one operation fail with that errno instead of reaching the
 /// kernel (a close still closes, then reports the error).
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hook"))]
 pub mod syscall_test {
     use super::NativeOp;
     use std::cell::{Cell, RefCell};
@@ -148,16 +148,16 @@ pub mod syscall_test {
 /// Issue one native call: the single place every primitive reaches the
 /// kernel, once per admitted unit (a close once per open). `call`
 /// returns the raw syscall result; a negative result reads `errno`.
-fn native(op: NativeOp, call: impl FnOnce() -> i64) -> io::Result<i64> {
-    #[cfg(test)]
-    if let Some(errno) = syscall_test::issue(op) {
-        if op == NativeOp::Close {
+fn native(_op: NativeOp, call: impl FnOnce() -> i64) -> io::Result<i64> {
+    #[cfg(feature = "test-hook")]
+    fire_metadata(_op);
+    #[cfg(any(test, feature = "test-hook"))]
+    if let Some(errno) = syscall_test::issue(_op) {
+        if _op == NativeOp::Close {
             let _ = call();
         }
         return Err(io::Error::from_raw_os_error(errno));
     }
-    #[cfg(not(test))]
-    let _ = op;
     let result = call();
     if result < 0 {
         Err(io::Error::last_os_error())
@@ -649,6 +649,16 @@ pub fn metered_start_time(pid: u32, admit: &mut dyn FnMut() -> bool) -> Option<N
     )
 }
 
+#[cfg(feature = "test-hook")]
+fn fire_metadata(op: NativeOp) {
+    use scopekit_credit::test_hook::admitted_fd::{ReadKind, fire};
+    match op {
+        NativeOp::Fstat => fire(ReadKind::Fstat),
+        NativeOp::Fstatfs => fire(ReadKind::Fstatfs),
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -871,5 +881,55 @@ mod tests {
             .expect("start");
         let plain = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
         assert_eq!(metered, crate::stat::start_time_from_stat(&plain).unwrap());
+    }
+}
+
+#[cfg(all(test, feature = "test-hook"))]
+mod metadata_hook_tests {
+    use super::{NativeOp, fstat, fstatfs, pread_once, syscall_test};
+    use scopekit_credit::test_hook::{self, admitted_fd, admitted_fd::ReadKind};
+    use std::cell::RefCell;
+    use std::os::fd::{AsFd, AsRawFd};
+    use std::rc::Rc;
+
+    #[test]
+    fn only_admitted_metadata_is_reported_before_native_io() {
+        let file = std::fs::File::open("/dev/null").expect("owned ordinary fixture descriptor");
+        let from = syscall_test::count();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let _visit = test_hook::hold(|_| panic!("metadata is not a stride visit"));
+        admitted_fd::observe(
+            {
+                let seen = Rc::clone(&seen);
+                move |kind| seen.borrow_mut().push((kind, syscall_test::count() - from))
+            },
+            || {
+                assert!(fstat(file.as_raw_fd(), &mut || false).is_none());
+                assert!(fstatfs(file.as_raw_fd(), &mut || false).is_none());
+                assert!(seen.borrow().is_empty());
+                fstat(file.as_raw_fd(), &mut || true).unwrap().unwrap();
+                admitted_fd::observe(
+                    |_| {},
+                    || {
+                        fstatfs(file.as_raw_fd(), &mut || true).unwrap().unwrap();
+                    },
+                );
+                syscall_test::fail_nth(NativeOp::Fstatfs, 0, libc::EIO);
+                let err = fstatfs(file.as_raw_fd(), &mut || true)
+                    .unwrap()
+                    .unwrap_err();
+                syscall_test::disarm();
+                assert_eq!(err.io_error().raw_os_error(), Some(libc::EIO));
+                pread_once(file.as_fd(), &mut [0u8; 1], 0, &mut || true)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    *seen.borrow(),
+                    vec![(ReadKind::Fstat, 0), (ReadKind::Fstatfs, 2)]
+                );
+            },
+        );
+        fstat(file.as_raw_fd(), &mut || true).unwrap().unwrap();
+        assert_eq!(seen.borrow().len(), 2);
     }
 }

@@ -231,19 +231,19 @@ def	4.1-f	src/process/metered_io.rs	fn find_line	row 4.1 site
 def	4.1-g	src/process/metered_io.rs	fn read_record	row 4.1 site
 def	4.1-h	src/process/metered_io.rs	fn readlink_once	row 4.1 site
 def	4.1-i	src/process/metered_io.rs	fn poll_ready_once	row 4.1 site
-def	4.1-j	src/process/metered_io.rs	fn fstat	row 4.1 site
+def	4.1-j	crates/shared/scopekit-procfs/src/metered.rs	fn fstat	row 4.1 site
 def	4.1-k	src/process/metered_io.rs	fn pread_once	row 4.1 site
-def	4.1-l	src/process/metered_io.rs	fn fstatfs	row 4.1 site
+def	4.1-l	crates/shared/scopekit-procfs/src/metered.rs	fn fstatfs	row 4.1 site
 def	4.1-m	src/process/metered_io.rs	fn stat_path	row 4.1 site
 def	4.1-n	src/process/metered_io.rs	fn statx_path	row 4.1 site
 def	4.1-o	src/process/metered_io.rs	fn pid_absent	row 4.1 site
 def	4.1-p	src/process/metered_io.rs	struct Unproven	row 4.1 site
 def	4.1-q	src/discovery/scan/tests.rs	fn resume_io_sites_admit_every_syscall	admit-every-syscall guard
-text	4.2-a	src/discovery/identity/file_proofs_identity.rs	fn filesystem_without_unique_inodes_metered::"metered_io::fstatfs"	identity admit builders
-text	4.2-b	src/discovery/identity/file_proofs_identity.rs	fn filesystem_without_unique_inodes_metered::"metered_io::fstat"	identity admit builders
+text	4.2-a	src/discovery/identity/file_proofs_identity.rs	fn filesystem_without_unique_inodes_metered::"metered::fstatfs"	identity admit builders
+text	4.2-b	src/discovery/identity/file_proofs_identity.rs	fn filesystem_without_unique_inodes_metered::"metered::fstat"	identity admit builders
 text	4.2-c	src/discovery/identity/file_proofs_identity.rs	fn metered_find_line::"metered_io::find_line"	identity admit builders
 text	4.2-d	src/discovery/inventory_coordinator/exec_stash.rs	InventoryCoordinator::drop_departed_decode_generations::"metered_pid_generation"	holder-charged admit
-text	4.2-e	src/discovery/scan/cache.rs	fn cursor_file_key_for::"metered_io::fstat"	scan admit builders
+text	4.2-e	src/discovery/scan/cache.rs	fn cursor_file_key_for::"metered::fstat"	scan admit builders
 text	4.2-f	src/discovery/scan/acquire.rs	File::replay_read_at::"metered_io::pread_once"	scan admit builders
 text	4.2-g	src/discovery/scan/acquire.rs	trait ScanIo::"metered_io::readlink_once"	scan admit builders
 text	4.2-h	src/discovery/scan_pass.rs	ScanPassOwner::decode_generation_live_cached::"admit_resume_syscall"	row 4.2 site

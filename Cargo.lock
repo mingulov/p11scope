@@ -610,6 +610,7 @@ dependencies = [
  "pkcs11-types",
  "proc-macro2",
  "scopekit-cgroup",
+ "scopekit-credit",
  "scopekit-procfs",
  "serde",
  "serde_json",
@@ -938,6 +939,7 @@ name = "scopekit-procfs"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "scopekit-credit",
 ]
 
 [[package]]

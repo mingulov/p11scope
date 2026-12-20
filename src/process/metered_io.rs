@@ -80,7 +80,9 @@ pub(crate) enum NativeOp {
     Close,
     Readlink,
     Poll,
+    #[cfg(test)]
     Fstat,
+    #[cfg(test)]
     Fstatfs,
     Stat,
     Statx,
@@ -128,13 +130,53 @@ pub(crate) mod syscall_test {
         CALLS.with(|calls| calls.borrow()[from as usize..].to_vec())
     }
 
-    /// Fail the `nth` (0-based) next call of `op` with `errno`.
+    /// Keep the native chronology complete across the two real I/O owners.
+    fn observe_metadata<T>(action: impl FnOnce() -> T) -> T {
+        use scopekit_credit::test_hook::admitted_fd::{self, ReadKind};
+        admitted_fd::observe(
+            |kind| {
+                let op = match kind {
+                    ReadKind::Fstat => NativeOp::Fstat,
+                    ReadKind::Fstatfs => NativeOp::Fstatfs,
+                };
+                CALLS.with(|calls| calls.borrow_mut().push(op));
+            },
+            action,
+        )
+    }
+
+    /// Share the same debit transaction across both test-only native ledgers.
+    pub(crate) fn with_credits<T>(
+        credits: u64,
+        action: impl FnOnce(&mut dyn FnMut() -> bool) -> T,
+    ) -> (T, u64) {
+        let mut admitted = 0;
+        let result = observe_metadata(|| {
+            action(&mut || {
+                if admitted == credits {
+                    return false;
+                }
+                admitted += 1;
+                true
+            })
+        });
+        (result, admitted)
+    }
+
+    /// Fail the nth (0-based) next call of op with errno.
     pub(crate) fn fail_nth(op: NativeOp, nth: u32, errno: i32) {
-        FAULT.with(|fault| fault.set(Some((op, nth, errno))));
+        use scopekit_procfs::metered::{NativeOp as SharedOp, syscall_test as shared};
+        disarm();
+        match op {
+            NativeOp::Fstat => shared::fail_nth(SharedOp::Fstat, nth, errno),
+            NativeOp::Fstatfs => shared::fail_nth(SharedOp::Fstatfs, nth, errno),
+            other => FAULT.with(|fault| fault.set(Some((other, nth, errno)))),
+        }
     }
 
     pub(crate) fn disarm() {
         FAULT.with(|fault| fault.set(None));
+        scopekit_procfs::metered::syscall_test::disarm();
     }
 }
 
@@ -425,26 +467,6 @@ pub(crate) fn poll_ready_once(
     })
 }
 
-/// One `fstat(2)` of a held descriptor: one unit.
-pub(crate) fn fstat(fd: RawFd, admit: &mut dyn FnMut() -> bool) -> Option<Native<libc::stat>> {
-    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
-    if !admit() {
-        return None;
-    }
-    #[cfg(test)]
-    crate::discovery::identity::provider_metadata_read_test::metadata_read();
-    let target = stat.as_mut_ptr();
-    // SAFETY: `fstat` fills `stat` for a valid fd; it is read only on success.
-    let result = native(NativeOp::Fstat, || {
-        unsafe { libc::fstat(fd, target) }.into()
-    });
-    Some(match result {
-        // SAFETY: initialized by the successful call above.
-        Ok(_) => Ok(unsafe { stat.assume_init() }),
-        Err(error) => Err(Unproven(error)),
-    })
-}
-
 /// One positioned `pread(2)` of a held descriptor at `offset`: one
 /// unit, one attempt (an interrupted or short read is not retried).
 pub(crate) fn pread_once(
@@ -468,26 +490,6 @@ pub(crate) fn pread_once(
         libc::pread(fd, buf.as_mut_ptr().cast(), buf.len(), offset) as i64
     });
     Some(read.map(|count| count as usize).map_err(Unproven))
-}
-
-/// One `fstatfs(2)` of a held descriptor: one unit.
-pub(crate) fn fstatfs(fd: RawFd, admit: &mut dyn FnMut() -> bool) -> Option<Native<libc::statfs>> {
-    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
-    if !admit() {
-        return None;
-    }
-    #[cfg(test)]
-    crate::discovery::identity::provider_metadata_read_test::metadata_read();
-    let target = stat.as_mut_ptr();
-    // SAFETY: `fstatfs` fills `stat` for a valid fd; it is read only on success.
-    let result = native(NativeOp::Fstatfs, || {
-        unsafe { libc::fstatfs(fd, target) }.into()
-    });
-    Some(match result {
-        // SAFETY: initialized by the successful call above.
-        Ok(_) => Ok(unsafe { stat.assume_init() }),
-        Err(error) => Err(Unproven(error)),
-    })
 }
 
 /// One `stat(2)` of a path: one unit.

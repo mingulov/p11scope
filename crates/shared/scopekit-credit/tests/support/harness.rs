@@ -581,13 +581,13 @@ impl FoldStepT {
     }
 }
 
-// --- D16: find_line admit model (`metered_io.rs:274-329`) --------------------------
+// --- D16: find_line admit model (`metered_io.rs:316-371`) --------------------------
 /// The admit sequence of `find_line` over a fixture file of `total`
 /// fixed-length rows (`ROW_LEN` bytes each, newline-terminated): the
 /// open buys 2 units, each 4 KiB chunk read buys 1 (including the final
 /// empty read, which can still refuse), and every 64 examined rows buy
 /// 1 (`rows += 1; if rows % 64 == 0 && !admit() { refuse }`,
-/// `:305-308`). Runs against the shared `budget`; returns (completed,
+/// `:347-350`). Runs against the shared `budget`; returns (completed,
 /// rows examined, admitted). A refusal stops immediately with what was
 /// examined so far.
 pub const FIND_ROW_LEN: usize = 16;

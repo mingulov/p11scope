@@ -14,5 +14,9 @@ publish = false
 name = "scopekit_procfs"
 path = "src/lib.rs"
 
+[features]
+test-hook = ["dep:scopekit-credit", "scopekit-credit/test-hook"]
+
 [dependencies]
 libc = "0.2"
+scopekit-credit = { path = "../scopekit-credit", optional = true }

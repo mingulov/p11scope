@@ -1125,14 +1125,14 @@ The file universe rows every production file-identity line: 43 ported definition
 | `src/discovery/scan/cache.rs:703` | `<top>` | `exact:inspected-key` | - | OUT app inspection cache key | boundary: see File boundary |
 | `src/discovery/scan/cache.rs:704` | `<top>` | `exact:inspected-key` | - | OUT app inspection cache key | boundary: see File boundary |
 | `src/discovery/scan/cache.rs:1446` | `<top>` | `exact:inspected-key` | - | OUT app inspection cache key | boundary: see File boundary |
-| `src/discovery/scan/cache.rs:1461` | `cursor_file_key_for` | `exact:inspected-key` | - | OUT app inspection cache key | boundary: see File boundary |
-| `src/discovery/scan/cache.rs:1647` | `provider_facts_for` | `exact:pin_of` | `file::change::pin_of` | SERVED | switch: call the crate item |
-| `src/discovery/scan/cache.rs:1651` | `provider_facts_for` | `exact:inspected-key` | - | OUT app inspection cache key | boundary: see File boundary |
-| `src/discovery/scan/cache.rs:1655` | `provider_facts_for` | `exact:file_inodes_are_unique` | - | OUT X3 mount classification | boundary: see File boundary |
-| `src/discovery/scan/cache.rs:1661` | `provider_facts_for` | `exact:pin_of` | `file::change::pin_of` | SERVED | switch: call the crate item |
-| `src/discovery/scan/cache.rs:1670` | `provider_facts_for` | `exact:pin_of` | `file::change::pin_of` | SERVED | switch: call the crate item |
-| `src/discovery/scan/cache.rs:1687` | `provider_facts_for` | `exact:pin_of` | `file::change::pin_of` | SERVED | switch: call the crate item |
-| `src/discovery/scan/cache.rs:1695` | `provider_facts_for` | `exact:pin_of` | `file::change::pin_of` | SERVED | switch: call the crate item |
+| `src/discovery/scan/cache.rs:1460` | `cursor_file_key_for` | `exact:inspected-key` | - | OUT app inspection cache key | boundary: see File boundary |
+| `src/discovery/scan/cache.rs:1646` | `provider_facts_for` | `exact:pin_of` | `file::change::pin_of` | SERVED | switch: call the crate item |
+| `src/discovery/scan/cache.rs:1650` | `provider_facts_for` | `exact:inspected-key` | - | OUT app inspection cache key | boundary: see File boundary |
+| `src/discovery/scan/cache.rs:1654` | `provider_facts_for` | `exact:file_inodes_are_unique` | - | OUT X3 mount classification | boundary: see File boundary |
+| `src/discovery/scan/cache.rs:1660` | `provider_facts_for` | `exact:pin_of` | `file::change::pin_of` | SERVED | switch: call the crate item |
+| `src/discovery/scan/cache.rs:1669` | `provider_facts_for` | `exact:pin_of` | `file::change::pin_of` | SERVED | switch: call the crate item |
+| `src/discovery/scan/cache.rs:1686` | `provider_facts_for` | `exact:pin_of` | `file::change::pin_of` | SERVED | switch: call the crate item |
+| `src/discovery/scan/cache.rs:1694` | `provider_facts_for` | `exact:pin_of` | `file::change::pin_of` | SERVED | switch: call the crate item |
 | `src/discovery/scan/witness.rs:474` | `map_files_fallback_triggered` | `exact:map_files_fallback_triggered` | `file::map_files::map_files_fallback_triggered` | PORTED definition | definition; frozen copy in tests/differential_file_*.rs |
 | `src/discovery/scan/witness.rs:486` | `<top>` | `exact:map-refusal` | `file::map_files::MapFilesRefusal` | SERVED | definition; switch: use the crate shape |
 | `src/discovery/scan/witness.rs:498` | `map_files_open_proven` | `exact:map_files_open_proven` | - | OUT Y1 driver onto the ported cores | boundary: see File boundary |

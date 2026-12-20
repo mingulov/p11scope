@@ -3,7 +3,7 @@
 //! split-from: src/discovery/scan.rs
 
 use super::*;
-use p11scope_manifest::elf::ProofMeter;
+use {p11scope_manifest::elf::ProofMeter, scopekit_procfs::metered};
 
 pub(crate) fn target_layout(abi: ElfAbi) -> LinuxLayout {
     match abi {
@@ -1453,11 +1453,10 @@ pub(super) fn cursor_file_key_for(
     if !unique {
         return None;
     }
-    let stat =
-        crate::process::metered_io::fstat(std::os::fd::AsRawFd::as_raw_fd(file), &mut || {
-            budget.admit_resume_syscall()
-        })?
-        .ok()?;
+    let stat = metered::fstat(std::os::fd::AsRawFd::as_raw_fd(file), &mut || {
+        budget.admit_resume_syscall()
+    })?
+    .ok()?;
     Some(InspectedFileKey::of_stat(&stat, key.device, key.inode))
 }
 

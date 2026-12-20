@@ -201,9 +201,9 @@ EXACT_PATTERNS = [
     ("read_record", r"\bread_record\b"),
     ("readlink_once", r"\breadlink_once\b"),
     ("poll_ready_once", r"\bpoll_ready_once\b"),
-    ("metered-fstat", r"metered_io::fstat\b|fn\s+fstat\b"),
+    ("metered-fstat", r"(?:metered_io|metered)::fstat\b|fn\s+fstat\b"),
     ("pread_once", r"\bpread_once\b"),
-    ("fstatfs", r"metered_io::fstatfs|fn\s+fstatfs\b"),
+    ("fstatfs", r"(?:metered_io|metered)::fstatfs\b|fn\s+fstatfs\b"),
     ("stat_path", r"\bstat_path\b"),
     ("statx_path", r"\bstatx_path\b"),
     ("dirent_names", r"\bdirent_names\b"),
@@ -255,6 +255,8 @@ EXACT_LABELS = {e[0] for e in EXACT_PATTERNS}
 # macro-expanded code re-parsed, unevaluable opacities rowed separately.
 # UFCS forms (`OpenOptions::open`) classify argv[1] (receiver is argv[0]).
 RESOLVED_API = {
+    "scopekit_procfs.metered.fstat": "call:scopekit-fstat",
+    "scopekit_procfs.metered.fstatfs": "call:scopekit-fstatfs",
     "std.fs.read": "call:read",
     "std.fs.read_to_string": "call:read_to_string",
     "std.fs.read_dir": "call:read_dir",
@@ -910,6 +912,8 @@ R3 = (
     ("call:libc-openat", None, "^open_task_dir$", {"proc_dir::ProcDir::open_entry"}),
     ("call:read_to_string", None, "^mapping_file_key$", {"mountinfo::read_mountinfo"}),
     ("call:libc-fstat", None, "^fstat$", {"metered::fstat"}),
+    ("call:scopekit-fstat", None, None, {"metered::fstat"}),
+    ("call:scopekit-fstatfs", None, None, {"metered::fstatfs"}),
     ("call:libc-syscall-getdents64", None, "^getdents$", {"metered::MeteredFile::getdents"}),
 )
 

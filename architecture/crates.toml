@@ -133,6 +133,21 @@ to = "scopekit-procfs"
 kind = "normal"
 
 [[edge]]
+from = "p11scope"
+to = "scopekit-procfs"
+kind = "dev"
+
+[[edge]]
+from = "p11scope"
+to = "scopekit-credit"
+kind = "dev"
+
+[[edge]]
+from = "scopekit-procfs"
+to = "scopekit-credit"
+kind = "normal"
+
+[[edge]]
 from = "scopekit-hostenv"
 to = "scopekit-procfs"
 kind = "normal"

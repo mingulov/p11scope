@@ -44,6 +44,9 @@ pub fn fire(units: u64) {
     });
 }
 
+#[path = "admitted_fd_test_support.rs"]
+pub mod admitted_fd;
+
 #[cfg(test)]
 mod tests {
     use super::*;

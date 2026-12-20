@@ -51,6 +51,8 @@ signal-hook = { version = "0.4.4", default-features = false }
 unicode-width = { version = "=0.2.2", default-features = false }
 
 [dev-dependencies]
+scopekit-credit = { version = "0.0.0", path = "crates/shared/scopekit-credit", features = ["test-hook"] }
+scopekit-procfs = { version = "0.0.0", path = "crates/shared/scopekit-procfs", features = ["test-hook"] }
 jsonschema = { version = "0.60", default-features = false }
 object = { version = "0.39", default-features = false, features = ["read", "std"] }
 p11scope-discover = { version = "0.8.1", path = "crates/discover" }

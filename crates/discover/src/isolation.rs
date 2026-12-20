@@ -1454,6 +1454,9 @@ mod tests {
         );
     }
 
+    // x86-64-only like every_denied_syscall_evaluates_to_eacces:
+    // the keyed numbers below are the x86 filter construction.
+    #[cfg(target_arch = "x86_64")]
     #[test]
     fn ptrace_equivalent_remote_access_syscalls_evaluate_to_eacces() {
         let insns = FilterBuilder::new().build().unwrap();
@@ -1641,6 +1644,9 @@ mod tests {
         );
     }
 
+    // x86-64-only like every_denied_syscall_evaluates_to_eacces:
+    // the keyed numbers below are the x86 filter construction.
+    #[cfg(target_arch = "x86_64")]
     #[test]
     fn terminal_injection_ioctls_evaluate_to_eacces() {
         let insns = FilterBuilder::new().build().unwrap();
@@ -1783,6 +1789,9 @@ mod tests {
         );
     }
 
+    // x86-64-only like every_denied_syscall_evaluates_to_eacces:
+    // the keyed numbers below are the x86 filter construction.
+    #[cfg(target_arch = "x86_64")]
     #[test]
     fn prlimit64_on_other_pids_evaluates_to_eacces() {
         let insns = FilterBuilder::new().build().unwrap();
@@ -1847,6 +1856,9 @@ mod tests {
         }
     }
 
+    // x86-64-only like every_denied_syscall_evaluates_to_eacces:
+    // the keyed numbers below are the x86 filter construction.
+    #[cfg(target_arch = "x86_64")]
     #[test]
     fn clone_with_namespace_flags_evaluates_to_eacces() {
         let insns = FilterBuilder::new().build().unwrap();

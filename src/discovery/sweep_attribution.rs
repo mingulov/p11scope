@@ -830,6 +830,72 @@ pub(crate) fn attribute_unselected(
     out
 }
 
+/// One member's attribution against one required object (demand path):
+/// builds the one-key [`KnownKeyIndex`] for `object` from `match_keys`
+/// and runs [`attribute_one`] with empty selected/unavailable sets and
+/// `prove` exactly the key. The object must name exactly one match key
+/// (the same exactly-one rule [`KnownKeyIndex::build`] enforces);
+/// otherwise a `KeyRejected` loss is filed and nothing is probed, and
+/// the caller falls back to the pass path. Returns whether attribution
+/// ran. The budget gate is [`AttributeGate::PreWork`]: a collection
+/// stop files one named `Budget` loss and runs nothing.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))] // Production caller lands in stage 2b.
+pub(crate) fn attribute_known_member(
+    out: &mut SweepAttribution,
+    pid: u32,
+    phase_one: &[MapEntry],
+    object: PinnedObjectId,
+    match_keys: &BTreeMap<ObjectKey, PinnedObjectId>,
+    checks: &dyn ObjectChecks,
+    probe: &mut dyn MemberProbe,
+    budget: &mut CaptureWorkBudget,
+) -> bool {
+    let mut keys = match_keys
+        .iter()
+        .filter_map(|(key, id)| (*id == object).then_some(*key));
+    let (first, second) = (keys.next(), keys.next());
+    let Some(key) = first else {
+        let mut seen = BTreeSet::new();
+        out.note_loss(
+            pid,
+            AttributionLoss::KeyRejected,
+            "the required object names no match key".into(),
+            &mut seen,
+        );
+        return false;
+    };
+    if second.is_some() {
+        let mut seen = BTreeSet::new();
+        out.note_loss(
+            pid,
+            AttributionLoss::KeyRejected,
+            "the required object names several match keys".into(),
+            &mut seen,
+        );
+        return false;
+    }
+    let (index, _refused) = KnownKeyIndex::build(
+        [(key, Some(object))],
+        match_keys,
+        std::iter::empty(),
+        checks,
+    );
+    attribute_one(
+        out,
+        pid,
+        phase_one,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        &index,
+        &BTreeSet::from([key]),
+        probe,
+        budget,
+        AttributeGate::PreWork,
+    );
+    true
+}
+
 /// One swept pid's attribution: [`attribute_unselected`]'s loop body. Its
 /// only inputs beyond the pid's own phase-1 snapshot and the pass's index
 /// are the probe's answers and the budget, so the sharded confirmation

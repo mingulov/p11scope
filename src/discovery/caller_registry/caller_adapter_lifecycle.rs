@@ -422,6 +422,150 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
         }
     }
 
+    /// One process's reconcile step: [`Self::reconcile_inner`]'s loop body for
+    /// a single tracked `(pid, id)` pair, or the newcomer admission when `id` is `None`.
+    /// The pass keeps calling this per process; demand admission calls it for one caller.
+    /// Pure move: the same admit / exec-successor / pid-reuse code and the same events.
+    pub(crate) fn reconcile_one(
+        &mut self,
+        pid: u32,
+        id: Option<CallerId>,
+        authority_for: &mut dyn FnMut(u32) -> ImageAuthority,
+        now_ns: u64,
+        detected: &mut dyn FnMut() -> Option<u64>,
+        admission: SuccessorAdmission,
+    ) -> Vec<CallerEvent> {
+        let mut events = Vec::new();
+        let Some(id) = id else {
+            match self.try_admit(pid, authority_for(pid), now_ns, detected) {
+                Ok(id) => events.push(CallerEvent::Admitted { id }),
+                Err(failure) => events.push(CallerEvent::AdmitFailed {
+                    pid,
+                    reason: failure.reason,
+                    budget: failure.budget,
+                }),
+            }
+            return events;
+        };
+        let same = self
+            .callers
+            .get(&id)
+            .and_then(|tracked| tracked.pin.as_ref())
+            .is_some_and(|pin| self.source.still_the_same(pin));
+        if same {
+            let changed = self
+                .callers
+                .get(&id)
+                .and_then(|tracked| {
+                    let current = self.source.exe_identity(pid)?;
+                    let previous = tracked.record.exe.as_ref()?;
+                    Some(current != *previous)
+                })
+                .unwrap_or(false);
+            if changed {
+                // Same generation, new image: an exec (leader or
+                // nonleader). Retire the old incarnation with its
+                // evidence, admit the new one.
+                if matches!(admission, SuccessorAdmission::ScopedDenied) {
+                    self.retire(
+                        id,
+                        CallerLifecycle::ExecRetired,
+                        "executable image changed while the generation pin held (exec)".into(),
+                        now_ns,
+                    );
+                    events.push(self.retired_event(id));
+                    return events;
+                }
+                // H6 slice 2: the original held pin moves to the
+                // successor first, then the old incarnation retires.
+                // The successor is never reopened by scalar PID.
+                let authority = authority_for(pid);
+                let pin = self
+                    .callers
+                    .get_mut(&id)
+                    .and_then(|tracked| tracked.pin.take());
+                self.retire(
+                    id,
+                    CallerLifecycle::ExecRetired,
+                    "executable image changed while the generation pin held (exec)".into(),
+                    now_ns,
+                );
+                let commit = self.commit_retained_successor(pid, pin, authority, now_ns, detected);
+                match commit {
+                    Ok(new) => events.push(CallerEvent::ExecRetired { old: id, new }),
+                    Err(failure) => events.push(CallerEvent::AdmitFailed {
+                        pid,
+                        reason: format!("post-exec re-admission failed: {}", failure.reason),
+                        budget: failure.budget,
+                    }),
+                }
+            } else if let Some(tracked) = self.callers.get_mut(&id) {
+                tracked.record.last_seen_ns = now_ns;
+            }
+            return events;
+        }
+        // The pin no longer holds this generation.
+        if self.source.gone(pid) {
+            self.retire(
+                id,
+                CallerLifecycle::Exited,
+                "process exited (pid names no live process)".into(),
+                now_ns,
+            );
+            events.push(CallerEvent::Exited {
+                id,
+                reason: "process exited (pid names no live process)".into(),
+            });
+        } else {
+            // A live process answers, but it is not the tracked
+            // generation: PID reuse. The old incarnation ended —
+            // its generation is gone — and a new one begins. The
+            // two never share an ID or evidence.
+            let current = self.source.start_time(pid);
+            let previous = self
+                .callers
+                .get(&id)
+                .and_then(|tracked| tracked.record.start_time);
+            let (lifecycle, reason) = match (previous, current) {
+                (Some(was), Some(is)) if was != is => (
+                    CallerLifecycle::Exited,
+                    format!("pid reused: start-time changed from {was} to {is} clock ticks"),
+                ),
+                (_, Some(_)) => (
+                    CallerLifecycle::Exited,
+                    "pid reused: the tracked generation ended and the pid names a live process"
+                        .into(),
+                ),
+                // The pin died but the pid's current state is
+                // unreadable (a race or a permission wall): the old
+                // incarnation ended, but the turnover is unproven,
+                // so it retires unknown rather than exited.
+                _ => (
+                    CallerLifecycle::Unknown,
+                    "the tracked generation ended but the pid's current state is unreadable".into(),
+                ),
+            };
+            self.retire(id, lifecycle, reason, now_ns);
+            // A recorded turnover whatever the successor does (even
+            // unproven, even denied): the binder voids retained
+            // holders admitted at or before it.
+            self.pid_reuses.push((pid, now_ns));
+            if matches!(admission, SuccessorAdmission::ScopedDenied) {
+                events.push(self.retired_event(id));
+                return events;
+            }
+            match self.try_admit(pid, authority_for(pid), now_ns, detected) {
+                Ok(new) => events.push(CallerEvent::Reused { old: id, new }),
+                Err(failure) => events.push(CallerEvent::AdmitFailed {
+                    pid,
+                    reason: format!("post-reuse re-admission failed: {}", failure.reason),
+                    budget: failure.budget,
+                }),
+            }
+        }
+        events
+    }
+
     pub(super) fn reconcile_inner(
         &mut self,
         observed: &BTreeSet<u32>,
@@ -465,124 +609,14 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             if matches!(admission, SuccessorAdmission::ScopedDenied) {
                 self.scoped_retire_cursor = Some(pid);
             }
-            let same = self
-                .callers
-                .get(&id)
-                .and_then(|tracked| tracked.pin.as_ref())
-                .is_some_and(|pin| self.source.still_the_same(pin));
-            if same {
-                let changed = self
-                    .callers
-                    .get(&id)
-                    .and_then(|tracked| {
-                        let current = self.source.exe_identity(pid)?;
-                        let previous = tracked.record.exe.as_ref()?;
-                        Some(current != *previous)
-                    })
-                    .unwrap_or(false);
-                if changed {
-                    // Same generation, new image: an exec (leader or
-                    // nonleader). Retire the old incarnation with its
-                    // evidence, admit the new one.
-                    if matches!(admission, SuccessorAdmission::ScopedDenied) {
-                        self.retire(
-                            id,
-                            CallerLifecycle::ExecRetired,
-                            "executable image changed while the generation pin held (exec)".into(),
-                            now_ns,
-                        );
-                        events.push(self.retired_event(id));
-                        continue;
-                    }
-                    // H6 slice 2: the original held pin moves to the
-                    // successor first, then the old incarnation retires.
-                    // The successor is never reopened by scalar PID.
-                    let authority = authority_for(pid);
-                    let pin = self
-                        .callers
-                        .get_mut(&id)
-                        .and_then(|tracked| tracked.pin.take());
-                    self.retire(
-                        id,
-                        CallerLifecycle::ExecRetired,
-                        "executable image changed while the generation pin held (exec)".into(),
-                        now_ns,
-                    );
-                    let commit =
-                        self.commit_retained_successor(pid, pin, authority, now_ns, detected);
-                    match commit {
-                        Ok(new) => events.push(CallerEvent::ExecRetired { old: id, new }),
-                        Err(failure) => events.push(CallerEvent::AdmitFailed {
-                            pid,
-                            reason: format!("post-exec re-admission failed: {}", failure.reason),
-                            budget: failure.budget,
-                        }),
-                    }
-                } else if let Some(tracked) = self.callers.get_mut(&id) {
-                    tracked.record.last_seen_ns = now_ns;
-                }
-                continue;
-            }
-            // The pin no longer holds this generation.
-            if self.source.gone(pid) {
-                self.retire(
-                    id,
-                    CallerLifecycle::Exited,
-                    "process exited (pid names no live process)".into(),
-                    now_ns,
-                );
-                events.push(CallerEvent::Exited {
-                    id,
-                    reason: "process exited (pid names no live process)".into(),
-                });
-            } else {
-                // A live process answers, but it is not the tracked
-                // generation: PID reuse. The old incarnation ended —
-                // its generation is gone — and a new one begins. The
-                // two never share an ID or evidence.
-                let current = self.source.start_time(pid);
-                let previous = self
-                    .callers
-                    .get(&id)
-                    .and_then(|tracked| tracked.record.start_time);
-                let (lifecycle, reason) = match (previous, current) {
-                    (Some(was), Some(is)) if was != is => (
-                        CallerLifecycle::Exited,
-                        format!("pid reused: start-time changed from {was} to {is} clock ticks"),
-                    ),
-                    (_, Some(_)) => (
-                        CallerLifecycle::Exited,
-                        "pid reused: the tracked generation ended and the pid names a live process"
-                            .into(),
-                    ),
-                    // The pin died but the pid's current state is
-                    // unreadable (a race or a permission wall): the old
-                    // incarnation ended, but the turnover is unproven,
-                    // so it retires unknown rather than exited.
-                    _ => (
-                        CallerLifecycle::Unknown,
-                        "the tracked generation ended but the pid's current state is unreadable"
-                            .into(),
-                    ),
-                };
-                self.retire(id, lifecycle, reason, now_ns);
-                // A recorded turnover whatever the successor does (even
-                // unproven, even denied): the binder voids retained
-                // holders admitted at or before it.
-                self.pid_reuses.push((pid, now_ns));
-                if matches!(admission, SuccessorAdmission::ScopedDenied) {
-                    events.push(self.retired_event(id));
-                    continue;
-                }
-                match self.try_admit(pid, authority_for(pid), now_ns, detected) {
-                    Ok(new) => events.push(CallerEvent::Reused { old: id, new }),
-                    Err(failure) => events.push(CallerEvent::AdmitFailed {
-                        pid,
-                        reason: format!("post-reuse re-admission failed: {}", failure.reason),
-                        budget: failure.budget,
-                    }),
-                }
-            }
+            events.extend(self.reconcile_one(
+                pid,
+                Some(id),
+                &mut *authority_for,
+                now_ns,
+                &mut *detected,
+                admission,
+            ));
         }
         let mut observed: Vec<u32> = observed.iter().copied().collect();
         observed.sort_unstable();
@@ -590,14 +624,14 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
             if self.live_by_pid.contains_key(&pid) {
                 continue;
             }
-            match self.try_admit(pid, authority_for(pid), now_ns, detected) {
-                Ok(id) => events.push(CallerEvent::Admitted { id }),
-                Err(failure) => events.push(CallerEvent::AdmitFailed {
-                    pid,
-                    reason: failure.reason,
-                    budget: failure.budget,
-                }),
-            }
+            events.extend(self.reconcile_one(
+                pid,
+                None,
+                &mut *authority_for,
+                now_ns,
+                &mut *detected,
+                admission,
+            ));
         }
         events
     }

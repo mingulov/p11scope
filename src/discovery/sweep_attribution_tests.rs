@@ -8899,6 +8899,92 @@ fn k1_witness_adapter_keeps_the_kernel_run_pidfd() {
     );
 }
 
+#[test]
+fn attribute_known_member_matches_direct_attribute_one() {
+    // Stage 2a: the demand entry builds the one-key index and runs
+    // `attribute_one` with empty sets and prove exactly the key. The
+    // entry's outcome must equal a direct `attribute_one` call with
+    // the same hand-built one-key index.
+    let phase_one = provider_caller();
+    let match_keys = BTreeMap::from([(key(PROVIDER), OBJECT)]);
+    let checks = Checks::default();
+    let sweep = [(42u32, phase_one.clone())];
+    let mut out_entry = SweepAttribution::default();
+    let mut probe_entry = Probe::over(&sweep);
+    let ran = attribute_known_member(
+        &mut out_entry,
+        42,
+        &phase_one,
+        OBJECT,
+        &match_keys,
+        &checks,
+        &mut probe_entry,
+        &mut CaptureWorkBudget::default(),
+    );
+    assert!(ran, "the single-key object probes");
+    let (index, _) = KnownKeyIndex::build(
+        [(key(PROVIDER), Some(OBJECT))],
+        &match_keys,
+        std::iter::empty(),
+        &checks,
+    );
+    let mut out_direct = SweepAttribution::default();
+    let mut probe_direct = Probe::over(&sweep);
+    attribute_one(
+        &mut out_direct,
+        42,
+        &phase_one,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        &index,
+        &BTreeSet::from([key(PROVIDER)]),
+        &mut probe_direct,
+        &mut CaptureWorkBudget::default(),
+        AttributeGate::PreWork,
+    );
+    assert_eq!(out_entry.members, out_direct.members);
+    assert_eq!(out_entry.losses, out_direct.losses);
+    assert_eq!(out_entry.member_losses, out_direct.member_losses);
+    assert_eq!(probe_entry.calls, probe_direct.calls);
+}
+
+#[test]
+fn attribute_known_member_refuses_without_single_key() {
+    // Stage 2a: no match key, or several keys for one object, files
+    // `KeyRejected` and probes nothing; the caller falls back to the
+    // pass path.
+    let phase_one = provider_caller();
+    let checks = Checks::default();
+    let sweep = [(42u32, phase_one.clone())];
+    for (match_keys, detail) in [
+        (BTreeMap::new(), "no match key"),
+        (
+            BTreeMap::from([(key(PROVIDER), OBJECT), (key(LIBC), OBJECT)]),
+            "several match keys",
+        ),
+    ] {
+        let mut out = SweepAttribution::default();
+        let mut probe = Probe::over(&sweep);
+        let ran = attribute_known_member(
+            &mut out,
+            42,
+            &phase_one,
+            OBJECT,
+            &match_keys,
+            &checks,
+            &mut probe,
+            &mut CaptureWorkBudget::default(),
+        );
+        assert!(!ran, "nothing probes with {detail}");
+        assert!(probe.calls.is_empty(), "the probe never runs with {detail}");
+        assert_eq!(
+            out.member_losses.get(&42).map(|(loss, _)| *loss),
+            Some(AttributionLoss::KeyRejected),
+            "KeyRejected is filed with {detail}"
+        );
+    }
+}
+
 #[path = "d4_ext4_cells.rs"]
 mod d4_ext4_cells;
 #[path = "d4_overlay_cells.rs"]

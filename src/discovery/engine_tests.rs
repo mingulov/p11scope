@@ -63987,6 +63987,30 @@ fn order_ledger_pressure_diverted_slice_pins_its_own_proof() {
     );
     engine.counter_snapshot.loader_hits = 1;
     let mut records = std::mem::take(&mut engine.pending_discovery_records);
+    // The second opportunity is a fresh episode over a two-record
+    // vector: without the parked suffixes it selects an unprotected
+    // fake, services it, and queues the late head into the freed slot
+    // instead of refusing it. Re-parking every queued pid (pid2 plus
+    // the suffixes) makes the rotation exhaust as in pass 1, so the
+    // late head is refused; they dispatch as queued-matching deferrals
+    // with no rows and no ledger entries, so the pin mechanics under
+    // test are unaffected.
+    let mut pid2_exec = exec_record_for(pid2);
+    pid2_exec.hook_ts_ns = u64::MAX;
+    records.push(QueuedDiscoveryRecord {
+        record: pid2_exec,
+        terminal_owner: None,
+        terminal_exports: Vec::new(),
+    });
+    for offset in 0..254u32 {
+        let mut exec = exec_record_for(FAKE_PID_FLOOR + offset);
+        exec.hook_ts_ns = u64::MAX;
+        records.push(QueuedDiscoveryRecord {
+            record: exec,
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        });
+    }
     engine
         .process_discovery_records(
             &mut session,

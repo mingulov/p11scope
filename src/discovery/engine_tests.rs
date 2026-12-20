@@ -63222,14 +63222,18 @@ fn hook_unknown_exit_stays_out_of_the_order_ledger() {
     );
 }
 
-/// Past the bound further exits drop with one honest PARTIAL; earlier
-/// entries keep proving order.
+/// Past the bound with nothing settled to retire, further exits drop
+/// with one honest PARTIAL; earlier entries keep proving order. Every
+/// entry here pins the live test process, so no entry is settled and
+/// retirement frees nothing: this is the genuine-overload twin of the
+/// settled-retirement tests below.
 #[test]
 fn order_ledger_overflow_files_once_and_keeps_earlier_proofs() {
     let mut engine = Engine::empty();
     engine.scope = Scope::System;
+    let live = std::process::id();
     for offset in 0..MAX_SCAN_PIDS as u32 {
-        engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 1_000 + u64::from(offset));
+        engine.record_all_leader_exit(live, 1_000 + u64::from(offset));
     }
     assert_eq!(engine.all_leader_exit_events.len(), MAX_SCAN_PIDS);
     assert!(
@@ -63240,8 +63244,8 @@ fn order_ledger_overflow_files_once_and_keeps_earlier_proofs() {
             .any(|skip| skip.reason.contains("exit-order ledger overflowed")),
         "no overflow PARTIAL at the bound"
     );
-    engine.record_all_leader_exit(FAKE_PID_FLOOR + 50_000, 9_000);
-    engine.record_all_leader_exit(FAKE_PID_FLOOR + 50_001, 9_001);
+    engine.record_all_leader_exit(live, 9_000);
+    engine.record_all_leader_exit(live, 9_001);
     assert_eq!(engine.all_leader_exit_events.len(), MAX_SCAN_PIDS);
     let overflows: Vec<_> = engine
         .counters
@@ -63255,9 +63259,7 @@ fn order_ledger_overflow_files_once_and_keeps_earlier_proofs() {
         "the overflow files under its consuming subsystem, leaving ingress counts stable"
     );
     assert!(
-        engine
-            .all_leader_exit_events
-            .contains(&(FAKE_PID_FLOOR, 1_000)),
+        engine.all_leader_exit_events.contains(&(live, 1_000)),
         "earlier entries keep proving order past the overflow"
     );
 }

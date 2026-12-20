@@ -32,10 +32,11 @@ impl Engine {
     /// Records one leader exit in the complete order ledger: every
     /// ring exit lands here exactly once (set semantics dedupe
     /// redeliveries), before matched/unmatched attribution splits it.
-    /// A hook-unknown exit proves no ordering and is skipped. Past the
-    /// bound further exits drop with one honest PARTIAL: reuse proofs
-    /// past the bound are unavailable, so affected refusals defer
-    /// instead of filing loss.
+    /// A hook-unknown exit proves no ordering and is skipped. A full
+    /// ledger retires settled entries first — exits no future reuse
+    /// proof can query — and only a ledger full of live work drops
+    /// with one honest PARTIAL: reuse proofs past the bound are
+    /// unavailable, so affected refusals defer instead of filing loss.
     pub(super) fn record_all_leader_exit(&mut self, pid: u32, hook_ts_ns: u64) {
         // Scan-only machinery: the ledger's sole consumer is the
         // refresh pid-reuse order proof, and no scan runs in
@@ -54,6 +55,14 @@ impl Engine {
             return;
         }
         if self.all_leader_exit_events.len() >= MAX_SCAN_PIDS {
+            // The ledger is work, not history: an entry whose
+            // generation can no longer be queried retires before any
+            // honest overflow files. Only live work pins entries.
+            self.retire_settled_exit_order_entries();
+            if self.all_leader_exit_events.len() < MAX_SCAN_PIDS {
+                self.all_leader_exit_events.insert((pid, hook_ts_ns));
+                return;
+            }
             if !self.exit_order_overflow {
                 self.exit_order_overflow = true;
                 // Filed under the consuming subsystem (not ingress
@@ -67,6 +76,40 @@ impl Engine {
             return;
         }
         self.all_leader_exit_events.insert((pid, hook_ts_ns));
+    }
+
+    /// Retire scan-only exit-order entries no future reuse proof can
+    /// query: entries for pids with no retained view and no queued
+    /// refresh whose `/proc` directory is gone. A retained view (even
+    /// for an exited group awaiting assessment) or a queued refresh
+    /// keeps its pid's entries; a live pid keeps them too, since a
+    /// recycled pid's later records carry later hooks and a delayed
+    /// ring record may still arrive. Dropping a settled entry errs
+    /// toward admitting dead work (a later scan refuses it with its
+    /// own honest gap), never toward dropping live work. Returns the
+    /// number of entries retired. Runs only when the ledger is full,
+    /// so its cost stays proportional to exit pressure, not to
+    /// capture length.
+    fn retire_settled_exit_order_entries(&mut self) -> usize {
+        let live: BTreeSet<u32> = self
+            .views
+            .iter()
+            .map(ProcessView::pid)
+            .chain(self.refresh_queue.keys().copied())
+            .collect();
+        let before = self.all_leader_exit_events.len();
+        self.all_leader_exit_events
+            .retain(|(pid, _)| live.contains(pid) || Self::proc_pid_alive(*pid));
+        before - self.all_leader_exit_events.len()
+    }
+
+    /// Whether `/proc/<pid>` names a live process right now. A recycled
+    /// pid's later records carry later hook times, so keeping its exits is
+    /// sound; a gone pid can grow no new waiter, so its settled exits may
+    /// retire. Only a liveness hint beside the view and queue pins, never
+    /// an identity proof.
+    fn proc_pid_alive(pid: u32) -> bool {
+        std::path::Path::new(&format!("/proc/{pid}")).exists()
     }
 
     /// hg#2: seed the exit-order ledger from every leader exit in hand

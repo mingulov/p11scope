@@ -315,7 +315,7 @@ class FastLaneTests(unittest.TestCase):
         for step in steps:
             self.assertNotRegex(step.get("run", ""), r"\bgit\s+fetch\b")
 
-    def test_split_scheduled_audit_checks_both_ranges_cold(self):
+    def test_split_scheduled_audit_checks_history_cold_while_forward_is_held(self):
         workflow = load("split-proof.yml")
         self.assertEqual(len(workflow[True]["schedule"]), 1)
         self.assertEqual(workflow["concurrency"], {
@@ -328,16 +328,17 @@ class FastLaneTests(unittest.TestCase):
         self.assertNotIn("if", historical)
         self.assertEqual(historical["env"]["SPLIT_HISTORICAL_AUDIT"],
                          "${{ github.event_name == 'schedule' && 'full' || 'snapshot' }}")
-        forward, = [step for step in job["steps"] if "scripts/ci/movecheck-forward.py" in step.get("run", "")]
-        self.assertNotIn("if", forward)
-        self.assertNotIn("--prior-receipt", forward["run"], "no unpinned reuse or scheduled reuse")
-        self.assertIn("scripts/ci/forward-test-owner/Cargo.toml", forward["run"])
-        self.assertIn("test_native_test_only_routing", forward["run"])
-        self.assertIn("test_native_ambiguous_test_loader_is_not_authority", forward["run"])
-        self.assertIn('--test-owner-tool "$owner"', forward["run"])
-        self.assertEqual(forward["env"]["CARGO_TARGET_DIR"], "${{ github.workspace }}/target")
-        self.assertEqual(forward["env"]["FORWARD_FAILURE_MODE"],
-                         "${{ github.event_name == 'push' && '--stop-at-first-failure' || '' }}")
+        # Forward activation is held until the first post-epoch edge carries a
+        # typed proof: the workflow must not run the unproven gate, and must
+        # keep the staged prover under test instead of dropping it silently.
+        self.assertEqual([step for step in job["steps"]
+                          if "scripts/ci/movecheck-forward.py" in step.get("run", "")], [])
+        guard, = [step for step in job["steps"]
+                  if "test_movecheck_historical_debt" in step.get("run", "")]
+        self.assertIn("scripts/ci/forward-test-owner/Cargo.toml", guard["run"])
+        self.assertIn("test_native_test_only_routing", guard["run"])
+        self.assertIn("test_native_ambiguous_test_loader_is_not_authority", guard["run"])
+        self.assertEqual(guard["env"]["CARGO_TARGET_DIR"], "${{ github.workspace }}/target")
 
     def test_package_preview_has_no_push_trigger(self):
         self.assertEqual(check_no_push("package-preview.yml"), [])

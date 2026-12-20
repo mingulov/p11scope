@@ -222,9 +222,10 @@ Three environment switches select optional build content. Each accepts unset
 The working proof can reuse the audited frozen result only when the pinned
 tool source, release toolchain selection, frozen extent and working pins match.
 The weekly workflow executes the full frozen proof independently once enabled
-on the default branch. Forward checks enumerate the complete intervening Git
-graph, including side commits and the actual first-parent merge delta. A
-path census is not a proof receipt; a fail-fast run reports the rest as
-unchecked. A Rust body edit accepted as ordinary is not evidence that a
-cross-file ownership transfer succeeded. Any proposed mixed transfer needs its
-own evidence instead of a historical exception.
+on the default branch. The post-epoch (forward) gate is held until its first
+edge carries a typed proof; the staged forward prover still enumerates the
+complete intervening Git graph, including side commits and the actual
+first-parent merge delta. A path census is not a proof receipt; a fail-fast
+run reports the rest as unchecked. A Rust body edit accepted as ordinary is
+not evidence that a cross-file ownership transfer succeeded. Any proposed
+mixed transfer needs its own evidence instead of a historical exception.

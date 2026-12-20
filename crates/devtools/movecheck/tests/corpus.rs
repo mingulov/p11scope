@@ -179,8 +179,15 @@ edit_kinds! {
     VisNestedPrivateToSuper,
     VisNestedMethodPrivateToSuper,
     VisNestedFieldPrivateToSuper,
-    VisNestedEnumFieldPrivateToSuper,
+    VisNestedUnionFieldPrivateToSuper,
+    VisNestedTupleFieldPrivateToSuper,
+    VisNestedDepth2PrivateToSuper,
     VisTestsOutPrivateToSuper,
+    VisTestsOutMemberPrivateToSuper,
+    VisPathNestedStripDepth1Exact,
+    VisPathNestedStripDepth2Exact,
+    VisPathNestedStripDepth1Residual,
+    VisPathNestedStripDepth2Residual,
     VisToPubInPath,
     VisChangedSameFile,
     VisTwoPubInPaths,
@@ -462,8 +469,15 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::VisNestedPrivateToSuper => "VisNestedPrivateToSuper",
         EditKind::VisNestedMethodPrivateToSuper => "VisNestedMethodPrivateToSuper",
         EditKind::VisNestedFieldPrivateToSuper => "VisNestedFieldPrivateToSuper",
-        EditKind::VisNestedEnumFieldPrivateToSuper => "VisNestedEnumFieldPrivateToSuper",
+        EditKind::VisNestedUnionFieldPrivateToSuper => "VisNestedUnionFieldPrivateToSuper",
+        EditKind::VisNestedTupleFieldPrivateToSuper => "VisNestedTupleFieldPrivateToSuper",
+        EditKind::VisNestedDepth2PrivateToSuper => "VisNestedDepth2PrivateToSuper",
         EditKind::VisTestsOutPrivateToSuper => "VisTestsOutPrivateToSuper",
+        EditKind::VisTestsOutMemberPrivateToSuper => "VisTestsOutMemberPrivateToSuper",
+        EditKind::VisPathNestedStripDepth1Exact => "VisPathNestedStripDepth1Exact",
+        EditKind::VisPathNestedStripDepth2Exact => "VisPathNestedStripDepth2Exact",
+        EditKind::VisPathNestedStripDepth1Residual => "VisPathNestedStripDepth1Residual",
+        EditKind::VisPathNestedStripDepth2Residual => "VisPathNestedStripDepth2Residual",
         EditKind::VisToPubInPath => "VisToPubInPath",
         EditKind::VisChangedSameFile => "VisChangedSameFile",
         EditKind::VisTwoPubInPaths => "VisTwoPubInPaths",
@@ -874,7 +888,7 @@ fn top() -> u32 {
 }
 
 mod inner {
-    struct Engine {
+    pub struct Engine {
         tick: u64,
     }
 
@@ -899,7 +913,7 @@ fn top() -> u32 {
 //! split-from: src/parent.rs
 
 mod inner {
-    struct Engine {
+    pub struct Engine {
         tick: u64,
     }
 
@@ -924,7 +938,7 @@ fn top() -> u32 {
 }
 
 mod inner {
-    struct Bundle {
+    pub struct Bundle {
         hits: u64,
     }
 }
@@ -943,7 +957,7 @@ fn top() -> u32 {
 //! split-from: src/parent.rs
 
 mod inner {
-    struct Bundle {
+    pub struct Bundle {
         pub(super) hits: u64,
     }
 }
@@ -953,8 +967,14 @@ mod inner {
         allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
         must_mention: Some("Bundle"),
     },
+    // Nested union-field twin of the struct-field case above: field
+    // visibility on union fields is legal Rust (unlike enum variant
+    // fields, which are a typed refusal, not an R7 site), so the
+    // private-to-`pub(super)` transition under an inline module is a
+    // genuine widening. The `pub` owner keeps the member widening
+    // externally observable instead of masked by a private owner.
     Case {
-        kind: EditKind::VisNestedEnumFieldPrivateToSuper, name: "vis-nested-enum-field-private-to-pub-super-is-widening",
+        kind: EditKind::VisNestedUnionFieldPrivateToSuper, name: "vis-nested-union-field-private-to-pub-super-is-widening",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 fn top() -> u32 {
@@ -962,9 +982,8 @@ fn top() -> u32 {
 }
 
 mod inner {
-    enum Shape {
-        Dot { x: u32 },
-        Blank,
+    pub union Cache {
+        hits: u64,
     }
 }
 "#)],
@@ -982,16 +1001,15 @@ fn top() -> u32 {
 //! split-from: src/parent.rs
 
 mod inner {
-    enum Shape {
-        Dot { pub(super) x: u32 },
-        Blank,
+    pub union Cache {
+        pub(super) hits: u64,
     }
 }
 "#),
         ],
         path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
         allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
-        must_mention: Some("Shape"),
+        must_mention: Some("Cache"),
     },
     Case {
         kind: EditKind::VisTestsOutPrivateToSuper, name: "vis-tests-out-private-to-pub-super-is-widening",
@@ -1039,6 +1057,335 @@ fn counts() {
         path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
         allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
         must_mention: Some("helper"),
+    },
+    // Tuple-struct twin of the nested named-field case: positional
+    // fields flow through the same `field_vis` zip, so the first
+    // field's private-to-`pub(super)` under an inline module widens
+    // exactly like a named field.
+    Case {
+        kind: EditKind::VisNestedTupleFieldPrivateToSuper, name: "vis-nested-tuple-field-private-to-pub-super-is-widening",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn top() -> u32 {
+    2
+}
+
+mod inner {
+    pub struct Pair(u64, u64);
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+
+mod inner {
+    pub struct Pair(pub(super) u64, u64);
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("Pair"),
+    },
+    // Depth-2 twin of the nested free-item case: two inline modules
+    // stand between the item and the file body, so `pub(super)` in
+    // the child names a scope outside both.
+    Case {
+        kind: EditKind::VisNestedDepth2PrivateToSuper, name: "vis-nested-depth2-private-to-pub-super-is-widening",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn top() -> u32 {
+    2
+}
+
+mod outer {
+    mod inner {
+        fn secret() -> u32 {
+            7
+        }
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+
+mod outer {
+    mod inner {
+        pub(super) fn secret() -> u32 {
+            7
+        }
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("secret"),
+    },
+    // Exact nested-declaration twin of `path-nested-flat-child`: the
+    // item leaves `mod m` through the `#[path]` child, so base
+    // `crate::parent::m` is exactly what head `pub(super)` denotes
+    // from `crate::parent::m::child`. The declaration chain strips;
+    // no residual inline module survives.
+    Case {
+        kind: EditKind::VisPathNestedStripDepth1Exact, name: "vis-path-nested-strip-depth1-exact",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(super) fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Visibility],
+        must_mention: None,
+    },
+    // Depth-2 twin of the case above over `path-nested-depth-two`:
+    // both declaration frames strip and the re-expression is exact.
+    Case {
+        kind: EditKind::VisPathNestedStripDepth2Exact, name: "vis-path-nested-strip-depth2-exact",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod a {
+    mod b {
+        fn helper() -> u32 {
+            1
+        }
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod a {
+    mod b {
+        #[path = "../../child.rs"]
+        mod child;
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(super) fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Visibility],
+        must_mention: None,
+    },
+    // Residual twin of the depth-1 exact case: the declaration chain
+    // strips `mod m`, but `mod inner` survives in the child, so the
+    // pre-move scope (`m::inner`) is narrower than what head
+    // `pub(super)` denotes (the child module). Still a widening.
+    Case {
+        kind: EditKind::VisPathNestedStripDepth1Residual, name: "vis-path-nested-strip-depth1-residual-is-widening",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    mod inner {
+        fn secret() -> u32 {
+            7
+        }
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+mod inner {
+    pub(super) fn secret() -> u32 {
+        7
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("secret"),
+    },
+    // Residual twin of the depth-2 exact case: both declaration
+    // frames strip and the surviving `mod inner` still widens.
+    Case {
+        kind: EditKind::VisPathNestedStripDepth2Residual, name: "vis-path-nested-strip-depth2-residual-is-widening",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod a {
+    mod b {
+        mod inner {
+            fn secret() -> u32 {
+                7
+            }
+        }
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod a {
+    mod b {
+        #[path = "../../child.rs"]
+        mod child;
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+mod inner {
+    pub(super) fn secret() -> u32 {
+        7
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("secret"),
+    },
+    // Tests-out member twin of the free-item widening case: a method
+    // extracted from `mod tests` keeps its `impl` frame, but the
+    // extracted module frame never strips, so `pub(super)` in the
+    // test file still widens past the pre-move test scope.
+    Case {
+        kind: EditKind::VisTestsOutMemberPrivateToSuper, name: "vis-tests-out-member-private-to-pub-super-is-widening",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+#[cfg(test)]
+mod tests {
+    struct Harness {
+        v: u64,
+    }
+
+    impl Harness {
+        fn harvest(&self) -> u64 {
+            self.v
+        }
+    }
+
+    #[test]
+    fn counts() {
+        let unit = Harness { v: 7 };
+        assert_eq!(unit.harvest(), 7);
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn top() -> u32 {
+    2
+}
+
+#[cfg(test)]
+mod tests;
+"#),
+            ("src/parent/tests.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+struct Harness {
+    v: u64,
+}
+
+impl Harness {
+    pub(super) fn harvest(&self) -> u64 {
+        self.v
+    }
+}
+
+#[test]
+fn counts() {
+    let unit = Harness { v: 7 };
+    assert_eq!(unit.harvest(), 7);
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader],
+        must_mention: Some("harvest"),
     },
     Case {
         kind: EditKind::VisMethodToSuper, name: "vis-method-private-to-pub-super",
@@ -11170,6 +11517,38 @@ const MODULE_CONTEXTS: &[ModuleContext] = &[
         occupants: &["src/parent/a/b/occupant.rs"],
     },
     ModuleContext {
+        name: "vis-path-nested-strip-depth1-exact",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "vis-path-nested-strip-depth2-exact",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/a/b/occupant.rs"],
+    },
+    ModuleContext {
+        name: "vis-path-nested-strip-depth1-residual-is-widening",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "vis-path-nested-strip-depth2-residual-is-widening",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/a/b/occupant.rs"],
+    },
+    ModuleContext {
         name: "path-nested-in-mod-rs",
         roots: &[],
         test_roots: &[],
@@ -11742,7 +12121,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 275, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 282, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();
@@ -12701,7 +13080,7 @@ fn oracle_grants_compile_with_rustc() {
         stale.join(", ")
     );
     assert_eq!(
-        compiled, 162,
+        compiled, 168,
         "grant oracle: compiled count moved (grants added or lost?)"
     );
     assert!(

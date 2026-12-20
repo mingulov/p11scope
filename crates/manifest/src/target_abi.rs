@@ -387,6 +387,11 @@ mod tests {
                 gate2: Err("not a conventional x86 Linux ELF object (class 64, machine 3)"),
             },
         ];
+        // The table verdicts above use an explicit x86-64 host, so they
+        // hold everywhere. The gates use the native host: on AArch64
+        // the two x86 rows refuse as cross-observation while every
+        // other row is identical on both hosts.
+        let aarch64_host = cfg!(target_arch = "aarch64");
         for row in rows {
             let bytes = matrix_header(row.class, row.machine, row.little_endian);
             let image = ImageFacts {
@@ -400,7 +405,25 @@ mod tests {
                 "table row {}",
                 row.name
             );
-            match (crate::elf_snapshot::classified_object(&bytes), row.gate1) {
+            let gate1 = match (aarch64_host, row.name) {
+                (true, "x86-64") => {
+                    Err("not a conventional x86 Linux ELF object (class 64, architecture X86_64)")
+                }
+                (true, "i386") => {
+                    Err("not a conventional x86 Linux ELF object (class 32, architecture I386)")
+                }
+                _ => row.gate1,
+            };
+            let gate2 = match (aarch64_host, row.name) {
+                (true, "x86-64") => {
+                    Err("not a conventional x86 Linux ELF object (class 64, machine 62)")
+                }
+                (true, "i386") => {
+                    Err("not a conventional x86 Linux ELF object (class 32, machine 3)")
+                }
+                _ => row.gate2,
+            };
+            match (crate::elf_snapshot::classified_object(&bytes), gate1) {
                 (Ok((_, abi)), Ok(want)) => assert_eq!(abi, want, "gate1 row {}", row.name),
                 (Err(have), Err(prefix)) => assert!(
                     have.starts_with(prefix),
@@ -412,7 +435,7 @@ mod tests {
                     row.name
                 ),
             }
-            match (matrix_fetch(&bytes), row.gate2) {
+            match (matrix_fetch(&bytes), gate2) {
                 (Ok(have), Ok(want)) => assert_eq!(have, want, "gate2 row {}", row.name),
                 (Err(have), Err(want)) => assert_eq!(have, want, "gate2 row {}", row.name),
                 (have, want) => panic!(

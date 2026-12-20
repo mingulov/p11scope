@@ -148,6 +148,17 @@ fn function_starts_refuse_symbol_floods_loudly() {
         symtab[at + 8..at + 16].copy_from_slice(&((index * 16) as u64).to_le_bytes());
     }
     let bytes = craft_exec(&[(&symtab, 2, 2), (b"\0x\0", 3, 0)], None);
+    // Cross-observation is refused at classification: a synthetic
+    // x86-64 image cannot reach the export walk on an ARM host.
+    #[cfg(target_arch = "aarch64")]
+    {
+        assert_eq!(
+            classified_validated_object(&bytes).unwrap_err(),
+            "not a conventional x86 Linux ELF object (class 64, architecture X86_64); \
+             x32, class/machine mismatches and foreign architectures are refused"
+        );
+        return;
+    }
     let (object, _, _) = classified_validated_object(&bytes).unwrap();
     assert_eq!(
         function_starts_in_object(&object).unwrap_err(),
@@ -168,6 +179,17 @@ fn function_starts_refuse_fde_table_floods_loudly() {
     hdr[12..16].copy_from_slice(&(fde_count as u32).to_le_bytes());
     let shstrtab = b"\0.eh_frame_hdr\0";
     let bytes = craft_exec(&[(&hdr, 1, 0)], Some(shstrtab));
+    // Cross-observation is refused at classification: a synthetic
+    // x86-64 image cannot reach the export walk on an ARM host.
+    #[cfg(target_arch = "aarch64")]
+    {
+        assert_eq!(
+            classified_validated_object(&bytes).unwrap_err(),
+            "not a conventional x86 Linux ELF object (class 64, architecture X86_64); \
+             x32, class/machine mismatches and foreign architectures are refused"
+        );
+        return;
+    }
     let (object, _, _) = classified_validated_object(&bytes).unwrap();
     assert_eq!(
         function_starts_in_object(&object).unwrap_err(),

@@ -37,10 +37,21 @@ pub fn fdinfo_mnt_id(fdinfo: &str) -> Result<u64, ParseError> {
 /// the parse and yields the refusal (callers read that as "loader
 /// already gone", never as a skip).
 pub fn fdinfo_pid(fdinfo: &str) -> Result<u32, ParseError> {
+    parse_pid_field(fdinfo)
+}
+
+/// The same first-line grammar for the descriptor census, which keeps
+/// the kernel's signed target value (including the dead-task sentinel).
+/// Live pidfd identity consumers must use the unsigned parser.
+pub fn fdinfo_pid_signed(fdinfo: &str) -> Result<i32, ParseError> {
+    parse_pid_field(fdinfo)
+}
+
+fn parse_pid_field<T: std::str::FromStr>(fdinfo: &str) -> Result<T, ParseError> {
     fdinfo
         .lines()
         .find_map(|line| line.strip_prefix("Pid:"))
-        .and_then(|value| value.trim().parse::<u32>().ok())
+        .and_then(|value| value.trim().parse().ok())
         .ok_or_else(|| ParseError::invalid("fdinfo Pid"))
 }
 

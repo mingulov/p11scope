@@ -2614,12 +2614,7 @@ fn production_drain_deps() -> DrainDeps {
 /// must treat that as "loader already gone", never as a skip.
 fn pid_of_pidfd(pidfd: BorrowedFd<'_>) -> Option<u32> {
     let text = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", pidfd.as_raw_fd())).ok()?;
-    for line in text.lines() {
-        if let Some(value) = line.strip_prefix("Pid:") {
-            return value.trim().parse().ok();
-        }
-    }
-    None
+    scopekit_procfs::fdinfo::fdinfo_pid(&text).ok()
 }
 
 /// The tally pid for one event: the reuse-immune pidfd pid when the

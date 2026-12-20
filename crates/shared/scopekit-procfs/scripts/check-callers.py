@@ -221,6 +221,8 @@ EXACT_PATTERNS = [
     ("fdinfo-mntid-strict", r'strip_prefix\("mnt_id:\\t"\)'),
     ("fdinfo-mntid-trim", r'strip_prefix\("mnt_id:"\)'),
     ("fdinfo-Pid", r'strip_prefix\("Pid:"\)'),
+    ("FdinfoPid-live", r"\bscopekit_procfs::fdinfo::fdinfo_pid\("),
+    ("FdinfoPid-signed-live", r"\bscopekit_procfs::fdinfo::fdinfo_pid_signed\("),
     # cgroup module
     ("read_cgroup_text", r"\bread_cgroup_text\b"),
     ("parse_cgroup_v2_relative", r"\bparse_cgroup_v2_relative\b"),
@@ -720,6 +722,9 @@ TABLE = {
     "fdinfo_pid_matches_trim_and_pins_the_split_delta": (
         ("oracle::fdinfo_pid", "fdinfofs::fdinfo_pid"),
     ),
+    "fdinfo_signed_pid_preserves_the_census_sentinel": (
+        ("oracle::fdinfo_pid_signed", "fdinfofs::fdinfo_pid_signed"),
+    ),
     "ns_pid_shape_matches_exactly": (
         ("oracle::parse_pid_ns_link", "nsfs::parse_pid_ns_link"),
     ),
@@ -783,6 +788,8 @@ KIND_TEST = {
     "fdinfo-mntid-trim": ((None, None, "fdinfo_matches_strict_and_pins_the_trim_delta", "oracle::fd_mount_id_text"),),
     "fd_mount_id": ((None, None, "fdinfo_matches_strict_and_pins_the_trim_delta", "oracle::fd_mount_id_text"),),
     "fdinfo-Pid": ((None, None, "fdinfo_pid_matches_trim_and_pins_the_split_delta", "oracle::fdinfo_pid"),),
+    "FdinfoPid-live": ((None, None, "fdinfo_pid_matches_trim_and_pins_the_split_delta", "oracle::fdinfo_pid"),),
+    "FdinfoPid-signed-live": ((None, None, "fdinfo_signed_pid_preserves_the_census_sentinel", "oracle::fdinfo_pid_signed"),),
     "parse_pid_ns_link": ((None, None, "ns_pid_shape_matches_exactly", "oracle::parse_pid_ns_link"),),
     "parse_user_ns_link": ((None, None, "user_ns_shape_matches_frozen_parse", "oracle::parse_user_ns_link"),),
     "parse_mount_identity": ((None, None, "pure_lookups_match_the_oracle", "oracle_pure::parse_mount_identity"),),

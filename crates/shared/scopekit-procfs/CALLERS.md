@@ -132,7 +132,7 @@ differential tests in `tests/`):
 | D3 | `cgroup::read_cgroup_text` is bounded (64 KiB, the `app_hint` shape); the `caller_registry` reader is unbounded. | Real files are a few lines; the bounded shape is strictly safer. |
 | D4 | `mountinfo::MountinfoStep::Stopped` carries `MountStopReason(&'static str)` instead of `String`. | All producers hand `&'static str`; the text is identical, the type is. |
 | D5 | `maps::executable_keys` returns `ObjectKey` (device + inode); in-tree `executable_file_keys` returns `MappingFileKey` with `mount_id: 0`. | Same device/inode; the mount-unknown marker moves to the identity lane. |
-| D6 | `fdinfo::fdinfo_pid` uses the first-line trim shape (2 of 3 sites); the workload reader takes the first whitespace token of the first parsing line. | Shapes differ only on non-kernel text (trailing garbage, repeated lines); kernel fdinfo carries one lone-token line. |
+| D6 | `fdinfo::fdinfo_pid` and `fdinfo::fdinfo_pid_signed` share first-line trim; the first refuses negatives, the signed census preserves the existing `-1` sentinel. | The separately pinned workload count keeps its first parsing whitespace token. Its differences from trim are on non-kernel text (trailing garbage or repeated lines). |
 | D7 | the port's `read_limited_text` caps with `limit.saturating_add(1)` where in-tree `read_relative` uses `limit + 1`. | Identical results except `limit = u64::MAX`, where in-tree arithmetic wraps (release) or panics (debug) and the port reads the whole stream. |
 
 Findings (in-tree latent bugs, preserved bit-for-bit and pinned by tests;
@@ -661,10 +661,10 @@ the switch-over lane rules on each):
 | `src/discovery/identity/file_proofs_identity.rs:132` | `filesystem_without_unique_inodes_metered` | `exact:fdinfo-mntid-strict` | `fdinfo::fdinfo_mnt_id_text` | `fdinfo_matches_strict_and_pins_the_trim_delta:oracle::fd_mount_id_text:fdinfofs::fdinfo_mnt_id_text` | IN | fdinfo-mntid-strict \| fdinfo::fdinfo_mnt_id_text |
 | `src/discovery/identity/file_proofs_mounts.rs:208` | `mapping_file_key_in_mountinfo_metered_with` | `exact:fd_mount_id` | `fdinfo::fdinfo_mnt_id_text` | `fdinfo_matches_strict_and_pins_the_trim_delta:oracle::fd_mount_id_text:fdinfofs::fdinfo_mnt_id_text` | IN | trim call; strict target agrees on kernel text (delta D2) |
 | `src/discovery/inventory_workload.rs:472` | `count_owned_pidfds` | `exact:fdinfo-Pid` | `fdinfo::fdinfo_pid` | `fdinfo_pid_matches_trim_and_pins_the_split_delta:oracle::fdinfo_pid:fdinfofs::fdinfo_pid` | IN | first-token (split) shape |
-| `src/discovery/inventory_workload.rs:586` | `fd_resources_attempt` | `exact:fdinfo-Pid` | `fdinfo::fdinfo_pid` | `fdinfo_pid_matches_trim_and_pins_the_split_delta:oracle::fdinfo_pid:fdinfofs::fdinfo_pid` | IN | identical trim shape |
+| `src/discovery/inventory_workload.rs:585` | `fd_resources_attempt` | `exact:FdinfoPid-signed-live` | `fdinfo::fdinfo_pid_signed` | `fdinfo_signed_pid_preserves_the_census_sentinel:oracle::fdinfo_pid_signed:fdinfofs::fdinfo_pid_signed` | IN | live signed census parse; the existing -1 sentinel is preserved |
 | `src/doctor.rs:1750` | `unified_hierarchy` | `exact:cgroup-0sep` | cgroup distinct 0::/ membership predicate (stays) | - | OUT | cgroup-0sep \| distinct 0::/ membership predicate (stays) |
 | `src/fanotify.rs:2021` | `mount_identity_of_fd` | `exact:fdinfo-mntid-trim` | `fdinfo::fdinfo_mnt_id_text` | `fdinfo_matches_strict_and_pins_the_trim_delta:oracle::fd_mount_id_text:fdinfofs::fdinfo_mnt_id_text` | IN | fdinfo-mntid-trim \| fdinfo::fdinfo_mnt_id_text (strict; agrees on kernel text, delta D2) |
-| `src/fanotify.rs:2618` | `pid_of_pidfd` | `exact:fdinfo-Pid` | `fdinfo::fdinfo_pid` | `fdinfo_pid_matches_trim_and_pins_the_split_delta:oracle::fdinfo_pid:fdinfofs::fdinfo_pid` | IN | fdinfo `Pid:` trim + `u32` (`-1` refuses) |
+| `src/fanotify.rs:2617` | `pid_of_pidfd` | `exact:FdinfoPid-live` | `fdinfo::fdinfo_pid` | `fdinfo_pid_matches_trim_and_pins_the_split_delta:oracle::fdinfo_pid:fdinfofs::fdinfo_pid` | IN | live unsigned parse; -1 is rejected |
 | `src/pidns.rs:72` | `classify` | `exact:parse_pid_ns_link` | `ns::parse_pid_ns_link` | `ns_pid_shape_matches_exactly:oracle::parse_pid_ns_link:nsfs::parse_pid_ns_link` | IN | parse_pid_ns_link \| ns::parse_pid_ns_link |
 | `src/pidns.rs:83` | `parse_pid_ns_link` | `exact:parse_pid_ns_link` | `ns::parse_pid_ns_link` | `ns_pid_shape_matches_exactly:oracle::parse_pid_ns_link:nsfs::parse_pid_ns_link` | IN | `pid:[ino]` strict parse |
 | `src/process/view_filesystem.rs:483` | `filesystem_at` | `exact:fdinfo-mntid-trim` | `fdinfo::fdinfo_mnt_id_text` | `fdinfo_matches_strict_and_pins_the_trim_delta:oracle::fd_mount_id_text:fdinfofs::fdinfo_mnt_id_text` | IN | fdinfo-mntid-trim \| fdinfo::fdinfo_mnt_id_text (strict; agrees on kernel text, delta D2) |
@@ -1137,7 +1137,7 @@ owning lane with a reason.
 | `src/discovery/inventory_workload.rs:568` | `fd_resources_attempt` | `call:read_link:bound` | product census link/metadata reads | - | OUT |  |
 | `src/discovery/inventory_workload.rs:573` | `fd_resources_attempt` | `call:metadata:bound` | product census link/metadata reads | - | OUT |  |
 | `src/discovery/inventory_workload.rs:579` | `fd_resources_attempt` | `call:read_to_string:literal` | product fdinfo read stays; Pid parse switches (exact row) | - | OUT |  |
-| `src/discovery/inventory_workload.rs:719` | `peak_rss_bytes` | `call:read_to_string:literal` | product test-supporting census reads | - | OUT |  |
+| `src/discovery/inventory_workload.rs:717` | `peak_rss_bytes` | `call:read_to_string:literal` | product test-supporting census reads | - | OUT |  |
 | `src/discovery/loader.rs:223` | `host_monotonic_ns` | `call:read_link:literal` | product clock-comparability policy; no crate equivalent | - | OUT |  |
 | `src/discovery/loader.rs:224` | `host_monotonic_ns` | `call:read_link:literal` | product clock-comparability policy; no crate equivalent | - | OUT |  |
 | `src/discovery/loader.rs:225` | `host_monotonic_ns` | `call:read_to_string:literal` | product clock-comparability policy; no crate equivalent | - | OUT |  |
@@ -1263,21 +1263,21 @@ owning lane with a reason.
 | `src/fanotify.rs:2266` | `try_mark_filesystem_with` | `call:open_file_for_mark:unknown` | product mark opens via staying wrappers | - | OUT |  |
 | `src/fanotify.rs:2266` | `try_mark_filesystem_with` | `call:open_mount_for_mark:unknown` | product mark opens via staying wrappers | - | OUT |  |
 | `src/fanotify.rs:2616` | `pid_of_pidfd` | `call:read_to_string:literal` | product fdinfo read stays; Pid parse switches (exact row) | - | OUT |  |
-| `src/fanotify.rs:2838` | `ignore_negative_inode` | `call:libc-fanotify_mark:unknown` | product fanotify ignore-mask mark (mutation, never a read) | - | OUT |  |
-| `src/fanotify.rs:2857` | `remove_ignore_mark` | `call:libc-fanotify_mark:unknown` | product fanotify ignore-mark removal (mutation, never a read) | - | OUT |  |
-| `src/fanotify.rs:2887` | `flush_filesystem_marks` | `call:libc-fanotify_mark:unknown` | product fanotify mark flush (mutation, never a read) | - | OUT |  |
-| `src/fanotify.rs:2915` | `flush_ignore_marks` | `call:libc-fanotify_mark:unknown` | product fanotify ignore-mark flush (mutation, never a read) | - | OUT |  |
-| `src/fanotify.rs:3252` | `queued_event_bytes` | `call:libc-ioctl:unknown` | product queued-bytes query on held fd (FIONREAD) | - | OUT |  |
-| `src/fanotify.rs:3290` | `measure_fionread_unit` | `call:open:unknown` | product FIONREAD measurement opens | - | OUT | OpenOptions (create_new / read) |
-| `src/fanotify.rs:3311` | `measure_fionread_unit` | `call:libc-fanotify_mark:unknown` | product fanotify probe mark for the fionread unit (mutation, never a read) | - | OUT |  |
-| `src/fanotify.rs:3330` | `measure_fionread_unit` | `call:open:bound` | product FIONREAD measurement opens | - | OUT | OpenOptions (create_new / read) |
-| `src/fanotify.rs:3336` | `measure_fionread_unit` | `call:libc-read:unknown` | product FIONREAD probe read on held group fd | - | OUT |  |
-| `src/fanotify.rs:3348` | `measure_fionread_unit` | `call:libc-fanotify_mark:unknown` | product fanotify probe unmark for the fionread unit (mutation, never a read) | - | OUT |  |
-| `src/fanotify.rs:3463` | `shed_backlog_past_cap` | `call:libc-read:unknown` | product backlog-shed read on held fd | - | OUT |  |
-| `src/fanotify.rs:3512` | `drain_final_tail` | `call:libc-read:unknown` | product final-tail drain read on held fd | - | OUT |  |
-| `src/fanotify.rs:3824` | `drain_loop` | `call:libc-poll:unknown` | product drain-readiness poll on held fd | - | OUT |  |
-| `src/fanotify.rs:3903` | `drain_loop` | `call:libc-read:unknown` | product drain-loop read on held group fd | - | OUT |  |
-| `src/fanotify.rs:3936` | `drain_loop` | `call:libc-poll:unknown` | product final-drain poll on held fd | - | OUT |  |
+| `src/fanotify.rs:2833` | `ignore_negative_inode` | `call:libc-fanotify_mark:unknown` | product fanotify ignore-mask mark (mutation, never a read) | - | OUT |  |
+| `src/fanotify.rs:2852` | `remove_ignore_mark` | `call:libc-fanotify_mark:unknown` | product fanotify ignore-mark removal (mutation, never a read) | - | OUT |  |
+| `src/fanotify.rs:2882` | `flush_filesystem_marks` | `call:libc-fanotify_mark:unknown` | product fanotify mark flush (mutation, never a read) | - | OUT |  |
+| `src/fanotify.rs:2910` | `flush_ignore_marks` | `call:libc-fanotify_mark:unknown` | product fanotify ignore-mark flush (mutation, never a read) | - | OUT |  |
+| `src/fanotify.rs:3247` | `queued_event_bytes` | `call:libc-ioctl:unknown` | product queued-bytes query on held fd (FIONREAD) | - | OUT |  |
+| `src/fanotify.rs:3285` | `measure_fionread_unit` | `call:open:unknown` | product FIONREAD measurement opens | - | OUT | OpenOptions (create_new / read) |
+| `src/fanotify.rs:3306` | `measure_fionread_unit` | `call:libc-fanotify_mark:unknown` | product fanotify probe mark for the fionread unit (mutation, never a read) | - | OUT |  |
+| `src/fanotify.rs:3325` | `measure_fionread_unit` | `call:open:bound` | product FIONREAD measurement opens | - | OUT | OpenOptions (create_new / read) |
+| `src/fanotify.rs:3331` | `measure_fionread_unit` | `call:libc-read:unknown` | product FIONREAD probe read on held group fd | - | OUT |  |
+| `src/fanotify.rs:3343` | `measure_fionread_unit` | `call:libc-fanotify_mark:unknown` | product fanotify probe unmark for the fionread unit (mutation, never a read) | - | OUT |  |
+| `src/fanotify.rs:3458` | `shed_backlog_past_cap` | `call:libc-read:unknown` | product backlog-shed read on held fd | - | OUT |  |
+| `src/fanotify.rs:3507` | `drain_final_tail` | `call:libc-read:unknown` | product final-tail drain read on held fd | - | OUT |  |
+| `src/fanotify.rs:3819` | `drain_loop` | `call:libc-poll:unknown` | product drain-readiness poll on held fd | - | OUT |  |
+| `src/fanotify.rs:3898` | `drain_loop` | `call:libc-read:unknown` | product drain-loop read on held group fd | - | OUT |  |
+| `src/fanotify.rs:3931` | `drain_loop` | `call:libc-poll:unknown` | product final-drain poll on held fd | - | OUT |  |
 | `src/fd_budget.rs:160` | `raise_nofile_soft_to_hard` | `call:libc-getrlimit:unknown` | product resource limit query, no file contact | - | OUT |  |
 | `src/fd_budget.rs:176` | `raise_nofile_soft_to_hard` | `call:libc-setrlimit:unknown` | product resource limit set, no file contact | - | OUT |  |
 | `src/fd_budget.rs:217` | `open_fd_count_in` | `call:read_dir:unknown` | product fd budget dir walk | - | OUT |  |

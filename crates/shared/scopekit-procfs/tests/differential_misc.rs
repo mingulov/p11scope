@@ -87,6 +87,13 @@ mod oracle {
             .and_then(|value| value.trim().parse::<u32>().ok())
     }
 
+    // The pre-transfer signed FD census expression (including -1).
+    pub fn fdinfo_pid_signed(info: &str) -> Option<i32> {
+        info.lines()
+            .find_map(|line| line.strip_prefix("Pid:"))
+            .and_then(|pid| pid.trim().parse().ok())
+    }
+
     // oracle-pin: file=src/discovery/inventory_workload.rs item=count_owned_pidfds hash=8a481d832e513d44652c89b525a79d635fe38ce0de07664c63b0267cee9dd58f shape=19:24bf6ba17996c978dc7fee1fc6b712c451dd3ecaec39d4ea1af6cbd98ca25901
     // split shape (first token, not trim).
     pub fn fdinfo_pid_split(fdinfo: &str) -> Option<u32> {
@@ -575,4 +582,46 @@ fn retained_bound_refusals_match_the_oracle() {
         let port_out = procdir::read_bounded_to_end(data, bound).map_err(|_| ());
         assert_eq!(oracle_out, port_out, "bound {bound} len {}", data.len());
     }
+}
+
+#[test]
+fn fdinfo_signed_pid_preserves_the_census_sentinel() {
+    let values = [
+        "",
+        "0",
+        "24",
+        "-1",
+        "-0",
+        "+1",
+        "-2147483648",
+        "2147483647",
+        "-2147483649",
+        "2147483648",
+        "4294967295",
+        "4294967296",
+        "5 extra",
+        "5\u{2003}",
+        "１２",
+        " 7 ",
+        "x",
+    ];
+    let prefixes = ["Pid:", "Pid:\t", "Pid: ", "Name:", "Pid :"];
+    let mut cases = 0;
+    for prefix in prefixes {
+        for value in values {
+            for next in values {
+                let text = format!("Name:\tjob\r\n{prefix}{value}\r\nPid:\t{next}\n");
+                assert_eq!(
+                    fdinfofs::fdinfo_pid_signed(&text).ok(),
+                    oracle::fdinfo_pid_signed(&text),
+                    "{text:?}"
+                );
+                cases += 1;
+            }
+        }
+    }
+    assert_eq!(cases, 1445);
+    assert_eq!(fdinfofs::fdinfo_pid_signed("Pid: -1"), Ok(-1));
+    assert!(fdinfofs::fdinfo_pid("Pid: -1").is_err());
+    assert!(fdinfofs::fdinfo_pid_signed("Pid: x\nPid: 7").is_err());
 }

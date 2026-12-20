@@ -582,10 +582,8 @@ fn fd_resources_attempt() -> std::io::Result<BTreeMap<i32, FdResource>> {
                 Err(error) => return Err(error),
             };
             Some(
-                info.lines()
-                    .find_map(|line| line.strip_prefix("Pid:"))
-                    .and_then(|pid| pid.trim().parse().ok())
-                    .ok_or_else(|| std::io::Error::other("pidfd census lacks target identity"))?,
+                scopekit_procfs::fdinfo::fdinfo_pid_signed(&info)
+                    .map_err(|_| std::io::Error::other("pidfd census lacks target identity"))?,
             )
         } else {
             None

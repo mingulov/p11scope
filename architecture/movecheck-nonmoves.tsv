@@ -66,7 +66,6 @@ ba55f16404d24555d86a546417f241c882af4743	tests: drop the added uniqueness guard 
 4f1ade374b35511d74a538b5f778a9bb0fb3b46e	tests: pin the drop's helper use, not the tail's def line
 c5622710ecf25b7adcd46e2e9bd2dfce8ec68049	tests: read run items through item_body in drain and boundary pins
 7ce7e67882b723ed72be173b6b5a7e221d7c6c66	tests: fix the item-read audit taint and migrate two sandwich pins
-e3c28a3d21d6bb6032beb2b5521afe61f9be3c11	tests: wrap the overlong item read to rustfmt shape
 1eb56df98417e44ca6b22f29aa28b274b4c6369a	test: make engine.rs source guards split-ready
 42c2df97c10f35ba28481731ee7e9356ef1d64e1	test: make two more engine.rs guards split-ready
 015e2b5d435a020175f4a893e69079ec6a99329a	test: read refresh_inventory_inner in the cgroup guard

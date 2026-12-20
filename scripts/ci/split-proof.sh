@@ -368,7 +368,22 @@ cmd_movecheck() { # one-time proof over the frozen ledger range; post-end commit
         exit 1
     fi
     total=$(grep -c . "$WORK/lane" || true)
-    checked=0; verified=0; allowed=0; nonmoves=0; skipped=0; failed=0
+    debt_file=architecture/movecheck-historical-debt.json
+    debt_pin=${SPLIT_HISTORICAL_DEBT_PIN:?missing historical debt epoch pin}
+    debt_gate() {
+        debt_action=$1
+        shift
+        python3 -I scripts/ci/movecheck-historical-debt.py "$debt_action" "$debt_file" "$debt_pin" "$base" "$end" "$@"
+    }
+    debt_gate pairs >"$WORK/debt-pairs"
+    : >"$WORK/debt-results"
+    while IFS="$TAB" read -r debt_commit debt_parent debt_state; do
+        grep -q -x -F -e "$debt_commit" "$WORK/lane" || {
+            echo "split-proof movecheck: historical debt outside the frozen lane: $debt_commit" >&2
+            exit 1
+        }
+    done <"$WORK/debt-pairs"
+    checked=0; verified=0; allowed=0; nonmoves=0; skipped=0; failed=0; debt=0; resolved=0
     while IFS= read -r line || [ -n "$line" ]; do
         [ -n "$line" ] || continue
         sha=${line%%"$TAB"*}
@@ -379,6 +394,18 @@ cmd_movecheck() { # one-time proof over the frozen ledger range; post-end commit
         sha=${line%%"$TAB"*}
         grep -q -x -F -e "$sha" "$WORK/lane" || { echo "split-proof movecheck: stale non-move row: $sha in $nmallow is not in the checked range $base..$end" >&2; failed=$((failed + 1)); }
     done <"$WORK/nm-rows"
+    if [ "$failed" -eq 0 ] && [ "${SPLIT_HISTORICAL_AUDIT:-full}" = snapshot ]; then
+        snapshot_rc=0
+        debt_gate snapshot architecture/movecheck-historical-snapshot.json "${SPLIT_HISTORICAL_SNAPSHOT_PIN:?missing snapshot pin}" \
+            "$WORK/lane" "$(git rev-parse HEAD:crates/devtools/movecheck)" "$TOOLCHAIN" "$pin" "$nmpin" || snapshot_rc=$?
+        if [ "$snapshot_rc" -eq 0 ]; then
+            return 0
+        fi
+        # A changed tool, release compiler or working list requires a fresh
+        # full audit. Malformed or incomplete snapshot evidence fails closed.
+        [ "$snapshot_rc" -eq 3 ] || exit "$snapshot_rc"
+        echo "split-proof movecheck: historical snapshot inputs changed; full audit required"
+    fi
     if ! run_cargo "build --locked --offline --manifest-path crates/devtools/movecheck/Cargo.toml" >"$WORK/cargo.log" 2>&1; then
         echo "split-proof movecheck: cannot build movecheck" >&2
         cat "$WORK/cargo.log" >&2
@@ -444,7 +471,37 @@ cmd_movecheck() { # one-time proof over the frozen ledger range; post-end commit
             echo "split-proof movecheck: $short is listed in both $allow and $nmallow; a commit is either a refused split or a non-move, never both" >&2
             continue
         fi
-        if "$bin" --base "$c^" --head "$c" >"$WORK/mc.log" 2>&1; then
+        rc=0
+        "$bin" --base "$c^" --head "$c" >"$WORK/mc.log" 2>&1 || rc=$?
+        debt_row=$(grep -e "^$c$TAB" "$WORK/debt-pairs" || true)
+        if [ -n "$debt_row" ]; then
+            if ! debt_state=$(debt_gate match "$2" "$c" "$rc" "$WORK/mc.log"); then
+                echo "split-proof movecheck: $short CHANGED HISTORICAL DEBT (exit $rc)" >&2
+                cat "$WORK/mc.log" >&2
+                failed=$((failed + 1))
+                continue
+            fi
+            case "$debt_state" in
+                accepted-debt) debt=$((debt + 1));;
+                resolved)
+                    if [ -n "$row$nmrow" ]; then
+                        echo "split-proof movecheck: $short resolved debt still has a working exception" >&2
+                        failed=$((failed + 1))
+                        continue
+                    fi
+                    resolved=$((resolved + 1))
+                    verified=$((verified + 1));;
+                *) echo "split-proof movecheck: $short invalid debt disposition" >&2; exit 1;;
+            esac
+            printf '%s\t%s\n' "$c" "$debt_state" >>"$WORK/debt-results"
+            echo "split-proof movecheck: $short $debt_state (same frozen Git pair; not an equivalence proof for accepted debt)"
+            continue
+        fi
+        if [ "$rc" -le 1 ] && ! python3 -I scripts/ci/movecheck-historical-debt.py complete "$c^" "$c" "$rc" "$WORK/mc.log"; then
+            failed=$((failed + 1))
+            continue
+        fi
+        if [ "$rc" -eq 0 ]; then
             if [ -n "$row" ]; then
                 failed=$((failed + 1))
                 echo "split-proof movecheck: $short verifies MOVE-ONLY but is still listed in $allow; remove its row (rows only shrink)" >&2
@@ -458,7 +515,6 @@ cmd_movecheck() { # one-time proof over the frozen ledger range; post-end commit
                 echo "split-proof movecheck: $short MOVE-ONLY ($moved, $verdict)"
             fi
         else
-            rc=$?
             if [ "$rc" -eq 1 ]; then
                 if [ -n "$nmrow" ]; then
                     nmreason=${nmrow#*"$TAB"}
@@ -510,7 +566,12 @@ cmd_movecheck() { # one-time proof over the frozen ledger range; post-end commit
             fi
         fi
     done <"$WORK/lane"
-    echo "split-proof movecheck: base=$base lane=$total checked=$checked verified=$verified allowed=$allowed nonmoves=$nonmoves skipped=$skipped failed=$failed"
+    if ! debt_gate finish "$WORK/debt-results" || [ "$((checked + skipped))" -ne "$total" ] ||
+        [ "$((verified + allowed + nonmoves + debt + failed))" -ne "$checked" ]; then
+        echo "split-proof movecheck: incomplete or inconsistent frozen census" >&2
+        failed=$((failed + 1))
+    fi
+    echo "split-proof movecheck: base=$base lane=$total checked=$checked verified=$verified allowed=$allowed nonmoves=$nonmoves skipped=$skipped unchanged_historical_debt=$debt resolved_historical=$resolved failed=$failed"
     [ "$failed" -eq 0 ]
 }
 

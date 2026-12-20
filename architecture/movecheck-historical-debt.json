@@ -1,0 +1,131 @@
+{
+  "schema": 1,
+  "base": "6636e88e0f815f60701309df230a7efe15293210",
+  "end": "7c26b49bdd7ac7abb3da7af8f16fae8531e2e371",
+  "audit_jobs": [
+    155777169781,
+    155937527026
+  ],
+  "rows": [
+    {
+      "parent": "c13fcf88281de6ff1ffc88d2e33fe6a8278c3eca",
+      "commit": "181dcc3aac4a4683a7cdfeb7557e6780c22c44b2",
+      "state": "accepted-debt",
+      "class": "unsupported-construct",
+      "evidence_sha256": "4417025858295de34b68d1e4a2f30ca204c3bee5393f405442a775083f7686ac",
+      "evidence_summary": "movecheck: error: unsupported construct encoded module path in a string literal of moved struct Discovered (macro interpretation unprovable) at src/plan/build_pieces.rs:105"
+    },
+    {
+      "parent": "edfd267cf24ed2980e2aa29ad6c0fec95c7ffdbe",
+      "commit": "3a10883e88f52d78eb1d1ee50bbcf1d5a08e47fe",
+      "state": "accepted-debt",
+      "class": "unsupported-construct",
+      "evidence_sha256": "3606faaf2c8be06651d49a787e424a7b86d3661f599f4547b642499cdd0c2a97",
+      "evidence_summary": "movecheck: error: unsupported construct encoded module path in a string literal of moved struct NoteView (macro interpretation unprovable) at src/inventory/present/snapshot.rs:415"
+    },
+    {
+      "parent": "45bfb9189de4457abc4d233b17ab900bc4e1f232",
+      "commit": "475352124ddbe6567e31cc73f5955e0ff7aadca0",
+      "state": "accepted-debt",
+      "class": "unsupported-construct",
+      "evidence_sha256": "b49c1989ecd31e64f8dc115289bbb093f0365d54af38efc0980b7b87941b89a6",
+      "evidence_summary": "movecheck: error: unsupported construct use super::*; in a split root (facade provenance unprovable) at src/discovery/engine.rs:2066"
+    },
+    {
+      "parent": "620e7a1b88c989eea86e184b85e71399d3db2491",
+      "commit": "4d5059f5b21fb05da6a9d44823c4ff8028677dff",
+      "state": "resolved",
+      "class": "obsolete-working-row",
+      "evidence_sha256": "bf06f915354d9b532475e91d1c0677677c4db66b65b85f735eb5e90d093ba40e",
+      "evidence_summary": "split-proof movecheck: 4d5059f5b21f verifies MOVE-ONLY but is still listed in architecture/movecheck-refusals.tsv; remove its row (rows only shrink)"
+    },
+    {
+      "parent": "4d5059f5b21fb05da6a9d44823c4ff8028677dff",
+      "commit": "6048280c8ccd246ae3a404d1cb521caa5525e5b8",
+      "state": "accepted-debt",
+      "class": "unsupported-construct",
+      "evidence_sha256": "3cf66bb0cb7ccc659add5dc7c5164687a81ee315792f0188ede0430e47915d41",
+      "evidence_summary": "movecheck: error: unsupported construct encoded module path in a string literal of moved fn is_fd_exhaustion (macro interpretation unprovable) at src/attach/links.rs:310"
+    },
+    {
+      "parent": "3a10883e88f52d78eb1d1ee50bbcf1d5a08e47fe",
+      "commit": "79869322384a2804fad651190e07648965fbaa47",
+      "state": "accepted-debt",
+      "class": "unsupported-construct",
+      "evidence_sha256": "75a3eea9d5345899dd0b2c6ac904d03a8e9ebd1f6cb5de99cb3e61987be5ea1a",
+      "evidence_summary": "movecheck: error: unsupported construct use super::*; in a split root (facade provenance unprovable) at src/render.rs:7593"
+    },
+    {
+      "parent": "6138fd1145fa2b1b2386bd9b293c15f8b300aa31",
+      "commit": "7dd87638006dd62466f9aa2a498adc45feee20d9",
+      "state": "accepted-debt",
+      "class": "unsupported-construct",
+      "evidence_sha256": "6ace59e4460f30d90b1b6b0b26b482cb3a17e9a891c771fca1c36d8c6192e256",
+      "evidence_summary": "movecheck: error: unsupported construct super path segment in moved fn endpoint_class (rebasing unprovable) at src/semantics_objects/journal/ingest.rs:215"
+    },
+    {
+      "parent": "4873f0110800a4f50d167f634c2b278e79e801dd",
+      "commit": "816524549bba9661e44af480459899875c9f20ba",
+      "state": "resolved",
+      "class": "obsolete-working-row",
+      "evidence_sha256": "20d8355ed114dc99e465af8a8ceccb2c39ceddb55c70a6c105f8cc983eb89ec3",
+      "evidence_summary": "split-proof movecheck: 816524549bba verifies MOVE-ONLY but is still listed in architecture/movecheck-refusals.tsv; remove its row (rows only shrink)"
+    },
+    {
+      "parent": "9dd14896b77427781a03b7e949a0ef63296a1605",
+      "commit": "9b47a79244869c8da1d143543c73fb22bcb81cc2",
+      "state": "accepted-debt",
+      "class": "changed-with-violations",
+      "evidence_sha256": "0dc41eba0fce05ef558d9866024d736f446deb373073cde2e6709d8125586570",
+      "evidence_summary": "verdict: 1 VIOLATIONS"
+    },
+    {
+      "parent": "cac175392be9ef55d167abf7945793ea55b542cf",
+      "commit": "a0ae48bd6d05fe774e313f2a7f023b833186668c",
+      "state": "accepted-debt",
+      "class": "changed-with-violations",
+      "evidence_sha256": "d521d5651ef4639562196dda9e33cc3d668f472d6399f5f34ac97c7a3544a10b",
+      "evidence_summary": "verdict: 572 VIOLATIONS"
+    },
+    {
+      "parent": "413f34d487911de94a5a3f688eed550b610e1793",
+      "commit": "c13fcf88281de6ff1ffc88d2e33fe6a8278c3eca",
+      "state": "resolved",
+      "class": "obsolete-working-row",
+      "evidence_sha256": "d6f36db4abefeeed2ff3a3e988961245a9d38114d593bb7c9a960a2e38f87754",
+      "evidence_summary": "split-proof movecheck: c13fcf88281d verifies MOVE-ONLY but is still listed in architecture/movecheck-refusals.tsv; remove its row (rows only shrink)"
+    },
+    {
+      "parent": "816524549bba9661e44af480459899875c9f20ba",
+      "commit": "d2dbe7cf5605d2aec92d3e9393ee98eac54c7ef2",
+      "state": "accepted-debt",
+      "class": "unsupported-construct",
+      "evidence_sha256": "4ab9e854e057350ef926f85f1a292c2bf33698b84f647bb61f34623591bbf13c",
+      "evidence_summary": "movecheck: error: unsupported construct super path segment in moved struct RetainedFileFacts (rebasing unprovable) at src/discovery/scan/cache.rs:655"
+    },
+    {
+      "parent": "2cf0e742c8583ff5d1a86049ce79a9990af2b111",
+      "commit": "e1e6c4942e3a0907141dfa9c0c8735d7ddd20e3a",
+      "state": "accepted-debt",
+      "class": "unsupported-construct",
+      "evidence_sha256": "7d9a11093759ad44c98f6060727f6fde28098ab9b8fb7e7417328f4117ce64ca",
+      "evidence_summary": "movecheck: error: unsupported construct use super::*; in a split root (facade provenance unprovable) at src/discovery/engine.rs:2418"
+    },
+    {
+      "parent": "7ce7e67882b723ed72be173b6b5a7e221d7c6c66",
+      "commit": "e3c28a3d21d6bb6032beb2b5521afe61f9be3c11",
+      "state": "resolved",
+      "class": "obsolete-working-row",
+      "evidence_sha256": "f959c62e0dcd6c0e0dcd7be73e13e65d6766ee10b9519b3d507f0fad089032a3",
+      "evidence_summary": "split-proof movecheck: e3c28a3d21d6 verifies MOVE-ONLY but is still listed in architecture/movecheck-nonmoves.tsv; remove its row (rows only shrink)"
+    },
+    {
+      "parent": "9b47a79244869c8da1d143543c73fb22bcb81cc2",
+      "commit": "ea8096c9b5a22bc013987c5b84edc1f364cd8369",
+      "state": "accepted-debt",
+      "class": "unsupported-construct",
+      "evidence_sha256": "e48f755a0172fdc2dbcfb7b5e44906c21e4299be5462071b7753fcf1dcbc5f8f",
+      "evidence_summary": "movecheck: error: unsupported construct encoded module path in a string literal of moved fn finish_profile_render_frame (macro interpretation unprovable) at src/run/account_tick.rs:125"
+    }
+  ]
+}

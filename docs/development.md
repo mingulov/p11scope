@@ -201,3 +201,30 @@ Three environment switches select optional build content. Each accepts unset
   marker; `P11SCOPE_JOURNAL=0` removes it.
 - `P11SCOPE_LOADER_GATE`: compiles the experimental loader gate. Off by
   default; leave it off unless a task explicitly asks for it.
+
+## Ownership verification
+
+- **Development:** work can continue despite the unchanged frozen proof debt.
+  Look at the actual code and dependency edges before declaring a task blocked.
+- **Working-branch integration:** report unchanged historical proof debt
+  separately; new or differing evidence, an unexplained applicable move,
+  incomplete traversal, or a stale resolved row fails the applicable proof.
+  The pinned history includes explicit resolved rows and exact remaining
+  failure identities, not a count allowance.
+- **Behavioral activation:** verify the actual caller, the surviving owner
+  and removal of the duplicate path, with the functional and end-to-end gates
+  applicable to that transfer. Independent transfers need not follow a fixed
+  serial order.
+- **Release:** a development check or a known historical debt match is not
+  equivalence proof or package qualification. Preserve explicit release
+  holds and the existing functional and privacy criteria.
+
+The working proof can reuse the audited frozen result only when the pinned
+tool source, release toolchain selection, frozen extent and working pins match.
+The weekly workflow executes the full frozen proof independently once enabled
+on the default branch. Forward checks enumerate the complete intervening Git
+graph, including side commits and the actual first-parent merge delta. A
+path census is not a proof receipt; a fail-fast run reports the rest as
+unchecked. A Rust body edit accepted as ordinary is not evidence that a
+cross-file ownership transfer succeeded. Any proposed mixed transfer needs its
+own evidence instead of a historical exception.

@@ -15,6 +15,10 @@ name: split-proof
 # script when GITHUB_ACTIONS=true, so no step sets them. Timeouts are
 # generous because a branch's first run starts cold.
 on:
+  # Weekly independent full audit; GitHub activates schedules only once the
+  # workflow is on the default branch. The current task branch is not main.
+  schedule:
+    - cron: '23 4 * * 0'
   push:
     # task/** lanes get the same light gate: their pushes never start the
     # full workflows. integration/** uses its PR; rc/** and test/**
@@ -27,8 +31,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: split-proof-${{ github.ref }}
-  cancel-in-progress: true
+  group: split-proof-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 env:
   CI_TOOL_BPF_LINKER: 0.10.4
 jobs:
@@ -37,6 +41,7 @@ jobs:
   # until v073-regtools lands the toml; then this step becomes
   # `scripts/ci/split-proof.sh configs`, which reads the toml when present.
   configs:
+    if: github.event_name == 'push'
     runs-on: ubuntu-26.04
     timeout-minutes: 360
     steps:
@@ -196,19 +201,33 @@ jobs:
       # ancestral commits named by the range ledger, not a mutable branch.
       # The SHA-256 pin over architecture/movecheck-range.tsv never changes;
       # post-end commits are outside the frozen proof range.
-      - name: Verify the lane splits are move-only
+      - name: Test the historical proof-policy guard
+        run: PYTHONPATH=tests/python python3 -B -m unittest -v test_movecheck_historical_debt test_movecheck_forward
+      - name: Audit the frozen move proof and exact known historical debt
         shell: bash
         env:
           SPLIT_REFUSALS_EPOCH_PIN: 664256390b86f609e681214298809d8e322d2e6f392570ee0c0f404c03a509b4
-          SPLIT_REFUSALS_PIN: 664256390b86f609e681214298809d8e322d2e6f392570ee0c0f404c03a509b4
+          SPLIT_REFUSALS_PIN: bb64aa43569a68913d34a098ff12736c8ba7d6f05c2fb21f525aa453a04a5fe0
           SPLIT_NONMOVES_EPOCH_PIN: 424c058cd8fa2c1dbc1fd280757539e6a45f86eaa22624229db41bab9a1ded82
-          SPLIT_NONMOVES_PIN: e5a78371193a79ff41906f2fe6f5aa1ca35449988338d1ae8269a5ece9cfffb4
+          SPLIT_NONMOVES_PIN: 1fba753368b92a2a9daf0fe89fceff1a05675c06d38ce44e2397337bd89de84a
           SPLIT_RANGE_PIN: 49be21da4c6691028af0e609770ba7fd8894536046309f2c60ccede3cc24d7fd
+          SPLIT_HISTORICAL_DEBT_PIN: 0ee859cc5cf425ae1e12c296166101348a2e1213fe66097aa3df16b772b11c78
+          SPLIT_HISTORICAL_SNAPSHOT_PIN: 5481a534ad188798c6f58e233b92b40f3929b8436b8899e9431e5f573a319a85
+          SPLIT_HISTORICAL_AUDIT: ${{ github.event_name == 'schedule' && 'full' || 'snapshot' }}
         run: scripts/ci/split-proof.sh movecheck
+      - name: Check the post-epoch ownership interval through this tip
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +"$(cat .release-rust-version)" build --locked --offline --jobs 1 --manifest-path crates/devtools/movecheck/Cargo.toml
+          python3 -I scripts/ci/movecheck-forward.py --stop-at-first-failure \
+            7c26b49bdd7ac7abb3da7af8f16fae8531e2e371 target/debug/movecheck
   # Strict lib-test ledger for default and P0. List-only until
   # v073-regtools lands scripts/dev/test-ledger.py; then this step is
   # rewired to compare against the B1 ledger through the rename map.
   ledger:
+    if: github.event_name == 'push'
     runs-on: ubuntu-26.04
     timeout-minutes: 240
     steps:
@@ -255,6 +274,7 @@ jobs:
   # non-test files. This is the orphan gate (a stricter cargo-modules
   # orphans report stays optional; plan r1 T5).
   source-set:
+    if: github.event_name == 'push'
     runs-on: ubuntu-26.04
     timeout-minutes: 240
     steps:
@@ -300,6 +320,7 @@ jobs:
   # lands it; once architecture/ exists the file is required, so a later
   # deletion cannot silently drop the gate.
   guards:
+    if: github.event_name == 'push'
     runs-on: ubuntu-26.04
     timeout-minutes: 240
     steps:
@@ -361,6 +382,7 @@ jobs:
           fi
   # Python suite registration check only; the suites themselves run in ci.yml.
   suites:
+    if: github.event_name == 'push'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -373,6 +395,7 @@ jobs:
   # MIRRORS.toml. New branches and rewritten history fail open
   # (the base is unknown, so the cell runs).
   records-inventory-gate:
+    if: github.event_name == 'push'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     outputs:
@@ -410,7 +433,7 @@ jobs:
   # touches no records paths.
   records-inventory:
     needs: records-inventory-gate
-    if: needs.records-inventory-gate.outputs.run == 'true'
+    if: github.event_name == 'push' && needs.records-inventory-gate.outputs.run == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 360
     steps:

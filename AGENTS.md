@@ -202,3 +202,11 @@ Debian/Ubuntu and under `/usr/lib64/pkcs11/` on Fedora.
   then follow the release runbook. Prefer a fast-forward when possible to
   preserve the tested commit. Re-run checks affected by later changes; do not
   report an old successful run as validation of changed behavior.
+
+## Ownership verification stages
+
+Exact unchanged historical movecheck debt is not a development or working-branch
+integration hold. Use the stage rules in [Development](docs/development.md#ownership-verification).
+Do not normalize a mixed commit into a pure move, add debt without owner
+approval, ignore a new or altered diagnostic, or claim coverage of an
+unchecked range. Functional, privacy, and release gates still apply.

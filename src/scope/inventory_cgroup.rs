@@ -5,6 +5,7 @@
 //! residency, process/image identity, scope absence, or call-time authority.
 //! Cancellation is cooperative: an in-flight filesystem syscall must return.
 
+pub(crate) use scopekit_cgroup::walk::{CandidateQuota, CgroupWork};
 pub(crate) use scopekit_cgroup::walk::{CollectionControl, CollectionStop};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CString;
@@ -77,28 +78,6 @@ impl Default for CgroupWalkLimits {
             open_fds: 70,
         }
     }
-}
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct CandidateQuota {
-    pub(crate) candidates: usize,
-    pub(crate) work_units: usize,
-}
-impl Default for CandidateQuota {
-    fn default() -> Self {
-        Self {
-            candidates: 256,
-            work_units: 1 << 16,
-        }
-    }
-}
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct CgroupWork {
-    pub(crate) directories: usize,
-    pub(crate) members: usize,
-    pub(crate) membership_bytes: usize,
-    pub(crate) path_bytes: usize,
-    pub(crate) units: usize,
-    pub(crate) peak_open_fds: usize,
 }
 /// One transaction allowance for discovery, grouped begin/end samples, and
 /// caller-charged sweep/scan/confirmation work. Sample answers reuse candidate

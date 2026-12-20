@@ -1428,9 +1428,9 @@ The file universe rows every production file-identity line: 43 ported definition
 | `src/run/launch_exec.rs:227` | `classify_launch_file` | `exact:file-identity` | `file::keys::StatFileId` | SERVED | switch: StatFileId::from_metadata |
 | `src/run/launch_exec.rs:231` | `classify_launch_file` | `exact:file-identity` | `file::keys::StatFileId` | SERVED | switch: use the crate item |
 | `src/run/launch_exec.rs:274` | `launch_path_check` | `exact:file-identity` | `file::keys::StatFileId` | SERVED | switch: StatFileId::from_word |
-| `src/scope/inventory_cgroup.rs:354` | `from_metadata` | `exact:from_metadata` | - | OUT other type's from_metadata | not a FileIdentity copy (in from_metadata) |
-| `src/scope/inventory_cgroup.rs:431` | `peek` | `exact:from_metadata` | - | OUT other type's from_metadata | not a FileIdentity copy |
-| `src/scope/inventory_cgroup.rs:665` | `open_members` | `exact:from_metadata` | - | OUT other type's from_metadata | not a FileIdentity copy |
+| `src/scope/inventory_cgroup.rs:333` | `from_metadata` | `exact:from_metadata` | - | OUT other type's from_metadata | not a FileIdentity copy (in from_metadata) |
+| `src/scope/inventory_cgroup.rs:410` | `peek` | `exact:from_metadata` | - | OUT other type's from_metadata | not a FileIdentity copy |
+| `src/scope/inventory_cgroup.rs:644` | `open_members` | `exact:from_metadata` | - | OUT other type's from_metadata | not a FileIdentity copy |
 | `src/semantics_objects/journal/ingest.rs:2370` | `note_bootstrap_arm` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
 | `src/semantics_objects/journal/seal.rs:242` | `<top>` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
 | `src/semantics_objects/journal/seal.rs:1617` | `seal_domain_inner` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |

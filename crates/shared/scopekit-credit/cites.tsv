@@ -106,12 +106,12 @@ CALLERS.md	48	scan/budget.rs:1501	3	0	lo	work_units
 CALLERS.md	48	:1445	4	0	lo	struct BudgetConsumption
 CALLERS.md	48	scan/budget.rs:1466	4	0	lo	fn shard_shadow
 CALLERS.md	48	scan/budget.rs:1466	5	0	lo	fn shard_shadow
-CALLERS.md	49	src/scope/inventory_cgroup.rs:135	1	0	lo	fn charge_work
-CALLERS.md	49	:371	1	0	lo	fn checkpoint
-CALLERS.md	49	:330	2	0	lo	fn charge
-CALLERS.md	49	:344	3	0	lo	enum CgroupIncomplete
-CALLERS.md	49	:150-179	4	0	lo	struct CgroupWalkLimits
-CALLERS.md	49	:150-179	4	0	hi	}
+CALLERS.md	49	src/scope/inventory_cgroup.rs:114	1	0	lo	fn charge_work
+CALLERS.md	49	:350	1	0	lo	fn checkpoint
+CALLERS.md	49	:309	2	0	lo	fn charge
+CALLERS.md	49	:323	3	0	lo	enum CgroupIncomplete
+CALLERS.md	49	:129-158	4	0	lo	struct CgroupWalkLimits
+CALLERS.md	49	:129-158	4	0	hi	}
 CALLERS.md	50	src/inspect_system/inventory_cgroup.rs:195	1	0	lo	fn try_charge
 CALLERS.md	50	inventory_coordinator/exec_stash.rs:243-279	1	0	lo	try_charge
 CALLERS.md	50	inventory_coordinator/exec_stash.rs:243-279	1	0	hi	&mut || work.try_charge(1),
@@ -362,8 +362,8 @@ CALLERS.md	130	src/discovery/scan.rs:408-443	1	0	lo	inspected_files
 CALLERS.md	130	src/discovery/scan.rs:408-443	1	0	hi	previous_touched_preopen_files: BTreeSet<PreopenFileKey>,
 CALLERS.md	130	scan/cache.rs:928-932	1	0	lo	const CAPTURE_INSPECTION_CACHE_ENTRIES
 CALLERS.md	130	scan/cache.rs:928-932	1	0	hi	pub(crate) const CAPTURE_RETAINED_CACHE_BYTES: u64 = 64 << 20;
-CALLERS.md	131	src/scope/inventory_cgroup.rs:110-111	1	0	lo	file_reads
-CALLERS.md	131	src/scope/inventory_cgroup.rs:110-111	1	0	hi	candidate_pids: BTreeSet<u32>,
+CALLERS.md	131	src/scope/inventory_cgroup.rs:89-90	1	0	lo	file_reads
+CALLERS.md	131	src/scope/inventory_cgroup.rs:89-90	1	0	hi	candidate_pids: BTreeSet<u32>,
 CALLERS.md	134	exit_rescan.rs:200-213	1	0	lo	struct ExitRescanLedger
 CALLERS.md	134	exit_rescan.rs:200-213	1	0	hi	}
 CALLERS.md	134	:229	1	0	lo	records
@@ -473,7 +473,7 @@ CALLERS.md	164	:49	1	0	lo	const LOADER_WITNESS_LIMIT
 CALLERS.md	164	:54	2	0	lo	const EXIT_TALLY_LIMIT
 CALLERS.md	164	history.rs:115	1	0	lo	const UNADMITTED_CALL_PIDS_LIMIT
 CALLERS.md	165	scan_pass.rs:66	1	0	lo	enum ChargeOutcome
-CALLERS.md	165	src/scope/inventory_cgroup.rs:245	1	0	lo	enum CgroupIncomplete
+CALLERS.md	165	src/scope/inventory_cgroup.rs:224	1	0	lo	enum CgroupIncomplete
 CALLERS.md	165	identity/conservative_copy/selection.rs:12-19	1	0	lo	enum GraphStep
 CALLERS.md	165	identity/conservative_copy/selection.rs:12-19	1	0	hi	pub(crate) enum GraphRefusal {
 CALLERS.md	165	reservations.rs:324	1	0	lo	enum FreePopOutcome
@@ -560,10 +560,10 @@ tests/support/harness.rs	419	src/semantics_key_use.rs:1825-2065	1	0	lo	remaining
 tests/support/harness.rs	419	src/semantics_key_use.rs:1825-2065	1	0	hi	*remaining -= 1;
 tests/support/harness.rs	420	src/semantic_capture.rs:2979-2991	1	0	lo	if *budget == 0 || io.now() >= service_deadline
 tests/support/harness.rs	420	src/semantic_capture.rs:2979-2991	1	0	hi	*budget -= 1;
-tests/support/harness.rs	447	src/scope/inventory_cgroup.rs:231-242	1	0	lo	fn charge(
-tests/support/harness.rs	447	src/scope/inventory_cgroup.rs:231-242	1	0	hi	}
-tests/support/harness.rs	449	src/scope/inventory_cgroup.rs:231-242	1	0	lo	fn charge
-tests/support/harness.rs	449	src/scope/inventory_cgroup.rs:231-242	1	0	hi	}
+tests/support/harness.rs	447	src/scope/inventory_cgroup.rs:210-221	1	0	lo	fn charge(
+tests/support/harness.rs	447	src/scope/inventory_cgroup.rs:210-221	1	0	hi	}
+tests/support/harness.rs	449	src/scope/inventory_cgroup.rs:210-221	1	0	lo	fn charge
+tests/support/harness.rs	449	src/scope/inventory_cgroup.rs:210-221	1	0	hi	}
 tests/support/harness.rs	458	semantic_capture.rs:3433-3437	1	0	lo	*budget < cost
 tests/support/harness.rs	458	semantic_capture.rs:3433-3437	1	0	hi	*budget -= cost;
 tests/support/harness.rs	461	:3218	1	0	lo	attachment_readback_stride(next, len, service_deadline)

@@ -1127,18 +1127,18 @@ src/scope.rs:419 [scope-cgroup]
 src/scope.rs:441 [scope-cgroup]
 src/scope.rs:443 [scope-cgroup]
 src/scope.rs:463 [scope-cgroup]
-src/scope/inventory_cgroup.rs:1322 [test-only]
-src/scope/inventory_cgroup.rs:1330 [test-only]
-src/scope/inventory_cgroup.rs:1526 [test-only]
-src/scope/inventory_cgroup.rs:1707 [test-only]
-src/scope/inventory_cgroup.rs:1737 [test-only]
-src/scope/inventory_cgroup.rs:1799 [test-only]
-src/scope/inventory_cgroup.rs:562 [scope-cgroup]
-src/scope/inventory_cgroup.rs:567 [scope-cgroup]
-src/scope/inventory_cgroup.rs:578 [comment]
-src/scope/inventory_cgroup.rs:640 [scope-cgroup]
-src/scope/inventory_cgroup.rs:644 [scope-cgroup]
-src/scope/inventory_cgroup.rs:655 [comment]
+src/scope/inventory_cgroup.rs:1301 [test-only]
+src/scope/inventory_cgroup.rs:1309 [test-only]
+src/scope/inventory_cgroup.rs:1505 [test-only]
+src/scope/inventory_cgroup.rs:1686 [test-only]
+src/scope/inventory_cgroup.rs:1716 [test-only]
+src/scope/inventory_cgroup.rs:1778 [test-only]
+src/scope/inventory_cgroup.rs:541 [scope-cgroup]
+src/scope/inventory_cgroup.rs:546 [scope-cgroup]
+src/scope/inventory_cgroup.rs:557 [comment]
+src/scope/inventory_cgroup.rs:619 [scope-cgroup]
+src/scope/inventory_cgroup.rs:623 [scope-cgroup]
+src/scope/inventory_cgroup.rs:634 [comment]
 src/semantic_capture/tests.rs:11529 [import]
 src/semantic_capture/tests.rs:11533 [test-caller]
 src/semantic_capture/tests.rs:11534 [test-caller]
@@ -1566,7 +1566,7 @@ lanes); cold-root pin `filesystem_at` (`:458-498`); the fanotify mark
 opens (`src/fanotify.rs:1739-1794`, reviewer-declined); output
 directory confinement (`src/output.rs:1128-1180` + `O_NOFOLLOW` walk);
 scope/census opens (`src/scope.rs:385-416`,
-`src/scope/inventory_cgroup.rs:514,592`); one-shot `O_NOFOLLOW` opens
+`src/scope/inventory_cgroup.rs:493,571`); one-shot `O_NOFOLLOW` opens
 (`src/attach/identity_iter/probe.rs:41,79`,
 `src/discovery/retained_member.rs:511,528`,
 `src/discovery/unbound_exe.rs:98`, `src/fanotify.rs:1677`);

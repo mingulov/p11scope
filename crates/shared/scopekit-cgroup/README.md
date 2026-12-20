@@ -42,6 +42,9 @@ compare the shared behavior against the original implementation.
 - **One collection control**: the app borrows `walk::CollectionControl` and
   its stop reasons directly; the deadline, sticky stop and worker-return latch
   have no second application implementation.
+- **One candidate quota and work shape**: the app uses the shared
+  `CandidateQuota` and `CgroupWork`; its walk budget and progress
+  accounting remain local.
 - **Bounded or it does not ship**: no unbounded directory walks.
   Per-pass budgets plus a resume cursor produce the same converged
   result as an unbounded walk
@@ -90,6 +93,8 @@ rows; the `caller_map` test resolves every copy).
 
 ```items
 src/scope/inventory_cgroup.rs	CollectionControl	5481bb199f593dffc0326b3a959a51d13ac17d15299386b8d251c10116d8318f	-	ported type
+src/scope/inventory_cgroup.rs	CandidateQuota	4c410d714355ff2ae2ebb19c9a9db2051ddd4311b57e69341dc849142f0fef50	-	ported type
+src/scope/inventory_cgroup.rs	CgroupWork	2bb5593c1ebcaff477eff6953631776237278a4445fa6d29224c63b459e97616	-	ported type
 src/scope/inventory_cgroup.rs	CgroupWalkBudget	05da2d12fbdef8c92d8bf3d87b2c135f2441f88d7587fca7ff8b99d890508271	-	ported type
 src/scope/inventory_cgroup.rs	CgroupWalkState	62a9e413ccade66b8b2f8ce50dc687bba8ee2f95efdf0d773249b10dc4598b0b	-	ported type
 src/scope/inventory_cgroup.rs	sample_members	9f2cac52d55648df58bfbbccaa574e5f7b43e97cc3b4faee51c5fee8dc504042	-	ported fn

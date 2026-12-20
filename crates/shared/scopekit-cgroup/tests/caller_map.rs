@@ -254,3 +254,41 @@ fn live_collection_control_has_one_owner() {
         ["pub (crate) use scopekit_cgroup :: walk :: { CollectionControl , CollectionStop } ;"]
     );
 }
+
+#[test]
+fn live_candidate_quota_and_work_have_one_owner() {
+    use quote::ToTokens as _;
+    use syn::Item;
+
+    let text = std::fs::read_to_string(workspace_root().join("src/scope/inventory_cgroup.rs"))
+        .expect("read live app scope source");
+    let source = syn::parse_file(&text).expect("live app scope source parses");
+    for item in &source.items {
+        let ident = match item {
+            Item::Enum(item) => &item.ident,
+            Item::Struct(item) => &item.ident,
+            Item::Type(item) => &item.ident,
+            _ => continue,
+        };
+        assert!(
+            ident != "CandidateQuota" && ident != "CgroupWork",
+            "the app retains a duplicate collection quota or work type: {ident}"
+        );
+    }
+    let imports = source
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Use(i) => Some(i.to_token_stream().to_string()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        imports
+            .iter()
+            .filter(|i| i.contains("CandidateQuota") || i.contains("CgroupWork"))
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["pub (crate) use scopekit_cgroup :: walk :: { CandidateQuota , CgroupWork } ;"]
+    );
+}

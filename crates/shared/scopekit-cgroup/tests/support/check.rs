@@ -170,7 +170,7 @@ pub const EXPECTED_COUNTS: &[(&str, usize)] = &[
     ("MIRRORS.md", 152),
     ("MUTATION.md", 10),
     ("ORACLE.md", 0),
-    ("README.md", 7),
+    ("README.md", 9),
 ];
 
 pub fn count_failures(rows: &[Row], expected: &[(&str, usize)]) -> Vec<String> {

@@ -2093,9 +2093,10 @@ fn vis_transition(
     VisVerdict::Ok(paths)
 }
 
-/// Check one visibility pair: equal, private-to-`pub(super)`, or
-/// `pub(super)`-to-exactly-the-parent-`pub(in …)`. `pub(crate)`,
-/// `pub(in …)` and `pub` stay identical; nothing else is R7.
+/// Check one visibility pair: equal, private-to-`pub(super)` with an
+/// empty inline-module chain, or `pub(super)`-to-exactly-the-parent-
+/// `pub(in …)`. `pub(crate)`, `pub(in …)` and `pub` stay identical;
+/// nothing else is R7.
 fn vis_pair(
     before: &VisDetail,
     after: &VisDetail,
@@ -2108,7 +2109,23 @@ fn vis_pair(
         return VisVerdict::Ok(Vec::new());
     }
     match (before, after) {
-        (VisDetail::Private, VisDetail::Super) => VisVerdict::Ok(Vec::new()),
+        (VisDetail::Private, VisDetail::Super) => {
+            // R7 re-expression, never widening: a private item in the
+            // file body (or behind transparent `impl`/`extern`/`trait`
+            // containers) is scoped to the file module, which the
+            // child's `pub(super)` names exactly. Inside an inline
+            // `mod`, the pre-move scope is that inner module while
+            // post-move `pub(super)` names the whole child module:
+            // accepting it would be a widening. No exact transition
+            // carries a `Mod` frame, so the rule is precise, and it
+            // also closes tests-out matches, whose base chain is
+            // never empty.
+            if chain.iter().any(|frame| frame.container == Container::Mod) {
+                VisVerdict::No
+            } else {
+                VisVerdict::Ok(Vec::new())
+            }
+        }
         (VisDetail::Super, VisDetail::InPath(path)) => {
             match expected_parent_module(root, chain, graph, loaded) {
                 ParentProof::Known(expected) if normalize_in_path(path) == expected => {
@@ -3895,9 +3912,17 @@ mod tests {
             vis: VisDetail::Private,
         };
         let nested = [frame(Container::Mod, "inner")];
-        let nested_method = [frame(Container::Mod, "inner"), frame(Container::Impl, "Engine")];
+        let nested_method = [
+            frame(Container::Mod, "inner"),
+            frame(Container::Impl, "Engine"),
+        ];
         // Top level and transparent containers re-express the same scope.
-        for chain in [&[][..], &[frame(Container::Impl, "Engine")][..], &[frame(Container::Trait, "T")][..], &[frame(Container::Extern, "C")][..]] {
+        for chain in [
+            &[][..],
+            &[frame(Container::Impl, "Engine")][..],
+            &[frame(Container::Trait, "T")][..],
+            &[frame(Container::Extern, "C")][..],
+        ] {
             assert_eq!(
                 vis_pair(
                     &VisDetail::Private,

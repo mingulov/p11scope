@@ -12701,7 +12701,7 @@ fn oracle_grants_compile_with_rustc() {
         stale.join(", ")
     );
     assert_eq!(
-        compiled, 156,
+        compiled, 162,
         "grant oracle: compiled count moved (grants added or lost?)"
     );
     assert!(

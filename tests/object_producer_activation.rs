@@ -1492,7 +1492,11 @@ fn object_producer_tail_has_no_raw_debug_or_serialize() {
     for (path, body, redacted) in [
         (
             "src/events.rs",
-            std::fs::read_to_string("src/events.rs").expect("read events"),
+            // Production closure, not the residual root: the transport
+            // must not Serialize raw tails in any production child
+            // either (a future production child would otherwise escape
+            // this negative guard silently).
+            split_sources::production("src/events.rs").to_owned(),
             "pub(crate) struct DecodedEventRecord {",
         ),
         (

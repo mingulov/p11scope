@@ -27,7 +27,8 @@ pub fn run() {
             .unwrap_or_else(|_| panic!("set P11SCOPE_SOURCE_ROOT=<root>"));
         let text = std::fs::read_to_string(std::path::Path::new(&root).join(&path))
             .unwrap_or_else(|error| panic!("missing file {path}: {error}"));
-        let payload = test_ids_response(&text).to_string();
+        let payload =
+            test_ids_response(&text, Some((std::path::Path::new(&root), &path))).to_string();
         print!("SPLIT-TOOL {}\n{}", payload.len(), payload);
         return;
     }
@@ -173,6 +174,9 @@ fn attr_allowed(attr: &syn::Attribute) -> Result<(), String> {
             }
             Ok(())
         }
+        // Only meaningful on a file-backed mod, where `split_child_items`
+        // validates it; elsewhere rustc rejects it.
+        [one] if one == "path" => Ok(()),
         [one] if BUILTIN_ATTRS.contains(&one.as_str()) => Ok(()),
         [tool, name] if tool == "rustfmt" && name == "skip" => Ok(()),
         [tool, _] if tool == "clippy" => Ok(()),
@@ -252,11 +256,13 @@ impl<'ast> syn::visit::Visit<'ast> for Refusals {
 /// inline-`mod` functions carrying a bare builtin `#[test]`, in a file
 /// whose every attribute is on the builtin allowlist (see
 /// `BUILTIN_ATTRS`; `cfg` only as exactly `cfg(test)`; std derives
-/// only). Everything else (unknown or path attributes, aliases and
-/// glob imports of macros, `extern crate`, file-backed `mod`, item
-/// macros) refuses with `{"ok":false,"unsupported":<reason>}`; the
+/// only). A file-backed `#[path = "..."] mod x;` is followed only when
+/// its file is a declared split child (`split-from:` header naming the
+/// root file) of a root-level declaration. Everything else (unknown
+/// attributes, aliases and glob imports of macros, `extern crate`, any
+/// other file-backed `mod`, item macros) refuses with `{"ok":false,"unsupported":<reason>}`; the
 /// caller then falls back to the real cargo listing. Never guesses.
-fn test_ids_response(text: &str) -> serde_json::Value {
+fn test_ids_response(text: &str, origin: Option<(&std::path::Path, &str)>) -> serde_json::Value {
     let file = match syn::parse_file(text) {
         Ok(file) => file,
         Err(error) => {
@@ -271,7 +277,7 @@ fn test_ids_response(text: &str) -> serde_json::Value {
     let mut ids = Vec::new();
     let result = match refusals.0 {
         Some(reason) => Err(reason),
-        None => collect_test_ids(&file.items, "", &mut ids),
+        None => collect_test_ids(&file.items, "", origin, &mut ids),
     };
     match result {
         Ok(()) => {
@@ -285,6 +291,7 @@ fn test_ids_response(text: &str) -> serde_json::Value {
 fn collect_test_ids(
     items: &[syn::Item],
     prefix: &str,
+    origin: Option<(&std::path::Path, &str)>,
     out: &mut Vec<String>,
 ) -> Result<(), String> {
     for item in items {
@@ -294,17 +301,93 @@ fn collect_test_ids(
                     out.push(format!("{prefix}{}", function.sig.ident));
                 }
             }
-            syn::Item::Mod(module) => {
-                let Some((_, inner)) = &module.content else {
-                    return Err(format!("file-backed mod {}", module.ident));
-                };
-                collect_test_ids(inner, &format!("{prefix}{}::", module.ident), out)?;
-            }
+            syn::Item::Mod(module) => match &module.content {
+                Some((_, inner)) => {
+                    // A `#[path]` on an inline mod, or a file-backed mod below
+                    // one, changes how child files resolve: refuse both.
+                    if module.attrs.iter().any(|a| a.path().is_ident("path")) {
+                        return Err(format!("path attribute on inline mod {}", module.ident));
+                    }
+                    collect_test_ids(inner, &format!("{prefix}{}::", module.ident), None, out)?;
+                }
+                None => {
+                    let child = split_child_items(module, origin)?;
+                    collect_test_ids(&child, &format!("{prefix}{}::", module.ident), None, out)?;
+                }
+            },
             syn::Item::Verbatim(_) => return Err("unparsed item".to_string()),
             _ => {}
         }
     }
     Ok(())
+}
+
+/// Items of a file-backed `#[path = "..."] mod name;` that is a declared
+/// split child of the root file (its `split-from:` header names the root).
+/// Anything else (no path, an escaping path, a missing or foreign file,
+/// a child of a child, an unparsable or refused child) is a refusal.
+fn split_child_items(
+    module: &syn::ItemMod,
+    origin: Option<(&std::path::Path, &str)>,
+) -> Result<Vec<syn::Item>, String> {
+    let name = &module.ident;
+    let Some((root, root_file)) = origin else {
+        return Err(format!("file-backed mod {name} below a split child"));
+    };
+    let mut literal = None;
+    for attr in &module.attrs {
+        if attr.path().is_ident("path") {
+            let syn::Meta::NameValue(pair) = &attr.meta else {
+                return Err(format!("malformed path attribute on mod {name}"));
+            };
+            let syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(text),
+                ..
+            }) = &pair.value
+            else {
+                return Err(format!("malformed path attribute on mod {name}"));
+            };
+            if literal.replace(text.value()).is_some() {
+                return Err(format!("two path attributes on mod {name}"));
+            }
+        }
+    }
+    let Some(literal) = literal else {
+        return Err(format!("file-backed mod {name}"));
+    };
+    let relative = std::path::Path::new(&literal);
+    if relative.is_absolute()
+        || relative
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err(format!("mod {name} path escapes the root file directory"));
+    }
+    let directory = std::path::Path::new(root_file)
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new(""));
+    let text = std::fs::read_to_string(root.join(directory).join(relative))
+        .map_err(|_| format!("mod {name} child file unreadable"))?;
+    let header = format!("split-from: {root_file}");
+    if !text
+        .lines()
+        .take_while(|line| line.starts_with("//"))
+        .any(|line| line.trim_start_matches('/').trim_start_matches('!').trim() == header)
+    {
+        return Err(format!(
+            "mod {name} child is not a split child of {root_file}"
+        ));
+    }
+    let file = syn::parse_file(&text).map_err(|error| format!("unparsable child: {error}"))?;
+    if let Some(raw) = raw_identifier(&text) {
+        return Err(format!("raw identifier {raw}"));
+    }
+    let mut refusals = Refusals::default();
+    syn::visit::Visit::visit_file(&mut refusals, &file);
+    match refusals.0 {
+        Some(reason) => Err(reason),
+        None => Ok(file.items),
+    }
 }
 
 /// The first raw identifier (`r#name`) in the file's token stream, if any.

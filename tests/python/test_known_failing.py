@@ -2103,8 +2103,16 @@ class StaticWiringTests(unittest.TestCase):
             self.assertIn(token, run, f"typed browser step must set {token}")
         uploads = [step for step in job["steps"]
                    if isinstance(step, dict) and "upload-artifact" in str(step.get("uses", ""))]
-        self.assertEqual(len(uploads), 1, "browser-cells must upload its artifacts exactly once")
-        self.assertIn("browser-kf.json", str(uploads[0].get("with", {}).get("path", "")),
+        # The separate NSS FIPS receipt upload (30de4c76a) is its own
+        # artifact; the browser log and judged typed result stay exactly one.
+        browser = [step for step in uploads
+                   if step.get("with", {}).get("name") == "browser-cells"]
+        self.assertEqual(len(browser), 1, "browser-cells must upload its artifacts exactly once")
+        self.assertEqual(
+            sorted(step.get("with", {}).get("name") for step in uploads),
+            ["browser-cells", "nss-fips-receipt"],
+            "browser-cells uploads exactly the browser log and the FIPS receipt")
+        self.assertIn("browser-kf.json", str(browser[0].get("with", {}).get("path", "")),
                       "browser-cells must archive the judged typed result document")
 
     def test_browser_cells_venv_carries_the_checker_dependency(self):
@@ -2779,6 +2787,30 @@ class StaticTestDiscoveryTests(unittest.TestCase):
         self.assertIs(self.probe(source, "a"), True)
         self.assertIs(self.probe(source, "m::b"), True)
         self.assertIs(self.probe(source, "helper"), False)
+
+    def test_split_child_module_is_followed_only_when_declared(self):
+        header = "//! split-from: tests/x.rs\n"
+        decl = '#[path = "x/part.rs"]\nmod part;\n#[test]\nfn a() {}\n'
+        cases = {
+            "declared child with a test": (header + "#[test]\nfn b() {}\n", decl, "part::b", True),
+            "declared helper-only child": (header + "fn helper() {}\n", decl, "a", True),
+            "child lists no test it lacks": (header + "fn helper() {}\n", decl, "part::b", False),
+            "child without the split-from header": ("#[test]\nfn b() {}\n", decl, "a", None),
+            "child naming another root": ("//! split-from: tests/y.rs\n#[test]\nfn b() {}\n", decl, "a", None),
+            "child with a planted attribute": (header + "#[erase]\n#[test]\nfn b() {}\n", decl, "a", None),
+            "child with its own file-backed mod": (header + '#[path = "q.rs"]\nmod q;\n', decl, "a", None),
+            "path escaping the directory": (header, '#[path = "../x/part.rs"]\nmod part;\n#[test]\nfn a() {}\n', "a", None),
+            "mod without a path attribute": (header, "mod part;\n#[test]\nfn a() {}\n", "a", None),
+            "path attribute on an inline mod": (header, '#[path = "x/part.rs"]\nmod part {}\n#[test]\nfn a() {}\n', "a", None),
+        }
+        for name, (child, root_text, wanted, expected) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "tests/x").mkdir(parents=True)
+                (root / "tests/x.rs").write_text(root_text, encoding="utf-8")
+                (root / "tests/x/part.rs").write_text(child, encoding="utf-8")
+                result = self.checker.static_test_probe(root, {"path": "tests/x.rs", "test": wanted})
+                self.assertIs(result, expected)
 
     def test_planted_attribute_macro_falls_back_to_cargo(self):
         planted = "use shape_macros::erase;\n#[erase]\n#[test]\nfn a() {}\n"

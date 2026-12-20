@@ -1274,6 +1274,14 @@ mod tests {
         panic!("filter did not return");
     }
 
+    // The libc-keyed coverage below only holds where libc names
+    // every fenced syscall: nine x86 numbers (chmod, chown,
+    // fchmodat2, futimesat, ioperm, iopl, lchown, utime, utimes) do
+    // not exist on AArch64, so this table cannot compile there. The
+    // native ARM denylist, with its own per-arch coverage test, is
+    // later work; until then the x86 audit-arch gate keeps the helper
+    // fail-closed on ARM by denying every syscall.
+    #[cfg(target_arch = "x86_64")]
     #[test]
     fn every_denied_syscall_evaluates_to_eacces() {
         let insns = FilterBuilder::new().build().unwrap();

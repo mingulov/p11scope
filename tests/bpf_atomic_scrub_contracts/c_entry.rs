@@ -517,6 +517,7 @@ pub(crate) const KNOWN_PLAIN_PTR: &[(&str, &str)] = &[
     ("loader_gate_harness.c", "bulk_admit"),
     ("loader_gate_harness.c", "bulk_retire"),
     ("loader_gate_harness.c", "gate_lookup"),
+    ("loader_gate_harness.c", "gate_op_worker"),
     ("loader_gate_harness.c", "hit_thread"),
     ("loader_gate_harness.c", "wait_then_ack"),
     ("loader_gate_harness.c", "wait_then_admit"),

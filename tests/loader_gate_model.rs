@@ -19,6 +19,9 @@
 //! strict schedules must also refuse nothing. Four mutants prove the
 //! checks have teeth. A separate existence test proves A1 is
 //! load-bearing: without it a healthy-protocol hit can be refused.
+//! A fifth mutant (userspace clears its acknowledgement cell) proves
+//! the U-ack-readback check: every terminal state reads back the last
+//! store.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -144,6 +147,8 @@ enum Mutant {
     ReadmitSameGen,
     /// The compare-and-swap re-reads its expected value just before.
     ReloadExpected,
+    /// Userspace clears its acknowledgement cell instead of storing.
+    AckCleared,
 }
 
 /// Invariant violations, named after the design's invariants.
@@ -158,6 +163,7 @@ enum Violation {
     RefusalInHealthy,
     HitResult,
     HitRefused,
+    AckReadback,
 }
 
 /// One hit step in the load phase: classify the snapshot, or refuse.
@@ -390,7 +396,12 @@ fn step(kind: Kind, arg: u32, pc: Option<Pc>, mut sh: Shared, mutant: Mutant) ->
         }
         Kind::User => {
             // T5 userspace acknowledgement store: one atomic word store.
-            sh.ack = u64::from(arg);
+            // The AckCleared mutant sets the flag but clears the cell.
+            sh.ack = if mutant == Mutant::AckCleared {
+                0
+            } else {
+                u64::from(arg)
+            };
             flag_set(&mut sh.flags, FLAG_ACKED, arg);
             (None, sh, Some(0))
         }
@@ -564,6 +575,17 @@ fn explore(actors: &[(Kind, u32)], strict: bool, mutant: Mutant) -> Outcome {
             }
             if strict && sh.refusals != 0 {
                 violations.push(Violation::RefusalInHealthy);
+            }
+            // U-ack-readback: the acknowledgement cell reads back the
+            // last store. Userspace is the only writer and stores in
+            // generation order, so every terminal state holds exactly
+            // the maximum acknowledged generation (0 if none stored).
+            let max_acked = (1..=FLAG_GEN_MAX)
+                .filter(|generation| flag_has(sh.flags, FLAG_ACKED, *generation))
+                .max()
+                .unwrap_or(0);
+            if sh.ack != u64::from(max_acked) {
+                violations.push(Violation::AckReadback);
             }
             for (index, (kind, _)) in actors.iter().enumerate() {
                 if !state.done[index] {
@@ -794,6 +816,7 @@ fn mutants_all_violate() {
             ],
         ),
         (Mutant::ReloadExpected, 9656, 20, &[Violation::Gauge]),
+        (Mutant::AckCleared, 36, 1, &[Violation::AckReadback]),
     ];
     for (mutant, states, violations, kinds) in expected {
         let outcome = explore(&actors, false, *mutant);

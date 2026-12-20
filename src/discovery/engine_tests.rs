@@ -64115,6 +64115,39 @@ fn order_ledger_pins_balance_across_all_paths() {
     );
 }
 
+/// F4: a repeat overflow files nothing new. The once-guard stops the
+/// second dropped exit from dirtying publication inputs again: the
+/// deduped row hides this (`object_skips_upsert` keeps one row either
+/// way), but each `mark_partial` bumps `facts_revision` and re-drives
+/// the batch-tail publication gate. M5 (dropping the once-guard) is
+/// killed here, not equivalent.
+#[test]
+fn order_ledger_repeat_overflow_does_not_dirty_publication_inputs() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    // Pin all 1024 entries with pending records so nothing retires and
+    // both triggers drop past the bound.
+    for offset in 0..MAX_SCAN_PIDS as u32 {
+        let pid = FAKE_PID_FLOOR + offset;
+        engine
+            .pending_discovery_records
+            .push(QueuedDiscoveryRecord {
+                record: exec_record_for(pid),
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            });
+        engine.record_all_leader_exit(pid, 1_000 + u64::from(offset));
+    }
+    assert_eq!(engine.all_leader_exit_events.len(), MAX_SCAN_PIDS);
+    engine.record_all_leader_exit(FAKE_PID_FLOOR + 50_000, 9_000);
+    let revision = engine.facts_revision;
+    engine.record_all_leader_exit(FAKE_PID_FLOOR + 50_001, 9_001);
+    assert_eq!(
+        engine.facts_revision, revision,
+        "the once-guard stops the repeat overflow from dirtying publication inputs"
+    );
+}
+
 fn polling_engine_with_full_exec_queue(
     count: usize,
 ) -> (Vec<SystemScopeChildGuard>, Engine, Vec<u32>) {

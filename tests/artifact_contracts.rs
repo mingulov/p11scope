@@ -31958,14 +31958,16 @@ fn hosted_pipeline_retains_the_job_log() {
         // Retry exhaustion fails LOUD with the observed rows, never silent
         // under bash -e.
         r#"echo "job $job: no jobs-list entry after 3 attempts; last rows observed: [${JOB_ROWS:-none}]" >&2"#,
-        // grep -c exits 1 on zero matches, which under bash -e would kill the
-        // step silently, so the count carries `|| true` while the loud check
-        // below owns the failure.
-        r#"JOB_COUNT=$(printf '%s\n' "$JOB_ROWS" | grep -c '^[0-9][0-9]* ' || true)"#,
+        // Zero numeric rows must reach the loud typed refusal below, so the
+        // rows are filtered once with awk (no grep status can abort the
+        // pipeline under bash -e before the message) and counted from that
+        // filtered set.
+        r#"NUMERIC_ROWS=$(printf '%s\n' "$JOB_ROWS" | awk '/^[0-9][0-9]* /')"#,
+        r#"JOB_COUNT=$(printf '%s\n' "$NUMERIC_ROWS" | wc -l)"#,
         // After a rerun one name can list twice: keep the latest attempt
         // (greatest created_at, greatest id breaking a tie) and exactly one
-        // id — never splice two ids into one URL.
-        r#"JOB_ID=$(printf '%s\n' "$JOB_ROWS" | grep '^[0-9][0-9]* ' | sort -k2,2 -k1,1n | tail -n 1 | cut -d' ' -f1)"#,
+        // id - never splice two ids into one URL.
+        r#"JOB_ID=$(printf '%s\n' "$NUMERIC_ROWS" | sort -k2,2 -k1,1n | tail -n 1 | cut -d' ' -f1)"#,
         r#"echo "job $job: no numeric job id among rows: [$JOB_ROWS]" >&2"#,
         // Every job echoes the archived id with the listed count/ids, so the
         // next listing-shape surprise is diagnosable from the log itself.

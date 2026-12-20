@@ -9531,6 +9531,46 @@ mod joint_ledger_parse_tests {
         Ok(())
     }
 
+    /// A caller-pinned row is never excused, even when its subject is
+    /// ambient-listed: production files these aggregates caller-less,
+    /// so a pinned one is not the ambient shape and must stand. The
+    /// typed non-member refusal keeps the evidence check passing, so
+    /// only the caller skip can fail this test. Red before (caller
+    /// skip dropped), green after.
+    #[test]
+    fn caller_pinned_ambient_subject_row_is_never_excused() -> anyhow::Result<()> {
+        use crate::discovery::caller_registry::{CallerId, RegistryGap};
+        use crate::discovery::sweep_attribution::AttributionLoss;
+        let mut coordinator = system_joint_coordinator(&[])?;
+        let reason = "members whose collected generation is not the admitted caller incarnation \\
+             were not projected (their edges read uncertain): 1 exec_changed";
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: Some(CallerId(7)),
+            module: None,
+            pid: None,
+            subject: "caller generation join refused".into(),
+            reason: reason.into(),
+            budget: None,
+            units: None,
+        });
+        coordinator.record_join_refusal_for_test(CallerId(99), AttributionLoss::ExecChanged);
+        coordinator.registry_mut().publish();
+        let observed = checked_callerless_gap_exemptions(
+            &coordinator,
+            CALLERLESS_AMBIENT_GAP_SUBJECTS,
+            &[CallerId(1), CallerId(2)],
+            &[],
+        )?;
+        assert_eq!(
+            observed,
+            Vec::<(String, String)>::new(),
+            "the helper excuses no caller-pinned row"
+        );
+        let exemptions: Vec<QuietExemption> = Vec::new();
+        assert!(assert_quiet_twins_except(&coordinator, "t", &exemptions).is_err());
+        Ok(())
+    }
+
     /// F1 adverse twin (r16-q2 shape): a controlled member contributing
     /// to the join-refused aggregate fails the exemption check, even
     /// though the aggregate row itself is ambient-listed. This is the

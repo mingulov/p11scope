@@ -64158,6 +64158,98 @@ fn order_ledger_pressure_diverted_slice_pins_its_own_proof() {
     );
 }
 
+/// F2 pressure error-path twin: a service pass that diverts a record
+/// and then fails fatally still pairs its diverted pins. The error
+/// rejoin hands the parked prefix and the diverted record to the
+/// pending container and releases every pin; the pass returns the
+/// error. Fix-commit-only like the balance test (no pins exist on
+/// v1); kills the error-rejoin unpin-drop mutant.
+#[test]
+fn order_ledger_pressure_error_rejoin_pairs_diverted_pins() {
+    let (mut fixture, mut engine, armed, _record, mut session) = armed_seed_route(1);
+    engine.frame_work_budget_ns = u64::MAX;
+    let proc_root = tempfile::tempdir().expect("hermetic proc root");
+    engine.proc_root = proc_root.path().to_path_buf();
+    let pid = engine.views[0].pid();
+    let pid2 = fixture.spawn_peer();
+    engine
+        .views
+        .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
+    engine.next_view_id = 2;
+    engine
+        .begin_terminal_drain(armed, Vec::new(), || {
+            Err::<(), _>(anyhow::anyhow!("deferred"))
+        })
+        .unwrap()
+        .unwrap_err();
+    let head = FAKE_PID_FLOOR + 50_000;
+    assert!(engine.request_refresh_consumed(pid, Some(1_000)));
+    assert!(engine.request_refresh_consumed(pid2, Some(1_500)));
+    for offset in 0..254u32 {
+        assert!(engine.request_refresh_consumed_for_view(
+            FAKE_PID_FLOOR + offset,
+            Some(2_000 + u64::from(offset)),
+            ProcessViewId(1000 + offset),
+        ));
+        std::fs::create_dir(proc_root.path().join((FAKE_PID_FLOOR + offset).to_string())).unwrap();
+    }
+    assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
+    for live in [pid, pid2, head] {
+        std::fs::create_dir(proc_root.path().join(live.to_string())).unwrap();
+    }
+    // The nested pull diverts one exit, then fails fatally: the pass
+    // must rejoin the diverted record (not drop it) and unpin it.
+    let trigger = FAKE_PID_FLOOR + 60_000;
+    session.dequeues = [
+        Ok(Some(crate::events::DiscoveryItem::Record(exit_record_for(
+            trigger, 9_000,
+        )))),
+        Err(anyhow::anyhow!("scripted nested-pull failure")),
+    ]
+    .into();
+    let mut head_exec = exec_record_for(head);
+    head_exec.hook_ts_ns = 2_000_000;
+    let mut records: Vec<QueuedDiscoveryRecord> = std::iter::once(head_exec)
+        .chain((0..254u32).map(|offset| {
+            let mut exec = exec_record_for(FAKE_PID_FLOOR + offset);
+            exec.hook_ts_ns = u64::MAX;
+            exec
+        }))
+        .map(|record| QueuedDiscoveryRecord {
+            record,
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        })
+        .collect();
+    let mut collect = Engine::collect_discovery_records;
+    let outcome = engine.process_discovery_records(
+        &mut session,
+        &mut records,
+        &mut PendingViewRetirements::new(),
+        &mut true,
+        &mut collect,
+        &mut PauseClosure::new(true),
+    );
+    assert!(outcome.is_err(), "the fatal pull error propagates");
+    assert_eq!(
+        engine.pressure_service_passes, 1,
+        "the pass ran before it failed"
+    );
+    assert_eq!(
+        engine.pending_discovery_records.len(),
+        256,
+        "the parked prefix and the diverted record rejoin"
+    );
+    let diverted = &engine.pending_discovery_records[255].record;
+    assert_eq!(diverted.kind, DISCOVERY_KIND_LEADER_EXIT);
+    assert_eq!((diverted.pid_tgid >> 32) as u32, trigger);
+    assert!(
+        engine.exit_order_pin_counts.is_empty(),
+        "the error rejoin pairs every diverted pin: {:?}",
+        engine.exit_order_pin_counts,
+    );
+}
+
 /// F2 pin-balance: every pin pairs with its unpin across batch,
 /// backlog, retain and nested frames: after each completes, no pin
 /// count survives. A leaked pin wedges the ledger toward the honest

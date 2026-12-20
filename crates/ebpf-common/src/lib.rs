@@ -1919,29 +1919,26 @@ pub const fn loader_gate_decode(word: u64) -> Result<(u32, LoaderGateCode), Corr
     Ok((generation, decoded))
 }
 
-/// One loader gate row, shared with native `struct loader_gate_row`.
-/// BPF owns every field; userspace sets `acked` once per retired
-/// generation after its T-L3 acknowledgement completes. Userspace never
+/// One v2 loader gate row, shared with native `struct loader_gate_row`.
+/// BPF owns the word; userspace never writes rows (the acknowledgement
+/// travels through the separate `LOADER_GATE_ACK` map). Userspace never
 /// reads rows into output (privacy); the BPF map needs the value type.
-/// `state` is 64 bits: the BPF backend selects compare-and-swap only
-/// at 64 bits, and claim/retire each need exactly one CAS winner.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LoaderGateRow {
-    pub generation: u64,
-    pub state: u64,
-    pub disposition: u32,
-    pub acked: u32,
-    pub last_gen: u32,
+pub struct LoaderGateRowV2 {
+    pub word: u64,
 }
 
 /// LOADER_GATE_CTL[0], shared with native `struct loader_gate_control`.
-/// Before links, the loader publishes limit=LOADER_GATE_SLOTS and all
-/// other fields zero, then freezes userspace mutation. While linked,
-/// BPF alone mutates. Counting cells saturate, never wrap.
+/// Before links, the loader publishes limit=LOADER_GATE_SLOTS,
+/// format=LOADER_GATE_ROW_FORMAT and all other fields zero, then
+/// freezes userspace mutation. While linked, BPF alone mutates.
+/// Counting cells saturate, never wrap. `retained` is a
+/// two's-complement gauge: readers interpret it as `i64` and clamp to
+/// `0..=256`; it is exact whenever no gate call is in flight.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LoaderGateControl {
+pub struct LoaderGateControlV2 {
     pub limit: u64,
     pub cutover: u64,
     pub admitted: u64,
@@ -1951,6 +1948,9 @@ pub struct LoaderGateControl {
     pub retained: u64,
     pub retained_peak: u64,
     pub update_losses: u64,
+    pub corrupt: u64,
+    pub undecided: u64,
+    pub format: u64,
 }
 
 /// IMAGE_BANK_SELECT[0], shared with native `struct image_bank_select`.
@@ -1972,9 +1972,9 @@ pub struct ImageBankSelect {
 }
 
 #[cfg(feature = "user")]
-unsafe impl aya::Pod for LoaderGateRow {}
+unsafe impl aya::Pod for LoaderGateRowV2 {}
 #[cfg(feature = "user")]
-unsafe impl aya::Pod for LoaderGateControl {}
+unsafe impl aya::Pod for LoaderGateControlV2 {}
 #[cfg(feature = "user")]
 unsafe impl aya::Pod for ImageBankSelect {}
 
@@ -2784,22 +2784,21 @@ mod tests {
     fn loader_gate_and_bank_select_have_exact_native_layouts() {
         use core::mem::{offset_of, size_of};
         assert_eq!(LOADER_GATE_SLOTS, 256);
-        assert_eq!(size_of::<LoaderGateRow>(), 32);
-        assert_eq!(offset_of!(LoaderGateRow, generation), 0);
-        assert_eq!(offset_of!(LoaderGateRow, state), 8);
-        assert_eq!(offset_of!(LoaderGateRow, disposition), 16);
-        assert_eq!(offset_of!(LoaderGateRow, acked), 20);
-        assert_eq!(offset_of!(LoaderGateRow, last_gen), 24);
-        assert_eq!(size_of::<LoaderGateControl>(), 72);
-        assert_eq!(offset_of!(LoaderGateControl, limit), 0);
-        assert_eq!(offset_of!(LoaderGateControl, cutover), 8);
-        assert_eq!(offset_of!(LoaderGateControl, admitted), 16);
-        assert_eq!(offset_of!(LoaderGateControl, refusals), 24);
-        assert_eq!(offset_of!(LoaderGateControl, retired), 32);
-        assert_eq!(offset_of!(LoaderGateControl, reclaims), 40);
-        assert_eq!(offset_of!(LoaderGateControl, retained), 48);
-        assert_eq!(offset_of!(LoaderGateControl, retained_peak), 56);
-        assert_eq!(offset_of!(LoaderGateControl, update_losses), 64);
+        assert_eq!(size_of::<LoaderGateRowV2>(), 8);
+        assert_eq!(offset_of!(LoaderGateRowV2, word), 0);
+        assert_eq!(size_of::<LoaderGateControlV2>(), 96);
+        assert_eq!(offset_of!(LoaderGateControlV2, limit), 0);
+        assert_eq!(offset_of!(LoaderGateControlV2, cutover), 8);
+        assert_eq!(offset_of!(LoaderGateControlV2, admitted), 16);
+        assert_eq!(offset_of!(LoaderGateControlV2, refusals), 24);
+        assert_eq!(offset_of!(LoaderGateControlV2, retired), 32);
+        assert_eq!(offset_of!(LoaderGateControlV2, reclaims), 40);
+        assert_eq!(offset_of!(LoaderGateControlV2, retained), 48);
+        assert_eq!(offset_of!(LoaderGateControlV2, retained_peak), 56);
+        assert_eq!(offset_of!(LoaderGateControlV2, update_losses), 64);
+        assert_eq!(offset_of!(LoaderGateControlV2, corrupt), 72);
+        assert_eq!(offset_of!(LoaderGateControlV2, undecided), 80);
+        assert_eq!(offset_of!(LoaderGateControlV2, format), 88);
         assert_eq!(size_of::<ImageBankSelect>(), 96);
         assert_eq!(offset_of!(ImageBankSelect, bank), 0);
         assert_eq!(offset_of!(ImageBankSelect, prepared), 8);

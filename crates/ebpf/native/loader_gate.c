@@ -1,124 +1,86 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
-/* T-L2c token-keyed loader gate (see loader_gate.h). The probe path is
- * serialized in-kernel: concurrent same-token and successor-generation
- * hits meet on the per-slot claim (generation CAS, then state CAS), so
- * exactly one winner counts each admission and each reclaim. A serial
- * floor per row (last_gen) refuses stale generations even on emptied
- * rows, so no userspace allocation order can resurrect a reclaimed
- * incarnation. Direct admit/retire/ack keep their strict sequential
- * contracts and fail closed on protocol faults; all counting cells
- * saturate through one bounded protocol that reports every unsettled
- * update instead of wrapping or losing silently. */
+/* T-L2c token-keyed loader gate, single-word row protocol (v2; see
+ * loader_gate.h). One BPF-owned 64-bit word per row, (generation <<
+ * 32) | code; admit, retire, reclaim and reuse are each one whole-word
+ * compare-and-swap, and every transition strictly increases the word,
+ * so no value recurs and a stale compare-and-swap fails. The
+ * userspace acknowledgement is a userspace-owned mmapable map the BPF
+ * side only reads for exact equality, never clears. Reuse is one fused
+ * reclaim-plus-admit compare-and-swap guarded by that acknowledgement.
+ * Counting cells saturate through one loop-free wait-free add; the
+ * retained gauge is exact whenever no gate call is in flight. */
 #include "loader_gate.h"
 
-#ifdef GATE_HOST_CAS_HOOK
-/* Host-only contention hook: while gate_cas_fail_all is set, every
- * saturating-counter CAS fails so the exhaustion twin can prove
- * settled updates still land through the fallback and every unsettled
- * update reports, never wraps or vanishes. Claim, reclaim, retire and
- * cutover CAS stay real; only counting-cell CAS routes through this
- * wrapper. Never defined for BPF. */
-int gate_cas_fail_all = 0;
-/* Host-only interleave hook: while gate_fallback_interleave_drop is set,
- * the retained-cell fallback simulates a reclaim landing between the
- * add and the re-read, so the interleave twin proves the re-read can
- * understate the peak. Single-threaded and deterministic; never defined
- * for BPF. */
-int gate_fallback_interleave_drop = 0;
-static __always_inline u64 gate_sat_cas(u64 *ptr, u64 old, u64 desired)
-{
-    if (gate_cas_fail_all)
-        return old ^ 1;
-    return __sync_val_compare_and_swap(ptr, old, desired);
-}
-#endif
-
-/* Bounded accounting: 8 CAS tries settle every counting-cell update;
- * the fallback below tolerates fewer than 1024 in-flight same-cell
- * adds, which no host reaches for one cell in one race window. */
-#define GATE_ACCOUNT_TRIES 8
-#define GATE_SAT_HEADROOM 1024
+/* Bounded outcome: each compare-and-swap failure means the word
+ * changed under the caller. Under the userspace rules at most one
+ * generation per slot is unreclaimed at a time, so a hit sees at most
+ * two word changes before a terminal read; the fourth try is spare.
+ * Exhaustion needs a userspace protocol fault and is counted. */
+#define GATE_TRIES 4
+/* Counting cells saturate this far below the u64 maximum: an overshoot
+ * would need 2^32 tasks inside one add. */
+#define GATE_COUNT_CEILING (~0ULL - (1ULL << 32))
 
 #ifdef GATE_HOST_CAS_HOOK
-#define GATE_SAT_CAS gate_sat_cas
+/* Host-only monotonic-word check, implemented by the harness: fails
+ * the scenario unless the attempted transition strictly increases the
+ * word. Every T1-T4 attempt satisfies it by construction. */
+void gate_cas_check(u64 old_word, u64 new_word);
+/* Host loads are relaxed atomics (TSan-clean) behind the yield hook;
+ * BPF loads are single volatile reads. */
+#define GATE_LOAD(site, p) (gate_yield(site), __atomic_load_n((u64 *)(p), __ATOMIC_RELAXED))
+#define GATE_CAS(site, p, o, n) \
+    (gate_yield(site), gate_cas_check((u64)(o), (u64)(n)), \
+     __sync_val_compare_and_swap((p), (o), (n)))
+/* Counter-cell reads take no holds: adds commute and no verdict
+ * branches on a counter, so the hook and the schedule explorer skip
+ * them. Still atomic on host for TSan. */
+#define GATE_COUNT_LOAD(p) __atomic_load_n((u64 *)(p), __ATOMIC_RELAXED)
 #else
-#define GATE_SAT_CAS(ptr, old, desired) __sync_val_compare_and_swap(ptr, old, desired)
+#define GATE_LOAD(site, p) (*(volatile const u64 *)(p))
+#define GATE_CAS(site, p, o, n) __sync_val_compare_and_swap((p), (o), (n))
+#define GATE_COUNT_LOAD(p) (*(volatile u64 *)(p))
 #endif
 
-/* Report a contention event the bounded protocol could not settle.
- * Saturates like every other cell; a report skipped within headroom
- * of the ceiling needs 2^64 prior contention events and stays
- * undisclosed beyond this comment. */
-static __always_inline void gate_report_loss(struct loader_gate_control *ctl)
+/* Row-word codec, mirroring the ebpf-common functions: VIRGIN is valid
+ * only with generation 0, every other code only with a nonzero
+ * generation. */
+static __always_inline int gate_word_valid(u64 word)
 {
-    u64 *losses = &ctl->update_losses;
-    u64 old, seen = 0;
-    int tries;
+    u32 code = (u32)word;
+    u32 gen = (u32)(word >> 32);
 
-    for (tries = 0; tries < GATE_ACCOUNT_TRIES; tries++) {
-        old = *(volatile u64 *)losses;
-        seen = old;
-        if (old == ~0ULL)
-            return;
-        if (GATE_SAT_CAS(losses, old, old + 1) == old)
-            return;
-    }
-    if (seen < ~0ULL - GATE_SAT_HEADROOM)
-        __sync_fetch_and_add(losses, 1);
+    if (code > LOADER_GATE_BURNED)
+        return 0;
+    return (gen == 0) == (code == LOADER_GATE_VIRGIN);
 }
 
-/* Saturating increment. Returns 1 with the exact post-increment value
- * on the CAS-winner path; returns 2 with a re-read post-value on the
- * headroom-fallback path (BPF cannot use a fetch-add result at the
- * link CPU, so the fallback add settles silently and the value is
- * re-read: exact absent a concurrent drop, never above the true
- * maximum). Returns 0 with the saturated ceiling when the cell
- * already saturates or the near-ceiling update skips (the skip
- * reports through update_losses, never wraps, never vanishes). */
-static __always_inline int gate_sat_inc(struct loader_gate_control *ctl, u64 *cell,
-                                        u64 *out)
+static __always_inline int gate_word_empty(u64 word)
 {
-    u64 old, seen = 0;
-    int tries;
+    u32 code = (u32)word;
 
-    for (tries = 0; tries < GATE_ACCOUNT_TRIES; tries++) {
-        old = *(volatile u64 *)cell;
-        seen = old;
-        if (old == ~0ULL) {
-            *out = old;
-            return 0;
-        }
-        if (GATE_SAT_CAS(cell, old, old + 1) == old) {
-            *out = old + 1;
-            return 1;
-        }
-    }
-    /* Exhausted: every failure is another thread's success. With
-     * headroom below the ceiling the single fallback add cannot reach
-     * the maximum; within headroom of the ceiling skip and report.
-     * The fallback result stays dead (BPF selects no fetch form at
-     * the link CPU) and the post-value is re-read instead. */
-    if (seen < ~0ULL - GATE_SAT_HEADROOM) {
+    return code == LOADER_GATE_VIRGIN || code == LOADER_GATE_BURNED;
+}
+
+static __always_inline u32 gate_word_gen(u64 word)
+{
+    return (u32)(word >> 32);
+}
+
+static __always_inline u32 gate_word_code(u64 word)
+{
+    return (u32)word;
+}
+
+/* Saturating increment: exact, wait-free, loop-free. Below the ceiling
+ * the non-fetch atomic add is the whole update (its result stays
+ * discarded: BPF selects no fetch form at the link CPU); at the
+ * ceiling the add is skipped and the cell holds. */
+static __always_inline void gate_add(u64 *cell)
+{
+    if (GATE_COUNT_LOAD(cell) < GATE_COUNT_CEILING)
         __sync_fetch_and_add(cell, 1);
-#ifdef GATE_HOST_CAS_HOOK
-        if (gate_fallback_interleave_drop && cell == &ctl->retained)
-            __sync_fetch_and_sub(cell, 1);
-#endif
-        *out = *(volatile u64 *)cell;
-        return 2;
-    }
-    gate_report_loss(ctl);
-    *out = ~0ULL;
-    return 0;
-}
-
-/* Counting-cell increment for callers that need no post-value. */
-static __always_inline void gate_count(struct loader_gate_control *ctl, u64 *cell)
-{
-    u64 out = 0;
-
-    gate_sat_inc(ctl, cell, &out);
 }
 
 static __always_inline struct loader_gate_control *gate_control(void)
@@ -129,143 +91,53 @@ static __always_inline struct loader_gate_control *gate_control(void)
         return (void *)0;
     if (ctl->limit != LOADER_GATE_SLOTS)
         return (void *)0;
+    if (ctl->format != LOADER_GATE_ROW_FORMAT)
+        return (void *)0;
     return ctl;
 }
 
 /* Strict refusal accounting: -1 and counted after the cutover, -2 and
- * untracked before it. */
+ * uncounted before it. */
 static __always_inline long gate_refuse(struct loader_gate_control *ctl)
 {
-    if (*(volatile u64 *)&ctl->cutover) {
-        gate_count(ctl, &ctl->refusals);
+    if (GATE_COUNT_LOAD(&ctl->cutover)) {
+        gate_add(&ctl->refusals);
         return -1;
     }
     return -2;
 }
 
-/* Raise the peak to at least newval, the post-increment live count
- * from the gauge add: carried exact on the CAS-winner path, re-read
- * on the headroom-fallback path. A concurrent reclaim cannot hide
- * the crossing on the CAS path because the raiser carries the value,
- * not a re-read; on the fallback path a reclaim landing between the
- * add and the re-read can understate the raise (never overstate it),
- * which the caller reports as a loss, and the peak still never falls. */
-static __always_inline void gate_peak_raise(struct loader_gate_control *ctl, u64 newval)
+/* Corrupt-word refusal: the damage is always counted, the refusal
+ * follows the strict rule. The row is untouched. */
+static __always_inline long gate_corrupt(struct loader_gate_control *ctl)
 {
-    int tries;
-
-    for (tries = 0; tries < GATE_ACCOUNT_TRIES; tries++) {
-        u64 peak = *(volatile u64 *)&ctl->retained_peak;
-        if (peak >= newval)
-            return;
-        if (GATE_SAT_CAS(&ctl->retained_peak, peak, newval) == peak)
-            return;
-    }
-    gate_report_loss(ctl);
+    gate_add(&ctl->corrupt);
+    return gate_refuse(ctl);
 }
 
-/* Retained add with peak tracking: the CAS-winner path carries the
- * exact post-value to the peak, while the headroom-fallback re-read
- * may understate under a concurrent reclaim, so the fallback reports
- * one loss to keep zero losses meaning exact. */
+/* Retained add with peak tracking: after its add, the T1 winner reads
+ * the gauge; if it is in 1..=256 and above the peak, it raises the
+ * peak with at most 4 compare-and-swap tries. A raise that cannot
+ * settle reports through update_losses. In production the gauge only
+ * ever rises (reuse is fused and does not touch it), so the peak is
+ * exact there. */
 static __always_inline void gate_retained_add(struct loader_gate_control *ctl)
 {
-    u64 out = 0;
-    int rc = gate_sat_inc(ctl, &ctl->retained, &out);
+    u64 live;
+    int tries;
 
-    if (!rc)
+    gate_add(&ctl->retained);
+    live = GATE_COUNT_LOAD(&ctl->retained);
+    if (live == 0 || live > LOADER_GATE_SLOTS)
         return;
-    if (rc == 2)
-        gate_report_loss(ctl);
-    gate_peak_raise(ctl, out);
-}
-
-static __always_inline void gate_retained_drop(struct loader_gate_control *ctl)
-{
-    int tries;
-
-    for (tries = 0; tries < GATE_ACCOUNT_TRIES; tries++) {
-        u64 live = *(volatile u64 *)&ctl->retained;
-        if (live == 0)
+    for (tries = 0; tries < GATE_TRIES; tries++) {
+        u64 peak = GATE_COUNT_LOAD(&ctl->retained_peak);
+        if (peak >= live)
             return;
-        if (GATE_SAT_CAS(&ctl->retained, live, live - 1) == live)
+        if (GATE_CAS(GS_PEAK_CAS, &ctl->retained_peak, peak, live) == peak)
             return;
     }
-    gate_report_loss(ctl);
-}
-
-/* True when gen is strictly ahead of floor in u32 serial arithmetic:
- * (gen - floor) mod 2^32 in [1, 2^31). */
-static __always_inline int gate_gen_ahead(u32 gen, u32 floor)
-{
-    u32 delta = gen - floor;
-
-    return delta != 0 && delta < 0x80000000U;
-}
-
-/* Per-slot claim: refuse generations at or under the serial floor,
- * CAS generation 0->gen (the atomic admission decision), then CAS
- * state EMPTY->ARMED (spinning while an acknowledged reclaim stores
- * EMPTY). Returns 1 claimed, 0 lost (stale floor or a peer holding a
- * nonzero generation), -1 rolled back after spin exhaustion (reported,
- * the caller refuses). The floor stays inside the claim so resolving
- * hits on live rows never consult it: only admission does. */
-static __always_inline int gate_claim_row(struct loader_gate_control *ctl,
-                                          struct loader_gate_row *row, u64 gen)
-{
-    int tries;
-    u32 last = *(volatile u32 *)&row->last_gen;
-
-    if (last != 0 && !gate_gen_ahead((u32)gen, last))
-        return 0;
-    if (__sync_val_compare_and_swap(&row->generation, 0, gen) != 0)
-        return 0;
-    /* Four store-waits: the acknowledged reclaim stores EMPTY on a
-     * straight line right after its own CAS, so the wait always
-     * settles short of preemption. */
-    for (tries = 0; tries < 4; tries++) {
-        u64 state = *(volatile u64 *)&row->state;
-        u64 check = *(volatile u64 *)&row->generation;
-        if (check != gen)
-            return -1;
-        /* Value CAS on the 64-bit state: BPF selects cmpxchg only
-         * at 64 bits. Only success matters here; like the
-         * generation, reclaim and cutover CAS, this one stays real
-         * under the counting-cell failure hook. */
-        if (state == LOADER_GATE_EMPTY &&
-            __sync_val_compare_and_swap(&row->state, LOADER_GATE_EMPTY,
-                                        LOADER_GATE_ARMED) == LOADER_GATE_EMPTY)
-            return 1;
-    }
-    /* Spin exhausted: roll the generation back so the row is claimable
-     * again. A failed rollback means the generation already moved on
-     * (nothing to roll back); either way the caller refuses. */
-    __sync_val_compare_and_swap(&row->generation, gen, 0);
-    gate_report_loss(ctl);
-    return -1;
-}
-
-/* Resolve the ARMED row for a token cookie. 0 with *row_out set on
- * success; a refusal otherwise. Stale, foreign, burned, malformed and
- * old-format cookies all land here. */
-static __always_inline long gate_resolve(struct loader_gate_control *ctl, u64 cookie,
-                                         struct loader_gate_row **row_out)
-{
-    u64 generation;
-    u32 slot;
-    struct loader_gate_row *row;
-
-    if (!cookie || cookie > LOADER_GATE_TOKEN_MAX)
-        return gate_refuse(ctl);
-    generation = cookie >> 8;
-    if (!generation)
-        return gate_refuse(ctl);
-    slot = (u32)(cookie & 0xff);
-    row = loader_gate_map_lookup(&LOADER_GATE, &slot);
-    if (!row || row->state != LOADER_GATE_ARMED || row->generation != generation)
-        return gate_refuse(ctl);
-    *row_out = row;
-    return 0;
+    gate_add(&ctl->update_losses);
 }
 
 __attribute__((noinline)) long p11_loader_gate_admit(u32 slot, u64 generation)
@@ -273,6 +145,9 @@ __attribute__((noinline)) long p11_loader_gate_admit(u32 slot, u64 generation)
     struct loader_gate_control *ctl = gate_control();
     struct loader_gate_row *row;
     u32 key;
+    u32 gen;
+    u64 word;
+    u64 want;
 
     if (!ctl)
         return -1;
@@ -284,13 +159,20 @@ __attribute__((noinline)) long p11_loader_gate_admit(u32 slot, u64 generation)
     row = loader_gate_map_lookup(&LOADER_GATE, &key);
     if (!row)
         return gate_refuse(ctl);
-    /* Only unclaimed rows admit: the claim winner arms, every loser
-     * refuses, so no identity recycles before acknowledgement. */
-    if (gate_claim_row(ctl, row, generation) != 1)
+    /* T1: one read, one whole-word compare-and-swap on an empty row
+     * strictly below the generation. Any failure refuses: concurrent
+     * same-slot admits are a caller protocol fault. */
+    gen = (u32)generation;
+    word = GATE_LOAD(GS_ADMIT_LOAD, &row->word);
+    if (!gate_word_valid(word))
+        return gate_corrupt(ctl);
+    if (!gate_word_empty(word) || gate_word_gen(word) >= gen)
         return gate_refuse(ctl);
-    row->disposition = LOADER_GATE_DISP_NONE;
-    row->last_gen = (u32)generation;
-    gate_count(ctl, &ctl->admitted);
+    want = ((u64)gen << 32) | LOADER_GATE_ARMED;
+    if (GATE_CAS(GS_ADMIT_CAS, &row->word, word, want) != word)
+        return gate_refuse(ctl);
+    gate_yield(GS_ADMIT_COUNT);
+    gate_add(&ctl->admitted);
     gate_retained_add(ctl);
     return 0;
 }
@@ -299,146 +181,135 @@ __attribute__((noinline)) long p11_loader_gate_lookup(u64 cookie)
 {
     struct loader_gate_control *ctl = gate_control();
     struct loader_gate_row *row;
-    long resolved;
+    u64 generation;
+    u32 slot;
+    u64 want;
 
     if (!ctl)
         return -1;
-    /* gate_resolve already accounted the refusal; propagate it as-is. */
-    resolved = gate_resolve(ctl, cookie, &row);
-    if (resolved)
-        return resolved;
-    return (long)(cookie & 0xff);
+    if (!cookie || cookie > LOADER_GATE_TOKEN_MAX)
+        return gate_refuse(ctl);
+    generation = cookie >> 8;
+    if (!generation)
+        return gate_refuse(ctl);
+    slot = (u32)(cookie & 0xff);
+    row = loader_gate_map_lookup(&LOADER_GATE, &slot);
+    if (!row)
+        return gate_refuse(ctl);
+    /* One read: the whole word must equal exactly this generation
+     * armed. Retired, burned, stale and corrupt rows all refuse. */
+    want = (generation << 32) | LOADER_GATE_ARMED;
+    if (GATE_LOAD(GS_LOOKUP_LOAD, &row->word) != want)
+        return gate_refuse(ctl);
+    return (long)slot;
 }
 
 __attribute__((noinline)) long p11_loader_gate_note_producer_end(u64 cookie, u32 reason)
 {
     struct loader_gate_control *ctl = gate_control();
     struct loader_gate_row *row;
-    u32 disposition;
+    u64 generation;
+    u32 slot;
+    u32 report;
+    u64 armed;
 
     if (!ctl)
         return -1;
-    disposition = p11_loader_gate_disposition_for_reason(reason);
-    /* Unknown reasons never retire: the disposition is unowned. */
-    if (!disposition)
+    report = p11_loader_gate_end_report_for_reason(reason);
+    /* Unknown reasons never retire: the end report is unowned. */
+    if (!report)
         return gate_refuse(ctl);
-    /* gate_resolve already accounted the refusal; propagate it as-is. */
-    {
-        long resolved = gate_resolve(ctl, cookie, &row);
-        if (resolved)
-            return resolved;
-    }
-    /* One winner retires: the loser meets a retired row and refuses,
-     * matching the sequential double-retire verdict. Retired rows stay
-     * charged until the acknowledged reclaim drops the gauge. The
-     * 64-bit value CAS is the BPF-selectable spelling of the same
-     * single-winner transition; it stays real under the
-     * counting-cell failure hook. */
-    if (__sync_val_compare_and_swap(&row->state, LOADER_GATE_ARMED,
-                                    LOADER_GATE_RETIRED) != LOADER_GATE_ARMED)
+    if (!cookie || cookie > LOADER_GATE_TOKEN_MAX)
         return gate_refuse(ctl);
-    row->disposition = disposition;
-    gate_count(ctl, &ctl->retired);
+    generation = cookie >> 8;
+    if (!generation)
+        return gate_refuse(ctl);
+    slot = (u32)(cookie & 0xff);
+    row = loader_gate_map_lookup(&LOADER_GATE, &slot);
+    if (!row)
+        return gate_refuse(ctl);
+    /* T2: one compare-and-swap built from the cookie, no read. The
+     * retired code is ARMED plus the end report (1..3), so adding the
+     * report to the armed word cannot carry into the generation.
+     * Double retire, stale, foreign, burned and corrupt rows all fail
+     * the compare-and-swap and refuse; the row is untouched unless 0
+     * returns. */
+    armed = (generation << 32) | LOADER_GATE_ARMED;
+    if (GATE_CAS(GS_RETIRE_CAS, &row->word, armed, armed + report) != armed)
+        return gate_refuse(ctl);
+    gate_yield(GS_RETIRE_COUNT);
+    gate_add(&ctl->retired);
     return 0;
 }
 
 __attribute__((noinline)) long p11_loader_gate_cutover(void)
 {
     struct loader_gate_control *ctl = gate_control();
-    u64 observed;
 
     if (!ctl)
         return -1;
-    observed = __sync_val_compare_and_swap(&ctl->cutover, 0, 1);
-    return observed == 0 ? 0 : -1;
+    return GATE_CAS(GS_CUTOVER_CAS, &ctl->cutover, 0, 1) == 0 ? 0 : -1;
 }
 
 __attribute__((noinline)) long p11_loader_gate_ack(u64 cookie)
 {
     struct loader_gate_control *ctl = gate_control();
     struct loader_gate_row *row;
+    const u64 *ack_cell;
     u32 slot;
-    u64 generation, gen, state;
-    u32 last;
+    u64 generation;
+    u32 gen;
+    int tries;
 
     if (!ctl)
         return -1;
     if (!cookie || cookie > LOADER_GATE_TOKEN_MAX || (cookie >> 8) == 0)
         return gate_refuse(ctl);
+    /* The slot is 8 cookie bits, so always in range. */
     slot = (u32)(cookie & 0xff);
-    if (slot >= LOADER_GATE_SLOTS)
-        return gate_refuse(ctl);
     row = loader_gate_map_lookup(&LOADER_GATE, &slot);
     if (!row)
         return gate_refuse(ctl);
     generation = cookie >> 8;
-    /* Strict first: malformed, wrong-state, wrong-generation and
-     * corrupted-disposition cookies refuse counted, so only a
-     * well-formed unarmed acknowledgement falls through to -2. A zero
-     * generation under our own last mark means a peer already
-     * reclaimed: success, uncounted, so concurrent reuse never
-     * double-counts a reclaim (reclaim races are normal here, not
-     * caller faults). */
-    gen = *(volatile u64 *)&row->generation;
-    state = *(volatile u64 *)&row->state;
-    last = *(volatile u32 *)&row->last_gen;
-    if (gen == 0)
-        return last == (u32)generation ? 0 : gate_refuse(ctl);
-    if (gen != generation)
-        return (last == (u32)generation && state == LOADER_GATE_RETIRED)
-                   ? 0
-                   : gate_refuse(ctl);
-    if (state != LOADER_GATE_RETIRED || row->disposition == LOADER_GATE_DISP_NONE)
-        return gate_refuse(ctl);
-    if (!row->acked)
-        return -2;
-    /* Pre-clear before the reclaim CAS so no same-generation ack can
-     * validate on these words mid-reclaim; the stores are idempotent
-     * across losing peers. The CAS below is the single linearization
-     * point of the reclaim. */
-    row->disposition = LOADER_GATE_DISP_NONE;
-    row->acked = 0;
-    if (__sync_val_compare_and_swap(&row->generation, generation, 0) != generation) {
-        gen = *(volatile u64 *)&row->generation;
-        state = *(volatile u64 *)&row->state;
-        last = *(volatile u32 *)&row->last_gen;
-        if (gen == 0)
-            return last == (u32)generation ? 0 : gate_refuse(ctl);
-        if (gen != generation)
-            return (last == (u32)generation && state == LOADER_GATE_RETIRED)
-                       ? 0
-                       : gate_refuse(ctl);
-        return gate_refuse(ctl);
+    gen = (u32)generation;
+    for (tries = 0; tries < GATE_TRIES; tries++) {
+        u64 word = GATE_LOAD(GS_ACK_LOAD, &row->word);
+        u32 seen;
+        u32 code;
+
+        if (!gate_word_valid(word))
+            return gate_corrupt(ctl);
+        seen = gate_word_gen(word);
+        code = gate_word_code(word);
+        /* K1 row moved past g: already reclaimed, uncounted. */
+        if (seen > gen)
+            return 0;
+        /* K2 future generation. */
+        if (seen < gen)
+            return gate_refuse(ctl);
+        /* K3 a peer reclaimed g: uncounted. */
+        if (code == LOADER_GATE_BURNED)
+            return 0;
+        /* K4 wrong state. */
+        if (code == LOADER_GATE_ARMED)
+            return gate_refuse(ctl);
+        /* T3 needs the userspace acknowledgement for exactly g. */
+        ack_cell = loader_gate_map_lookup(&LOADER_GATE_ACK, &slot);
+        if (!ack_cell)
+            return gate_refuse(ctl);
+        /* K5 pending, uncounted. */
+        if (GATE_LOAD(GS_ACK_ACK_LOAD, ack_cell) != generation)
+            return -2;
+        if (GATE_CAS(GS_ACK_CAS, &row->word, word,
+                     ((u64)gen << 32) | LOADER_GATE_BURNED) == word) {
+            gate_yield(GS_ACK_COUNT);
+            gate_add(&ctl->reclaims);
+            __sync_fetch_and_add(&ctl->retained, (u64)-1);
+            return 0;
+        }
     }
-    row->state = LOADER_GATE_EMPTY;
-    gate_count(ctl, &ctl->reclaims);
-    gate_retained_drop(ctl);
-    return 0;
-}
-
-__attribute__((noinline)) long p11_loader_gate_row_generation(u32 slot, u64 *generation_out)
-{
-    struct loader_gate_control *ctl = gate_control();
-    struct loader_gate_row *row;
-    u32 key;
-
-    if (!ctl || !generation_out)
-        return -1;
-    if (slot >= LOADER_GATE_SLOTS)
-        return -1;
-    key = slot;
-    row = loader_gate_map_lookup(&LOADER_GATE, &key);
-    if (!row)
-        return -1;
-    if (row->state != LOADER_GATE_ARMED && row->state != LOADER_GATE_RETIRED)
-        return -1;
-    /* A zero generation on a retired row is the reclaim transient (the
-     * CAS won, the EMPTY store is in flight): report it closed, never
-     * hand out generation 0 as a capability. */
-    if (row->generation == 0)
-        return -1;
-    *generation_out = row->generation;
-    return 0;
+    gate_add(&ctl->undecided);
+    return gate_refuse(ctl);
 }
 
 __attribute__((noinline)) long p11_loader_gate_cutover_latched(void)
@@ -447,78 +318,18 @@ __attribute__((noinline)) long p11_loader_gate_cutover_latched(void)
 
     if (!ctl)
         return -1;
-    return *(volatile u64 *)&ctl->cutover ? 1 : 0;
-}
-
-/* Loss-path spin: our generation holds the row but the state is not
- * ARMED yet (a peer claim still arming, or a stale read). Settles on
- * ARMED (peer admitted) or on our own stable retired row (pending);
- * anything else fails closed and reported. */
-static __always_inline long gate_hit_spin(struct loader_gate_control *ctl,
-                                          struct loader_gate_row *row, u32 slot,
-                                          u64 gen)
-{
-    int tries;
-
-    for (tries = 0; tries < 4; tries++) {
-        u64 g = *(volatile u64 *)&row->generation;
-        u64 st = *(volatile u64 *)&row->state;
-        u32 last = *(volatile u32 *)&row->last_gen;
-        if (g == gen && st == LOADER_GATE_ARMED)
-            return (long)slot;
-        if (g == gen && st == LOADER_GATE_RETIRED && last == (u32)gen)
-            return -2;
-        if (g != gen)
-            break;
-    }
-    gate_report_loss(ctl);
-    return gate_refuse(ctl);
-}
-
-/* Loss-path tail after a lost claim: single read, then at most one
- * spin or one reuse attempt (allow_reuse bounds the recursion: the
- * reuse retry never reuses again and refuses instead). */
-static __always_inline long gate_hit_tail(struct loader_gate_control *ctl,
-                                          struct loader_gate_row *row, u32 slot,
-                                          u64 gen, int allow_reuse)
-{
-    u64 g = *(volatile u64 *)&row->generation;
-    u64 st = *(volatile u64 *)&row->state;
-    u32 last = *(volatile u32 *)&row->last_gen;
-    u64 pred;
-    long acked;
-
-    if (g == gen && st == LOADER_GATE_ARMED)
-        return (long)slot;
-    if (g == gen && st == LOADER_GATE_RETIRED && last == (u32)gen)
-        return -2;
-    if (g == gen)
-        return gate_hit_spin(ctl, row, slot, gen);
-    if (g == 0 || st != LOADER_GATE_RETIRED || !allow_reuse)
-        return gate_refuse(ctl);
-    /* Foreign retired predecessor: reclaim it, then claim once. The
-     * acknowledgement's own -1 is already counted; only propagate it. */
-    pred = (g << 8) | slot;
-    acked = p11_loader_gate_ack(pred);
-    if (acked == -2)
-        return -2;
-    if (acked != 0)
-        return -1;
-    if (gate_claim_row(ctl, row, gen) == 1) {
-        row->disposition = LOADER_GATE_DISP_NONE;
-        row->last_gen = (u32)gen;
-        gate_count(ctl, &ctl->admitted);
-        gate_retained_add(ctl);
-        return (long)slot;
-    }
-    return gate_hit_tail(ctl, row, slot, gen, 0);
+    return GATE_COUNT_LOAD(&ctl->cutover) ? 1 : 0;
 }
 
 __attribute__((noinline)) long p11_loader_gate_hit(u32 slot, u64 generation)
 {
     struct loader_gate_control *ctl = gate_control();
     struct loader_gate_row *row;
+    const u64 *ack_cell;
     u32 key;
+    u32 gen;
+    u64 want;
+    int tries;
 
     if (!ctl)
         return -1;
@@ -528,12 +339,54 @@ __attribute__((noinline)) long p11_loader_gate_hit(u32 slot, u64 generation)
     row = loader_gate_map_lookup(&LOADER_GATE, &key);
     if (!row)
         return gate_refuse(ctl);
-    if (gate_claim_row(ctl, row, generation) == 1) {
-        row->disposition = LOADER_GATE_DISP_NONE;
-        row->last_gen = (u32)generation;
-        gate_count(ctl, &ctl->admitted);
-        gate_retained_add(ctl);
-        return (long)slot;
+    gen = (u32)generation;
+    want = ((u64)gen << 32) | LOADER_GATE_ARMED;
+    for (tries = 0; tries < GATE_TRIES; tries++) {
+        u64 word = GATE_LOAD(GS_HIT_LOAD, &row->word);
+        u32 seen;
+        u32 code;
+        int fused;
+
+        /* H1 resolve. */
+        if (word == want)
+            return (long)slot;
+        /* H2 corrupt, counted. */
+        if (!gate_word_valid(word))
+            return gate_corrupt(ctl);
+        seen = gate_word_gen(word);
+        code = gate_word_code(word);
+        /* H3 own generation retired: pending, uncounted. */
+        if (seen == gen && code != LOADER_GATE_BURNED)
+            return -2;
+        /* H4 burned (seen == gen) or stale (seen > gen). */
+        if (seen >= gen)
+            return gate_refuse(ctl);
+        /* H5 foreign live predecessor. */
+        if (code == LOADER_GATE_ARMED)
+            return gate_refuse(ctl);
+        fused = 0;
+        /* Retired predecessor below g: reuse needs its generation
+         * acknowledged (T4); empty rows admit directly (T1). */
+        if (code != LOADER_GATE_VIRGIN && code != LOADER_GATE_BURNED) {
+            ack_cell = loader_gate_map_lookup(&LOADER_GATE_ACK, &key);
+            if (!ack_cell)
+                return gate_refuse(ctl);
+            /* H6 predecessor not acknowledged: pending. */
+            if (GATE_LOAD(GS_HIT_ACK_LOAD, ack_cell) != seen)
+                return -2;
+            fused = 1;
+        }
+        if (GATE_CAS(GS_HIT_CAS, &row->word, word, want) == word) {
+            gate_yield(GS_HIT_COUNT);
+            gate_add(&ctl->admitted);
+            if (fused)
+                gate_add(&ctl->reclaims);
+            else
+                gate_retained_add(ctl);
+            return (long)slot;
+        }
     }
-    return gate_hit_tail(ctl, row, slot, generation, 1);
+    /* H7 bounded-retry exhaustion: counted, plus the strict refusal. */
+    gate_add(&ctl->undecided);
+    return gate_refuse(ctl);
 }

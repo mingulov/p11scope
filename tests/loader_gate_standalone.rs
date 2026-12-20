@@ -108,12 +108,6 @@ fn drive_gate(scenario: &str, asserts: &[&str]) {
     let _ = std::fs::remove_dir_all(&work);
 }
 
-fn drive_gate_hook(scenario: &str, asserts: &[&str]) {
-    let (work, binary) = compile_harness("loader_gate_harness.c", "gate-hook", scenario);
-    run_scenario(&binary, scenario, asserts);
-    let _ = std::fs::remove_dir_all(&work);
-}
-
 fn drive_tickets(scenario: &str, asserts: &[&str]) {
     let (work, binary) = compile_harness(
         "tests/fixtures/image-identity/ticket_query_tests.c",
@@ -144,6 +138,7 @@ fn loader_gate_harness_admit_lookup_healthy() {
             "ASSERT lookup_token_resolves_slot5",
             "ASSERT row5_armed",
             "ASSERT admitted_counted_once",
+            "ASSERT no_diag_cells",
         ],
     );
 }
@@ -216,14 +211,14 @@ fn loader_gate_harness_old_delta1_gen3_resolves() {
     );
 }
 
-/// Every START-removal reason retires with its owned disposition; no
+/// Every START-removal reason retires with its owned end report; no
 /// identity recycles before acknowledgement.
 #[test]
 fn loader_gate_harness_retire_no_recycle() {
     drive_gate(
         "retire-no-recycle",
         &[
-            "ASSERT disposition_owned",
+            "ASSERT row_retired_owned",
             "ASSERT retired_lookup_refuses",
             "ASSERT same_gen_no_recycle",
             "ASSERT next_gen_no_recycle",
@@ -244,6 +239,7 @@ fn loader_gate_harness_reason_map() {
             "ASSERT reason99_maps_none",
             "ASSERT unknown_reason_refuses",
             "ASSERT row_stays_armed",
+            "ASSERT end_owned",
         ],
     );
 }
@@ -277,15 +273,24 @@ fn loader_gate_harness_cutover_latch() {
     );
 }
 
-/// Malformed control fails closed without touching rows.
+/// Malformed control fails closed without touching rows: a zero
+/// limit, a wrong row format, a missing control map and a missing
+/// acknowledgement map all refuse, and restoring the maps recovers.
 #[test]
 fn loader_gate_harness_bad_control() {
     drive_gate(
         "bad-control",
         &[
             "ASSERT bad_limit_admit_refuses",
-            "ASSERT missing_ctl_refuses",
             "ASSERT row_untouched",
+            "ASSERT bad_format_admit_refuses",
+            "ASSERT bad_format_hit_refuses",
+            "ASSERT bad_format_latch_refuses",
+            "ASSERT missing_ctl_refuses",
+            "ASSERT missing_ack_hit_refuses",
+            "ASSERT missing_ack_ack_refuses",
+            "ASSERT missing_ack_both_counted",
+            "ASSERT ack_restored_recovers",
         ],
     );
 }
@@ -357,23 +362,33 @@ fn loader_gate_harness_l4b_counters() {
     );
 }
 
-/// Every counting cell saturates at U64_MAX and never wraps; the
-/// retained gauge floors at zero on a caller-fault retire.
+/// Every counting cell saturates at the ceiling (2^32 below the u64
+/// maximum) and never wraps; the verdict never depends on the count.
+/// The retained gauge drains exactly through acknowledge cycles.
 #[test]
 fn loader_gate_harness_counter_saturation() {
     drive_gate(
         "counter-saturation",
         &[
+            "ASSERT ceiling_pinned",
+            "ASSERT admitted_saturates",
             "ASSERT admitted_never_wraps",
-            "ASSERT refusals_never_wrap",
-            "ASSERT reclaims_never_wrap",
-            "ASSERT retained_floor_holds",
+            "ASSERT refusals_saturate",
+            "ASSERT retired_saturates",
+            "ASSERT reclaims_saturate",
+            "ASSERT retained_drains_exact",
+            "ASSERT corrupt_saturates",
+            "ASSERT corrupt_never_wraps",
+            "ASSERT corrupt_row_untouched",
         ],
     );
 }
 
-/// A retired row refuses until the native acknowledgement consumes the
-/// T-L3 flag; exactly one successor generation admits after.
+/// A retired row refuses until the userspace acknowledgement lands for
+/// its generation; exactly one successor generation admits after.
+/// Ack-pending answers the third -2 (never counted) at any cutover
+/// state, while wrong-state, wrong-generation and corrupt rows refuse
+/// counted.
 #[test]
 fn loader_gate_harness_native_ack() {
     drive_gate(
@@ -381,11 +396,17 @@ fn loader_gate_harness_native_ack() {
         &[
             "ASSERT retired_refuses_until_ack",
             "ASSERT ack_pending_uncounted_post_cutover",
-            "ASSERT ack_empties_exact_row",
+            "ASSERT ack_reclaims_exact_row",
+            "ASSERT row_burned",
             "ASSERT successor_admits_once",
-            "ASSERT row_gen_value",
-            "ASSERT latch_reads_latched",
+            "ASSERT successor_resolves",
+            "ASSERT empty_slot_counted",
+            "ASSERT armed_ack_refuses_counted",
+            "ASSERT gen_mismatch_refuses",
+            "ASSERT corrupt_word_refuses",
+            "ASSERT corrupt_counted",
             "ASSERT ack_refusals_counted",
+            "ASSERT bad_format_ack_refuses",
         ],
     );
 }
@@ -437,17 +458,18 @@ fn loader_gate_harness_hit_transaction() {
     );
 }
 
-/// Stale floor: retired generations never resurrect, successors admit
-/// over the floor, the u32 wrap admits generation 1 over a max floor.
+/// Stale floor: a retired generation never resurrects on its burned
+/// row, and the successor admits over the floor.
 #[test]
 fn loader_gate_harness_hit_stale_floor() {
     drive_gate(
         "hit-stale-floor",
         &[
+            "ASSERT floor_burned",
             "ASSERT stale_refused_after_reclaim",
+            "ASSERT stale_row_stays_burned",
             "ASSERT successor_admits_over_floor",
-            "ASSERT wrap_gen1_admits",
-            "ASSERT wrap_old_refuses",
+            "ASSERT floor_one_refusal",
         ],
     );
 }
@@ -461,6 +483,9 @@ fn loader_gate_harness_hit_concurrent_same_token() {
             "ASSERT same_token_all_resolve",
             "ASSERT same_token_admitted_once",
             "ASSERT same_token_no_refusals",
+            "ASSERT same_token_gauge_once",
+            "ASSERT same_token_no_loss",
+            "ASSERT same_token_no_diag",
         ],
     );
 }
@@ -476,6 +501,9 @@ fn loader_gate_harness_hit_successor_race() {
             "ASSERT successor_admitted_once",
             "ASSERT successor_reclaim_once",
             "ASSERT successor_no_refusals",
+            "ASSERT successor_gauge_one",
+            "ASSERT successor_no_loss",
+            "ASSERT successor_no_diag",
         ],
     );
 }
@@ -487,37 +515,54 @@ fn loader_gate_harness_admission_reclaim_interleave() {
     drive_gate(
         "admission-reclaim-interleave",
         &[
+            "ASSERT ordered_admit_first_resolves",
+            "ASSERT ordered_ack_second_empties",
             "ASSERT ordered_admit_then_ack_peak_two",
+            "ASSERT ordered_forward_counts_exact",
+            "ASSERT ordered_ack_first_empties",
+            "ASSERT ordered_admit_second_resolves",
             "ASSERT ordered_ack_then_admit_peak_one",
         ],
     );
 }
 
 /// Sixteen threads drive 64 slots through admit/retire/ack: every
-/// count settles exactly with no update loss.
+/// count settles exactly; the peak is bounded and a short peak is
+/// always reported through update_losses.
 #[test]
 fn loader_gate_harness_gauge_contention() {
     drive_gate(
         "gauge-contention",
         &[
             "ASSERT contended_admit_all_resolve",
-            "ASSERT contended_peak_exact",
-            "ASSERT retired_stays_charged",
+            "ASSERT contended_admitted_exact",
+            "ASSERT contended_retained_exact",
+            "ASSERT contended_peak_bounded",
+            "ASSERT contended_losses_bounded",
+            "ASSERT contended_peak_or_reported",
+            "ASSERT peak_survives_retire",
             "ASSERT contended_reclaim_exact",
+            "ASSERT contended_retained_drains",
+            "ASSERT contended_peak_frozen",
+            "ASSERT contended_no_diag",
         ],
     );
 }
 
 /// Saturation under contention: operations take their verdicts while
-/// both cells stop exactly at the maximum.
+/// both cells stop within the in-flight bound of the ceiling.
 #[test]
 fn loader_gate_harness_saturation_contention() {
     drive_gate(
         "saturation-contention",
         &[
             "ASSERT saturated_admit_succeeds",
-            "ASSERT admitted_exact_max",
-            "ASSERT refusals_exact_max",
+            "ASSERT admitted_saturates_bounded",
+            "ASSERT saturated_refuse_verdicts",
+            "ASSERT refusals_saturate_bounded",
+            "ASSERT saturation_peak_bounded",
+            "ASSERT saturation_losses_bounded",
+            "ASSERT saturation_peak_or_reported",
         ],
     );
 }
@@ -532,13 +577,17 @@ fn loader_gate_harness_delayed_ack_retained() {
             "ASSERT retired_nine_charged",
             "ASSERT peak_nine_despite_zero_armed",
             "ASSERT reuse_pending_uncounted",
+            "ASSERT delayed_no_refusals",
+            "ASSERT delayed_ack_drains",
             "ASSERT delayed_retained_drains",
+            "ASSERT delayed_reclaims_nine",
+            "ASSERT delayed_peak_never_falls",
         ],
     );
 }
 
-/// Quarantine: retired-never-armed rows stay charged beside live rows;
-/// fresh traffic resolves while quarantined reuse waits.
+/// Quarantine: retired-never-acknowledged rows stay charged beside
+/// live rows; fresh traffic resolves while quarantined reuse waits.
 #[test]
 fn loader_gate_harness_quarantine_retained() {
     drive_gate(
@@ -546,40 +595,124 @@ fn loader_gate_harness_quarantine_retained() {
         &[
             "ASSERT quarantine_nine_charged",
             "ASSERT eighteen_retained_nine_armed",
+            "ASSERT nine_armed_out_of_range",
             "ASSERT quarantine_pending_forever",
             "ASSERT fresh_unaffected",
+            "ASSERT quarantine_no_refusals",
         ],
     );
 }
 
-/// Forced CAS exhaustion: settled updates land through the fallback
-/// and every unsettled update reports through update_losses.
+/// The hook binary replays every sequential scenario: identical PASS
+/// verdicts plus the monotonic-word check on every attempted
+/// transition (any I2 violation fails the scenario from inside).
 #[test]
-fn loader_gate_harness_cas_exhaustion_counts() {
-    drive_gate_hook(
-        "cas-exhaustion-counts",
-        &[
-            "ASSERT fallback_settles_count",
-            "ASSERT skip_reports_loss",
-            "ASSERT peak_loss_reported",
-            "ASSERT drop_loss_reported",
-        ],
-    );
+fn loader_gate_hook_binary_replays_sequential_scenarios() {
+    let (work, binary) = compile_harness("loader_gate_harness.c", "gate-hook", "sequential");
+    for scenario in [
+        "admit-lookup-healthy",
+        "refuse-twins",
+        "old-format-after-cutover",
+        "old-format-twin-requires-quiescence",
+        "old-absent-gen2-resolves",
+        "old-delta1-gen3-resolves",
+        "retire-no-recycle",
+        "reason-map",
+        "admit-without-producer-keeps-debt",
+        "cutover-latch",
+        "bad-control",
+        "l4b-counters",
+        "counter-saturation",
+        "native-ack",
+        "hit-transaction",
+        "hit-stale-floor",
+        "hit-concurrent-same-token",
+        "hit-successor-race",
+        "admission-reclaim-interleave",
+        "gauge-contention",
+        "saturation-contention",
+        "delayed-ack-retained",
+        "quarantine-retained",
+    ] {
+        run_scenario(&binary, scenario, &[]);
+    }
+    let _ = std::fs::remove_dir_all(&work);
 }
 
-/// Fallback interleave: a reclaim between the fallback add and the
-/// re-read understates the peak, and the fallback reports a loss.
+/// The C row-word codec agrees with the ebpf-common codec on every
+/// golden vector: encodings match, validity matches, emptiness
+/// matches. Pins the two sides to each other, not to prose.
 #[test]
-fn loader_gate_harness_retained_fallback_interleave() {
-    drive_gate_hook(
-        "retained-fallback-interleave",
-        &[
-            "ASSERT interleave_gauge_shows_drop",
-            "ASSERT interleave_peak_understates",
-            "ASSERT interleave_fallback_reports_loss",
-            "ASSERT interleave_no_further_loss",
-        ],
+fn loader_gate_row_word_codec_matches_rust() {
+    use p11scope_ebpf_common::{LoaderGateCode, loader_gate_decode, loader_gate_encode};
+    let (work, binary) = compile_harness("loader_gate_harness.c", "gate", "codec-golden");
+    let run = std::process::Command::new(&binary)
+        .arg("codec-golden")
+        .output()
+        .expect("run codec-golden scenario");
+    let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
+    assert!(
+        run.status.success(),
+        "codec-golden must pass:\n{stdout}\n{}",
+        String::from_utf8_lossy(&run.stderr)
     );
+    assert!(
+        stdout.contains("SCENARIO codec-golden PASS"),
+        "codec-golden must print PASS:\n{stdout}"
+    );
+    let mut encodes = 0u32;
+    let mut valids = 0u32;
+    let mut empties = 0u32;
+    for line in stdout.lines() {
+        if let Some(rest) = line.strip_prefix("ENCODE ") {
+            let fields: Vec<u64> = rest
+                .split_whitespace()
+                .map(|f| f.parse().expect("u64 field"))
+                .collect();
+            assert_eq!(fields.len(), 3, "ENCODE line shape: {line}");
+            let generation = u32::try_from(fields[0]).expect("u32 generation");
+            let code = u32::try_from(fields[1]).expect("u32 code");
+            let rust = loader_gate_encode(
+                generation,
+                LoaderGateCode::from_raw(code).expect("known code"),
+            );
+            assert_eq!(rust, fields[2], "C and Rust encode {generation}:{code}");
+            encodes += 1;
+        } else if let Some(rest) = line.strip_prefix("VALID ") {
+            let fields: Vec<u64> = rest
+                .split_whitespace()
+                .map(|f| f.parse().expect("u64 field"))
+                .collect();
+            assert_eq!(fields.len(), 2, "VALID line shape: {line}");
+            assert_eq!(
+                loader_gate_decode(fields[0]).is_ok(),
+                fields[1] == 1,
+                "C and Rust validity of {:#018x}",
+                fields[0]
+            );
+            valids += 1;
+        } else if let Some(rest) = line.strip_prefix("EMPTY ") {
+            let fields: Vec<u64> = rest
+                .split_whitespace()
+                .map(|f| f.parse().expect("u64 field"))
+                .collect();
+            assert_eq!(fields.len(), 2, "EMPTY line shape: {line}");
+            let code = fields[0] as u32;
+            assert_eq!(
+                code == LoaderGateCode::Virgin.raw() || code == LoaderGateCode::Burned.raw(),
+                fields[1] == 1,
+                "C and Rust emptiness of {:#018x}",
+                fields[0]
+            );
+            empties += 1;
+        }
+    }
+    assert_eq!(
+        (encodes, valids, empties),
+        (9, 14, 14),
+        "golden line counts"
+    );
+    let _ = std::fs::remove_dir_all(&work);
 }
 
 /// Bank-qualified identity: A holds its identity while B reissues
@@ -905,6 +1038,206 @@ fn loader_gate_unit_compiles_to_bpf_bitcode() {
         );
     }
     assert_loader_producer_size_tripwire(temporary.path());
+    assert_loader_gate_atomic_shape(temporary.path());
+}
+
+/// Split disassembled bitcode into (function, body) pairs: SSA names
+/// repeat across functions, so every use-check below stays inside one
+/// body.
+fn split_llvm_functions(disassembly: &str) -> Vec<(String, String)> {
+    let mut functions = Vec::new();
+    let mut current: Option<(String, Vec<String>)> = None;
+    for line in disassembly.lines() {
+        if line.starts_with("define ") {
+            let name = line
+                .split('@')
+                .nth(1)
+                .and_then(|rest| rest.split('(').next())
+                .expect("define names a function")
+                .to_owned();
+            current = Some((name, vec![line.to_owned()]));
+        } else if let Some((_, body)) = current.as_mut() {
+            body.push(line.to_owned());
+            if line == "}" {
+                let (name, body) = current.take().expect("open function");
+                functions.push((name, body.join("\n")));
+            }
+        }
+    }
+    functions
+}
+
+/// Count the boundary-delimited occurrences of one SSA name in a body:
+/// `%29` must not match inside `%129`.
+fn ssa_uses(body: &str, name: &str) -> usize {
+    fn is_ident(char: char) -> bool {
+        char.is_ascii_alphanumeric() || matches!(char, '_' | '.' | '$' | '-')
+    }
+    let mut count = 0usize;
+    let mut rest = body;
+    while let Some(pos) = rest.find(name) {
+        let before = rest[..pos].chars().next_back();
+        let after = rest[pos + name.len()..].chars().next();
+        if before.is_none_or(|char| !is_ident(char)) && after.is_none_or(|char| !is_ident(char)) {
+            count += 1;
+        }
+        rest = &rest[pos + name.len()..];
+    }
+    count
+}
+
+/// V2 atomic-shape check on the compiled BPF bitcode (the scrub
+/// suite's object half): gate memory is mutated only by cmpxchg and
+/// by result-unused atomicrmw-add (a discarded result is what lets
+/// LLVM emit the non-fetch STX form stop_gate.h requires), and the
+/// userspace acknowledgement map is loaded but never stored or
+/// mutated by BPF.
+fn assert_loader_gate_atomic_shape(bitcode_dir: &Path) {
+    let bitcode = bitcode_dir.join("loader_gate-loader-gate.bc");
+    let disassembly = std::process::Command::new("llvm-dis-18")
+        .arg(&bitcode)
+        .arg("-o")
+        .arg("-")
+        .output()
+        .expect("disassemble gate bitcode for the shape check");
+    assert!(
+        disassembly.status.success(),
+        "gate shape disassembly: {}",
+        String::from_utf8_lossy(&disassembly.stderr)
+    );
+    let text = String::from_utf8(disassembly.stdout).expect("llvm disassembly is utf-8");
+    let functions = split_llvm_functions(&text);
+    for entry in [
+        "p11_loader_gate_admit",
+        "p11_loader_gate_lookup",
+        "p11_loader_gate_note_producer_end",
+        "p11_loader_gate_cutover",
+        "p11_loader_gate_ack",
+        "p11_loader_gate_cutover_latched",
+        "p11_loader_gate_hit",
+    ] {
+        assert!(
+            functions.iter().any(|(name, _)| name == entry),
+            "gate entry {entry} must be present"
+        );
+    }
+    // Closed atomic set: every atomicrmw is an add with a discarded
+    // result; no other atomic mnemonic appears.
+    let mut adds = 0u32;
+    for (name, body) in &functions {
+        for line in body.lines() {
+            let trimmed = line.trim();
+            if trimmed.contains("atomicrmw") {
+                let (_, rest) = trimmed
+                    .split_once(" = atomicrmw ")
+                    .expect("atomicrmw defines a result");
+                let op = rest.split_whitespace().next().expect("atomicrmw op");
+                assert_eq!(op, "add", "{name}: atomicrmw must be add: {trimmed}");
+                let result = trimmed
+                    .split_once(" = atomicrmw ")
+                    .expect("atomicrmw result")
+                    .0;
+                assert_eq!(
+                    ssa_uses(body, result),
+                    1,
+                    "{name}: atomicrmw result {result} must be discarded"
+                );
+                adds += 1;
+            }
+            if trimmed.contains("cmpxchg") {
+                assert!(
+                    trimmed.contains("= cmpxchg ptr "),
+                    "{name}: unexpected cmpxchg shape: {trimmed}"
+                );
+            }
+        }
+    }
+    assert!(adds > 0, "the scan observes atomicrmw-add sites");
+    // Every mutating entry carries its compare-and-swap: hit, admit,
+    // retire, ack and cutover (lookup and the latch read only).
+    for entry in [
+        "p11_loader_gate_hit",
+        "p11_loader_gate_admit",
+        "p11_loader_gate_note_producer_end",
+        "p11_loader_gate_ack",
+        "p11_loader_gate_cutover",
+    ] {
+        let body = functions
+            .iter()
+            .find(|(name, _)| name == entry)
+            .expect("entry present")
+            .1
+            .clone();
+        assert!(
+            body.contains("= cmpxchg "),
+            "{entry} must carry a compare-and-swap"
+        );
+    }
+    // Acknowledgement provenance: every BPF use of a LOADER_GATE_ACK
+    // cell address is a load. Lookups and pointer casts seed the
+    // tainted set in SSA order; any store or atomic through it fails.
+    let mut roots = 0u32;
+    let mut loads = 0u32;
+    let mut stores = 0u32;
+    let mut atomics = 0u32;
+    for (_, body) in &functions {
+        let mut tainted: Vec<String> = Vec::new();
+        for line in body.lines() {
+            let trimmed = line.trim();
+            if trimmed.contains("call ") && trimmed.contains("@LOADER_GATE_ACK") {
+                let result = trimmed
+                    .split_once(" = call ")
+                    .expect("lookup call defines a result")
+                    .0;
+                tainted.push(result.to_owned());
+                roots += 1;
+                continue;
+            }
+            if let Some((result, rhs)) = trimmed.split_once(" = ")
+                && [
+                    "bitcast ",
+                    "getelementptr ",
+                    "inttoptr ",
+                    "ptrtoint ",
+                    "addrspacecast ",
+                ]
+                .iter()
+                .any(|cast| rhs.starts_with(cast))
+                && tainted.iter().any(|name| ssa_uses(trimmed, name) > 0)
+            {
+                tainted.push(result.to_owned());
+                continue;
+            }
+            if !trimmed.contains(", ptr %") {
+                continue;
+            }
+            let pointer = trimmed
+                .rsplit(", ptr %")
+                .next()
+                .expect("pointer operand")
+                .split([',', ' '])
+                .next()
+                .expect("pointer name");
+            let pointer = format!("%{pointer}");
+            if !tainted.iter().any(|name| name == &pointer) {
+                continue;
+            }
+            if trimmed.contains("= load ") {
+                loads += 1;
+            } else if trimmed.contains("store ") {
+                stores += 1;
+            } else if trimmed.contains("atomicrmw") || trimmed.contains("cmpxchg") {
+                atomics += 1;
+            }
+        }
+    }
+    assert!(roots > 0, "the scan observes acknowledgement lookups");
+    assert_eq!(
+        loads, roots,
+        "every acknowledgement lookup feeds exactly its volatile read"
+    );
+    assert_eq!(stores, 0, "BPF never stores the acknowledgement map");
+    assert_eq!(atomics, 0, "BPF never mutates the acknowledgement map");
 }
 
 /// Count LLVM instructions in one named function of disassembled
@@ -1057,6 +1390,10 @@ fn brace_matched_body(text: &str) -> String {
 /// baseline sits above the pre-fix sum. Do not raise this bound to
 /// quiet the test: a breach means a touched function grew; shrink the
 /// growth or re-baseline with a stated reason.
+/// The v2 row protocol deleted `p11_loader_gate_row_generation`, so
+/// the touched set drops it here; the total falls with it. The
+/// downward re-baseline to the measured v2 total lands with the
+/// verifier-budget commit.
 fn assert_loader_producer_size_tripwire(bitcode_dir: &Path) {
     const BASELINE_TOTAL: u64 = 9039;
     const BOUND: u64 = 9491; // ceil(9039 x 1.05): the >=5% headroom rule
@@ -1070,7 +1407,6 @@ fn assert_loader_producer_size_tripwire(bitcode_dir: &Path) {
             "loader_gate",
             &[
                 "p11_loader_gate_ack",
-                "p11_loader_gate_row_generation",
                 "p11_loader_gate_cutover_latched",
                 "p11_loader_gate_admit",
                 "p11_loader_gate_note_producer_end",

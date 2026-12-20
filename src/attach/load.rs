@@ -219,7 +219,7 @@ pub(super) fn identity_gate_required(is_counter_object: bool) -> bool {
 /// Exact metadata for every map a gate-1 Detailed object adds, read from
 /// the built object (BTF DATASEC plus the Rust `maps` section). Counter
 /// and inventory objects never carry these; a gate-0 build refuses them.
-pub(super) const GATE_IDENTITY_MAPS: [(&str, ExactMapMetadata); 5] = [
+pub(super) const GATE_IDENTITY_MAPS: [(&str, ExactMapMetadata); 6] = [
     (
         "TASK_COOKIE_B",
         map_metadata(MapType::TaskStorage, 4, 8, 0, 1),
@@ -229,8 +229,12 @@ pub(super) const GATE_IDENTITY_MAPS: [(&str, ExactMapMetadata); 5] = [
         "IMAGE_BANK_SELECT",
         map_metadata(MapType::Array, 4, 96, 1, 0),
     ),
-    ("LOADER_GATE", map_metadata(MapType::Array, 4, 32, 256, 0)),
-    ("LOADER_GATE_CTL", map_metadata(MapType::Array, 4, 72, 1, 0)),
+    ("LOADER_GATE", map_metadata(MapType::Array, 4, 8, 256, 0)),
+    ("LOADER_GATE_CTL", map_metadata(MapType::Array, 4, 96, 1, 0)),
+    (
+        "LOADER_GATE_ACK",
+        map_metadata(MapType::Array, 4, 8, 256, BPF_F_MMAPABLE),
+    ),
 ];
 
 pub(super) fn validate_identity_inventory<'a>(
@@ -302,7 +306,7 @@ pub(super) fn identity_map_data<'a>(name: &str, map: &'a Map) -> Result<&'a aya:
         ) => data,
         (
             "COOKIE_CTL" | "OWNER_CTL" | "ROOT_CTL" | "COOKIE_CTL_B" | "IMAGE_BANK_SELECT"
-            | "LOADER_GATE" | "LOADER_GATE_CTL",
+            | "LOADER_GATE" | "LOADER_GATE_CTL" | "LOADER_GATE_ACK",
             Map::Array(data),
         ) => data,
         _ => bail!("unexpected {name} identity map variant"),

@@ -106,8 +106,9 @@ unsigned char EVIDENCE_START;
 #endif
 #if defined(P11SCOPE_LOADER_GATE) && !defined(P11SCOPE_INVENTORY_ONLY)
 /* Map identities for the loader gate (extern in its TU). */
-unsigned char LOADER_GATE, LOADER_GATE_CTL;
+unsigned char LOADER_GATE, LOADER_GATE_CTL, LOADER_GATE_ACK;
 static struct loader_gate_row gate_rows[LOADER_GATE_SLOTS];
+static u64 gate_ack[LOADER_GATE_SLOTS];
 static struct loader_gate_control gate_ctl;
 static int gate_ctl_present = 1;
 #endif
@@ -277,6 +278,11 @@ static void *lookup(void *map, const void *key)
         u32 slot;
         memcpy(&slot, key, sizeof(slot));
         return slot < LOADER_GATE_SLOTS ? &gate_rows[slot] : NULL;
+    }
+    if (map == &LOADER_GATE_ACK) {
+        u32 slot;
+        memcpy(&slot, key, sizeof(slot));
+        return slot < LOADER_GATE_SLOTS ? &gate_ack[slot] : NULL;
     }
 #endif
 #ifdef P11SCOPE_BANK_TIMING_SUITES
@@ -510,8 +516,10 @@ static void reset(void)
     find_loop = controlled_find_loop;
 #if defined(P11SCOPE_LOADER_GATE) && !defined(P11SCOPE_INVENTORY_ONLY)
     memset(gate_rows, 0, sizeof(gate_rows));
+    memset(gate_ack, 0, sizeof(gate_ack));
     memset(&gate_ctl, 0, sizeof(gate_ctl));
     gate_ctl.limit = LOADER_GATE_SLOTS;
+    gate_ctl.format = LOADER_GATE_ROW_FORMAT;
     gate_ctl_present = 1;
     loader_gate_map_lookup = lookup;
 #endif
@@ -3327,6 +3335,7 @@ int main(void)
 #else
 #if defined(P11SCOPE_LOADER_GATE) && !defined(P11SCOPE_INVENTORY_ONLY)
 #define LOADER_TOKEN(gen, slot) ((((u64)(gen)) << 8) | (u64)(slot))
+#define GATE_WORD(gen, code) ((((u64)(gen)) << 32) | (u64)(code))
 
 /* T-L2 healthy twin: a real START retires through the combined removal and
  * the gate records the owned END disposition. */
@@ -3341,8 +3350,7 @@ static void loader_retirement_return_end(void)
     assert(p11_owner_start_remove_loader(&key, 1, P11_OWNER_START_REASON_RETURN,
                                          cookie) == 0);
     assert(!row(&START, &key) && !ctl.outstanding);
-    assert(gate_rows[11].state == LOADER_GATE_RETIRED);
-    assert(gate_rows[11].disposition == LOADER_GATE_DISP_END);
+    assert(gate_rows[11].word == GATE_WORD(1, LOADER_GATE_RETIRED_END));
     assert(p11_loader_gate_lookup(cookie) == -1);
     /* The retired lookup above is the one counted refusal. */
     assert(gate_ctl.retired == 1 && gate_ctl.refusals == 1);
@@ -3362,10 +3370,9 @@ static void loader_retirement_collision_no_end(void)
     assert(!p11_owner_start_insert(&key, value));
     assert(p11_owner_start_insert(&key, value));
     assert(!row(&START, &key) && !ctl.outstanding);
-    assert(gate_rows[12].state == LOADER_GATE_ARMED);
+    assert(gate_rows[12].word == GATE_WORD(1, LOADER_GATE_ARMED));
     assert(p11_loader_gate_note_producer_end(cookie, P11_OWNER_START_REASON_COLLISION) == 0);
-    assert(gate_rows[12].state == LOADER_GATE_RETIRED);
-    assert(gate_rows[12].disposition == LOADER_GATE_DISP_NO_END);
+    assert(gate_rows[12].word == GATE_WORD(1, LOADER_GATE_RETIRED_NO_END));
     assert(p11_loader_gate_lookup(cookie) == -1);
     puts("SCENARIO loader_retirement_collision_no_end PASS");
 }
@@ -3384,10 +3391,9 @@ static void loader_retirement_exec_exit_abandon(void)
     assert(!p11_owner_start_insert(&key, value));
     assert(p11_owner_cleanup() == P11_OWNER_CLEANUP_ABANDONED_START);
     assert(!row(&START, &key) && !ctl.outstanding);
-    assert(gate_rows[13].state == LOADER_GATE_ARMED);
+    assert(gate_rows[13].word == GATE_WORD(1, LOADER_GATE_ARMED));
     assert(p11_loader_gate_note_producer_end(cookie, P11_OWNER_START_REASON_EXEC_EXIT) == 0);
-    assert(gate_rows[13].state == LOADER_GATE_RETIRED);
-    assert(gate_rows[13].disposition == LOADER_GATE_DISP_ABANDON);
+    assert(gate_rows[13].word == GATE_WORD(1, LOADER_GATE_RETIRED_ABANDON));
     puts("SCENARIO loader_retirement_exec_exit_abandon PASS");
 }
 
@@ -3404,7 +3410,7 @@ static void loader_retirement_failures(void)
     fail_create = 1;
     assert(p11_owner_start_insert(&key, value));
     assert(!row(&START, &key));
-    assert(gate_rows[14].state == LOADER_GATE_ARMED);
+    assert(gate_rows[14].word == GATE_WORD(1, LOADER_GATE_ARMED));
     assert(gate_ctl.retired == 0 && gate_ctl.refusals == 0);
     fail_create = 0;
     assert(!p11_owner_start_insert(&key, value));
@@ -3413,7 +3419,7 @@ static void loader_retirement_failures(void)
                                          cookie) != 0);
     assert(row(&START, &key) && ctl.outstanding == 1);
     assert(ctl.poison & OWNER_STATE_DELETE_FAILED);
-    assert(gate_rows[14].state == LOADER_GATE_ARMED);
+    assert(gate_rows[14].word == GATE_WORD(1, LOADER_GATE_ARMED));
     assert(gate_ctl.retired == 0 && gate_ctl.refusals == 0);
     fail_start_delete = 0;
     /* Poison is terminal, so recovery is a fresh cycle, not a same-row
@@ -3424,7 +3430,7 @@ static void loader_retirement_failures(void)
     assert(!p11_owner_start_insert(&key, value));
     assert(p11_owner_start_remove_loader(&key, 1, P11_OWNER_START_REASON_RETURN,
                                          cookie) == 0);
-    assert(gate_rows[14].disposition == LOADER_GATE_DISP_END);
+    assert(gate_rows[14].word == GATE_WORD(1, LOADER_GATE_RETIRED_END));
     assert(p11_owner_start_remove_loader(&key, 0, P11_OWNER_START_REASON_RETURN,
                                          cookie) == -2);
     assert(gate_ctl.refusals == 0);
@@ -3467,13 +3473,12 @@ static void loader_retirement_stale_cookie(void)
     assert(p11_owner_start_remove_loader(&key, 1, P11_OWNER_START_REASON_RETURN,
                                          stale) == -3);
     assert(!row(&START, &key) && !ctl.outstanding);
-    assert(gate_rows[20].state == LOADER_GATE_ARMED);
-    assert(gate_rows[20].disposition == LOADER_GATE_DISP_NONE);
+    assert(gate_rows[20].word == GATE_WORD(1, LOADER_GATE_ARMED));
     assert(gate_ctl.retired == 0 && gate_ctl.refusals == 1);
     /* The lost disposition cannot be recovered by retry: START is gone. */
     assert(p11_owner_start_remove_loader(&key, 1, P11_OWNER_START_REASON_RETURN,
                                          cookie) == -1);
-    assert(gate_rows[20].state == LOADER_GATE_ARMED);
+    assert(gate_rows[20].word == GATE_WORD(1, LOADER_GATE_ARMED));
     assert(gate_ctl.refusals == 1);
     /* An unknown reason owns no disposition: START still retires, the gate
      * still refuses, and the contract still reports -3. */
@@ -3483,7 +3488,7 @@ static void loader_retirement_stale_cookie(void)
     assert(!p11_owner_start_insert(&key, value));
     assert(p11_owner_start_remove_loader(&key, 1, 99, cookie) == -3);
     assert(!row(&START, &key) && !ctl.outstanding);
-    assert(gate_rows[20].state == LOADER_GATE_ARMED);
+    assert(gate_rows[20].word == GATE_WORD(1, LOADER_GATE_ARMED));
     assert(gate_ctl.retired == 0 && gate_ctl.refusals == 1);
     /* A NULL key refuses before any map access, like the sibling. */
     assert(p11_owner_start_remove_loader(NULL, 1, P11_OWNER_START_REASON_RETURN,
@@ -3514,8 +3519,7 @@ static void loader_retirement_side_fault(void)
     assert(ctl.poison & OWNER_OBJECT_MISMATCH);
     /* The fault dominates the return, but the good cookie still recorded
      * its disposition: reconcile by lookup, not by retry. */
-    assert(gate_rows[21].state == LOADER_GATE_RETIRED);
-    assert(gate_rows[21].disposition == LOADER_GATE_DISP_END);
+    assert(gate_rows[21].word == GATE_WORD(1, LOADER_GATE_RETIRED_END));
     assert(gate_ctl.retired == 1 && gate_ctl.refusals == 0);
     assert(p11_loader_gate_lookup(cookie) == -1);
     puts("SCENARIO loader_retirement_side_fault PASS");
@@ -3540,14 +3544,12 @@ static void loader_retirement_fault_plus_stale(void)
     assert(!row(&START, &key) && !row(&OBJECT_START, &key));
     assert(!ctl.outstanding);
     assert(ctl.poison & OWNER_OBJECT_MISMATCH);
-    assert(gate_rows[22].state == LOADER_GATE_ARMED);
-    assert(gate_rows[22].disposition == LOADER_GATE_DISP_NONE);
+    assert(gate_rows[22].word == GATE_WORD(1, LOADER_GATE_ARMED));
     assert(gate_ctl.retired == 0 && gate_ctl.refusals == 1);
     /* Reconcile through the gate: the ARMED row re-reports directly. */
     assert(p11_loader_gate_note_producer_end(LOADER_TOKEN(1, 22),
                                              P11_OWNER_START_REASON_RETURN) == 0);
-    assert(gate_rows[22].state == LOADER_GATE_RETIRED);
-    assert(gate_rows[22].disposition == LOADER_GATE_DISP_END);
+    assert(gate_rows[22].word == GATE_WORD(1, LOADER_GATE_RETIRED_END));
     puts("SCENARIO loader_retirement_fault_plus_stale PASS");
 }
 
@@ -3564,8 +3566,7 @@ static void loader_retirement_collision_exec_exit(void)
     assert(p11_owner_start_remove_loader(&key, 1, P11_OWNER_START_REASON_COLLISION,
                                          cookie) == 0);
     assert(!row(&START, &key) && !ctl.outstanding && !ctl.poison);
-    assert(gate_rows[23].state == LOADER_GATE_RETIRED);
-    assert(gate_rows[23].disposition == LOADER_GATE_DISP_NO_END);
+    assert(gate_rows[23].word == GATE_WORD(1, LOADER_GATE_RETIRED_NO_END));
     reset();
     key.slot = 14;
     cookie = LOADER_TOKEN(1, 24);
@@ -3575,8 +3576,7 @@ static void loader_retirement_collision_exec_exit(void)
     assert(p11_owner_start_remove_loader(&key, 1, P11_OWNER_START_REASON_EXEC_EXIT,
                                          cookie) == 0);
     assert(!row(&START, &key) && !ctl.outstanding && !ctl.poison);
-    assert(gate_rows[24].state == LOADER_GATE_RETIRED);
-    assert(gate_rows[24].disposition == LOADER_GATE_DISP_ABANDON);
+    assert(gate_rows[24].word == GATE_WORD(1, LOADER_GATE_RETIRED_ABANDON));
     puts("SCENARIO loader_retirement_collision_exec_exit PASS");
 }
 #endif

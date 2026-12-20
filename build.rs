@@ -1155,6 +1155,8 @@ fn build_variant_with_proof(
             append_flag("link-arg=--export=LOADER_GATE");
             append_flag("-C");
             append_flag("link-arg=--export=LOADER_GATE_CTL");
+            append_flag("-C");
+            append_flag("link-arg=--export=LOADER_GATE_ACK");
         }
         append_flag("-C");
         append_flag("link-arg=--export=STOP_GATE");

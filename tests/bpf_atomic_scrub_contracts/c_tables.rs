@@ -52,9 +52,14 @@ pub(crate) const STORE_MACROS: &[(&str, usize, usize)] = &[
     ("PW_READ", 0, 1),
 ];
 /// Macros that expand to the shared atomic path.
-pub(crate) const SINK_MACROS: &[&str] = &["IMAGE_SAT_CAS", "GATE_SAT_CAS"];
+pub(crate) const SINK_MACROS: &[&str] = &["IMAGE_SAT_CAS", "GATE_CAS"];
 /// Read-only macros over map cells.
-pub(crate) const READ_MACROS: &[&str] = &["IMG_READ", "INST_MARKER_EXEC_ID"];
+pub(crate) const READ_MACROS: &[&str] = &[
+    "IMG_READ",
+    "INST_MARKER_EXEC_ID",
+    "GATE_LOAD",
+    "GATE_COUNT_LOAD",
+];
 /// Type introducers for declaration recognition (plus `struct`/`union`/
 /// `enum` tags and per-file typedef names harvested mechanically).
 pub(crate) const TYPE_KEYWORDS: &[&str] = &[

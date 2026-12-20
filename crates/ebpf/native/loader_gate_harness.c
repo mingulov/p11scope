@@ -1,31 +1,30 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
-/* T-L2/T-L2c host harness: executes the real loader_gate.c with stub map
- * storage and drives producer-shaped admit/lookup/retire/cutover scenarios.
- * Only the map helpers are stubbed; there is no second gate algorithm. */
+/* T-L2/T-L2c host harness, single-word row protocol (v2): executes the
+ * real loader_gate.c with stub map storage and drives producer-shaped
+ * admit/lookup/retire/acknowledge/cutover scenarios. Only the map
+ * helpers are stubbed; there is no second gate algorithm. Under
+ * GATE_HOST_CAS_HOOK the gate calls back into gate_yield before every
+ * shared access, and the harness implements hold-at-(site, occurrence)
+ * requests for deterministic interleavings plus the monotonic-word
+ * check on every attempted transition. */
 #include "loader_gate.h"
-/* Weak so the pre-implementation scenarios fail at the actual missing
- * acknowledgement assertion, without a link error masquerading as
- * runtime RED (same trick as the ticket fixture). The declarations
- * precede the implementation include, like the ticket fixture. */
-extern long p11_loader_gate_ack(u64 cookie) __attribute__((weak));
-extern long p11_loader_gate_row_generation(u32 slot, u64 *generation_out)
-    __attribute__((weak));
-extern long p11_loader_gate_cutover_latched(void) __attribute__((weak));
 #include "loader_gate.c"
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
-
 #ifdef GATE_HOST_CAS_HOOK
-extern int gate_cas_fail_all;
-extern int gate_fallback_interleave_drop;
+#include <time.h>
 #endif
 
-unsigned char LOADER_GATE, LOADER_GATE_CTL;
+unsigned char LOADER_GATE, LOADER_GATE_CTL, LOADER_GATE_ACK;
 static struct loader_gate_row gate_rows[LOADER_GATE_SLOTS];
+static u64 gate_ack[LOADER_GATE_SLOTS];
 static struct loader_gate_control gate_ctl;
 static int ctl_present = 1;
+static int ack_present = 1;
 
 static void *gate_lookup(void *map, const void *key)
 {
@@ -36,16 +35,32 @@ static void *gate_lookup(void *map, const void *key)
         memcpy(&slot, key, sizeof(slot));
         return slot < LOADER_GATE_SLOTS ? &gate_rows[slot] : (void *)0;
     }
+    if (map == &LOADER_GATE_ACK) {
+        u32 slot;
+        memcpy(&slot, key, sizeof(slot));
+        return slot < LOADER_GATE_SLOTS && ack_present ? &gate_ack[slot] : (void *)0;
+    }
     return (void *)0;
 }
 
 static void gate_reset(void)
 {
     memset(gate_rows, 0, sizeof(gate_rows));
+    memset(gate_ack, 0, sizeof(gate_ack));
     memset(&gate_ctl, 0, sizeof(gate_ctl));
     gate_ctl.limit = LOADER_GATE_SLOTS;
+    gate_ctl.format = LOADER_GATE_ROW_FORMAT;
     ctl_present = 1;
+    ack_present = 1;
     loader_gate_map_lookup = gate_lookup;
+}
+
+/* The T5 userspace acknowledgement store, modelled single-threaded in
+ * scenario setup: userspace alone writes the ACK map, after the T-L3
+ * acknowledgement completes and before the successor token issues. */
+static void user_ack(u32 slot, u64 generation)
+{
+    gate_ack[slot] = generation;
 }
 
 #define CHECK(cond, name) do { \
@@ -57,6 +72,92 @@ static void gate_reset(void)
 } while (0)
 
 #define TOKEN(gen, slot) ((((u64)(gen)) << 8) | (u64)(slot))
+#define WORD(gen, code) ((((u64)(gen)) << 32) | (u64)(code))
+
+#ifdef GATE_HOST_CAS_HOOK
+/* Current scenario for the monotonic-word failure line. Set by main
+ * before the run; read-only while threads run. */
+static const char *gate_scenario_current = "?";
+
+/* I2 hook check: every attempted T1-T4 transition strictly increases
+ * the word. A violation fails the scenario with a typed line. */
+void gate_cas_check(u64 old_word, u64 new_word)
+{
+    if (new_word > old_word)
+        return;
+    printf("SCENARIO %s FAIL i2_monotonic_word\n", gate_scenario_current);
+    printf("I2-VIOLATION old=%llu new=%llu\n", old_word, new_word);
+    fflush(stdout);
+    exit(1);
+}
+
+/* One armed hold: the occurrence-th arrival at the site parks until
+ * the main thread releases it; every other arrival passes through.
+ * All state under the lock; the parked thread waits on the cond. */
+static pthread_mutex_t gate_hold_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t gate_hold_cond = PTHREAD_COND_INITIALIZER;
+static int gate_hold_armed;
+static enum gate_site gate_hold_site;
+static unsigned gate_hold_occurrence;
+static unsigned gate_hold_arrivals;
+static int gate_hold_held;
+static int gate_hold_release;
+
+void gate_yield(enum gate_site site)
+{
+    pthread_mutex_lock(&gate_hold_lock);
+    if (gate_hold_armed && site == gate_hold_site && !gate_hold_held) {
+        gate_hold_arrivals++;
+        if (gate_hold_arrivals == gate_hold_occurrence) {
+            gate_hold_held = 1;
+            pthread_cond_signal(&gate_hold_cond);
+            while (!gate_hold_release)
+                pthread_cond_wait(&gate_hold_cond, &gate_hold_lock);
+            gate_hold_held = 0;
+        }
+    }
+    pthread_mutex_unlock(&gate_hold_lock);
+}
+
+/* Armed by the hold scenarios; unused until they land. */
+__attribute__((unused)) static void gate_arm_hold(enum gate_site site, unsigned occurrence)
+{
+    pthread_mutex_lock(&gate_hold_lock);
+    gate_hold_armed = 1;
+    gate_hold_site = site;
+    gate_hold_occurrence = occurrence;
+    gate_hold_arrivals = 0;
+    gate_hold_held = 0;
+    gate_hold_release = 0;
+    pthread_mutex_unlock(&gate_hold_lock);
+}
+
+/* Wait for the parked thread, 0 held. The bounded wait fails closed:
+ * a hold nothing reaches is a scenario bug, never a hang. */
+__attribute__((unused)) static int gate_wait_held(void)
+{
+    struct timespec deadline;
+    int rc = 0;
+
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += 10;
+    pthread_mutex_lock(&gate_hold_lock);
+    while (!gate_hold_held && rc == 0)
+        rc = pthread_cond_timedwait(&gate_hold_cond, &gate_hold_lock, &deadline);
+    rc = gate_hold_held ? 0 : 1;
+    pthread_mutex_unlock(&gate_hold_lock);
+    return rc;
+}
+
+__attribute__((unused)) static void gate_release_hold(void)
+{
+    pthread_mutex_lock(&gate_hold_lock);
+    gate_hold_release = 1;
+    gate_hold_armed = 0;
+    pthread_cond_signal(&gate_hold_cond);
+    pthread_mutex_unlock(&gate_hold_lock);
+}
+#endif
 
 /* Healthy twin: a generation-1 adapter token admits and resolves. */
 static int admit_lookup_healthy(const char *scenario)
@@ -64,10 +165,10 @@ static int admit_lookup_healthy(const char *scenario)
     gate_reset();
     CHECK(p11_loader_gate_admit(5, 1) == 0, "admit_slot5_gen1_zero");
     CHECK(p11_loader_gate_lookup(TOKEN(1, 5)) == 5, "lookup_token_resolves_slot5");
-    CHECK(gate_rows[5].state == LOADER_GATE_ARMED, "row5_armed");
-    CHECK(gate_rows[5].generation == 1, "row5_generation1");
+    CHECK(gate_rows[5].word == WORD(1, LOADER_GATE_ARMED), "row5_armed");
     CHECK(gate_ctl.admitted == 1, "admitted_counted_once");
     CHECK(gate_ctl.refusals == 0, "no_refusals");
+    CHECK(gate_ctl.corrupt == 0 && gate_ctl.undecided == 0, "no_diag_cells");
     return 0;
 }
 
@@ -88,7 +189,7 @@ static int refuse_twins(const char *scenario)
     CHECK(p11_loader_gate_lookup(0x10000000000ULL) == -1, "over_40_bits_refuses");
     CHECK(p11_loader_gate_lookup(0xffffffffffffffffULL) == -1, "u64max_refuses");
     CHECK(p11_loader_gate_lookup(0xffffffffffULL) == -1, "unadmitted_widest_refuses");
-    CHECK(gate_rows[7].state == LOADER_GATE_ARMED, "live_row_stays_armed");
+    CHECK(gate_rows[7].word == WORD(2, LOADER_GATE_ARMED), "live_row_stays_armed");
     CHECK(gate_ctl.refusals == 9, "nine_refusals_counted");
     return 0;
 }
@@ -157,13 +258,14 @@ static int old_delta1_gen3_resolves(const char *scenario)
     return 0;
 }
 
-/* Every START-removal reason retires with its owned disposition, and no
+/* Every START-removal reason retires with its owned end report, and no
  * token or map identity recycles before acknowledgement. */
 static int retire_no_recycle(const char *scenario)
 {
     static const u32 reasons[3] = { 0, 1, 6 };
-    static const u32 disps[3] = {
-        LOADER_GATE_DISP_END, LOADER_GATE_DISP_NO_END, LOADER_GATE_DISP_ABANDON
+    static const u32 codes[3] = {
+        LOADER_GATE_RETIRED_END, LOADER_GATE_RETIRED_NO_END,
+        LOADER_GATE_RETIRED_ABANDON
     };
     unsigned i;
 
@@ -175,8 +277,7 @@ static int retire_no_recycle(const char *scenario)
         CHECK(p11_loader_gate_admit(slot, 1) == 0, "retire_admit_zero");
         CHECK(p11_loader_gate_note_producer_end(cookie, reasons[i]) == 0,
               "retire_report_zero");
-        CHECK(gate_rows[slot].state == LOADER_GATE_RETIRED, "row_retired");
-        CHECK(gate_rows[slot].disposition == disps[i], "disposition_owned");
+        CHECK(gate_rows[slot].word == WORD(1, codes[i]), "row_retired_owned");
         CHECK(p11_loader_gate_lookup(cookie) == -1, "retired_lookup_refuses");
         CHECK(p11_loader_gate_admit(slot, 1) == -1, "same_gen_no_recycle");
         CHECK(p11_loader_gate_admit(slot, 2) == -1, "next_gen_no_recycle");
@@ -191,29 +292,21 @@ static int reason_map(const char *scenario)
 {
     gate_reset();
     CHECK(p11_loader_gate_cutover() == 0, "cutover_zero");
-    CHECK(p11_loader_gate_disposition_for_reason(0) == LOADER_GATE_DISP_END,
-          "return_maps_end");
-    CHECK(p11_loader_gate_disposition_for_reason(1) == LOADER_GATE_DISP_NO_END,
-          "collision_maps_no_end");
-    CHECK(p11_loader_gate_disposition_for_reason(6) == LOADER_GATE_DISP_ABANDON,
-          "exec_exit_maps_abandon");
-    CHECK(p11_loader_gate_disposition_for_reason(2) == LOADER_GATE_DISP_NONE,
-          "reason2_maps_none");
-    CHECK(p11_loader_gate_disposition_for_reason(5) == LOADER_GATE_DISP_NONE,
-          "reason5_maps_none");
-    CHECK(p11_loader_gate_disposition_for_reason(7) == LOADER_GATE_DISP_NONE,
-          "reason7_maps_none");
-    CHECK(p11_loader_gate_disposition_for_reason(99) == LOADER_GATE_DISP_NONE,
-          "reason99_maps_none");
+    CHECK(p11_loader_gate_end_report_for_reason(0) == 1, "return_maps_end");
+    CHECK(p11_loader_gate_end_report_for_reason(1) == 2, "collision_maps_no_end");
+    CHECK(p11_loader_gate_end_report_for_reason(6) == 3, "exec_exit_maps_abandon");
+    CHECK(p11_loader_gate_end_report_for_reason(2) == 0, "reason2_maps_none");
+    CHECK(p11_loader_gate_end_report_for_reason(5) == 0, "reason5_maps_none");
+    CHECK(p11_loader_gate_end_report_for_reason(7) == 0, "reason7_maps_none");
+    CHECK(p11_loader_gate_end_report_for_reason(99) == 0, "reason99_maps_none");
     CHECK(p11_loader_gate_admit(4, 1) == 0, "admit_slot4_gen1_zero");
     CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 4), 99) == -1,
           "unknown_reason_refuses");
-    CHECK(gate_rows[4].state == LOADER_GATE_ARMED, "row_stays_armed");
-    CHECK(gate_rows[4].disposition == LOADER_GATE_DISP_NONE, "no_disposition");
+    CHECK(gate_rows[4].word == WORD(1, LOADER_GATE_ARMED), "row_stays_armed");
     CHECK(gate_ctl.retired == 0, "nothing_retired");
     CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 4), 0) == 0,
           "owned_end_after_refusal_zero");
-    CHECK(gate_rows[4].disposition == LOADER_GATE_DISP_END, "end_owned");
+    CHECK(gate_rows[4].word == WORD(1, LOADER_GATE_RETIRED_END), "end_owned");
     return 0;
 }
 
@@ -225,14 +318,14 @@ static int admit_without_producer_keeps_debt(const char *scenario)
     CHECK(p11_loader_gate_admit(9, 1) == 0, "admit_slot9_gen1_zero");
     CHECK(p11_loader_gate_lookup(TOKEN(1, 9)) == 9, "armed_resolves");
     CHECK(p11_loader_gate_admit(9, 1) == -2, "double_admit_untracked");
-    CHECK(gate_rows[9].state == LOADER_GATE_ARMED, "row_still_armed");
+    CHECK(gate_rows[9].word == WORD(1, LOADER_GATE_ARMED), "row_still_armed");
     CHECK(gate_ctl.admitted == 1, "admitted_once");
     CHECK(p11_loader_gate_cutover() == 0, "cutover_zero");
     CHECK(p11_loader_gate_lookup(TOKEN(1, 9)) == 9, "armed_past_cutover");
     return 0;
 }
 
-/* The cutover is a one-way latch; pre-cutover unknowns are untracked (-2),
+/* The cutover is a one-way latch; pre-cutover unknowns are uncounted (-2),
  * post-cutover unknowns are counted refusals (-1). */
 static int cutover_latch(const char *scenario)
 {
@@ -249,6 +342,49 @@ static int cutover_latch(const char *scenario)
     return 0;
 }
 
+/* Malformed control fails closed without touching rows: a zero limit,
+ * a wrong format, a missing control map and a missing acknowledgement
+ * map all refuse, and restoring the maps recovers. */
+static int bad_control(const char *scenario)
+{
+    gate_reset();
+    gate_ctl.limit = 0;
+    CHECK(p11_loader_gate_admit(2, 1) == -1, "bad_limit_admit_refuses");
+    CHECK(p11_loader_gate_lookup(TOKEN(1, 2)) == -1, "bad_limit_lookup_refuses");
+    CHECK(p11_loader_gate_cutover() == -1, "bad_limit_cutover_refuses");
+    CHECK(gate_rows[2].word == WORD(0, LOADER_GATE_VIRGIN), "row_untouched");
+    gate_ctl.limit = LOADER_GATE_SLOTS;
+    gate_ctl.format = 0;
+    CHECK(p11_loader_gate_admit(2, 1) == -1, "bad_format_admit_refuses");
+    CHECK(p11_loader_gate_hit(2, 1) == -1, "bad_format_hit_refuses");
+    CHECK(p11_loader_gate_ack(TOKEN(1, 2)) == -1, "bad_format_ack_refuses");
+    CHECK(p11_loader_gate_lookup(TOKEN(1, 2)) == -1, "bad_format_lookup_refuses");
+    CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 2), 0) == -1,
+          "bad_format_retire_refuses");
+    CHECK(p11_loader_gate_cutover() == -1, "bad_format_cutover_refuses");
+    CHECK(p11_loader_gate_cutover_latched() == -1, "bad_format_latch_refuses");
+    CHECK(gate_rows[2].word == WORD(0, LOADER_GATE_VIRGIN), "row_untouched_format");
+    gate_ctl.format = LOADER_GATE_ROW_FORMAT;
+    ctl_present = 0;
+    CHECK(p11_loader_gate_lookup(TOKEN(1, 2)) == -1, "missing_ctl_refuses");
+    CHECK(p11_loader_gate_cutover() == -1, "missing_ctl_cutover_refuses");
+    ctl_present = 1;
+    gate_reset();
+    CHECK(p11_loader_gate_cutover() == 0, "cutover_zero");
+    CHECK(p11_loader_gate_admit(2, 1) == 0, "ack_setup_admits");
+    CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 2), 0) == 0, "ack_setup_retires");
+    user_ack(2, 1);
+    ack_present = 0;
+    CHECK(p11_loader_gate_hit(2, 2) == -1, "missing_ack_hit_refuses");
+    CHECK(p11_loader_gate_ack(TOKEN(1, 2)) == -1, "missing_ack_ack_refuses");
+    CHECK(gate_rows[2].word == WORD(1, LOADER_GATE_RETIRED_END),
+          "missing_ack_row_untouched");
+    CHECK(gate_ctl.refusals == 2, "missing_ack_both_counted");
+    ack_present = 1;
+    CHECK(p11_loader_gate_hit(2, 2) == 2, "ack_restored_recovers");
+    return 0;
+}
+
 /* L4b loader cells: arms count admits, retained charges live and
  * retired-unacknowledged rows until the acknowledged reclaim (final
  * occupancy is arms minus reclaims), the peak is monotonic across
@@ -256,7 +392,6 @@ static int cutover_latch(const char *scenario)
 static int l4b_counters(const char *scenario)
 {
     gate_reset();
-    CHECK(&p11_loader_gate_ack, "ack_present");
     CHECK(p11_loader_gate_admit(0, 1) == 0, "admit_slot0");
     CHECK(p11_loader_gate_admit(1, 1) == 0, "admit_slot1");
     CHECK(p11_loader_gate_admit(2, 1) == 0, "admit_slot2");
@@ -267,10 +402,10 @@ static int l4b_counters(const char *scenario)
     CHECK(gate_ctl.retired == 1, "retired_counted");
     CHECK(gate_ctl.retained == 3, "retained_tracks_retire");
     CHECK(gate_ctl.retained_peak == 3, "peak_survives_retire");
-    gate_rows[0].acked = 1;
+    user_ack(0, 1);
     CHECK(p11_loader_gate_ack(TOKEN(1, 0)) == 0, "ack_slot0");
     CHECK(gate_ctl.reclaims == 1, "reclaims_counted");
-    CHECK(gate_rows[0].state == LOADER_GATE_EMPTY, "row_emptied");
+    CHECK(gate_rows[0].word == WORD(1, LOADER_GATE_BURNED), "row_burned");
     CHECK(p11_loader_gate_admit(0, 2) == 0, "successor_admits");
     CHECK(gate_ctl.retained == 3, "retained_tracks_readmit");
     CHECK(gate_ctl.retained_peak == 3, "peak_survives_cycles");
@@ -279,9 +414,9 @@ static int l4b_counters(const char *scenario)
     CHECK(p11_loader_gate_note_producer_end(TOKEN(2, 0), 0) == 0, "retire_slot0_gen2");
     CHECK(gate_ctl.retired == 4, "retired_counts_all");
     CHECK(gate_ctl.retained == 3, "retained_charges_unacked");
-    gate_rows[0].acked = 1;
-    gate_rows[1].acked = 1;
-    gate_rows[2].acked = 1;
+    user_ack(0, 2);
+    user_ack(1, 1);
+    user_ack(2, 1);
     CHECK(p11_loader_gate_ack(TOKEN(2, 0)) == 0, "ack_slot0_gen2");
     CHECK(p11_loader_gate_ack(TOKEN(1, 1)) == 0, "ack_slot1");
     CHECK(p11_loader_gate_ack(TOKEN(1, 2)) == 0, "ack_slot2");
@@ -291,58 +426,55 @@ static int l4b_counters(const char *scenario)
     return 0;
 }
 
-/* Every counting cell saturates at U64_MAX and never wraps; the
- * retained gauge floors at zero on a caller-fault retire. */
+/* Every counting cell saturates at the ceiling and never wraps; the
+ * verdict never depends on the count. The retained gauge drains
+ * exactly through acknowledge cycles. */
 static int counter_saturation(const char *scenario)
 {
     gate_reset();
-    CHECK(&p11_loader_gate_ack, "ack_present");
-    gate_ctl.admitted = ~0ULL - 1;
+    CHECK(GATE_COUNT_CEILING == ~0ULL - (1ULL << 32), "ceiling_pinned");
+    gate_ctl.admitted = GATE_COUNT_CEILING - 1;
     CHECK(p11_loader_gate_admit(0, 1) == 0, "admit_at_ceiling");
-    CHECK(gate_ctl.admitted == ~0ULL, "admitted_saturates");
+    CHECK(gate_ctl.admitted == GATE_COUNT_CEILING, "admitted_saturates");
     CHECK(p11_loader_gate_admit(1, 1) == 0, "admit_past_ceiling");
-    CHECK(gate_ctl.admitted == ~0ULL, "admitted_never_wraps");
-    gate_ctl.refusals = ~0ULL - 1;
+    CHECK(gate_ctl.admitted == GATE_COUNT_CEILING, "admitted_never_wraps");
+    gate_ctl.refusals = GATE_COUNT_CEILING - 1;
     CHECK(p11_loader_gate_cutover() == 0, "cutover_zero");
     CHECK(p11_loader_gate_lookup(TOKEN(9, 9)) == -1, "refuse_at_ceiling");
-    CHECK(gate_ctl.refusals == ~0ULL, "refusals_saturate");
+    CHECK(gate_ctl.refusals == GATE_COUNT_CEILING, "refusals_saturate");
     CHECK(p11_loader_gate_lookup(TOKEN(9, 9)) == -1, "refuse_past_ceiling");
-    CHECK(gate_ctl.refusals == ~0ULL, "refusals_never_wrap");
-    gate_ctl.retired = ~0ULL - 1;
+    CHECK(gate_ctl.refusals == GATE_COUNT_CEILING, "refusals_never_wrap");
+    gate_ctl.retired = GATE_COUNT_CEILING - 1;
     CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 0), 0) == 0, "retire_at_ceiling");
-    CHECK(gate_ctl.retired == ~0ULL, "retired_saturates");
+    CHECK(gate_ctl.retired == GATE_COUNT_CEILING, "retired_saturates");
     CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 1), 0) == 0, "retire_past_ceiling");
-    CHECK(gate_ctl.retired == ~0ULL, "retired_never_wraps");
-    gate_ctl.reclaims = ~0ULL - 1;
-    gate_rows[0].acked = 1;
+    CHECK(gate_ctl.retired == GATE_COUNT_CEILING, "retired_never_wraps");
+    gate_ctl.reclaims = GATE_COUNT_CEILING - 1;
+    user_ack(0, 1);
     CHECK(p11_loader_gate_ack(TOKEN(1, 0)) == 0, "ack_at_ceiling");
-    CHECK(gate_ctl.reclaims == ~0ULL, "reclaims_saturate");
-    gate_rows[1].acked = 1;
+    CHECK(gate_ctl.reclaims == GATE_COUNT_CEILING, "reclaims_saturate");
+    user_ack(1, 1);
     CHECK(p11_loader_gate_ack(TOKEN(1, 1)) == 0, "ack_past_ceiling");
-    CHECK(gate_ctl.reclaims == ~0ULL, "reclaims_never_wrap");
-    gate_reset();
-    CHECK(p11_loader_gate_cutover() == 0, "cutover_zero_again");
-    gate_rows[5].state = LOADER_GATE_ARMED;
-    gate_rows[5].generation = 1;
-    gate_rows[5].disposition = LOADER_GATE_DISP_NONE;
-    CHECK(gate_ctl.retained == 0, "retained_zero_before_fault");
-    CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 5), 0) == 0, "fault_retire_zero");
-    CHECK(gate_rows[5].state == LOADER_GATE_RETIRED, "fault_row_retired");
-    CHECK(gate_ctl.retained == 0, "retained_floor_holds");
+    CHECK(gate_ctl.reclaims == GATE_COUNT_CEILING, "reclaims_never_wrap");
+    CHECK(gate_ctl.retained == 0, "retained_drains_exact");
+    gate_ctl.corrupt = GATE_COUNT_CEILING - 1;
+    gate_rows[3].word = 6;
+    CHECK(p11_loader_gate_hit(3, 1) == -1, "corrupt_at_ceiling");
+    CHECK(gate_ctl.corrupt == GATE_COUNT_CEILING, "corrupt_saturates");
+    CHECK(p11_loader_gate_hit(3, 1) == -1, "corrupt_past_ceiling");
+    CHECK(gate_ctl.corrupt == GATE_COUNT_CEILING, "corrupt_never_wraps");
+    CHECK(gate_rows[3].word == 6, "corrupt_row_untouched");
     return 0;
 }
 
-/* A retired row refuses until the native acknowledgement consumes the
- * T-L3 flag; exactly one successor generation admits after. Ack-pending
- * answers the third -2 (never counted) at any cutover state, while
- * wrong-state, wrong-generation and corrupted rows refuse counted. */
+/* A retired row refuses until the userspace acknowledgement lands for
+ * its generation; exactly one successor generation admits after.
+ * Ack-pending answers the third -2 (never counted) at any cutover
+ * state, while wrong-state, wrong-generation and corrupt rows refuse
+ * counted. */
 static int native_ack(const char *scenario)
 {
-    u64 row_gen = 0;
     gate_reset();
-    CHECK(&p11_loader_gate_ack, "ack_present");
-    CHECK(&p11_loader_gate_row_generation, "row_gen_present");
-    CHECK(&p11_loader_gate_cutover_latched, "latch_present");
     CHECK(p11_loader_gate_cutover_latched() == 0, "latch_reads_unlatched");
     CHECK(p11_loader_gate_admit(4, 1) == 0, "admit_slot4");
     CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 4), 0) == 0, "retire_slot4");
@@ -354,35 +486,37 @@ static int native_ack(const char *scenario)
     CHECK(p11_loader_gate_cutover() == 0, "cutover_zero");
     CHECK(p11_loader_gate_ack(TOKEN(1, 4)) == -2, "ack_pending_post_cutover");
     CHECK(gate_ctl.refusals == 0, "ack_pending_uncounted_post_cutover");
-    gate_rows[4].acked = 1;
-    CHECK(p11_loader_gate_ack(TOKEN(1, 4)) == 0, "ack_empties_exact_row");
-    CHECK(gate_rows[4].state == LOADER_GATE_EMPTY, "row_empty");
-    CHECK(gate_rows[4].generation == 0, "generation_cleared");
-    CHECK(gate_rows[4].disposition == LOADER_GATE_DISP_NONE, "disposition_cleared");
-    CHECK(gate_rows[4].acked == 0, "flag_consumed");
+    user_ack(4, 1);
+    CHECK(p11_loader_gate_ack(TOKEN(1, 4)) == 0, "ack_reclaims_exact_row");
+    CHECK(gate_rows[4].word == WORD(1, LOADER_GATE_BURNED), "row_burned");
     CHECK(gate_ctl.reclaims == 1, "reclaim_counted");
     CHECK(p11_loader_gate_admit(4, 2) == 0, "successor_admits_once");
-    CHECK(p11_loader_gate_row_generation(4, &row_gen) == 0, "row_gen_successor");
-    CHECK(row_gen == 2, "row_gen_value");
-    CHECK(p11_loader_gate_row_generation(6, &row_gen) == -1, "row_gen_empty_refuses");
+    CHECK(p11_loader_gate_lookup(TOKEN(2, 4)) == 4, "successor_resolves");
+    CHECK(p11_loader_gate_lookup(TOKEN(1, 6)) == -1, "empty_slot_refuses");
+    CHECK(gate_ctl.refusals == 1, "empty_slot_counted");
     CHECK(p11_loader_gate_cutover_latched() == 1, "latch_reads_latched");
     CHECK(p11_loader_gate_admit(4, 3) == -1, "double_admit_refuses");
-    CHECK(gate_ctl.refusals == 1, "double_admit_counted");
+    CHECK(gate_ctl.refusals == 2, "double_admit_counted");
     CHECK(p11_loader_gate_admit(5, 1) == 0, "admit_slot5");
-    gate_rows[5].acked = 1;
+    user_ack(5, 1);
     CHECK(p11_loader_gate_ack(TOKEN(1, 5)) == -1, "armed_ack_refuses_counted");
-    CHECK(gate_rows[5].state == LOADER_GATE_ARMED, "armed_row_untouched");
+    CHECK(gate_rows[5].word == WORD(1, LOADER_GATE_ARMED), "armed_row_untouched");
     CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 5), 0) == 0, "retire_slot5");
     CHECK(p11_loader_gate_ack(TOKEN(2, 5)) == -1, "gen_mismatch_refuses");
-    CHECK(gate_rows[5].state == LOADER_GATE_RETIRED, "retired_row_untouched");
-    gate_rows[5].disposition = LOADER_GATE_DISP_NONE;
-    CHECK(p11_loader_gate_ack(TOKEN(1, 5)) == -1, "corrupt_disp_refuses");
-    CHECK(gate_ctl.refusals == 4, "ack_refusals_counted");
+    CHECK(gate_rows[5].word == WORD(1, LOADER_GATE_RETIRED_END),
+          "retired_row_untouched");
+    gate_rows[5].word = 6;
+    CHECK(p11_loader_gate_ack(TOKEN(1, 5)) == -1, "corrupt_word_refuses");
+    CHECK(gate_ctl.corrupt == 1, "corrupt_counted");
+    CHECK(gate_ctl.refusals == 5, "ack_refusals_counted");
     gate_ctl.limit = 0;
     CHECK(p11_loader_gate_ack(TOKEN(1, 5)) == -1, "bad_control_ack_refuses");
-    CHECK(gate_rows[5].state == LOADER_GATE_RETIRED, "corrupt_row_untouched");
-    CHECK(p11_loader_gate_row_generation(5, &row_gen) == -1, "row_gen_bad_control");
+    CHECK(gate_rows[5].word == 6, "corrupt_row_untouched");
     CHECK(p11_loader_gate_cutover_latched() == -1, "latch_bad_control");
+    gate_ctl.limit = LOADER_GATE_SLOTS;
+    gate_ctl.format = 0;
+    CHECK(p11_loader_gate_ack(TOKEN(1, 5)) == -1, "bad_format_ack_refuses");
+    CHECK(p11_loader_gate_cutover_latched() == -1, "latch_bad_format");
     return 0;
 }
 
@@ -395,21 +529,20 @@ static int hit_transaction(const char *scenario)
     gate_reset();
     CHECK(p11_loader_gate_cutover() == 0, "cutover_zero");
     CHECK(p11_loader_gate_hit(5, 1) == 5, "hit_admits_fresh");
-    CHECK(gate_rows[5].state == LOADER_GATE_ARMED, "hit_row_armed");
+    CHECK(gate_rows[5].word == WORD(1, LOADER_GATE_ARMED), "hit_row_armed");
     CHECK(gate_ctl.admitted == 1, "hit_admitted_once");
     CHECK(gate_ctl.refusals == 0, "hit_fresh_no_refusals");
     CHECK(p11_loader_gate_hit(5, 1) == 5, "hit_peer_resolves");
     CHECK(gate_ctl.admitted == 1, "hit_peer_uncounted");
     CHECK(p11_loader_gate_hit(5, 9) == -1, "hit_foreign_counted");
     CHECK(gate_ctl.refusals == 1, "hit_one_refusal");
-    CHECK(gate_rows[5].generation == 1, "hit_row_undisturbed");
+    CHECK(gate_rows[5].word == WORD(1, LOADER_GATE_ARMED), "hit_row_undisturbed");
     CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 5), 0) == 0, "hit_retire_zero");
     CHECK(p11_loader_gate_hit(5, 1) == -2, "hit_pending_uncounted");
     CHECK(gate_ctl.refusals == 1, "hit_pending_no_count");
-    gate_rows[5].acked = 1;
+    user_ack(5, 1);
     CHECK(p11_loader_gate_hit(5, 2) == 5, "hit_reuse_admits_successor");
-    CHECK(gate_rows[5].state == LOADER_GATE_ARMED, "hit_successor_armed");
-    CHECK(gate_rows[5].generation == 2, "hit_successor_gen2");
+    CHECK(gate_rows[5].word == WORD(2, LOADER_GATE_ARMED), "hit_successor_armed");
     CHECK(gate_ctl.admitted == 2, "hit_two_admitted");
     CHECK(gate_ctl.reclaims == 1, "hit_one_reclaim");
     CHECK(gate_ctl.refusals == 1, "hit_reuse_no_new_refusal");
@@ -423,47 +556,21 @@ static int hit_transaction(const char *scenario)
     return 0;
 }
 
-/* Stale floor: a retired generation never resurrects on its emptied
- * row, the successor admits over the floor, and the u32 wrap admits
- * generation 1 over a max floor while the old max refuses. */
+/* Stale floor: a retired generation never resurrects on its burned
+ * row, and the successor admits over the floor. */
 static int hit_stale_floor(const char *scenario)
 {
     gate_reset();
     CHECK(p11_loader_gate_cutover() == 0, "cutover_zero");
     CHECK(p11_loader_gate_hit(3, 5) == 3, "floor_admit_gen5");
     CHECK(p11_loader_gate_note_producer_end(TOKEN(5, 3), 0) == 0, "floor_retire");
-    gate_rows[3].acked = 1;
+    user_ack(3, 5);
     CHECK(p11_loader_gate_ack(TOKEN(5, 3)) == 0, "floor_ack");
-    CHECK(gate_rows[3].state == LOADER_GATE_EMPTY, "floor_empty");
+    CHECK(gate_rows[3].word == WORD(5, LOADER_GATE_BURNED), "floor_burned");
     CHECK(p11_loader_gate_hit(3, 5) == -1, "stale_refused_after_reclaim");
-    CHECK(gate_rows[3].state == LOADER_GATE_EMPTY, "stale_row_stays_empty");
+    CHECK(gate_rows[3].word == WORD(5, LOADER_GATE_BURNED), "stale_row_stays_burned");
     CHECK(p11_loader_gate_hit(3, 6) == 3, "successor_admits_over_floor");
     CHECK(gate_ctl.refusals == 1, "floor_one_refusal");
-    gate_reset();
-    CHECK(p11_loader_gate_cutover() == 0, "cutover_zero_again");
-    gate_rows[9].last_gen = 0xffffffffU;
-    CHECK(p11_loader_gate_hit(9, 1) == 9, "wrap_gen1_admits");
-    CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 9), 0) == 0, "wrap_retire");
-    gate_rows[9].acked = 1;
-    CHECK(p11_loader_gate_ack(TOKEN(1, 9)) == 0, "wrap_ack");
-    CHECK(p11_loader_gate_hit(9, 0xffffffffU) == -1, "wrap_old_refuses");
-    CHECK(gate_rows[9].state == LOADER_GATE_EMPTY, "wrap_row_stays_empty");
-    return 0;
-}
-
-/* Malformed control fails closed without touching rows. */
-static int bad_control(const char *scenario)
-{
-    gate_reset();
-    gate_ctl.limit = 0;
-    CHECK(p11_loader_gate_admit(2, 1) == -1, "bad_limit_admit_refuses");
-    CHECK(p11_loader_gate_lookup(TOKEN(1, 2)) == -1, "bad_limit_lookup_refuses");
-    CHECK(p11_loader_gate_cutover() == -1, "bad_limit_cutover_refuses");
-    CHECK(gate_rows[2].state == LOADER_GATE_EMPTY, "row_untouched");
-    gate_ctl.limit = LOADER_GATE_SLOTS;
-    ctl_present = 0;
-    CHECK(p11_loader_gate_lookup(TOKEN(1, 2)) == -1, "missing_ctl_refuses");
-    CHECK(p11_loader_gate_cutover() == -1, "missing_ctl_cutover_refuses");
     return 0;
 }
 
@@ -516,10 +623,11 @@ static int hit_concurrent_same_token(const char *scenario)
     CHECK(gate_ctl.retained == 1 && gate_ctl.retained_peak == 1,
           "same_token_gauge_once");
     CHECK(gate_ctl.update_losses == 0, "same_token_no_loss");
+    CHECK(gate_ctl.corrupt == 0 && gate_ctl.undecided == 0, "same_token_no_diag");
     return 0;
 }
 
-/* Four threads race the successor generation of a retired-and-armed
+/* Four threads race the successor generation of a retired-and-acked
  * row: all resolve, one reclaim and one admission count, refusals
  * stay zero. */
 static int hit_successor_race(const char *scenario)
@@ -535,7 +643,7 @@ static int hit_successor_race(const char *scenario)
     CHECK(p11_loader_gate_hit(13, 1) == 13, "successor_seed_admits");
     CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 13), 0) == 0,
           "successor_seed_retires");
-    gate_rows[13].acked = 1;
+    user_ack(13, 1);
     CHECK(pthread_barrier_init(&barrier, 0, N) == 0, "barrier_init");
     for (i = 0; i < N; i++) {
         args[i].slot = 13;
@@ -555,12 +663,14 @@ static int hit_successor_race(const char *scenario)
     CHECK(gate_ctl.refusals == 0, "successor_no_refusals");
     CHECK(gate_ctl.retained == 1, "successor_gauge_one");
     CHECK(gate_ctl.update_losses == 0, "successor_no_loss");
+    CHECK(gate_ctl.corrupt == 0 && gate_ctl.undecided == 0, "successor_no_diag");
     return 0;
 }
 
 /* Ordered admission/reclaim crossings: the flag orders the pair, so the
- * peak must equal the true maximum live count in both orders. */
-static volatile int interleave_go;
+ * peak must equal the true maximum live count in both orders. The
+ * flag is a real atomic: the harness stays race-clean under TSan. */
+static atomic_int interleave_go;
 
 struct admit_signal_arg {
     u32 slot;
@@ -577,14 +687,14 @@ static void *admit_then_signal(void *arg_raw)
 {
     struct admit_signal_arg *arg = arg_raw;
     arg->result = p11_loader_gate_hit(arg->slot, arg->gen);
-    interleave_go = 1;
+    atomic_store(&interleave_go, 1);
     return 0;
 }
 
 static void *wait_then_ack(void *arg_raw)
 {
     struct wait_ack_arg *arg = arg_raw;
-    while (!interleave_go)
+    while (!atomic_load(&interleave_go))
         ;
     arg->result = p11_loader_gate_ack(arg->cookie);
     return 0;
@@ -605,14 +715,14 @@ static void *ack_then_signal(void *arg_raw)
 {
     struct ack_signal_arg *arg = arg_raw;
     arg->result = p11_loader_gate_ack(arg->cookie);
-    interleave_go = 1;
+    atomic_store(&interleave_go, 1);
     return 0;
 }
 
 static void *wait_then_admit(void *arg_raw)
 {
     struct wait_admit_arg *arg = arg_raw;
-    while (!interleave_go)
+    while (!atomic_load(&interleave_go))
         ;
     arg->result = p11_loader_gate_hit(arg->slot, arg->gen);
     return 0;
@@ -631,10 +741,10 @@ static int admission_reclaim_interleave(const char *scenario)
     CHECK(p11_loader_gate_hit(50, 1) == 50, "interleave_setup_admits");
     CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 50), 0) == 0,
           "interleave_setup_retires");
-    gate_rows[50].acked = 1;
+    user_ack(50, 1);
     CHECK(gate_ctl.retained == 1 && gate_ctl.retained_peak == 1,
           "interleave_setup_gauge_one");
-    interleave_go = 0;
+    atomic_store(&interleave_go, 0);
     admit_arg.slot = 51;
     admit_arg.gen = 1;
     admit_arg.result = -99;
@@ -659,8 +769,8 @@ static int admission_reclaim_interleave(const char *scenario)
     CHECK(p11_loader_gate_hit(52, 1) == 52, "interleave_setup_admits_again");
     CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 52), 0) == 0,
           "interleave_setup_retires_again");
-    gate_rows[52].acked = 1;
-    interleave_go = 0;
+    user_ack(52, 1);
+    atomic_store(&interleave_go, 0);
     ack_arg2.cookie = TOKEN(1, 52);
     ack_arg2.result = -99;
     admit_arg2.slot = 53;
@@ -730,6 +840,7 @@ static int gauge_contention(const char *scenario)
     struct bulk_arg args[N];
     int i;
     u32 s;
+    u64 peak_after_admit = 0;
 
     int join_failed = 0;
 
@@ -751,9 +862,16 @@ static int gauge_contention(const char *scenario)
     for (i = 0; i < N; i++)
         CHECK(!args[i].failed, "contended_admit_all_resolve");
     CHECK(gate_ctl.admitted == 64, "contended_admitted_exact");
-    CHECK(gate_ctl.retained == 64 && gate_ctl.retained_peak == 64,
-          "contended_peak_exact");
-    CHECK(gate_ctl.update_losses == 0, "contended_no_loss");
+    CHECK(gate_ctl.retained == 64, "contended_retained_exact");
+    /* Peak under contention: bounded above by the live count, losses
+     * bounded by one per admission, and a short peak always reported
+     * (a raise that cannot settle is a legitimate outcome, counted in
+     * update_losses, never a silent understatement). */
+    CHECK(gate_ctl.retained_peak <= 64, "contended_peak_bounded");
+    CHECK(gate_ctl.update_losses <= 64, "contended_losses_bounded");
+    CHECK(gate_ctl.retained_peak == 64 || gate_ctl.update_losses > 0,
+          "contended_peak_or_reported");
+    peak_after_admit = gate_ctl.retained_peak;
     for (i = 0; i < N; i++) {
         args[i].failed = 0;
         CHECK(pthread_create(&threads[i], 0, bulk_retire, &args[i]) == 0,
@@ -769,8 +887,9 @@ static int gauge_contention(const char *scenario)
         CHECK(!args[i].failed, "contended_retire_all_zero");
     CHECK(gate_ctl.retired == 64, "contended_retired_exact");
     CHECK(gate_ctl.retained == 64, "retired_stays_charged");
+    CHECK(gate_ctl.retained_peak == peak_after_admit, "peak_survives_retire");
     for (s = 0; s < 64; s++)
-        gate_rows[s].acked = 1;
+        user_ack(s, 1);
     for (i = 0; i < N; i++) {
         args[i].failed = 0;
         CHECK(pthread_create(&threads[i], 0, bulk_ack, &args[i]) == 0,
@@ -786,8 +905,9 @@ static int gauge_contention(const char *scenario)
         CHECK(!args[i].failed, "contended_ack_all_zero");
     CHECK(gate_ctl.reclaims == 64, "contended_reclaim_exact");
     CHECK(gate_ctl.retained == 0, "contended_retained_drains");
-    CHECK(gate_ctl.retained_peak == 64, "contended_peak_never_falls");
-    CHECK(gate_ctl.update_losses == 0, "contended_no_loss_at_end");
+    CHECK(gate_ctl.retained_peak == peak_after_admit, "contended_peak_frozen");
+    CHECK(gate_ctl.update_losses <= 64, "contended_losses_still_bounded");
+    CHECK(gate_ctl.corrupt == 0 && gate_ctl.undecided == 0, "contended_no_diag");
     return 0;
 }
 
@@ -804,7 +924,7 @@ static int saturation_contention(const char *scenario)
 
     gate_reset();
     CHECK(p11_loader_gate_cutover() == 0, "cutover_zero");
-    gate_ctl.admitted = ~0ULL - 1;
+    gate_ctl.admitted = GATE_COUNT_CEILING - 1;
     CHECK(pthread_barrier_init(&barrier, 0, N) == 0, "barrier_init");
     for (i = 0; i < N; i++) {
         args[i].slot = (u32)(30 + i);
@@ -819,8 +939,13 @@ static int saturation_contention(const char *scenario)
     CHECK(pthread_barrier_destroy(&barrier) == 0, "barrier_destroy");
     for (i = 0; i < N; i++)
         CHECK(args[i].result == 30 + i, "saturated_admit_succeeds");
-    CHECK(gate_ctl.admitted == ~0ULL, "admitted_exact_max");
-    gate_ctl.refusals = ~0ULL - 1;
+    /* At the ceiling, in-flight adds can overshoot by at most their own
+     * count (eight here); the cell stops within that bound and the
+     * verdicts never depend on it. */
+    CHECK(gate_ctl.admitted >= GATE_COUNT_CEILING &&
+              gate_ctl.admitted <= GATE_COUNT_CEILING + N,
+          "admitted_saturates_bounded");
+    gate_ctl.refusals = GATE_COUNT_CEILING - 1;
     CHECK(pthread_barrier_init(&barrier, 0, N) == 0, "barrier_init");
     for (i = 0; i < N; i++) {
         args[i].slot = (u32)(30 + i);
@@ -835,8 +960,13 @@ static int saturation_contention(const char *scenario)
     CHECK(pthread_barrier_destroy(&barrier) == 0, "barrier_destroy");
     for (i = 0; i < N; i++)
         CHECK(args[i].result == -1, "saturated_refuse_verdicts");
-    CHECK(gate_ctl.refusals == ~0ULL, "refusals_exact_max");
-    CHECK(gate_ctl.update_losses == 0, "saturation_no_loss");
+    CHECK(gate_ctl.refusals >= GATE_COUNT_CEILING &&
+              gate_ctl.refusals <= GATE_COUNT_CEILING + N,
+          "refusals_saturate_bounded");
+    CHECK(gate_ctl.retained_peak <= N, "saturation_peak_bounded");
+    CHECK(gate_ctl.update_losses <= N, "saturation_losses_bounded");
+    CHECK(gate_ctl.retained_peak == N || gate_ctl.update_losses > 0,
+          "saturation_peak_or_reported");
     return 0;
 }
 
@@ -858,7 +988,7 @@ static int delayed_ack_retained(const char *scenario)
     CHECK(gate_ctl.retained == 9, "retired_nine_charged");
     CHECK(gate_ctl.retained_peak == 9, "peak_nine_despite_zero_armed");
     for (s = 0; s < 9; s++) {
-        if (gate_rows[s].state == LOADER_GATE_ARMED)
+        if (gate_rows[s].word == WORD(1, LOADER_GATE_ARMED))
             armed++;
     }
     CHECK(armed == 0, "zero_armed_while_charged");
@@ -866,7 +996,7 @@ static int delayed_ack_retained(const char *scenario)
         CHECK(p11_loader_gate_hit(s, 2) == -2, "reuse_pending_uncounted");
     CHECK(gate_ctl.refusals == 0, "delayed_no_refusals");
     for (s = 0; s < 9; s++) {
-        gate_rows[s].acked = 1;
+        user_ack(s, 1);
         CHECK(p11_loader_gate_ack(TOKEN(1, s)) == 0, "delayed_ack_drains");
     }
     CHECK(gate_ctl.retained == 0, "delayed_retained_drains");
@@ -875,8 +1005,8 @@ static int delayed_ack_retained(const char *scenario)
     return 0;
 }
 
-/* Quarantine: nine retired-never-armed rows stay charged beside nine
- * live rows; quarantined reuse waits forever while fresh traffic
+/* Quarantine: nine retired-never-acknowledged rows stay charged beside
+ * nine live rows; quarantined reuse waits forever while fresh traffic
  * resolves, all without refusals. */
 static int quarantine_retained(const char *scenario)
 {
@@ -895,7 +1025,7 @@ static int quarantine_retained(const char *scenario)
         CHECK(p11_loader_gate_admit(s, 1) == 0, "quarantine_fresh_admits");
     CHECK(gate_ctl.retained == 18, "eighteen_retained_nine_armed");
     for (s = 10; s < 29; s++) {
-        if (gate_rows[s].state == LOADER_GATE_ARMED)
+        if (gate_rows[s].word == WORD(1, LOADER_GATE_ARMED))
             armed++;
     }
     CHECK(armed == 9, "nine_armed_out_of_range");
@@ -907,68 +1037,44 @@ static int quarantine_retained(const char *scenario)
     return 0;
 }
 
-#ifdef GATE_HOST_CAS_HOOK
-/* Exhaustion twin: with every saturating-counter CAS forced to fail,
- * settled updates still land through the fallback, and every
- * unsettled update reports through update_losses instead of wrapping
- * or vanishing. */
-static int cas_exhaustion_counts(const char *scenario)
+/* Codec golden vectors: the Rust test parses these lines and recomputes
+ * each one through the ebpf-common codec, pinning the C and Rust
+ * encodings to each other. Typed integers, exact line count. */
+static int codec_golden(const char *scenario)
 {
-    gate_reset();
-    CHECK(p11_loader_gate_cutover() == 0, "cutover_zero");
-    CHECK(p11_loader_gate_admit(40, 1) == 0, "exhaust_setup_admits");
-    gate_cas_fail_all = 1;
-    CHECK(p11_loader_gate_hit(40, 9) == -1, "exhaust_foreign_refuses");
-    CHECK(gate_ctl.refusals == 1, "fallback_settles_count");
-    CHECK(gate_ctl.update_losses == 0, "fallback_no_loss");
-    gate_ctl.refusals = ~0ULL - 1;
-    CHECK(p11_loader_gate_hit(40, 9) == -1, "exhaust_refuses_again");
-    CHECK(gate_ctl.refusals == ~0ULL - 1, "skip_holds_ceiling");
-    CHECK(gate_ctl.update_losses == 1, "skip_reports_loss");
-    CHECK(p11_loader_gate_hit(41, 1) == 41, "exhaust_admit_succeeds");
-    CHECK(gate_ctl.retained == 2, "exhaust_gauge_counts");
-    CHECK(gate_ctl.retained_peak == 1, "exhaust_peak_holds");
-    CHECK(gate_ctl.update_losses == 3, "peak_loss_reported");
-    CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 40), 0) == 0,
-          "exhaust_retire");
-    gate_rows[40].acked = 1;
-    CHECK(p11_loader_gate_ack(TOKEN(1, 40)) == 0, "exhaust_ack_empties");
-    CHECK(gate_rows[40].state == LOADER_GATE_EMPTY, "exhaust_row_empty");
-    CHECK(gate_ctl.retained == 2, "exhaust_drop_overcounts");
-    CHECK(gate_ctl.update_losses == 4, "drop_loss_reported");
-    CHECK(gate_ctl.reclaims == 1, "exhaust_reclaim_counted");
-    return 0;
-}
+    static const struct {
+        u32 gen;
+        u32 code;
+    } encodes[] = {
+        { 0, LOADER_GATE_VIRGIN },
+        { 1, LOADER_GATE_ARMED },
+        { 1, LOADER_GATE_RETIRED_END },
+        { 1, LOADER_GATE_RETIRED_NO_END },
+        { 1, LOADER_GATE_RETIRED_ABANDON },
+        { 1, LOADER_GATE_BURNED },
+        { 2, LOADER_GATE_ARMED },
+        { 0xffffffffU, LOADER_GATE_ARMED },
+        { 0xffffffffU, LOADER_GATE_BURNED },
+    };
+    static const u64 words[] = {
+        0, 1, 2, 3, 4, 5, 6, 0xff,
+        ((u64)1 << 32), (((u64)1 << 32) | 1), (((u64)1 << 32) | 5),
+        (((u64)1 << 32) | 6), 0xffffffffffffffffULL,
+        (((u64)0xffffffff << 32) | 1),
+    };
+    unsigned i;
 
-/* Fallback interleave twin: with every counting-cell CAS forced to fail,
- * the retained add takes the headroom fallback; a reclaim landing
- * between the fallback add and the re-read lowers the peak passed on.
- * The fallback must report a loss so zero losses still means exact. */
-static int retained_fallback_interleave(const char *scenario)
-{
     gate_reset();
-    CHECK(p11_loader_gate_cutover() == 0, "cutover_zero");
-    CHECK(p11_loader_gate_admit(40, 1) == 0, "interleave_setup_admits");
-    CHECK(gate_ctl.retained == 1 && gate_ctl.retained_peak == 1,
-          "interleave_setup_gauge_one");
-    CHECK(p11_loader_gate_note_producer_end(TOKEN(1, 40), 0) == 0,
-          "interleave_setup_retires");
-    gate_rows[40].acked = 1;
-    gate_cas_fail_all = 1;
-    gate_fallback_interleave_drop = 1;
-    CHECK(p11_loader_gate_hit(41, 1) == 41, "interleave_admit_succeeds");
-    gate_fallback_interleave_drop = 0;
-    gate_cas_fail_all = 0;
-    CHECK(gate_ctl.retained == 1, "interleave_gauge_shows_drop");
-    CHECK(gate_ctl.retained_peak == 1, "interleave_peak_understates");
-    CHECK(gate_ctl.update_losses == 1, "interleave_fallback_reports_loss");
-    CHECK(p11_loader_gate_ack(TOKEN(1, 40)) == 0, "interleave_ack_empties");
-    CHECK(gate_ctl.retained == 0, "interleave_retained_drains");
-    CHECK(gate_ctl.retained_peak == 1, "interleave_peak_never_falls");
-    CHECK(gate_ctl.update_losses == 1, "interleave_no_further_loss");
+    for (i = 0; i < sizeof(encodes) / sizeof(encodes[0]); i++)
+        printf("ENCODE %u %u %llu\n", encodes[i].gen, encodes[i].code,
+               WORD(encodes[i].gen, encodes[i].code));
+    for (i = 0; i < sizeof(words) / sizeof(words[0]); i++)
+        printf("VALID %llu %d\n", words[i], gate_word_valid(words[i]));
+    for (i = 0; i < sizeof(words) / sizeof(words[0]); i++)
+        printf("EMPTY %llu %d\n", words[i], gate_word_empty(words[i]));
+    CHECK(gate_word_valid(0) && !gate_word_valid(6), "codec_sanity");
     return 0;
 }
-#endif
 
 int main(int argc, char **argv)
 {
@@ -999,16 +1105,16 @@ int main(int argc, char **argv)
         { "saturation-contention", saturation_contention },
         { "delayed-ack-retained", delayed_ack_retained },
         { "quarantine-retained", quarantine_retained },
-#ifdef GATE_HOST_CAS_HOOK
-        { "cas-exhaustion-counts", cas_exhaustion_counts },
-        { "retained-fallback-interleave", retained_fallback_interleave },
-#endif
+        { "codec-golden", codec_golden },
     };
     unsigned i;
 
     loader_gate_map_lookup = gate_lookup;
     if (argc != 2)
         return 2;
+#ifdef GATE_HOST_CAS_HOOK
+    gate_scenario_current = argv[1];
+#endif
     for (i = 0; i < sizeof(scenarios) / sizeof(scenarios[0]); i++) {
         if (!strcmp(argv[1], scenarios[i].name)) {
             if (scenarios[i].run(argv[1]))

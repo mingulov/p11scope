@@ -8,13 +8,14 @@ use super::Session;
 use anyhow::{Context as _, Result};
 use aya::maps::Array;
 use p11scope_ebpf_common::{
-    IMAGE_IDENTITY_TICKET_LIMIT, ImageBankSelect, ImageIdentityControl, LOADER_GATE_SLOTS,
-    LoaderGateControl, OWNER_BAD_CONTROL, OWNER_BAD_RECORD, OWNER_BOOKKEEPING_FAILED,
-    OWNER_CLASSIFIER_FAILED, OWNER_DELETE_FAILED, OWNER_DIRECTORY_MISMATCH, OWNER_LOOKUP_UNKNOWN,
-    OWNER_REFUND_FAILED, OWNER_START_COUNT_MISMATCH, OWNER_START_KEY_MISMATCH,
-    OWNER_START_ROW_MISSING, OWNER_STATE_DELETE_FAILED, ROOT_BAD_CELL, ROOT_BAD_CONTROL,
-    ROOT_CAPACITY, ROOT_CREATE_FAILED, ROOT_EXISTING_CHILD, ROOT_EXIT_CLASSIFIER, ROOT_EXIT_DELETE,
-    ROOT_REFUND_FAILED, ROOT_RESERVE_CAS, RootAffiliationControl, ThreadOwnerControl,
+    IMAGE_IDENTITY_TICKET_LIMIT, ImageBankSelect, ImageIdentityControl, LOADER_GATE_ROW_FORMAT,
+    LOADER_GATE_SLOTS, LoaderGateControlV2, OWNER_BAD_CONTROL, OWNER_BAD_RECORD,
+    OWNER_BOOKKEEPING_FAILED, OWNER_CLASSIFIER_FAILED, OWNER_DELETE_FAILED,
+    OWNER_DIRECTORY_MISMATCH, OWNER_LOOKUP_UNKNOWN, OWNER_REFUND_FAILED,
+    OWNER_START_COUNT_MISMATCH, OWNER_START_KEY_MISMATCH, OWNER_START_ROW_MISSING,
+    OWNER_STATE_DELETE_FAILED, ROOT_BAD_CELL, ROOT_BAD_CONTROL, ROOT_CAPACITY, ROOT_CREATE_FAILED,
+    ROOT_EXISTING_CHILD, ROOT_EXIT_CLASSIFIER, ROOT_EXIT_DELETE, ROOT_REFUND_FAILED,
+    ROOT_RESERVE_CAS, RootAffiliationControl, ThreadOwnerControl,
 };
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -159,17 +160,25 @@ pub struct LoaderTransitions {
     pub refusals: u64,
     /// Accounting update losses (bounds, not exact facts, when nonzero).
     pub update_losses: u64,
+    /// Invalid row words observed (also counted in `refusals`).
+    pub corrupt: u64,
+    /// Bounded-retry exhaustions (also counted in `refusals`).
+    pub undecided: u64,
 }
 
 impl LoaderTransitions {
     /// Map the gate control cell to published totals. `None` (map absent
     /// or control malformed) stays `None`: a refused field never links,
-    /// and absence is never published as zero. Only the five approved
-    /// F1 totals leave this function; `limit`, `cutover`, `retired`
-    /// and `retained` stay private.
-    pub fn from_control(control: Option<LoaderGateControl>) -> Option<Self> {
+    /// and absence is never published as zero. Only the seven approved
+    /// F1 totals leave this function; `limit`, `cutover`, `retired`,
+    /// `retained` and `format` stay private. A v1 control word (wrong
+    /// size or format) never links against this mapping.
+    pub fn from_control(control: Option<LoaderGateControlV2>) -> Option<Self> {
         let control = control?;
         if control.limit != u64::from(LOADER_GATE_SLOTS) {
+            return None;
+        }
+        if control.format != LOADER_GATE_ROW_FORMAT {
             return None;
         }
         Some(Self {
@@ -178,6 +187,8 @@ impl LoaderTransitions {
             retained_peak: control.retained_peak,
             refusals: control.refusals,
             update_losses: control.update_losses,
+            corrupt: control.corrupt,
+            undecided: control.undecided,
         })
     }
 }

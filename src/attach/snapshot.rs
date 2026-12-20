@@ -904,7 +904,7 @@ impl Session {
     /// The loader-gate control cell for the snapshot read path. Unpublished
     /// (zero) cells read back as real zero bytes; the snapshot mapping
     /// refuses them honestly.
-    pub(crate) fn loader_gate_control(&self) -> Result<Option<LoaderGateControl>> {
+    pub(crate) fn loader_gate_control(&self) -> Result<Option<LoaderGateControlV2>> {
         self.gate_cell("LOADER_GATE_CTL")
     }
 
@@ -919,15 +919,19 @@ impl Session {
         self.gate_cell("COOKIE_CTL_B")
     }
 
-    /// The gate rows map for the native acknowledgement: the acknowledgement
-    /// wiring arms per-row reuse through it. Borrowed from the session;
-    /// `None` wherever the gate is not built in.
+    /// The acknowledgement map for the native acknowledgement: the
+    /// acknowledgement wiring arms per-row reuse by storing the retired
+    /// generation here, once per retired generation after its T-L3
+    /// acknowledgement completes and before the successor token for the
+    /// slot is issued. Userspace holds no handle that writes rows.
+    /// Borrowed from the session; `None` wherever the gate is not built
+    /// in.
     #[allow(dead_code)] // staged: the acknowledgement wiring is the first caller
-    pub(crate) fn loader_gate_rows(&self) -> Option<&Map> {
+    pub(crate) fn loader_gate_ack_map(&self) -> Option<&Map> {
         if !LOADER_GATE_BUILD {
             return None;
         }
-        self.ebpf.map("LOADER_GATE")
+        self.ebpf.map("LOADER_GATE_ACK")
     }
 
     pub(crate) fn physical_gap_summary(&self) -> PhysicalGapSummary {

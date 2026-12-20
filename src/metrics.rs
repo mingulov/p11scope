@@ -67,7 +67,7 @@ use p11scope_ebpf_common::{
 };
 #[cfg(test)]
 use p11scope_ebpf_common::{
-    IMAGE_IDENTITY_TICKET_LIMIT, ImageBankSelect, LoaderGateControl, OWNER_BAD_CONTROL,
+    IMAGE_IDENTITY_TICKET_LIMIT, ImageBankSelect, LoaderGateControlV2, OWNER_BAD_CONTROL,
     OWNER_BAD_RECORD, OWNER_BOOKKEEPING_FAILED, OWNER_CLASSIFIER_FAILED, OWNER_DELETE_FAILED,
     OWNER_DIRECTORY_MISMATCH, OWNER_LOOKUP_UNKNOWN, OWNER_REFUND_FAILED,
     OWNER_START_COUNT_MISMATCH, OWNER_START_KEY_MISMATCH, OWNER_START_ROW_MISSING,
@@ -1795,8 +1795,8 @@ mod tests {
         assert_eq!(plan.module_of_slot(0), None);
     }
 
-    fn gate_control() -> LoaderGateControl {
-        LoaderGateControl {
+    fn gate_control() -> LoaderGateControlV2 {
+        LoaderGateControlV2 {
             limit: 256,
             cutover: 1,
             admitted: 11,
@@ -1806,6 +1806,9 @@ mod tests {
             retained: 6,
             retained_peak: 9,
             update_losses: 1,
+            corrupt: 3,
+            undecided: 4,
+            format: 2,
         }
     }
 
@@ -1853,6 +1856,8 @@ mod tests {
                 retained_peak: 9,
                 refusals: 2,
                 update_losses: 1,
+                corrupt: 3,
+                undecided: 4,
             })
         );
     }
@@ -1869,12 +1874,14 @@ mod tests {
     }
 
     #[test]
-    fn loader_transitions_publish_exactly_five_u64_cells() {
+    fn loader_transitions_publish_exactly_seven_u64_cells() {
         let expected = std::collections::BTreeSet::from([
             "arms",
+            "corrupt",
             "reclaims",
             "refusals",
             "retained_peak",
+            "undecided",
             "update_losses",
         ]);
         let default_json = serde_json::to_value(LoaderTransitions::default()).unwrap();
@@ -1887,6 +1894,8 @@ mod tests {
         assert_eq!(json["retained_peak"], 9);
         assert_eq!(json["refusals"], 2);
         assert_eq!(json["update_losses"], 1);
+        assert_eq!(json["corrupt"], 3);
+        assert_eq!(json["undecided"], 4);
         for key in expected {
             assert!(json[key].is_u64(), "{key} must be a u64, not a bool");
         }
@@ -1894,11 +1903,12 @@ mod tests {
 
     #[test]
     fn loader_transitions_hide_private_gate_words() {
-        let control = LoaderGateControl {
+        let control = LoaderGateControlV2 {
             limit: 256,
             cutover: 9001,
             retired: 7001,
             retained: 3001,
+            format: 2,
             ..gate_control()
         };
         let linked = LoaderTransitions::from_control(Some(control)).unwrap();
@@ -1911,7 +1921,7 @@ mod tests {
     #[test]
     fn loader_transitions_refuse_malformed_control() {
         for limit in [0, 1, 255, 257, 512, u64::MAX] {
-            let control = LoaderGateControl {
+            let control = LoaderGateControlV2 {
                 limit,
                 ..gate_control()
             };
@@ -1919,6 +1929,17 @@ mod tests {
                 LoaderTransitions::from_control(Some(control)),
                 None,
                 "limit={limit} is malformed and must refuse"
+            );
+        }
+        for format in [0, 1, 3, u64::MAX] {
+            let control = LoaderGateControlV2 {
+                format,
+                ..gate_control()
+            };
+            assert_eq!(
+                LoaderTransitions::from_control(Some(control)),
+                None,
+                "format={format} is malformed and must refuse"
             );
         }
     }
@@ -2119,6 +2140,13 @@ mod tests {
                 .count(),
             1,
             "the control map must survive the native link"
+        );
+        assert_eq!(
+            source
+                .matches("link-arg=--export=LOADER_GATE_ACK\"")
+                .count(),
+            1,
+            "the acknowledgement map must survive the native link"
         );
         for unit in ["loader_gate.c", "loader_gate.h"] {
             assert!(

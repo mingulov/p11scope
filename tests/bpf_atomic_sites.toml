@@ -6,6 +6,7 @@
 # `allow` justifies each non-counter write. The C scanner asserts exact
 # set equality plus full allowlist consumption, so any drift forces a
 # table review. The Rust half is tests/bpf_counter_pins.toml.
+
 [[allow]]
 id = "c-counter-bank-proof-unhealthy-cell"
 lang = "c"
@@ -335,96 +336,6 @@ shape = "member_store:rec.exec_attach_gen"
 rhs = "ident:gen"
 role = "owned"
 reason = "exec-path record publish (exec serializes writers)"
-
-[[allow]]
-id = "c-loader-gate-p11-loader-gate-admit-row-disposition"
-lang = "c"
-file = "loader_gate.c"
-function = "p11_loader_gate_admit"
-shape = "member_store:row.disposition"
-rhs = "ident:LOADER_GATE_DISP_NONE"
-role = "claimed"
-reason = "claim-guarded row publish (CAS-claim winner is single writer)"
-
-[[allow]]
-id = "c-loader-gate-p11-loader-gate-admit-row-last_gen"
-lang = "c"
-file = "loader_gate.c"
-function = "p11_loader_gate_admit"
-shape = "member_store:row.last_gen"
-rhs = "ident:generation"
-role = "claimed"
-reason = "claim-guarded row publish (CAS-claim winner is single writer)"
-
-[[allow]]
-id = "c-loader-gate-p11-loader-gate-ack-row-disposition"
-lang = "c"
-file = "loader_gate.c"
-function = "p11_loader_gate_ack"
-shape = "member_store:row.disposition"
-rhs = "ident:LOADER_GATE_DISP_NONE"
-role = "idempotent"
-reason = "idempotent pre-clear before the reclaim CAS linearization point"
-
-[[allow]]
-id = "c-loader-gate-p11-loader-gate-ack-row-acked"
-lang = "c"
-file = "loader_gate.c"
-function = "p11_loader_gate_ack"
-shape = "member_store:row.acked"
-rhs = "lit:0"
-role = "idempotent"
-reason = "idempotent pre-clear before the reclaim CAS linearization point"
-
-[[allow]]
-id = "c-loader-gate-p11-loader-gate-ack-row-state"
-lang = "c"
-file = "loader_gate.c"
-function = "p11_loader_gate_ack"
-shape = "member_store:row.state"
-rhs = "ident:LOADER_GATE_EMPTY"
-role = "claimed"
-reason = "post-CAS reclaim publish (CAS winner is single writer)"
-
-[[allow]]
-id = "c-loader-gate-gate-hit-tail-row-disposition"
-lang = "c"
-file = "loader_gate.c"
-function = "gate_hit_tail"
-shape = "member_store:row.disposition"
-rhs = "ident:LOADER_GATE_DISP_NONE"
-role = "claimed"
-reason = "claim-guarded row publish (CAS-claim winner is single writer)"
-
-[[allow]]
-id = "c-loader-gate-gate-hit-tail-row-last_gen"
-lang = "c"
-file = "loader_gate.c"
-function = "gate_hit_tail"
-shape = "member_store:row.last_gen"
-rhs = "ident:gen"
-role = "claimed"
-reason = "claim-guarded row publish (CAS-claim winner is single writer)"
-
-[[allow]]
-id = "c-loader-gate-p11-loader-gate-hit-row-disposition"
-lang = "c"
-file = "loader_gate.c"
-function = "p11_loader_gate_hit"
-shape = "member_store:row.disposition"
-rhs = "ident:LOADER_GATE_DISP_NONE"
-role = "claimed"
-reason = "claim-guarded row publish (CAS-claim winner is single writer)"
-
-[[allow]]
-id = "c-loader-gate-p11-loader-gate-hit-row-last_gen"
-lang = "c"
-file = "loader_gate.c"
-function = "p11_loader_gate_hit"
-shape = "member_store:row.last_gen"
-rhs = "ident:generation"
-role = "claimed"
-reason = "claim-guarded row publish (CAS-claim winner is single writer)"
 
 [[allow]]
 id = "c-object-journal-p11-journal-settle-prepare-row-phase"
@@ -1439,116 +1350,50 @@ via = "sink:__sync_val_compare_and_swap"
 [[site]]
 lang = "c"
 file = "loader_gate.c"
-function = "gate_claim_row"
-via = "sink:__sync_val_compare_and_swap"
-
-[[site]]
-lang = "c"
-file = "loader_gate.c"
-function = "gate_hit_tail"
-via = "allow:c-loader-gate-gate-hit-tail-row-disposition"
-
-[[site]]
-lang = "c"
-file = "loader_gate.c"
-function = "gate_hit_tail"
-via = "allow:c-loader-gate-gate-hit-tail-row-last_gen"
-
-[[site]]
-lang = "c"
-file = "loader_gate.c"
-function = "gate_peak_raise"
-via = "sink:GATE_SAT_CAS"
-
-[[site]]
-lang = "c"
-file = "loader_gate.c"
-function = "gate_report_loss"
-via = "sink:GATE_SAT_CAS"
-
-[[site]]
-lang = "c"
-file = "loader_gate.c"
-function = "gate_report_loss"
+function = "gate_add"
 via = "sink:__sync_fetch_and_add"
 
 [[site]]
 lang = "c"
 file = "loader_gate.c"
-function = "gate_retained_drop"
-via = "sink:GATE_SAT_CAS"
+function = "gate_retained_add"
+via = "sink:GATE_CAS"
 
 [[site]]
 lang = "c"
 file = "loader_gate.c"
-function = "gate_sat_inc"
-via = "sink:GATE_SAT_CAS"
+function = "p11_loader_gate_ack"
+via = "sink:GATE_CAS"
 
 [[site]]
 lang = "c"
 file = "loader_gate.c"
-function = "gate_sat_inc"
+function = "p11_loader_gate_ack"
 via = "sink:__sync_fetch_and_add"
 
 [[site]]
 lang = "c"
 file = "loader_gate.c"
-function = "gate_sat_inc"
-via = "sink:__sync_fetch_and_sub"
-
-[[site]]
-lang = "c"
-file = "loader_gate.c"
-function = "p11_loader_gate_ack"
-via = "allow:c-loader-gate-p11-loader-gate-ack-row-acked"
-
-[[site]]
-lang = "c"
-file = "loader_gate.c"
-function = "p11_loader_gate_ack"
-via = "allow:c-loader-gate-p11-loader-gate-ack-row-disposition"
-
-[[site]]
-lang = "c"
-file = "loader_gate.c"
-function = "p11_loader_gate_ack"
-via = "allow:c-loader-gate-p11-loader-gate-ack-row-state"
-
-[[site]]
-lang = "c"
-file = "loader_gate.c"
-function = "p11_loader_gate_ack"
-via = "sink:__sync_val_compare_and_swap"
-
-[[site]]
-lang = "c"
-file = "loader_gate.c"
 function = "p11_loader_gate_admit"
-via = "allow:c-loader-gate-p11-loader-gate-admit-row-disposition"
-
-[[site]]
-lang = "c"
-file = "loader_gate.c"
-function = "p11_loader_gate_admit"
-via = "allow:c-loader-gate-p11-loader-gate-admit-row-last_gen"
+via = "sink:GATE_CAS"
 
 [[site]]
 lang = "c"
 file = "loader_gate.c"
 function = "p11_loader_gate_cutover"
-via = "sink:__sync_val_compare_and_swap"
+via = "sink:GATE_CAS"
 
 [[site]]
 lang = "c"
 file = "loader_gate.c"
 function = "p11_loader_gate_hit"
-via = "allow:c-loader-gate-p11-loader-gate-hit-row-disposition"
+via = "sink:GATE_CAS"
 
 [[site]]
 lang = "c"
 file = "loader_gate.c"
-function = "p11_loader_gate_hit"
-via = "allow:c-loader-gate-p11-loader-gate-hit-row-last_gen"
+function = "p11_loader_gate_note_producer_end"
+via = "sink:GATE_CAS"
 
 [[site]]
 lang = "c"
@@ -2117,3 +1962,4 @@ lang = "c"
 file = "task_owner.c"
 function = "begin_owned_start"
 via = "allow:c-task-owner-begin-owned-start-cell-ts"
+

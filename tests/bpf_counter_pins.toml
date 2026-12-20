@@ -314,6 +314,12 @@ file = "main.rs"
 class = "other"
 reason = "loader gate control owned by the native loader gate (C site table)"
 
+[[map]]
+name = "LOADER_GATE_ACK"
+file = "main.rs"
+class = "other"
+reason = "userspace acknowledgement words read by the native loader gate (C site table)"
+
 [[op]]
 name = "counter_add"
 file = "main.rs"

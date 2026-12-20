@@ -184,7 +184,7 @@ use p11scope_ebpf_common::{DISCOVERY_STATUS_LOADER_ACK_PENDING, valid_loader_tok
 // value types behind the real map symbols.
 #[allow(unexpected_cfgs)]
 #[cfg(all(p11scope_loader_gate, not(feature = "inventory-only")))]
-use p11scope_ebpf_common::{LOADER_GATE_SLOTS, LoaderGateControl, LoaderGateRow};
+use p11scope_ebpf_common::{LOADER_GATE_SLOTS, LoaderGateControlV2, LoaderGateRowV2};
 
 // Package G: the BPF slot universe and the native task-owner bound are one
 // literal. Changing either without the other corrupts START ownership.
@@ -491,21 +491,31 @@ static PAUSE_PIDS: HashMap<PauseKey, u64> = HashMap::with_max_entries(1, 0);
 #[map]
 static STOP_GATE: Array<u64> = Array::with_max_entries(1, BPF_F_MMAPABLE);
 
-/// T-L2c loader gate storage (activation builds only): one row per
-/// loader slot plus the single control cell the L4b producer counts
-/// in. Native `loader_gate.c` externs these symbols; host harnesses
-/// define stub bytes until activation wires the real maps.
+/// T-L2c loader gate storage (activation builds only): one single-word
+/// row per loader slot plus the single control cell the L4b producer
+/// counts in. Native `loader_gate.c` externs these symbols; host
+/// harnesses define stub bytes until activation wires the real maps.
 #[allow(unexpected_cfgs)]
 #[cfg(all(p11scope_loader_gate, not(feature = "inventory-only")))]
 #[map]
-static LOADER_GATE: Array<LoaderGateRow> = Array::with_max_entries(LOADER_GATE_SLOTS, 0);
+static LOADER_GATE: Array<LoaderGateRowV2> = Array::with_max_entries(LOADER_GATE_SLOTS, 0);
 
 /// The gate control cell. BPF alone mutates while linked; userspace
-/// publishes the limit before links and reads the counters after.
+/// publishes the limit and the row format before links and reads the
+/// counters after.
 #[allow(unexpected_cfgs)]
 #[cfg(all(p11scope_loader_gate, not(feature = "inventory-only")))]
 #[map]
-static LOADER_GATE_CTL: Array<LoaderGateControl> = Array::with_max_entries(1, 0);
+static LOADER_GATE_CTL: Array<LoaderGateControlV2> = Array::with_max_entries(1, 0);
+
+/// The userspace acknowledgement map: `ACK[slot]` holds the acknowledged
+/// generation. Userspace alone writes (through the mapping, like
+/// `STOP_GATE`); BPF only reads for exact equality and never clears.
+/// The map stays unfrozen and Detailed-only.
+#[allow(unexpected_cfgs)]
+#[cfg(all(p11scope_loader_gate, not(feature = "inventory-only")))]
+#[map]
+static LOADER_GATE_ACK: Array<u64> = Array::with_max_entries(LOADER_GATE_SLOTS, BPF_F_MMAPABLE);
 
 /// Stop-gate admission for the static Detailed programs. Reads the shared
 /// word with a compare-exchange against (0, 0) and counts with a non-fetch

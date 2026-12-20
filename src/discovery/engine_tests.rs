@@ -38325,6 +38325,69 @@ fn bounded_interpreter(bytes: &[u8]) -> std::result::Result<Option<PathBuf>, Str
     read_bounded_interpreter(&file, bytes.len() as u64).map(|(path, _)| path)
 }
 
+// Agreement matrix, gate 3 (discovery loader): mirrors the seven
+// inputs of `p11scope_manifest::target_abi`'s matrix (gates 1-2)
+// plus gate 4 (launch sniff) in `crate::run::launch_exec`. The
+// verdicts must agree; only the rendered strings differ per gate.
+#[test]
+fn agreement_matrix_gate_three_discovery_loader() {
+    struct Row {
+        name: &'static str,
+        bytes: Vec<u8>,
+        want: Result<ElfAbi, &'static str>,
+    }
+    fn patched(mut bytes: Vec<u8>, at: usize, value: &[u8]) -> Vec<u8> {
+        bytes[at..at + value.len()].copy_from_slice(value);
+        bytes
+    }
+    let le = |b: bool| [u8::from(!b) + 1];
+    let rows = [
+        Row {
+            name: "x86-64",
+            bytes: bounded_elf(&[]),
+            want: Ok(ElfAbi::Lp64),
+        },
+        Row {
+            name: "i386",
+            bytes: bounded_elf32(b"/lib/ld.so\0"),
+            want: Ok(ElfAbi::Ilp32),
+        },
+        Row {
+            name: "aarch64",
+            bytes: patched(bounded_elf(&[]), 18, &183u16.to_le_bytes()),
+            want: Err("retained executable is not a supported conventional x86 ELF"),
+        },
+        Row {
+            name: "arm32",
+            bytes: patched(bounded_elf32(b"/lib/ld.so\0"), 18, &40u16.to_le_bytes()),
+            want: Err("retained executable is not a supported conventional x86 ELF"),
+        },
+        Row {
+            name: "big-endian",
+            bytes: patched(bounded_elf(&[]), 5, &le(false)),
+            want: Err("retained executable is not a supported conventional x86 ELF"),
+        },
+        Row {
+            name: "bad class",
+            bytes: patched(bounded_elf(&[]), 4, &[3]),
+            want: Err("retained executable has an unsupported ELF class"),
+        },
+        Row {
+            name: "class/machine mismatch",
+            bytes: patched(bounded_elf(&[]), 18, &3u16.to_le_bytes()),
+            want: Err("retained executable is not a supported conventional x86 ELF"),
+        },
+    ];
+    for row in rows {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("executable");
+        std::fs::write(&path, &row.bytes).unwrap();
+        let file = std::fs::File::open(path).unwrap();
+        let have = read_bounded_interpreter(&file, row.bytes.len() as u64).map(|(_, abi)| abi);
+        assert_eq!(have, row.want.map_err(str::to_string), "row {}", row.name);
+    }
+}
+
 fn bounded_elf32(interpreter: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0u8; 52 + 32 + interpreter.len()];
     bytes[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
@@ -108531,7 +108594,7 @@ const CUSTODY_RECEIVING_CTORS: [(&str, &str, usize, &str); 2] = [
     (
         "SystemScopeChildGuard::new",
         "src/discovery/engine_tests.rs",
-        55039,
+        55102,
         "fn new(child: std::process::Child)",
     ),
     (
@@ -108833,7 +108896,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            46334,
+            46397,
             17,
             "std::process::Command::new(sleep)",
             "parked_sleep_has_a_stable_full_census",
@@ -108841,7 +108904,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            115421,
+            115484,
             22,
             "std::process::Command::new(sh)",
             "owned_tree_watch_exec_restarts_the_backoff_streak",
@@ -109041,7 +109104,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            69810,
+            69873,
             9,
             "std::process::Command::new(sleep)",
             "peer_census_alignment_respawns_a_mismatched_peer",
@@ -109080,7 +109143,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40313,
+            40376,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_keeping_a_grouped_slot_deactivates_it",
@@ -109088,7 +109151,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40418,
+            40481,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_closes_over_the_disturbed_group_only",
@@ -109096,7 +109159,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            40507,
+            40570,
             27,
             "replace:&mut engine.pinned",
             "an_ended_pid_retirement_retiring_nothing_keeps_every_grouped_slot",
@@ -109104,7 +109167,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            47437,
+            47500,
             19,
             "swap:&mut survivor",
             "a_foreign_exit_during_arming_requests_the_newcomer_it_left_unarmed",
@@ -109112,7 +109175,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
         ),
         (
             "src/discovery/engine_tests.rs",
-            58381,
+            58444,
             23,
             "manuallydrop:first",
             "review_metadata_unmap_releases_omitted_provider_pins_after_memory_rescan",
@@ -109217,25 +109280,25 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
             ("src/discovery/engine_tests.rs".to_string(), 23831),
             ("src/discovery/engine_tests.rs".to_string(), 34900),
             ("src/discovery/engine_tests.rs".to_string(), 34918),
-            ("src/discovery/engine_tests.rs".to_string(), 82741),
-            ("src/discovery/engine_tests.rs".to_string(), 83214),
-            ("src/discovery/engine_tests.rs".to_string(), 83305),
-            ("src/discovery/engine_tests.rs".to_string(), 83485),
-            ("src/discovery/engine_tests.rs".to_string(), 83808),
-            ("src/discovery/engine_tests.rs".to_string(), 83842),
-            ("src/discovery/engine_tests.rs".to_string(), 84197),
-            ("src/discovery/engine_tests.rs".to_string(), 84509),
-            ("src/discovery/engine_tests.rs".to_string(), 84595),
-            ("src/discovery/engine_tests.rs".to_string(), 84669),
-            ("src/discovery/engine_tests.rs".to_string(), 84703),
-            ("src/discovery/engine_tests.rs".to_string(), 84834),
-            ("src/discovery/engine_tests.rs".to_string(), 85528),
-            ("src/discovery/engine_tests.rs".to_string(), 85882),
-            ("src/discovery/engine_tests.rs".to_string(), 86475),
-            ("src/discovery/engine_tests.rs".to_string(), 86731),
-            ("src/discovery/engine_tests.rs".to_string(), 87283),
-            ("src/discovery/engine_tests.rs".to_string(), 87974),
-            ("src/discovery/engine_tests.rs".to_string(), 89128),
+            ("src/discovery/engine_tests.rs".to_string(), 82804),
+            ("src/discovery/engine_tests.rs".to_string(), 83277),
+            ("src/discovery/engine_tests.rs".to_string(), 83368),
+            ("src/discovery/engine_tests.rs".to_string(), 83548),
+            ("src/discovery/engine_tests.rs".to_string(), 83871),
+            ("src/discovery/engine_tests.rs".to_string(), 83905),
+            ("src/discovery/engine_tests.rs".to_string(), 84260),
+            ("src/discovery/engine_tests.rs".to_string(), 84572),
+            ("src/discovery/engine_tests.rs".to_string(), 84658),
+            ("src/discovery/engine_tests.rs".to_string(), 84732),
+            ("src/discovery/engine_tests.rs".to_string(), 84766),
+            ("src/discovery/engine_tests.rs".to_string(), 84897),
+            ("src/discovery/engine_tests.rs".to_string(), 85591),
+            ("src/discovery/engine_tests.rs".to_string(), 85945),
+            ("src/discovery/engine_tests.rs".to_string(), 86538),
+            ("src/discovery/engine_tests.rs".to_string(), 86794),
+            ("src/discovery/engine_tests.rs".to_string(), 87346),
+            ("src/discovery/engine_tests.rs".to_string(), 88037),
+            ("src/discovery/engine_tests.rs".to_string(), 89191),
         ],
         "unexpected received-transfer set: {received:?}"
     );
@@ -109269,7 +109332,7 @@ fn sleep_spawns_hold_a_guard_or_exemption() {
             ("src/discovery/engine_tests.rs".to_string(), 23302),
             ("src/discovery/engine_tests.rs".to_string(), 23313),
             ("src/discovery/engine_tests.rs".to_string(), 23663),
-            ("src/discovery/engine_tests.rs".to_string(), 61683),
+            ("src/discovery/engine_tests.rs".to_string(), 61746),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 104),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 378),
             ("src/discovery/trace_system_seed_tests.rs".to_string(), 878),

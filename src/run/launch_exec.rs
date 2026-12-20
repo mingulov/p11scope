@@ -855,3 +855,41 @@ pub(super) fn empty_plan_pairs(
         shown.join("; ")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Agreement matrix, gate 4 (launch sniff): mirrors the seven
+    // inputs of `p11scope_manifest::target_abi`'s matrix (gates 1-2)
+    // plus gate 3 (discovery loader). The sniff is deliberately
+    // loose: past the snapshot cap it admits anything plausible and
+    // lets the kernel decide at exec, so the class/machine-mismatch
+    // cell is TRUE here while the strict gates refuse it. That cell
+    // is pinned, not agreed.
+    #[test]
+    fn agreement_matrix_gate_four_launch_sniff() {
+        fn sniff(class: u8, machine: u16, little_endian: bool) -> bool {
+            let mut bytes = [0u8; 20];
+            bytes[0..4].copy_from_slice(b"\x7fELF");
+            bytes[4] = class;
+            bytes[5] = u8::from(!little_endian) + 1;
+            bytes[18..20].copy_from_slice(&machine.to_le_bytes());
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("launch");
+            std::fs::write(&path, bytes).unwrap();
+            let file = std::fs::File::open(path).unwrap();
+            is_elf_launch(&file)
+        }
+        assert!(sniff(2, 62, true), "x86-64");
+        assert!(sniff(1, 3, true), "i386");
+        assert!(!sniff(2, 183, true), "aarch64");
+        assert!(!sniff(1, 40, true), "arm32");
+        assert!(!sniff(2, 62, false), "big-endian");
+        assert!(!sniff(3, 62, true), "bad class");
+        // Known-loose cell: the sniff checks class and machine
+        // independently, so a mismatched pair still smells like ELF.
+        // The strict gates refuse it; the kernel decides at exec.
+        assert!(sniff(2, 3, true), "mismatch stays loose");
+    }
+}

@@ -1283,9 +1283,9 @@ owning lane with a reason.
 | `src/fixture_guard.rs:85` | `die_with_parent` | `call:libc-prctl:unknown` | product parent-death signal arm (PR_SET_PDEATHSIG, SIGKILL) | - | OUT |  |
 | `src/fixture_guard.rs:88` | `die_with_parent` | `call:libc-getppid:unknown` | product ppid identity query, no file contact | - | OUT |  |
 | `src/fixture_guard.rs:89` | `die_with_parent` | `call:libc-_exit:unknown` | product process termination, no file contact | - | OUT |  |
-| `src/fixture_guard.rs:111` | `reap_known_descendant` | `call:libc-waitpid:unknown` | product child reap by pid, no file contact | - | OUT |  |
-| `src/fixture_guard.rs:148` | `cleanup_descendants` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
-| `src/fixture_guard.rs:158` | `cleanup_descendants` | `call:libc-waitpid:unknown` | product child reap by pid, no file contact | - | OUT |  |
+| `src/fixture_guard.rs:154` | `reap_known_descendant` | `call:libc-waitpid:unknown` | product child reap by pid, no file contact | - | OUT |  |
+| `src/fixture_guard.rs:191` | `cleanup_descendants` | `call:libc-kill:unknown` | product signal delivery to pid, no file contact | - | OUT |  |
+| `src/fixture_guard.rs:201` | `cleanup_descendants` | `call:libc-waitpid:unknown` | product child reap by pid, no file contact | - | OUT |  |
 | `src/inspect_system/assemble.rs:373` | `read_count_manifest_file` | `call:open_regular:unknown` | product manifest open via staying wrapper | - | OUT |  |
 | `src/inspect_system/assemble.rs:408` | `count_manifest_objects_for_reservation` | `call:open_regular:unknown` | product manifest open via staying wrapper | - | OUT |  |
 | `src/inspect_system/identity.rs:486` | `supports_exec_map` | `call:libc-openat:unknown` | product exec-map probe | - | OUT |  |

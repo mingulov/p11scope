@@ -1512,4 +1512,5 @@ covering no test record fails, as does a test record no blanket covers.
 | `src/timing.rs` | TEST twins and fixtures in mod tests; also has production rows above, blankets never excuse them | |
 | `tests/bpf_atomic_scrub_contracts/confine.rs` | TEST fixtures | |
 | `tests/bpf_atomic_scrub_contracts/counted_bodies.rs` | TEST fixtures | |
+| `tests/coverage_env_closure.rs` | TEST coverage-env guard pins | source-closure scan over workspace Rust files |
 | `tests/identity_guards.rs` | TEST twins and fixtures in mod tests | |

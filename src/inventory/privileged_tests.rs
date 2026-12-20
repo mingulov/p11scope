@@ -8304,11 +8304,19 @@ fn privileged_joint_first_birth_q2_and_stop_lp64() -> Result<()> {
             max: None,
         },
     ];
+    // F1 wiring: the gate and its adverse tail below share these
+    // bindings, so the member list has one source, not two literals
+    // that can rot apart. The tail plants a member refusal and
+    // demands this same check fail.
+    use crate::discovery::caller_registry::CallerId;
+    use crate::discovery::sweep_attribution::AttributionLoss;
+    let q2_members: &[CallerId] = &[caller_a, caller_b];
+    let q2_declared: &[(CallerId, AttributionLoss)] = &[];
     let unrouted = checked_callerless_gap_exemptions(
         &coordinator,
         CALLERLESS_AMBIENT_GAP_SUBJECTS,
-        &[caller_a, caller_b],
-        &[],
+        q2_members,
+        q2_declared,
     )?;
     for (subject, reason) in &unrouted {
         exemptions.push(QuietExemption {
@@ -8342,7 +8350,6 @@ fn privileged_joint_first_birth_q2_and_stop_lp64() -> Result<()> {
     // checks, so only this site's wiring can fail it.
     {
         use crate::discovery::caller_registry::RegistryGap;
-        use crate::discovery::sweep_attribution::AttributionLoss;
         coordinator.registry_mut().record_gap(RegistryGap {
             caller: None,
             module: None,
@@ -8357,8 +8364,8 @@ fn privileged_joint_first_birth_q2_and_stop_lp64() -> Result<()> {
         let refused = checked_callerless_gap_exemptions(
             &coordinator,
             CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &[caller_a, caller_b],
-            &[],
+            q2_members,
+            q2_declared,
         );
         assert!(
             refused.is_err(),
@@ -9060,11 +9067,19 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
             max: Some(1),
         },
     ];
+    // F1 wiring: the gate and its adverse tail below share these
+    // bindings, so the member list has one source, not two literals
+    // that can rot apart. The tail plants a member refusal and
+    // demands this same check fail.
+    use crate::discovery::caller_registry::CallerId;
+    use crate::discovery::sweep_attribution::AttributionLoss;
+    let qb_members: &[CallerId] = &[caller_a, caller_b];
+    let qb_declared: &[(CallerId, AttributionLoss)] = &[];
     let unrouted = checked_callerless_gap_exemptions(
         coordinator,
         CALLERLESS_AMBIENT_GAP_SUBJECTS,
-        &[caller_a, caller_b],
-        &[],
+        qb_members,
+        qb_declared,
     )?;
     for (subject, reason) in &unrouted {
         exemptions.push(QuietExemption {
@@ -9104,7 +9119,6 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
     // checks, so only this site's wiring can fail it.
     {
         use crate::discovery::caller_registry::RegistryGap;
-        use crate::discovery::sweep_attribution::AttributionLoss;
         coordinator.registry_mut().record_gap(RegistryGap {
             caller: None,
             module: None,
@@ -9119,8 +9133,8 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
         let refused = checked_callerless_gap_exemptions(
             coordinator,
             CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &[caller_a, caller_b],
-            &[],
+            qb_members,
+            qb_declared,
         );
         assert!(
             refused.is_err(),
@@ -11186,14 +11200,19 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     // E spawns mode "exec": its ExecChanged join refusal is the
     // scenario's declared loss, excused by exact pair match. Any other
     // member refusal fails: the aggregate excuses ambient churn only.
+    // F1 wiring: the gate and its declared/adverse tails below share
+    // these bindings, so the member list has one source, not three
+    // literals that can rot apart.
+    use crate::discovery::caller_registry::CallerId;
+    use crate::discovery::sweep_attribution::AttributionLoss;
+    let q3_members: &[CallerId] = &[caller_s, caller_e, caller_c, caller_h];
+    let q3_declared: &[(CallerId, AttributionLoss)] =
+        &[(caller_e, AttributionLoss::ExecChanged)];
     let unrouted = checked_callerless_gap_exemptions(
         &coordinator,
         CALLERLESS_AMBIENT_GAP_SUBJECTS,
-        &[caller_s, caller_e, caller_c, caller_h],
-        &[(
-            caller_e,
-            crate::discovery::sweep_attribution::AttributionLoss::ExecChanged,
-        )],
+        q3_members,
+        q3_declared,
     )?;
     for (subject, reason) in &unrouted {
         exemptions.push(QuietExemption {
@@ -11264,7 +11283,6 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     // below (that refusal would fail this check too).
     {
         use crate::discovery::caller_registry::RegistryGap;
-        use crate::discovery::sweep_attribution::AttributionLoss;
         coordinator.registry_mut().record_gap(RegistryGap {
             caller: None,
             module: None,
@@ -11279,11 +11297,8 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
         let observed = checked_callerless_gap_exemptions(
             &coordinator,
             CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &[caller_s, caller_e, caller_c, caller_h],
-            &[(
-                caller_e,
-                crate::discovery::sweep_attribution::AttributionLoss::ExecChanged,
-            )],
+            q3_members,
+            q3_declared,
         );
         assert!(
             observed.is_ok(),
@@ -11297,7 +11312,6 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     // it.
     {
         use crate::discovery::caller_registry::RegistryGap;
-        use crate::discovery::sweep_attribution::AttributionLoss;
         coordinator.registry_mut().record_gap(RegistryGap {
             caller: None,
             module: None,
@@ -11312,11 +11326,8 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
         let refused = checked_callerless_gap_exemptions(
             &coordinator,
             CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &[caller_s, caller_e, caller_c, caller_h],
-            &[(
-                caller_e,
-                crate::discovery::sweep_attribution::AttributionLoss::ExecChanged,
-            )],
+            q3_members,
+            q3_declared,
         );
         assert!(
             refused.is_err(),

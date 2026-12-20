@@ -63325,15 +63325,13 @@ fn order_ledger_eviction_keeps_live_entries() {
     engine.views.push(
         ProcessView::open(ProcessViewId(7002), dead_pid).expect("a view on the soon-dead child"),
     );
-    let queued: Vec<u32> = [71_003, 71_004, 71_005]
-        .into_iter()
-        .map(|pid| {
-            engine
-                .refresh_queue
-                .request(pid, None, false, None, &[], false, None);
-            pid
-        })
-        .collect();
+    let mut queued: Vec<u32> = Vec::new();
+    for pid in [71_003, 71_004, 71_005] {
+        engine
+            .refresh_queue
+            .request(pid, None, false, None, &[], false, None);
+        queued.push(pid);
+    }
     let proc_alive_no_view = std::os::unix::process::parent_id();
     let live_hooks: Vec<(u32, u64)> = [
         (viewed_live, 21_000),

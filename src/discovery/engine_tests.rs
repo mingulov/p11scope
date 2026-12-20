@@ -64313,6 +64313,139 @@ fn order_ledger_pressure_fresh_divert_survives_later_pass_retirement() {
     );
 }
 
+/// F2 terminal-dispatch window: `dispatch_terminal_batch` takes the
+/// batch out of its only scanned container into a local and dispatches
+/// each record through singular dispatch (no wrapper pin), so the
+/// batch's pids must pin the ledger across the whole dispatch. Here
+/// the batch's exit dropped at retain time (the ledger was full and
+/// every entry pinned, so the honest PARTIAL filed): at dispatch its
+/// tap is new and retires against the still-full ledger. Without the
+/// terminal-dispatch pin the later record's proof is evicted, its
+/// waiter reads LivePid instead of EndedGeneration, relief admits it,
+/// and the dropped-work loss vanishes. Red before the fix, green
+/// after.
+#[test]
+fn order_ledger_terminal_dispatch_pins_proof_for_later_record() {
+    let (_fixture, mut engine, _armed, _loader_record, _session) = armed_seed_route(1);
+    engine.frame_work_budget_ns = u64::MAX;
+    let proc_root = tempfile::tempdir().expect("hermetic proc root");
+    engine.proc_root = proc_root.path().to_path_buf();
+    let journal_owner = LoaderContextId::from_case_id(254);
+    assert!(
+        engine.loader_registry.context(journal_owner).is_none(),
+        "the synthetic journal owner collides with nothing"
+    );
+    engine
+        .open_terminal_journal(journal_owner, Vec::new())
+        .unwrap();
+    // The refresh queue is full so the later record's waiter runs at
+    // dispatch; hookless requests never touch the ledger themselves.
+    for offset in 0..256u32 {
+        assert!(engine.request_refresh_consumed(
+            FAKE_PID_FLOOR + 300_000 + offset,
+            Some(1_000 + u64::from(offset)),
+        ));
+    }
+    assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
+    // 1023 parked dummies pin every filler exit, so retain-time
+    // retirement frees nothing and the batch exit drops honestly.
+    for offset in 0..1023u32 {
+        engine.pending_discovery_records.push(QueuedDiscoveryRecord {
+            record: exec_record_for(FAKE_PID_FLOOR + 100_000 + offset),
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        });
+    }
+    let pid = FAKE_PID_FLOOR + 50_000;
+    // The later pid stays live: a successor holds it, so only its exit
+    // proof can prove the recorded generation ended.
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    engine.record_all_leader_exit(pid, 6_000);
+    for offset in 0..1023u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
+    }
+    assert_eq!(
+        engine.all_leader_exit_events.len(),
+        MAX_SCAN_PIDS,
+        "the ledger is full before the retain"
+    );
+    let mut late = exec_record_for(pid);
+    late.hook_ts_ns = 5_000;
+    engine
+        .retain_terminal_batch(
+            [exit_record_for(FAKE_PID_FLOOR + 200_000, 9_000), late],
+            true,
+            0,
+        )
+        .expect("the terminal batch retains");
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 6_000)),
+        "the retain pair keeps the later record's proof"
+    );
+    assert!(
+        !engine
+            .all_leader_exit_events
+            .contains(&(FAKE_PID_FLOOR + 200_000, 9_000)),
+        "the batch exit drops at retain time: nothing pinned evicts"
+    );
+    let mut session = ScriptedSession::default();
+    engine
+        .dispatch_terminal_batch(
+            &mut session,
+            &mut true,
+            &mut PendingViewRetirements::new(),
+            &mut PauseClosure::new(true),
+        )
+        .expect("terminal dispatch runs");
+    // The later record's dropped-work loss beside the retain-time
+    // overflow PARTIAL. Without the terminal-dispatch pin the exit
+    // tap evicts the later proof, relief admits the LivePid waiter,
+    // and this unit vanishes (0/0).
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![
+                "the bounded exit-order ledger overflowed; pid-reuse order proofs past the bound are unavailable"
+                    .to_string(),
+                super::REFRESH_QUEUE_DROPPED_REASON.to_string(),
+            ],
+        }
+    );
+    assert!(
+        engine
+            .all_leader_exit_events
+            .contains(&(pid, 6_000)),
+        "the later proof survives terminal dispatch"
+    );
+    assert!(
+        !engine
+            .all_leader_exit_events
+            .contains(&(FAKE_PID_FLOOR + 200_000, 9_000)),
+        "the dropped batch exit stays dropped: retirement freed nothing pinned"
+    );
+    assert_eq!(
+        engine
+            .counters
+            .object_skips
+            .iter()
+            .filter(|skip| skip.reason.contains("exit-order ledger overflowed"))
+            .count(),
+        1,
+        "the overflow files once across retain and dispatch: {:?}",
+        engine.counters.object_skips,
+    );
+    assert!(
+        engine.exit_order_pin_counts.is_empty(),
+        "terminal dispatch pins balance: {:?}",
+        engine.exit_order_pin_counts,
+    );
+}
+
 /// F2 pin-balance: every pin is released across batch, backlog,
 /// retain and nested frames: after each completes, no pin count
 /// survives. A leaked pin wedges the ledger toward the honest

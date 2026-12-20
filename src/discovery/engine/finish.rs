@@ -393,11 +393,81 @@ impl Engine {
             self.retry_terminal_predispatch_failure(additions_allowed, closure);
             return Ok(Some(false));
         }
-        let mut dispatch = batch.dispatch.take().unwrap_or_default();
+        let dispatch = batch.dispatch.take().unwrap_or_default();
         self.terminal_journal
             .as_mut()
             .expect("journal checked above")
             .dispatch_started = true;
+        // F2: the taken batch leaves its only scanned container for the
+        // dispatch below (singular dispatch, no wrapper pin), so its
+        // pids pin the ledger across it. Single funnel: the records
+        // below cannot return early (the fatal rides as a value), so
+        // one pin and one unpin pair every path.
+        let pids: Vec<u32> = batch
+            .records
+            .iter()
+            .map(|queued| (queued.record.pid_tgid >> 32) as u32)
+            .collect();
+        self.pin_exit_order_records(&pids);
+        let done = self.dispatch_terminal_batch_records(
+            session,
+            additions_allowed,
+            pending_views,
+            closure,
+            batch,
+            dispatch,
+        );
+        self.unpin_exit_order_records(&pids);
+        match done {
+            TerminalRecordsDone::Fatal {
+                mut batch,
+                dispatch,
+                error,
+            } => {
+                batch.dispatch = Some(dispatch);
+                self.terminal_batch = Some(batch);
+                return Err(error);
+            }
+            TerminalRecordsDone::Suspended {
+                mut batch,
+                dispatch,
+                changed,
+            } => {
+                batch.dispatch = Some(dispatch);
+                self.terminal_batch = Some(batch);
+                return Ok(Some(changed));
+            }
+            TerminalRecordsDone::Drained { changed } => {
+                if self.loader_registry.remove(owner).is_err() {
+                    // No replayable record or deferred mismatch remains. Keep the
+                    // original cleanup-only journal, as in ordinary dispatch.
+                    *additions_allowed = false;
+                    self.mark_partial(
+                        "live loader retirement",
+                        "a dispatched tombstoned loader context could not be removed",
+                    );
+                    return Ok(Some(changed));
+                }
+                self.terminal_journal = None;
+                return Ok(Some(changed));
+            }
+        }
+    }
+
+    /// Dispatches one taken terminal batch's records and deferred
+    /// mismatches. Split from [`Self::dispatch_terminal_batch`] so the
+    /// outer funnel can pin the taken batch across it with one pair:
+    /// every continuation rides as a value (never an early return),
+    /// restoring the batch above on fatal/suspended paths.
+    fn dispatch_terminal_batch_records(
+        &mut self,
+        session: &mut dyn EngineSession,
+        additions_allowed: &mut bool,
+        pending_views: &mut PendingViewRetirements,
+        closure: &mut PauseClosure,
+        mut batch: TerminalBatch,
+        mut dispatch: TerminalDispatch,
+    ) -> TerminalRecordsDone {
         let mut changed = false;
         while !batch.records.is_empty() && self.take_collected_finish_action() {
             // The physical prefix leaves its only dispatchable owner before
@@ -421,16 +491,18 @@ impl Engine {
                 }
                 // A typed observer-fatal is never a terminal record gap:
                 // re-raise it (the fatal arm already sealed its evidence
-                // at the site). The undispatched suffix restores exactly
-                // (the predispatch-retry shape) so no terminal record is
-                // silently dropped; the terminal pipeline seals from
-                // partial state and returns the fatal after publication.
-                // Every other dispatch error settles below exactly as
-                // before.
+                // at the site). The outer funnel restores the undispatched
+                // suffix exactly (the predispatch-retry shape) so no
+                // terminal record is silently dropped; the terminal
+                // pipeline seals from partial state and returns the fatal
+                // after publication. Every other dispatch error settles
+                // below exactly as before.
                 Err(error) if error.is::<ObserverFatal>() => {
-                    batch.dispatch = Some(dispatch);
-                    self.terminal_batch = Some(batch);
-                    return Err(error);
+                    return TerminalRecordsDone::Fatal {
+                        batch,
+                        dispatch,
+                        error,
+                    };
                 }
                 Err(_) => {
                     closure.fail();
@@ -458,22 +530,13 @@ impl Engine {
             || !dispatch.deferred_mismatches.is_empty()
             || !self.take_collected_finish_action()
         {
-            batch.dispatch = Some(dispatch);
-            self.terminal_batch = Some(batch);
-            return Ok(Some(changed));
+            return TerminalRecordsDone::Suspended {
+                batch,
+                dispatch,
+                changed,
+            };
         }
-        if self.loader_registry.remove(owner).is_err() {
-            // No replayable record or deferred mismatch remains. Keep the
-            // original cleanup-only journal, as in ordinary dispatch.
-            *additions_allowed = false;
-            self.mark_partial(
-                "live loader retirement",
-                "a dispatched tombstoned loader context could not be removed",
-            );
-            return Ok(Some(changed));
-        }
-        self.terminal_journal = None;
-        Ok(Some(changed))
+        TerminalRecordsDone::Drained { changed }
     }
 
     /// The one authority-specific continuation. It advances an incomplete
@@ -1046,6 +1109,27 @@ impl Engine {
 pub(super) struct TerminalDispatch {
     pub(super) exec_refresh_views: BTreeSet<ProcessViewId>,
     pub(super) deferred_mismatches: Vec<ProcessViewId>,
+}
+
+/// Where [`Engine::dispatch_terminal_batch_records`] stopped. The
+/// outer funnel restores the batch on fatal/suspended paths and
+/// continues to loader removal on the drained path; every
+/// continuation rides as a value so the outer pin/unpin pair spans
+/// the whole dispatch.
+enum TerminalRecordsDone {
+    Fatal {
+        batch: TerminalBatch,
+        dispatch: TerminalDispatch,
+        error: anyhow::Error,
+    },
+    Suspended {
+        batch: TerminalBatch,
+        dispatch: TerminalDispatch,
+        changed: bool,
+    },
+    Drained {
+        changed: bool,
+    },
 }
 
 #[derive(Clone, Copy)]

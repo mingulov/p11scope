@@ -284,7 +284,7 @@ the switch-over lane rules on each):
 | `src/process.rs:1603` | `open_proc_dir` | `exact:relative_proc_open` | `proc_dir::ProcDir::open_entry` | - | IN | relative_proc_open \| proc_dir::ProcDir::open_entry family |
 | `src/process.rs:1640` | `read_mountinfo` | `exact:read_mountinfo` | product deadline/liveness-checked policy wrapper; core open switches | - | OUT | deadline/liveness-checked 8 KiB-chunk read to EOF with byte bound |
 | `src/process.rs:1669` | `read_retained` | `exact:relative_proc_open` | `proc_dir::ProcDir::open_entry` | - | IN | relative_proc_open \| proc_dir::ProcDir::open_entry family |
-| `src/process/cgroup_context.rs:74` | `open_membership` | `exact:relative_proc_open` | `proc_dir::ProcDir::open_entry` | - | IN | relative_proc_open \| proc_dir::ProcDir::open_entry family |
+| `src/process/cgroup_context.rs:72` | `open_membership` | `exact:relative_proc_open` | `proc_dir::ProcDir::open_entry` | - | IN | relative_proc_open \| proc_dir::ProcDir::open_entry family |
 | `src/process/leader_exit.rs:177` | `read_relative` | `exact:read_relative` | `proc_dir::read_limited_text` | - | IN | read_relative \| proc_dir::read_limited_text (bounded-reader mechanism ported) |
 | `src/process/leader_exit.rs:182` | `read_relative` | `exact:relative_proc_open` | `proc_dir::ProcDir::open_entry` | - | IN | relative_proc_open \| proc_dir::ProcDir::open_entry family |
 | `src/process/leader_exit.rs:195` | `stat_at` | `exact:read_relative` | `proc_dir::read_limited_text` | - | IN | read_relative \| proc_dir::read_limited_text (bounded-reader mechanism ported) |
@@ -654,8 +654,8 @@ the switch-over lane rules on each):
 | `src/app_hint.rs:762` | `read_cgroup_text` | `exact:read_cgroup_text` | `cgroup::read_cgroup_text` | - | IN | `take(65536)` bounded text; restructured pid-based to reader-based |
 | `src/app_hint.rs:862` | `sample_for_pid_with_proc_hook` | `exact:read_cgroup_text` | `cgroup::read_cgroup_text` | - | IN | call restructured to open + reader-based read |
 | `src/attach/member_stop.rs:70` | `contains` | `exact:parse_cgroup_v2_relative` | `cgroup::cgroup_v2_relative` | `cgroup_bounded_shape_matches_and_agrees_unbounded_when_small:oracle::cgroup_v2_relative:cgroupfs::cgroup_v2_relative` | IN | parse_cgroup_v2_relative \| cgroup::cgroup_v2_relative (renamed) |
-| `src/caller_metadata.rs:199` | `workload_label_for_cgroup_path` | `exact:cgroup-0sep` | product synthetic input to the cgroup membership parser | - | OUT | cgroup-0sep \| synthetic input stays app-owned; grammar is shared cgroup membership |
-| `src/caller_metadata.rs:270` | `systemd_unit_from_relative_path` | `exact:cgroup-0sep` | product synthetic input to product unit parser (stays) | - | OUT | cgroup-0sep \| synthetic input to product unit parser (stays) |
+| `src/caller_metadata.rs:200` | `workload_label_for_cgroup_path` | `exact:cgroup-0sep` | product synthetic input to the cgroup membership parser | - | OUT | cgroup-0sep \| synthetic input stays app-owned; grammar is shared cgroup membership |
+| `src/caller_metadata.rs:271` | `systemd_unit_from_relative_path` | `exact:cgroup-0sep` | product synthetic input to product unit parser (stays) | - | OUT | cgroup-0sep \| synthetic input to product unit parser (stays) |
 | `src/discovery/caller_registry/process_identity.rs:267` | `read_cgroup_text` | `exact:read_cgroup_text` | `cgroup::read_cgroup_text` | - | IN | unbounded text; adopts bounded reader-based shape (D3) |
 | `src/discovery/caller_registry/process_identity.rs:524` | `cgroup_text` | `exact:read_cgroup_text` | `cgroup::read_cgroup_text` | - | IN | call restructured to open + bounded reader-based read (D3) |
 | `src/discovery/identity/file_proofs_identity.rs:132` | `filesystem_without_unique_inodes_metered` | `exact:fdinfo-mntid-strict` | `fdinfo::fdinfo_mnt_id_text` | `fdinfo_matches_strict_and_pins_the_trim_delta:oracle::fd_mount_id_text:fdinfofs::fdinfo_mnt_id_text` | IN | fdinfo-mntid-strict \| fdinfo::fdinfo_mnt_id_text |

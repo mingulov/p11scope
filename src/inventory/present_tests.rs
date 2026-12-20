@@ -6042,10 +6042,10 @@ fn scope_metadata_for(path: &str) -> crate::caller_metadata::presentation::Calle
     let bytes = format!("0::/{path}\n").into_bytes();
     let membership = crate::caller_metadata::parse_cgroup_membership(&bytes);
     let now = std::time::Instant::now();
-    let sample = crate::caller_metadata::acquisition::UncommittedSample {
+    let sample = scopekit_cgroup::acquire::UncommittedSample {
         membership,
-        validity: crate::caller_metadata::acquisition::SampleValidity::EndpointSampleOnly,
-        numeric: crate::caller_metadata::acquisition::NumericAbsence::NamespaceUnresolved,
+        validity: scopekit_cgroup::acquire::SampleValidity::EndpointSampleOnly,
+        numeric: scopekit_cgroup::acquire::NumericAbsence::NamespaceUnresolved,
         started: now,
         ended: now,
     };

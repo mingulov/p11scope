@@ -7,11 +7,11 @@ use super::{
     JOB_BUDGET, JobTicket, MemoryCharge, MetadataFrame, MetadataRuntime, WORKER_STORAGE_BYTES,
 };
 use crate::attach::capture::{CallerImageObservation, ReadWindow};
-use crate::caller_metadata::acquisition::UncommittedSample;
 use crate::caller_metadata::presentation::MetadataReason;
 use crate::discovery::caller_registry::{CallerAdapter, ProcessSource};
 use crate::discovery::native_binding::{BinderMetadataImage, NativeBinder};
 use crate::process::PidPin;
+use scopekit_cgroup::acquire::UncommittedSample;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -547,11 +547,11 @@ mod tests {
         .unwrap();
         assert_eq!(
             sample.validity,
-            crate::caller_metadata::acquisition::SampleValidity::EndpointSampleOnly
+            scopekit_cgroup::acquire::SampleValidity::EndpointSampleOnly
         );
         assert_eq!(
             sample.numeric,
-            crate::caller_metadata::acquisition::NumericAbsence::NamespaceUnresolved
+            scopekit_cgroup::acquire::NumericAbsence::NamespaceUnresolved
         );
         cancelled.store(true, Ordering::Release);
         assert_eq!(

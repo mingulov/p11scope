@@ -11,9 +11,9 @@ walk) together with the retained endpoint family
 
 The application now uses this crate's membership grammar for its display
 hints and for the shared path and ID checks in its workload labels. The
-cgroup walk and retained acquisition engines still have their in-app
-owners. The frozen corpus and caller map remain comparisons with the
-original implementation, not evidence that these other engines switched.
+two-read endpoint engine also lives here. The retained proc backend
+and inventory walk stay in-app. The frozen corpus and caller map still
+compare the shared behavior against the original implementation.
 
 - `DIFFS.md` — every difference between the two cgroup owners
   and this crate's deliberate behavior per difference.

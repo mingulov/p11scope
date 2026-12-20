@@ -4,7 +4,7 @@
 //!
 //! This backend borrows already-held custody — the caller's [`ProcPin`] over
 //! the original [`PidPin`](super::PidPin) — and implements the acquisition
-//! engine's [`MembershipSource`](crate::caller_metadata::acquisition::MembershipSource).
+//! engine's [`MembershipSource`](scopekit_cgroup::acquire::MembershipSource).
 //! It never opens a numeric PID, never reads an arbitrary path, and never
 //! constructs fresh task identity: the only member opened is the internally
 //! selected `cgroup` file, via the parent's [`relative_proc_open`](super::relative_proc_open),
@@ -18,9 +18,7 @@
 //! private sample with numeric provenance absent.
 
 use super::{ProcPin, relative_proc_open};
-use crate::caller_metadata::acquisition::{
-    MembershipSource, SampleRefusal, UncommittedSample, acquire_endpoint_sample,
-};
+use scopekit_cgroup::acquire::{MembershipSource, SampleRefusal, UncommittedSample};
 use std::os::fd::AsFd as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -87,15 +85,15 @@ pub(crate) fn acquire_retained_cgroup_sample(
     deadline: Instant,
 ) -> Result<UncommittedSample, SampleRefusal> {
     let mut source = RetainedCgroupSource::new(proc_pin, cancelled, deadline);
-    acquire_endpoint_sample(&mut source)
+    scopekit_cgroup::acquire::acquire_endpoint_sample(&mut source)
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::PidPin;
     use super::*;
-    use crate::caller_metadata::acquisition::{NumericAbsence, SampleValidity};
     use crate::fixture_guard::DieWithParent as _;
+    use scopekit_cgroup::acquire::{NumericAbsence, SampleValidity};
     use std::time::Duration;
 
     fn generous_deadline() -> Instant {

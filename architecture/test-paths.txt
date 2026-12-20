@@ -33,6 +33,7 @@ src/attach/native_retirement_fixture.rs
 src/attach/policy_output.rs
 src/attach/post_setup_shed_tests.rs
 src/attach/reexec_diagnostic/off_evaluation.rs
+src/caller_metadata/acquisition.rs
 src/caller_metadata/runtime/job_test_support.rs
 # Test-only caller-registry input reference (#[cfg(test)] child of
 # instance_input, matching no pattern above).

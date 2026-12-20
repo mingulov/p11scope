@@ -40,10 +40,8 @@
 
 #![forbid(unsafe_code)]
 
-use crate::caller_metadata::acquisition::{
-    NumericAbsence, SampleRefusal, SampleValidity, UncommittedSample,
-};
 use crate::caller_metadata::{CgroupMembership, HintSource, ParseReason, ParseStatus, RuntimeHint};
+use scopekit_cgroup::acquire::{NumericAbsence, SampleRefusal, SampleValidity, UncommittedSample};
 
 /// One fixed record per retained caller, up to the existing caller limit.
 pub(crate) const MAX_CALLER_METADATA_RECORDS: usize = 4096;
@@ -804,10 +802,10 @@ impl serde::Serialize for CallerMetadata {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::caller_metadata::acquisition::{
+    use crate::caller_metadata::parse_cgroup_membership;
+    use scopekit_cgroup::acquire::{
         NumericAbsence as TestNumericAbsence, SampleValidity as TestValidity,
     };
-    use crate::caller_metadata::parse_cgroup_membership;
     use std::time::Instant;
 
     const DOCKER_ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -1362,7 +1360,7 @@ mod tests {
         assert_eq!(
             concise_scope_label(
                 &CallerMetadata::from_refusal(
-                    crate::caller_metadata::acquisition::SampleRefusal::MembershipReadFailed,
+                    scopekit_cgroup::acquire::SampleRefusal::MembershipReadFailed,
                     3
                 ),
                 false

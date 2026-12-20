@@ -162,3 +162,57 @@ fn row_counts_pinned() {
         failures.join("\n")
     );
 }
+
+#[test]
+fn live_endpoint_acquisition_has_one_engine() {
+    use quote::ToTokens;
+    use syn::{Expr, Item, Stmt};
+
+    let root = workspace_root();
+    let read = |path| {
+        let text = std::fs::read_to_string(root.join(path)).expect("live app source");
+        syn::parse_file(&text).expect("live app source parses")
+    };
+    let test_only = |module: &syn::ItemMod| {
+        module.attrs.iter().any(|attr| {
+            attr.path().is_ident("cfg") && attr.meta.to_token_stream().to_string() == "cfg (test)"
+        })
+    };
+    let metadata = read("src/caller_metadata.rs");
+    let acquisition = metadata.items.iter().find_map(|item| match item {
+        Item::Mod(m) if m.ident == "acquisition" => Some(m),
+        _ => None,
+    });
+    let acquisition = acquisition.expect("existing application acquisition test module");
+    assert!(
+        test_only(acquisition) && acquisition.content.is_none(),
+        "the old app acquisition path must be test-only"
+    );
+    let old = read("src/caller_metadata/acquisition.rs");
+    assert!(
+        old.items.iter().all(|item| matches!(item, Item::Use(_))
+            || matches!(item, Item::Mod(m) if m.ident == "tests" && test_only(m))),
+        "no production acquisition implementation may remain in the old file"
+    );
+
+    let backend = read("src/process/cgroup_context.rs");
+    let entry = backend.items.iter().find_map(|item| match item {
+        Item::Fn(f) if f.sig.ident == "acquire_retained_cgroup_sample" => Some(f),
+        _ => None,
+    });
+    let Some(Stmt::Expr(Expr::Call(call), None)) = entry
+        .expect("live retained endpoint entry")
+        .block
+        .stmts
+        .last()
+    else {
+        panic!("live backend must return the canonical endpoint result");
+    };
+    let Expr::Path(path) = call.func.as_ref() else {
+        panic!("live backend must name the canonical acquisition function");
+    };
+    assert_eq!(
+        path.to_token_stream().to_string(),
+        "scopekit_cgroup :: acquire :: acquire_endpoint_sample"
+    );
+}

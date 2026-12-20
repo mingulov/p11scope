@@ -85,9 +85,9 @@ impl MetadataEmitter {
 
 #[cfg(test)]
 mod tests {
-    use super::super::acquisition::{NumericAbsence, SampleValidity, UncommittedSample};
     use super::super::presentation::{MetadataReason, MetadataStatus};
     use super::*;
+    use scopekit_cgroup::acquire::{NumericAbsence, SampleValidity, UncommittedSample};
 
     fn healthy() -> CallerMetadata {
         let now = std::time::Instant::now();

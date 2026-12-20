@@ -5,6 +5,7 @@
 //! This module performs no I/O. The input path is borrowed only for the duration
 //! of parsing and is never copied into the returned value.
 
+#[cfg(test)]
 pub(crate) mod acquisition;
 pub(crate) mod consumer;
 pub(crate) mod presentation;

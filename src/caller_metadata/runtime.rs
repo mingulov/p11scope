@@ -5,13 +5,13 @@
 //! No admission, provider, scope, or semantic code consumes this table. The
 //! runtime only accepts an already-admitted identity and a qualified sample.
 
-use super::acquisition::UncommittedSample;
 use super::presentation::{
     CALLER_METADATA_TABLE_CEILING, CallerMetadata, MAX_CALLER_METADATA_RECORDS, MetadataReason,
     MetadataStatus,
 };
 use crate::discovery::caller_registry::CallerId;
 use crate::discovery::native_binding::BinderMetadataKey;
+use scopekit_cgroup::acquire::UncommittedSample;
 #[path = "runtime/job.rs"]
 pub(crate) mod job;
 

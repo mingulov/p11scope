@@ -52,8 +52,8 @@ fn sample() -> UncommittedSample {
         membership: super::super::parse_cgroup_membership(
             format!("0::/docker/{}\n", "a".repeat(64)).as_bytes(),
         ),
-        validity: super::super::acquisition::SampleValidity::EndpointSampleOnly,
-        numeric: super::super::acquisition::NumericAbsence::NamespaceUnresolved,
+        validity: scopekit_cgroup::acquire::SampleValidity::EndpointSampleOnly,
+        numeric: scopekit_cgroup::acquire::NumericAbsence::NamespaceUnresolved,
         started: now,
         ended: now,
     }

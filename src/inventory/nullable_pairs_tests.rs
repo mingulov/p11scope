@@ -607,7 +607,7 @@ fn sampled_metadata(
     path: &str,
     revision: u64,
 ) -> crate::caller_metadata::presentation::CallerMetadata {
-    use crate::caller_metadata::acquisition::{NumericAbsence, SampleValidity, UncommittedSample};
+    use scopekit_cgroup::acquire::{NumericAbsence, SampleValidity, UncommittedSample};
     let bytes = format!("0::/{path}\n").into_bytes();
     let membership = crate::caller_metadata::parse_cgroup_membership(&bytes);
     let now = std::time::Instant::now();

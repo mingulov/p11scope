@@ -29,6 +29,14 @@ mod oracle {
         })
     }
 
+    // The pre-transfer cold filesystem proof accepts only the first field.
+    pub fn cold_mnt_id(fdinfo: &str) -> Option<u64> {
+        fdinfo
+            .lines()
+            .find_map(|line| line.strip_prefix("mnt_id:"))
+            .and_then(|value| value.trim().parse().ok())
+    }
+
     // oracle-pin: file=src/pidns.rs item=parse_pid_ns_link hash=108424dde992522a15319ed957e10821c7d5da84708e9c7b82c21bb2c543e3ad
     pub fn parse_pid_ns_link(link: &str) -> Option<u64> {
         let digits = link.strip_prefix("pid:[")?.strip_suffix(']')?;
@@ -582,6 +590,46 @@ fn retained_bound_refusals_match_the_oracle() {
         let port_out = procdir::read_bounded_to_end(data, bound).map_err(|_| ());
         assert_eq!(oracle_out, port_out, "bound {bound} len {}", data.len());
     }
+}
+
+#[test]
+fn cold_mount_id_preserves_first_field_and_does_not_skip_refusals() {
+    let prefixes = ["mnt_id:", "mnt_id:\t", "mnt_id: ", "mnt_id :", "ino:"];
+    let values = [
+        "",
+        "0",
+        "23",
+        "+8",
+        "-1",
+        "18446744073709551615",
+        "18446744073709551616",
+        " x ",
+        "9 extra",
+        " 11\u{2003}",
+        "１２",
+        "\t 17",
+    ];
+    let mut cases = 0;
+    for first_prefix in prefixes {
+        for first in values {
+            for next in values {
+                let fdinfo = format!("pos:\t0\r\n{first_prefix}{first}\r\nmnt_id:\t{next}\n");
+                assert_eq!(
+                    fdinfofs::fdinfo_mnt_id_first_trimmed(&fdinfo),
+                    oracle::cold_mnt_id(&fdinfo),
+                    "{fdinfo:?}"
+                );
+                cases += 1;
+            }
+        }
+    }
+    assert_eq!(cases, 720);
+    let malformed = "mnt_id:\tinvalid\nmnt_id:\t88\n";
+    assert_eq!(fdinfofs::fdinfo_mnt_id_first_trimmed(malformed), None);
+    assert_eq!(oracle::fanotify_mnt_id(malformed), Some(88));
+    let spaces = "mnt_id:  23\n";
+    assert_eq!(fdinfofs::fdinfo_mnt_id_first_trimmed(spaces), Some(23));
+    assert!(fdinfofs::fdinfo_mnt_id(spaces).is_err());
 }
 
 #[test]

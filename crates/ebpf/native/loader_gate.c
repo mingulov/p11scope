@@ -126,7 +126,10 @@ static __always_inline void gate_retained_add(struct loader_gate_control *ctl)
     u64 live;
     int tries;
 
-    gate_add(&ctl->retained);
+    /* The gauge step is a wrapping add, not the saturating counter
+     * add: a drop that landed first reads -1, and only a wrapping
+     * add settles it back to exact. */
+    __sync_fetch_and_add(&ctl->retained, 1);
     live = GATE_COUNT_LOAD(&ctl->retained);
     if (live == 0 || live > LOADER_GATE_SLOTS)
         return;

@@ -653,18 +653,21 @@ fn loader_gate_hook_binary_replays_sequential_scenarios() {
     let _ = std::fs::remove_dir_all(&work);
 }
 
-/// A hit for g in flight across g's acknowledgement and its
-/// successor's admission refuses counted on the burned row.
+/// A hit for g in flight across g's acknowledgement, reclaim and a
+/// full successor generation refuses counted on the burned row.
 #[test]
 fn loader_gate_harness_claim_stale_across_cycle() {
     drive_gate_hook(
         "claim-stale-across-cycle",
         &[
-            "ASSERT row_burned_under_hit",
+            "ASSERT hit_parked_before_cas",
+            "ASSERT cycle1_reclaims",
+            "ASSERT cycle2_reclaims",
+            "ASSERT row_burned_gen2",
             "ASSERT stale_in_flight_refuses",
             "ASSERT one_refusal_counted",
-            "ASSERT peer_admitted_once",
-            "ASSERT peer_reclaimed_once",
+            "ASSERT two_admitted_counted",
+            "ASSERT two_reclaimed_counted",
         ],
     );
 }
@@ -740,11 +743,14 @@ fn loader_gate_harness_reuse_count_lag() {
 
 /// A burned generation never re-admits even with the ACK map advanced
 /// past it. A second acknowledgement for it is an uncounted no-op.
+/// An own-generation retired row answers pending, never reuses.
 #[test]
 fn loader_gate_harness_burned_generation_never_readmits() {
     drive_gate_hook(
         "burned-generation-never-readmits",
         &[
+            "ASSERT own_retired_pending",
+            "ASSERT pending_never_counted",
             "ASSERT burned_refuses_past_ack",
             "ASSERT floor_holds",
             "ASSERT counts_stable",
@@ -756,7 +762,8 @@ fn loader_gate_harness_burned_generation_never_readmits() {
 }
 
 /// A lookup during a parked T1 winner's count lag resolves; the
-/// admission and gauge settle on release.
+/// admission and gauge settle on release. A reclaim drop landing
+/// before the matching add reads the gauge as -1 for that moment.
 #[test]
 fn loader_gate_harness_admit_count_lag() {
     drive_gate_hook(
@@ -769,12 +776,19 @@ fn loader_gate_harness_admit_count_lag() {
             "ASSERT gauge_lags_visible",
             "ASSERT one_admitted_settled",
             "ASSERT gauge_settled",
+            "ASSERT phase2_winner_parked",
+            "ASSERT phase2_reclaim",
+            "ASSERT phase2_gauge_minus_one",
+            "ASSERT phase2_two_admitted",
+            "ASSERT phase2_two_reclaimed",
+            "ASSERT phase2_gauge_settled_zero",
         ],
     );
 }
 
 /// A retire landing during a parked T1 winner's count lag owns the
-/// row; the winner's admission and gauge add settle after it.
+/// row; the winner's admission and gauge add settle after it. A
+/// successor then waits unacked and admits once acknowledged.
 #[test]
 fn loader_gate_harness_retire_during_admit_accounting() {
     drive_gate_hook(
@@ -786,6 +800,11 @@ fn loader_gate_harness_retire_during_admit_accounting() {
             "ASSERT one_admitted_settled",
             "ASSERT row_retired_owned",
             "ASSERT gauge_charges_retired",
+            "ASSERT unacked_successor_pending",
+            "ASSERT acked_successor_admits",
+            "ASSERT successor_armed",
+            "ASSERT fuse_counts_exact",
+            "ASSERT gauge_holds_live",
         ],
     );
 }
@@ -870,6 +889,221 @@ fn loader_gate_harness_concurrent_fused_reuse_trio() {
             "ASSERT trio_reclaim_once",
             "ASSERT trio_no_refusals",
             "ASSERT trio_gauge_one",
+        ],
+    );
+}
+
+/// A hit parked across three full generations fails its
+/// compare-and-swap on the newer word and refuses stale, counted.
+#[test]
+fn loader_gate_harness_claim_stale_across_two_cycles() {
+    drive_gate_hook(
+        "claim-stale-across-two-cycles",
+        &[
+            "ASSERT hit_parked_before_cas",
+            "ASSERT cycle3_reclaims",
+            "ASSERT row_burned_gen3",
+            "ASSERT stale_two_cycles_refuses",
+            "ASSERT one_refusal_counted",
+            "ASSERT three_admitted_counted",
+            "ASSERT three_reclaimed_counted",
+            "ASSERT gauge_settled_zero",
+        ],
+    );
+}
+
+/// Two concurrent admits for one slot: one winner, the loser refuses
+/// counted.
+#[test]
+fn loader_gate_harness_admit_concurrent_one_winner() {
+    drive_gate_hook(
+        "admit-concurrent-one-winner",
+        &[
+            "ASSERT admit_parked_before_cas",
+            "ASSERT peer_admits_first",
+            "ASSERT row_armed",
+            "ASSERT loser_refuses",
+            "ASSERT one_admitted_counted",
+            "ASSERT one_refusal_counted",
+        ],
+    );
+}
+
+/// Two retires for one live row: one winner, the loser refuses counted
+/// on the untouched retired row.
+#[test]
+fn loader_gate_harness_retire_double_one_winner() {
+    drive_gate_hook(
+        "retire-double-one-winner",
+        &[
+            "ASSERT retire_parked_before_cas",
+            "ASSERT peer_retires_first",
+            "ASSERT row_retired",
+            "ASSERT loser_refuses",
+            "ASSERT retired_row_untouched",
+            "ASSERT one_retired_counted",
+            "ASSERT one_refusal_counted",
+        ],
+    );
+}
+
+/// A successor hit landing in the unacknowledged retire window stays
+/// pending uncounted; the retire then completes owned.
+#[test]
+fn loader_gate_harness_retire_window_unacked_pending() {
+    drive_gate_hook(
+        "retire-window-unacked-pending",
+        &[
+            "ASSERT retire_parked_after_cas",
+            "ASSERT retired_word_visible",
+            "ASSERT successor_pending_in_window",
+            "ASSERT successor_still_pending",
+            "ASSERT pending_never_counted",
+            "ASSERT retire_completes_after_release",
+            "ASSERT one_retired_counted",
+        ],
+    );
+}
+
+/// A retire parked while the slot moves to a successor refuses counted
+/// on release; the successor word is untouched.
+#[test]
+fn loader_gate_harness_retire_stale_across_cycle() {
+    drive_gate_hook(
+        "retire-stale-across-cycle",
+        &[
+            "ASSERT retire_parked_before_cas",
+            "ASSERT peer_reclaims",
+            "ASSERT successor_admits",
+            "ASSERT successor_armed",
+            "ASSERT stale_retire_refuses",
+            "ASSERT successor_untouched",
+            "ASSERT one_refusal_counted",
+        ],
+    );
+}
+
+/// Two acknowledgements racing one retired row: one reclaim counts,
+/// both return 0, nothing refuses.
+#[test]
+fn loader_gate_harness_ack_concurrent_one_winner() {
+    drive_gate_hook(
+        "ack-concurrent-one-winner",
+        &[
+            "ASSERT ack_parked_before_cas",
+            "ASSERT peer_reclaims_first",
+            "ASSERT row_burned",
+            "ASSERT loser_reads_burned_zero",
+            "ASSERT one_reclaim_counted",
+            "ASSERT no_refusals",
+        ],
+    );
+}
+
+/// An acknowledgement parked across a successor cycle returns 0
+/// through K1 uncounted; the successor's own acknowledgement later
+/// succeeds on the untouched row.
+#[test]
+fn loader_gate_harness_ack_stale_across_cycle() {
+    drive_gate_hook(
+        "ack-stale-across-cycle",
+        &[
+            "ASSERT ack_parked_before_cas",
+            "ASSERT peer_reclaims_gen1",
+            "ASSERT successor_retired_visible",
+            "ASSERT stale_ack_reads_past_zero",
+            "ASSERT successor_stays_retired",
+            "ASSERT successor_ack_succeeds",
+            "ASSERT two_reclaimed_counted",
+        ],
+    );
+}
+
+/// An acknowledgement before userspace stored its generation answers
+/// -2, uncounted, with the row untouched.
+#[test]
+fn loader_gate_harness_ack_pending() {
+    drive_gate_hook(
+        "ack-pending",
+        &[
+            "ASSERT ack_pending_unacked",
+            "ASSERT pending_never_counted",
+            "ASSERT row_untouched",
+            "ASSERT nothing_reclaimed",
+        ],
+    );
+}
+
+/// A fused-reuse hit losing its compare-and-swap twice resolves on
+/// its third read.
+#[test]
+fn loader_gate_harness_hit_reuse_loses_twice() {
+    drive_gate_hook(
+        "hit-reuse-loses-twice",
+        &[
+            "ASSERT hit_parked_first_cas",
+            "ASSERT peer_reclaims_first",
+            "ASSERT hit_parked_second_cas",
+            "ASSERT peer_admits_gen2",
+            "ASSERT held_hit_resolves_third_read",
+            "ASSERT two_admitted_counted",
+            "ASSERT one_reclaim_counted",
+        ],
+    );
+}
+
+/// Every invalid word shape at every entry point refuses -1 with the
+/// row untouched; the reading entries also count corrupt.
+#[test]
+fn loader_gate_harness_corrupt_word_refuses() {
+    drive_gate_hook(
+        "corrupt-word-refuses",
+        &[
+            "ASSERT hit_refuses_corrupt",
+            "ASSERT hit_corrupt_counted",
+            "ASSERT admit_refuses_corrupt",
+            "ASSERT admit_corrupt_counted",
+            "ASSERT lookup_refuses_corrupt",
+            "ASSERT lookup_corrupt_untouched",
+            "ASSERT retire_refuses_corrupt",
+            "ASSERT retire_corrupt_untouched",
+            "ASSERT ack_refuses_corrupt",
+            "ASSERT ack_corrupt_counted",
+            "ASSERT no_undecided",
+        ],
+    );
+}
+
+/// Lookup resolves only the exact live word: retired, burned and
+/// successor words under an admitted cookie refuse.
+#[test]
+fn loader_gate_harness_lookup_exact_word() {
+    drive_gate_hook(
+        "lookup-exact-word",
+        &[
+            "ASSERT live_resolves",
+            "ASSERT retired_refuses",
+            "ASSERT burned_refuses",
+            "ASSERT stale_gen_refuses",
+            "ASSERT live_successor_resolves",
+            "ASSERT three_refusals_counted",
+        ],
+    );
+}
+
+/// A wrong acknowledgement value on either consuming path reads
+/// pending; only the exact generation fuses.
+#[test]
+fn loader_gate_harness_ack_word_mismatch_pending() {
+    drive_gate_hook(
+        "ack-word-mismatch-pending",
+        &[
+            "ASSERT wrong_ack_hit_pending",
+            "ASSERT wrong_ack_ack_pending",
+            "ASSERT mismatch_row_untouched",
+            "ASSERT pending_never_counted",
+            "ASSERT exact_ack_fuses",
+            "ASSERT successor_armed",
         ],
     );
 }

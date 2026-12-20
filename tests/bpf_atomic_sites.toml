@@ -1362,6 +1362,12 @@ via = "sink:GATE_CAS"
 [[site]]
 lang = "c"
 file = "loader_gate.c"
+function = "gate_retained_add"
+via = "sink:__sync_fetch_and_add"
+
+[[site]]
+lang = "c"
+file = "loader_gate.c"
 function = "p11_loader_gate_ack"
 via = "sink:GATE_CAS"
 

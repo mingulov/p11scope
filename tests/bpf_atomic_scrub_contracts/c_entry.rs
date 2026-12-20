@@ -437,6 +437,7 @@ pub(crate) const KNOWN_LOOKUP_LIKE: &[&str] = &[
     "inst_storage_get",
     "loader_gate_map_lookup",
     "lookup",
+    "lookup_exact_word",
     "ms_map_delete",
     "ms_map_lookup",
     "ms_map_update",

@@ -444,9 +444,9 @@ pub fn retained_loop_t(
     ran
 }
 
-// --- D12: cgroup charge (`src/scope/inventory_cgroup.rs:330-341`) --------------------------
+// --- D12: cgroup charge (`src/scope/inventory_cgroup.rs:231-242`) --------------------------
 /// Transcribed from `charge()`
-/// (`src/scope/inventory_cgroup.rs:330-341`).
+/// (`src/scope/inventory_cgroup.rs:231-242`).
 pub fn cgroup_charge_t(used: &mut usize, amount: usize, limit: usize) -> bool {
     if amount > limit.saturating_sub(*used) {
         return false;

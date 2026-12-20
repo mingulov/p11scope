@@ -1856,18 +1856,18 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/run/tests.rs:3517` | k: libc::SYS_close_range as u32, | close-sys | test |  |
 | `src/run/tests.rs:3563` | report[1] = match close_inherited_descriptors(keep, true) { | close-inherited | test |  |
 | `src/run/tests.rs:17943` | if let Err(errno) = unsafe { close_inherited_descriptors([writer.as_raw_fd()], true) } { | close-inherited | test |  |
-| `src/scope/inventory_cgroup.rs:303` | return Err(incomplete(CgroupIncomplete::FdLimit)); | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
-| `src/scope/inventory_cgroup.rs:352` | FdLimit, | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
-| `src/scope/inventory_cgroup.rs:1027` | Some(CgroupIncomplete::FdLimit) | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
-| `src/scope/inventory_cgroup.rs:1200` | \| CgroupIncomplete::FdLimit, | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
-| `src/scope/inventory_cgroup.rs:1421` | let entry = fs::read_dir("/proc/self/fd") | fd-self-fd | test | TEST (stays) |
-| `src/scope/inventory_cgroup.rs:1625` | let owned = fs::read_dir("/proc/self/fd") | fd-self-fd | test | TEST (stays) |
-| `src/scope/inventory_cgroup.rs:1806` | let has_membership_stream = fs::read_dir("/proc/self/fd") | fd-self-fd | test | TEST (stays) |
-| `src/scope/inventory_cgroup.rs:1836` | fs::read_dir("/proc/self/fd") | fd-self-fd | test |  |
-| `src/scope/inventory_cgroup.rs:1881` | MembershipOutcome::Unknown(CgroupIncomplete::FdLimit) | fd-limit-type | test |  |
-| `src/scope/inventory_cgroup.rs:1898` | let owned = fs::read_dir("/proc/self/fd") | fd-self-fd | test |  |
-| `src/scope/inventory_cgroup.rs:1947` | MembershipOutcome::Unknown(CgroupIncomplete::FdLimit) | fd-limit-type | test |  |
-| `src/scope/inventory_cgroup.rs:2133` | CgroupIncomplete::FdLimit, | fd-limit-type | test |  |
+| `src/scope/inventory_cgroup.rs:204` | return Err(incomplete(CgroupIncomplete::FdLimit)); | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
+| `src/scope/inventory_cgroup.rs:253` | FdLimit, | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
+| `src/scope/inventory_cgroup.rs:928` | Some(CgroupIncomplete::FdLimit) | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
+| `src/scope/inventory_cgroup.rs:1101` | \| CgroupIncomplete::FdLimit, | fd-limit-type | prod | OUT (cgroup lane owns the variant; shared fd-limit vocabulary) |
+| `src/scope/inventory_cgroup.rs:1322` | let entry = fs::read_dir("/proc/self/fd") | fd-self-fd | test | TEST (stays) |
+| `src/scope/inventory_cgroup.rs:1526` | let owned = fs::read_dir("/proc/self/fd") | fd-self-fd | test | TEST (stays) |
+| `src/scope/inventory_cgroup.rs:1707` | let has_membership_stream = fs::read_dir("/proc/self/fd") | fd-self-fd | test | TEST (stays) |
+| `src/scope/inventory_cgroup.rs:1737` | fs::read_dir("/proc/self/fd") | fd-self-fd | test |  |
+| `src/scope/inventory_cgroup.rs:1782` | MembershipOutcome::Unknown(CgroupIncomplete::FdLimit) | fd-limit-type | test |  |
+| `src/scope/inventory_cgroup.rs:1799` | let owned = fs::read_dir("/proc/self/fd") | fd-self-fd | test |  |
+| `src/scope/inventory_cgroup.rs:1848` | MembershipOutcome::Unknown(CgroupIncomplete::FdLimit) | fd-limit-type | test |  |
+| `src/scope/inventory_cgroup.rs:2034` | CgroupIncomplete::FdLimit, | fd-limit-type | test |  |
 | `src/sink.rs:251` | Err(error) if is_fd_exhaustion(&error) => match borrowed_diagnostic_transport(fd) { | fd-is-exhaustion | prod | SERVED (helper body re-points to `fd::is_handle_exhaustion_error`; use sites unchanged) |
 | `src/sink.rs:418` | Err(error) if is_fd_exhaustion(&error) => match borrowed_diagnostic_transport(fd) { | fd-is-exhaustion | prod | SERVED (helper body re-points to `fd::is_handle_exhaustion_error`; use sites unchanged) |
 | `src/sink.rs:625` | PreservedClone::CloneFailed(error) if is_fd_exhaustion(&error) => { | fd-is-exhaustion | prod | SERVED (helper body re-points to `fd::is_handle_exhaustion_error`; use sites unchanged) |

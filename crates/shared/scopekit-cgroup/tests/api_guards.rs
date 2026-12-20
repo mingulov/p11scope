@@ -309,3 +309,40 @@ fn charge_work_honours_cancel_and_deadline_before_limits() {
     );
     assert_eq!(budget.used.units, 0);
 }
+
+#[test]
+fn live_collection_control_has_one_owner() {
+    use quote::ToTokens as _;
+    use syn::Item;
+
+    let source = syn::parse_file(include_str!("../../../../src/scope/inventory_cgroup.rs"))
+        .expect("live app scope source parses");
+    for item in &source.items {
+        let ident = match item {
+            Item::Enum(item) => &item.ident,
+            Item::Struct(item) => &item.ident,
+            Item::Type(item) => &item.ident,
+            _ => continue,
+        };
+        assert!(
+            ident != "CollectionControl" && ident != "CollectionStop",
+            "the app retains a duplicate collection control definition"
+        );
+    }
+    let imports = source
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Use(i) => Some(i.to_token_stream().to_string()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        imports
+            .iter()
+            .filter(|i| i.contains("CollectionControl") && i.contains("CollectionStop"))
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["pub (crate) use scopekit_cgroup :: walk :: { CollectionControl , CollectionStop } ;"]
+    );
+}

@@ -39,6 +39,9 @@ compare the shared behavior against the original implementation.
 
 ## Design constraints
 
+- **One collection control**: the app borrows `walk::CollectionControl` and
+  its stop reasons directly; the deadline, sticky stop and worker-return latch
+  have no second application implementation.
 - **Bounded or it does not ship**: no unbounded directory walks.
   Per-pass budgets plus a resume cursor produce the same converged
   result as an unbounded walk

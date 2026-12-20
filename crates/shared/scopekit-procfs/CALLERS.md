@@ -300,11 +300,11 @@ the switch-over lane rules on each):
 | `src/process/view_filesystem.rs:816` | `open_before_with_namespace` | `exact:open_proc_dir` | `proc_dir::ProcDir::open` | - | IN | open_proc_dir \| proc_dir::ProcDir::open/open_at_root |
 | `src/process/view_filesystem.rs:839` | `open_before_with_namespace` | `exact:relative_proc_open` | `proc_dir::ProcDir::open_entry` | - | IN | relative_proc_open \| proc_dir::ProcDir::open_entry family |
 | `src/process/view_filesystem.rs:893` | `open_maps` | `exact:open_maps` | `proc_dir::ProcDir::open_entry` | - | IN | open_maps \| proc_dir::ProcDir::open_entry(c"maps") |
-| `src/scope/inventory_cgroup.rs:641` | `open_relative` | `exact:open_relative-cgroup` | cgroup cgroup-tree walker open_relative (different function; not replaced) | - | OUT | open_relative \| cgroup-tree walker open_relative (different function; not replaced) |
-| `src/scope/inventory_cgroup.rs:710` | `validate` | `exact:open_relative-cgroup` | cgroup cgroup-tree walker (different function; not replaced) | - | OUT | open_relative \| cgroup-tree walker (different function; not replaced) |
-| `src/scope/inventory_cgroup.rs:824` | `walk_inner` | `exact:open_relative-cgroup` | cgroup cgroup-tree walker (different function; not replaced) | - | OUT | open_relative \| cgroup-tree walker (different function; not replaced) |
-| `src/scope/inventory_cgroup.rs:1042` | `walk_inner` | `exact:open_relative-cgroup` | cgroup cgroup-tree walker (different function; not replaced) | - | OUT | open_relative \| cgroup-tree walker (different function; not replaced) |
-| `src/scope/inventory_cgroup.rs:1120` | `sample_inner` | `exact:open_relative-cgroup` | cgroup cgroup-tree walker (different function; not replaced) | - | OUT | open_relative \| cgroup-tree walker (different function; not replaced) |
+| `src/scope/inventory_cgroup.rs:542` | `open_relative` | `exact:open_relative-cgroup` | cgroup cgroup-tree walker open_relative (different function; not replaced) | - | OUT | open_relative \| cgroup-tree walker open_relative (different function; not replaced) |
+| `src/scope/inventory_cgroup.rs:611` | `validate` | `exact:open_relative-cgroup` | cgroup cgroup-tree walker (different function; not replaced) | - | OUT | open_relative \| cgroup-tree walker (different function; not replaced) |
+| `src/scope/inventory_cgroup.rs:725` | `walk_inner` | `exact:open_relative-cgroup` | cgroup cgroup-tree walker (different function; not replaced) | - | OUT | open_relative \| cgroup-tree walker (different function; not replaced) |
+| `src/scope/inventory_cgroup.rs:943` | `walk_inner` | `exact:open_relative-cgroup` | cgroup cgroup-tree walker (different function; not replaced) | - | OUT | open_relative \| cgroup-tree walker (different function; not replaced) |
+| `src/scope/inventory_cgroup.rs:1021` | `sample_inner` | `exact:open_relative-cgroup` | cgroup cgroup-tree walker (different function; not replaced) | - | OUT | open_relative \| cgroup-tree walker (different function; not replaced) |
 
 ## 3. `status`/`io` fields
 
@@ -1639,13 +1639,13 @@ owning lane with a reason.
 | `src/scope.rs:443` | `open_dir_nofollow_walk` | `call:libc-open:unknown` | product dir walk | - | OUT |  |
 | `src/scope.rs:463` | `open_dir_nofollow_walk` | `call:libc-openat:unknown` | product dir walk | - | OUT |  |
 | `src/scope.rs:571` | `reader_timens_skews_boottime` | `call:read_to_string:literal` | product timens clock read; no crate equivalent | - | OUT |  |
-| `src/scope/inventory_cgroup.rs:538` | `peek` | `call:libc-read:unknown` | cgroup peek read on held file | - | OUT |  |
-| `src/scope/inventory_cgroup.rs:665` | `open_relative` | `call:libc-syscall-openat2:unknown` | cgroup cgroup-tree walker open; cgroup lane | - | OUT |  |
-| `src/scope/inventory_cgroup.rs:693` | `locator` | `call:is_dir:unknown` | cgroup member-locator dir check; cgroup lane (pure Metadata predicate, no I/O) | - | OUT |  |
-| `src/scope/inventory_cgroup.rs:742` | `open_members` | `call:libc-syscall-openat2:unknown` | cgroup cgroup.procs member open; cgroup lane | - | OUT |  |
-| `src/scope/inventory_cgroup.rs:761` | `open_members` | `call:is_file:unknown` | cgroup member-file regularity check; cgroup lane (pure Metadata predicate, no I/O) | - | OUT |  |
-| `src/scope/inventory_cgroup.rs:928` | `walk_inner` | `call:libc-syscall-getdents64:unknown` | cgroup tree-dir enumeration; cgroup lane (held dirfd) | - | OUT |  |
-| `src/scope/inventory_cgroup.rs:990` | `walk_inner` | `call:libc-fstatat:unknown` | cgroup walker fstatat; cgroup lane | - | OUT |  |
+| `src/scope/inventory_cgroup.rs:439` | `peek` | `call:libc-read:unknown` | cgroup peek read on held file | - | OUT |  |
+| `src/scope/inventory_cgroup.rs:566` | `open_relative` | `call:libc-syscall-openat2:unknown` | cgroup cgroup-tree walker open; cgroup lane | - | OUT |  |
+| `src/scope/inventory_cgroup.rs:594` | `locator` | `call:is_dir:unknown` | cgroup member-locator dir check; cgroup lane (pure Metadata predicate, no I/O) | - | OUT |  |
+| `src/scope/inventory_cgroup.rs:643` | `open_members` | `call:libc-syscall-openat2:unknown` | cgroup cgroup.procs member open; cgroup lane | - | OUT |  |
+| `src/scope/inventory_cgroup.rs:662` | `open_members` | `call:is_file:unknown` | cgroup member-file regularity check; cgroup lane (pure Metadata predicate, no I/O) | - | OUT |  |
+| `src/scope/inventory_cgroup.rs:829` | `walk_inner` | `call:libc-syscall-getdents64:unknown` | cgroup tree-dir enumeration; cgroup lane (held dirfd) | - | OUT |  |
+| `src/scope/inventory_cgroup.rs:891` | `walk_inner` | `call:libc-fstatat:unknown` | cgroup walker fstatat; cgroup lane | - | OUT |  |
 | `src/semantic_capture.rs:2381` | `current_uptime_ticks` | `call:read_to_string:literal` | product clock fact | - | OUT |  |
 | `src/semantic_capture.rs:2384` | `current_uptime_ticks` | `call:libc-sysconf:unknown` | product system configuration query, no file contact | - | OUT |  |
 | `src/sink.rs:130` | `write` | `call:libc-send:unknown` | product nonblocking socket write (MSG_DONTWAIT\|NOSIGNAL) | - | OUT |  |

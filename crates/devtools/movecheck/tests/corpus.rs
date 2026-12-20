@@ -43,6 +43,7 @@ edit_kinds! {
     MoveStructFieldVis,
     VisItemToSuper,
     VisSuperToPubIn,
+    VisExternFnToSuper,
     HelperSuperImport,
     HelperNamedImport,
     TestsOut,
@@ -242,6 +243,7 @@ edit_kinds! {
     FacadePubExact,
     FacadeCrateExact,
     FacadeNamedExactCover,
+    FacadeRenameRejected,
     FacadePinExact,
     RefusalFacadeMixedPins,
     FacadeNamedMismatch,
@@ -334,6 +336,7 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::MoveStructFieldVis => "MoveStructFieldVis",
         EditKind::VisItemToSuper => "VisItemToSuper",
         EditKind::VisSuperToPubIn => "VisSuperToPubIn",
+        EditKind::VisExternFnToSuper => "VisExternFnToSuper",
         EditKind::FacadeRootPub => "FacadeRootPub",
         EditKind::HelperSuperImport => "HelperSuperImport",
         EditKind::HelperNamedImport => "HelperNamedImport",
@@ -532,6 +535,7 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::FacadePubExact => "FacadePubExact",
         EditKind::FacadeCrateExact => "FacadeCrateExact",
         EditKind::FacadeNamedExactCover => "FacadeNamedExactCover",
+        EditKind::FacadeRenameRejected => "FacadeRenameRejected",
         EditKind::FacadePinExact => "FacadePinExact",
         EditKind::RefusalFacadeMixedPins => "RefusalFacadeMixedPins",
         EditKind::FacadeNamedMismatch => "FacadeNamedMismatch",
@@ -2625,6 +2629,42 @@ unsafe extern "C" {
         ],
         path_loaded: &[], expect: Expect::MoveOnly,
         allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: None,
+    },
+    // Foreign functions classify real visibilities and sit behind a
+    // transparent `extern` frame, so a top-level private-to-`pub(super)`
+    // re-expression grants exactly like a method in an `impl` block.
+    Case {
+        kind: EditKind::VisExternFnToSuper, name: "vis-extern-fn-private-to-pub-super",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+unsafe extern "C" {
+    fn foreign(input: u32) -> u32;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+unsafe extern "C" {
+    pub(super) fn foreign(input: u32) -> u32;
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Visibility],
         must_mention: None,
     },
     Case {
@@ -7542,6 +7582,53 @@ fn helper() -> u32 {
         allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::RootHelperImport],
         must_mention: None,
     },
+    // A renamed re-export is not a facade form: `use
+    // self::child::deliver as serve` changes the root path, so the
+    // use classifier rejects the shape and the moved item keeps its
+    // missing-facade violation. Two `UseChanged` violations.
+    Case {
+        kind: EditKind::FacadeRenameRejected, name: "facade-rename-rejected",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub(crate) fn deliver() -> u32 {
+    1
+}
+
+fn helper() -> u32 {
+    2
+}
+
+pub fn top() -> u32 {
+    3
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+pub(crate) use self::child::deliver as serve;
+
+pub fn top() -> u32 {
+    3
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(crate) fn deliver() -> u32 {
+    1
+}
+
+fn helper() -> u32 {
+    2
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged, ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("unexpected use shape"),
+    },
     Case {
         kind: EditKind::FacadePinExact, name: "facade-pin-exact",
         base: &[
@@ -12186,7 +12273,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 283, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 285, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();
@@ -13145,7 +13232,7 @@ fn oracle_grants_compile_with_rustc() {
         stale.join(", ")
     );
     assert_eq!(
-        compiled, 168,
+        compiled, 170,
         "grant oracle: compiled count moved (grants added or lost?)"
     );
     assert!(

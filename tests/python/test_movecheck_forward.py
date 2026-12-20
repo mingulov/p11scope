@@ -3,6 +3,9 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 """Forward proof must cover actual Git edges, including merge inputs."""
 import copy
+import hashlib
+import json
+import sys
 import runpy
 import subprocess
 import tempfile
@@ -21,6 +24,146 @@ class ForwardMovecheckTests(unittest.TestCase):
         self.git(root, "add", name)
         self.git(root, "commit", "-qm", name)
         return self.git(root, "rev-parse", "HEAD")
+
+    def receipt_fixture(self, directory):
+        root = directory / "repo"
+        root.mkdir()
+        self.git(root, "init", "-qb", "work")
+        self.git(root, "config", "user.name", "test")
+        self.git(root, "config", "user.email", "test@example.invalid")
+        self.git(root, "config", "commit.gpgsign", "false")
+        base = self.commit(root, "unit.rs", "fn unit() {}\n")
+        self.git(root, "branch", "side")
+        first = self.commit(root, "unit.rs", "fn unit() { }\n")
+        self.git(root, "checkout", "-q", "side")
+        side = self.commit(root, "detail.rs", "fn detail() {}\n")
+        self.git(root, "checkout", "-q", "work")
+        self.git(root, "merge", "--no-ff", "-qm", "merge proof", "side")
+        merge = self.git(root, "rev-parse", "HEAD")
+        # A finite verifier-protocol fixture: Git histories, the production
+        # forward entry point and receipt checks are real. Native movecheck
+        # classification is deliberately outside this fixture.
+        tool = directory / "verifier"
+        calls = directory / "calls"
+        reports = {
+            (base, first): [{"path": "unit.rs", "status": "modified"}],
+            (base, side): [{"path": "detail.rs", "status": "added"}],
+            (first, merge): [{"path": "detail.rs", "status": "added"}],
+        }
+        tool.write_text(f"""#!{sys.executable}
+import json, sys
+base, head = sys.argv[2], sys.argv[4]
+with open({str(calls)!r}, "a") as out:
+    print(base, head, file=out)
+files = {reports!r}[base, head]
+print(json.dumps(dict(schema="p11scope-movecheck/1", base=base, head=head,
+                     files=files, items_base=1, items_head=1, moved=[],
+                     allowed=[], renamed_tests=[], pub_in_paths={{}},
+                     violations=[], move_only=True)))
+""", encoding="utf-8")
+        tool.chmod(0o700)
+        return root, tool, calls, base, first, side, merge
+
+    def audit(self, root, base, tool, *args):
+        return subprocess.run([sys.executable, "-I", str(ROOT / "scripts/ci/movecheck-forward.py"),
+                               base, str(tool), *map(str, args)], cwd=root, capture_output=True, text=True)
+
+    def test_complete_native_receipts_reuse_only_identical_git_edges(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            root, tool, calls, base, first, side, merge = self.receipt_fixture(path)
+            before, cold, warm = (path / label for label in ("before", "cold", "warm"))
+            self.git(root, "checkout", "-q", first)
+            one = self.audit(root, base, tool, "--write-receipt", before)
+            self.assertEqual(one.returncode, 0, one.stderr)
+            old_pin = hashlib.sha256(before.read_bytes()).hexdigest()
+            self.git(root, "checkout", "-q", merge)
+            calls.unlink()
+            result = self.audit(root, base, tool, "--write-receipt", cold)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertCountEqual(
+                calls.read_text().splitlines(), [f"{base} {first}", f"{base} {side}", f"{first} {merge}"])
+            calls.unlink()
+            result = self.audit(root, base, tool, "--write-receipt", warm,
+                                "--prior-receipt", before, "--prior-sha256", old_pin)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertCountEqual(calls.read_text().splitlines(), [f"{base} {side}", f"{first} {merge}"])
+            self.assertEqual(cold.read_bytes(), warm.read_bytes())
+
+    def test_incomplete_or_substituted_receipt_refuses_even_with_matching_digest(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            root, tool, calls, base, first, side, merge = self.receipt_fixture(path)
+            good = path / "good"
+            self.assertEqual(self.audit(root, base, tool, "--write-receipt", good).returncode, 0)
+            original = good.read_bytes()
+            def mutate(fn):
+                doc = json.loads(original)
+                fn(doc)
+                return (json.dumps(doc, sort_keys=True, separators=(",", ":")) + "\n").encode()
+            cases = (
+                ("truncated", original[:-1], "complete receipt"),
+                ("missing", mutate(lambda d: d["results"].pop()), "incomplete"),
+                ("substitution", mutate(lambda d: d["results"].__setitem__(1, d["results"][0])), "incomplete"),
+                ("skip", mutate(lambda d: d["results"][1].__setitem__("status", "skipped")), "incomplete"),
+                ("missing-native", mutate(lambda d: d["results"][1].__setitem__("proof", None)), "native evidence"),
+                ("changed-paths", mutate(lambda d: d["results"][1].__setitem__("paths", {})), "path census"),
+                ("changed-validator", mutate(lambda d: d.__setitem__("validator_sha256", "0" * 64)), "identity"),
+            )
+            for label, blob, reason in cases:
+                with self.subTest(label=label):
+                    bad, out = path / label, path / (label + ".out")
+                    bad.write_bytes(blob)
+                    calls.unlink(missing_ok=True)
+                    refused = self.audit(root, base, tool, "--write-receipt", out,
+                                         "--prior-receipt", bad, "--prior-sha256", hashlib.sha256(blob).hexdigest())
+                    self.assertNotEqual(refused.returncode, 0)
+                    self.assertIn(reason, refused.stderr)
+                    self.assertFalse(out.exists())
+                    self.assertFalse(calls.exists())
+            calls.unlink(missing_ok=True)
+            out = path / "tool-changed"
+            tool.write_text(tool.read_text() + "\n# rebuilt different tool identity\n")
+            refused = self.audit(root, base, tool, "--write-receipt", out,
+                                 "--prior-receipt", good, "--prior-sha256", hashlib.sha256(original).hexdigest())
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("identity", refused.stderr)
+            self.assertFalse(out.exists())
+            self.assertFalse(calls.exists())
+
+    def test_wrong_digest_nonancestor_or_grafts_cannot_reuse_old_success(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            root, tool, calls, base, first, side, merge = self.receipt_fixture(path)
+            good = path / "good"
+            self.assertEqual(self.audit(root, base, tool, "--write-receipt", good).returncode, 0)
+            pin = hashlib.sha256(good.read_bytes()).hexdigest()
+            calls.unlink()
+            result = self.audit(root, base, tool, "--prior-receipt", good, "--prior-sha256", "0" * 64)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("independently supplied SHA-256 pin", result.stderr)
+            self.git(root, "checkout", "-q", first)
+            result = self.audit(root, base, tool, "--prior-receipt", good, "--prior-sha256", pin)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("not an ancestor", result.stderr)
+            (root / ".git/info/grafts").write_text(f"{first} {side}\n")
+            result = self.audit(root, base, tool, "--census")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("grafted Git history", result.stderr)
+            self.assertFalse(calls.exists())
+
+    def test_incomplete_nested_native_reports_are_not_green(self):
+        report = {"schema": "p11scope-movecheck/1", "base": "a"*40, "head": "b"*40,
+                  "files": [{"path":"shape.rs","status":"modified"}],
+                  "items_base":1,"items_head":1,"move_only":True,
+                  "moved":[],"allowed":[],"renamed_tests":[],"pub_in_paths":{},"violations":[]}
+        args = ("a"*40, "b"*40, {"shape.rs":"M"}, 0)
+        self.assertEqual(gate["classify"](*args, report), "move-only")
+        for update in ({"moved":[{"name":"only a name"}]}, {"allowed":[{}]},
+                       {"renamed_tests":[{"name":"only a name"}]},
+                       {"pub_in_paths":{"src/lib.rs":None}}, {"files":[{"path":"shape.rs","status":"modified","extra":0}]}):
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                gate["classify"](*args, {**report, **update})
 
     def test_graph_covers_both_ancestries_and_merge_delta(self):
         with tempfile.TemporaryDirectory() as temp:

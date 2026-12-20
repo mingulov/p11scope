@@ -3,7 +3,9 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 """Check each post-epoch Git edge without treating changed behavior as a pure move."""
 import argparse
+import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -14,6 +16,8 @@ from pathlib import Path
 HEX = re.compile(r"[0-9a-f]{40}")
 PROOF_KEYS = {"schema", "base", "head", "files", "items_base", "items_head", "moved",
               "allowed", "renamed_tests", "pub_in_paths", "violations", "move_only"}
+RECEIPT_SCHEMA = "p11scope-forward-receipt/1"
+RECEIPT_LIMIT = 64 * 1024 * 1024
 STATUSES = {"no-rust-or-cargo-change", "ordinary-in-place", "move-only", "cargo-version-only"}
 
 
@@ -70,12 +74,24 @@ def candidate_paths(root, parent, commit):
     return paths
 
 
+def string_rows(rows, keys):
+    return all(type(row) is dict and set(row) == keys
+               and all(type(value) is str for value in row.values()) for row in rows)
+
+
 def classify(parent, head, paths, rc, row):
+    if type(row) is not dict:
+        raise ValueError("incomplete or inconsistent forward movecheck report")
     verdict = row.get("move_only")
     if (set(row) != PROOF_KEYS or (row["schema"],row["base"],row["head"]) != ("p11scope-movecheck/1",parent,head)
             or any(type(row[k]) is not list for k in ("files", "moved", "allowed", "renamed_tests", "violations"))
             or any(type(row[k]) is not int or row[k] < 0 for k in ("items_base", "items_head"))
             or type(row["pub_in_paths"]) is not dict or type(verdict) is not bool
+            or not all(type(v) is str for v in row["pub_in_paths"].values())
+            or not string_rows(row["files"], {"path", "status"})
+            or not string_rows(row["moved"], {"kind", "name", "from", "to"})
+            or not string_rows(row["renamed_tests"], {"file", "added_segment", "name"})
+            or not all(string_rows(row[key], {"kind", "site", "detail"}) for key in ("allowed", "violations"))
             or verdict != (rc == 0) or verdict != (not row["violations"]) or rc not in (0, 1)):
         raise ValueError("incomplete or inconsistent forward movecheck report")
     statuses = {"added":"A", "modified":"M", "deleted":"D"}
@@ -133,6 +149,84 @@ def complete(pairs, results):
         raise ValueError("forward evidence incomplete, skipped, changed, or out of order")
 
 
+def checked_edge(root, parent, head, paths, proof):
+    rust = {p: s for p, s in paths.items() if p.endswith(".rs")}
+    cargo = {p: s for p, s in paths.items() if not p.endswith(".rs")}
+    status = "no-rust-or-cargo-change"
+    if cargo:
+        if not version_only(root, parent, head, cargo):
+            raise ValueError("Cargo ownership inputs changed; exact owner proof required")
+        status = "cargo-version-only"
+    if rust:
+        if (type(proof) is not dict or set(proof) != {"rc", "stdout", "sha256"}
+                or type(proof["rc"]) is not int or type(proof["stdout"]) is not str
+                or not proof["stdout"].endswith("\n")
+                or hashlib.sha256(proof["stdout"].encode()).hexdigest() != proof["sha256"]):
+            raise ValueError("missing, truncated or changed native evidence")
+        row = json.loads(proof["stdout"], object_pairs_hook=unique_object)
+        status = classify(parent, head, rust, proof["rc"], row)
+    elif proof is not None:
+        raise ValueError("unexpected native evidence without a Rust input")
+    return status
+
+
+def native_proof(root, tool, parent, head):
+    if tool is None:
+        raise ValueError("no movecheck executable supplied")
+    proc = subprocess.run([str(tool), "--base", parent, "--head", head, "--json"],
+                          cwd=root, capture_output=True, timeout=210)
+    if proc.returncode not in (0, 1):
+        err = proc.stderr.decode(errors="replace").splitlines()
+        raise ValueError(f"movecheck exit {proc.returncode}: {err[0][:400]}" if err
+                         else "movecheck terminated without evidence")
+    if proc.stderr:
+        raise ValueError("unexpected stderr accompanying native proof")
+    return {"rc": proc.returncode, "stdout": proc.stdout.decode("utf-8"),
+            "sha256": hashlib.sha256(proc.stdout).hexdigest()}
+
+
+def file_sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def reuse_receipt(root, path, pin, identity, tip, pairs):
+    # The caller supplies an independently trusted, reviewed pin. A mutable
+    # Actions cache, or a hash delivered next to its blob, does not confer trust.
+    with path.open("rb") as stream:
+        data = stream.read(RECEIPT_LIMIT + 1)
+    if len(data) > RECEIPT_LIMIT or not data.endswith(b"\n"):
+        raise ValueError("missing a complete receipt within the recorded bound")
+    if hashlib.sha256(data).hexdigest() != pin:
+        raise ValueError("prior receipt does not match the independently supplied SHA-256 pin")
+    doc = json.loads(data, object_pairs_hook=unique_object)
+    if (type(doc) is not dict or set(doc) != (set(identity) | {"tip", "results"})
+            or any(doc[k] != v for k, v in identity.items()) or type(doc["results"]) is not list):
+        raise ValueError("prior receipt identity differs")
+    if not isinstance(doc["tip"], str) or not HEX.fullmatch(doc["tip"]):
+        raise ValueError("prior tip is not an immutable commit ID")
+    if subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor",
+                       doc["tip"], tip]).returncode:
+        raise ValueError("prior receipt tip is not an ancestor of the audited tip")
+    previous = forward_pairs(root, identity["end"], doc["tip"])
+    records = doc["results"]
+    if any(type(r) is not dict or set(r) != {"parent", "head", "paths", "status", "proof"}
+           for r in records):
+        raise ValueError("prior receipt has incomplete edge evidence")
+    complete(previous, records)
+    if not set(previous).issubset(pairs):
+        raise ValueError("prior receipt census contains an edge outside this audit")
+    cached = {}
+    for pair, row in zip(previous, records, strict=True):
+        paths = candidate_paths(root, *pair)
+        if row["paths"] != paths:
+            raise ValueError("prior receipt path census differs from Git")
+        if row["status"] != checked_edge(root, *pair, paths, row["proof"]):
+            raise ValueError("prior receipt status differs from checked evidence")
+        cached[pair] = row
+    return cached
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("end")
@@ -140,51 +234,77 @@ def main():
     parser.add_argument("--census", action="store_true", help="list applicability only; never a qualified proof")
     parser.add_argument("--stop-at-first-failure", action="store_true",
                         help="fail quickly without claiming the rest was checked")
+    parser.add_argument("--write-receipt", type=Path, help="write a complete new receipt on success only")
+    parser.add_argument("--prior-receipt", type=Path, help="reuse a complete externally pinned ancestor receipt")
+    parser.add_argument("--prior-sha256", help="the independently supplied exact digest of the prior receipt")
     args = parser.parse_args()
+    if args.prior_receipt and not re.fullmatch(r"[a-f0-9]{64}", args.prior_sha256 or ""):
+        parser.error("--prior-receipt requires an independently supplied --prior-sha256")
+    if args.prior_sha256 and not args.prior_receipt:
+        parser.error("--prior-sha256 requires --prior-receipt")
+    receipts = args.write_receipt or args.prior_receipt
+    if receipts and (args.census or not args.tool):
+        parser.error("receipt operations require the actual native verifier and a non-census audit")
+    # Keep both the census and the native verifier on actual immutable Git
+    # objects rather than a local replacement, graft or shallow history.
+    os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
     root = Path.cwd()
-    tip = git(root,"rev-parse","HEAD").decode().strip()
-    pairs = forward_pairs(root,args.end,tip)
-    results, failed, candidates = [], 0, 0
+    graft = git(root, "rev-parse", "--path-format=absolute", "--git-path", "info/grafts")
+    if "GIT_GRAFT_FILE" in os.environ or os.path.lexists(os.fsdecode(graft.removesuffix(b"\n"))):
+        raise ValueError("forward census refuses grafted Git history")
+    tip = git(root, "rev-parse", "HEAD").decode().strip()
+    pairs = forward_pairs(root, args.end, tip)
+    tool = args.tool.resolve(strict=True) if args.tool else None
+    identity = {"schema": RECEIPT_SCHEMA, "end": args.end,
+                "validator_sha256": file_sha256(Path(__file__)),
+                "tool_sha256": file_sha256(tool)} if receipts else None
+    cached = (reuse_receipt(root, args.prior_receipt, args.prior_sha256, identity, tip, pairs)
+              if args.prior_receipt else {})
+    results, failed, candidates, verified = [], 0, 0, 0
     for parent, head in pairs:
-        paths = candidate_paths(root,parent,head)
+        if (parent, head) in cached:
+            results.append(cached[parent, head])
+            continue
+        paths = candidate_paths(root, parent, head)
         if args.census:
             candidates += bool(paths)
             continue
-        reason = "no-rust-or-cargo-change"
-        rust = {p:s for p,s in paths.items() if p.endswith(".rs")}
-        cargo = {p:s for p,s in paths.items() if not p.endswith(".rs")}
+        proof = None
         try:
-            if cargo:
-                if not version_only(root,parent,head,cargo):
-                    raise ValueError("Cargo ownership inputs changed; exact owner proof required")
-                reason = "cargo-version-only"
-            if rust:
-                if not args.tool:
-                    raise ValueError("no movecheck executable supplied")
-                proc = subprocess.run([str(args.tool.resolve()),"--base",parent,"--head",head,"--json"],
-                                      cwd=root,capture_output=True,timeout=210)
-                if proc.returncode not in (0,1):
-                    raise ValueError(f"movecheck exit {proc.returncode}: "
-                                     +proc.stderr.decode(errors="replace").splitlines()[0][:400]
-                                     if proc.stderr else "movecheck terminated without evidence")
-                row = json.loads(proc.stdout,object_pairs_hook=unique_object)
-                reason = classify(parent,head,rust,proc.returncode,row)
+            if any(path.endswith(".rs") for path in paths):
+                verified += 1
+                proof = native_proof(root, tool, parent, head)
+            status = checked_edge(root, parent, head, paths, proof)
         except (ValueError, KeyError, TypeError, OSError, subprocess.TimeoutExpired) as exc:
-            print(f"forward movecheck: {parent}..{head}: UNQUALIFIED: {exc}",file=sys.stderr,flush=True)
-            reason = "unqualified"
+            print(f"forward movecheck: {parent}..{head}: UNQUALIFIED: {exc}", file=sys.stderr, flush=True)
+            status = "unqualified"
             failed += 1
             if args.stop_at_first_failure:
                 sys.exit("forward movecheck: stopped on the first failure; no coverage claim")
-        results.append({"parent":parent,"head":head,"status":reason})
+        row = {"parent": parent, "head": head, "status": status}
+        if args.write_receipt:
+            row.update(paths=paths, proof=proof)
+        results.append(row)
     if args.census:
         print(f"forward movecheck: census only tip={tip} pairs={len(pairs)} candidates={candidates} qualified=false")
         return
-    print(f"forward movecheck: tip={tip} pairs={len(pairs)} observed={len(results)} unqualified={failed}")
-    complete(pairs,results)
+    print(f"forward movecheck: tip={tip} pairs={len(pairs)} observed={len(results)} unqualified={failed} "
+          f"reused_edges={len(cached)} native_invocations={verified}")
+    complete(pairs, results)
+    if receipts and file_sha256(tool) != identity["tool_sha256"]:
+        raise ValueError("native verifier changed during audit")
+    if args.write_receipt:
+        doc = {**identity, "tip": tip, "results": results}
+        data = (json.dumps(doc, sort_keys=True, separators=(",", ":")) + "\n").encode()
+        if len(data) > RECEIPT_LIMIT:
+            raise ValueError("complete receipt exceeds its bound; no checkpoint written")
+        with args.write_receipt.open("xb") as stream:
+            stream.write(data)
+        print(f"forward movecheck: completed receipt sha256={hashlib.sha256(data).hexdigest()}")
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+    except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as exc:
         sys.exit(f"forward movecheck: {exc}")

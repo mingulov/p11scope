@@ -216,12 +216,21 @@ jobs:
           SPLIT_HISTORICAL_AUDIT: ${{ github.event_name == 'schedule' && 'full' || 'snapshot' }}
         run: scripts/ci/split-proof.sh movecheck
       - name: Check the post-epoch ownership interval through this tip
-        if: github.event_name == 'push'
         shell: bash
+        env:
+          # Pushes surface the first failure sooner. The independent weekly
+          # audit checks both ranges cold and never accepts a cached result.
+          FORWARD_FAILURE_MODE: ${{ github.event_name == 'push' && '--stop-at-first-failure' || '' }}
         run: |
           set -euo pipefail
+          flags=()
+          case "$FORWARD_FAILURE_MODE" in
+            --stop-at-first-failure) flags+=("$FORWARD_FAILURE_MODE") ;;
+            "") ;;
+            *) exit 2 ;;
+          esac
           cargo +"$(cat .release-rust-version)" build --locked --offline --jobs 1 --manifest-path crates/devtools/movecheck/Cargo.toml
-          python3 -I scripts/ci/movecheck-forward.py --stop-at-first-failure \
+          python3 -I scripts/ci/movecheck-forward.py "${flags[@]}" \
             7c26b49bdd7ac7abb3da7af8f16fae8531e2e371 target/debug/movecheck
   # Strict lib-test ledger for default and P0. List-only until
   # v073-regtools lands scripts/dev/test-ledger.py; then this step is

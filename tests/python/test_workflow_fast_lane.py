@@ -315,6 +315,25 @@ class FastLaneTests(unittest.TestCase):
         for step in steps:
             self.assertNotRegex(step.get("run", ""), r"\bgit\s+fetch\b")
 
+    def test_split_scheduled_audit_checks_both_ranges_cold(self):
+        workflow = load("split-proof.yml")
+        self.assertEqual(len(workflow[True]["schedule"]), 1)
+        self.assertEqual(workflow["concurrency"], {
+            "group": "split-proof-${{ github.event_name }}-${{ github.ref }}",
+            "cancel-in-progress": "${{ github.event_name == 'push' }}",
+        })
+        job = workflow["jobs"]["movecheck"]
+        self.assertNotIn("if", job)
+        historical, = [step for step in job["steps"] if step.get("run") == "scripts/ci/split-proof.sh movecheck"]
+        self.assertNotIn("if", historical)
+        self.assertEqual(historical["env"]["SPLIT_HISTORICAL_AUDIT"],
+                         "${{ github.event_name == 'schedule' && 'full' || 'snapshot' }}")
+        forward, = [step for step in job["steps"] if "scripts/ci/movecheck-forward.py" in step.get("run", "")]
+        self.assertNotIn("if", forward)
+        self.assertNotIn("--prior-receipt", forward["run"], "no unpinned reuse or scheduled reuse")
+        self.assertEqual(forward["env"]["FORWARD_FAILURE_MODE"],
+                         "${{ github.event_name == 'push' && '--stop-at-first-failure' || '' }}")
+
     def test_package_preview_has_no_push_trigger(self):
         self.assertEqual(check_no_push("package-preview.yml"), [])
 
@@ -615,7 +634,8 @@ class DispatcherBehaviorTests(unittest.TestCase):
         for name, group, cancel in (
                 ("privileged-tests.yml", "privileged-tests-${{ github.run_id }}", False),
                 ("package-preview.yml", "package-preview-${{ github.ref }}", True),
-                ("split-proof.yml", "split-proof-${{ github.ref }}", True)):
+                ("split-proof.yml", "split-proof-${{ github.event_name }}-${{ github.ref }}",
+                 "${{ github.event_name == 'push' }}")):
             with self.subTest(workflow=name):
                 self.assertEqual(check_concurrency(name, group, cancel), [])
 

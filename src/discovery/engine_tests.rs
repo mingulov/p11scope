@@ -59597,9 +59597,14 @@ fn e06_spawn_sleepers(exe: &Path, count: usize, settled: bool) -> Vec<SystemScop
                 let sleeping = std::fs::read_to_string(&wchan)
                     .ok()
                     .map(|text| text.trim().to_string());
+                // Parked is parked: uutils `sleep infinity` nanosleeps
+                // while GNU coreutils `sleep infinity` pauses
+                // (`__do_sys_pause`), so readiness accepts both
+                // spellings. Either proves the child passed startup and
+                // sits in its stable syscall.
                 if sleeping
                     .as_deref()
-                    .is_some_and(|text| text.contains("nanosleep"))
+                    .is_some_and(|text| text.contains("nanosleep") || text.contains("pause"))
                 {
                     ready = true;
                     break;

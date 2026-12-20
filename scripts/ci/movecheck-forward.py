@@ -84,11 +84,14 @@ def classify(parent, head, paths, rc, row):
         raise ValueError("forward movecheck file census did not match Git")
     if verdict:
         return "move-only"
-    # This path does not excuse a suspected move. It recognizes only
-    # already-owned item token/comment changes in the same source files.
+    # Comment differences in otherwise exact existing items are not a move.
+    # ChangedTokens does not prove that the matched pair has the same file
+    # and canonical envelope: the native verifier also uses that verdict
+    # when a relocated/reenveloped item changes its tokens. Never infer
+    # in-place ownership from this verdict or the count of items.
     if (set(paths.values()) == {"M"} and row["items_base"] == row["items_head"]
             and not any(row[k] for k in ("moved","allowed","renamed_tests","pub_in_paths"))
-            and all(v["kind"] in {"ChangedTokens","CommentLost"} for v in row["violations"])):
+            and all(v["kind"] == "CommentLost" for v in row["violations"])):
         return "ordinary-in-place"
     raise ValueError("ownership-shaped edge did not verify; preserve the typed result")
 

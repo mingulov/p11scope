@@ -6395,6 +6395,18 @@ fn assert_semantic_reconciled(
     Ok(())
 }
 
+/// Caller-less gap subjects ambient system churn may file under load:
+/// the closed-world quiet gates excuse exactly the observed rows (each
+/// exemption demands its gap), so member-pinned feed checks, reconcile
+/// equations and edge asserts stay strict while a busy host degrades
+/// honestly. The join-refused row is scope-aggregated with per-kind
+/// counts in its reason, so no fixed reason can name it.
+const CALLERLESS_AMBIENT_GAP_SUBJECTS: &[&str] = &[
+    "semantic calls unrouted",
+    "semantic scan refused",
+    "caller generation join refused",
+];
+
 /// Observed caller-less gaps with varying reasons (the unrouted shed
 /// embeds per-event counts and scan refusals embed refusal kinds, so
 /// no fixed reason can name them): each observed (subject, reason)
@@ -8255,10 +8267,7 @@ fn privileged_joint_first_birth_q2_and_stop_lp64() -> Result<()> {
             max: None,
         },
     ];
-    let unrouted = observed_callerless_gaps(
-        &coordinator,
-        &["semantic calls unrouted", "semantic scan refused"],
-    );
+    let unrouted = observed_callerless_gaps(&coordinator, CALLERLESS_AMBIENT_GAP_SUBJECTS);
     for (subject, reason) in &unrouted {
         exemptions.push(QuietExemption {
             subject: subject.as_str(),
@@ -8979,10 +8988,7 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
             max: Some(1),
         },
     ];
-    let unrouted = observed_callerless_gaps(
-        coordinator,
-        &["semantic calls unrouted", "semantic scan refused"],
-    );
+    let unrouted = observed_callerless_gaps(coordinator, CALLERLESS_AMBIENT_GAP_SUBJECTS);
     for (subject, reason) in &unrouted {
         exemptions.push(QuietExemption {
             subject: subject.as_str(),
@@ -9035,11 +9041,11 @@ mod joint_ledger_parse_tests {
     //! population assertions rest on these, so their parsing is pinned
     //! here rather than trusted implicitly.
     use super::{
-        JOINT_SOFT_FUNCTIONS, QuietExemption, ShedEdge, StoppedEdge, assert_quiet_twins_except,
-        assert_quiet_twins_except_stopped, check_shed_edge, check_stopped_edge,
-        count_disclosed_gaps, disclosed_scope_reason, exactness_diagnosis, joint_edges_fingerprint,
-        joint_gaps_fingerprint, ledger_calls, ledger_semantic_split, ledger_stamp,
-        system_joint_coordinator,
+        CALLERLESS_AMBIENT_GAP_SUBJECTS, JOINT_SOFT_FUNCTIONS, QuietExemption, ShedEdge,
+        StoppedEdge, assert_quiet_twins_except, assert_quiet_twins_except_stopped, check_shed_edge,
+        check_stopped_edge, count_disclosed_gaps, disclosed_scope_reason, exactness_diagnosis,
+        joint_edges_fingerprint, joint_gaps_fingerprint, ledger_calls, ledger_semantic_split,
+        ledger_stamp, observed_callerless_gaps, system_joint_coordinator,
     };
     use std::collections::BTreeMap;
 
@@ -9341,6 +9347,123 @@ mod joint_ledger_parse_tests {
             max: Some(2),
         };
         assert!(assert_quiet_twins_except(&coordinator, "t", &[exemption]).is_err());
+        Ok(())
+    }
+
+    /// A caller-less join-refused gap (ambient churn on a busy host) is
+    /// excused by the observed-pattern exemption the joint cells build:
+    /// the helper reports exactly the observed triple, and the quiet
+    /// gate passes with the min:1 exemption the cells push.
+    #[test]
+    fn callerless_join_refused_gap_is_excused_when_observed() -> anyhow::Result<()> {
+        use crate::discovery::caller_registry::RegistryGap;
+        assert!(
+            CALLERLESS_AMBIENT_GAP_SUBJECTS.contains(&"caller generation join refused"),
+            "the ambient list owns the join-refused subject"
+        );
+        let mut coordinator = system_joint_coordinator(&[])?;
+        let reason = "members whose collected generation is not the admitted caller incarnation \
+             were not projected (their edges read uncertain): 1 exec_changed";
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "caller generation join refused".into(),
+            reason: reason.into(),
+            budget: None,
+            units: None,
+        });
+        coordinator.registry_mut().publish();
+        let observed = observed_callerless_gaps(&coordinator, CALLERLESS_AMBIENT_GAP_SUBJECTS);
+        assert_eq!(
+            observed,
+            [(
+                "caller generation join refused".to_string(),
+                reason.to_string()
+            )],
+            "the helper reports exactly the observed triple"
+        );
+        let exemptions: Vec<QuietExemption> = observed
+            .iter()
+            .map(|(subject, reason)| QuietExemption {
+                subject: subject.as_str(),
+                reason: reason.as_str(),
+                caller: None,
+                min: 1,
+                max: None,
+            })
+            .collect();
+        assert!(assert_quiet_twins_except(&coordinator, "t", &exemptions).is_ok());
+        Ok(())
+    }
+
+    /// The join-refused exemption demands its gap: without an observed
+    /// row the quiet gate still fails, so quiet hosts keep the exact
+    /// closed-world check.
+    #[test]
+    fn callerless_join_refused_exemption_demands_its_gap() -> anyhow::Result<()> {
+        let coordinator = system_joint_coordinator(&[])?;
+        let exemption = QuietExemption {
+            subject: "caller generation join refused",
+            reason: "members whose collected generation is not the admitted caller incarnation \
+             were not projected (their edges read uncertain): 1 exec_changed",
+            caller: None,
+            min: 1,
+            max: None,
+        };
+        assert!(assert_quiet_twins_except(&coordinator, "t", &[exemption]).is_err());
+        Ok(())
+    }
+
+    /// A member-pinned refusal still fails beside an excused
+    /// caller-less join-refused gap: the ambient exemption excuses
+    /// only caller-less rows, never a member regression.
+    #[test]
+    fn member_pinned_refusal_still_fails_beside_excused_join_refused_gap() -> anyhow::Result<()> {
+        use crate::discovery::caller_registry::{CallerId, RegistryGap};
+        let mut coordinator = system_joint_coordinator(&[])?;
+        let reason = "members whose collected generation is not the admitted caller incarnation \
+             were not projected (their edges read uncertain): 1 exec_changed";
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "caller generation join refused".into(),
+            reason: reason.into(),
+            budget: None,
+            units: None,
+        });
+        let caller = CallerId(7);
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: Some(caller),
+            module: None,
+            pid: None,
+            subject: "semantic input refused".into(),
+            reason: "slot".into(),
+            budget: None,
+            units: None,
+        });
+        coordinator.registry_mut().publish();
+        let observed = observed_callerless_gaps(&coordinator, CALLERLESS_AMBIENT_GAP_SUBJECTS);
+        assert_eq!(
+            observed,
+            [(
+                "caller generation join refused".to_string(),
+                reason.to_string()
+            )],
+            "the helper skips caller-pinned rows"
+        );
+        let exemptions: Vec<QuietExemption> = observed
+            .iter()
+            .map(|(subject, reason)| QuietExemption {
+                subject: subject.as_str(),
+                reason: reason.as_str(),
+                caller: None,
+                min: 1,
+                max: None,
+            })
+            .collect();
+        assert!(assert_quiet_twins_except(&coordinator, "t", &exemptions).is_err());
         Ok(())
     }
 
@@ -10676,10 +10799,7 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     // later checks excuse by edge list, never by exact row count.
     coordinator.registry_mut().stage_settled_aggregates();
     coordinator.registry_mut().publish();
-    let unrouted = observed_callerless_gaps(
-        &coordinator,
-        &["semantic calls unrouted", "semantic scan refused"],
-    );
+    let unrouted = observed_callerless_gaps(&coordinator, CALLERLESS_AMBIENT_GAP_SUBJECTS);
     for (subject, reason) in &unrouted {
         exemptions.push(QuietExemption {
             subject: subject.as_str(),

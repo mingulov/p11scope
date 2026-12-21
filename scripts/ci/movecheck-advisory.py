@@ -79,40 +79,61 @@ def one_line(text):
     return " ".join(str(text).split())
 
 
-def full_paths(root, parent, head):
-    """Every path the edge touches (unlike candidate_paths, no suffix filter)."""
-    raw = fwd.git(root, "diff", "--name-status", "--no-renames", "-z",
+def full_rows(root, parent, head):
+    """The typed whole-edge census: {path: (status, old mode, new mode)}.
+
+    Raw diff rows, unlike --name-status, carry old/new modes, so a
+    mode-only change on a proven path is visible. Modes also encode the
+    object type (regular, symlink, gitlink); 000000 marks the absent side
+    of an addition or deletion.
+    """
+    raw = fwd.git(root, "diff", "--raw", "--no-abbrev", "--no-renames", "-z",
                   parent, head, "--")
     if not raw:
         return {}
     if not raw.endswith(b"\0"):
-        raise ValueError("truncated full path census")
-    fields = raw[:-1].decode("utf-8").split("\0")
+        raise ValueError("truncated full edge census")
+    fields = raw[:-1].split(b"\0")
     if len(fields) % 2:
-        raise ValueError("malformed full path census")
-    paths = {}
-    for status, path in zip(fields[::2], fields[1::2]):
-        if status not in {"A", "M", "D", "T"} or not path or path in paths:
-            raise ValueError("invalid or duplicate full census path")
-        paths[path] = status
-    return paths
+        raise ValueError("malformed full edge census")
+    rows = {}
+    for info, name in zip(fields[::2], fields[1::2]):
+        parts = info.split(b" ")
+        path = name.decode("utf-8")
+        if (len(parts) != 5 or not parts[0].startswith(b":")
+                or any(len(mode) != 6 or mode.strip(b"01234567")
+                       for mode in (parts[0][1:], parts[1]))
+                or any(len(sha) != 40 or sha.strip(b"0123456789abcdef")
+                       for sha in parts[2:4])
+                or parts[4].decode() not in {"A", "M", "D", "T"}
+                or not path or path in rows):
+            raise ValueError("invalid or duplicate full census row")
+        rows[path] = (parts[4].decode(), parts[0][1:].decode(),
+                      parts[1].decode())
+    return rows
 
 
 def mixed_edge_reason(root, parent, head, paths):
     """Why a Rust move-only verdict is not an edge-wide pure move.
 
     Returns None when the move proof covers the whole edge: only Rust
-    files changed and no Cargo input accompanied the move. A Cargo
-    version bump or any non-Rust change beside the move keeps the edge
-    out of the cheap pure-move review, however ordinary each part is.
+    files changed, no Cargo input accompanied the move, and no file
+    changed mode or object type. Anything else keeps the edge out of
+    the cheap pure-move review, however ordinary each part is.
     """
+    rows = full_rows(root, parent, head)
     cargo = [path for path in paths if not path.endswith(".rs")]
-    outside = sorted(set(full_paths(root, parent, head)) - set(paths))
+    modes = sorted(path for path, (_, old, new) in rows.items()
+                   if old != "000000" and new != "000000" and old != new)
+    outside = sorted(set(rows) - set(paths))
     parts = []
     if cargo:
         plural = "" if len(cargo) == 1 else "s"
         parts.append("Cargo changes accompany the Rust move "
                      f"({len(cargo)} file{plural})")
+    if modes:
+        plural = "" if len(modes) == 1 else "s"
+        parts.append(f"file modes changed ({len(modes)} path{plural})")
     if outside:
         plural = "" if len(outside) == 1 else "s"
         parts.append(f"paths outside the move proof ({len(outside)} path{plural})")

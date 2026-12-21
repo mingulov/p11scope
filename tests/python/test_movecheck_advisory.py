@@ -77,6 +77,23 @@ class AdvisoryTests(unittest.TestCase):
         tool.chmod(0o700)
         return tool
 
+    def move_stub_map(self, path, mapping):
+        tool = path / "verifier"
+        tool.write_text(
+            "#!" + sys.executable + "\n"
+            "import json, sys\n"
+            "base, head = sys.argv[2], sys.argv[4]\n"
+            f"reports = {json.dumps(mapping)}\n"
+            "files, items = reports[head]\n"
+            "move_only = True; rc = 0; violations = []\n"
+            "print(json.dumps(dict(schema=\"p11scope-movecheck/1\", base=base, head=head,\n"
+            "                     files=files, items_base=items[0], items_head=items[1],\n"
+            "                     moved=[], allowed=[], renamed_tests=[], pub_in_paths={},\n"
+            "                     violations=violations, move_only=move_only)))\n"
+            "sys.exit(rc)\n", encoding="utf-8")
+        tool.chmod(0o700)
+        return tool
+
     def move_stub(self, path, heads):
         tool = path / "verifier"
         tool.write_text(
@@ -298,6 +315,132 @@ class AdvisoryTests(unittest.TestCase):
                 [("unqualified",
                   "unqualified: mixed edge: Cargo changes accompany the Rust "
                   "move (1 file); paths outside the move proof (1 path)")])
+
+    def test_mode_only_rust_change_is_unqualified_with_and_without_claim(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            root = path / "repo"
+            root.mkdir()
+            self.git(root, "init", "-qb", "work")
+            self.git(root, "config", "user.name", "test")
+            self.git(root, "config", "user.email", "test@example.invalid")
+            self.git(root, "config", "commit.gpgsign", "false")
+            base = self.commit(root, "unit.rs", "fn one() {}\nfn two() {}\n")
+            (root / "unit.rs").chmod(0o755)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "chmod")
+            plain = self.git(root, "rev-parse", "HEAD")
+            (root / "unit.rs").chmod(0o644)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "chmod\n\nSplit: pure-move\n")
+            claimed = self.git(root, "rev-parse", "HEAD")
+            entry = [[{"path": "unit.rs", "status": "modified"}], [2, 2]]
+            tool = self.move_stub_map(path, {plain: entry, claimed: entry})
+            proc, written = self.advise(root, base, claimed, "--tool", tool)
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            header, edges = self.parse(proc, written)
+            self.assertEqual((header.group(3), header.group(4),
+                              header.group(7), header.group(8),
+                              header.group(9)),
+                             ("2", "0", "1", "1", "claim-red"))
+            self.assertEqual(
+                [(edge.group(1), edge.group(2), edge.group(3), edge.group(4))
+                 for edge in edges],
+                [(plain, "unqualified", "false",
+                  "unqualified: mixed edge: file modes changed (1 path)"),
+                 (claimed, "unqualified", "true",
+                  "unqualified: mixed edge: file modes changed (1 path)")])
+
+    def test_mode_and_reorder_is_unqualified_with_and_without_claim(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            root = path / "repo"
+            root.mkdir()
+            self.git(root, "init", "-qb", "work")
+            self.git(root, "config", "user.name", "test")
+            self.git(root, "config", "user.email", "test@example.invalid")
+            self.git(root, "config", "commit.gpgsign", "false")
+            base = self.commit(root, "unit.rs", "fn one() {}\nfn two() {}\n")
+            (root / "unit.rs").write_text("fn two() {}\nfn one() {}\n")
+            (root / "unit.rs").chmod(0o755)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "reorder")
+            plain = self.git(root, "rev-parse", "HEAD")
+            (root / "unit.rs").write_text("fn one() {}\nfn two() {}\n")
+            (root / "unit.rs").chmod(0o644)
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "reorder\n\nSplit: pure-move\n")
+            claimed = self.git(root, "rev-parse", "HEAD")
+            entry = [[{"path": "unit.rs", "status": "modified"}], [2, 2]]
+            tool = self.move_stub_map(path, {plain: entry, claimed: entry})
+            proc, written = self.advise(root, base, claimed, "--tool", tool)
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            _, edges = self.parse(proc, written)
+            self.assertEqual(
+                [(edge.group(2), edge.group(4)) for edge in edges],
+                [("unqualified",
+                  "unqualified: mixed edge: file modes changed (1 path)"),
+                 ("unqualified",
+                  "unqualified: mixed edge: file modes changed (1 path)")])
+
+    def test_added_and_deleted_rust_files_are_not_mode_changes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            root = path / "repo"
+            root.mkdir()
+            self.git(root, "init", "-qb", "work")
+            self.git(root, "config", "user.name", "test")
+            self.git(root, "config", "user.email", "test@example.invalid")
+            self.git(root, "config", "commit.gpgsign", "false")
+            base = self.commit(root, "unit.rs", "fn one() {}\nfn two() {}\n")
+            (root / "unit.rs").write_text("fn two() {}\nfn one() {}\n")
+            (root / "new.rs").write_text("fn new() {}\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "add\n\nSplit: pure-move\n")
+            added = self.git(root, "rev-parse", "HEAD")
+            self.git(root, "rm", "-q", "new.rs")
+            (root / "unit.rs").write_text("fn one() {}\nfn two() {}\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "drop\n\nSplit: pure-move\n")
+            deleted = self.git(root, "rev-parse", "HEAD")
+            tool = self.move_stub_map(path, {
+                added: [[{"path": "unit.rs", "status": "modified"},
+                         {"path": "new.rs", "status": "added"}], [2, 3]],
+                deleted: [[{"path": "unit.rs", "status": "modified"},
+                           {"path": "new.rs", "status": "deleted"}], [3, 2]],
+            })
+            proc, written = self.advise(root, base, deleted, "--tool", tool)
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+            header, edges = self.parse(proc, written)
+            self.assertEqual((header.group(3), header.group(4),
+                              header.group(7), header.group(8),
+                              header.group(9)),
+                             ("2", "2", "2", "0", "advisory-green"))
+
+    def test_full_census_rejects_malformed_rows(self):
+        from unittest import mock
+        good = (b":100644 100755 " + b"a" * 40 + b" " + b"b" * 40 +
+                b" M\0unit.rs\0")
+        with mock.patch.object(gate["fwd"], "git", return_value=good):
+            self.assertEqual(gate["full_rows"](Path("."), "a" * 40, "b" * 40),
+                             {"unit.rs": ("M", "100644", "100755")})
+        bads = (
+            good[:-1],
+            b":100644 100755 " + b"a" * 40 + b" " + b"b" * 40 + b" M\0",
+            good + b"trailing\0",
+            good.replace(b" M\0", b" Q\0"),
+            good.replace(b"100755", b"999999"),
+            good.replace(b"a" * 40, b"z" * 40),
+            good.replace(b"unit.rs\0", b"\0"),
+            good + good,
+            b":100644 M\0unit.rs\0",
+            b"X100644 100755 " + b"a" * 40 + b" " + b"b" * 40 + b" M\0unit.rs\0",
+            b":100644 100755 " + b"a" * 40 + b" " + b"b" * 40 + b" M EXTRA\0unit.rs\0",
+        )
+        for index, raw in enumerate(bads):
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                with mock.patch.object(gate["fwd"], "git", return_value=raw):
+                    gate["full_rows"](Path("."), "a" * 40, "b" * 40)
 
     def test_zero_or_unknown_before_falls_back_to_dev_merge_base(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -164,11 +164,11 @@ impl Session {
                 return Err(error).context("reading back PAUSE_PIDS authorization");
             }
         };
-        if actual != PAUSE_ARMED {
+        if let Err(error) = verify_arm_readback(actual) {
             pauses
                 .remove(&key)
                 .context("removing inexact PAUSE_PIDS authorization")?;
-            bail!("PAUSE_PIDS exact full-key readback differs from ARMED");
+            return Err(error);
         }
         Ok(())
     }
@@ -205,5 +205,44 @@ impl Session {
                 .context("removing PAUSE_PIDS authorization")?;
         }
         Ok(state)
+    }
+}
+
+/// Classifies the `PAUSE_PIDS` value read back after an ARMED insert.
+/// The insert overwrites unconditionally, so ARMED proves no hook fired
+/// since, and REQUESTED proves a hook won this arm — the kernel only
+/// exchanges ARMED for REQUESTED and never creates the key, so both
+/// prove this arm is live. Anything else has no writer that produces
+/// it. A won arm must keep its key: the hook already stopped the
+/// child, and removing the REQUESTED would drop that stop with no
+/// resume owed for it.
+fn verify_arm_readback(actual: u64) -> Result<()> {
+    if actual == PAUSE_ARMED || actual == PAUSE_REQUESTED {
+        Ok(())
+    } else {
+        bail!("PAUSE_PIDS exact full-key readback differs from ARMED");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arm_readback_accepts_armed_and_won_requested() {
+        assert!(verify_arm_readback(PAUSE_ARMED).is_ok());
+        assert!(verify_arm_readback(PAUSE_REQUESTED).is_ok());
+    }
+
+    #[test]
+    fn arm_readback_refuses_values_no_writer_produces() {
+        for actual in [0, 3, 999, u64::MAX] {
+            let error = verify_arm_readback(actual).unwrap_err();
+            assert!(
+                format!("{error:#}")
+                    .contains("PAUSE_PIDS exact full-key readback differs from ARMED"),
+                "actual {actual}"
+            );
+        }
     }
 }

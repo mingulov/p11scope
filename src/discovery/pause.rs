@@ -806,7 +806,14 @@ impl PauseCoordinator {
         }
         self.key_issued = true;
         match io.authorization() {
-            Ok(Some(PAUSE_ARMED)) => {
+            // A hook that won the arm between the insert and this read is
+            // the normal trigger of a pause cycle, not a failure: the
+            // kernel's ARMED-to-REQUESTED exchange is the only legitimate
+            // concurrent write in this window, and the service pass
+            // consumes the won stop like any other. Only a vanished key
+            // or an unknown value has no writer that produces it, so only
+            // those stay fatal below.
+            Ok(Some(PAUSE_ARMED)) | Ok(Some(PAUSE_REQUESTED)) => {
                 self.armed = true;
                 self.armed_at_ns = armed_at;
                 // The hold's start bound is the first arm's clock only: a
@@ -9013,9 +9020,12 @@ mod tests {
         io.authorization_results = VecDeque::from([Ok(Some(PAUSE_REQUESTED))]);
         io.resume_authorization = Some(None);
         let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
-        coordinator.successors_left = 0;
 
         assert_eq!(coordinator.arm(&mut io).unwrap(), ArmResult::Armed);
+        // The won arm replenishes successors like any arm; the service
+        // below takes the plain resume path.
+        assert_eq!(coordinator.successors_left, MAX_SUCCESSORS_PER_ARM);
+        coordinator.successors_left = 0;
 
         assert!(coordinator.is_armed());
         assert!(coordinator.rearming_enabled());
@@ -9040,8 +9050,7 @@ mod tests {
             let mut io = FakeIo::default();
             io.now.push_front(Ok(5));
             io.authorization_results = VecDeque::from([Ok(readback)]);
-            let mut coordinator =
-                PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+            let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
 
             let error = coordinator.arm(&mut io).unwrap_err();
 

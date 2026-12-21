@@ -1,0 +1,881 @@
+
+struct NativeSession {
+    retirement: NativeRetirement,
+    links: Vec<RegisteredLink>,
+    retained: BTreeMap<u32, RetainedStaticTarget>,
+    pairs: PairBook,
+    gaps: Retirements,
+    worker: CleanupWorker,
+}
+
+impl NativeSession {
+    fn new(
+        target: RetainedStaticTarget,
+        closer: Box<
+            dyn FnMut(OwnedLink, ProducerProgram) -> std::result::Result<(), String> + Send,
+        >,
+    ) -> Self {
+        Self::new_concurrent(
+            target,
+            super::super::cleanup_worker::legacy_test_closer(closer),
+        )
+    }
+
+    fn new_concurrent(
+        target: RetainedStaticTarget,
+        closer: super::super::cleanup_worker::BoxCloser,
+    ) -> Self {
+        let mut pairs = PairBook::default();
+        let links = ["p11_return", "p11_entry"]
+            .into_iter()
+            .map(|program| RegisteredLink::MultiUProbe {
+                program,
+                slots: vec![target.slot.index],
+                fds: vec![File::open("/dev/null").unwrap().into()],
+                registration: pairs.register(),
+            })
+            .collect();
+        Self {
+            retirement: NativeRetirement::default(),
+            links,
+            retained: BTreeMap::from([(target.slot.index, target)]),
+            pairs,
+            gaps: Retirements::default(),
+            worker: CleanupWorker::pre_start_with(closer, Arc::new(|| Duration::ZERO)),
+        }
+    }
+
+    fn begin(
+        &mut self,
+        scope: UProbeScope,
+        stopped: bool,
+        failed_cleanup: bool,
+        ended: bool,
+    ) -> Result<Option<RetirementTicket>> {
+        let slots: Vec<_> = self
+            .retained
+            .values()
+            .map(|target| target.slot.clone())
+            .collect();
+        self.retirement.begin_with(
+            scope,
+            stopped,
+            failed_cleanup,
+            ended,
+            &slots,
+            &mut self.links,
+            &mut self.retained,
+            &mut self.pairs,
+            &mut self.gaps,
+            &self.worker,
+            |link| match link {
+                RegisteredLink::MultiUProbe { fds, .. } => Ok(vec![OwnedLink::Multi(fds)]),
+                _ => anyhow::bail!("unexpected scripted link"),
+            },
+            || Some(40),
+        )
+    }
+}
+
+fn wait_for(mut predicate: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !predicate() {
+        assert!(
+            Instant::now() < deadline,
+            "native retirement did not reach expected settlement"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn bounded_cleanup_detailed_batch_keeps_original_pin_after_session_owner_drops() {
+    use crate::attach::cleanup_worker::concurrency_tests::{CloseGate, ReleaseGuard};
+
+    let (directory, pins, target) = fixture();
+    let lease = target.held.as_ref().unwrap().retirement_lease();
+    let weak = Arc::downgrade(&lease);
+    drop(lease);
+    let gate = Arc::new(CloseGate::default());
+    let closer_gate = Arc::clone(&gate);
+    let closer_pin = weak.clone();
+    let mut session = NativeSession::new_concurrent(
+        target,
+        Box::new(move |owned, producer| {
+            let id = usize::from(producer == ProducerProgram::UProbe("p11_return"));
+            if closer_pin.upgrade().is_none() {
+                closer_gate.missing_pin();
+            }
+            closer_gate.before_close(id);
+            drop(owned.take());
+            if closer_pin.upgrade().is_none() {
+                closer_gate.missing_pin();
+            }
+            closer_gate.after_close(id);
+            Ok(())
+        }),
+    );
+    let ticket = session
+        .begin(UProbeScope::AllProcesses, false, false, false)
+        .unwrap()
+        .expect("real held target is selected for owned retirement");
+    let release_guard = ReleaseGuard(Arc::clone(&gate));
+    let entry_blocked = gate.wait_for(Duration::from_secs(2), |state| state.started.contains(&0));
+    let pinned_before_owner_drop = weak.upgrade().is_some();
+    let NativeSession {
+        retirement,
+        links,
+        retained,
+        pairs,
+        gaps,
+        mut worker,
+    } = session;
+    // Keep the actual running worker and original ticket, while removing
+    // every session-side file owner. The worker has one in-flight entry and
+    // one queued return from the same real physical target.
+    drop(retirement);
+    drop(links);
+    drop(retained);
+    drop(pairs);
+    drop(gaps);
+    drop(pins);
+    drop(directory);
+    let pinned_while_worker_owns_batch = weak.upgrade().is_some();
+    let still_pending = ticket
+        .identity
+        .batch
+        .as_ref()
+        .is_some_and(|batch| batch.status() == BatchStatus::Pending);
+    gate.release_all();
+    let receipt = worker.join();
+    drop(release_guard);
+    let settled = gate.snapshot();
+    drop(ticket);
+    assert!(entry_blocked && pinned_before_owner_drop && still_pending);
+    assert!(
+        pinned_while_worker_owns_batch,
+        "queued/in-flight native ownership outlived its original physical file lease: {settled:?}"
+    );
+    assert!(receipt.completed, "{receipt:?}");
+    assert_eq!((receipt.released, receipt.total), (2, 2));
+    assert!(settled.failures.is_empty(), "{settled:?}");
+    assert!(
+        weak.upgrade().is_none(),
+        "completed batch has no remaining file owner"
+    );
+}
+
+#[test]
+fn native_retirement_session_handoff_returns_with_final_kernel_close_pending() {
+    let (_dir, _pins, target) = fixture();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let mut session = NativeSession::new(
+        target,
+        Box::new(move |owned, producer| {
+            if producer == ProducerProgram::UProbe("p11_return") {
+                entered_tx.send(()).unwrap();
+                release_rx
+                    .recv_timeout(Duration::from_secs(2))
+                    .map_err(|error| error.to_string())?;
+            }
+            drop(owned);
+            Ok(())
+        }),
+    );
+    let ticket = session
+        .begin(UProbeScope::AllProcesses, false, false, false)
+        .unwrap()
+        .expect("actual global retirement is deferred");
+    entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(session.links.is_empty());
+    assert!(session.retained.is_empty());
+    assert!(
+        session.retirement.blocking(),
+        "the held-point quarantine blocks all attachment until final close settles"
+    );
+    assert_eq!(session.worker.progress().remaining, 0);
+    assert_eq!(
+        session.retirement.poll(&ticket, &session.worker),
+        RetirementPoll::Pending
+    );
+    assert_eq!(ticket.retired_slots(), &BTreeSet::from([0]));
+    assert!(
+        session
+            .begin(UProbeScope::AllProcesses, false, false, false)
+            .is_err(),
+        "pending ownership cannot enqueue another batch or report untouched fallback"
+    );
+    release_tx.send(()).unwrap();
+    wait_for(|| session.retirement.poll(&ticket, &session.worker) == RetirementPoll::Settled);
+    assert!(!session.retirement.blocking());
+    assert!(session.worker.join().completed);
+}
+
+#[test]
+fn native_retirement_none_is_untouched_for_pid_stop_cleanup_endproof_and_partial_multi() {
+    for (scope, stopped, failed_cleanup, ended) in [
+        (
+            UProbeScope::OneProcess(std::num::NonZeroU32::new(123).unwrap()),
+            false,
+            false,
+            false,
+        ),
+        (UProbeScope::AllProcesses, true, false, false),
+        (UProbeScope::AllProcesses, false, true, false),
+        (UProbeScope::AllProcesses, false, false, true),
+    ] {
+        let (_dir, _pins, target) = fixture();
+        let mut session = NativeSession::new(
+            target,
+            Box::new(|_, _| panic!("ineligible live retirement must never reach the closer")),
+        );
+        assert!(
+            session
+                .begin(scope, stopped, failed_cleanup, ended)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(session.links.len(), 2);
+        assert_eq!(session.retained.len(), 1);
+        assert!(!session.retirement.blocking());
+        assert!(session.worker.join().completed);
+    }
+    let (_dir, _pins, target) = fixture();
+    let mut session = NativeSession::new(
+        target,
+        Box::new(|_, _| panic!("partial Multi rebuild stays synchronous")),
+    );
+    for link in &mut session.links {
+        if let RegisteredLink::MultiUProbe { slots, .. } = link {
+            slots.push(1);
+        }
+    }
+    assert!(
+        session
+            .begin(UProbeScope::AllProcesses, false, false, false)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(session.links.len(), 2);
+    assert_eq!(session.retained.len(), 1);
+    assert!(session.worker.join().completed);
+}
+
+#[test]
+fn native_retirement_foreign_or_old_ticket_cannot_clear_current_quarantine() {
+    let (_dir, _pins, target) = fixture();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let mut session = NativeSession::new(
+        target,
+        Box::new(move |owned, _| {
+            entered_tx.send(()).unwrap();
+            release_rx
+                .recv_timeout(Duration::from_secs(2))
+                .map_err(|error| error.to_string())?;
+            drop(owned);
+            Ok(())
+        }),
+    );
+    let ticket = session
+        .begin(UProbeScope::AllProcesses, false, false, false)
+        .unwrap()
+        .unwrap();
+    entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    let mut foreign = NativeRetirement::default();
+    assert_eq!(
+        foreign.poll(&ticket, &session.worker),
+        RetirementPoll::Refused
+    );
+    let mut other_worker = CleanupWorker::pre_start_with(
+        super::super::cleanup_worker::legacy_test_closer(Box::new(|owned, _| {
+            drop(owned);
+            Ok(())
+        })),
+        Arc::new(|| Duration::ZERO),
+    );
+    assert_eq!(
+        session.retirement.poll(&ticket, &other_worker),
+        RetirementPoll::Refused,
+        "the exact Session ticket also requires its actual worker allocation"
+    );
+    assert!(other_worker.join().completed);
+    assert_eq!(
+        session.retirement.poll(&ticket, &session.worker),
+        RetirementPoll::Pending
+    );
+    release_tx.send(()).unwrap();
+    entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    release_tx.send(()).unwrap();
+    wait_for(|| session.retirement.poll(&ticket, &session.worker) == RetirementPoll::Settled);
+    assert_eq!(
+        session.retirement.poll(&ticket, &session.worker),
+        RetirementPoll::Refused,
+        "settlement consumes the exact current ticket; it cannot be replayed"
+    );
+    assert!(session.worker.join().completed);
+}
+
+#[test]
+fn native_retirement_failed_close_keeps_quarantine_after_all_attempts() {
+    let (_dir, _pins, target) = fixture();
+    let mut session = NativeSession::new(
+        target,
+        Box::new(|owned, producer| {
+            drop(owned);
+            if producer == ProducerProgram::UProbe("p11_return") {
+                Err("real scripted native closer failure".into())
+            } else {
+                Ok(())
+            }
+        }),
+    );
+    let ticket = session
+        .begin(UProbeScope::AllProcesses, false, false, false)
+        .unwrap()
+        .unwrap();
+    wait_for(|| session.worker.progress().uncertain == 1);
+    assert_eq!(session.worker.progress().remaining, 0);
+    assert_eq!(
+        session.retirement.poll(&ticket, &session.worker),
+        RetirementPoll::Refused
+    );
+    assert!(session.retirement.blocking());
+    assert!(
+        session
+            .begin(UProbeScope::AllProcesses, false, false, false)
+            .is_err()
+    );
+    let receipt = session.worker.join();
+    assert!(!receipt.completed);
+    assert_eq!(
+        (receipt.released, receipt.total, receipt.uncertain),
+        (1, 2, 1)
+    );
+}
+
+#[test]
+fn native_retirement_unavailable_worker_preserves_untouched_synchronous_fallback() {
+    let (_dir, _pins, target) = fixture();
+    let mut session = NativeSession::new(target, Box::new(|_, _| panic!("unavailable worker")));
+    session.worker = CleanupWorker::pre_start_with_spawn(
+        super::super::cleanup_worker::legacy_test_closer(Box::new(|_, _| {
+            panic!("failed startup must never close")
+        })),
+        Arc::new(|| Duration::ZERO),
+        |_| Err(std::io::Error::from(std::io::ErrorKind::WouldBlock)),
+    );
+    assert!(
+        session
+            .begin(UProbeScope::AllProcesses, false, false, false)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!((session.links.len(), session.retained.len()), (2, 1));
+    assert!(!session.retirement.blocking());
+    assert_eq!(
+        session.gaps.summary(),
+        super::super::pid_continuity::PhysicalGapSummary::default(),
+        "startup refusal never claims a physical retirement"
+    );
+    assert!(
+        session
+            .begin(UProbeScope::AllProcesses, false, false, false)
+            .unwrap()
+            .is_none()
+    );
+    assert!(!session.worker.join().completed);
+}
+
+#[test]
+fn native_retirement_nonstatic_slot_link_is_untouched_synchronous_fallback() {
+    let (_dir, _pins, target) = fixture();
+    let mut session = NativeSession::new(target, Box::new(|_, _| panic!("nonstatic ownership")));
+    session.links.push(RegisteredLink::MultiUProbe {
+        program: "rtld_activity",
+        slots: vec![0],
+        fds: vec![File::open("/dev/null").unwrap().into()],
+        registration: session.pairs.register(),
+    });
+    assert!(
+        session
+            .begin(UProbeScope::AllProcesses, false, false, false)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!((session.links.len(), session.retained.len()), (3, 1));
+    assert!(!session.retirement.blocking());
+    assert!(session.worker.join().completed);
+}
+
+#[test]
+fn native_retirement_replacement_descriptor_retires_the_actual_old_pair() {
+    let (_dir, pins, mut target) = fixture();
+    let descriptor = crate::kinds::function_id("C_Sign").unwrap() + 1;
+    target.slot.descriptor_index = descriptor;
+    target.slot.semantics = crate::kinds::DESCRIPTORS[descriptor as usize];
+    target.slot.semantic_authorized = true;
+    let pinned = pins.pinned().next().unwrap();
+    let module = crate::plan::ModuleSummary {
+        id: target.slot.module_ids[0],
+        object: pinned.id,
+        key: pinned.key,
+        path: pinned.path.into(),
+        tables: vec![],
+        interfaces: 0,
+        source: "scan",
+        corroborated: false,
+        skipped: vec![],
+        admission_class: None,
+    };
+    let mut plan = crate::plan::AttachPlan::from_slots(vec![target.slot.clone()]);
+    plan.modules = vec![module.clone()];
+    let mut replacement = target.slot.clone();
+    replacement.descriptor_index = 0;
+    replacement.semantics = p11scope_ebpf_common::SlotSemantics::COUNT_ONLY;
+    replacement.semantic_authorized = false;
+    replacement.semantic_ambiguous = true;
+    let mut rebuilt = crate::plan::AttachPlan::from_slots(vec![replacement]);
+    rebuilt.modules = vec![module];
+    // The real planner supplies updated replacement metadata, exactly as the
+    // Engine's retire+replace selection does. Old native ownership is unchanged.
+    let delta = plan.extend_exact(rebuilt).unwrap();
+    assert!(delta.new.is_empty() && delta.retire.is_empty());
+    assert_eq!(delta.replace.len(), 1);
+    assert_eq!(delta.replace[0].descriptor_index, 0);
+    assert_ne!(delta.replace[0], target.slot);
+    let mut session = NativeSession::new(
+        target,
+        Box::new(|owned, _| {
+            drop(owned);
+            Ok(())
+        }),
+    );
+    let ticket = session
+        .retirement
+        .begin_with(
+            UProbeScope::AllProcesses,
+            false,
+            false,
+            false,
+            &delta.replace,
+            &mut session.links,
+            &mut session.retained,
+            &mut session.pairs,
+            &mut session.gaps,
+            &session.worker,
+            |link| match link {
+                RegisteredLink::MultiUProbe { fds, .. } => Ok(vec![OwnedLink::Multi(fds)]),
+                _ => anyhow::bail!("unexpected scripted link"),
+            },
+            || Some(40),
+        )
+        .unwrap()
+        .expect("replacement-only retirement transfers the old held native pair");
+    assert!(session.links.is_empty());
+    assert_eq!(ticket.retired_slots(), &BTreeSet::from([0]));
+    wait_for(|| session.retirement.poll(&ticket, &session.worker) == RetirementPoll::Settled);
+    assert!(session.worker.join().completed);
+}
+
+#[test]
+fn native_retirement_transfer_failure_cannot_report_untouched_or_recovered() {
+    let (_dir, _pins, target) = fixture();
+    let mut session = NativeSession::new(
+        target,
+        Box::new(|owned, _| {
+            drop(owned);
+            Ok(())
+        }),
+    );
+    let slots: Vec<_> = session
+        .retained
+        .values()
+        .map(|target| target.slot.clone())
+        .collect();
+    let ticket = session
+        .retirement
+        .begin_with(
+            UProbeScope::AllProcesses,
+            false,
+            false,
+            false,
+            &slots,
+            &mut session.links,
+            &mut session.retained,
+            &mut session.pairs,
+            &mut session.gaps,
+            &session.worker,
+            |_link| anyhow::bail!("actual transfer refusal"),
+            || Some(40),
+        )
+        .unwrap()
+        .expect("mutated ownership carries a refused ticket");
+    assert!(session.links.is_empty());
+    assert!(session.retirement.blocking());
+    assert_eq!(
+        session.retirement.poll(&ticket, &session.worker),
+        RetirementPoll::Refused
+    );
+    assert!(!session.worker.join().completed);
+}
+
+#[test]
+fn native_retirement_failed_ordinary_batch_refuses_later_collected_prepare() {
+    // Quarantine pin (INV-4): a Failed ordinary batch keeps the Session's
+    // pending guard, so a later collected prepare is refused with its exact
+    // text and the caller input intact. The failure stays disclosed through
+    // the worker receipt; it is never converted to readiness.
+    let (_dir, pins, target) = fixture();
+    let slots: Vec<_> = (0..2)
+        .map(|index| {
+            let mut slot = target.slot.clone();
+            slot.index = u32::try_from(index).unwrap();
+            slot.file_offset = u64::try_from(index).unwrap();
+            slot
+        })
+        .collect();
+    let closes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&closes);
+    let mut native = RetirementFixture::new_collected(
+        &slots,
+        &pins,
+        Box::new(move |owned, producer| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            drop(owned);
+            if producer == ProducerProgram::UProbe("p11_return") {
+                Err("real scripted ordinary closer failure".into())
+            } else {
+                Ok(())
+            }
+        }),
+    );
+    let ticket = native
+        .begin(&slots[..1])
+        .unwrap()
+        .expect("ordinary begin mints a ticket");
+    assert!(native.blocking(), "a submitted batch owns the Session");
+    wait_for(|| {
+        closes.load(std::sync::atomic::Ordering::Relaxed) == 2
+            && native.poll(&ticket) == RetirementPoll::Refused
+    });
+    assert!(
+        native.blocking(),
+        "a failed batch keeps the quarantine guard"
+    );
+    assert!(!native.has_slot_link(0), "retired links left the registry");
+    assert!(
+        native.has_slot_link(1),
+        "the surviving slot keeps its links"
+    );
+    let pool = SemanticResourcePool::reference_limit(COLLECTED_POOL_BYTES);
+    let reserve = pool.reserver();
+    let mut input = Some(collected_input(
+        vec![slots[1].clone()],
+        reserve.reserve(COLLECTED_INPUT_BYTES).unwrap(),
+    ));
+    let error = match native.collected_prepare(&mut input, &reserve, 1) {
+        Ok(_) => panic!("a failed ordinary batch must refuse the collected prepare"),
+        Err(error) => error,
+    };
+    assert_eq!(
+        error.to_string(),
+        "ordinary native retirement already owns this Session"
+    );
+    assert!(input.is_some(), "the refusal keeps the caller input");
+    assert_eq!(
+        native.poll(&ticket),
+        RetirementPoll::Refused,
+        "the failed verdict is sticky"
+    );
+}
+
+// These are source-first pins for the collected path. Existing live-retirement
+// controls above stay unchanged; harmless FDs do not qualify a BPF Session.
+use super::fixture::{CollectedRetirementFixture, RetirementFixture};
+use crate::semantics_edge::resources::{
+    ResourceLease, SEMANTIC_TRANSITION_SCRATCH, SemanticResourcePool, SemanticResourceReserver,
+};
+
+const COLLECTED_INPUT_BYTES: usize = 64 * 1024;
+const COLLECTED_POOL_BYTES: usize = SEMANTIC_TRANSITION_SCRATCH + 2 * 1024 * 1024;
+const COLLECTED_CREDITS: usize = 8192;
+
+/// Lets the cleanup worker thread run between one-credit polls that still
+/// wait on it: after a short burst of immediate polls, each further poll
+/// sleeps 1 ms. Spinning every credit back to back can exhaust them on a
+/// loaded host before the worker is ever scheduled, which is starvation
+/// of the test thread, not a retirement result. The credit bound stays.
+fn yield_to_worker(poll: usize) {
+    if poll >= 256 {
+        std::thread::sleep(Duration::from_millis(1));
+    } else {
+        std::thread::yield_now();
+    }
+}
+
+/// Yields only while a close/disposal cursor makes no foreground progress.
+/// Disposal polls that shrink the backing drain drive at full speed; only
+/// polls that purely wait on the worker sleep. Close loops carry a
+/// wall-clock deadline, and unconditional sleeps cannot keep a many-item
+/// disposal ahead of it while the worker idles.
+fn yield_while_waiting(poll: usize, progressed: bool) {
+    if !progressed {
+        yield_to_worker(poll);
+    }
+}
+
+fn collected_case(
+    count: usize,
+    closer: super::fixture::Closer,
+) -> (
+    tempfile::TempDir,
+    crate::discovery::identity::PinnedObjects,
+    CollectedRetirementFixture,
+    Vec<Slot>,
+) {
+    let (dir, pins, target) = fixture();
+    let slots: Vec<_> = (0..count)
+        .map(|index| {
+            let mut slot = target.slot.clone();
+            slot.index = u32::try_from(index).unwrap();
+            // Distinct original physical offsets within the small held file.
+            slot.file_offset = u64::try_from(index).unwrap();
+            slot.names.reserve_exact(7);
+            slot.names[0].reserve_exact(96 + index * 16);
+            slot.names.push("签名-é".repeat(index + 1));
+            slot
+        })
+        .collect();
+    let native = CollectedRetirementFixture::new(&slots, &pins, closer);
+    (dir, pins, native, slots)
+}
+
+fn collected_input(slots: Vec<Slot>, storage: ResourceLease) -> RetainedRetirementInput {
+    match RetainedRetirementInput::from_reserved_removed(slots, storage) {
+        Ok(input) => input,
+        Err(_) => panic!("a fresh process-local input identity must be available"),
+    }
+}
+
+fn collected_prepare_to_ticket(
+    native: &mut CollectedRetirementFixture,
+    q: &super::super::CollectedFinishQ,
+    input: &mut Option<RetainedRetirementInput>,
+    reserve: &SemanticResourceReserver,
+) -> anyhow::Result<CollectedRetirementTicket> {
+    for poll in 0..COLLECTED_CREDITS {
+        let progress = native.prepare(q, input, reserve, 1)?;
+        assert_eq!(progress.used, 1);
+        match progress.state {
+            CollectedRetirementState::Preparing => yield_to_worker(poll),
+            CollectedRetirementState::Prepared(ticket) => return Ok(ticket),
+            CollectedRetirementState::RefusedUntouched(original) => {
+                assert!(input.is_none());
+                *input = Some(original);
+                anyhow::bail!("valid original input returned after untouched preparation refusal");
+            }
+            _ => anyhow::bail!("unexpected collected preparation phase"),
+        }
+    }
+    anyhow::bail!("small real-owner preparation exhausted its finite credits")
+}
+
+fn collected_submit(
+    native: &mut CollectedRetirementFixture,
+    q: &super::super::CollectedFinishQ,
+    ticket: &CollectedRetirementTicket,
+) {
+    for poll in 0..COLLECTED_CREDITS {
+        let progress = native.begin(q, ticket, 1).unwrap();
+        assert_eq!(progress.used, 1);
+        match progress.state {
+            CollectedRetirementState::Transferring => yield_to_worker(poll),
+            CollectedRetirementState::Pending => return,
+            _ => panic!("healthy original ownership did not reach its own worker"),
+        }
+    }
+    panic!("small original transfer exhausted its finite credits");
+}
+
+fn collected_close(
+    native: &mut CollectedRetirementFixture,
+    q: &super::super::CollectedFinishQ,
+    ticket: &CollectedRetirementTicket,
+) -> RetainedRetirementInput {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut backing = native.foreground_backing_items();
+    for poll in 0..COLLECTED_CREDITS {
+        assert!(Instant::now() < deadline, "original close did not settle");
+        let progress = native.poll(q, ticket, 1).unwrap();
+        assert_eq!(progress.used, 1);
+        match progress.state {
+            CollectedRetirementState::Pending => {
+                let now = native.foreground_backing_items();
+                let progressed = now < backing;
+                backing = now;
+                yield_while_waiting(poll, progressed);
+            }
+            CollectedRetirementState::Closed(input) => return input,
+            _ => panic!("healthy original batch produced no exact closure result"),
+        }
+    }
+    panic!("small original closure exhausted its finite credits");
+}
+
+#[test]
+fn collected_retirement_work_zero_and_one_preserve_original_owner() {
+    let _prepare: fn(
+        &mut super::super::Session,
+        &super::super::CollectedFinishQ,
+        &mut Option<RetainedRetirementInput>,
+        &SemanticResourceReserver,
+        usize,
+    ) -> anyhow::Result<RetirementProgress> =
+        super::super::Session::prepare_collected_static_retirement;
+    let _begin: fn(
+        &mut super::super::Session,
+        &super::super::CollectedFinishQ,
+        &CollectedRetirementTicket,
+        usize,
+    ) -> anyhow::Result<RetirementProgress> =
+        super::super::Session::begin_collected_static_retirement;
+    let _poll: fn(
+        &mut super::super::Session,
+        &super::super::CollectedFinishQ,
+        &CollectedRetirementTicket,
+        usize,
+    ) -> anyhow::Result<RetirementProgress> =
+        super::super::Session::poll_collected_static_retirement;
+
+    let (_dir, _pins, mut native, slots) = collected_case(
+        4,
+        Box::new(|_, _| panic!("preparation must not submit a native close")),
+    );
+    let q = native.observe_q();
+    let pool = SemanticResourcePool::reference_limit(COLLECTED_POOL_BYTES);
+    let reserve = pool.reserver();
+    let ptr = slots.as_ptr();
+    let mut input = Some(collected_input(
+        slots,
+        reserve.reserve(COLLECTED_INPUT_BYTES).unwrap(),
+    ));
+    let links = native.original_links();
+    let retained = native.retained_slots();
+    let budget = pool.snapshot();
+    let ((progress, allocations, bytes), before_reads) = (
+        crate::test_alloc::count_allocs_during(|| native.prepare(&q, &mut input, &reserve, 0)),
+        native.reads_and_transfers(),
+    );
+    let progress = progress.unwrap();
+    assert_eq!(progress.used, 0);
+    assert!(matches!(progress.state, CollectedRetirementState::Yielded));
+    assert_eq!((allocations, bytes), (0, 0));
+    assert_eq!(before_reads, ((0, 0), 0));
+    assert_eq!(input.as_ref().unwrap().removed.as_ptr(), ptr);
+    assert_eq!(pool.snapshot(), budget);
+    assert_eq!(native.original_links(), links);
+    assert_eq!(native.retained_slots(), retained);
+    assert_eq!(native.native_counts(), (0, 0, 0, 0));
+
+    let progress = native.prepare(&q, &mut input, &reserve, 1).unwrap();
+    assert_eq!(progress.used, 1);
+    assert!(matches!(
+        progress.state,
+        CollectedRetirementState::Preparing
+    ));
+    assert!(
+        input.is_some(),
+        "one credit cannot size every deep original"
+    );
+    assert_eq!(native.original_links(), links);
+    assert_eq!(native.retained_slots(), retained);
+    assert_eq!(native.native_counts(), (0, 0, 0, 0));
+    assert_eq!(native.remaining_records(), (1, 1));
+}
+
+#[test]
+fn collected_retirement_input_foreign_or_undercharged_stays_with_caller() {
+    for (foreign, deep_spare_capacity) in [(false, false), (false, true), (true, false)] {
+        let (_dir, _pins, mut native, mut slots) = collected_case(
+            2,
+            Box::new(|_, _| panic!("invalid payment must refuse before native transfer")),
+        );
+        if deep_spare_capacity {
+            slots[0].names[0].reserve_exact(4096);
+        }
+        let original = slots.clone();
+        let ptr = slots.as_ptr();
+        let capacity = slots.capacity();
+        let q = native.observe_q();
+        let actual = SemanticResourcePool::reference_limit(COLLECTED_POOL_BYTES);
+        let other = SemanticResourcePool::reference_limit(COLLECTED_POOL_BYTES);
+        let reserve = actual.reserver();
+        let input_bytes = if foreign { COLLECTED_INPUT_BYTES } else { 2048 };
+        assert!(
+            slots.capacity() * std::mem::size_of::<Slot>()
+                + std::mem::size_of::<RetainedRetirementInput>()
+                < input_bytes,
+            "this lease covers the actual shallow holders"
+        );
+        if deep_spare_capacity {
+            assert!(slots[0].names[0].capacity() > input_bytes);
+        }
+        let storage = if foreign {
+            other.reserve(input_bytes).unwrap()
+        } else {
+            actual.reserve(input_bytes).unwrap()
+        };
+        assert_eq!(reserve.covers(&storage, input_bytes), !foreign);
+        let mut input = Some(collected_input(slots, storage));
+        let identity = input.as_ref().unwrap().identity;
+        let actual_before = actual.snapshot().charged_bytes;
+        let other_before = other.snapshot().charged_bytes;
+        let links = native.original_links();
+        let retained = native.retained_slots();
+        if !foreign && !deep_spare_capacity {
+            // This healthy twin uses the same small envelope and values. Only
+            // spare deep capacity differs in the undercharged twin below;
+            // testing a one-byte lease would miss len-only sizing bugs.
+            let _ticket =
+                collected_prepare_to_ticket(&mut native, &q, &mut input, &reserve).unwrap();
+            assert!(input.is_none());
+            assert_eq!(native.original_links(), links);
+            assert_eq!(native.retained_slots(), retained);
+            assert_eq!(native.native_counts(), (0, 0, 0, 0));
+            continue;
+        }
+        let mut refused = false;
+        for _ in 0..COLLECTED_CREDITS {
+            match native.prepare(&q, &mut input, &reserve, 1) {
+                Err(_) => {
+                    refused = true;
+                    break;
+                }
+                Ok(progress) => {
+                    assert_eq!(progress.used, 1);
+                    assert!(matches!(
+                        progress.state,
+                        CollectedRetirementState::Preparing
+                    ));
+                    assert!(input.is_some(), "invalid input cannot be taken first");
+                }
+            }
+        }
+        assert!(refused, "actual same-pool/deep coverage must be checked");
+        let input = input
+            .as_ref()
+            .expect("pre-take Err preserves the caller Option");
+        assert_eq!(input.identity, identity);
+        assert_eq!(input.removed.as_ptr(), ptr);
+        assert_eq!(input.removed.capacity(), capacity);
+        assert_eq!(input.removed, original);
+        assert_eq!(actual.snapshot().charged_bytes, actual_before);
+        assert_eq!(other.snapshot().charged_bytes, other_before);
+        assert_eq!(native.original_links(), links);
+        assert_eq!(native.retained_slots(), retained);
+        assert_eq!(native.native_counts(), (0, 0, 0, 0));
+        assert_eq!(native.reads_and_transfers().1, 0);
+    }
+}

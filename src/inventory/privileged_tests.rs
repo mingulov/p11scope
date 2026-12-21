@@ -6412,6 +6412,129 @@ const CALLERLESS_AMBIENT_GAP_SUBJECTS: &[&str] = &[
     JOIN_REFUSED_SUBJECT,
 ];
 
+/// A controlled member keyed by process generation (I10): the pid
+/// plus the start time read from the live caller record at bind time.
+/// A per-incarnation `CallerId` would miss refusals filed against a
+/// retired incarnation of the same process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ControlledMember {
+    pid: u32,
+    start_time: Option<u64>,
+}
+
+/// Binds a member from the live caller record for `pid` (I10): the
+/// start time must be known or the cell fails its setup. No new
+/// /proc reader: the record already carries the admission read.
+fn controlled_member(
+    coordinator: &InventoryCoordinator<OsProcessSource>,
+    pid: u32,
+) -> Result<ControlledMember> {
+    let caller = caller_of(coordinator, pid)?;
+    let record = coordinator
+        .adapter()
+        .record(caller)
+        .with_context(|| format!("member pid {pid} has no caller record"))?;
+    let start_time = record
+        .start_time
+        .with_context(|| format!("member pid {pid} start time unknown at bind"))?;
+    Ok(ControlledMember {
+        pid,
+        start_time: Some(start_time),
+    })
+}
+
+/// A declared member loss (I12): the member, the expected loss kind,
+/// and the incarnation set: every `CallerId` whose refusal counts as
+/// this member's (one live id, or pre- plus post-exec across a
+/// declared exec, since a stale scan can refuse against either).
+struct DeclaredLoss {
+    member: ControlledMember,
+    loss: crate::discovery::sweep_attribution::AttributionLoss,
+    incarnations: Vec<crate::discovery::caller_registry::CallerId>,
+}
+
+/// I11: a refusal touches member m unless it is proven ambient: a
+/// different pid, or both start times known and both different from
+/// the member's. Unknown is never ambient.
+fn join_refusal_touches_member(
+    pose: &crate::discovery::engine::inventory_coordinator::JoinRefusalPose,
+    member: &ControlledMember,
+) -> bool {
+    if pose.pid != member.pid {
+        return false;
+    }
+    !matches!(
+        (
+            pose.admitted_start_time,
+            pose.collected_start_time,
+            member.start_time,
+        ),
+        (Some(admitted), Some(collected), Some(expected))
+            if admitted != expected && collected != expected
+    )
+}
+
+/// Typed member-check failure (I12/I13): read by downcast, never by
+/// message text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QuietGateRefusal {
+    MemberJoinRefusal {
+        pid: u32,
+        loss: crate::discovery::sweep_attribution::AttributionLoss,
+    },
+    UntypedJoinRefusal,
+}
+
+impl std::fmt::Display for QuietGateRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            QuietGateRefusal::MemberJoinRefusal { pid, loss } => write!(
+                f,
+                "controlled member pid {pid} refused to join ({}): \
+                 the aggregate excuses ambient churn only",
+                loss.label(),
+            ),
+            QuietGateRefusal::UntypedJoinRefusal => write!(
+                f,
+                "join-refused aggregate observed with no typed per-caller evidence"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for QuietGateRefusal {}
+
+/// I11-I12 over recorded poses: every pose that touches a member must
+/// match a declared loss exactly (same member, same kind, caller in
+/// the incarnation set), else `MemberJoinRefusal`. Poses that touch no
+/// member are ambient churn and pass.
+fn check_join_refusals_against_members(
+    poses: &[crate::discovery::engine::inventory_coordinator::JoinRefusalPose],
+    members: &[ControlledMember],
+    declared: &[DeclaredLoss],
+) -> Result<(), QuietGateRefusal> {
+    for pose in poses {
+        let touched = members
+            .iter()
+            .find(|member| join_refusal_touches_member(pose, member));
+        let Some(member) = touched else {
+            continue;
+        };
+        let excused = declared.iter().any(|entry| {
+            entry.member == *member
+                && entry.loss == pose.loss
+                && entry.incarnations.contains(&pose.caller)
+        });
+        if !excused {
+            return Err(QuietGateRefusal::MemberJoinRefusal {
+                pid: pose.pid,
+                loss: pose.loss,
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Observed caller-less gaps with varying reasons (the unrouted shed
 /// embeds per-event counts and scan refusals embed refusal kinds, so
 /// no fixed reason can name them): each observed (subject, reason)
@@ -6419,20 +6542,18 @@ const CALLERLESS_AMBIENT_GAP_SUBJECTS: &[&str] = &[
 /// (not the quiet check) validates the shed counts.
 ///
 /// F1: the join-refused aggregate is excused only when its typed
-/// per-caller refusals name no controlled member. A member refusal
-/// hiding in the aggregate fails the gate, as does a join-refused row
-/// with no typed evidence at all (fail-closed). Declared member
-/// losses (the cell's expected-loss list) are excused by exact
-/// (caller, loss) match; any other member refusal fails.
+/// per-caller refusals touch no controlled member generation. A
+/// member refusal hiding in the aggregate fails the gate, as does a
+/// join-refused row with no typed evidence at all (fail-closed).
+/// Declared member losses (the cell's expected-loss list) are excused
+/// by exact match (same member, same kind, caller in the incarnation
+/// set); any other member refusal fails.
 fn checked_callerless_gap_exemptions(
     coordinator: &InventoryCoordinator<OsProcessSource>,
     subjects: &[&str],
-    members: &[crate::discovery::caller_registry::CallerId],
-    declared: &[(
-        crate::discovery::caller_registry::CallerId,
-        crate::discovery::sweep_attribution::AttributionLoss,
-    )],
-) -> Result<Vec<(String, String)>> {
+    members: &[ControlledMember],
+    declared: &[DeclaredLoss],
+) -> Result<Vec<(String, String)>, QuietGateRefusal> {
     let mut out = Vec::new();
     let mut join_refused_observed = false;
     for gap in coordinator.registry().settled_gaps_for_test() {
@@ -6449,19 +6570,10 @@ fn checked_callerless_gap_exemptions(
     }
     if join_refused_observed {
         let refusals = coordinator.join_refusals_for_test();
-        ensure!(
-            !refusals.is_empty(),
-            "join-refused aggregate observed with no typed per-caller evidence"
-        );
-        for pose in refusals {
-            if members.contains(&pose.caller) && !declared.contains(&(pose.caller, pose.loss)) {
-                bail!(
-                    "controlled member c{} refused to join ({}): the aggregate excuses ambient churn only",
-                    pose.caller.0,
-                    pose.loss.label(),
-                );
-            }
+        if refusals.is_empty() {
+            return Err(QuietGateRefusal::UntypedJoinRefusal);
         }
+        check_join_refusals_against_members(refusals, members, declared)?;
     }
     Ok(out)
 }
@@ -8308,10 +8420,11 @@ fn privileged_joint_first_birth_q2_and_stop_lp64() -> Result<()> {
     // bindings, so the member list has one source, not two literals
     // that can rot apart. The tail plants a member refusal and
     // demands this same check fail.
-    use crate::discovery::caller_registry::CallerId;
     use crate::discovery::sweep_attribution::AttributionLoss;
-    let q2_members: &[CallerId] = &[caller_a, caller_b];
-    let q2_declared: &[(CallerId, AttributionLoss)] = &[];
+    let member_a = controlled_member(&coordinator, process_a.pid())?;
+    let member_b = controlled_member(&coordinator, process_b.pid())?;
+    let q2_members: &[ControlledMember] = &[member_a, member_b];
+    let q2_declared: &[DeclaredLoss] = &[];
     let unrouted = checked_callerless_gap_exemptions(
         &coordinator,
         CALLERLESS_AMBIENT_GAP_SUBJECTS,
@@ -9071,10 +9184,11 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
     // bindings, so the member list has one source, not two literals
     // that can rot apart. The tail plants a member refusal and
     // demands this same check fail.
-    use crate::discovery::caller_registry::CallerId;
     use crate::discovery::sweep_attribution::AttributionLoss;
-    let qb_members: &[CallerId] = &[caller_a, caller_b];
-    let qb_declared: &[(CallerId, AttributionLoss)] = &[];
+    let member_a = controlled_member(coordinator, process_a.pid())?;
+    let member_b = controlled_member(coordinator, process_b.pid())?;
+    let qb_members: &[ControlledMember] = &[member_a, member_b];
+    let qb_declared: &[DeclaredLoss] = &[];
     let unrouted = checked_callerless_gap_exemptions(
         coordinator,
         CALLERLESS_AMBIENT_GAP_SUBJECTS,
@@ -9162,10 +9276,11 @@ mod joint_ledger_parse_tests {
     //! population assertions rest on these, so their parsing is pinned
     //! here rather than trusted implicitly.
     use super::{
-        CALLERLESS_AMBIENT_GAP_SUBJECTS, JOINT_SOFT_FUNCTIONS, QuietExemption, ShedEdge,
-        StoppedEdge, assert_quiet_twins_except, assert_quiet_twins_except_stopped, check_shed_edge,
-        check_stopped_edge, checked_callerless_gap_exemptions, count_disclosed_gaps,
-        disclosed_scope_reason, exactness_diagnosis, joint_edges_fingerprint,
+        CALLERLESS_AMBIENT_GAP_SUBJECTS, ControlledMember, DeclaredLoss, JOINT_SOFT_FUNCTIONS,
+        QuietExemption, QuietGateRefusal, ShedEdge, StoppedEdge, assert_quiet_twins_except,
+        assert_quiet_twins_except_stopped, check_join_refusals_against_members, check_shed_edge,
+        check_stopped_edge, checked_callerless_gap_exemptions, controlled_member,
+        count_disclosed_gaps, disclosed_scope_reason, exactness_diagnosis, joint_edges_fingerprint,
         joint_gaps_fingerprint, ledger_calls, ledger_semantic_split, ledger_stamp,
         system_joint_coordinator,
     };
@@ -9516,10 +9631,22 @@ mod joint_ledger_parse_tests {
         });
         coordinator.record_join_refusal_for_test(CallerId(99), AttributionLoss::ExecChanged);
         coordinator.registry_mut().publish();
+        // The plant names an unknown caller (pid 0, every side
+        // unknown), ambient against any real member.
+        let members = [
+            ControlledMember {
+                pid: 1001,
+                start_time: Some(7001),
+            },
+            ControlledMember {
+                pid: 1002,
+                start_time: Some(7002),
+            },
+        ];
         let observed = checked_callerless_gap_exemptions(
             &coordinator,
             CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &[CallerId(1), CallerId(2)],
+            &members,
             &[],
         )?;
         assert_eq!(
@@ -9593,10 +9720,22 @@ mod joint_ledger_parse_tests {
         });
         coordinator.record_join_refusal_for_test(CallerId(99), AttributionLoss::ExecChanged);
         coordinator.registry_mut().publish();
+        // The plant names an unknown caller (pid 0), ambient against
+        // the hand-held members; the pinned row still fails below.
+        let members = [
+            ControlledMember {
+                pid: 1001,
+                start_time: Some(7001),
+            },
+            ControlledMember {
+                pid: 1002,
+                start_time: Some(7002),
+            },
+        ];
         let observed = checked_callerless_gap_exemptions(
             &coordinator,
             CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &[CallerId(1), CallerId(2)],
+            &members,
             &[],
         )?;
         assert_eq!(
@@ -9645,10 +9784,22 @@ mod joint_ledger_parse_tests {
         });
         coordinator.record_join_refusal_for_test(CallerId(99), AttributionLoss::ExecChanged);
         coordinator.registry_mut().publish();
+        // The plant names an unknown caller (pid 0), ambient against
+        // the hand-held members, so only the caller skip is exercised.
+        let members = [
+            ControlledMember {
+                pid: 1001,
+                start_time: Some(7001),
+            },
+            ControlledMember {
+                pid: 1002,
+                start_time: Some(7002),
+            },
+        ];
         let observed = checked_callerless_gap_exemptions(
             &coordinator,
             CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &[CallerId(1), CallerId(2)],
+            &members,
             &[],
         )?;
         assert_eq!(
@@ -9668,7 +9819,7 @@ mod joint_ledger_parse_tests {
     /// caller, so only the typed per-caller refusals can fail it.
     #[test]
     fn join_refused_aggregate_with_member_refusal_fails_q2() -> anyhow::Result<()> {
-        use crate::discovery::caller_registry::{CallerId, RegistryGap};
+        use crate::discovery::caller_registry::{ImageAuthority, RegistryGap};
         use crate::discovery::sweep_attribution::AttributionLoss;
         let mut coordinator = system_joint_coordinator(&[])?;
         coordinator.registry_mut().record_gap(RegistryGap {
@@ -9682,16 +9833,27 @@ mod joint_ledger_parse_tests {
             budget: None,
             units: None,
         });
-        coordinator.record_join_refusal_for_test(CallerId(1), AttributionLoss::GenerationChanged);
+        // The member is a live admission (the test's own pid); the
+        // plant against its caller touches its generation.
+        let pid = std::process::id();
+        let caller = coordinator
+            .adapter_mut()
+            .admit(pid, ImageAuthority::ScanPinned, 100)?;
+        let member = controlled_member(&coordinator, pid)?;
+        coordinator.record_join_refusal_for_test(caller, AttributionLoss::GenerationChanged);
         coordinator.registry_mut().publish();
         let refused = checked_callerless_gap_exemptions(
             &coordinator,
             CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &[CallerId(1), CallerId(2)],
+            &[member],
             &[],
         );
-        assert!(
-            refused.is_err(),
+        assert_eq!(
+            refused,
+            Err(QuietGateRefusal::MemberJoinRefusal {
+                pid,
+                loss: AttributionLoss::GenerationChanged,
+            }),
             "a member refusal in the aggregate fails the q2 check"
         );
         Ok(())
@@ -9703,7 +9865,7 @@ mod joint_ledger_parse_tests {
     /// row text.
     #[test]
     fn join_refused_aggregate_with_member_refusal_fails_qb() -> anyhow::Result<()> {
-        use crate::discovery::caller_registry::{CallerId, RegistryGap};
+        use crate::discovery::caller_registry::{CallerId, ImageAuthority, RegistryGap};
         use crate::discovery::sweep_attribution::AttributionLoss;
         let mut coordinator = system_joint_coordinator(&[])?;
         coordinator.registry_mut().record_gap(RegistryGap {
@@ -9717,17 +9879,28 @@ mod joint_ledger_parse_tests {
             budget: None,
             units: None,
         });
+        // The member is a live admission (the test's own pid); its
+        // plant touches while the unknown-caller plant stays ambient.
+        let pid = std::process::id();
+        let caller = coordinator
+            .adapter_mut()
+            .admit(pid, ImageAuthority::ScanPinned, 100)?;
+        let member = controlled_member(&coordinator, pid)?;
         coordinator.record_join_refusal_for_test(CallerId(99), AttributionLoss::ExecChanged);
-        coordinator.record_join_refusal_for_test(CallerId(2), AttributionLoss::ConfirmUnreadable);
+        coordinator.record_join_refusal_for_test(caller, AttributionLoss::ConfirmUnreadable);
         coordinator.registry_mut().publish();
         let refused = checked_callerless_gap_exemptions(
             &coordinator,
             CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &[CallerId(1), CallerId(2)],
+            &[member],
             &[],
         );
-        assert!(
-            refused.is_err(),
+        assert_eq!(
+            refused,
+            Err(QuietGateRefusal::MemberJoinRefusal {
+                pid,
+                loss: AttributionLoss::ConfirmUnreadable,
+            }),
             "a member refusal among ambient refusals fails the qb check"
         );
         Ok(())
@@ -9738,7 +9911,7 @@ mod joint_ledger_parse_tests {
     /// is excused by exact (caller, loss) match beside ambient churn.
     #[test]
     fn join_refused_aggregate_with_declared_loss_passes_q3() -> anyhow::Result<()> {
-        use crate::discovery::caller_registry::{CallerId, RegistryGap};
+        use crate::discovery::caller_registry::{CallerId, ImageAuthority, RegistryGap};
         use crate::discovery::sweep_attribution::AttributionLoss;
         let mut coordinator = system_joint_coordinator(&[])?;
         let reason = "members whose collected generation is not the admitted caller incarnation \
@@ -9752,14 +9925,26 @@ mod joint_ledger_parse_tests {
             budget: None,
             units: None,
         });
+        // The member is a live admission (the test's own pid) with
+        // its caller declared; the unknown-caller plant stays ambient.
+        let pid = std::process::id();
+        let caller = coordinator
+            .adapter_mut()
+            .admit(pid, ImageAuthority::ScanPinned, 100)?;
+        let member = controlled_member(&coordinator, pid)?;
+        let declared = [DeclaredLoss {
+            member,
+            loss: AttributionLoss::ExecChanged,
+            incarnations: vec![caller],
+        }];
         coordinator.record_join_refusal_for_test(CallerId(99), AttributionLoss::ExecChanged);
-        coordinator.record_join_refusal_for_test(CallerId(2), AttributionLoss::ExecChanged);
+        coordinator.record_join_refusal_for_test(caller, AttributionLoss::ExecChanged);
         coordinator.registry_mut().publish();
         let observed = checked_callerless_gap_exemptions(
             &coordinator,
             CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &[CallerId(1), CallerId(2), CallerId(3), CallerId(4)],
-            &[(CallerId(2), AttributionLoss::ExecChanged)],
+            &[member],
+            &declared,
         )?;
         assert_eq!(
             observed,
@@ -9778,7 +9963,7 @@ mod joint_ledger_parse_tests {
     /// declaration excuses exactly its pair.
     #[test]
     fn join_refused_aggregate_with_undeclared_member_fails_q3() -> anyhow::Result<()> {
-        use crate::discovery::caller_registry::{CallerId, RegistryGap};
+        use crate::discovery::caller_registry::{ImageAuthority, RegistryGap};
         use crate::discovery::sweep_attribution::AttributionLoss;
         let mut coordinator = system_joint_coordinator(&[])?;
         coordinator.registry_mut().record_gap(RegistryGap {
@@ -9792,17 +9977,40 @@ mod joint_ledger_parse_tests {
             budget: None,
             units: None,
         });
-        coordinator.record_join_refusal_for_test(CallerId(2), AttributionLoss::ExecChanged);
-        coordinator.record_join_refusal_for_test(CallerId(3), AttributionLoss::GenerationChanged);
+        // One member (the test's own pid) across two incarnations: the
+        // declared first is excused, the undeclared second fails.
+        let pid = std::process::id();
+        let first = coordinator
+            .adapter_mut()
+            .admit(pid, ImageAuthority::ScanPinned, 100)?;
+        let (_, _) = coordinator
+            .adapter_mut()
+            .retire_for_exec_handoff(first, 200)
+            .expect("the live caller retires with its pin");
+        let second = coordinator
+            .adapter_mut()
+            .admit(pid, ImageAuthority::ScanPinned, 300)?;
+        let member = controlled_member(&coordinator, pid)?;
+        let declared = [DeclaredLoss {
+            member,
+            loss: AttributionLoss::ExecChanged,
+            incarnations: vec![first],
+        }];
+        coordinator.record_join_refusal_for_test(first, AttributionLoss::ExecChanged);
+        coordinator.record_join_refusal_for_test(second, AttributionLoss::GenerationChanged);
         coordinator.registry_mut().publish();
         let refused = checked_callerless_gap_exemptions(
             &coordinator,
             CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &[CallerId(1), CallerId(2), CallerId(3), CallerId(4)],
-            &[(CallerId(2), AttributionLoss::ExecChanged)],
+            &[member],
+            &declared,
         );
-        assert!(
-            refused.is_err(),
+        assert_eq!(
+            refused,
+            Err(QuietGateRefusal::MemberJoinRefusal {
+                pid,
+                loss: AttributionLoss::GenerationChanged,
+            }),
             "an undeclared member refusal fails the q3 check"
         );
         let mut coordinator = system_joint_coordinator(&[])?;
@@ -9817,28 +10025,342 @@ mod joint_ledger_parse_tests {
             budget: None,
             units: None,
         });
-        coordinator.record_join_refusal_for_test(CallerId(2), AttributionLoss::GenerationChanged);
+        let caller = coordinator
+            .adapter_mut()
+            .admit(pid, ImageAuthority::ScanPinned, 100)?;
+        let member = controlled_member(&coordinator, pid)?;
+        let declared = [DeclaredLoss {
+            member,
+            loss: AttributionLoss::ExecChanged,
+            incarnations: vec![caller],
+        }];
+        coordinator.record_join_refusal_for_test(caller, AttributionLoss::GenerationChanged);
         coordinator.registry_mut().publish();
         let refused = checked_callerless_gap_exemptions(
             &coordinator,
             CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &[CallerId(1), CallerId(2), CallerId(3), CallerId(4)],
-            &[(CallerId(2), AttributionLoss::ExecChanged)],
+            &[member],
+            &declared,
         );
-        assert!(
-            refused.is_err(),
+        assert_eq!(
+            refused,
+            Err(QuietGateRefusal::MemberJoinRefusal {
+                pid,
+                loss: AttributionLoss::GenerationChanged,
+            }),
             "a member refusing with an undeclared loss fails the q3 check"
         );
         Ok(())
     }
 
-    /// F1 fail-closed twin: a join-refused row with no typed
-    /// per-caller evidence fails instead of excusing blindly. Live
-    /// rows always carry recordings (same loop files both); a bare
-    /// row means the evidence is missing, never ambient churn.
+    /// J1 (Devin dv2 F2 port): a refusal filed against a retired
+    /// incarnation of a controlled member still fails the gate. The
+    /// old per-incarnation `CallerId` match read it as ambient churn;
+    /// the generation key (I10-I11) touches the member's live
+    /// successor instead. Setup mirrors the review repro: admit,
+    /// `retire_for_exec_handoff`, admit the retained successor, then
+    /// plant against the retired first incarnation.
+    #[test]
+    fn join_gate_fails_for_retired_member_incarnation() -> anyhow::Result<()> {
+        use crate::discovery::caller_registry::{ImageAuthority, RegistryGap};
+        use crate::discovery::sweep_attribution::AttributionLoss;
+        let mut coordinator = system_joint_coordinator(&[])?;
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "caller generation join refused".into(),
+            reason: "members whose collected generation is not the admitted caller incarnation \
+                 were not projected (their edges read uncertain): 1 exec_changed"
+                .into(),
+            budget: None,
+            units: None,
+        });
+        let pid = std::process::id();
+        let first = coordinator
+            .adapter_mut()
+            .admit(pid, ImageAuthority::ScanPinned, 100)?;
+        let (_, pin) = coordinator
+            .adapter_mut()
+            .retire_for_exec_handoff(first, 200)
+            .expect("the live caller retires with its pin");
+        let mut detected = || Some(300u64);
+        let second = coordinator
+            .adapter_mut()
+            .admit_retained_successor(pid, pin, ImageAuthority::ScanPinned, 250, &mut detected)
+            .map_err(|failure| anyhow::anyhow!("{}", failure.reason))?;
+        assert_eq!(
+            coordinator.adapter().live_id(pid),
+            Some(second),
+            "the member binds the live successor, not the retired first incarnation"
+        );
+        let member = controlled_member(&coordinator, pid)?;
+        coordinator.record_join_refusal_for_test(first, AttributionLoss::ExecChanged);
+        coordinator.registry_mut().publish();
+        let refused = checked_callerless_gap_exemptions(
+            &coordinator,
+            CALLERLESS_AMBIENT_GAP_SUBJECTS,
+            &[member],
+            &[],
+        );
+        assert_eq!(
+            refused,
+            Err(QuietGateRefusal::MemberJoinRefusal {
+                pid,
+                loss: AttributionLoss::ExecChanged,
+            }),
+            "a refusal against the retired incarnation fails the gate"
+        );
+        Ok(())
+    }
+
+    /// J2 (I11 ambient by pid): a refusal for another pid passes, even
+    /// when both its start times equal the member's: the pid alone
+    /// proves ambient.
+    #[test]
+    fn join_check_passes_for_another_pid() {
+        use crate::discovery::caller_registry::CallerId;
+        use crate::discovery::engine::inventory_coordinator::JoinRefusalPose;
+        use crate::discovery::sweep_attribution::AttributionLoss;
+        let member = ControlledMember {
+            pid: 1001,
+            start_time: Some(7001),
+        };
+        let poses = [JoinRefusalPose {
+            caller: CallerId(5),
+            pid: 1002,
+            admitted_start_time: Some(7001),
+            collected_start_time: Some(7001),
+            incarnation: None,
+            loss: AttributionLoss::ExecChanged,
+        }];
+        assert_eq!(
+            check_join_refusals_against_members(&poses, &[member], &[]),
+            Ok(()),
+            "a refusal for another pid is ambient churn"
+        );
+    }
+
+    /// J3 (I11 ambient by generation): same pid, both start times
+    /// known and both different from the member's: passes (pid reuse
+    /// with a new generation is not the member).
+    #[test]
+    fn join_check_passes_when_both_start_times_differ() {
+        use crate::discovery::caller_registry::CallerId;
+        use crate::discovery::engine::inventory_coordinator::JoinRefusalPose;
+        use crate::discovery::sweep_attribution::AttributionLoss;
+        let member = ControlledMember {
+            pid: 1001,
+            start_time: Some(7001),
+        };
+        let poses = [JoinRefusalPose {
+            caller: CallerId(5),
+            pid: 1001,
+            admitted_start_time: Some(7002),
+            collected_start_time: Some(7003),
+            incarnation: None,
+            loss: AttributionLoss::ExecChanged,
+        }];
+        assert_eq!(
+            check_join_refusals_against_members(&poses, &[member], &[]),
+            Ok(()),
+            "both sides known-different proves ambient"
+        );
+    }
+
+    /// J4a (I11 unknown is not ambient): same pid with an unknown
+    /// admitted start time fails, even though the collected side is
+    /// known-different.
+    #[test]
+    fn join_check_fails_when_admitted_start_time_is_unknown() {
+        use crate::discovery::caller_registry::CallerId;
+        use crate::discovery::engine::inventory_coordinator::JoinRefusalPose;
+        use crate::discovery::sweep_attribution::AttributionLoss;
+        let member = ControlledMember {
+            pid: 1001,
+            start_time: Some(7001),
+        };
+        let poses = [JoinRefusalPose {
+            caller: CallerId(5),
+            pid: 1001,
+            admitted_start_time: None,
+            collected_start_time: Some(7002),
+            incarnation: None,
+            loss: AttributionLoss::ExecChanged,
+        }];
+        assert_eq!(
+            check_join_refusals_against_members(&poses, &[member], &[]),
+            Err(QuietGateRefusal::MemberJoinRefusal {
+                pid: 1001,
+                loss: AttributionLoss::ExecChanged,
+            }),
+            "an unknown admitted side is never ambient"
+        );
+    }
+
+    /// J4b (I11 unknown is not ambient): same pid with an unknown
+    /// collected start time fails, even though the admitted side is
+    /// known-different.
+    #[test]
+    fn join_check_fails_when_collected_start_time_is_unknown() {
+        use crate::discovery::caller_registry::CallerId;
+        use crate::discovery::engine::inventory_coordinator::JoinRefusalPose;
+        use crate::discovery::sweep_attribution::AttributionLoss;
+        let member = ControlledMember {
+            pid: 1001,
+            start_time: Some(7001),
+        };
+        let poses = [JoinRefusalPose {
+            caller: CallerId(5),
+            pid: 1001,
+            admitted_start_time: Some(7002),
+            collected_start_time: None,
+            incarnation: None,
+            loss: AttributionLoss::ExecChanged,
+        }];
+        assert_eq!(
+            check_join_refusals_against_members(&poses, &[member], &[]),
+            Err(QuietGateRefusal::MemberJoinRefusal {
+                pid: 1001,
+                loss: AttributionLoss::ExecChanged,
+            }),
+            "an unknown collected side is never ambient"
+        );
+    }
+
+    /// J5 (I12 declared exact): the declared `(member, loss,
+    /// incarnations)` excuses exactly its triple. E + `ExecChanged` on
+    /// `e_pre` passes and on `e_post` passes; on a third incarnation
+    /// fails; E + `GenerationChanged` fails; another member +
+    /// `ExecChanged` fails.
+    #[test]
+    fn join_check_declared_loss_matches_exactly() {
+        use crate::discovery::caller_registry::CallerId;
+        use crate::discovery::engine::inventory_coordinator::JoinRefusalPose;
+        use crate::discovery::sweep_attribution::AttributionLoss;
+        let e = ControlledMember {
+            pid: 500,
+            start_time: Some(5000),
+        };
+        let d = ControlledMember {
+            pid: 501,
+            start_time: Some(5001),
+        };
+        let members = [e, d];
+        let (e_pre, e_post, e_third) = (CallerId(21), CallerId(22), CallerId(23));
+        let declared = [DeclaredLoss {
+            member: e,
+            loss: AttributionLoss::ExecChanged,
+            incarnations: vec![e_pre, e_post],
+        }];
+        let pose = |caller: CallerId,
+                    pid: u32,
+                    start: u64,
+                    incarnation: Option<u32>,
+                    loss: AttributionLoss| {
+            JoinRefusalPose {
+                caller,
+                pid,
+                admitted_start_time: Some(start),
+                collected_start_time: Some(start),
+                incarnation,
+                loss,
+            }
+        };
+        assert_eq!(
+            check_join_refusals_against_members(
+                &[pose(
+                    e_pre,
+                    500,
+                    5000,
+                    Some(0),
+                    AttributionLoss::ExecChanged
+                )],
+                &members,
+                &declared,
+            ),
+            Ok(()),
+            "the declared pre-exec incarnation is excused"
+        );
+        assert_eq!(
+            check_join_refusals_against_members(
+                &[pose(
+                    e_post,
+                    500,
+                    5000,
+                    Some(1),
+                    AttributionLoss::ExecChanged
+                )],
+                &members,
+                &declared,
+            ),
+            Ok(()),
+            "the declared post-exec incarnation is excused"
+        );
+        assert_eq!(
+            check_join_refusals_against_members(
+                &[pose(
+                    e_third,
+                    500,
+                    5000,
+                    Some(2),
+                    AttributionLoss::ExecChanged
+                )],
+                &members,
+                &declared,
+            ),
+            Err(QuietGateRefusal::MemberJoinRefusal {
+                pid: 500,
+                loss: AttributionLoss::ExecChanged,
+            }),
+            "a third incarnation is not declared"
+        );
+        assert_eq!(
+            check_join_refusals_against_members(
+                &[pose(
+                    e_pre,
+                    500,
+                    5000,
+                    Some(0),
+                    AttributionLoss::GenerationChanged
+                )],
+                &members,
+                &declared,
+            ),
+            Err(QuietGateRefusal::MemberJoinRefusal {
+                pid: 500,
+                loss: AttributionLoss::GenerationChanged,
+            }),
+            "an undeclared loss kind is not excused"
+        );
+        assert_eq!(
+            check_join_refusals_against_members(
+                &[pose(
+                    e_pre,
+                    501,
+                    5001,
+                    Some(0),
+                    AttributionLoss::ExecChanged
+                )],
+                &members,
+                &declared,
+            ),
+            Err(QuietGateRefusal::MemberJoinRefusal {
+                pid: 501,
+                loss: AttributionLoss::ExecChanged,
+            }),
+            "another member is not the declared one"
+        );
+    }
+
+    /// J6 (I13 fail-closed; the old untyped twin, strengthened): a
+    /// join-refused row with no typed per-caller evidence fails with
+    /// `UntypedJoinRefusal` instead of excusing blindly. Live rows
+    /// always carry recordings (same loop files both); a bare row
+    /// means the evidence is missing, never ambient churn.
     #[test]
     fn join_refused_aggregate_without_typed_evidence_fails() -> anyhow::Result<()> {
-        use crate::discovery::caller_registry::{CallerId, RegistryGap};
+        use crate::discovery::caller_registry::RegistryGap;
         let mut coordinator = system_joint_coordinator(&[])?;
         coordinator.registry_mut().record_gap(RegistryGap {
             caller: None,
@@ -9852,14 +10374,19 @@ mod joint_ledger_parse_tests {
             units: None,
         });
         coordinator.registry_mut().publish();
+        let members = [ControlledMember {
+            pid: 1001,
+            start_time: Some(7001),
+        }];
         let refused = checked_callerless_gap_exemptions(
             &coordinator,
             CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &[CallerId(1), CallerId(2)],
+            &members,
             &[],
         );
-        assert!(
-            refused.is_err(),
+        assert_eq!(
+            refused,
+            Err(QuietGateRefusal::UntypedJoinRefusal),
             "a row without typed evidence fails fail-closed"
         );
         Ok(())
@@ -11198,15 +11725,37 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     coordinator.registry_mut().stage_settled_aggregates();
     coordinator.registry_mut().publish();
     // E spawns mode "exec": its ExecChanged join refusal is the
-    // scenario's declared loss, excused by exact pair match. Any other
-    // member refusal fails: the aggregate excuses ambient churn only.
-    // F1 wiring: the gate and its declared/adverse tails below share
-    // these bindings, so the member list has one source, not three
-    // literals that can rot apart.
+    // scenario's declared loss, excused by exact (member, loss,
+    // incarnations) match. Any other member refusal fails: the
+    // aggregate excuses ambient churn only. F1 wiring: the gate and
+    // its declared/adverse tails below share these bindings, so the
+    // member list has one source, not three literals that can rot
+    // apart.
     use crate::discovery::caller_registry::CallerId;
     use crate::discovery::sweep_attribution::AttributionLoss;
-    let q3_members: &[CallerId] = &[caller_s, caller_e, caller_c, caller_h];
-    let q3_declared: &[(CallerId, AttributionLoss)] = &[(caller_e, AttributionLoss::ExecChanged)];
+    let member_s = controlled_member(&coordinator, process_s.pid())?;
+    let member_e = controlled_member(&coordinator, process_e.pid())?;
+    let member_c = controlled_member(&coordinator, process_c.pid())?;
+    let member_h = controlled_member(&coordinator, process_h.pid())?;
+    let q3_members: &[ControlledMember] = &[member_s, member_e, member_c, member_h];
+    // E execs exactly once: pre- and post-exec incarnations are both
+    // legitimate refusal sides, since a stale scan can refuse against
+    // either. A third incarnation, or any other loss kind, fails.
+    let e_incarnations: Vec<CallerId> = coordinator
+        .adapter()
+        .records()
+        .filter(|record| record.pid == process_e.pid())
+        .map(|record| record.id)
+        .collect();
+    ensure!(
+        e_incarnations.len() == 2,
+        "E has exactly pre- and post-exec incarnations"
+    );
+    let q3_declared: &[DeclaredLoss] = &[DeclaredLoss {
+        member: member_e,
+        loss: AttributionLoss::ExecChanged,
+        incarnations: e_incarnations,
+    }];
     let unrouted = checked_callerless_gap_exemptions(
         &coordinator,
         CALLERLESS_AMBIENT_GAP_SUBJECTS,

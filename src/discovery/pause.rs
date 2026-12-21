@@ -817,7 +817,7 @@ impl PauseCoordinator {
             // concurrent write in this window, and the service pass
             // consumes the won stop like any other. Only a vanished key
             // or an unknown value has no writer that produces it, so only
-            // those stay fatal below.
+            // those stay fatal below, distinguished by their typed value.
             Ok(Some(PAUSE_ARMED)) | Ok(Some(PAUSE_REQUESTED)) => {
                 self.armed = true;
                 self.armed_at_ns = armed_at;
@@ -831,9 +831,14 @@ impl PauseCoordinator {
                 self.successors_left = MAX_SUCCESSORS_PER_ARM;
                 Ok(ArmResult::Armed)
             }
-            Ok(_) => {
-                self.arm_cleanup_failed(io, "pause authorization did not read back ARMED", true)
+            Ok(None) => {
+                self.arm_cleanup_failed(io, "pause authorization was absent after arm", true)
             }
+            Ok(Some(value)) => self.arm_cleanup_failed(
+                io,
+                format!("pause authorization read back unknown state {value} after arm"),
+                true,
+            ),
             Err(error) => self.arm_cleanup_failed(io, error, true),
         }
     }
@@ -9233,10 +9238,17 @@ mod tests {
     /// Only the won REQUESTED is a legitimate arm read-back. A vanished
     /// key or an unknown value has no writer that produces it — the
     /// kernel only exchanges ARMED for REQUESTED and never clears the
-    /// key — so both stay a lifecycle failure with the read-back cause.
+    /// key — so both stay a lifecycle failure, each with the cause naming
+    /// its own typed value.
     #[test]
     fn arm_readback_absent_or_unknown_stays_lifecycle_fatal() {
-        for readback in [None, Some(999)] {
+        for (readback, cause) in [
+            (None, "pause authorization was absent after arm"),
+            (
+                Some(999),
+                "pause authorization read back unknown state 999 after arm",
+            ),
+        ] {
             let mut io = FakeIo::default();
             io.now.push_front(Ok(5));
             io.authorization_results = VecDeque::from([Ok(readback)]);
@@ -9245,12 +9257,7 @@ mod tests {
             let error = coordinator.arm(&mut io).unwrap_err();
 
             assert!(error.lifecycle(), "readback {readback:?}");
-            assert!(
-                error
-                    .to_string()
-                    .contains("pause authorization did not read back ARMED"),
-                "readback {readback:?}: {error}"
-            );
+            assert_eq!(error.messages[0], cause, "readback {readback:?}");
             assert!(!coordinator.is_armed(), "readback {readback:?}");
         }
     }

@@ -246,6 +246,11 @@ fn arm_cell(maps: &mut impl PauseMapWrite, key: &PauseKey) -> Result<()> {
     maps.cell_insert_armed(key)?;
     let actual = match maps.cell_get(key) {
         Ok(actual) => actual,
+        Err(MapError::KeyNotFound) => {
+            let _ = maps.cell_remove(key);
+            return Err(MapError::KeyNotFound)
+                .context("PAUSE_PIDS authorization was absent after insert");
+        }
         Err(error) => {
             let _ = maps.cell_remove(key);
             return Err(error).context("reading back PAUSE_PIDS authorization");
@@ -507,7 +512,7 @@ mod tests {
         let error = arm_cell(&mut cells, &cell_key()).unwrap_err();
 
         assert!(
-            format!("{error:#}").contains("reading back PAUSE_PIDS authorization"),
+            format!("{error:#}").contains("PAUSE_PIDS authorization was absent after insert"),
             "{error:#}"
         );
         assert_eq!(cells.cell, None);

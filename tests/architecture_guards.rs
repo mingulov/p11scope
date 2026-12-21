@@ -87,11 +87,11 @@ const CHILD_GATES_ALLOWED: &[(&str, &str)] = &[
     ("src/inventory/tests.rs", "P11SCOPE_DASHBOARD_CANCEL_CHILD"),
     ("src/inventory/tests.rs", "P11SCOPE_NAMESPACE_OUTPUT_CHILD"),
     (
-        "src/metrics/counter_reader.rs",
+        "src/metrics/counter_reader/tests.rs",
         "P11SCOPE_A27_SOFT1024_CHILD",
     ),
     (
-        "src/metrics/counter_reader.rs",
+        "src/metrics/counter_reader/tests.rs",
         "P11SCOPE_SOFT1024_CHILD_DONE",
     ),
     (
@@ -112,7 +112,8 @@ const CHILD_GATES_ALLOWED: &[(&str, &str)] = &[
     ),
 ];
 
-fn rust_sources(root: &str) -> Vec<(String, String)> {
+/// Every Rust file under `root` exactly as it is on disk.
+fn raw_rust_sources(root: &str) -> Vec<(String, String)> {
     fn visit(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
         for entry in std::fs::read_dir(dir).expect("read source directory") {
             let path = entry.expect("source entry").path();
@@ -140,6 +141,25 @@ fn rust_sources(root: &str) -> Vec<(String, String)> {
     );
     out.sort();
     out
+}
+
+/// Every Rust file under `root` as it reads uncut: a generated part is
+/// read inside the file that includes it, under that file's name. A part
+/// nothing includes keeps its own row.
+fn rust_sources(root: &str) -> Vec<(String, String)> {
+    let here = std::path::Path::new(".");
+    let raw = raw_rust_sources(root);
+    let included: BTreeSet<String> = raw
+        .iter()
+        .flat_map(|(path, _)| split_sources::parts_of(here, path))
+        .collect();
+    raw.into_iter()
+        .filter(|(path, _)| !included.contains(path))
+        .map(|(path, _)| {
+            let text = split_sources::load_joined(here, &path).expect("read Rust source");
+            (path, text)
+        })
+        .collect()
 }
 
 fn setrlimit_violations(sources: &[(String, String)]) -> Vec<String> {

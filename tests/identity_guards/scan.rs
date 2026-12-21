@@ -451,7 +451,7 @@ pub fn enclosing_fn(file: &ScanFile, line_no: usize) -> Option<String> {
 }
 
 /// Every `.rs` file under `src/` and `crates/`, minus the test-only
-/// files of `architecture/test-paths.txt`. Sorted for stable output.
+/// files `test_paths` lists. Sorted for stable output.
 pub fn scanned_rust_files() -> Vec<PathBuf> {
     let root = repo_root();
     let mut out = Vec::new();

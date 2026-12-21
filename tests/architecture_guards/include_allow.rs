@@ -3,191 +3,15 @@
 //! split-from: tests/architecture_guards.rs
 //! Include-allow guard: no new `include!` of a `src/` `.rs` file.
 
-use super::rust_sources;
+use super::raw_rust_sources;
 
-/// Every `include_str!`/`include_bytes!` of a `.rs` file under `src/`
-/// resolves its target relative to the containing file; this lists the
-/// remaining (unswapped) sites by containing file with the ceiling count
-/// and reason. Listed counts may only fall as swaps land; a new site in
-/// a new file fails. R16 manifest-relative forms never name `.rs` and
-/// are ignored (a `.rs` one fails loudly instead).
-const SPLIT_SOURCES_ALLOW: &[(&str, usize, &str)] = &[
-    ("src/attach.rs", 0, "fully swapped to the helper read"),
-    (
-        "src/attach/continuation_guard_tests.rs",
-        1,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    (
-        "src/attach/counter_banks.rs",
-        0,
-        "fully swapped to the helper read",
-    ),
-    (
-        "src/attach/host_btf.rs",
-        1,
-        "reads only files that never split",
-    ),
-    (
-        "src/attach/identity_iter.rs",
-        1,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    (
-        "src/attach/image_bank_proof.rs",
-        22,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    (
-        "src/attach/inventory/capture/tests.rs",
-        1,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    (
-        "src/attach/prearm_witness.rs",
-        1,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    (
-        "src/discovery/caller_registry.rs",
-        1,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    (
-        "src/discovery/caller_registry/instance_input.rs",
-        1,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    (
-        "src/discovery/engine_counter_tests.rs",
-        3,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    (
-        "src/discovery/engine_tests.rs",
-        5,
-        "five exact root-text pins (counts, negatives, custody lines) stay; the rest are swapped",
-    ),
-    (
-        "src/discovery/inventory_coordinator/semantics/joint.rs",
-        3,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    (
-        "src/discovery/overlay_witness.rs",
-        1,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    (
-        "src/discovery/pause.rs",
-        1,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    (
-        "src/discovery/scan.rs",
-        0,
-        "fully swapped to the helper read",
-    ),
-    (
-        "src/doctor.rs",
-        0,
-        "split moved the static-anchor pin to tests/report.rs",
-    ),
-    (
-        "src/doctor/tests/report.rs",
-        1,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    ("src/inspect.rs", 0, "fully swapped to the helper read"),
-    (
-        "src/inventory/joint_stop_races_privileged_tests.rs",
-        3,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    (
-        "src/inventory/mod.rs",
-        0,
-        "split moved the root-text pins out; both are runtime reads now",
-    ),
-    (
-        "src/inventory/present_key_ops_tests.rs",
-        0,
-        "fully swapped to the helper read",
-    ),
-    (
-        "src/inventory/semantics.rs",
-        0,
-        "fully swapped to the helper read",
-    ),
-    (
-        "src/inventory/semantics_tests.rs",
-        0,
-        "fully swapped to the helper read",
-    ),
-    (
-        "src/inventory/semantics/joint_cells.rs",
-        3,
-        "reads will-split machine files; the Driver home is inline in inventory/promotion_driver_tests.rs",
-    ),
-    ("src/keymeta.rs", 1, "reads only files that never split"),
-    (
-        "src/metrics.rs",
-        3,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    (
-        "src/metrics/selected_detail_driver.rs",
-        1,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    (
-        "src/output.rs",
-        13,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    (
-        "src/pidns.rs",
-        1,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    ("src/render.rs", 0, "fully swapped to the helper read"),
-    ("src/run.rs", 0, "fully swapped to the helper read"),
-    (
-        "src/run/capture_loop_tests.rs",
-        0,
-        "fully swapped to the helper read",
-    ),
-    (
-        "src/semantic_capture/tests.rs",
-        2,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    (
-        "src/semantics_objects/credit.rs",
-        1,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    (
-        "src/semantics_objects/journal/reservations.rs",
-        5,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    (
-        "src/semantics_objects/state.rs",
-        1,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-    (
-        "src/test_support/split_sources_twin.rs",
-        1,
-        "twin test comparing old vs new; deleted before tests-out",
-    ),
-    (
-        "src/uretprobe_hazard.rs",
-        4,
-        "readers of will-split files; the count falls as swaps land",
-    ),
-];
+/// Files that may read a `src/` `.rs` file through `include_str!` or
+/// `include_bytes!`, with the ceiling count and reason. Empty: every
+/// source reader goes through `split_sources`, which follows a file into
+/// its children and parts; an include sees only what is left in it. R16
+/// manifest-relative forms never name `.rs` and are ignored (a `.rs` one
+/// fails loudly instead).
+const SPLIT_SOURCES_ALLOW: &[(&str, usize, &str)] = &[];
 
 /// Extract the string target of an `include_str!(...)` token list.
 /// Returns `None` for non-literal arguments (fail closed at the call
@@ -610,7 +434,7 @@ fn no_unlisted_include_of_src_rs() {
     use std::collections::HashMap;
     let mut actual: HashMap<String, usize> = HashMap::new();
     for root in ["src", "tests", "crates"] {
-        for (path, text) in rust_sources(root) {
+        for (path, text) in raw_rust_sources(root) {
             let mut count = 0;
             for target in include_rs_targets_in(&path, &text) {
                 if resolve_include(&path, &target).starts_with("src/") {

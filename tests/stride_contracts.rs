@@ -1,6 +1,9 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 
+#[path = "../src/test_support/split_sources.rs"]
+mod split_sources;
+
 use syn::visit::Visit;
 use syn::{Expr, Item, Lit, Type};
 
@@ -8,25 +11,17 @@ use syn::{Expr, Item, Lit, Type};
 const STEP: &[&str] = &["scopekit_credit", "STRIDE"];
 const GRAPH: &[&str] = &["crate", "discovery", "engine", "GRAPH_STRIDE"];
 
-macro_rules! alias {
-    ($path:literal, $name:literal, $ty:literal) => {
-        (include_str!(concat!("../", $path)), $name, $ty, STEP)
-    };
-}
-
+/// (module, constant, type, value path): the module is read with its
+/// split children.
 const ALIASES: &[(&str, &str, &str, &[&str])] = &[
-    alias!("src/discovery/engine.rs", "GRAPH_STRIDE", "usize"),
-    alias!(
+    ("src/discovery/engine.rs", "GRAPH_STRIDE", "usize", STEP),
+    (
         "src/discovery/inventory_coordinator.rs",
         "FOLD_PLAN_STRIDE",
-        "u64"
+        "u64",
+        STEP,
     ),
-    (
-        include_str!("../src/semantic_capture.rs"),
-        "REFRESH_STRIDE",
-        "usize",
-        GRAPH,
-    ),
+    ("src/semantic_capture.rs", "REFRESH_STRIDE", "usize", GRAPH),
 ];
 
 fn owner_const(source: &str, name: &str) -> Option<syn::ItemConst> {
@@ -72,7 +67,7 @@ fn alias_matches(source: &str, name: &str, ty: &str, path: &[&str]) -> bool {
 #[test]
 fn coordinator_stride_units_have_one_owner() {
     let owner = owner_const(
-        include_str!("../crates/shared/scopekit-credit/src/stride.rs"),
+        &module_text("crates/shared/scopekit-credit/src/stride.rs"),
         "STRIDE",
     )
     .expect("one canonical stride definition");
@@ -82,8 +77,8 @@ fn coordinator_stride_units_have_one_owner() {
     );
     let drift: Vec<_> = ALIASES
         .iter()
-        .filter_map(|&(source, name, ty, path)| {
-            (!alias_matches(source, name, ty, path)).then_some(name)
+        .filter_map(|&(module, name, ty, path)| {
+            (!alias_matches(&module_text(module), name, ty, path)).then_some(name)
         })
         .collect();
     assert!(drift.is_empty(), "wrong stride owners or units: {drift:?}");
@@ -129,12 +124,9 @@ const CANONICAL_HOOK: &[&str] = &["scopekit_credit", "test_hook", "hold"];
 
 /// (file, function) constructor sites, each holding exactly one cursor.
 const CTOR_SITES: &[(&str, &str)] = &[
+    ("src/discovery/inventory_coordinator.rs", "retire_inner"),
     (
-        "src/discovery/inventory_coordinator/fold.rs",
-        "retire_inner",
-    ),
-    (
-        "src/discovery/inventory_coordinator/window.rs",
+        "src/discovery/inventory_coordinator.rs",
         "drain_close_queue",
     ),
     (
@@ -275,12 +267,12 @@ fn twin_site_ok(source: &str, func: &str) -> bool {
 type UseSite<'a> = (&'a str, &'a str, &'a [(&'a str, usize)]);
 const USE_SITES: &[UseSite<'_>] = &[
     (
-        "src/discovery/inventory_coordinator/fold.rs",
+        "src/discovery/inventory_coordinator.rs",
         "retire_inner",
         &[("unit", 9)],
     ),
     (
-        "src/discovery/inventory_coordinator/window.rs",
+        "src/discovery/inventory_coordinator.rs",
         "drain_close_queue",
         &[("spend_within", 1)],
     ),
@@ -393,10 +385,20 @@ fn global_hook_count_ok(count: usize) -> bool {
     count == 4
 }
 
-fn repo_file(relative: &str) -> String {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    std::fs::read_to_string(root.join(relative))
-        .unwrap_or_else(|error| panic!("read {relative}: {error}"))
+/// One module as a single parseable file: the file, its generated parts
+/// and its split children, without the inner docs and attributes only a
+/// file head may carry.
+fn module_text(relative: &str) -> String {
+    let mut out = String::new();
+    for chunk in split_sources::read_chunks(relative) {
+        for line in chunk.text.lines() {
+            if !line.starts_with("//!") && !line.starts_with("#![") {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+    }
+    out
 }
 
 /// Every `.rs` file under `src/`, `crates/` and `tests/`, minus the frozen
@@ -455,7 +457,7 @@ fn production_cursors_come_from_the_shared_owner() {
     );
     let mut problems = Vec::new();
     for (file, func) in CTOR_SITES {
-        if !cursor_site_ok(&repo_file(file), func) {
+        if !cursor_site_ok(&module_text(file), func) {
             problems.push(format!("{file}::{func}"));
         }
     }
@@ -480,7 +482,7 @@ fn cursor_bindings_perform_the_paced_operations() {
     assert_eq!(USE_SITES.len(), 3, "a dropped use site must fail loudly");
     let mut problems = Vec::new();
     for (file, func, expected) in USE_SITES {
-        if let Err(detail) = cursor_uses_ok(&repo_file(file), func, expected) {
+        if let Err(detail) = cursor_uses_ok(&module_text(file), func, expected) {
             problems.push(format!("{file}::{func}: {detail}"));
         }
     }
@@ -520,7 +522,7 @@ fn hook_twins_use_the_canonical_hook() {
     assert_eq!(TWIN_SITES.len(), 4, "a dropped twin site must fail loudly");
     let mut problems = Vec::new();
     for (file, func) in TWIN_SITES {
-        if !twin_site_ok(&repo_file(file), func) {
+        if !twin_site_ok(&module_text(file), func) {
             problems.push(format!("{file}::{func}"));
         }
     }

@@ -18,7 +18,7 @@ struct DiscoveryRingProof(());
 /// wins: a staged-but-unapplied item violates both (c) and (d), and
 /// the staged twin requires the `Staged` refusal, so (c) precedes (d).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ExitOrderRingProof {
+pub(crate) enum ExitOrderRingProof {
     /// The ring drained empty, nothing is staged, and every take was
     /// counted: retirement may run.
     Proven,
@@ -41,15 +41,21 @@ pub(super) enum ExitOrderRingProof {
 /// Per-variant tally of ring-drain proof outcomes. Tests read exact
 /// counts where the pose is deterministic.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct ExitOrderRingProofTally {
-    pub(super) proven: u64,
-    pub(super) no_consumer: u64,
-    pub(super) never_drained: u64,
-    pub(super) consumed_since_drain: u64,
-    pub(super) staged: u64,
-    pub(super) undelivered: u64,
-    pub(super) over_delivered: u64,
+pub(crate) struct ExitOrderRingProofTally {
+    pub(crate) proven: u64,
+    pub(crate) no_consumer: u64,
+    pub(crate) never_drained: u64,
+    pub(crate) consumed_since_drain: u64,
+    pub(crate) staged: u64,
+    pub(crate) undelivered: u64,
+    pub(crate) over_delivered: u64,
 }
+
+/// The overflow row's reason: the bounded exit-order ledger dropped
+/// an exit it could not insert, so pid-reuse order proofs past the
+/// bound are unavailable. Shared by the product filing and the
+/// exit-churn cell's zero-overflow assert.
+pub(crate) const EXIT_ORDER_LEDGER_OVERFLOW_REASON: &str = "the bounded exit-order ledger overflowed; pid-reuse order proofs past the bound are unavailable";
 
 impl ExitOrderRingProofTally {
     fn record(&mut self, outcome: ExitOrderRingProof) {
@@ -91,6 +97,27 @@ impl Engine {
         &self.exit_map.reasons
     }
 
+    /// The exit-churn cell's readback: the last ring-drain proof
+    /// outcome.
+    #[cfg(test)]
+    pub(crate) fn exit_order_ring_proof_last_for_test(&self) -> ExitOrderRingProof {
+        self.exit_order_ring_proof_last
+    }
+
+    /// The exit-churn cell's readback: the per-variant tally of
+    /// ring-drain proof outcomes.
+    #[cfg(test)]
+    pub(crate) fn exit_order_ring_proof_tally_for_test(&self) -> ExitOrderRingProofTally {
+        self.exit_order_ring_proof_tally
+    }
+
+    /// The exit-churn cell's readback: cumulative leader exits
+    /// inserted into the exit-order ledger.
+    #[cfg(test)]
+    pub(crate) fn exit_order_recorded_total_for_test(&self) -> u64 {
+        self.exit_order_recorded_total
+    }
+
     /// Records one leader exit in the complete order ledger: every
     /// ring exit lands here exactly once (set semantics dedupe
     /// redeliveries), before matched/unmatched attribution splits it.
@@ -126,14 +153,15 @@ impl Engine {
                 // Filed under the consuming subsystem (not ingress
                 // tracking): the degradation is unavailable reuse
                 // proofs at refresh refusal, beside the R2 rows.
-                self.mark_partial(
-                    "live discovery refresh",
-                    "the bounded exit-order ledger overflowed; pid-reuse order proofs past the bound are unavailable",
-                );
+                self.mark_partial("live discovery refresh", EXIT_ORDER_LEDGER_OVERFLOW_REASON);
             }
             return;
         }
         self.all_leader_exit_events.insert((pid, hook_ts_ns));
+        #[cfg(test)]
+        {
+            self.exit_order_recorded_total = self.exit_order_recorded_total.saturating_add(1);
+        }
     }
 
     /// Pins the pids of the retiring frame's just-received vector

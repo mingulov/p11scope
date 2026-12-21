@@ -9392,8 +9392,8 @@ mod joint_ledger_parse_tests {
         assert_quiet_twins_except_stopped, check_join_refusals_against_members, check_shed_edge,
         check_stopped_edge, controlled_member, count_disclosed_gaps, disclosed_scope_reason,
         exactness_diagnosis, joint_edges_fingerprint, joint_gaps_fingerprint,
-        joint_quiet_gate::{self, QuietGateSpec}, ledger_calls, ledger_semantic_split, ledger_stamp,
-        system_joint_coordinator,
+        joint_quiet_gate::{self, QuietGateSpec},
+        ledger_calls, ledger_semantic_split, ledger_stamp, system_joint_coordinator,
     };
     use std::collections::BTreeMap;
 
@@ -12026,6 +12026,97 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     eprintln!(
         "JOINT_R16 r16b-stop elapsed_s={}",
         cell_started.elapsed().as_secs()
+    );
+    ensure!(
+        cell_started.elapsed() < Duration::from_secs(300),
+        "the cell stops finite"
+    );
+    Ok(())
+}
+
+/// Exit-churn ledger: a live System-scope joint capture over a
+/// short-lived-process loop records at least 4,096 leader exits with
+/// no ledger overflow, retiring behind ring-drain proofs. Each round
+/// spawns 384 exits before servicing (1.5x the retire floor, so a
+/// healthy frame proves), and the loop ends once 4,096 exits are
+/// recorded. Typed asserts from equality: zero overflow skips,
+/// `Proven >= 4`, `OverDelivered == 0`, final proof not
+/// `Undelivered`. Root BPF lane, serial.
+#[test]
+#[ignore = "privileged: exit-order ledger survives exit churn"]
+fn privileged_exit_order_ledger_survives_exit_churn() -> Result<()> {
+    use crate::discovery::engine::{EXIT_ORDER_LEDGER_OVERFLOW_REASON, ExitOrderRingProof};
+    use anyhow::Context as _;
+    use std::time::{Duration, Instant};
+    let cell_started = Instant::now();
+    let workload = JointWorkload::build()?;
+    let mut coordinator =
+        system_joint_coordinator(&[workload.soft_copy.clone(), workload.held.clone()])?;
+    let manifest_soft = provider_joint_manifest(
+        workload.workload.dir.path(),
+        &workload.soft_copy,
+        JOINT_SOFT_FUNCTIONS,
+        "exit-churn-soft.dr37.json",
+    )?;
+    let manifest_held = provider_joint_manifest(
+        workload.workload.dir.path(),
+        &workload.held,
+        &["C_SignInit", "C_Sign"],
+        "exit-churn-held.dr37.json",
+    )?;
+    let mut lane = start_joint_lane(&mut coordinator, vec![manifest_soft, manifest_held])?;
+    let mut spawned = 0u64;
+    let mut rounds = 0u64;
+    let recorded = loop {
+        for _ in 0..384 {
+            let mut child = std::process::Command::new("/bin/true")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .context("spawn churn")?;
+            child.wait().context("reap churn")?;
+            spawned += 1;
+        }
+        service_to_published(&mut lane, &mut coordinator, false, "exit-churn")?;
+        rounds += 1;
+        let recorded = coordinator.exit_order_recorded_total_for_test();
+        if recorded >= 4_096 {
+            break recorded;
+        }
+        ensure!(
+            cell_started.elapsed() < Duration::from_secs(300),
+            "only {recorded} exits recorded after {spawned} spawns"
+        );
+    };
+    let tally = coordinator.exit_order_ring_proof_tally_for_test();
+    let last = coordinator.exit_order_ring_proof_last_for_test();
+    let overflows = coordinator
+        .object_skips_for_test()
+        .iter()
+        .filter(|skip| {
+            skip.subject == "live discovery refresh"
+                && skip.reason == EXIT_ORDER_LEDGER_OVERFLOW_REASON
+        })
+        .count();
+    eprintln!(
+        "EXIT_CHURN recorded={recorded} spawned={spawned} rounds={rounds} proven={} \
+         over_delivered={} undelivered={} last={last:?} overflows={overflows} elapsed_s={}",
+        tally.proven,
+        tally.over_delivered,
+        tally.undelivered,
+        cell_started.elapsed().as_secs(),
+    );
+    ensure!(overflows == 0, "the ledger overflowed under churn");
+    ensure!(tally.proven >= 4, "too few proven drains: {}", tally.proven);
+    ensure!(
+        tally.over_delivered == 0,
+        "accounting fault under churn: {}",
+        tally.over_delivered
+    );
+    ensure!(
+        !matches!(last, ExitOrderRingProof::Undelivered { .. }),
+        "final proof undelivered: {last:?}"
     );
     ensure!(
         cell_started.elapsed() < Duration::from_secs(300),

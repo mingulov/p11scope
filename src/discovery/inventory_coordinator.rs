@@ -52,6 +52,8 @@ use crate::discovery::caller_registry::{
     UnknownReason, UseCoverage,
 };
 pub(crate) use crate::discovery::caller_registry::{JointFrameEvidence, RegistryJointPhase};
+#[cfg(test)]
+use crate::discovery::engine::{ExitOrderRingProof, ExitOrderRingProofTally};
 use crate::discovery::inventory_attach_set::{
     AbsorbOutcome, AttachModuleKey, AttachObjectId, AttachVerdict, DecisionLog, ENDPOINT_RESOURCE,
     EndpointId, InventoryAttachSet, MEMBERSHIP_RESOURCE, ModuleMembers, TargetDelta,
@@ -66,6 +68,8 @@ use crate::discovery::scan::{
     INVENTORY_WINDOW_IO_BYTES, InventoryDiscoveryLimits, InventoryRetainedLimits,
     InventoryWindowLimits, WindowId,
 };
+#[cfg(test)]
+use crate::discovery::scan::Skipped;
 use crate::discovery::sweep_attribution::AttributionLoss;
 use crate::discovery::unbound_exe::{ExeResolver, ProcReads, ScanLearned};
 use crate::inspect_system::inventory_cgroup::{
@@ -3404,6 +3408,34 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     #[cfg(test)]
     pub(crate) fn join_refusals_for_test(&self) -> &[JoinRefusalPose] {
         &self.join_refusals_for_test
+    }
+
+    /// The exit-churn cell's readback: the last ring-drain proof
+    /// outcome.
+    #[cfg(test)]
+    pub(crate) fn exit_order_ring_proof_last_for_test(&self) -> ExitOrderRingProof {
+        self.engine.exit_order_ring_proof_last_for_test()
+    }
+
+    /// The exit-churn cell's readback: the per-variant tally of
+    /// ring-drain proof outcomes.
+    #[cfg(test)]
+    pub(crate) fn exit_order_ring_proof_tally_for_test(&self) -> ExitOrderRingProofTally {
+        self.engine.exit_order_ring_proof_tally_for_test()
+    }
+
+    /// The exit-churn cell's readback: cumulative leader exits
+    /// inserted into the exit-order ledger.
+    #[cfg(test)]
+    pub(crate) fn exit_order_recorded_total_for_test(&self) -> u64 {
+        self.engine.exit_order_recorded_total_for_test()
+    }
+
+    /// The exit-churn cell's readback: filed object skips, in filing
+    /// order.
+    #[cfg(test)]
+    pub(crate) fn object_skips_for_test(&self) -> &[Skipped] {
+        self.engine.object_skips_for_test()
     }
 
     /// Plants one per-caller refusal (test pose): adverse twins pose a

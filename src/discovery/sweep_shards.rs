@@ -67,7 +67,7 @@ pub(crate) fn shard_threads() -> usize {
     static KNOB: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
     let default = default_threads(MAX_SHARD_THREADS);
     let knob = *KNOB.get_or_init(|| {
-        let raw = std::env::var_os(SHARD_THREADS_VAR);
+        let raw = crate::env_switches::var_os(SHARD_THREADS_VAR);
         let (threads, note) = resolve_thread_knob(
             SHARD_THREADS_VAR,
             "shard",
@@ -280,13 +280,13 @@ where
     T: Send,
     W: Fn(&Range<usize>) -> T + Sync,
 {
-    std::thread::scope(|scope| {
+    crate::threads::scope(|scope| {
         let handles: Vec<_> = ranges
             .iter()
             .enumerate()
             .skip(1)
             .map(|(index, range)| {
-                std::thread::Builder::new()
+                crate::threads::builder()
                     .name(format!("p11scope-shard-{index}"))
                     .stack_size(SHARD_STACK_BYTES)
                     .spawn_scoped(scope, move || work(range))

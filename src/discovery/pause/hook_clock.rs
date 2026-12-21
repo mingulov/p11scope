@@ -6,22 +6,7 @@
 
 use super::*;
 
-/// `CLOCK_BOOTTIME` in nanoseconds: the clock domain of `/proc` starttime
-/// ticks (field 22 counts boot-relative ticks), so thread births date against
-/// hook attach completions without a suspend-sensitive conversion. Returns
-/// `None` exactly when the clock read fails.
-pub(crate) fn boot_ns() -> Option<u64> {
-    let mut timestamp = std::mem::MaybeUninit::<libc::timespec>::uninit();
-    // SAFETY: `clock_gettime` initializes `timestamp` on success.
-    if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, timestamp.as_mut_ptr()) } != 0 {
-        return None;
-    }
-    // SAFETY: the successful call above initialized `timestamp`.
-    let timestamp = unsafe { timestamp.assume_init() };
-    let seconds = u64::try_from(timestamp.tv_sec).ok()?;
-    let nanos = u64::try_from(timestamp.tv_nsec).ok()?;
-    seconds.checked_mul(1_000_000_000)?.checked_add(nanos)
-}
+pub(crate) use crate::clock::boot_ns;
 
 /// When provider hook attaches completed, in the boot clock. Uprobes are per
 /// file, so once a provider's hooks are live they fire for every thread of

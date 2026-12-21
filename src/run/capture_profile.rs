@@ -1292,7 +1292,7 @@ pub(super) fn capture_profile(
             // the terminal read never landed. The report still seals from
             // the last good snapshot below (when one exists).
             if let Some(close) = &k0
-                && std::env::var_os("P11SCOPE_K0_DEBUG").is_some()
+                && crate::env_switches::is_set("P11SCOPE_K0_DEBUG")
             {
                 let failed_facts = context.0.capture_facts();
                 let failed_losses =
@@ -1324,7 +1324,7 @@ pub(super) fn capture_profile(
             // `P11SCOPE_K0_DEBUG` to check comparable/exit-only counts.
             // Never in the JSON report; operators never see it unless
             // they opt in.
-            if std::env::var_os("P11SCOPE_K0_DEBUG").is_some() {
+            if crate::env_switches::is_set("P11SCOPE_K0_DEBUG") {
                 // Bounded transport, like every capture diagnostic: a
                 // blocking stderr write would park the capture thread.
                 emit_capture_diagnostic(&format_k0_debug_line(

@@ -112,7 +112,7 @@ impl Watchdog {
         use std::os::unix::process::CommandExt as _;
         let mut command = match launcher {
             WatchdogLauncher::SelfExe => {
-                let mut command = std::process::Command::new("/proc/self/exe");
+                let mut command = crate::process::child::command("/proc/self/exe");
                 command
                     .arg(WATCHDOG_ARG)
                     .arg(&tree.cgroup_root)
@@ -266,7 +266,7 @@ fn spawn_background_reap(watchdog: Watchdog) -> bool {
     let worker = if reap_spawn_test_failure() {
         Err(std::io::Error::other("injected reap spawn failure"))
     } else {
-        std::thread::Builder::new()
+        crate::threads::builder()
             .name("p11scope-watchdog-reap".into())
             .spawn(move || {
                 let mut this = watchdog;

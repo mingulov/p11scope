@@ -62,7 +62,7 @@ mod tests {
         const EACH: usize = 64;
         let issued = AtomicU64::new(0);
         let start = Barrier::new(THREADS);
-        let mut values = std::thread::scope(|scope| {
+        let mut values = crate::threads::scope(|scope| {
             let mut workers = Vec::new();
             for _ in 0..THREADS {
                 let issued = &issued;
@@ -107,7 +107,7 @@ mod tests {
 
         let issued = AtomicU64::new(u64::MAX - 3);
         let start = Barrier::new(8);
-        let results = std::thread::scope(|scope| {
+        let results = crate::threads::scope(|scope| {
             let mut workers = Vec::new();
             for _ in 0..8 {
                 workers.push(scope.spawn(|| {

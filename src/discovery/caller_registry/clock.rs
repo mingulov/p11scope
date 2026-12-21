@@ -29,6 +29,6 @@ pub(crate) fn diagnostic_settlement_latency_by_env_value(value: Option<&std::ffi
 
 pub(crate) fn diagnostic_settlement_latency_by_env() -> bool {
     diagnostic_settlement_latency_by_env_value(
-        std::env::var_os(DIAGNOSTIC_SETTLEMENT_LATENCY_ENV).as_deref(),
+        crate::env_switches::var_os(DIAGNOSTIC_SETTLEMENT_LATENCY_ENV).as_deref(),
     )
 }

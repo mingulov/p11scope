@@ -1,0 +1,39 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! The one place that reads the kernel clocks and sleeps.
+
+#![allow(dead_code)] // Callers move here cell by cell.
+
+use std::time::Duration;
+
+/// `CLOCK_MONOTONIC` in nanoseconds; `None` exactly when the read fails.
+pub(crate) fn monotonic_ns() -> Option<u64> {
+    read_ns(libc::CLOCK_MONOTONIC)
+}
+
+/// `CLOCK_BOOTTIME` in nanoseconds: the clock domain of `/proc` starttime
+/// ticks (field 22 counts boot-relative ticks), so thread births date against
+/// hook attach completions without a suspend-sensitive conversion. Returns
+/// `None` exactly when the clock read fails.
+pub(crate) fn boot_ns() -> Option<u64> {
+    read_ns(libc::CLOCK_BOOTTIME)
+}
+
+/// Blocks the calling thread.
+#[inline]
+pub(crate) fn sleep(duration: Duration) {
+    std::thread::sleep(duration);
+}
+
+fn read_ns(clock: libc::clockid_t) -> Option<u64> {
+    let mut timestamp = std::mem::MaybeUninit::<libc::timespec>::uninit();
+    // SAFETY: `clock_gettime` initializes `timestamp` on success.
+    if unsafe { libc::clock_gettime(clock, timestamp.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    // SAFETY: the successful call above initialized `timestamp`.
+    let timestamp = unsafe { timestamp.assume_init() };
+    let seconds = u64::try_from(timestamp.tv_sec).ok()?;
+    let nanos = u64::try_from(timestamp.tv_nsec).ok()?;
+    seconds.checked_mul(1_000_000_000)?.checked_add(nanos)
+}

@@ -45,7 +45,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod cancellation;
 use cancellation::CaptureCancellation;
-mod diagnostics;
+pub(crate) mod diagnostics;
 use diagnostics::terminal_diagnostics;
 
 // Declaration order is the defined cross-file order for the

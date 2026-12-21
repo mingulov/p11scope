@@ -102,7 +102,7 @@ pub(crate) fn progress_lines_on() -> bool {
 /// `P11SCOPE_STAGE_TIMINGS=1` prints each pass's per-stage wall time to
 /// stderr (the system-scale cost measurement); stdout never carries it.
 pub(crate) fn stage_timings_requested() -> bool {
-    std::env::var_os("P11SCOPE_STAGE_TIMINGS").is_some_and(|value| value == "1")
+    crate::env_switches::is_one("P11SCOPE_STAGE_TIMINGS")
 }
 
 /// Selections past this size sample their per-PID deep-scan progress

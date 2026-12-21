@@ -177,7 +177,7 @@ pub(super) fn spawn_remark_pass(
     let helper_shared = Arc::clone(shared);
     let prev = previous.clone();
     let (tx, rx) = std::sync::mpsc::channel();
-    let helper = std::thread::Builder::new()
+    let helper = crate::threads::builder()
         .name("p11scope-learn-remark".to_string())
         .spawn(move || {
             let _ = tx.send(mark(helper_shared, prev));

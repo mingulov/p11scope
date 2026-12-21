@@ -457,14 +457,8 @@ fn bpf_map_batch_syscall(
 ) -> std::io::Result<()> {
     // SAFETY: the attr and every buffer it points at (the in/out batch
     // tokens, the key/value arrays) are live for exactly this syscall.
-    let rc = unsafe {
-        libc::syscall(
-            libc::SYS_bpf,
-            command as libc::c_long,
-            attr as *mut BpfMapBatchAttr,
-            size,
-        )
-    };
+    let rc =
+        unsafe { crate::attach::bpf_sys::bpf_raw(command, attr as *mut BpfMapBatchAttr, size) };
     if rc == -1 {
         Err(std::io::Error::last_os_error())
     } else {

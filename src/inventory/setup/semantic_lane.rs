@@ -341,8 +341,8 @@ where
         stop.is_none_or(|stop| stop.load(std::sync::atomic::Ordering::Acquire) == 0)
             && deadline.is_none_or(|end| std::time::Instant::now() < end)
     };
-    std::thread::scope(|threads| {
-        let drainer = std::thread::Builder::new()
+    crate::threads::scope(|threads| {
+        let drainer = crate::threads::builder()
             .name("p11scope-lifecycle-drain".into())
             .spawn_scoped(threads, || {
                 while !done.load(std::sync::atomic::Ordering::Acquire) {

@@ -386,7 +386,7 @@ pub(in crate::attach) fn task_link(
         reserved: 0,
     };
     // SAFETY: live program/pidfd selector and complete syscall layout.
-    let fd = unsafe { libc::syscall(libc::SYS_bpf, 28u32, &attr, size_of_val(&attr)) };
+    let fd = unsafe { crate::attach::bpf_sys::bpf_raw(28, &raw const attr, size_of_val(&attr)) };
     if fd < 0 {
         return Err(ImageQueryRefusal::Stream);
     }

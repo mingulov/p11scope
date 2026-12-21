@@ -145,8 +145,8 @@ impl MemberStopHooks {
 }
 
 /// `bpf(2)` commands and map types (`linux/bpf.h`).
-const BPF_MAP_CREATE: libc::c_long = 0;
-const BPF_MAP_UPDATE_ELEM: libc::c_long = 2;
+const BPF_MAP_CREATE: u32 = 0;
+const BPF_MAP_UPDATE_ELEM: u32 = 2;
 const BPF_MAP_TYPE_ARRAY: u32 = 2;
 const BPF_MAP_TYPE_ARRAY_OF_MAPS: u32 = 12;
 /// `MEMBARRIER_CMD_GLOBAL` (`linux/membarrier.h`).
@@ -154,16 +154,11 @@ const MEMBARRIER_CMD_GLOBAL: libc::c_long = 1;
 
 /// One raw `bpf(2)` call over a zeroed attribute block (the kernel
 /// accepts a larger block whose tail is zero).
-fn bpf_call(command: libc::c_long, attr: &mut [u64; 16]) -> libc::c_long {
+fn bpf_call(command: u32, attr: &mut [u64; 16]) -> libc::c_long {
     // SAFETY: `attr` is a caller-owned, zero-tailed block of the size
     // passed; the kernel reads (and for these commands never keeps) it.
     unsafe {
-        libc::syscall(
-            libc::SYS_bpf,
-            command,
-            attr.as_mut_ptr(),
-            std::mem::size_of_val(attr),
-        )
+        crate::attach::bpf_sys::bpf_raw(command, attr.as_mut_ptr(), std::mem::size_of_val(attr))
     }
 }
 

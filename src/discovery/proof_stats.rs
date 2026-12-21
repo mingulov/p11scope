@@ -62,7 +62,7 @@ pub(crate) fn proof_stat_threads() -> usize {
     static KNOB: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
     let default = crate::discovery::sweep_shards::default_threads(MAX_PROOF_STAT_THREADS);
     let knob = *KNOB.get_or_init(|| {
-        let raw = std::env::var_os("P11SCOPE_PROOF_STAT_THREADS");
+        let raw = crate::env_switches::var_os("P11SCOPE_PROOF_STAT_THREADS");
         let (threads, note) = resolve_proof_stat_threads(raw.as_deref(), default);
         if let Some(note) = note {
             eprintln!("{note}");
@@ -124,11 +124,11 @@ impl ProofStatPool {
     /// or with `None` when `threads <= 1` or no worker could be spawned.
     /// The workers are scoped: they end, and are joined, with `body`.
     pub(crate) fn scoped<R>(threads: usize, body: impl FnOnce(Option<&ProofStatPool>) -> R) -> R {
-        std::thread::scope(|scope| {
+        crate::threads::scope(|scope| {
             let mut workers = Vec::new();
             for n in 1..threads.min(MAX_PROOF_STAT_THREADS) {
                 let (jobs, receiver) = mpsc::channel::<Job>();
-                let spawned = std::thread::Builder::new()
+                let spawned = crate::threads::builder()
                     .name(format!("p11scope-proof-{n}"))
                     .stack_size(WORKER_STACK_BYTES)
                     .spawn_scoped(scope, move || work(receiver));

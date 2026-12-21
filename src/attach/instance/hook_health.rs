@@ -36,12 +36,7 @@ pub(super) fn prog_stats(fd: BorrowedFd<'_>) -> Result<HookStats> {
     };
     // SAFETY: BPF_OBJ_GET_INFO_BY_FD (15) with a live attr and buffer.
     let rc = unsafe {
-        libc::syscall(
-            libc::SYS_bpf,
-            15u32,
-            &mut attr as *mut ObjInfoAttr,
-            size_of_val(&attr),
-        )
+        crate::attach::bpf_sys::bpf_raw(15u32, &mut attr as *mut ObjInfoAttr, size_of_val(&attr))
     };
     if rc == -1 {
         return Err(std::io::Error::last_os_error()).context("BPF_OBJ_GET_INFO_BY_FD");

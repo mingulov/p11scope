@@ -17,7 +17,7 @@ pub(super) fn hooks_disabled_by_env_value(value: Option<&std::ffi::OsStr>) -> bo
 }
 
 pub(super) fn hooks_disabled_by_env() -> bool {
-    hooks_disabled_by_env_value(std::env::var_os(DISABLE_HOOKS_ENV).as_deref())
+    hooks_disabled_by_env_value(crate::env_switches::var_os(DISABLE_HOOKS_ENV).as_deref())
 }
 
 /// Pure LTO predicate over one kernel-config text (B2): any enabled

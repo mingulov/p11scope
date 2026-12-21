@@ -242,7 +242,7 @@ impl<L: Send + 'static> RetirementJob<L> {
         close: impl Fn(&mut L) -> Result<()> + Send + Sync + 'static,
     ) -> std::result::Result<Self, Box<RetirementStartFailure<L>>> {
         Self::start_with(work, close, |task| {
-            std::thread::Builder::new()
+            crate::threads::builder()
                 .name("inventory-retire".into())
                 .spawn(task)
         })

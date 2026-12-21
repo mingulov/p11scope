@@ -123,6 +123,7 @@ pub(crate) use instance::{
     LiveBirthRows, SessionGrantToken, WatchedFile, active_instance_programs, observe_exec_birth,
     observe_retained_birth,
 };
+pub(crate) mod bpf_sys;
 mod cleanup_worker;
 pub mod identity_iter;
 

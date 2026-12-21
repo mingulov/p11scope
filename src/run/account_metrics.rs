@@ -219,13 +219,13 @@ pub(super) fn apply_original_root_retirement(
 /// this gate.
 pub(crate) fn capture_diagnostics_on() -> bool {
     crate::cli::text_is_verbose()
-        || std::env::var("P11SCOPE_CAPTURE_DIAGNOSTICS").as_deref() == Ok("1")
+        || crate::env_switches::is_one("P11SCOPE_CAPTURE_DIAGNOSTICS")
 }
 
 /// The explicit opt-in switch alone, without `-v`: hook-attach receipts
 /// gate on this so verbose text never carries them.
 pub(crate) fn capture_diagnostics_env_on() -> bool {
-    std::env::var("P11SCOPE_CAPTURE_DIAGNOSTICS").as_deref() == Ok("1")
+    crate::env_switches::is_one("P11SCOPE_CAPTURE_DIAGNOSTICS")
 }
 
 /// A0 assembly: the profile/trace capture lens over the live owners.
@@ -877,7 +877,7 @@ pub(super) fn resource_evidence_of(
 /// Emits the §8.2 pid-filter cache breakdown, only when
 /// `P11SCOPE_DEFER_STATS=1`: default stderr is unchanged.
 pub(super) fn emit_pidcache_stats(engine: &crate::discovery::engine::Engine) {
-    if std::env::var("P11SCOPE_DEFER_STATS").as_deref() == Ok("1") {
+    if crate::env_switches::is_one("P11SCOPE_DEFER_STATS") {
         let _ = crate::sink::try_stderr_line(&engine.pid_cache_stats_line());
     }
 }

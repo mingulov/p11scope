@@ -186,12 +186,7 @@ pub(super) fn bpf(cmd: u32, attr: *mut std::ffi::c_void, size: usize) -> io::Res
     #[cfg(test)]
     BPF_CALL_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // SAFETY: raw bpf() with a caller-sized attr; exactly what libbpf does.
-    let ret = unsafe { libc::syscall(libc::SYS_bpf, cmd as libc::c_long, attr, size) };
-    if ret < 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(ret as i32)
-    }
+    unsafe { crate::attach::bpf_sys::bpf(cmd, attr, size) }.map(|fd| fd as i32)
 }
 
 /// Test seam: attempted `bpf()` syscalls through this module's

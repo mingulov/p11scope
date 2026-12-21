@@ -89,7 +89,7 @@ pub(in crate::attach) fn bpf_map_element_syscall(
 ) -> std::io::Result<()> {
     // SAFETY: the typed key/value and complete zero-reserved attr remain live
     // for this exact map-element syscall invocation.
-    let rc = unsafe { libc::syscall(libc::SYS_bpf, command, attr, size) };
+    let rc = unsafe { crate::attach::bpf_sys::bpf_raw(command, attr, size) };
     if rc == -1 {
         Err(std::io::Error::last_os_error())
     } else {
@@ -133,12 +133,7 @@ pub(in crate::attach) fn program_array_id(name: &str, map: &Map, key: u32) -> Re
     // SAFETY: `key`, `value`, and `attr` stay live for BPF_MAP_LOOKUP_ELEM;
     // the map metadata has already pinned their exact u32 sizes.
     let rc = unsafe {
-        libc::syscall(
-            libc::SYS_bpf,
-            1u32,
-            &attr as *const BpfMapElementAttr,
-            size_of_val(&attr),
-        )
+        crate::attach::bpf_sys::bpf_raw(1u32, &attr as *const BpfMapElementAttr, size_of_val(&attr))
     };
     let result = if rc == -1 {
         Err(std::io::Error::last_os_error())

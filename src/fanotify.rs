@@ -75,7 +75,7 @@ fn run_with_bound<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let helper = std::thread::Builder::new()
+    let helper = crate::threads::builder()
         .name(name.to_string())
         .spawn(move || {
             let _ = tx.send(work());
@@ -132,7 +132,11 @@ pub(crate) fn file_learning_disabled(value: Option<&str>) -> bool {
 
 /// The off switch as set in this process's environment.
 pub(crate) fn file_learning_disabled_from_env() -> bool {
-    file_learning_disabled(std::env::var(DISABLE_FILE_LEARNING_ENV).ok().as_deref())
+    file_learning_disabled(
+        crate::env_switches::var(DISABLE_FILE_LEARNING_ENV)
+            .ok()
+            .as_deref(),
+    )
 }
 
 /// Whether two mount-namespace link texts prove different namespaces:

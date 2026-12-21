@@ -82,7 +82,7 @@ impl<T: Send + 'static, Guard: Send + 'static> WorkOwner<'_, T, Guard> {
         }
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancelled);
-        let handle = std::thread::Builder::new()
+        let handle = crate::threads::builder()
             .name("p11scope-caller-metadata".into())
             .stack_size(256 * 1024)
             .spawn(move || task(flag))

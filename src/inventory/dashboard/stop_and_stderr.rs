@@ -275,7 +275,7 @@ impl StderrCapture {
         let captured = Arc::new(Mutex::new(CapturedLines::default()));
         let sink = Arc::clone(&captured);
         let (done, drained) = std::sync::mpsc::channel();
-        std::thread::Builder::new()
+        crate::threads::builder()
             .name("p11scope-stderr".into())
             .spawn(move || {
                 read_captured(read, &sink);

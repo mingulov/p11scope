@@ -17,6 +17,7 @@ use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 // Staged DR04 backend; no live caller metadata publication is wired yet.
 #[allow(dead_code)]
 pub(crate) mod cgroup_context;
+pub(crate) mod child;
 pub(crate) mod leader_exit;
 pub(crate) mod metered_io;
 mod view_filesystem;

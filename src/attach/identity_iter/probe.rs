@@ -177,10 +177,10 @@ impl MappedChild {
         // SAFETY: signal + `waitpid` on our own forked child; `waitpid`
         // retries `EINTR`, and every outcome (including `ECHILD`) ends here.
         unsafe {
-            libc::kill(self.pid as libc::pid_t, libc::SIGKILL);
+            crate::process::child::kill(self.pid as libc::pid_t, libc::SIGKILL);
             let mut status = 0;
             loop {
-                if libc::waitpid(self.pid as libc::pid_t, &mut status, 0) >= 0 {
+                if crate::process::child::waitpid(self.pid as libc::pid_t, &mut status, 0) >= 0 {
                     break;
                 }
                 if io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
@@ -234,7 +234,7 @@ pub fn spawn_exec_mapping_child(paths: &[PathBuf]) -> io::Result<MappedChild> {
     // release behavior identical.
     #[cfg(test)]
     let owner = std::process::id();
-    let pid = unsafe { libc::fork() };
+    let pid = unsafe { crate::process::child::fork() };
     if pid < 0 {
         let error = io::Error::last_os_error();
         unsafe {
@@ -247,10 +247,10 @@ pub fn spawn_exec_mapping_child(paths: &[PathBuf]) -> io::Result<MappedChild> {
         #[cfg(test)]
         unsafe {
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong) != 0 {
-                libc::_exit(127);
+                crate::process::child::exit_child(127);
             }
             if libc::getppid() != owner as libc::pid_t {
-                libc::_exit(127);
+                crate::process::child::exit_child(127);
             }
         }
         unsafe {
@@ -259,7 +259,7 @@ pub fn spawn_exec_mapping_child(paths: &[PathBuf]) -> io::Result<MappedChild> {
                 // SAFETY: child-only, AS-safe (`open`, `mmap`, `close`).
                 let fd = libc::open(cpath.as_ptr(), libc::O_RDONLY);
                 if fd < 0 {
-                    libc::_exit(11);
+                    crate::process::child::exit_child(11);
                 }
                 let at = libc::mmap(
                     std::ptr::null_mut(),
@@ -271,7 +271,7 @@ pub fn spawn_exec_mapping_child(paths: &[PathBuf]) -> io::Result<MappedChild> {
                 );
                 libc::close(fd);
                 if at == libc::MAP_FAILED {
-                    libc::_exit(12);
+                    crate::process::child::exit_child(12);
                 }
                 let bytes = (at.addr() as u64).to_le_bytes();
                 let mut wrote = 0;
@@ -280,7 +280,7 @@ pub fn spawn_exec_mapping_child(paths: &[PathBuf]) -> io::Result<MappedChild> {
                     let got =
                         libc::write(pipe[1], bytes[wrote..].as_ptr().cast(), bytes.len() - wrote);
                     if got <= 0 {
-                        libc::_exit(13);
+                        crate::process::child::exit_child(13);
                     }
                     wrote += got as usize;
                 }
@@ -309,7 +309,7 @@ pub fn spawn_exec_mapping_child(paths: &[PathBuf]) -> io::Result<MappedChild> {
                 let mut status = 0;
                 unsafe {
                     libc::close(pipe[0]);
-                    libc::waitpid(pid, &mut status, 0);
+                    crate::process::child::waitpid(pid, &mut status, 0);
                 }
                 return Err(io::Error::other(format!(
                     "probe child {pid} died before reporting (status {status})"
@@ -322,9 +322,9 @@ pub fn spawn_exec_mapping_child(paths: &[PathBuf]) -> io::Result<MappedChild> {
                 }
                 unsafe {
                     libc::close(pipe[0]);
-                    libc::kill(pid, libc::SIGKILL);
+                    crate::process::child::kill(pid, libc::SIGKILL);
                     let mut status = 0;
-                    libc::waitpid(pid, &mut status, 0);
+                    crate::process::child::waitpid(pid, &mut status, 0);
                 }
                 return Err(error);
             }
@@ -377,7 +377,7 @@ pub fn spawn_pause_children(count: u32) -> io::Result<Vec<MappedChild>> {
         // SAFETY: like `spawn_exec_mapping_child`, but the child only
         // arms, reports readiness (test builds), and pauses: no exec
         // report, no return.
-        let pid = unsafe { libc::fork() };
+        let pid = unsafe { crate::process::child::fork() };
         if pid < 0 {
             #[cfg(test)]
             unsafe {
@@ -391,14 +391,14 @@ pub fn spawn_pause_children(count: u32) -> io::Result<Vec<MappedChild>> {
             unsafe {
                 libc::close(ready[0]);
                 if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong) != 0 {
-                    libc::_exit(127);
+                    crate::process::child::exit_child(127);
                 }
                 if libc::getppid() != owner as libc::pid_t {
-                    libc::_exit(127);
+                    crate::process::child::exit_child(127);
                 }
                 let byte = [1u8; 1];
                 if libc::write(ready[1], byte.as_ptr().cast(), byte.len()) != byte.len() as isize {
-                    libc::_exit(127);
+                    crate::process::child::exit_child(127);
                 }
                 libc::close(ready[1]);
             }

@@ -72,7 +72,7 @@ impl CleanupWorker {
     #[allow(dead_code)]
     pub(crate) fn pre_start_with(closer: BoxCloser, clock: BoxClock) -> Self {
         Self::pre_start_with_spawn(closer, clock, |task| {
-            std::thread::Builder::new()
+            crate::threads::builder()
                 .name("p11scope-cleanup".to_string())
                 .spawn(task)
         })
@@ -151,7 +151,7 @@ impl CleanupWorker {
             Box::new(|_, _| Ok(())),
             Arc::new(|| Duration::ZERO),
             |task| {
-                std::thread::Builder::new()
+                crate::threads::builder()
                     .name("p11scope-cleanup".to_string())
                     .spawn(task)
             },

@@ -340,7 +340,7 @@ pub(crate) fn collect_cgroup_off_thread(
     let worker = if worker_spawn_test_failure() {
         Err(std::io::Error::other("injected collection spawn failure"))
     } else {
-        std::thread::Builder::new()
+        crate::threads::builder()
             .name("p11scope-cgroup-collect".into())
             .spawn(move || {
                 let _ = sender.send(job());
@@ -641,7 +641,7 @@ pub(super) fn collect_off_thread_inner<T: Send + 'static>(
         Err(std::io::Error::other("injected collection spawn failure"))
     } else {
         let slot = std::sync::Arc::clone(&slot);
-        std::thread::Builder::new()
+        crate::threads::builder()
             .name("p11scope-collect".into())
             .spawn(move || {
                 let job = slot

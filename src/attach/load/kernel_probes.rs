@@ -140,9 +140,8 @@ pub(in crate::attach) fn bpf_loop_prog_load(insns: &[u8], name: &str) -> io::Res
     attr.prog_name[..bytes.len()].copy_from_slice(bytes);
     // SAFETY: raw bpf() with a caller-sized attr; exactly what libbpf does.
     let ret = unsafe {
-        libc::syscall(
-            libc::SYS_bpf,
-            BPF_PROG_LOAD as libc::c_long,
+        crate::attach::bpf_sys::bpf_raw(
+            BPF_PROG_LOAD,
             std::ptr::addr_of_mut!(attr).cast::<libc::c_void>(),
             size_of::<BpfLoopProgAttr>(),
         )
@@ -177,9 +176,8 @@ pub(in crate::attach) fn bpf_loop_prog_load_with_log(
     attr.prog_name[..bytes.len()].copy_from_slice(bytes);
     // SAFETY: raw bpf() with a caller-sized attr; exactly what libbpf does.
     let ret = unsafe {
-        libc::syscall(
-            libc::SYS_bpf,
-            BPF_PROG_LOAD as libc::c_long,
+        crate::attach::bpf_sys::bpf_raw(
+            BPF_PROG_LOAD,
             std::ptr::addr_of_mut!(attr).cast::<libc::c_void>(),
             size_of::<BpfLoopProgAttr>(),
         )

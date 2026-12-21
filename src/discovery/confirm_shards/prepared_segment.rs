@@ -292,7 +292,7 @@ where
 {
     let template = budget.shard_shadow();
     let cancel = AtomicBool::new(false);
-    std::thread::scope(|scope| {
+    crate::threads::scope(|scope| {
         let requested_workers = threads.max(1).min(policy.workers).min(range.len());
         let (reply, replies) = mpsc::channel();
         let mut jobs = Vec::new();
@@ -303,7 +303,7 @@ where
             let reply = reply.clone();
             let cancel = &cancel;
             let mut shadow = template.shard_shadow();
-            let spawned = std::thread::Builder::new()
+            let spawned = crate::threads::builder()
                 .name(format!("p11scope-confirm-prepare-{worker}"))
                 .stack_size(256 << 10)
                 .spawn_scoped(scope, move || {
@@ -513,7 +513,7 @@ where
 {
     let cancel = AtomicBool::new(false);
     let workers = threads.max(1).min(prepared.len());
-    std::thread::scope(|scope| {
+    crate::threads::scope(|scope| {
         let mut handles = Vec::new();
         let mut jobs = Vec::new();
         // Build the fallible pool before moving any prepared pin into a
@@ -521,7 +521,7 @@ where
         for worker in 1..workers {
             let (send, receive) = mpsc::channel();
             let cancel = &cancel;
-            let spawned = std::thread::Builder::new()
+            let spawned = crate::threads::builder()
                 .name(format!("p11scope-confirm-proof-{worker}"))
                 .stack_size(256 << 10)
                 .spawn_scoped(scope, move || match receive.recv() {

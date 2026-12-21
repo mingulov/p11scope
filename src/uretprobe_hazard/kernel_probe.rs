@@ -140,7 +140,7 @@ pub(super) fn probe_kernel_inner() -> Result<KernelVerdict> {
     // SAFETY: nothing below the fork allocates, locks, or touches libc state
     // that a forked child may not: prctl, seccomp, read, write and `_exit` are
     // async-signal-safe, and `probe_point` is arithmetic.
-    let child = unsafe { libc::fork() };
+    let child = unsafe { crate::process::child::fork() };
     if child < 0 {
         return Err(anyhow!(
             "fork for the uretprobe self-probe: {}",
@@ -152,11 +152,11 @@ pub(super) fn probe_kernel_inner() -> Result<KernelVerdict> {
             libc::close(ready_read.as_raw_fd());
             libc::close(release_write.as_raw_fd());
             if arm_deny_uretprobe().is_err() {
-                libc::_exit(90);
+                crate::process::child::exit_child(90);
             }
             let byte = 1u8;
             if libc::write(ready_write.as_raw_fd(), (&raw const byte).cast(), 1) != 1 {
-                libc::_exit(91);
+                crate::process::child::exit_child(91);
             }
             let mut go = 0u8;
             loop {
@@ -167,14 +167,14 @@ pub(super) fn probe_kernel_inner() -> Result<KernelVerdict> {
                     break;
                 }
                 if last_errno() != libc::EINTR {
-                    libc::_exit(92);
+                    crate::process::child::exit_child(92);
                 }
             }
             // The measured moment: this call returns, the kernel runs the
             // trampoline, and the child's own filter sees a syscall it never
             // made. On an affected kernel the process dies here.
             std::hint::black_box(probe_point(1));
-            libc::_exit(0);
+            crate::process::child::exit_child(0);
         }
     }
 
@@ -185,7 +185,7 @@ pub(super) fn probe_kernel_inner() -> Result<KernelVerdict> {
     // The child is unreaped and its pid cannot have been reused, so this is a
     // safe cleanup rather than a general signal fallback.
     if verdict.is_err() {
-        unsafe { libc::kill(child as libc::pid_t, libc::SIGKILL) };
+        crate::process::child::kill(child as libc::pid_t, libc::SIGKILL);
         let _ = reap(child, Duration::from_secs(2));
     }
     verdict
@@ -268,7 +268,9 @@ pub(super) fn reap(pid: u32, deadline: Duration) -> Result<i32> {
     loop {
         let mut status = 0;
         // SAFETY: this process is the parent of that exact unreaped child.
-        let waited = unsafe { libc::waitpid(pid as libc::pid_t, &raw mut status, libc::WNOHANG) };
+        let waited = unsafe {
+            crate::process::child::waitpid(pid as libc::pid_t, &raw mut status, libc::WNOHANG)
+        };
         if waited == pid as libc::pid_t {
             return Ok(status);
         }
@@ -279,11 +281,11 @@ pub(super) fn reap(pid: u32, deadline: Duration) -> Result<i32> {
             ));
         }
         if started.elapsed() >= deadline {
-            // SAFETY: still unreaped, so the pid cannot have been reused.
-            unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+            // Still unreaped, so the pid cannot have been reused.
+            crate::process::child::kill(pid as libc::pid_t, libc::SIGKILL);
             let mut status = 0;
             // SAFETY: same child, now certain to be reapable.
-            unsafe { libc::waitpid(pid as libc::pid_t, &raw mut status, 0) };
+            unsafe { crate::process::child::waitpid(pid as libc::pid_t, &raw mut status, 0) };
             return Err(anyhow!("the self-probe child did not finish in time"));
         }
         std::thread::sleep(Duration::from_millis(2));

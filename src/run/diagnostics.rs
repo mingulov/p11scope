@@ -4,6 +4,13 @@
 
 use std::io::Write;
 
+/// One line on stderr, as `eprintln!` writes it.
+#[allow(dead_code)] // Callers move here cell by cell.
+#[inline]
+pub(crate) fn line(message: std::fmt::Arguments<'_>) {
+    eprintln!("{message}");
+}
+
 pub(super) fn terminal_diagnostics() -> Box<dyn Write> {
     // Optional diagnostics have no blocking fallback. This discards
     // only progress text; the cleanup driver still returns its actual

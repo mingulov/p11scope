@@ -191,7 +191,7 @@ impl FileLearner {
         let worker_state = Arc::clone(&self.state);
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let (group, tx, remark, fionread) = drain_args_from_pending(arming);
-        match std::thread::Builder::new()
+        match crate::threads::builder()
             .name("p11scope-learn".to_string())
             .spawn(move || {
                 drain(

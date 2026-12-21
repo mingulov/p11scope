@@ -441,7 +441,7 @@ pub(crate) fn start_with<B: WitnessBackend>(
         });
     }
     // Departure calibration: one thread exit must self-depart.
-    let departed = std::thread::spawn(|| {}).join().is_ok();
+    let departed = crate::threads::spawn(|| {}).join().is_ok();
     if !departed {
         return Err(Unavailable::Calibration(
             "witness departure thread failed".into(),

@@ -54,7 +54,7 @@ pub(in crate::discovery::engine) enum MapsSnapshot {
 /// Task 1.6 experiment switch, read once per discovery (read-only, so
 /// parallel tests without the variable set always observe `false`).
 pub(in crate::discovery::engine) fn broad_admit_from_env() -> bool {
-    std::env::var_os("P11SCOPE_BROAD_ADMIT").is_some_and(|value| value == "1")
+    crate::env_switches::is_one("P11SCOPE_BROAD_ADMIT")
 }
 
 /// Retains a named capture's scope-resolution view with its scan

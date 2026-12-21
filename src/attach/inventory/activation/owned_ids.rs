@@ -29,10 +29,9 @@ pub(super) fn id_exists(command: bpf_cmd, id: u32) -> Result<bool> {
     let mut attr = [id.checked_sub(1).context("nonzero owned ID")?, 0, 0];
     // GET_NEXT_ID reads the registry without acquiring any object reference.
     let result = unsafe {
-        libc::syscall(
-            libc::SYS_bpf,
+        crate::attach::bpf_sys::bpf_raw(
             command as u32,
-            &mut attr,
+            std::ptr::addr_of_mut!(attr),
             std::mem::size_of::<[u32; 3]>(),
         )
     };

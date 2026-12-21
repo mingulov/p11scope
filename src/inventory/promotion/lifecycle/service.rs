@@ -134,7 +134,7 @@ impl SelectedLifecycleService {
         #[cfg(test)]
         let post_send_hook = self.post_send_hook.take();
         let (tx, rx) = std::sync::mpsc::channel();
-        let worker = std::thread::spawn(move || {
+        let worker = crate::threads::spawn(move || {
             let outcome = job();
             if let Err(returned) = tx.send(outcome) {
                 // The service is gone (process teardown past the

@@ -29,7 +29,7 @@ pub(crate) struct ClosePool<T> {
 impl<T: Send + 'static> ClosePool<T> {
     pub(crate) fn start(operation: CloseOperation<T>) -> Result<Self, String> {
         Self::start_with(operation, |task| {
-            std::thread::Builder::new()
+            crate::threads::builder()
                 .name("p11scope-close".into())
                 .spawn(task)
         })

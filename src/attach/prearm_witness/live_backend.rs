@@ -178,12 +178,7 @@ pub(super) fn witness_prog_misses(
     };
     // SAFETY: BPF_OBJ_GET_INFO_BY_FD (15) with a live attr and buffer.
     let rc = unsafe {
-        libc::syscall(
-            libc::SYS_bpf,
-            15u32,
-            &mut attr as *mut Attr,
-            size_of_val(&attr),
-        )
+        crate::attach::bpf_sys::bpf_raw(15u32, &mut attr as *mut Attr, size_of_val(&attr))
     };
     if rc == -1 {
         return Err(format!("prog info: {}", std::io::Error::last_os_error()));

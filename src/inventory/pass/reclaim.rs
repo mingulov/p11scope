@@ -242,7 +242,7 @@ impl PassReclaim {
             let (sender, receiver) =
                 std::sync::mpsc::sync_channel::<ReclaimItem>(RECLAIM_QUEUE_DEPTH);
             let completed = std::sync::Arc::clone(&self.completed);
-            self.worker = match std::thread::Builder::new()
+            self.worker = match crate::threads::builder()
                 .name("p11scope-reclaim".into())
                 .spawn(move || reclaim_worker(&receiver, &completed))
             {
@@ -275,7 +275,7 @@ impl Drop for PassReclaim {
         let rest = std::mem::take(self.custody_mut());
         let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(rest)));
         let worker_slot = std::sync::Arc::clone(&slot);
-        let spawned = std::thread::Builder::new()
+        let spawned = crate::threads::builder()
             .name("p11scope-reclaim-exit".into())
             .spawn(move || {
                 if let Ok(mut guard) = worker_slot.lock() {

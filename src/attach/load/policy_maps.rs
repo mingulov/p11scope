@@ -276,12 +276,7 @@ pub(in crate::attach) fn freeze_map_data(name: &str, data: &aya::maps::MapData) 
     // SAFETY: `attr` is the complete zero-reserved BPF_MAP_FREEZE command
     // payload and its borrowed storage remains live for the syscall.
     let rc = unsafe {
-        libc::syscall(
-            libc::SYS_bpf,
-            22u32,
-            &attr as *const BpfMapFreezeAttr,
-            size_of_val(&attr),
-        )
+        crate::attach::bpf_sys::bpf_raw(22u32, &attr as *const BpfMapFreezeAttr, size_of_val(&attr))
     };
     if rc == -1 {
         return Err(std::io::Error::last_os_error()).with_context(|| format!("freezing {name}"));

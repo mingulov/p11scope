@@ -401,31 +401,18 @@ impl Engine {
         collect: &mut DiscoveryCollector<'_>,
         closure: &mut PauseClosure,
     ) -> Result<bool> {
-        // F2: the call's whole vector is in hand across dispatch (the
-        // body takes it, parks prefixes and diverts pulls), so its pids
-        // pin the order ledger for the call: a tap mid-dispatch must
-        // not retire a proof a not-yet-dispatched record still needs.
-        // The frame pins at a fresh depth and drains it on the single
-        // funnel below (Ok or Err): nested frames pair independently
-        // and fatal `?` paths cannot leak pins.
-        self.exit_order_pin_depth = self.exit_order_pin_depth.saturating_add(1);
-        let depth = self.exit_order_pin_depth;
-        let pids: Vec<u32> = records
-            .iter()
-            .map(|queued| (queued.record.pid_tgid >> 32) as u32)
-            .collect();
-        self.pin_exit_order_records(&pids);
-        let outcome = self.process_discovery_records_inner(
+        // No order-ledger pin across dispatch: retirement runs only at
+        // frame starts behind a ring-drain proof, and dispatch contains
+        // no frame entry, so nothing can evict mid-dispatch. The
+        // frame-start retire fences its own just-received vector.
+        self.process_discovery_records_inner(
             session,
             records,
             pending_views,
             additions_allowed,
             collect,
             closure,
-        );
-        self.drain_exit_order_depth(depth);
-        self.exit_order_pin_depth = depth.saturating_sub(1);
-        outcome
+        )
     }
 
     fn process_discovery_records_inner(
@@ -586,7 +573,6 @@ impl Engine {
                     // opportunity instead of manufacturing queue overflow.
                     let clock_ok = crate::attach::monotonic_ns().is_some();
                     if clock_ok && let Some(selection) = self.pressure_select_next(&protection) {
-                        let diverted_base = diverted_fresh.len();
                         match self.pressure_service_pass(
                             session,
                             additions_allowed,
@@ -599,18 +585,10 @@ impl Engine {
                             &mut diverted_fresh,
                         ) {
                             Ok(outcome) => {
-                                // F2: the pass's fresh diverts stay
-                                // in-hand (not yet rejoined) across the
-                                // rest of the frame, so their pids pin
-                                // the ledger at this frame's depth; the
-                                // wrapper drains them on return (the
-                                // pending container's scan takes over
-                                // at each rejoin).
-                                let fresh: Vec<u32> = diverted_fresh[diverted_base..]
-                                    .iter()
-                                    .map(|queued| (queued.record.pid_tgid >> 32) as u32)
-                                    .collect();
-                                self.pin_exit_order_records(&fresh);
+                                // No pin for the pass's fresh diverts:
+                                // nothing retires mid-dispatch, and the
+                                // pending container's scan covers each
+                                // rejoin at the next frame start.
                                 changed |= outcome.changed;
                                 if self.pending_global_retirement.is_none()
                                     && let Some(episode) = self.pressure_episode.as_mut()

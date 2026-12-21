@@ -136,36 +136,34 @@ impl Engine {
         self.all_leader_exit_events.insert((pid, hook_ts_ns));
     }
 
-    /// Pins the pids of one transient in-hand record vector across the
-    /// taps it may trigger (dispatch entry snapshot, preseed slice,
-    /// retain/install vector, diverted slice), tagged with the current
-    /// dispatch depth. Refcounted per (depth, pid): nested dispatch
-    /// frames pin the same pid independently, and a pid stays pinned
-    /// until every holder releases it.
+    /// Pins the pids of the retiring frame's just-received vector
+    /// across the sweep: the vector is neither pending nor terminal
+    /// yet, so the predicate below cannot see it. Refcounted per pid;
+    /// the sole production caller (`retire_exit_order_at_ring_proof`)
+    /// pins and unpins within one call, so no depth tag is needed.
     pub(super) fn pin_exit_order_records(&mut self, pids: &[u32]) {
         for pid in pids {
             self.exit_order_pin_counts
-                .entry((self.exit_order_pin_depth, *pid))
+                .entry(*pid)
                 .and_modify(|count| *count = count.saturating_add(1))
                 .or_insert(1);
         }
     }
 
-    /// Releases one in-hand pin per pid occurrence at the current
-    /// depth. Saturates with a debug assertion: a pairing bug must
-    /// fail loud in tests, while production never underflows a count
-    /// (survivors wedge toward the honest PARTIAL, never a hole).
+    /// Releases one in-hand pin per pid occurrence. Saturates with a
+    /// debug assertion: a pairing bug must fail loud in tests, while
+    /// production never underflows a count (survivors wedge toward the
+    /// honest PARTIAL, never a hole).
     pub(super) fn unpin_exit_order_records(&mut self, pids: &[u32]) {
         for pid in pids {
-            let key = (self.exit_order_pin_depth, *pid);
-            if let Some(count) = self.exit_order_pin_counts.get_mut(&key) {
+            if let Some(count) = self.exit_order_pin_counts.get_mut(pid) {
                 debug_assert!(
                     *count > 0,
                     "exit-order pin underflow for pid {pid}: more unpins than pins"
                 );
                 *count = count.saturating_sub(1);
                 if *count == 0 {
-                    self.exit_order_pin_counts.remove(&key);
+                    self.exit_order_pin_counts.remove(pid);
                 }
             } else {
                 debug_assert!(
@@ -174,15 +172,6 @@ impl Engine {
                 );
             }
         }
-    }
-
-    /// Releases every pin tagged with the given dispatch depth: the
-    /// outer dispatch wrapper's single funnel on every return (Ok or
-    /// Err), so a fatal `?` inside the frame cannot leak pins. Other
-    /// depths' pins are untouched.
-    pub(super) fn drain_exit_order_depth(&mut self, depth: u32) {
-        self.exit_order_pin_counts
-            .retain(|(pin_depth, _), _| *pin_depth != depth);
     }
 
     /// Mints the exit-order ring-drain proof for this frame start:
@@ -265,11 +254,7 @@ impl Engine {
     /// Takes the ring-drain proof, so only a proven frame start can
     /// call it. Returns the number of entries retired.
     fn retire_exit_order_entries(&mut self, _proof: DiscoveryRingProof) -> usize {
-        let mut pinned: BTreeSet<u32> = self
-            .exit_order_pin_counts
-            .keys()
-            .map(|(_, pid)| *pid)
-            .collect();
+        let mut pinned: BTreeSet<u32> = self.exit_order_pin_counts.keys().copied().collect();
         pinned.extend(
             self.pending_discovery_records
                 .iter()
@@ -300,15 +285,11 @@ impl Engine {
     /// tap calls; dispatch re-records idempotently (overflow files the
     /// same deduped row, only earlier in the batch).
     pub(super) fn preseed_exit_order_ledger(&mut self, queued: &[QueuedDiscoveryRecord]) {
-        let pids: Vec<u32> = queued
-            .iter()
-            .map(|queued| (queued.record.pid_tgid >> 32) as u32)
-            .collect();
-        self.pin_exit_order_records(&pids);
+        // No pin across these taps: taps never retire (retirement runs
+        // only at frame starts behind a ring-drain proof).
         for queued in queued.iter() {
             self.note_exit_order_record(&queued.record);
         }
-        self.unpin_exit_order_records(&pids);
     }
 
     pub(super) fn record_unmatched_cgroup_leader_exit(

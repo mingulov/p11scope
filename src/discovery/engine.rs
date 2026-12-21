@@ -1312,24 +1312,18 @@ pub struct Engine {
     /// Bounded like the unmatched ledger, with its own honest overflow.
     all_leader_exit_events: BTreeSet<(u32, u64)>,
     exit_order_overflow: bool,
-    /// In-hand pins for the order ledger: refcounts by (dispatch
-    /// depth, pid) over the transient record vectors no container scan
-    /// can see (the retiring frame's own just-received vector, dispatch
-    /// entry snapshots, preseed slices, retain/install vectors,
-    /// diverted slices). Retirement runs only at a frame start behind
-    /// a ring-drain proof and keeps an entry while its pid is pinned
-    /// here or named by a record parked in
-    /// `pending_discovery_records` or `terminal_batch`; views, queue
-    /// slots and /proc liveness pin nothing (no native probes). Each
-    /// dispatch frame pins at its own depth and the outer wrapper
-    /// drains the frame's depth on every return (Ok or Err), so nested
-    /// frames pair independently and fatal `?` paths cannot leak pins;
-    /// preseed/retain/install pairs pin and unpin within one call. A
-    /// pin without its release wedges toward the honest PARTIAL, never
-    /// a hole; unpinning saturates with a debug assertion.
-    exit_order_pin_counts: BTreeMap<(u32, u32), usize>,
-    /// Current dispatch nesting depth for [`Self::exit_order_pin_counts`].
-    exit_order_pin_depth: u32,
+    /// In-hand pins for the order ledger: refcounts by pid over the
+    /// retiring frame's own just-received vector, the one transient
+    /// holder no container scan can see (it is neither pending nor
+    /// terminal yet). Retirement runs only at a frame start behind a
+    /// ring-drain proof and keeps an entry while its pid is pinned here
+    /// or named by a record parked in `pending_discovery_records` or
+    /// `terminal_batch`; views, queue slots and /proc liveness pin
+    /// nothing (no native probes). The retire call pins and unpins
+    /// within itself, so no depth tag or drain funnel is needed. A pin
+    /// without its release wedges toward the honest PARTIAL, never a
+    /// hole; unpinning saturates with a debug assertion.
+    exit_order_pin_counts: BTreeMap<u32, usize>,
     /// DISCOVERY items that entered the Engine, records plus malformed,
     /// advanced only in `charge_discovery_drain`: the single intake
     /// point every session take (delivered or dropped) reaches. The

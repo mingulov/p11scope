@@ -118,6 +118,11 @@ impl Engine {
         if count == 0 {
             return;
         }
+        // I4: unvalidated records left the ring (a nested dequeue that
+        // lost its generation race) and reach no other charge site, so
+        // they charge here or I2(d) fails forever. Routes through the
+        // single intake charge like every other take.
+        self.charge_discovery_drain(usize::try_from(count).unwrap_or(usize::MAX), 0);
         self.owned_initial_exec = None;
         self.discovery_truncated = self.discovery_truncated.saturating_add(count);
         self.invalidate_silent_selection_coverage();
@@ -259,6 +264,14 @@ impl Engine {
             }
         }
         Ok((records, malformed, false))
+    }
+
+    /// Test read of the intake counter for intake paths driven outside
+    /// the engine's own test module (the pause coordinator's install and
+    /// unvalidated paths assert the I4 equality end to end).
+    #[cfg(test)]
+    pub(crate) fn discovery_received_for_test(&self) -> u64 {
+        self.discovery_received
     }
 
     /// Every dequeue is capture-wide work, charged where the records enter the

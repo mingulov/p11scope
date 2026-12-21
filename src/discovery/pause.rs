@@ -8146,6 +8146,9 @@ mod tests {
         session
             .dequeues
             .extend([queued(unrelated, child.pid()), Ok(None)]);
+        // The hand-fed param record stands for a pulled record: in
+        // production every installed record left the ring first.
+        session.consumed += 1;
 
         with_session_io(&mut engine, &mut session, &child, |io| {
             io.apply_batch(
@@ -8162,6 +8165,14 @@ mod tests {
         assert!(session.dequeues.is_empty());
         assert!(terminal_batch.is_none());
         assert_eq!(engine.terminal_journal_for_test(), None);
+        // L10 (install path): the coordinator's pending prefix installs
+        // instead of applying, and the install charges it, so every
+        // pull the pass took still balances exactly.
+        assert_eq!(
+            engine.discovery_received_for_test(),
+            session.consumed,
+            "the install path charges every pull it takes"
+        );
     }
 
     #[test]
@@ -8870,6 +8881,40 @@ mod tests {
         assert!(error.to_string().contains("generation changed"));
         assert!(error.records.is_empty());
         assert_eq!(error.unvalidated_records, 1);
+    }
+
+    #[test]
+    fn nested_generation_loss_charges_the_pull_it_drops() {
+        // L10 (unvalidated path): one real session pull loses its
+        // generation race inside the nested collect; the dropped pull
+        // still counts as received, so the intake invariant holds.
+        let child = OwnedChild::spawn("/bin/true".into(), Vec::new()).unwrap();
+        let (mut engine, _) = Engine::retiring_loader_context(child.pid());
+        let mut session = ScriptedSession::default();
+        session.dequeues = [Ok(Some(DiscoveryItem::Record(record(10, 0, false))))].into();
+        let mut stop_candidate_seen = false;
+        let error = match collect_timed_retirement_with(
+            41,
+            None,
+            &mut stop_candidate_seen,
+            false,
+            None,
+            || Ok(1),
+            || session.discovery_dequeue(),
+            || Ok(false),
+        ) {
+            Err(error) => error.downcast::<IncompleteTerminalDrain>().unwrap(),
+            Ok(_) => panic!("generation loss must fail the nested drain"),
+        };
+        assert!(error.records.is_empty());
+        assert_eq!(error.unvalidated_records, 1);
+        engine.account_unvalidated_discovery(error.unvalidated_records);
+        assert_eq!(session.consumed, 1, "one pull leaves the ring");
+        assert_eq!(
+            engine.discovery_received_for_test(),
+            1,
+            "the dropped pull still counts as received"
+        );
     }
 
     #[test]

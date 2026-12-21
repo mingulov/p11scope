@@ -288,7 +288,6 @@ impl Engine {
             all_leader_exit_events: BTreeSet::new(),
             exit_order_overflow: false,
             exit_order_pin_counts: BTreeMap::new(),
-            exit_order_pin_depth: 0,
             discovery_received: 0,
             exit_order_ring_proof_last: super::leader_exit::ExitOrderRingProof::NeverDrained,
             exit_order_ring_proof_tally: super::leader_exit::ExitOrderRingProofTally::default(),

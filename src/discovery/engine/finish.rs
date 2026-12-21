@@ -111,18 +111,11 @@ impl Engine {
         // ledger at retain time, before any interim refusal is judged.
         // Dispatch re-records idempotently through the tap.
         let records: Vec<DiscoveryRecord> = records.into_iter().collect();
-        // F2: the retained vector is in hand across its taps; its pids
-        // pin the ledger until the batch below joins the terminal
-        // container's scan.
-        let pids: Vec<u32> = records
-            .iter()
-            .map(|record| (record.pid_tgid >> 32) as u32)
-            .collect();
-        self.pin_exit_order_records(&pids);
+        // No pin across these taps: retirement runs only at frame
+        // starts, never under a tap, so taps cannot evict anything.
         for record in &records {
             self.note_exit_order_record(record);
         }
-        self.unpin_exit_order_records(&pids);
         let batch = self
             .terminal_batch
             .as_mut()
@@ -243,17 +236,19 @@ impl Engine {
         // judged — like `retain_terminal_batch` seeds at retain time.
         // Dispatch re-records idempotently through the tap.
         let records: Vec<DiscoveryRecord> = records.into_iter().collect();
-        // F2: like retain, the installed vector pins across its taps.
-        let pids: Vec<u32> = records
-            .iter()
-            .map(|record| (record.pid_tgid >> 32) as u32)
-            .collect();
-        self.pin_exit_order_records(&pids);
+        // No pin across these taps (see retain): taps never retire.
         for record in &records {
             self.note_exit_order_record(record);
         }
-        self.unpin_exit_order_records(&pids);
+        // I4: installed records are fresh session pulls (the pause
+        // coordinator's pending prefix) entering the Engine outside
+        // every other charge site, so the install is their first
+        // accounting boundary like retain is. Deferred reinstalls pass
+        // no records and charge nothing.
+        let before = batch.records.len();
         batch.extend(records);
+        let added = batch.records.len() - before;
+        self.charge_discovery_drain(added, 0);
         self.terminal_batch = Some(batch);
         Ok(())
     }
@@ -398,17 +393,10 @@ impl Engine {
             .as_mut()
             .expect("journal checked above")
             .dispatch_started = true;
-        // F2: the taken batch leaves its only scanned container for the
-        // dispatch below (singular dispatch, no wrapper pin), so its
-        // pids pin the ledger across it. Single funnel: the records
-        // below cannot return early (the fatal rides as a value), so
-        // one pin and one unpin pair every path.
-        let pids: Vec<u32> = batch
-            .records
-            .iter()
-            .map(|queued| (queued.record.pid_tgid >> 32) as u32)
-            .collect();
-        self.pin_exit_order_records(&pids);
+        // No pin across the dispatch below: retirement runs only at
+        // frame starts, and this dispatch contains no frame entry, so
+        // nothing can evict while the taken batch is out of its
+        // container.
         let done = self.dispatch_terminal_batch_records(
             session,
             additions_allowed,
@@ -417,7 +405,6 @@ impl Engine {
             batch,
             dispatch,
         );
-        self.unpin_exit_order_records(&pids);
         match done {
             TerminalRecordsDone::Fatal {
                 mut batch,

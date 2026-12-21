@@ -63274,64 +63274,20 @@ fn order_ledger_overflow_files_once_and_keeps_earlier_proofs() {
     );
 }
 
-/// Settled exits retire instead of tripping the bound: 1024 exits for
-/// dead pids with no retained view and no queued refresh, then two more
-/// exits, file no PARTIAL and leave room. Long busy-host --system runs
-/// exceed 1024 exits without losing reuse proofs, so the full ledger is
-/// not a loss.
-#[test]
-fn order_ledger_retires_settled_exits_instead_of_false_partial() {
-    let mut engine = Engine::empty();
-    engine.scope = Scope::System;
-    for offset in 0..MAX_SCAN_PIDS as u32 {
-        engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 1_000 + u64::from(offset));
-    }
-    assert_eq!(engine.all_leader_exit_events.len(), MAX_SCAN_PIDS);
-    engine.record_all_leader_exit(FAKE_PID_FLOOR + 50_000, 9_000);
-    engine.record_all_leader_exit(FAKE_PID_FLOOR + 50_001, 9_001);
-    assert!(
-        !engine
-            .counters
-            .object_skips
-            .iter()
-            .any(|skip| skip.reason.contains("exit-order ledger overflowed")),
-        "settled exits retire; no false PARTIAL: {:?}",
-        engine.counters.object_skips,
-    );
-    assert!(
-        engine
-            .all_leader_exit_events
-            .contains(&(FAKE_PID_FLOOR + 50_000, 9_000)),
-        "the new exit lands after settled entries retire"
-    );
-    assert!(
-        engine
-            .all_leader_exit_events
-            .contains(&(FAKE_PID_FLOOR + 50_001, 9_001)),
-        "the second new exit lands after settled entries retire"
-    );
-    assert!(
-        engine.all_leader_exit_events.len() < MAX_SCAN_PIDS,
-        "retirement frees the ledger instead of pinning it at the bound"
-    );
-    assert!(
-        engine.exit_order_pin_counts.is_empty(),
-        "direct record calls pin nothing: {:?}",
-        engine.exit_order_pin_counts,
-    );
-}
-
-/// Eviction pins only pids an undecided record names. A viewed live
-/// pid, a viewed pid whose process already exited, queued refresh pids
-/// and a /proc-live pid with neither view nor queue entry all retire
-/// when no record names them; the same pids keep their entries while a
-/// pending record names them. Views, queue slots and bare liveness pin
-/// nothing: on a busy host views alone can cover the ledger, which
-/// would wedge every reuse proof into deferral, and the ledger's sole
-/// reader consults it with an in-hand record's hook. No /proc probe
-/// runs at any point. Red before the causal fence (v1 keeps the
-/// viewed, queued and /proc-live legs and retires the bare named pid),
-/// green after.
+/// Eviction pins only pids an undecided record names, and only on a
+/// ring-drain proof. A viewed live pid, a viewed pid whose process
+/// already exited, queued refresh pids and a /proc-live pid with
+/// neither view nor queue entry all retire when no record names them;
+/// the same pids keep their entries while a pending record names them.
+/// Views, queue slots and bare liveness pin nothing: on a busy host
+/// views alone can cover the ledger, which would wedge every reuse
+/// proof into deferral, and the ledger's sole reader consults it with
+/// an in-hand record's hook. No /proc probe runs at any point. The
+/// ledger fills past the retire floor (not the cap); two empty site-A
+/// frames then pose a stale drain (nothing retires, proof
+/// `ConsumedSinceDrain`) and a drained ring (unpinned entries retire,
+/// proof `Proven`). The two poses differ only in the drain stamp, so
+/// the stale frame kills any retire-without-proof mutant.
 #[test]
 fn order_ledger_eviction_pins_only_pids_an_undecided_record_names() {
     let mut engine = Engine::empty();
@@ -63391,12 +63347,52 @@ fn order_ledger_eviction_pins_only_pids_an_undecided_record_names() {
         !std::path::Path::new(&format!("/proc/{dead_pid}")).exists(),
         "the viewed child is really gone"
     );
-    let fakes = MAX_SCAN_PIDS - legs.len();
-    for offset in 0..fakes as u32 {
+    for offset in 0..250u32 {
         engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 31_000 + u64::from(offset));
     }
-    assert_eq!(engine.all_leader_exit_events.len(), MAX_SCAN_PIDS);
-    engine.record_all_leader_exit(FAKE_PID_FLOOR + 60_000, 41_000);
+    assert!(engine.all_leader_exit_events.len() > super::EXIT_ORDER_RETIRE_FLOOR);
+    // Ten pulls charged by earlier batches; the drain stamp starts
+    // stale (two dequeues past it), then advances to drained. The two
+    // frames differ only in that stamp.
+    let mut session = ScriptedSession::default();
+    session.consumed = 10;
+    session.drained_at = Some(7);
+    engine.discovery_received = 10;
+    engine
+        .apply_discovery_batch(&mut session, Vec::new(), 0)
+        .expect("the stale frame applies");
+    assert_eq!(
+        engine.exit_order_ring_proof_last,
+        ExitOrderRingProof::ConsumedSinceDrain,
+        "a stale drain stamp mints no proof"
+    );
+    assert_eq!(
+        engine.all_leader_exit_events.len(),
+        legs.len() + 250,
+        "the stale frame retires nothing"
+    );
+    // The stale frame took the holder in hand and dispatched it, so
+    // re-park the same three records for the drained frame.
+    for pid in [own, queued[0], bare] {
+        let mut exec = exec_record_for(pid);
+        exec.hook_ts_ns = 5_000;
+        engine
+            .pending_discovery_records
+            .push(QueuedDiscoveryRecord {
+                record: exec,
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            });
+    }
+    session.drained_at = Some(10);
+    engine
+        .apply_discovery_batch(&mut session, Vec::new(), 0)
+        .expect("the drained frame applies");
+    assert_eq!(
+        engine.exit_order_ring_proof_last,
+        ExitOrderRingProof::Proven,
+        "the drained frame proves"
+    );
     assert!(
         !engine
             .counters
@@ -63424,12 +63420,6 @@ fn order_ledger_eviction_pins_only_pids_an_undecided_record_names() {
         );
     }
     assert!(
-        engine
-            .all_leader_exit_events
-            .contains(&(FAKE_PID_FLOOR + 60_000, 41_000)),
-        "the new exit lands after unpinned entries retire"
-    );
-    assert!(
         engine.recorded_exit_at_or_after(bare, 25_000),
         "a kept exit still proves order for its generation"
     );
@@ -63439,7 +63429,7 @@ fn order_ledger_eviction_pins_only_pids_an_undecided_record_names() {
     );
     assert!(
         engine.exit_order_pin_counts.is_empty(),
-        "direct record calls pin nothing: {:?}",
+        "the retire call balances its in-hand pins: {:?}",
         engine.exit_order_pin_counts,
     );
 }
@@ -63498,11 +63488,13 @@ fn order_ledger_pins_proof_for_undispatched_record_in_batch() {
     );
 }
 
-/// F2 backlog-container twin, mechanism-direct: the late record waits
-/// in `pending_discovery_records` (undispatched, no batch running)
-/// while later exits fill the ledger and trigger retirement. The
-/// container scan must pin its proof while unpinned fillers still
-/// retire and free room (no PARTIAL). Red before, green after.
+/// Backlog-container twin, mechanism-direct: the late record waits in
+/// `pending_discovery_records` (undispatched) while the ledger fills
+/// past the retire floor; a drained site-A frame takes it in hand and
+/// retires. The holder must keep its proof while unpinned fillers
+/// retire and free room (no PARTIAL). Re-posed at the retire site:
+/// taps no longer retire. (The remainder-in-pending leg, where the
+/// take leaves records behind in the container, is L7-pending's.)
 #[test]
 fn order_ledger_pins_proof_for_record_waiting_in_pending_queue() {
     let mut engine = Engine::empty();
@@ -63518,17 +63510,28 @@ fn order_ledger_pins_proof_for_record_waiting_in_pending_queue() {
             terminal_exports: Vec::new(),
         });
     engine.record_all_leader_exit(pid, 6_000);
-    for offset in 0..1023u32 {
+    for offset in 0..256u32 {
         engine.record_all_leader_exit(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
     }
-    engine.record_all_leader_exit(FAKE_PID_FLOOR + 200_000, 9_000);
+    // No pulls yet and nothing charged: the pristine ring poses
+    // drained, so the frame proves and retires.
+    let mut session = ScriptedSession::default();
+    session.drained_at = Some(0);
+    engine
+        .apply_discovery_batch(&mut session, Vec::new(), 0)
+        .expect("the drained frame applies");
+    assert_eq!(
+        engine.exit_order_ring_proof_last,
+        ExitOrderRingProof::Proven,
+        "the pristine ring proves"
+    );
     assert!(
         engine.all_leader_exit_events.contains(&(pid, 6_000)),
         "the pending record pins its exit proof"
     );
     assert!(
         engine.exit_order_pin_counts.is_empty(),
-        "direct record calls pin nothing: {:?}",
+        "the retire call balances its in-hand pins: {:?}",
         engine.exit_order_pin_counts,
     );
     assert!(
@@ -63548,18 +63551,21 @@ fn order_ledger_pins_proof_for_record_waiting_in_pending_queue() {
     );
 }
 
-/// F2 end-to-end backlog twin: the late record rides the pending queue
-/// across backlog quanta while earlier quanta fill the ledger; the
-/// quantum that reaches the cap keeps the proof (pinned by the late
+/// End-to-end backlog twin: the late record rides the pending queue
+/// across backlog quanta while earlier quanta fill the ledger; each
+/// quantum's frame-start retire keeps the proof (pinned by the late
 /// record itself, whether it already dispatched into the quantum's
 /// hand or still waits in the queue) while freeing decided fillers, so
-/// no PARTIAL files. Red before, green after.
+/// no PARTIAL files and the late exec files the R2 dropped loss.
+/// Re-posed with a drained session: the 1026 queued records were
+/// charged by their original batches, so every quantum proves.
 #[test]
 fn order_ledger_pins_proof_across_backlog_quanta() {
     let (mut engine, proc_root) = hg2_full_queue_engine();
     engine.frame_work_budget_ns = u64::MAX;
     let pid = FAKE_PID_FLOOR + 50_000;
     std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    engine.discovery_received = 1026;
     for offset in 0..1023u32 {
         let exit = exit_record_for(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
         engine
@@ -63591,7 +63597,10 @@ fn order_ledger_pins_proof_across_backlog_quanta() {
             terminal_owner: None,
             terminal_exports: Vec::new(),
         });
+    assert_eq!(engine.pending_discovery_records.len(), 1026);
     let mut session = ScriptedSession::default();
+    session.consumed = 1026;
+    session.drained_at = Some(1026);
     loop {
         let outcome = engine
             .service_backlog_quantum(&mut session)
@@ -63600,6 +63609,10 @@ fn order_ledger_pins_proof_across_backlog_quanta() {
             break;
         }
     }
+    assert!(
+        engine.exit_order_ring_proof_tally.proven > 0,
+        "the quanta retire behind proofs"
+    );
     assert_eq!(
         r2_refusal(&engine, false),
         R2Refusal {
@@ -63618,108 +63631,13 @@ fn order_ledger_pins_proof_across_backlog_quanta() {
     );
 }
 
-/// F2 direct-dispatch twin: the late record and its trigger arrive in
-/// one `process_discovery_records` call with a pre-filled ledger (no
-/// apply-level preseed ran). The trigger dispatches first; its tap
-/// hits the cap and must keep the proof the not-yet-dispatched late
-/// record still needs. Red before, green after.
-#[test]
-fn order_ledger_pins_proof_for_late_record_in_direct_process_call() {
-    let (mut engine, proc_root) = hg2_full_queue_engine();
-    engine.frame_work_budget_ns = u64::MAX;
-    let pid = FAKE_PID_FLOOR + 50_000;
-    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
-    engine.record_all_leader_exit(pid, 6_000);
-    for offset in 0..1023u32 {
-        engine.record_all_leader_exit(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
-    }
-    let mut late = exec_record_for(pid);
-    late.hook_ts_ns = 5_000;
-    let mut records = vec![exit_record_for(FAKE_PID_FLOOR + 200_000, 9_000), late]
-        .into_iter()
-        .map(|record| QueuedDiscoveryRecord {
-            record,
-            terminal_owner: None,
-            terminal_exports: Vec::new(),
-        })
-        .collect::<Vec<_>>();
-    let mut session = ScriptedSession::default();
-    let mut collect = Engine::collect_discovery_records;
-    engine
-        .process_discovery_records(
-            &mut session,
-            &mut records,
-            &mut PendingViewRetirements::new(),
-            &mut true,
-            &mut collect,
-            &mut PauseClosure::new(true),
-        )
-        .expect("the direct call dispatches");
-    assert_eq!(
-        r2_refusal(&engine, false),
-        R2Refusal {
-            accepted: false,
-            truncated: 1,
-            dropped: 0,
-            dropped_unknown: 1,
-            max_dropped_age_ms: None,
-            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
-        }
-    );
-    assert!(
-        engine.exit_order_pin_counts.is_empty(),
-        "dispatch pins balance: {:?}",
-        engine.exit_order_pin_counts,
-    );
-}
-
-/// F2 batch twin with a pre-filled ledger: the batch holds only the
-/// late exec and one trigger while 1023 decided filler exits (named by
-/// no live record) already fill the ledger. The trigger's preseed-time
-/// retirement frees the decided fillers and keeps the proof, so no
-/// PARTIAL files and the late exec's generation provably ended. The
-/// complement of the fully-pinned overflow twin above. Red before,
-/// green after.
-#[test]
-fn order_ledger_frees_decided_entries_before_honest_overflow() {
-    let (mut engine, proc_root) = hg2_full_queue_engine();
-    engine.frame_work_budget_ns = u64::MAX;
-    let pid = FAKE_PID_FLOOR + 50_000;
-    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
-    engine.record_all_leader_exit(pid, 6_000);
-    for offset in 0..1023u32 {
-        engine.record_all_leader_exit(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
-    }
-    let mut late = exec_record_for(pid);
-    late.hook_ts_ns = 5_000;
-    let records = vec![late, exit_record_for(FAKE_PID_FLOOR + 200_000, 9_000)];
-    let mut session = ScriptedSession::default();
-    engine
-        .apply_discovery_batch(&mut session, records, 0)
-        .expect("the batch applies");
-    assert_eq!(
-        r2_refusal(&engine, false),
-        R2Refusal {
-            accepted: false,
-            truncated: 1,
-            dropped: 0,
-            dropped_unknown: 1,
-            max_dropped_age_ms: None,
-            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
-        }
-    );
-    assert!(
-        engine.exit_order_pin_counts.is_empty(),
-        "batch pins balance: {:?}",
-        engine.exit_order_pin_counts,
-    );
-}
-
-/// F2 terminal-retain twin: retaining [trigger exit, late exec] taps
-/// the trigger at the cap while the late exec is still undispatched.
-/// The retain-time retirement must keep the proof. Mechanism-only:
-/// the late record stays retained, so no verdict files here. Red
-/// before, green after.
+/// L11 terminal-holder twin: the late exec sits retained (undispatched)
+/// while the ledger fills past the retire floor; a drained site-A frame
+/// then retires with the holder live. The terminal scan must keep its
+/// proof while unpinned fillers retire (no PARTIAL). Mechanism-only:
+/// the late record stays retained, so no verdict files here. Re-posed
+/// at the retire site: retain-time retirement is gone, and the retain
+/// itself charges the intake it takes.
 #[test]
 fn order_ledger_terminal_retain_pins_proof_for_undispatched_record() {
     let (_fixture, mut engine, _armed, _loader_record, _session) = armed_seed_route(1);
@@ -63734,25 +63652,40 @@ fn order_ledger_terminal_retain_pins_proof_for_undispatched_record() {
         .unwrap();
     let pid = FAKE_PID_FLOOR + 50_000;
     engine.record_all_leader_exit(pid, 6_000);
-    for offset in 0..1023u32 {
+    for offset in 0..256u32 {
         engine.record_all_leader_exit(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
     }
     let mut late = exec_record_for(pid);
     late.hook_ts_ns = 5_000;
+    let received_before = engine.discovery_received;
     engine
-        .retain_terminal_batch(
-            [exit_record_for(FAKE_PID_FLOOR + 200_000, 9_000), late],
-            false,
-            0,
-        )
+        .retain_terminal_batch([late], false, 0)
         .expect("the terminal batch retains");
+    assert_eq!(
+        engine.discovery_received,
+        received_before + 1,
+        "the retain charges the record it takes"
+    );
+    // The retained record's pull is posed drained: consumed matches the
+    // charged intake, so the frame proves while the holder is live.
+    let mut session = ScriptedSession::default();
+    session.consumed = engine.discovery_received;
+    session.drained_at = Some(engine.discovery_received);
+    engine
+        .apply_discovery_batch(&mut session, Vec::new(), 0)
+        .expect("the drained frame applies");
+    assert_eq!(
+        engine.exit_order_ring_proof_last,
+        ExitOrderRingProof::Proven,
+        "the drained frame proves"
+    );
     assert!(
         engine.all_leader_exit_events.contains(&(pid, 6_000)),
         "the retained record pins its exit proof"
     );
     assert!(
         engine.exit_order_pin_counts.is_empty(),
-        "retain pins balance: {:?}",
+        "the retire call balances its in-hand pins: {:?}",
         engine.exit_order_pin_counts,
     );
     assert!(
@@ -63772,402 +63705,22 @@ fn order_ledger_terminal_retain_pins_proof_for_undispatched_record() {
     );
 }
 
-/// F2 terminal-install twin: installing [trigger exit, late exec]
-/// taps the trigger at the cap while the late exec is still
-/// undispatched. The install-time retirement must keep the proof.
-/// Mechanism-only like the retain twin. Red before the fence, green
-/// after (red-before proven by the install-pair mutant kill and the
-/// stashed v1 run; the test postdates C2).
-#[test]
-fn order_ledger_terminal_install_pins_proof_for_undispatched_record() {
-    let (_fixture, mut engine, _armed, _loader_record, _session) = armed_seed_route(1);
-    engine.frame_work_budget_ns = u64::MAX;
-    let journal_owner = LoaderContextId::from_case_id(252);
-    assert!(
-        engine.loader_registry.context(journal_owner).is_none(),
-        "the synthetic journal owner collides with nothing"
-    );
-    engine
-        .open_terminal_journal(journal_owner, Vec::new())
-        .unwrap();
-    engine.terminal_batch = None;
-    let pid = FAKE_PID_FLOOR + 50_000;
-    engine.record_all_leader_exit(pid, 6_000);
-    for offset in 0..1023u32 {
-        engine.record_all_leader_exit(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
-    }
-    let mut late = exec_record_for(pid);
-    late.hook_ts_ns = 5_000;
-    let batch = TerminalBatch::empty(TerminalAuthority {
-        owner: journal_owner,
-        exports: Vec::new(),
-    });
-    engine
-        .install_terminal_batch(
-            batch,
-            [exit_record_for(FAKE_PID_FLOOR + 200_000, 9_000), late],
-        )
-        .expect("the terminal batch installs");
-    assert!(
-        engine.all_leader_exit_events.contains(&(pid, 6_000)),
-        "the installed record pins its exit proof"
-    );
-    assert!(
-        engine.exit_order_pin_counts.is_empty(),
-        "install pins balance: {:?}",
-        engine.exit_order_pin_counts,
-    );
-    assert!(
-        !engine
-            .all_leader_exit_events
-            .contains(&(FAKE_PID_FLOOR + 100_000, 7_000)),
-        "unpinned filler entries still retire"
-    );
-    assert!(
-        !engine
-            .counters
-            .object_skips
-            .iter()
-            .any(|skip| skip.reason.contains("exit-order ledger overflowed")),
-        "retirement freed room; no PARTIAL: {:?}",
-        engine.counters.object_skips,
-    );
-}
-
-/// F2 terminal-container twin: a retained late exec pins its proof
-/// across interim retirement between retain and dispatch. The retain
-/// lands while the ledger has room (no retirement); later exits fill
-/// the ledger and trigger retirement while the late record waits in
-/// the terminal batch. The container scan must keep its proof while
-/// unpinned fillers retire. Red before the fence, green after
-/// (red-before proven by the container-scan mutant kill and the
-/// stashed v1 run; the test postdates C2).
-#[test]
-fn order_ledger_terminal_container_pins_proof_across_interim_retirement() {
-    let (_fixture, mut engine, _armed, _loader_record, _session) = armed_seed_route(1);
-    engine.frame_work_budget_ns = u64::MAX;
-    let journal_owner = LoaderContextId::from_case_id(253);
-    assert!(
-        engine.loader_registry.context(journal_owner).is_none(),
-        "the synthetic journal owner collides with nothing"
-    );
-    engine
-        .open_terminal_journal(journal_owner, Vec::new())
-        .unwrap();
-    let pid = FAKE_PID_FLOOR + 50_000;
-    let mut late = exec_record_for(pid);
-    late.hook_ts_ns = 5_000;
-    engine
-        .retain_terminal_batch([late], false, 0)
-        .expect("the terminal batch retains");
-    engine.record_all_leader_exit(pid, 6_000);
-    for offset in 0..1023u32 {
-        engine.record_all_leader_exit(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
-    }
-    engine.record_all_leader_exit(FAKE_PID_FLOOR + 200_000, 9_000);
-    assert!(
-        engine.all_leader_exit_events.contains(&(pid, 6_000)),
-        "the terminal container pins the waiting record's proof"
-    );
-    assert!(
-        engine.exit_order_pin_counts.is_empty(),
-        "container pins need no refcounts: {:?}",
-        engine.exit_order_pin_counts,
-    );
-    assert!(
-        !engine
-            .all_leader_exit_events
-            .contains(&(FAKE_PID_FLOOR + 100_000, 7_000)),
-        "unpinned filler entries still retire"
-    );
-    assert!(
-        !engine
-            .counters
-            .object_skips
-            .iter()
-            .any(|skip| skip.reason.contains("exit-order ledger overflowed")),
-        "retirement freed room; no PARTIAL: {:?}",
-        engine.counters.object_skips,
-    );
-}
-
-/// F2 pressure twin (parked vector): the late exec parks for pressure
-/// while the eligible selection's service pass diverts a trigger exit
-/// behind it. The divert-time preseed hits the cap and must keep the
-/// proof, pinned by the parked vector across the service pass; the
-/// head is then refused with the R2 loss in the same pass. The head
-/// is a hermetic-live fake pid: v1 retirement reads real /proc, so a
-/// live sleeper would pin on v1 too and the twin could not
-/// distinguish. Red before, green after.
-#[test]
-fn order_ledger_pressure_divert_keeps_parked_head_proof() {
-    let (mut fixture, mut engine, armed, _record, mut session) = armed_seed_route(1);
-    engine.frame_work_budget_ns = u64::MAX;
-    let proc_root = tempfile::tempdir().expect("hermetic proc root");
-    engine.proc_root = proc_root.path().to_path_buf();
-    let pid = engine.views[0].pid();
-    let pid2 = fixture.spawn_peer();
-    engine
-        .views
-        .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
-    engine.next_view_id = 2;
-    engine
-        .begin_terminal_drain(armed, Vec::new(), || {
-            Err::<(), _>(anyhow::anyhow!("deferred"))
-        })
-        .unwrap()
-        .unwrap_err();
-    let head = FAKE_PID_FLOOR + 50_000;
-    assert!(engine.request_refresh_consumed(pid, Some(1_000)));
-    assert!(engine.request_refresh_consumed(pid2, Some(1_500)));
-    for offset in 0..254u32 {
-        assert!(engine.request_refresh_consumed_for_view(
-            FAKE_PID_FLOOR + offset,
-            Some(2_000 + u64::from(offset)),
-            ProcessViewId(1000 + offset),
-        ));
-        std::fs::create_dir(proc_root.path().join((FAKE_PID_FLOOR + offset).to_string())).unwrap();
-    }
-    assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
-    for live in [pid, pid2, head] {
-        std::fs::create_dir(proc_root.path().join(live.to_string())).unwrap();
-    }
-    let pid2_before = engine.refresh_queue[&pid2].clone();
-    engine.record_all_leader_exit(head, 2_500_000);
-    for offset in 0..1023u32 {
-        engine.record_all_leader_exit(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
-    }
-    let trigger = FAKE_PID_FLOOR + 60_000;
-    session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(
-        exit_record_for(trigger, 9_000),
-    )))]
-    .into();
-    let mut head_exec = exec_record_for(head);
-    head_exec.hook_ts_ns = 2_000_000;
-    let mut records: Vec<QueuedDiscoveryRecord> = std::iter::once(head_exec)
-        .chain((0..254u32).map(|offset| {
-            let mut exec = exec_record_for(FAKE_PID_FLOOR + offset);
-            exec.hook_ts_ns = u64::MAX;
-            exec
-        }))
-        .map(|record| QueuedDiscoveryRecord {
-            record,
-            terminal_owner: None,
-            terminal_exports: Vec::new(),
-        })
-        .collect();
-    let mut collect = Engine::collect_discovery_records;
-    engine
-        .process_discovery_records(
-            &mut session,
-            &mut records,
-            &mut PendingViewRetirements::new(),
-            &mut true,
-            &mut collect,
-            &mut PauseClosure::new(true),
-        )
-        .expect("pressure service keeps the batch alive");
-    assert_eq!(
-        engine.pressure_service_passes, 1,
-        "one opportunity runs one selected transaction"
-    );
-    assert_eq!(
-        engine.refresh_queue.get(&pid2),
-        Some(&pid2_before),
-        "the diverting selection keeps its serial and age"
-    );
-    assert_eq!(
-        r2_refusal(&engine, false),
-        R2Refusal {
-            accepted: false,
-            truncated: 1,
-            dropped: 0,
-            dropped_unknown: 1,
-            max_dropped_age_ms: None,
-            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
-        }
-    );
-    assert_eq!(
-        engine.pending_discovery_records.len(),
-        1,
-        "the diverted trigger waits behind the dispatched prefix"
-    );
-    let diverted = &engine.pending_discovery_records[0].record;
-    assert_eq!(diverted.kind, DISCOVERY_KIND_LEADER_EXIT);
-    assert_eq!((diverted.pid_tgid >> 32) as u32, trigger);
-    assert!(
-        engine.exit_order_pin_counts.is_empty(),
-        "frame pins drain on return: {:?}",
-        engine.exit_order_pin_counts,
-    );
-}
-
-/// F2 pressure twin (diverted slice): the late exec itself arrives in
-/// the nested pull beside the trigger exit, so both divert behind the
-/// parked suffixes. The divert-time preseed must keep the proof pinned
-/// by the diverted slice alone (the head rides no parked vector and no
-/// container yet); the second opportunity then dispatches the diverted
-/// pair and the head files the R2 loss. A sacrificial parked head
-/// triggers the service pass (only an unqueued head selects one) and
-/// files its own loss from its own proof; the late head's proof is the
-/// one pinned by the diverted slice alone. EXEC records never take a
-/// terminal tag, so the late exec dispatches as an ordinary record.
-/// Red before, green after.
-#[test]
-fn order_ledger_pressure_diverted_slice_pins_its_own_proof() {
-    let (mut fixture, mut engine, armed, _record, mut session) = armed_seed_route(1);
-    engine.frame_work_budget_ns = u64::MAX;
-    let proc_root = tempfile::tempdir().expect("hermetic proc root");
-    engine.proc_root = proc_root.path().to_path_buf();
-    let pid = engine.views[0].pid();
-    let pid2 = fixture.spawn_peer();
-    engine
-        .views
-        .push(ProcessView::open(ProcessViewId(1), pid2).unwrap());
-    engine.next_view_id = 2;
-    engine
-        .begin_terminal_drain(armed, Vec::new(), || {
-            Err::<(), _>(anyhow::anyhow!("deferred"))
-        })
-        .unwrap()
-        .unwrap_err();
-    let head = FAKE_PID_FLOOR + 50_000;
-    let sacrifice = FAKE_PID_FLOOR + 51_000;
-    assert!(engine.request_refresh_consumed(pid, Some(1_000)));
-    assert!(engine.request_refresh_consumed(pid2, Some(1_500)));
-    for offset in 0..254u32 {
-        assert!(engine.request_refresh_consumed_for_view(
-            FAKE_PID_FLOOR + offset,
-            Some(2_000 + u64::from(offset)),
-            ProcessViewId(1000 + offset),
-        ));
-        std::fs::create_dir(proc_root.path().join((FAKE_PID_FLOOR + offset).to_string())).unwrap();
-    }
-    assert_eq!(engine.refresh_queue.len(), MAX_PENDING_REFRESH);
-    for live in [pid, pid2, head, sacrifice] {
-        std::fs::create_dir(proc_root.path().join(live.to_string())).unwrap();
-    }
-    engine.record_all_leader_exit(head, 2_500_000);
-    engine.record_all_leader_exit(sacrifice, 2_500_000);
-    for offset in 0..1022u32 {
-        engine.record_all_leader_exit(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
-    }
-    let trigger = FAKE_PID_FLOOR + 60_000;
-    let mut late = exec_record_for(head);
-    late.hook_ts_ns = 2_000_000;
-    session.dequeues = [
-        Ok(Some(crate::events::DiscoveryItem::Record(late))),
-        Ok(Some(crate::events::DiscoveryItem::Record(exit_record_for(
-            trigger, 9_000,
-        )))),
-    ]
-    .into();
-    let mut sacrifice_exec = exec_record_for(sacrifice);
-    sacrifice_exec.hook_ts_ns = 2_000_000;
-    let mut records: Vec<QueuedDiscoveryRecord> = std::iter::once(sacrifice_exec)
-        .chain((0..254u32).map(|offset| {
-            let mut exec = exec_record_for(FAKE_PID_FLOOR + offset);
-            exec.hook_ts_ns = u64::MAX;
-            exec
-        }))
-        .map(|record| QueuedDiscoveryRecord {
-            record,
-            terminal_owner: None,
-            terminal_exports: Vec::new(),
-        })
-        .collect();
-    let mut collect = Engine::collect_discovery_records;
-    engine
-        .process_discovery_records(
-            &mut session,
-            &mut records,
-            &mut PendingViewRetirements::new(),
-            &mut true,
-            &mut collect,
-            &mut PauseClosure::new(true),
-        )
-        .expect("pressure service keeps the batch alive");
-    assert_eq!(
-        engine.pressure_service_passes, 1,
-        "one opportunity runs one selected transaction"
-    );
-    assert_eq!(
-        engine.pending_discovery_records.len(),
-        2,
-        "the diverted pair waits behind the dispatched prefix"
-    );
-    assert_eq!(
-        engine.pending_discovery_records[0].record.kind, DISCOVERY_KIND_EXEC,
-        "the late exec diverts first"
-    );
-    assert_eq!(
-        engine.pending_discovery_records[1].record.kind, DISCOVERY_KIND_LEADER_EXIT,
-        "the trigger diverts second"
-    );
-    engine.counter_snapshot.loader_hits = 1;
-    let mut records = std::mem::take(&mut engine.pending_discovery_records);
-    // The second opportunity is a fresh episode over a two-record
-    // vector: without the parked suffixes it selects an unprotected
-    // fake, services it, and queues the late head into the freed slot
-    // instead of refusing it. Re-parking every queued pid (pid2 plus
-    // the suffixes) makes the rotation exhaust as in pass 1, so the
-    // late head is refused; they dispatch as queued-matching deferrals
-    // with no rows and no ledger entries, so the pin mechanics under
-    // test are unaffected.
-    let mut pid2_exec = exec_record_for(pid2);
-    pid2_exec.hook_ts_ns = u64::MAX;
-    records.push(QueuedDiscoveryRecord {
-        record: pid2_exec,
-        terminal_owner: None,
-        terminal_exports: Vec::new(),
-    });
-    for offset in 0..254u32 {
-        let mut exec = exec_record_for(FAKE_PID_FLOOR + offset);
-        exec.hook_ts_ns = u64::MAX;
-        records.push(QueuedDiscoveryRecord {
-            record: exec,
-            terminal_owner: None,
-            terminal_exports: Vec::new(),
-        });
-    }
-    engine
-        .process_discovery_records(
-            &mut session,
-            &mut records,
-            &mut PendingViewRetirements::new(),
-            &mut true,
-            &mut collect,
-            &mut PauseClosure::new(true),
-        )
-        .expect("the next opportunity dispatches the diverted pair");
-    assert_eq!(
-        r2_refusal(&engine, false),
-        R2Refusal {
-            accepted: false,
-            truncated: 2,
-            dropped: 0,
-            dropped_unknown: 2,
-            max_dropped_age_ms: None,
-            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
-        }
-    );
-    assert!(
-        engine.exit_order_pin_counts.is_empty(),
-        "frame pins drain on return: {:?}",
-        engine.exit_order_pin_counts,
-    );
-}
-
-/// F2 fresh-divert window: a pass's fresh pulls stay in the diverted
-/// local (not yet rejoined to the pending container) while the rest
-/// of the frame dispatches, so their pids pin the ledger until the
-/// frame-end rejoin. Here the parked suffix carries an exit whose tap
-/// retires against the full ledger after the pass pulled the late
-/// exec: without the fresh pin the late head's proof is evicted, the
-/// waiter reads LivePid instead of EndedGeneration, relief admits
-/// the "live" waiter by evicting a filler, and the dropped-work loss
-/// vanishes entirely (1/1 instead of 2/2, not even an unfinished
-/// row). Red before (fresh-pin-drop mutant), green after.
+/// L11 fresh-divert window: a pass's fresh pull diverts behind the
+/// parked suffix and rejoins the pending container; a drained backlog
+/// quantum then retires with that holder remainder-parked live. The
+/// pending scan keeps the late head's proof while unpinned fillers
+/// retire, and the diverted exec's consult then files the R2 dropped
+/// loss against the kept entry. Without the holder fence the late
+/// head's proof is evicted, the waiter reads LivePid instead of
+/// EndedGeneration, relief admits the "live" waiter by evicting a
+/// filler, and the dropped-work loss vanishes entirely (1/1 instead of
+/// 2/2, not even an unfinished row). Re-posed at the retire site: the
+/// ledger fills past the floor (not the cap) and the interim retire
+/// runs as a real quantum over a 257-deep queue. The final consult
+/// runs through the same waiter-refusal helper as L1/L3/L6/L7: a
+/// second dispatch cannot reproduce the rotation choreography once a
+/// frame end completes pass 1's serviced slots (re-requests carry
+/// fresh serials the pass-1 episode snapshot no longer matches).
 #[test]
 fn order_ledger_pressure_fresh_divert_survives_later_pass_retirement() {
     let (mut fixture, mut engine, armed, _record, mut session) = armed_seed_route(1);
@@ -64204,12 +63757,14 @@ fn order_ledger_pressure_fresh_divert_survives_later_pass_retirement() {
     }
     engine.record_all_leader_exit(head, 2_500_000);
     engine.record_all_leader_exit(sacrifice, 2_500_000);
-    for offset in 0..1022u32 {
+    for offset in 0..300u32 {
         engine.record_all_leader_exit(FAKE_PID_FLOOR + 100_000 + offset, 7_000 + u64::from(offset));
     }
     let mut late = exec_record_for(head);
     late.hook_ts_ns = 2_000_000;
     session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(late)))].into();
+    let consumed_before = session.consumed;
+    let received_before = engine.discovery_received;
     let mut sacrifice_exec = exec_record_for(sacrifice);
     sacrifice_exec.hook_ts_ns = 2_000_000;
     let mut records: Vec<QueuedDiscoveryRecord> = std::iter::once(sacrifice_exec)
@@ -64252,47 +63807,88 @@ fn order_ledger_pressure_fresh_divert_survives_later_pass_retirement() {
         engine.pending_discovery_records[0].record.kind, DISCOVERY_KIND_EXEC,
         "the late exec diverts alone"
     );
-    assert!(
-        engine.all_leader_exit_events.contains(&(head, 2_500_000)),
-        "the later parked-exit tap retires fillers, not the fresh divert's proof"
+    // The pass pulled exactly the late exec and charged exactly it, so
+    // the intake invariant holds into the interim frame.
+    assert_eq!(
+        session.consumed,
+        consumed_before + 1,
+        "the pass pulls exactly the late exec"
     );
-    engine.counter_snapshot.loader_hits = 1;
-    let mut records = std::mem::take(&mut engine.pending_discovery_records);
-    // Same re-park as the diverted-slice twin: without the parked
-    // suffixes the rotation would service an unprotected fake and
-    // queue the late head instead of refusing it.
-    let mut pid2_exec = exec_record_for(pid2);
-    pid2_exec.hook_ts_ns = u64::MAX;
-    records.push(QueuedDiscoveryRecord {
-        record: pid2_exec,
-        terminal_owner: None,
-        terminal_exports: Vec::new(),
-    });
-    for offset in 0..254u32 {
-        let mut exec = exec_record_for(FAKE_PID_FLOOR + offset);
-        exec.hook_ts_ns = u64::MAX;
-        records.push(QueuedDiscoveryRecord {
-            record: exec,
-            terminal_owner: None,
-            terminal_exports: Vec::new(),
-        });
+    assert_eq!(
+        engine.discovery_received,
+        received_before + 1,
+        "the pass charges exactly the divert it takes"
+    );
+    // The interim retire runs as a backlog quantum over a 257-deep
+    // queue: 256 queue-neutral exits ahead of the diverted late exec.
+    // The quantum takes the 256-file prefix and dispatches it, so the
+    // late exec stays remainder-parked in the container while the
+    // frame-start retire fences it. The prefix must not service queue
+    // slots (a suffix-exec prefix would complete them at frame end and
+    // the next opportunity would admit the late instead of refusing
+    // it); exits for fresh pids only tap the ledger, below the cap. An
+    // empty site-A apply would take the holder in hand and
+    // dispatch-drop it before the next opportunity.
+    let late_parked = engine.pending_discovery_records.pop();
+    for offset in 0..256u32 {
+        engine
+            .pending_discovery_records
+            .push(QueuedDiscoveryRecord {
+                record: exit_record_for(
+                    FAKE_PID_FLOOR + 300_000 + offset,
+                    8_000 + u64::from(offset),
+                ),
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            });
     }
     engine
-        .process_discovery_records(
-            &mut session,
-            &mut records,
-            &mut PendingViewRetirements::new(),
-            &mut true,
-            &mut collect,
-            &mut PauseClosure::new(true),
-        )
-        .expect("the next opportunity dispatches the diverted late exec");
-    // Two dropped-work units: the parked exit refused in frame 1 (its
-    // own tap is its proof) and the late exec refused in frame 2 (the
-    // fresh-divert pin kept the head's proof across frame 1's
-    // retirement). Without the fresh pin the late exec reads LivePid,
-    // relief admits it, and its unit vanishes (1/1, no unfinished
-    // row).
+        .pending_discovery_records
+        .push(late_parked.expect("pass 1 parks the late exec"));
+    assert_eq!(engine.pending_discovery_records.len(), 257);
+    session.drained_at = Some(session.consumed);
+    engine
+        .service_backlog_quantum(&mut session)
+        .expect("the interim quantum applies");
+    assert_eq!(
+        engine.pending_discovery_records.len(),
+        1,
+        "the late exec stays remainder-parked across the interim quantum"
+    );
+    assert_eq!(
+        engine.exit_order_ring_proof_last,
+        ExitOrderRingProof::Proven,
+        "the interim quantum proves"
+    );
+    assert!(
+        engine.all_leader_exit_events.contains(&(head, 2_500_000)),
+        "the interim retire keeps the diverted holder's proof"
+    );
+    assert!(
+        !engine
+            .all_leader_exit_events
+            .contains(&(FAKE_PID_FLOOR + 100_000, 7_000)),
+        "unpinned filler entries still retire"
+    );
+    assert!(
+        !engine
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.reason.contains("exit-order ledger overflowed")),
+        "retirement freed room; no PARTIAL: {:?}",
+        engine.counters.object_skips,
+    );
+    // The late waiter consults against the kept entry through the
+    // same call dispatch would make for the unmatched exec (the
+    // divert it may take instead is orthogonal to the proof).
+    drive_waiter_refusal(&mut engine, head, 2_000_000);
+    // Two dropped-work units: the sacrifice refused in pass 1 (its
+    // own tap is its proof) and the late exec refused against the kept
+    // entry (the pending holder kept the head's proof across the
+    // interim retire). Without the holder fence the late exec reads
+    // LivePid, relief admits it, and its unit vanishes (1/1, no
+    // unfinished row).
     assert_eq!(
         r2_refusal(&engine, false),
         R2Refusal {
@@ -64444,34 +64040,33 @@ fn order_ledger_terminal_dispatch_pins_proof_for_later_record() {
     );
 }
 
-/// F2 pin-balance: every pin is released across batch, backlog,
-/// retain and nested frames: after each completes, no pin count
-/// survives. A leaked pin wedges the ledger toward the honest
-/// PARTIAL instead of freeing room, so balance is load-bearing for
-/// turnover, not hygiene. (Fix-commit-only: the field does not exist
-/// on v1, so this test has no red run; the per-twin balance asserts
-/// kill release-drop mutants on each path.)
+/// Pin balance: the in-hand refcounts pair per pid, and every public
+/// path leaves no pin count behind. A leaked pin wedges the ledger
+/// toward the honest PARTIAL instead of freeing room, so balance is
+/// load-bearing for turnover, not hygiene. (The per-twin balance
+/// asserts kill release-drop mutants on each path.)
 #[test]
 fn order_ledger_pins_balance_across_all_paths() {
     let mut engine = Engine::empty();
     engine.scope = Scope::System;
-    // Nested frames pin at independent depths: draining the inner
-    // depth leaves the outer pins held, and the outer release empties
-    // the map.
+    // Refcounts are per pid: duplicate pins accumulate, releases drop
+    // one each, and the last release drops the key.
     engine.pin_exit_order_records(&[11, 12, 12]);
-    engine.exit_order_pin_depth += 1;
-    engine.pin_exit_order_records(&[12, 13]);
-    engine.drain_exit_order_depth(1);
-    engine.exit_order_pin_depth -= 1;
     assert_eq!(
-        engine.exit_order_pin_counts.get(&(0, 12)),
+        engine.exit_order_pin_counts.get(&12),
         Some(&2),
-        "the outer frame's two pins survive the inner drain"
+        "duplicate pins accumulate"
     );
-    engine.unpin_exit_order_records(&[11, 12, 12]);
+    engine.unpin_exit_order_records(&[12]);
+    assert_eq!(
+        engine.exit_order_pin_counts.get(&12),
+        Some(&1),
+        "one release drops one pin"
+    );
+    engine.unpin_exit_order_records(&[11, 12]);
     assert!(
         engine.exit_order_pin_counts.is_empty(),
-        "nested pins balance: {:?}",
+        "in-hand pins balance: {:?}",
         engine.exit_order_pin_counts,
     );
     // A small batch (no retirement: the cap is far) still pairs its
@@ -65275,6 +64870,214 @@ fn order_ledger_proven_backlog_never_files_false_partial() {
     assert!(
         peak <= 510,
         "the ledger never exceeds two batches: peak {peak}"
+    );
+}
+
+/// L10 (site A): a frame that pulls five exits charges exactly them.
+/// The I4 intake invariant is an exact equality, never a bound.
+#[test]
+fn order_ledger_intake_site_a_frame_charges_its_pulls() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    engine.frame_work_budget_ns = u64::MAX;
+    let mut session = ScriptedSession::default();
+    session.dequeues = (0..5u32)
+        .map(|offset| {
+            Ok(Some(crate::events::DiscoveryItem::Record(exit_record_for(
+                FAKE_PID_FLOOR + offset,
+                1_000 + u64::from(offset),
+            ))))
+        })
+        .collect();
+    engine
+        .drain_discovery_from(&mut session)
+        .expect("the frame drains");
+    assert_eq!(session.consumed, 5, "five pulls leave the ring");
+    assert_eq!(
+        engine.discovery_received, 5,
+        "site A charges exactly its pulls"
+    );
+}
+
+/// L10 (quiesced apply): staged transfers charge when they apply, not
+/// when they stage. Four records stage (four ring reads), pop, then
+/// apply through the quiesced entry.
+#[test]
+fn order_ledger_intake_quiesced_apply_charges_staged_transfers() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    engine.frame_work_budget_ns = u64::MAX;
+    let mut session = ScriptedSession::default();
+    session.dequeues = (0..4u32)
+        .map(|offset| {
+            Ok(Some(crate::events::DiscoveryItem::Record(exit_record_for(
+                FAKE_PID_FLOOR + offset,
+                1_000 + u64::from(offset),
+            ))))
+        })
+        .collect();
+    session.stage_discovery(4, 0).expect("the batch stages");
+    assert_eq!(session.consumed, 4, "staging pops the ring");
+    assert_eq!(engine.discovery_received, 0, "staging charges nothing");
+    let mut records = Vec::new();
+    for _ in 0..4 {
+        match session.discovery_dequeue().expect("the staged pop serves") {
+            Some(crate::events::DiscoveryItem::Record(record)) => records.push(record),
+            _ => panic!("the staged pop delivers a record"),
+        }
+    }
+    assert_eq!(session.consumed, 4, "staged pops are credit transfers");
+    engine
+        .apply_quiesced_discovery(&mut session, records, 0)
+        .expect("the quiesced batch applies");
+    assert_eq!(
+        engine.discovery_received, 4,
+        "the quiesced apply charges exactly its transfers"
+    );
+}
+
+/// L10 (site B, fresh arm): a backlog quantum that pulls three staged
+/// records charges exactly them.
+#[test]
+fn order_ledger_intake_backlog_fresh_pull_charges() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    engine.frame_work_budget_ns = u64::MAX;
+    let mut session = ScriptedSession::default();
+    session.dequeues = (0..3u32)
+        .map(|offset| {
+            Ok(Some(crate::events::DiscoveryItem::Record(exit_record_for(
+                FAKE_PID_FLOOR + offset,
+                1_000 + u64::from(offset),
+            ))))
+        })
+        .collect();
+    session.stage_discovery(3, 0).expect("the batch stages");
+    engine
+        .service_backlog_quantum(&mut session)
+        .expect("the quantum applies");
+    assert_eq!(session.consumed, 3, "three pulls leave the ring");
+    assert_eq!(
+        engine.discovery_received, 3,
+        "the fresh arm charges exactly its pulls"
+    );
+}
+
+/// L10 (site B, pending arm): replaying two pending records charges
+/// nothing new; their original batches charged them. The two queued
+/// records narrate that past charge.
+#[test]
+fn order_ledger_intake_backlog_pending_replay_charges_nothing_new() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    engine.frame_work_budget_ns = u64::MAX;
+    for offset in 0..2u32 {
+        engine
+            .pending_discovery_records
+            .push(QueuedDiscoveryRecord {
+                record: exec_record_for(FAKE_PID_FLOOR + offset),
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            });
+    }
+    engine.discovery_received = 2;
+    let mut session = ScriptedSession::default();
+    session.consumed = 2;
+    session.drained_at = Some(2);
+    engine
+        .service_backlog_quantum(&mut session)
+        .expect("the quantum applies");
+    assert_eq!(session.consumed, 2, "the replay pulls nothing");
+    assert_eq!(
+        engine.discovery_received, 2,
+        "the replay charges nothing new"
+    );
+}
+
+/// L10 (install): installing two fresh records charges exactly them
+/// (audit hole A: the pause coordinator's pending prefix enters the
+/// Engine here, outside every other charge site).
+#[test]
+fn order_ledger_intake_install_charges_fresh_records() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    let journal_owner = LoaderContextId::from_case_id(251);
+    engine
+        .open_terminal_journal(journal_owner, Vec::new())
+        .unwrap();
+    // The journal is open but its batch was taken (e.g. deferred), so
+    // the install below restores it.
+    engine.terminal_batch = None;
+    let batch = TerminalBatch::empty(TerminalAuthority {
+        owner: journal_owner,
+        exports: Vec::new(),
+    });
+    engine
+        .install_terminal_batch(
+            batch,
+            [
+                exec_record_for(FAKE_PID_FLOOR + 50_000),
+                exec_record_for(FAKE_PID_FLOOR + 50_001),
+            ],
+        )
+        .expect("the fresh batch installs");
+    assert_eq!(
+        engine.discovery_received, 2,
+        "the install charges exactly its records"
+    );
+}
+
+/// L10 (unvalidated): three records that lose their generation race
+/// after leaving the ring still count as received (audit hole B).
+#[test]
+fn order_ledger_intake_unvalidated_drop_charges() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    engine.account_unvalidated_discovery(3);
+    assert_eq!(
+        engine.discovery_received, 3,
+        "unvalidated drops charge exactly their count"
+    );
+    assert_eq!(
+        engine.discovery_truncated, 3,
+        "the truncation account still moves"
+    );
+}
+
+/// L10 (collected finish): the service charges its whole input batch,
+/// records plus malformed.
+#[test]
+fn order_ledger_intake_collected_service_charges_its_batch() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    engine.frame_work_budget_ns = u64::MAX;
+    let mut session = ScriptedSession::default();
+    engine
+        .service_collected_finish_records(
+            &mut session,
+            (0..3u32)
+                .map(|offset| exec_record_for(FAKE_PID_FLOOR + offset))
+                .collect(),
+            1,
+            1,
+        )
+        .expect("the collected batch services");
+    assert_eq!(
+        engine.discovery_received, 4,
+        "the service charges records plus malformed"
+    );
+}
+
+/// L10 (promotion drop): the OD-11 wrapper charges dropped takes,
+/// records plus malformed, so a drain that drops still balances.
+#[test]
+fn order_ledger_intake_promotion_drop_charges() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    engine.note_dropped_discovery_intake(3, 1);
+    assert_eq!(
+        engine.discovery_received, 4,
+        "the drop path charges records plus malformed"
     );
 }
 

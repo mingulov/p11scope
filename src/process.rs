@@ -2237,25 +2237,7 @@ fn original_generation_state_with(
 }
 
 pub(crate) fn raise_nofile() -> io::Result<usize> {
-    let mut limit = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    // SAFETY: valid writable rlimit pointer and constant resource id.
-    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let raised = libc::rlimit {
-        rlim_cur: limit.rlim_max,
-        rlim_max: limit.rlim_max,
-    };
-    // Best effort: a constrained runtime may reject the raise; retain the
-    // current soft limit and continue with a smaller pidfd budget.
-    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) } == 0 {
-        Ok(limit.rlim_max.min(usize::MAX as libc::rlim_t) as usize)
-    } else {
-        Ok(limit.rlim_cur.min(usize::MAX as libc::rlim_t) as usize)
-    }
+    scopekit_hostenv::fd::raise_nofile()
 }
 
 /// The `Tgid` of `pid` from `/proc/<pid>/status`: the pid of its

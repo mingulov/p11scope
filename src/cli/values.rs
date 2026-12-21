@@ -1,0 +1,108 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/cli.rs
+
+use super::*;
+
+pub(super) fn usage_err(msg: impl Into<String>) -> CliError {
+    CliError::Usage {
+        message: crate::render::escape_controls(&msg.into()).into_owned(),
+        topic: HelpTopic::Global,
+    }
+}
+
+/// A textual option value (a number, a keyword, a hook spec). Linux hands
+/// over bytes; a value that is not UTF-8 is a usage error, never a panic.
+pub(super) fn require_value(
+    args: &mut impl Iterator<Item = OsString>,
+    flag: &str,
+) -> Result<String, CliError> {
+    require_os_value(args, flag)?
+        .into_string()
+        .map_err(|value| usage_err(format!("{flag}: invalid value {value:?}: not valid UTF-8")))
+}
+
+/// A path option value, kept as the exact bytes given (M-9).
+pub(super) fn require_os_value(
+    args: &mut impl Iterator<Item = OsString>,
+    flag: &str,
+) -> Result<OsString, CliError> {
+    args.next()
+        .ok_or_else(|| usage_err(format!("{flag} requires a value")))
+}
+
+pub(super) fn require_path(
+    args: &mut impl Iterator<Item = OsString>,
+    flag: &str,
+) -> Result<PathBuf, CliError> {
+    let value = require_os_value(args, flag)?;
+    if value.is_empty() {
+        return Err(usage_err(format!("{flag} requires a non-empty value")));
+    }
+    Ok(PathBuf::from(value))
+}
+
+/// Flags and subcommands are matched as text; a non-UTF-8 word can never
+/// equal one, so its lossy form is only ever shown in an "unknown" refusal.
+pub(super) fn word(arg: &std::ffi::OsStr) -> std::borrow::Cow<'_, str> {
+    arg.to_string_lossy()
+}
+
+pub(super) fn require_pid(args: &mut impl Iterator<Item = OsString>) -> Result<u32, CliError> {
+    let v = require_value(args, "--pid")?;
+    let pid: u32 = v
+        .parse()
+        .map_err(|_| usage_err(format!("--pid: invalid number {v:?}")))?;
+    if pid == 0 {
+        return Err(usage_err("--pid must be greater than zero"));
+    }
+    Ok(pid)
+}
+
+/// `--hook-symbol NAME[:abi]`, validated by the registry itself so the CLI has
+/// no second copy of the ABI names; its message is propagated verbatim.
+pub(super) fn add_hook(
+    hooks: &mut HookRegistry,
+    args: &mut impl Iterator<Item = OsString>,
+) -> Result<(), CliError> {
+    let spec = require_value(args, "--hook-symbol")?;
+    hooks.add_spec(&spec).map_err(usage_err)
+}
+
+/// One place decides what an unrecognised argument means, so a removed flag
+/// gets its hint whichever subcommand it was typed after.
+pub(super) fn unknown_arg(arg: &str) -> CliError {
+    match arg {
+        "--provenance-module" | "--trusted-workload" => {
+            usage_err(format!("{arg}: {REMOVED_FLAG_HINT}"))
+        }
+        // Pause policy is only meaningful for a child this observer owns, so it
+        // is refused by name everywhere else rather than silently ignored.
+        "--pause" => usage_err(
+            "--pause is a `p11scope run` option: only a child this observer started can be \
+             paused",
+        ),
+        "--module-only" => usage_err(
+            "--module-only is a profile/trace/run option; doctor takes no capture options",
+        ),
+        // Same for the run-as account: no other subcommand starts a child.
+        "--user" => usage_err(
+            "--user is a `p11scope run` option: only a child this observer started can run \
+             as another account",
+        ),
+        other => usage_err(format!("unknown argument: {other}")),
+    }
+}
+
+/// `run`'s unrecognised argument: a bare word is the command typed without
+/// its `--` separator, so the refusal names the separator and the concrete
+/// next command; a mistyped flag keeps the generic message.
+pub(super) fn run_unknown_arg(arg: &str) -> CliError {
+    if arg.starts_with('-') || arg.is_empty() {
+        unknown_arg(arg)
+    } else {
+        usage_err(format!(
+            "unknown argument: {arg} (run takes its command after `--`: `p11scope run -- {arg}`)"
+        ))
+    }
+}

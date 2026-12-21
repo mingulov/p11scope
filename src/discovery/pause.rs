@@ -6837,6 +6837,33 @@ mod tests {
         );
     }
 
+    /// Scope pin: an ARMED *observation* refutes past wins and records no
+    /// doubt by itself — doubt comes only from a removal that reports ARMED.
+    /// Here the observation sees ARMED but the removal finds the key already
+    /// gone (nothing could hide inside that removal), so the cleanup reports
+    /// the absent authorization and resumes nothing.
+    #[test]
+    fn fail_cleanup_observation_armed_alone_never_resumes() {
+        let mut io = FakeIo {
+            authorization_results: VecDeque::from([Ok(Some(PAUSE_ARMED))]),
+            ring_losses: VecDeque::from([Ok(1)]),
+            ..FakeIo::default()
+        };
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.arm_for_test();
+
+        let error = coordinator.service(&mut io).unwrap_err();
+
+        assert!(error.lifecycle());
+        assert!(
+            error
+                .to_string()
+                .contains("active pause authorization was absent"),
+            "{error}"
+        );
+        assert!(!io.events.contains(&"resume"));
+    }
+
     /// Healthy twin: the same cleanup with a genuinely clean ARMED removal
     /// cannot distinguish itself from the hidden-win twin above — the win, if
     /// any, is already deleted — so it takes the same protective resume. On a

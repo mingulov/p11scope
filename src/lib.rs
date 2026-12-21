@@ -51,6 +51,10 @@ macro_rules! progress {
     };
 }
 
+// First, so that every later module sees `owned_state!`.
+#[macro_use]
+mod owned_state;
+
 pub mod allocator;
 pub(crate) mod app_hint;
 pub mod attach;

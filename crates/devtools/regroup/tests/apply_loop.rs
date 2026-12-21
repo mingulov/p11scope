@@ -97,6 +97,58 @@ fn fixpoint_ok() {
     assert!(engine.contains("use self::trace::TraceState;"), "{engine}");
 }
 
+/// The constructor may live in a child file (`constructor_file`): the
+/// struct edit stays in `engine.rs`, the literal is nested where it is.
+#[test]
+fn constructor_in_a_child_file() {
+    let (head, tail) = ENGINE_BASE.split_once("impl Engine {").expect("impl");
+    let engine = format!("{head}mod build;\n");
+    let build = format!(
+        "//! SPDX-License-Identifier: GPL-3.0-or-later\n\
+         //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\n\
+         use super::*;\nimpl Engine {{{tail}"
+    );
+    let spec = spec("src/engine/trace.rs").replace(
+        "constructor = \"empty\"",
+        "constructor = \"empty\"\nconstructor_file = \"src/engine/build.rs\"",
+    );
+    let tree = fixture_tree(
+        "apply-ctor-file",
+        &[
+            ("spec.toml", &spec),
+            ("src/engine.rs", &engine),
+            ("src/engine/build.rs", &build),
+            ("src/engine/trace.rs", TRACE_BASE),
+        ],
+    );
+    let cargo = fake_cargo("apply-ctor-file", &[String::new()]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    let engine = std::fs::read_to_string(tree.join("src/engine.rs")).expect("engine");
+    assert!(engine.contains("    trace: TraceState,\n"), "{engine}");
+    assert!(!engine.contains("trace: TraceState {"), "{engine}");
+    let build = std::fs::read_to_string(tree.join("src/engine/build.rs")).expect("build");
+    assert!(
+        build.contains(
+            "            trace: TraceState {\n                ta: 1,\n                tb: 2,\n            },\n"
+        ),
+        "{build}"
+    );
+}
+
 #[test]
 fn knockon_tolerated() {
     let tree = fixture_tree(

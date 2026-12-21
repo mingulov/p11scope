@@ -17,7 +17,7 @@ use crate::edits::string_hits;
 use crate::files::{LineMap, node_lines, parse_rs, rust_files};
 use crate::report::{Record, Report};
 use crate::shape::{
-    EntryShape, FieldShape, ShapeRefusal, StructShape, flips, load_shape, regrouped_order,
+    EntryShape, FieldShape, ShapeRefusal, StructShape, flips, load_shape_split, regrouped_order,
 };
 use crate::spec::{ComponentSpec, Spec};
 use crate::{RegroupError, read_text};
@@ -42,8 +42,9 @@ pub fn plan_with(
 
     let struct_path = tree.join(&spec.target.file);
     let plain = spec.plain_names();
-    let shape = match load_shape(
+    let shape = match load_shape_split(
         &struct_path,
+        &tree.join(spec.target.ctor_file()),
         &spec.target.name,
         &spec.target.constructor,
         &plain,
@@ -126,9 +127,9 @@ pub fn plan_with(
         }
         check_fields(&mut report, &spec.target.file, &pristine, shape);
         check_component_field_absent(&mut report, &spec.target.file, &pristine, shape);
-        check_ctor_cross(&mut report, &spec.target.file, &pristine, shape);
+        check_ctor_cross(&mut report, spec.target.ctor_file(), &pristine, shape);
         check_drop_order(&mut report, &spec.target.file, spec, &pristine, shape);
-        check_init_order(&mut report, &spec.target.file, &pristine, shape);
+        check_init_order(&mut report, spec.target.ctor_file(), &pristine, shape);
         check_packing(&mut report, &spec.target.file, shape);
         preview_struct_imports(&mut report, &spec.target.file, &pristine);
     }

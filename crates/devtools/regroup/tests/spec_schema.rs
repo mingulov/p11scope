@@ -238,3 +238,31 @@ fn configs_schema() {
     let path = write_temp("configs-empty.toml", "schema_version = 1\n");
     assert!(p11scope_regroup::configs::load(&path).is_err());
 }
+
+#[test]
+fn stay_and_drop_notes_rules() {
+    let stay = GOOD_SPEC.replace(
+        "schema_version = 1\n",
+        "schema_version = 1\nstay = [\"keep\"]\n",
+    );
+    let noted = stay.replace(
+        "fields = [\"ta\", \"tb\"]\n",
+        "fields = [\"ta\", \"tb\"]\ndrop_notes = { ta = \"plain\" }\n",
+    );
+    let path = write_temp("stay.toml", &noted);
+    let spec = p11scope_regroup::spec::load(&path).expect("stay and notes load");
+    assert_eq!(spec.stay, ["keep"]);
+    assert_eq!(spec.component[0].drop_notes.len(), 1);
+
+    for bad in [
+        noted.replace("stay = [\"keep\"]", "stay = [\"ta\"]"),
+        noted.replace("{ ta = \"plain\" }", "{ keep = \"plain\" }"),
+        noted.replace("{ ta = \"plain\" }", "{ ta = \" \" }"),
+    ] {
+        let path = write_temp("stay-bad.toml", &bad);
+        assert!(
+            p11scope_regroup::spec::load(&path).is_err(),
+            "want schema refusal"
+        );
+    }
+}

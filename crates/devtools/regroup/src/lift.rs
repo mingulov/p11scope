@@ -20,7 +20,7 @@ use crate::edits::rewrite_self_prefix;
 use crate::files::{item_first_line, node_lines, parse_rs, rust_files};
 use crate::plan::{ComponentState, replay_state};
 use crate::report::{Record, Report};
-use crate::shape::load_shape;
+use crate::shape::load_shape_split;
 use crate::spec::{ComponentSpec, Spec};
 use crate::{RegroupError, read_text};
 
@@ -74,8 +74,9 @@ fn lift_forward(
     // Level 1 must hold for every selected component.
     let struct_path = tree.join(&spec.target.file);
     let plain = spec.plain_names();
-    let shape = match load_shape(
+    let shape = match load_shape_split(
         &struct_path,
+        &tree.join(spec.target.ctor_file()),
         &spec.target.name,
         &spec.target.constructor,
         &plain,

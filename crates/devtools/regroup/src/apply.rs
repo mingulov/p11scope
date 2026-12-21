@@ -21,7 +21,7 @@ use crate::edits::{InsertTable, guard_row_expectations, insert_segments};
 use crate::files::{LineMap, node_lines, parse_rs};
 use crate::plan::{ComponentState, replay_state};
 use crate::report::{Record, Report};
-use crate::shape::{StructShape, load_shape};
+use crate::shape::{StructShape, load_shape, load_shape_split};
 use crate::spec::{ComponentSpec, GuardAction, Spec};
 use crate::{RegroupError, read_text};
 
@@ -210,8 +210,9 @@ fn check_rel(rel: &Path) -> Result<(), RegroupError> {
 fn fresh_shape(tree: &Path, spec: &Spec) -> Result<StructShape, RegroupError> {
     let struct_path = tree.join(&spec.target.file);
     let plain = spec.plain_names();
-    match load_shape(
+    match load_shape_split(
         &struct_path,
+        &tree.join(spec.target.ctor_file()),
         &spec.target.name,
         &spec.target.constructor,
         &plain,
@@ -618,7 +619,7 @@ impl<'a> Session<'a> {
         }
         // Rewrite the literal region via the shared rebuild (carried
         // lines keep exact bytes; nesting lines are synthetic).
-        let text = self.text(&spec.target.file).map_err(|error| {
+        let text = self.text(spec.target.ctor_file()).map_err(|error| {
             Record::plain("io_error", format!("cannot reread struct file: {error}"))
         })?;
         let lines: Vec<&str> = text.split_inclusive('\n').collect();
@@ -642,7 +643,7 @@ impl<'a> Session<'a> {
             ));
         }
         owned.splice(literal_first - 1..literal_last.min(owned.len()), expected);
-        self.write(&spec.target.file, &owned.concat())
+        self.write(spec.target.ctor_file(), &owned.concat())
             .map_err(|error| {
                 Record::plain("io_error", format!("cannot write struct file: {error}"))
             })?;

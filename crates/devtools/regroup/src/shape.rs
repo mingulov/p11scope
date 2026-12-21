@@ -143,10 +143,23 @@ pub fn load_shape(
     ctor_name: &str,
     declared: &BTreeSet<&str>,
 ) -> Result<Result<StructShape, ShapeRefusal>, RegroupError> {
-    let text = crate::read_text(path)?;
-    load_shape_text(
-        &text,
-        &path.display().to_string(),
+    load_shape_split(path, path, struct_name, ctor_name, declared)
+}
+
+/// [`load_shape`] when the constructor lives in its own file: field spans
+/// refer to `struct_path`, entry and literal spans to `ctor_path`.
+pub fn load_shape_split(
+    struct_path: &Path,
+    ctor_path: &Path,
+    struct_name: &str,
+    ctor_name: &str,
+    declared: &BTreeSet<&str>,
+) -> Result<Result<StructShape, ShapeRefusal>, RegroupError> {
+    let text = crate::read_text(struct_path)?;
+    let ctor_text = crate::read_text(ctor_path)?;
+    load_shape_texts(
+        (&text, &struct_path.display().to_string()),
+        (&ctor_text, &ctor_path.display().to_string()),
         struct_name,
         ctor_name,
         declared,
@@ -161,13 +174,36 @@ pub fn load_shape_text(
     ctor_name: &str,
     declared: &BTreeSet<&str>,
 ) -> Result<Result<StructShape, ShapeRefusal>, RegroupError> {
-    let file = syn::parse_file(text).map_err(|error| RegroupError::Parse {
-        file: display.to_string(),
-        message: error.to_string(),
-    })?;
+    load_shape_texts(
+        (text, display),
+        (text, display),
+        struct_name,
+        ctor_name,
+        declared,
+    )
+}
+
+/// [`load_shape_text`] over separate struct and constructor sources, each
+/// given as `(text, display name)`.
+fn load_shape_texts(
+    (text, display): (&str, &str),
+    (ctor_text, ctor_display): (&str, &str),
+    struct_name: &str,
+    ctor_name: &str,
+    declared: &BTreeSet<&str>,
+) -> Result<Result<StructShape, ShapeRefusal>, RegroupError> {
+    let parse = |text: &str, display: &str| {
+        syn::parse_file(text).map_err(|error| RegroupError::Parse {
+            file: display.to_string(),
+            message: error.to_string(),
+        })
+    };
+    let file = parse(text, display)?;
+    let ctor_parsed = parse(ctor_text, ctor_display)?;
     // Terminator-inclusive lines: shapes carry exact bytes for
     // byte-exact recompute (indices match `lines()` numbering).
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let ctor_source: Vec<&str> = ctor_text.split_inclusive('\n').collect();
     let tuple_key = struct_name.to_string();
 
     let mut structs = Vec::new();
@@ -233,7 +269,7 @@ pub fn load_shape_text(
     }
 
     let mut ctors = Vec::new();
-    for item in &file.items {
+    for item in &ctor_parsed.items {
         if let syn::Item::Impl(block) = item
             && block.trait_.is_none()
             && let syn::Type::Path(ty) = block.self_ty.as_ref()
@@ -271,7 +307,7 @@ pub fn load_shape_text(
             )));
         };
         let span_lines = node_lines(member);
-        let first = item_first_line(&lines, &member.attrs, span_lines.0.min(span_lines.1));
+        let first = item_first_line(&ctor_source, &member.attrs, span_lines.0.min(span_lines.1));
         let nested = match &member.expr {
             syn::Expr::Struct(inner) => {
                 Some(inner.path.to_token_stream().to_string().replace(' ', ""))
@@ -285,7 +321,7 @@ pub fn load_shape_text(
             nested,
             first_line: first,
             last_line: span_lines.1,
-            text: lines[first - 1..span_lines.1.min(lines.len())]
+            text: ctor_source[first - 1..span_lines.1.min(ctor_source.len())]
                 .iter()
                 .map(ToString::to_string)
                 .collect(),

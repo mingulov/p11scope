@@ -65,6 +65,10 @@ pub struct Spec {
     /// The struct whose fields move.
     #[serde(rename = "struct")]
     pub target: StructSpec,
+    /// Fields that stay directly on the struct. Documentary, but no
+    /// component may claim one.
+    #[serde(default)]
+    pub stay: Vec<String>,
     /// The components to build, in application order.
     #[serde(default)]
     pub component: Vec<ComponentSpec>,
@@ -95,6 +99,12 @@ pub struct StructSpec {
     pub file: PathBuf,
     /// Name of the one constructor function holding the struct literal.
     pub constructor: String,
+    /// File holding the constructor, relative to the tree root, when an
+    /// `impl` in a child file declares it. Unset means `file`. `plan`,
+    /// `apply` and `lift` read it; `verify` and `--inverse` do not yet
+    /// and refuse such a tree (no constructor in `file`).
+    #[serde(default)]
+    pub constructor_file: Option<PathBuf>,
     /// Exact module-qualified spelling rustc uses for the target in
     /// diagnostics (e.g. `engine::Engine`), behind references or a
     /// `Box`. The matcher accepts exactly this plus bare `name`;
@@ -102,6 +112,13 @@ pub struct StructSpec {
     /// style); unset means bare `name` only.
     #[serde(default)]
     pub diag_path: Option<String>,
+}
+
+impl StructSpec {
+    /// The file holding the constructor's struct literal.
+    pub fn ctor_file(&self) -> &Path {
+        self.constructor_file.as_deref().unwrap_or(&self.file)
+    }
 }
 
 /// One component: a field on the struct plus the struct behind it.
@@ -122,6 +139,10 @@ pub struct ComponentSpec {
     /// tool preserves base relative order in the struct and the
     /// constructor, so intra-component flips are impossible.
     pub fields: Vec<String>,
+    /// Documentary: the drop-order note of a sensitive field, keyed by
+    /// a field of this component. It covers no flip by itself.
+    #[serde(default)]
+    pub drop_notes: BTreeMap<String, String>,
 }
 
 /// Where an owner file sits relative to the struct file.
@@ -371,6 +392,24 @@ impl Spec {
                 if *field == comp.field {
                     return Err(fail(format!(
                         "component `{}` moves a field of its own name",
+                        comp.field
+                    )));
+                }
+            }
+        }
+        for field in &self.stay {
+            if fields.contains(field) {
+                return Err(fail(format!(
+                    "field `{field}` is in `stay` and in a component"
+                )));
+            }
+        }
+        for comp in &self.component {
+            for (field, note) in &comp.drop_notes {
+                if !comp.fields.contains(field) || note.trim().is_empty() {
+                    return Err(fail(format!(
+                        "component `{}`: drop note for `{field}` is empty or names a \
+                         field it does not move",
                         comp.field
                     )));
                 }

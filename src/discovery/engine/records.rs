@@ -266,6 +266,10 @@ impl Engine {
     /// them: the sticky stop it leaves is what the budget's other consumers
     /// refuse on and publish under its own reason.
     pub(super) fn charge_discovery_drain(&mut self, records: usize, malformed: u64) {
+        self.discovery_received = self
+            .discovery_received
+            .saturating_add(records as u64)
+            .saturating_add(malformed);
         let units = (records as u64).saturating_add(malformed);
         if units != 0 {
             self.budget.charge(units);
@@ -280,6 +284,16 @@ impl Engine {
         {
             self.mark_live_loss("live discovery drain", reason);
         }
+    }
+
+    /// A drop path took items off the session without applying them
+    /// (the promotion-Finish OD-11 drains): they still left the ring,
+    /// so the received counter must count them or I2(d) fails forever
+    /// and retirement wedges. Routes through the single intake charge
+    /// (budget included: dequeues are capture-wide work even when the
+    /// records are dropped).
+    pub(crate) fn note_dropped_discovery_intake(&mut self, records: usize, malformed: u64) {
+        self.charge_discovery_drain(records, malformed);
     }
     pub(super) fn publish_current_capture_facts(&mut self) -> Result<()> {
         // A failed or staged publication cannot keep an earlier planning
@@ -2667,6 +2681,7 @@ impl Engine {
             terminal_owner: None,
             terminal_exports: Vec::new(),
         }));
+        self.retire_exit_order_at_ring_proof(session, &queued);
         self.record_malformed_discovery(malformed);
         let queued = match begin_discovery_batch(queued, self.update_counter_snapshot(session)) {
             Ok(records) => records,

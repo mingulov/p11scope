@@ -2327,7 +2327,6 @@ impl<S: RecordSource> DiscoveryDrain<S> {
     /// The `consumed` value at the last truly-empty read (`None` when
     /// no read has observed the ring empty yet). Overwritten by every
     /// later empty read; a `None` behind a busy head leaves it alone.
-    #[allow(dead_code)] // The ring-proof mint calls from C4.
     pub(crate) fn drained_at(&self) -> Option<u64> {
         self.drained_at
     }

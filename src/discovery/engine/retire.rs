@@ -1900,7 +1900,6 @@ pub(crate) trait EngineSession {
     /// empty). `None` when the session has no DISCOVERY consumer at
     /// all. No default body: every session type states its drain
     /// explicitly.
-    #[allow(dead_code)] // The ring-proof mint calls from C4.
     fn discovery_ring_state(&self) -> Option<crate::attach::DiscoveryRingState>;
     /// Moves up to `quantum` DISCOVERY items off the kernel ring into the
     /// session's FIFO without applying any (RB-2), without letting staged

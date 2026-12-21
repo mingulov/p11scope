@@ -4,6 +4,68 @@
 
 use super::*;
 
+/// The exit-order ring-drain proof: an unforgeable token minted only
+/// by `Engine::discovery_ring_proof` when every I2 clause holds. The
+/// constructor is private to this module and the only consumer is
+/// `retire_exit_order_entries`, so retiring without a proof does not
+/// compile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DiscoveryRingProof(());
+
+/// The ring-drain proof outcome for one frame start: `Proven`, or the
+/// exact clause that refused. Tests decide from it by equality. The
+/// mint checks the clauses in I2's listing order and the first failure
+/// wins: a staged-but-unapplied item violates both (c) and (d), and
+/// the staged twin requires the `Staged` refusal, so (c) precedes (d).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ExitOrderRingProof {
+    /// The ring drained empty, nothing is staged, and every take was
+    /// counted: retirement may run.
+    Proven,
+    /// I2(a): the session has no DISCOVERY consumer.
+    NoConsumer,
+    /// I2(b): no read has observed the ring empty yet.
+    NeverDrained,
+    /// I2(b): items were dequeued after the last empty read.
+    ConsumedSinceDrain,
+    /// I2(c): the staged FIFO still holds items.
+    Staged,
+    /// I2(d): more items left the ring than entered the Engine (an
+    /// undelivered take, e.g. a drop path the intake audit missed).
+    Undelivered { consumed: u64, received: u64 },
+    /// I2(d): the Engine counted more items than left the ring. An
+    /// accounting fault; fails closed like every other refusal.
+    OverDelivered { consumed: u64, received: u64 },
+}
+
+/// Per-variant tally of ring-drain proof outcomes. Tests read exact
+/// counts where the pose is deterministic.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ExitOrderRingProofTally {
+    pub(super) proven: u64,
+    pub(super) no_consumer: u64,
+    pub(super) never_drained: u64,
+    pub(super) consumed_since_drain: u64,
+    pub(super) staged: u64,
+    pub(super) undelivered: u64,
+    pub(super) over_delivered: u64,
+}
+
+impl ExitOrderRingProofTally {
+    fn record(&mut self, outcome: ExitOrderRingProof) {
+        let slot = match outcome {
+            ExitOrderRingProof::Proven => &mut self.proven,
+            ExitOrderRingProof::NoConsumer => &mut self.no_consumer,
+            ExitOrderRingProof::NeverDrained => &mut self.never_drained,
+            ExitOrderRingProof::ConsumedSinceDrain => &mut self.consumed_since_drain,
+            ExitOrderRingProof::Staged => &mut self.staged,
+            ExitOrderRingProof::Undelivered { .. } => &mut self.undelivered,
+            ExitOrderRingProof::OverDelivered { .. } => &mut self.over_delivered,
+        };
+        *slot = slot.saturating_add(1);
+    }
+}
+
 impl Engine {
     /// 6.14 Option A exit-time split, present only when armed. Like
     /// the gap counter it never moves calls or attribution; unlike
@@ -32,11 +94,12 @@ impl Engine {
     /// Records one leader exit in the complete order ledger: every
     /// ring exit lands here exactly once (set semantics dedupe
     /// redeliveries), before matched/unmatched attribution splits it.
-    /// A hook-unknown exit proves no ordering and is skipped. A full
-    /// ledger retires settled entries first — exits for pids no
-    /// undecided record names — and only a ledger full of pinned live
-    /// work drops with one honest PARTIAL: reuse proofs past the bound
-    /// are unavailable, so affected refusals defer instead of filing loss.
+    /// A hook-unknown exit proves no ordering and is skipped. This tap
+    /// never retires: retirement runs only at a frame start behind a
+    /// ring-drain proof (`retire_exit_order_at_ring_proof`), so a full
+    /// ledger drops with one honest PARTIAL and reuse proofs past the
+    /// bound are unavailable: affected refusals defer instead of
+    /// filing loss.
     pub(super) fn record_all_leader_exit(&mut self, pid: u32, hook_ts_ns: u64) {
         // Scan-only machinery: the ledger's sole consumer is the
         // refresh pid-reuse order proof, and no scan runs in
@@ -55,14 +118,9 @@ impl Engine {
             return;
         }
         if self.all_leader_exit_events.len() >= MAX_SCAN_PIDS {
-            // The ledger is work, not history: an entry whose
-            // generation can no longer be queried retires before any
-            // honest overflow files. Only live work pins entries.
-            self.retire_settled_exit_order_entries();
-            if self.all_leader_exit_events.len() < MAX_SCAN_PIDS {
-                self.all_leader_exit_events.insert((pid, hook_ts_ns));
-                return;
-            }
+            // No tap-side retirement: only a frame start behind a
+            // ring-drain proof may retire, so a full ledger here is
+            // an honest overflow, filed once.
             if !self.exit_order_overflow {
                 self.exit_order_overflow = true;
                 // Filed under the consuming subsystem (not ingress
@@ -127,6 +185,73 @@ impl Engine {
             .retain(|(pin_depth, _), _| *pin_depth != depth);
     }
 
+    /// Mints the exit-order ring-drain proof for this frame start:
+    /// `Some` only when the session has a DISCOVERY consumer, the last
+    /// empty read saw the ring truly empty with nothing dequeued since,
+    /// the staged FIFO is empty, and every take off the ring was
+    /// counted by the Engine. The outcome (proven or the exact
+    /// refusal) is stored and tallied whether or not it mints.
+    fn discovery_ring_proof(&mut self, session: &dyn EngineSession) -> Option<DiscoveryRingProof> {
+        let received = self.discovery_received;
+        let outcome = match session.discovery_ring_state() {
+            None => ExitOrderRingProof::NoConsumer,
+            Some(state) => match state.drained_at {
+                None => ExitOrderRingProof::NeverDrained,
+                Some(drained_at) if drained_at != state.consumed => {
+                    ExitOrderRingProof::ConsumedSinceDrain
+                }
+                // (c) precedes (d): a staged-but-unapplied item
+                // violates both, and the staged twin requires the
+                // `Staged` refusal (see the `ExitOrderRingProof` docs).
+                Some(_) if state.staged != 0 => ExitOrderRingProof::Staged,
+                Some(_) if state.consumed > received => ExitOrderRingProof::Undelivered {
+                    consumed: state.consumed,
+                    received,
+                },
+                Some(_) if state.consumed < received => ExitOrderRingProof::OverDelivered {
+                    consumed: state.consumed,
+                    received,
+                },
+                Some(_) => ExitOrderRingProof::Proven,
+            },
+        };
+        self.exit_order_ring_proof_last = outcome;
+        self.exit_order_ring_proof_tally.record(outcome);
+        if matches!(outcome, ExitOrderRingProof::Proven) {
+            Some(DiscoveryRingProof(()))
+        } else {
+            None
+        }
+    }
+
+    /// Retires exit-order entries at a frame start, behind a
+    /// ring-drain proof. Below the retire floor there is nothing to
+    /// amortise, so no proof is even minted. With a proof in hand the
+    /// frame's own just-received vector pins its pids across the sweep
+    /// (it is neither pending nor terminal yet, so the predicate below
+    /// cannot see it), then unpins: pin and unpin pair within this
+    /// call. A refused proof retires nothing. Memory only: no `/proc`,
+    /// no syscall.
+    pub(super) fn retire_exit_order_at_ring_proof(
+        &mut self,
+        session: &mut dyn EngineSession,
+        in_hand: &[QueuedDiscoveryRecord],
+    ) {
+        if self.all_leader_exit_events.len() < EXIT_ORDER_RETIRE_FLOOR {
+            return;
+        }
+        let Some(proof) = self.discovery_ring_proof(session) else {
+            return;
+        };
+        let pids: Vec<u32> = in_hand
+            .iter()
+            .map(|queued| (queued.record.pid_tgid >> 32) as u32)
+            .collect();
+        self.pin_exit_order_records(&pids);
+        self.retire_exit_order_entries(proof);
+        self.unpin_exit_order_records(&pids);
+    }
+
     /// Retire scan-only exit-order entries no future reuse proof can
     /// query: entries for pids named by no undecided record. An entry
     /// retires only when its pid is pinned by no in-hand vector and
@@ -137,10 +262,9 @@ impl Engine {
     /// a busy host views alone can cover the ledger, which would wedge
     /// every reuse proof into deferral. Derived from in-memory state
     /// only: no `/proc` probe runs here, however full the ledger is.
-    /// Returns the number of entries retired. Runs only when the ledger
-    /// is full, so its cost stays proportional to exit pressure, not to
-    /// capture length.
-    fn retire_settled_exit_order_entries(&mut self) -> usize {
+    /// Takes the ring-drain proof, so only a proven frame start can
+    /// call it. Returns the number of entries retired.
+    fn retire_exit_order_entries(&mut self, _proof: DiscoveryRingProof) -> usize {
         let mut pinned: BTreeSet<u32> = self
             .exit_order_pin_counts
             .keys()

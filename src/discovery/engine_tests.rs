@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+use super::leader_exit::ExitOrderRingProof;
 use super::session_fixture::ScriptedSession;
 use super::*;
 use crate::discovery::loader_outcome::{
@@ -64555,13 +64556,68 @@ fn order_ledger_repeat_overflow_does_not_dirty_publication_inputs() {
     );
 }
 
-/// dv2 F1: a same-pid record hooked before a leader exit is still
-/// undelivered (pre-consumption) when the ledger fills past the retire
-/// floor and a frame runs. Retirement must wait for it: the entry is
-/// kept, and the late record — consumed after the pid was recycled —
-/// is judged against its exit proof, filing the dropped-work loss
-/// instead of reading a live successor. Red while retirement consults
-/// userspace containers only.
+/// Drains a scripted session through `discovery_dequeue` until the
+/// first empty read, returning what a frame batch would carry. The
+/// drain counts takes and stamps the empty read, exactly like the
+/// production pull the ring-proof twins pose.
+fn pull_scripted_records(session: &mut ScriptedSession) -> (Vec<DiscoveryRecord>, u64) {
+    let mut records = Vec::new();
+    let mut malformed = 0u64;
+    loop {
+        match session.discovery_dequeue().expect("scripted dequeue") {
+            Some(crate::events::DiscoveryItem::Record(record)) => records.push(record),
+            Some(crate::events::DiscoveryItem::Malformed) => {
+                malformed = malformed.saturating_add(1);
+            }
+            None => break,
+        }
+    }
+    (records, malformed)
+}
+
+/// Tops the refresh queue back to full after frames that may have
+/// serviced requests: accepted filler requests file no R2, so the next
+/// waiter request is refused exactly once. Filler pids live far above
+/// every ledger pose in these twins.
+fn refill_refresh_queue_full(engine: &mut Engine) {
+    let mut filler = 0u32;
+    while engine.refresh_queue.len() < MAX_PENDING_REFRESH {
+        let pid = FAKE_PID_FLOOR + 900_000 + filler;
+        filler += 1;
+        assert!(
+            engine.request_refresh_consumed(pid, Some(1_000)),
+            "filler requests are accepted into room"
+        );
+    }
+}
+
+/// Drives one waiter consult against the exit-order ledger: dispatch
+/// would call the same request for the unmatched exec (the pressure
+/// divert it may take instead is orthogonal to the proof), but the
+/// dispatch above may also have accepted the waiter into serviced
+/// room — complete that request first so the consult below is a
+/// refusal, not an idempotent retry. Serviced requests file no R2.
+fn drive_waiter_refusal(engine: &mut Engine, pid: u32, hook_ts_ns: u64) {
+    if let Some(serial) = engine.refresh_request_snapshot().get(&pid) {
+        engine.complete_refresh_requests(&BTreeMap::from([(pid, *serial)]), &BTreeSet::new());
+    }
+    refill_refresh_queue_full(engine);
+    assert!(
+        engine.refresh_queue.get(&pid).is_none(),
+        "the waiter is not already queued"
+    );
+    assert!(
+        !engine.request_refresh_consumed_for_record(pid, Some(3_000_000), hook_ts_ns),
+        "the full queue refuses the waiter's refresh"
+    );
+}
+
+/// L1 (dv2 F1): a same-pid record hooked before a leader exit is
+/// still undelivered (`consumed = received + 1`) when the ledger fills
+/// past the retire floor and a frame runs. The proof refuses with
+/// `Undelivered`, the entry is kept, and the late record — delivered
+/// after the pid was recycled — is judged against its exit proof,
+/// filing the dropped-work loss instead of reading a live successor.
 #[test]
 fn order_ledger_retirement_waits_for_undelivered_ring_record() {
     let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
@@ -64572,33 +64628,66 @@ fn order_ledger_retirement_waits_for_undelivered_ring_record() {
     // ended.
     std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
     engine.record_all_leader_exit(pid, 2_500_000);
-    for offset in 0..(MAX_SCAN_PIDS as u32 - 1) {
+    for offset in 0..EXIT_ORDER_RETIRE_FLOOR as u32 {
         engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 1_000 + u64::from(offset));
     }
-    assert_eq!(engine.all_leader_exit_events.len(), MAX_SCAN_PIDS);
-    // The same-pid exec hooked BEFORE the exit sits undelivered in the
-    // session while the frame below fills past the bound.
+    assert!(engine.all_leader_exit_events.len() > EXIT_ORDER_RETIRE_FLOOR);
+    // One take left the ring that the Engine never counted; the empty
+    // read after it poses a drained ring with an undelivered take.
     let mut late = exec_record_for(pid);
     late.hook_ts_ns = 2_000_000;
     let mut session = ScriptedSession::default();
+    session.consumed = 1;
+    session.drained_at = Some(1);
     session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(late)))].into();
     engine
-        .apply_discovery_batch(
-            &mut session,
-            vec![exit_record_for(FAKE_PID_FLOOR + 200_000, 9_000)],
-            0,
-        )
-        .expect("the over-bound batch applies");
+        .apply_discovery_batch(&mut session, Vec::new(), 0)
+        .expect("the empty batch applies");
+    assert_eq!(
+        engine.exit_order_ring_proof_last,
+        ExitOrderRingProof::Undelivered {
+            consumed: 1,
+            received: 0
+        },
+        "one uncounted take refuses the proof"
+    );
     assert!(
         engine.all_leader_exit_events.contains(&(pid, 2_500_000)),
-        "the undelivered record's exit proof survives the frame's retirement",
+        "the undelivered record's exit proof survives the refused frame",
     );
-    // The late record arrives after the recycle: its waiter must read
-    // the kept proof (EndedGeneration), so the refused refresh drops
-    // honestly instead of deferring onto a "live" successor.
+    // The late record arrives after the recycle: it stages (a backlog
+    // quantum only pulls retained work, never a bare ring), the take
+    // gap persists (consumed stays one ahead of received), the entry
+    // is kept again, and the waiter's refused refresh drops against
+    // its exit proof (EndedGeneration) instead of deferring onto a
+    // "live" successor.
+    session
+        .stage_discovery(1, 0)
+        .expect("the late record stages");
     engine
         .service_backlog_quantum(&mut session)
         .expect("the backlog pass pulls the late record");
+    assert_eq!(
+        engine.exit_order_ring_proof_last,
+        ExitOrderRingProof::Undelivered {
+            consumed: 2,
+            received: 1
+        },
+        "the gap persists through the backlog pull"
+    );
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 2_500_000)),
+        "the undelivered record's exit proof survives the backlog frame",
+    );
+    assert_eq!(
+        engine.exit_order_ring_proof_tally.undelivered, 2,
+        "both frame starts refuse as Undelivered"
+    );
+    // The ledger consult, driven directly: dispatch would call this for
+    // the unmatched late exec (the pressure divert it may take instead
+    // is orthogonal to the proof). The waiter hook predates the kept
+    // exit, so the refusal drops against the proof (EndedGeneration).
+    drive_waiter_refusal(&mut engine, pid, 2_000_000);
     assert_eq!(
         r2_refusal(&engine, false),
         R2Refusal {
@@ -64651,61 +64740,542 @@ fn order_ledger_unproven_feed_files_one_honest_overflow() {
     );
 }
 
-/// L2 stub: an empty read followed by one more delivered dequeue mints
-/// no proof (`ConsumedSinceDrain`) and retires nothing. Real test lands
-/// with the ring-proof API.
+/// L2: an empty read followed by one more delivered dequeue mints
+/// no proof (`ConsumedSinceDrain`) and retires nothing: the drain
+/// stamp is stale, so the ring may hold an older-hook record behind
+/// the delivered one.
 #[test]
 fn order_ledger_ring_proof_refuses_when_dequeue_follows_the_empty_read() {
-    panic!("needs DiscoveryRingProof: fails until the ring-proof API lands");
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    engine.frame_work_budget_ns = u64::MAX;
+    for offset in 0..=EXIT_ORDER_RETIRE_FLOOR as u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 1_000 + u64::from(offset));
+    }
+    let floor_len = engine.all_leader_exit_events.len();
+    assert!(floor_len > EXIT_ORDER_RETIRE_FLOOR);
+    let mut session = ScriptedSession::default();
+    session.dequeues = [
+        Ok(Some(crate::events::DiscoveryItem::Record(exec_record_for(
+            FAKE_PID_FLOOR + 10_000,
+        )))),
+        Ok(None),
+        Ok(Some(crate::events::DiscoveryItem::Record(exec_record_for(
+            FAKE_PID_FLOOR + 10_001,
+        )))),
+    ]
+    .into();
+    // Hand pulls: the middle empty read stamps the drain, and the
+    // third pull delivers past it.
+    let mut pulled = Vec::new();
+    match session.discovery_dequeue().expect("first pull") {
+        Some(crate::events::DiscoveryItem::Record(record)) => pulled.push(record),
+        _ => panic!("the first pull delivers"),
+    }
+    assert!(
+        session.discovery_dequeue().expect("empty read").is_none(),
+        "the middle pull reads empty"
+    );
+    match session.discovery_dequeue().expect("third pull") {
+        Some(crate::events::DiscoveryItem::Record(record)) => pulled.push(record),
+        _ => panic!("the third pull delivers past the stamp"),
+    }
+    // The middle pull was the empty read: drained_at trails consumed.
+    assert_eq!(session.drained_at, Some(1));
+    assert_eq!(session.consumed, 2);
+    engine
+        .apply_discovery_batch(&mut session, pulled, 0)
+        .expect("the batch applies");
+    assert_eq!(
+        engine.exit_order_ring_proof_last,
+        ExitOrderRingProof::ConsumedSinceDrain,
+        "a dequeue past the empty read refuses the proof"
+    );
+    assert_eq!(
+        engine.all_leader_exit_events.len(),
+        floor_len,
+        "a refused proof retires nothing"
+    );
+    assert_eq!(engine.exit_order_ring_proof_tally.consumed_since_drain, 1);
 }
 
-/// L3 stub: an older-hook record sitting in the staged FIFO mints no
-/// proof (`Staged`); the entry is kept and the record later gets its
-/// exit proof. Real test lands with the ring-proof API.
+/// L3: an older-hook record sitting in the staged FIFO mints no proof
+/// (`Staged`, ahead of the `Undelivered` its uncharged take also
+/// implies); the entry is kept, and the record later gets its exit
+/// proof once staged and delivered.
 #[test]
 fn order_ledger_ring_proof_refuses_with_a_staged_record() {
-    panic!("needs DiscoveryRingProof: fails until the ring-proof API lands");
+    let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
+    engine.frame_work_budget_ns = u64::MAX;
+    let pid = FAKE_PID_FLOOR + 500_000;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    engine.record_all_leader_exit(pid, 2_500_000);
+    for offset in 0..EXIT_ORDER_RETIRE_FLOOR as u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 1_000 + u64::from(offset));
+    }
+    assert!(engine.all_leader_exit_events.len() > EXIT_ORDER_RETIRE_FLOOR);
+    let mut staged_exec = exec_record_for(pid);
+    staged_exec.hook_ts_ns = 2_000_000;
+    let mut session = ScriptedSession::default();
+    session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(staged_exec)))].into();
+    session.stage_discovery(1, 0).expect("one record stages");
+    // The ring drained after the take (a legitimate drained-then-
+    // staged state): only the staged FIFO blocks the proof.
+    session.drained_at = Some(session.consumed);
+    engine
+        .apply_discovery_batch(&mut session, Vec::new(), 0)
+        .expect("the empty batch applies");
+    assert_eq!(
+        engine.exit_order_ring_proof_last,
+        ExitOrderRingProof::Staged,
+        "a staged record refuses the proof as Staged, not Undelivered"
+    );
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 2_500_000)),
+        "the staged record's exit proof survives the refused frame",
+    );
+    // The staged record delivers in the next frame: the proof mints,
+    // the frame vector fences its pid, and the waiter reads its exit
+    // proof (EndedGeneration).
+    let staged_item = session
+        .discovery_dequeue()
+        .expect("staged pop")
+        .expect("staged item");
+    let staged_record = match staged_item {
+        crate::events::DiscoveryItem::Record(record) => record,
+        _ => panic!("the staged pop delivers the exec"),
+    };
+    engine
+        .apply_discovery_batch(&mut session, vec![staged_record], 0)
+        .expect("the staged batch applies");
+    assert_eq!(
+        engine.exit_order_ring_proof_last,
+        ExitOrderRingProof::Proven,
+        "the delivered staged record proves the frame"
+    );
+    assert_eq!(engine.exit_order_ring_proof_tally.staged, 1);
+    assert_eq!(engine.exit_order_ring_proof_tally.proven, 1);
+    assert_eq!(
+        engine.all_leader_exit_events.len(),
+        1,
+        "only the fenced pid survives the proven retire"
+    );
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 2_500_000)),
+        "the staged record's exit proof survives its own retire",
+    );
+    // The ledger consult, driven directly (see L1): the waiter hook
+    // predates the kept exit, so the refusal drops (EndedGeneration).
+    drive_waiter_refusal(&mut engine, pid, 2_000_000);
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        },
+        "the staged record's refused refresh drops against its exit proof",
+    );
 }
 
-/// L4 stub: no DISCOVERY consumer mints no proof (`NoConsumer`) and no
-/// empty read mints none either (`NeverDrained`); nothing retires.
-/// Real test lands with the ring-proof API.
+/// L4: no DISCOVERY consumer mints no proof (`NoConsumer`), and a
+/// first pull that never observes an empty read mints none either
+/// (`NeverDrained`); nothing retires in either case.
 #[test]
 fn order_ledger_ring_proof_refuses_without_a_drained_consumer() {
-    panic!("needs DiscoveryRingProof: fails until the ring-proof API lands");
+    // No consumer: the override poses a session whose consumer was
+    // never created.
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    engine.frame_work_budget_ns = u64::MAX;
+    for offset in 0..=EXIT_ORDER_RETIRE_FLOOR as u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 1_000 + u64::from(offset));
+    }
+    let floor_len = engine.all_leader_exit_events.len();
+    let mut session = ScriptedSession::default();
+    session.discovery_consumer_absent = true;
+    engine
+        .apply_discovery_batch(&mut session, Vec::new(), 0)
+        .expect("the empty batch applies");
+    assert_eq!(
+        engine.exit_order_ring_proof_last,
+        ExitOrderRingProof::NoConsumer,
+        "no consumer refuses the proof"
+    );
+    assert_eq!(
+        engine.all_leader_exit_events.len(),
+        floor_len,
+        "a refused proof retires nothing"
+    );
+    assert_eq!(
+        engine.exit_order_ring_proof_tally.no_consumer, 1,
+        "the mint ran and refused"
+    );
+
+    // Never drained: a staged backlog fills the whole quantum, so no
+    // read observes the ring empty; consumed still equals received.
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    engine.frame_work_budget_ns = u64::MAX;
+    for offset in 0..=EXIT_ORDER_RETIRE_FLOOR as u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 1_000 + u64::from(offset));
+    }
+    let floor_len = engine.all_leader_exit_events.len();
+    let mut session = ScriptedSession::default();
+    session.dequeues = (0..LIVE_DISCOVERY_DRAIN_QUANTUM as u32)
+        .map(|offset| {
+            Ok(Some(crate::events::DiscoveryItem::Record(exec_record_for(
+                FAKE_PID_FLOOR + 20_000 + offset,
+            ))))
+        })
+        .collect();
+    session
+        .stage_discovery(LIVE_DISCOVERY_DRAIN_QUANTUM, 0)
+        .expect("a full quantum stages");
+    engine
+        .service_backlog_quantum(&mut session)
+        .expect("the full-quantum pull applies");
+    assert_eq!(
+        engine.exit_order_ring_proof_last,
+        ExitOrderRingProof::NeverDrained,
+        "a pull that never reads empty refuses the proof"
+    );
+    assert_eq!(
+        engine.all_leader_exit_events.len(),
+        floor_len,
+        "a refused proof retires nothing"
+    );
+    assert_eq!(
+        engine.exit_order_ring_proof_tally.never_drained, 1,
+        "the mint ran and refused"
+    );
 }
 
-/// L6 stub: at site A the frame's own just-received vector holds an
-/// older-hook record for a ledger pid; the entry survives the retire
-/// and the record is judged `EndedGeneration`. Real test lands with
-/// the ring-proof API.
+/// L6: at site A the proof holds while the frame's own
+/// just-received vector holds an older-hook record for a ledger pid:
+/// the entry survives the retire (the fence), settled siblings retire,
+/// and the record is judged `EndedGeneration`.
 #[test]
 fn order_ledger_frame_retire_keeps_frame_vector_proof() {
-    panic!("needs retire_exit_order_at_ring_proof: fails until the retire sites land");
+    let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
+    engine.frame_work_budget_ns = u64::MAX;
+    let pid = FAKE_PID_FLOOR + 500_000;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    engine.record_all_leader_exit(pid, 2_500_000);
+    for offset in 0..EXIT_ORDER_RETIRE_FLOOR as u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 1_000 + u64::from(offset));
+    }
+    assert!(engine.all_leader_exit_events.len() > EXIT_ORDER_RETIRE_FLOOR);
+    let mut older = exec_record_for(pid);
+    older.hook_ts_ns = 2_000_000;
+    let mut session = ScriptedSession::default();
+    session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(older)))].into();
+    let (pulled, malformed) = pull_scripted_records(&mut session);
+    assert_eq!(pulled.len(), 1);
+    engine
+        .apply_discovery_batch(&mut session, pulled, malformed)
+        .expect("the fenced batch applies");
+    assert_eq!(
+        engine.exit_order_ring_proof_last,
+        ExitOrderRingProof::Proven,
+        "the drained frame proves"
+    );
+    assert_eq!(
+        engine.exit_order_ring_proof_tally.proven, 1,
+        "the fenced frame mints exactly once"
+    );
+    assert_eq!(
+        engine.all_leader_exit_events.len(),
+        1,
+        "only the fenced pid survives the proven retire"
+    );
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 2_500_000)),
+        "the frame vector fences its pid across the retire",
+    );
+    // The ledger consult, driven directly (see L1): the waiter hook
+    // predates the kept exit, so the refusal drops (EndedGeneration).
+    drive_waiter_refusal(&mut engine, pid, 2_000_000);
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        },
+        "the fenced record is judged EndedGeneration",
+    );
 }
 
-/// L7 stub: L6 through `service_backlog_quantum_inner`, both with a
-/// fresh pull and with the pending-drain arm. Real test lands with the
-/// ring-proof API.
+/// L7: L6 through the backlog quantum, both with a fresh pull and with
+/// the pending-drain arm: the frame vector fences its pid in each.
 #[test]
 fn order_ledger_backlog_retire_keeps_frame_vector_proof() {
-    panic!("needs retire_exit_order_at_ring_proof: fails until the retire sites land");
+    // Fresh pull: the record stages, then the quantum pulls the
+    // staged transfer plus fresh room (a backlog quantum only pulls
+    // retained work, never a bare ring).
+    let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
+    engine.frame_work_budget_ns = u64::MAX;
+    let pid = FAKE_PID_FLOOR + 500_000;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    engine.record_all_leader_exit(pid, 2_500_000);
+    for offset in 0..EXIT_ORDER_RETIRE_FLOOR as u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 1_000 + u64::from(offset));
+    }
+    let mut older = exec_record_for(pid);
+    older.hook_ts_ns = 2_000_000;
+    let mut session = ScriptedSession::default();
+    session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(older)))].into();
+    session
+        .stage_discovery(1, 0)
+        .expect("the older-hook record stages");
+    engine
+        .service_backlog_quantum(&mut session)
+        .expect("the fresh pull applies");
+    assert_eq!(
+        engine.exit_order_ring_proof_last,
+        ExitOrderRingProof::Proven,
+        "the drained fresh pull proves"
+    );
+    assert_eq!(
+        engine.all_leader_exit_events.len(),
+        1,
+        "only the fenced pid survives the proven retire"
+    );
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 2_500_000)),
+        "the fresh pull fences its pid across the retire",
+    );
+    assert_eq!(
+        engine.exit_order_ring_proof_tally.proven, 1,
+        "the fresh pull mints exactly once"
+    );
+    // The ledger consult, driven directly (see L1).
+    drive_waiter_refusal(&mut engine, pid, 2_000_000);
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        },
+        "the fresh-pulled record is judged EndedGeneration",
+    );
+
+    // Pending-drain arm: the record waits in the pending queue (charged
+    // by its original batch, like a real replay); the quantum serves no
+    // session reads, so the posed drained state stands. The queue holds
+    // 257 records so one still-parked record names a second ledger pid
+    // at retire time: the pending-container leg of the predicate must
+    // keep it (R8), while the frame vector fences the taken pid.
+    let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
+    engine.frame_work_budget_ns = u64::MAX;
+    let pid = FAKE_PID_FLOOR + 500_000;
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    engine.record_all_leader_exit(pid, 2_500_000);
+    let qpid = FAKE_PID_FLOOR + 500_001;
+    engine.record_all_leader_exit(qpid, 2_600_000);
+    for offset in 0..EXIT_ORDER_RETIRE_FLOOR as u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 1_000 + u64::from(offset));
+    }
+    let mut older = exec_record_for(pid);
+    older.hook_ts_ns = 2_000_000;
+    engine
+        .pending_discovery_records
+        .push(QueuedDiscoveryRecord {
+            record: older,
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        });
+    // Filler exits for fresh pids: dispatched without refresh requests
+    // (no R2 pollution), pinning no ledger entry while taken.
+    for offset in 0..255u32 {
+        let fpid = FAKE_PID_FLOOR + 700_000 + offset;
+        engine
+            .pending_discovery_records
+            .push(QueuedDiscoveryRecord {
+                record: exit_record_for(fpid, 3_000_000 + u64::from(offset)),
+                terminal_owner: None,
+                terminal_exports: Vec::new(),
+            });
+    }
+    engine
+        .pending_discovery_records
+        .push(QueuedDiscoveryRecord {
+            record: exit_record_for(qpid, 2_600_000),
+            terminal_owner: None,
+            terminal_exports: Vec::new(),
+        });
+    assert_eq!(engine.pending_discovery_records.len(), 257);
+    engine.charge_discovery_drain(257, 0);
+    let mut session = ScriptedSession::default();
+    session.consumed = 257;
+    session.drained_at = Some(257);
+    engine
+        .service_backlog_quantum(&mut session)
+        .expect("the pending drain applies");
+    assert_eq!(
+        engine.exit_order_ring_proof_last,
+        ExitOrderRingProof::Proven,
+        "the drained pending arm proves"
+    );
+    // P fenced in-hand, Q kept by the pending scan, the 256 ledger
+    // fillers evicted, then the 255 taken filler exits redispatched.
+    assert_eq!(
+        engine.all_leader_exit_events.len(),
+        257,
+        "the in-hand fence and the pending scan keep exactly their pids"
+    );
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 2_500_000)),
+        "the pending drain fences its pid across the retire",
+    );
+    assert!(
+        engine.all_leader_exit_events.contains(&(qpid, 2_600_000)),
+        "the pending scan keeps the still-parked pid",
+    );
+    assert_eq!(
+        engine.exit_order_ring_proof_tally.proven, 1,
+        "the pending drain mints exactly once"
+    );
+    // The ledger consult, driven directly (see L1).
+    drive_waiter_refusal(&mut engine, pid, 2_000_000);
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        },
+        "the pending-drained record is judged EndedGeneration",
+    );
 }
 
-/// L8 stub (site A): 3 x 1,024 distinct settled exits in batches of
-/// 256 with a proof each frame file zero overflow rows, tally
-/// `Proven > 0`, and never hold above 1,024 entries. Real test lands
-/// with the ring-proof API.
+/// L8 (site A): 3 x 1,024 distinct settled exits in batches of 256
+/// with a proof each frame file zero overflow rows, tally every proof,
+/// and never hold above the steady-state peak. The exact proven count
+/// and the peak kill the floor mutants (R12).
 #[test]
 fn order_ledger_proven_frames_never_file_false_partial() {
-    panic!("needs ExitOrderRingProof tally: fails until the ring-proof API lands");
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    engine.frame_work_budget_ns = u64::MAX;
+    let mut session = ScriptedSession::default();
+    let mut peak = 0usize;
+    for frame in 0..12u32 {
+        session.dequeues = (0..256u32)
+            .map(|offset| {
+                let pid = FAKE_PID_FLOOR + frame * 256 + offset;
+                Ok(Some(crate::events::DiscoveryItem::Record(exit_record_for(
+                    pid,
+                    1_000_000 + u64::from(frame * 256 + offset),
+                ))))
+            })
+            .collect();
+        let (pulled, malformed) = pull_scripted_records(&mut session);
+        assert_eq!(pulled.len(), 256);
+        engine
+            .apply_discovery_batch(&mut session, pulled, malformed)
+            .expect("the proven batch applies");
+        peak = peak.max(engine.all_leader_exit_events.len());
+    }
+    let overflows: Vec<_> = engine
+        .counters
+        .object_skips
+        .iter()
+        .filter(|skip| skip.reason.contains("exit-order ledger overflowed"))
+        .collect();
+    assert!(
+        overflows.is_empty(),
+        "proven frames file no overflow: {overflows:?}"
+    );
+    assert!(
+        !engine.exit_order_overflow,
+        "the overflow latch never trips"
+    );
+    // Eleven frames mint (the first runs below the floor); the exact
+    // count kills the off-by-one floor mutant, and the peak kills a
+    // floor raised to the bound.
+    assert_eq!(engine.exit_order_ring_proof_tally.proven, 11);
+    assert_eq!(
+        engine.all_leader_exit_events.len(),
+        256,
+        "the steady state holds one batch"
+    );
+    assert!(
+        peak <= 256,
+        "the ledger never exceeds one batch: peak {peak}"
+    );
 }
 
-/// L8 stub (site B): the L8 feed through the backlog quantum. Real
-/// test lands with the ring-proof API.
+/// L8 (site B): the L8 feed through the backlog quantum. Each batch
+/// stages 255 records, then the quantum pulls the staged transfers
+/// plus fresh room: its 256th dequeue is the terminating empty read.
+/// A backlog quantum only pulls retained work, never a bare ring; and
+/// a full 256-Some quantum never observes emptiness (I2(b)) — that
+/// saturated shape is L9's honest-overflow territory, not this twin's.
+/// A 255-batch sits below the 256 floor, so the ledger retires every
+/// other frame (510, 255, 510, ...): five proofs, peak 510, final 510.
+/// A floor raised to the bound mints nothing and overflows instead.
 #[test]
 fn order_ledger_proven_backlog_never_files_false_partial() {
-    panic!("needs ExitOrderRingProof tally: fails until the ring-proof API lands");
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    engine.frame_work_budget_ns = u64::MAX;
+    let mut session = ScriptedSession::default();
+    let mut peak = 0usize;
+    for frame in 0..12u32 {
+        session.dequeues = (0..255u32)
+            .map(|offset| {
+                let pid = FAKE_PID_FLOOR + frame * 255 + offset;
+                Ok(Some(crate::events::DiscoveryItem::Record(exit_record_for(
+                    pid,
+                    1_000_000 + u64::from(frame * 255 + offset),
+                ))))
+            })
+            .collect();
+        session.stage_discovery(255, 0).expect("the batch stages");
+        engine
+            .service_backlog_quantum(&mut session)
+            .expect("the proven quantum applies");
+        peak = peak.max(engine.all_leader_exit_events.len());
+    }
+    let overflows: Vec<_> = engine
+        .counters
+        .object_skips
+        .iter()
+        .filter(|skip| skip.reason.contains("exit-order ledger overflowed"))
+        .collect();
+    assert!(
+        overflows.is_empty(),
+        "proven quanta file no overflow: {overflows:?}"
+    );
+    assert!(
+        !engine.exit_order_overflow,
+        "the overflow latch never trips"
+    );
+    assert_eq!(engine.exit_order_ring_proof_tally.proven, 5);
+    assert_eq!(
+        engine.all_leader_exit_events.len(),
+        510,
+        "the steady state holds two batches"
+    );
+    assert!(
+        peak <= 510,
+        "the ledger never exceeds two batches: peak {peak}"
+    );
 }
 
 fn polling_engine_with_full_exec_queue(

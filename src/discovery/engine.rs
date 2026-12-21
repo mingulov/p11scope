@@ -1314,10 +1314,12 @@ pub struct Engine {
     exit_order_overflow: bool,
     /// In-hand pins for the order ledger: refcounts by (dispatch
     /// depth, pid) over the transient record vectors no container scan
-    /// can see (the dispatch call's entry snapshot, preseed slices,
-    /// retain/install vectors, diverted slices). Retirement keeps an
-    /// entry while its pid is pinned here or named by a record parked
-    /// in `pending_discovery_records` or `terminal_batch`; views, queue
+    /// can see (the retiring frame's own just-received vector, dispatch
+    /// entry snapshots, preseed slices, retain/install vectors,
+    /// diverted slices). Retirement runs only at a frame start behind
+    /// a ring-drain proof and keeps an entry while its pid is pinned
+    /// here or named by a record parked in
+    /// `pending_discovery_records` or `terminal_batch`; views, queue
     /// slots and /proc liveness pin nothing (no native probes). Each
     /// dispatch frame pins at its own depth and the outer wrapper
     /// drains the frame's depth on every return (Ok or Err), so nested
@@ -1328,6 +1330,18 @@ pub struct Engine {
     exit_order_pin_counts: BTreeMap<(u32, u32), usize>,
     /// Current dispatch nesting depth for [`Self::exit_order_pin_counts`].
     exit_order_pin_depth: u32,
+    /// DISCOVERY items that entered the Engine, records plus malformed,
+    /// advanced only in `charge_discovery_drain`: the single intake
+    /// point every session take (delivered or dropped) reaches. The
+    /// ring-drain proof compares it against the session's consumed
+    /// count; any take the Engine never counted fails the proof
+    /// instead of retiring early.
+    discovery_received: u64,
+    /// The last ring-drain proof outcome, kept for typed tests: the
+    /// refusal variant names exactly which clause failed.
+    exit_order_ring_proof_last: ExitOrderRingProof,
+    /// Per-variant tally of ring-drain proof outcomes.
+    exit_order_ring_proof_tally: ExitOrderRingProofTally,
     /// Extensive-mode executable dependency hints (6.14 Option B):
     /// capture-local exe stash, scan-learned paths, and hint counts.
     /// Disabled unless the operator armed `--track-short-lived`.
@@ -3585,6 +3599,11 @@ struct RequiredTarget {
 /// shares this bound (kept at 1024 with the raise).
 pub(crate) const MAX_SCAN_PIDS: usize = 1024;
 
+/// The exit-order ledger starts retiring only once it holds this many
+/// entries: a quarter of the bound, so each proof-gated sweep is
+/// amortised over at least 256 exits instead of running per frame.
+pub(crate) const EXIT_ORDER_RETIRE_FLOOR: usize = MAX_SCAN_PIDS / 4;
+
 /// The subject of a skip still unattached at capture end.
 pub(crate) const UNPAID_SKIP_SUBJECT: &str = "live export hook";
 
@@ -5357,13 +5376,11 @@ pub(crate) mod session_fixture {
         /// (`None` for never-drained, a stale value for
         /// consumed-since-drain). Default `None`, so `default()`
         /// sits at `NeverDrained`.
-        #[allow(dead_code)] // The ring-proof twins pose it from C4.
         pub(crate) drained_at: Option<u64>,
         /// Test override: pose a session whose DISCOVERY consumer was
         /// never created, so `discovery_ring_state` reports `None`
         /// (the `NoConsumer` refusal) instead of the counters above.
         /// Default false: the scripted consumer exists.
-        #[allow(dead_code)] // The ring-proof twins pose it from C4.
         pub(crate) discovery_consumer_absent: bool,
         /// Scripted pre-arm link facts (packet 6.13 residual tests): live
         /// slot links plus their attach-complete stamps. Empty unless a test

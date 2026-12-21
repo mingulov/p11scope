@@ -2597,7 +2597,6 @@ impl Session {
     /// Read-only: it never creates a reader. `None` without a consumer
     /// (never drained in this session); staged items, pushed without a
     /// ring read, still report inside `Some`.
-    #[allow(dead_code)] // The ring-proof mint calls from C4.
     pub(crate) fn discovery_ring_state(&self) -> Option<DiscoveryRingState> {
         let staged = self.discovery_staged.len();
         self.discovery_consumer

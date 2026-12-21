@@ -2381,7 +2381,9 @@ mod tests {
 }
 
 /// First-`Tgid` parse for retained-member proofs, shared with
-/// `scopekit_procfs`; acquisition stays with the callers.
+/// `scopekit_procfs`; acquisition stays with the callers. It sits after the
+/// test module so no cited line number in the caller inventories moves.
+#[allow(clippy::items_after_test_module)]
 fn tgid_from_status(status: &str) -> Option<u32> {
     scopekit_procfs::status::status_tgid(status).ok()
 }

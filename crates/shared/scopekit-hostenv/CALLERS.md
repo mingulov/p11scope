@@ -1699,18 +1699,18 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/process.rs:2254` | if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) } == 0 { | rlimit-nofile,rlimit-set | prod | PORTED (`fd::raise_nofile`, own entry point: the insane-case branch differs) |
 | `src/process.rs:2255` | Ok(limit.rlim_max.min(usize::MAX as libc::rlim_t) as usize) | rlimit-max | prod |  |
 | `src/process.rs:2257` | Ok(limit.rlim_cur.min(usize::MAX as libc::rlim_t) as usize) | rlimit-cur | prod |  |
-| `src/process.rs:3517` | rlim_cur: 0, | rlimit-cur | test |  |
-| `src/process.rs:3518` | rlim_max: 0, | rlimit-max | test |  |
-| `src/process.rs:3522` | unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, | rlimit-get,rlimit-nofile | test | TEST (stays) |
-| `src/process.rs:3525` | limit.rlim_cur | rlimit-cur | test |  |
-| `src/process.rs:3528` | let budget = raise_nofile().expect("raise reports a budget"); | fd-raise | test |  |
-| `src/process.rs:3534` | budget >= RESERVED_FDS, | fd-reserved-test | test |  |
+| `src/process.rs:3514` | rlim_cur: 0, | rlimit-cur | test |  |
+| `src/process.rs:3515` | rlim_max: 0, | rlimit-max | test |  |
+| `src/process.rs:3519` | unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, | rlimit-get,rlimit-nofile | test | TEST (stays) |
+| `src/process.rs:3522` | limit.rlim_cur | rlimit-cur | test |  |
+| `src/process.rs:3525` | let budget = raise_nofile().expect("raise reports a budget"); | fd-raise | test |  |
+| `src/process.rs:3531` | budget >= RESERVED_FDS, | fd-reserved-test | test |  |
 | `src/process/view_filesystem.rs:809` | crate::caps::note_lacking(&crate::caps::TARGET_READ_BITS); | cap-note-lacking,cap-target-bits,caps-path | prod | STAYS (app glue) |
-| `src/process/view_filesystem.rs:1587` | Some(libc::EMFILE) | fd-emfile | test |  |
-| `src/process/view_filesystem.rs:1634` | crate::test_support::isolation::FdLimitGuard::current().rlim_cur | rlimit-cur | test |  |
-| `src/process/view_filesystem.rs:1645` | assert_eq!(error.raw_os_error(), Some(libc::EMFILE)); | fd-emfile | test |  |
-| `src/process/view_filesystem.rs:1658` | Some(libc::EMFILE) | fd-emfile | test |  |
-| `src/process/view_filesystem.rs:1679` | refusal.contains(&io::Error::from_raw_os_error(libc::EMFILE).to_string()), | fd-emfile | test |  |
+| `src/process/view_filesystem.rs:1584` | Some(libc::EMFILE) | fd-emfile | test |  |
+| `src/process/view_filesystem.rs:1631` | crate::test_support::isolation::FdLimitGuard::current().rlim_cur | rlimit-cur | test |  |
+| `src/process/view_filesystem.rs:1642` | assert_eq!(error.raw_os_error(), Some(libc::EMFILE)); | fd-emfile | test |  |
+| `src/process/view_filesystem.rs:1655` | Some(libc::EMFILE) | fd-emfile | test |  |
+| `src/process/view_filesystem.rs:1676` | refusal.contains(&io::Error::from_raw_os_error(libc::EMFILE).to_string()), | fd-emfile | test |  |
 | `src/process_access.rs:22` | pub(crate) const CHECK_NAME: &str = "process access"; | label-check-name | prod | STAYS (policy + text) |
 | `src/process_access.rs:24` | pub(crate) const SAMPLE_ATTEMPTS: usize = 32; | label-sample-n | prod | STAYS (policy + text) |
 | `src/process_access.rs:28` | pub(crate) const SAMPLE_CANDIDATES: usize = 64; | label-cand-n | prod | STAYS (policy + text) |

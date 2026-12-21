@@ -50,7 +50,7 @@ LOAD_FIELDS = frozenset(('record', 'pid', 'root', 'btf_resolved', 'btf_fd', 'btf
                          'loaded', 'errno', 'stats_present', 'processed', 'limit', 'auxiliary'))
 HEADER_FIELDS = frozenset(('record', 'contract', 'candidate', 'kernel', 'variant',
                            'executable_sha256', 'probe_sha256'))
-# Exact source forms: crates/bpf-multi counting_insns, and pinned Aya
+# Exact source forms: crates/shared/scopekit-uprobe-multi counting_insns, and pinned Aya
 # sys/bpf.rs + sys/feature_probe.rs. Only the referenced map FD is relocatable.
 # (name, program type, attach type, instruction bytes, map-FD byte offset, value size)
 AUXILIARIES = {

@@ -53,8 +53,10 @@ LIST_PATHS = frozenset({
     "crates/shared/scopekit-heldfile/tests/scan_safe_open.py",
     "crates/shared/scopekit-identity/scripts/check-callers.py",
     "crates/shared/scopekit-procfs/scripts/mutation-sweep.py",
+    "crates/shared/scopekit-hostenv/scripts/callers_scan.py",
 })
 PROSE_PATHS = frozenset({
+    "scripts/measure-verifier-headroom.py",
     "third-party/README.md",
     "architecture/reports/curated-clippy-counts.md",
     "architecture/reports/tail-list.md",

@@ -1,0 +1,454 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+
+use super::*;
+
+impl JournalAdapter {
+    /// Record one image taint irreversibly (provenance plus the
+    /// mark), without dropping anything: returns whether the mark
+    /// is new. A later seal already refuses the image once the mark
+    /// lands; entry removal follows through a bounded drain. The
+    /// synchronous [`Self::taint_image`] below marks then drains
+    /// inline for its existing callers. `evidence` is `Some` wiped
+    /// ordinal for contradictions on void-released invocations and
+    /// `None` for unknown effects (unfenced: only the expiry
+    /// sweep's finalization removes it); re-taints combine
+    /// (unfenced sticks, ordinals take the maximum).
+    pub(in crate::semantics_objects::journal) fn taint_image_mark(
+        &mut self,
+        image: (u64, u64),
+        cause: TaintCause,
+        evidence: Option<u64>,
+    ) -> bool {
+        self.contradictions.note(cause);
+        if cause == TaintCause::OtherCallerRefused {
+            // A shed-taint is lift-eligible only when it lands on a
+            // never-tainted image: a shed after a contradiction must
+            // not gain eligibility. Past the provenance cap the taint
+            // lands but never lifts (fail closed).
+            if self.is_tainted(image) {
+                self.note_image_taint_at(image, evidence, Some(cause));
+                return false;
+            }
+            if self.shed_only_taints.len() < self.limits.image_sightings {
+                self.shed_only_taints.insert(image);
+            }
+        } else {
+            // Any non-shed taint promotes to permanent, including a
+            // re-taint of a shed-tainted image still inside its grace.
+            self.shed_only_taints.remove(&image);
+            if self.is_tainted(image) {
+                self.note_image_taint_at(image, evidence, Some(cause));
+                return false;
+            }
+        }
+        self.note_image_taint_at(image, evidence, Some(cause));
+        true
+    }
+
+    /// Taint one image for unknown effects (permanent until the TTL
+    /// quarantine expires: swept after 16 passes, re-tainted on
+    /// arrival). Callers evidencing explicitly voided history (a
+    /// contradiction on a void-released invocation) use
+    /// [`Self::taint_image_at`].
+    pub(in crate::semantics_objects::journal) fn taint_image(
+        &mut self,
+        image: (u64, u64),
+        cause: TaintCause,
+    ) {
+        self.taint_image_at(image, cause, None);
+    }
+
+    /// Taint one image: `Some` wiped ordinal for contradictions on
+    /// void-released invocations (lifts once fenced), `None` for
+    /// unknown effects (unfenced: removed only by expiry-sweep
+    /// finalization).
+    pub(in crate::semantics_objects::journal) fn taint_image_at(
+        &mut self,
+        image: (u64, u64),
+        cause: TaintCause,
+        evidence: Option<u64>,
+    ) {
+        if !self.taint_image_mark(image, cause, evidence) {
+            return;
+        }
+        self.taint_image_drain(image);
+    }
+
+    /// Evidence for a contradiction on one native invocation: the
+    /// wiped ordinal when the latest void released it (re-presented
+    /// voided history evidences the explicitly voided window),
+    /// `None` (unfenced) otherwise. Budget-trip callers
+    /// (FloorExhausted, RefusedOverflow) fall back to the trip
+    /// ordinal, so pressure evidences its window and a void past it
+    /// lifts the taint; genuine contradictions keep `None`.
+    pub(in crate::semantics_objects::journal) fn contradiction_evidence(
+        &self,
+        native: JournalNativeKey,
+    ) -> Option<u64> {
+        self.void_wiped.get(&native).copied()
+    }
+
+    /// Drop one tainted image's staged rows (the synchronous drain for
+    /// [`Self::taint_image_at`]).
+    pub(in crate::semantics_objects::journal) fn taint_image_drain(&mut self, image: (u64, u64)) {
+        #[cfg(test)]
+        self.note_seal_apply_visits(self.open.len());
+        // Opens dropped by this taint leave their terminals
+        // expected-absent: record their keys so the unmatched
+        // terminals do not promote a shed-taint to permanent. The
+        // stored function lets a later lift purge state-changing
+        // absences (their terminals must still taint).
+        let dropped_keys: Vec<(JournalNativeKey, u32)> = self
+            .open
+            .iter()
+            .filter(|(_, entry)| entry.image == image)
+            .map(|(key, entry)| (*key, entry.function))
+            .collect();
+        #[cfg(test)]
+        self.note_seal_apply_visits(dropped_keys.len());
+        for (key, function) in dropped_keys {
+            self.note_derived_absence(image, key, function);
+        }
+        self.remove_open_where(|_, entry| entry.image == image);
+        #[cfg(test)]
+        self.note_seal_apply_visits(self.refused.len().saturating_mul(2));
+        let dropped: Vec<RefusedBegin> = self
+            .refused
+            .iter()
+            .filter(|refused| refused.image == image)
+            .copied()
+            .collect();
+        self.refused.edit().retain(|refused| refused.image != image);
+        #[cfg(test)]
+        self.note_seal_apply_visits(dropped.len());
+        for refused in &dropped {
+            self.retained_refused_dec(refused);
+        }
+    }
+
+    /// Lift a shed-taint for an image that bound within grace (JK-19b):
+    /// its pre-bind sheds were sighted below any future birth cut and
+    /// stay first-observed / not attributed, while post-bind history
+    /// births normally above them. Only the finalizer calls this, and
+    /// only for images it recorded as freshly shed-tainted; taint
+    /// overflow states never lift (fail closed). Only shed-only
+    /// provenance lifts: a contradiction before or during grace made
+    /// the taint permanent, and an old finalizer entry must not
+    /// override that. Past the lifted cap the taint stays too (fail
+    /// closed). A lifted image is recorded for the Exec-to-attach
+    /// birth fallback.
+    pub(crate) fn untaint_shed_image(&mut self, image: (u64, u64)) {
+        if *self.taint_overflow || !self.tainted_images.contains(&image) {
+            return;
+        }
+        if !self.shed_only_taints.contains(&image) {
+            return;
+        }
+        if !self.lifted_images.contains(&image)
+            && self.lifted_images.len() >= self.limits.image_sightings
+        {
+            return;
+        }
+        self.tainted_images.edit().remove(&image);
+        self.taint_evidence.edit().remove(&image);
+        self.shed_only_taints.remove(&image);
+        self.lifted_images.insert(image);
+        // The lift keeps neutral absences but purges state-changing
+        // ones: a destroy that outlived the taint is unattributed
+        // state change, so its terminal must still taint (fail
+        // closed) instead of riding the lift into a clean image.
+        self.derived_absent.retain(|(absent_image, _), function| {
+            *absent_image != image || disposes_unclaimable_original(*function)
+        });
+        self.claims_prune_dirty = true;
+    }
+
+    /// Whether this image's shed-taint lifted on timely binding, so a
+    /// novelty-broken Exec birth may fall back to attach-observed
+    /// above its unattributed pre-bind sheds. Only `untaint_shed_image`
+    /// grants this; voids, absences and contradiction taints never do.
+    pub(crate) fn shed_taint_lifted(&self, image: (u64, u64)) -> bool {
+        self.lifted_images.contains(&image)
+    }
+
+    /// Record one (image, key) whose terminal is expected-absent
+    /// because the journal deliberately released its BEGIN (a taint
+    /// refusal/drop, an unclaimable-original disposal, or a void
+    /// wipe), with the released call's function ordinal. The arrival
+    /// gate checks a descriptor-bearing END's carried function against
+    /// it (mismatch taints with EndBeginMismatch); descriptor-less
+    /// terminals dispose. The lift purge also keys on function.
+    /// Capped at the open-table bound; past the cap the key is not
+    /// recorded and its terminal promotes (fail closed).
+    pub(in crate::semantics_objects::journal) fn note_derived_absence(
+        &mut self,
+        image: (u64, u64),
+        key: JournalNativeKey,
+        function: u32,
+    ) {
+        if self.derived_absent.len() < self.limits.open_calls {
+            self.derived_absent.insert((image, key), function);
+        }
+    }
+
+    /// Consume one expected-absent terminal: the released call's
+    /// function when this image's key was recorded derived-absent.
+    /// A second terminal for one key finds nothing and promotes
+    /// (genuinely duplicative).
+    pub(in crate::semantics_objects::journal) fn take_derived_absence(
+        &mut self,
+        image: (u64, u64),
+        key: JournalNativeKey,
+    ) -> Option<u32> {
+        self.derived_absent.remove(&(image, key))
+    }
+
+    /// Refuse an image S1 proved to be another caller's (its calls shed
+    /// unrouted while every bound key has a different image): its staged
+    /// entries drop, its later records refuse, and a later birth or
+    /// attestation for it refuses as tainted, so it never enters Joint
+    /// with a hole. An image the journal already keys is left alone (fail
+    /// closed: its staging keeps holding the seal). Returns whether the
+    /// image is refused.
+    pub(crate) fn refuse_other_caller_image(&mut self, image: (u64, u64)) -> bool {
+        if self.image_keys.contains_key(&image) {
+            return false;
+        }
+        // Shed history is observed-but-unattributed
+        // (attach-observed-like), so a void fencing it lifts the
+        // quarantine for fresh births above; timely binding still
+        // lifts through `untaint_shed_image`.
+        let evidence = self.consumed_through;
+        self.taint_image_at(image, TaintCause::OtherCallerRefused, Some(evidence));
+        true
+    }
+
+    /// Whether the journal refuses future proof for this image (tainted,
+    /// or untracked past taint saturation).
+    pub(crate) fn image_refused(&self, image: (u64, u64)) -> bool {
+        self.is_tainted(image)
+    }
+
+    /// Whether a novelty-broken birth for this image may fall back to
+    /// attach-observed for a reseed: the image is clean (never tainted)
+    /// and its pre-cut affecting history is fenced (at/below the void
+    /// watermark) or absent. Unfenced pre-cut history (no void yet)
+    /// never reseeds — the shed-then-bind refusal without a lift stays.
+    /// Untracked images never reseed.
+    pub(crate) fn novelty_broken_reseed_eligible(&self, image: (u64, u64)) -> bool {
+        if self.image_taint_blocks(image, *self.voided_through) {
+            return false;
+        }
+        let Some(sighting) = self.sightings.get(&image) else {
+            return false;
+        };
+        sighting
+            .first_affecting
+            .is_none_or(|at| at <= *self.voided_through)
+    }
+
+    /// Promote one image's taint to permanent for independent
+    /// raw/original-refusal evidence: shed-only lift eligibility is
+    /// revoked first, including for an already shed-tainted image,
+    /// then permanent evidence is recorded even when the image already
+    /// carries fenced evidence (the combine rule makes it permanent), so
+    /// no later void can lift it. Telemetry, bounds and per-key effects
+    /// match `note_image_taint_at`, which is idempotent for an image
+    /// already tainted. Every refusal path that bypasses `taint_image`
+    /// must route through this. Disposed raw content and unowned S1-only
+    /// subjects are unknown effects: the taint holds until the TTL
+    /// quarantine expires (then re-taints on arrival).
+    pub(in crate::semantics_objects::journal) fn promote_image_taint(&mut self, image: (u64, u64)) {
+        self.shed_only_taints.remove(&image);
+        self.note_image_taint_at(image, None, None);
+    }
+
+    /// Record only the irreversible image evidence. A raw batch marks
+    /// its images together, then disposes the existing bounded staging
+    /// once. Past the retention cap this publishes the refusal
+    /// (overflow latch plus dropped sighting, so seals refuse at once)
+    /// and enqueues the image's key marks for the bounded drain: no
+    /// per-key scan runs here. Re-taints combine: permanent sticks,
+    /// wiped ordinals take the maximum.
+    pub(in crate::semantics_objects::journal) fn note_image_taint_at(
+        &mut self,
+        image: (u64, u64),
+        evidence: Option<u64>,
+        cause: Option<TaintCause>,
+    ) {
+        if !self.tainted_images.contains(&image)
+            && self.tainted_images.len() >= self.limits.image_sightings
+        {
+            if !*self.taint_overflow {
+                *self.taint_overflow.edit() = true;
+                self.claims_prune_dirty = true;
+            }
+            if self.sightings.edit().remove(&image).is_some() {
+                self.claims_prune_dirty = true;
+            }
+            if self.image_keys.contains_key(&image) {
+                self.taint_overflow_pending.entry(image).or_insert(0);
+            }
+            return;
+        }
+        // TTL choke (r17): every retained taint stamps its pass (and
+        // cause when named), so the quarantine expiry covers all mint
+        // paths uniformly, restamping on every re-taint. Overflowed
+        // (unretained) images skip: no entry exists to expire (fail
+        // closed, documented residual).
+        let stamp = self.fallback_pass;
+        if let Some(previous) = self.taint_passes.insert(image, stamp) {
+            self.taint_expiry
+                .remove(&(previous.saturating_add(TAINT_TTL_PASSES), image));
+        }
+        self.taint_expiry
+            .insert((stamp.saturating_add(TAINT_TTL_PASSES), image));
+        // A restamp ends the image's place in the drain: its fresh
+        // quarantine has not expired, so it waits (still owned, its
+        // drops so far carried) and the drain serves the rest.
+        if let Some(pending) = self.sweep_pending.remove(&image) {
+            *self.sweep_carried.entry(image).or_insert(0) += pending.pruned;
+            if self
+                .sweep_purge_after
+                .is_some_and(|(purging, _)| purging == image)
+            {
+                self.sweep_purge_after = None;
+            }
+            if self.sweep_pending.is_empty() {
+                self.reset_sweep_cursors();
+            }
+        }
+        // A named cause overwrites; an unnamed restamp (promotion)
+        // drops the stored cause so the expiry row reads honest
+        // `unknown` instead of a stale earlier label.
+        if let Some(cause) = cause {
+            self.taint_causes.insert(image, cause);
+        } else {
+            self.taint_causes.remove(&image);
+        }
+        if self.tainted_images.edit().insert(image) {
+            self.claims_prune_dirty = true;
+        }
+        self.taint_evidence
+            .edit()
+            .entry(image)
+            .and_modify(|kept| {
+                *kept = match (*kept, evidence) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    _ => None,
+                }
+            })
+            .or_insert(evidence);
+    }
+
+    /// Whether the image's taint blocks proof fenced at `fence`: the
+    /// image is tainted and its evidence is permanent (unknown
+    /// effects) or sits past the fence. A taint evidencing only
+    /// fenced voided history lifts: re-presented voided records
+    /// contradict only the explicitly lost window, so a birth
+    /// at/above the fence proves independent history. Untracked
+    /// overflow images always block, as does every taint when no void
+    /// ever fenced anything.
+    /// Whether one retained taint's pass quarantine expired (r17):
+    /// missing stamp fails closed (blocks). Shed-only taints never
+    /// expire (JK-19b: shed ⟺ unrouted, so nothing routable resumes;
+    /// timely binding still lifts via the shed grace).
+    pub(in crate::semantics_objects::journal) fn taint_expired(&self, image: (u64, u64)) -> bool {
+        if self.shed_only_taints.contains(&image) {
+            return false;
+        }
+        self.taint_passes
+            .get(&image)
+            .is_some_and(|at| self.fallback_pass.saturating_sub(*at) >= TAINT_TTL_PASSES)
+    }
+
+    /// A tainted image blocks until a removal lifts it:
+    /// there is no read-time expiry unblock — an expired taint
+    /// stays blocked through discovery, drain and finalization,
+    /// and only finalization (or an unexpired lift below)
+    /// removes it. The void-fence evidence leg stays for live
+    /// taints only: per-key fences scope reads for taints the
+    /// sweep does not own and whose TTL stands, and the matching
+    /// removals agree with exactly that set.
+    pub(in crate::semantics_objects::journal) fn image_taint_blocks(
+        &self,
+        image: (u64, u64),
+        fence: u64,
+    ) -> bool {
+        if !self.tainted_images.contains(&image) {
+            return *self.taint_overflow && !self.sightings.contains_key(&image);
+        }
+        if fence == 0 {
+            return true;
+        }
+        // A sweep-owned or expired taint stays blocked until the
+        // sweep records it: both lifts refuse exactly these (lifting
+        // would steal the owed record), so the read agrees with them
+        // before the evidence leg below may clear a live taint.
+        if self.sweep_owns(image) || self.taint_expired(image) {
+            return true;
+        }
+        !self
+            .taint_evidence
+            .get(&image)
+            .is_some_and(|evidence| evidence.is_some_and(|at| at <= fence))
+    }
+
+    /// Drop a taint quarantine whose voided-history evidence the
+    /// global void fence covers, counting the lift. Idempotent.
+    /// Permanent taints never remove, and only a globally fenced
+    /// taint removes: per-key fences scope the read-only predicate
+    /// above, never removal, so one key's fence cannot lift another
+    /// key's block.
+    pub(in crate::semantics_objects::journal) fn lift_fenced_image_taint(
+        &mut self,
+        image: (u64, u64),
+    ) -> bool {
+        if !self.tainted_images.contains(&image) {
+            return false;
+        }
+        // A pending image stays blocked until its bounded sweep
+        // finishes (fix3 B2): the drain owns it, so no lift
+        // preempts the owed expiry record. An expired-but-
+        // undiscovered image likewise belongs to the sweep (D1):
+        // lifting it here would steal its owed record.
+        if self.sweep_owns(image) || self.taint_expired(image) {
+            return false;
+        }
+        let lifts = *self.voided_through > 0
+            && self
+                .taint_evidence
+                .get(&image)
+                .is_some_and(|evidence| evidence.is_some_and(|at| at <= *self.voided_through));
+        if !lifts {
+            return false;
+        }
+        self.tainted_images.edit().remove(&image);
+        self.taint_evidence.edit().remove(&image);
+        self.shed_only_taints.remove(&image);
+        self.purge_state_changing_absences(image);
+        self.reentry_taint_lifts = self.reentry_taint_lifts.saturating_add(1);
+        self.claims_prune_dirty = true;
+        true
+    }
+
+    /// Every lift to a clean image keeps only neutral absences: a
+    /// tainted image excuses any released terminal, but on a clean one
+    /// an excused ABANDON consumes blindly, so a state-changing absence
+    /// (a dropped or pre-grant-released open that outlived the taint)
+    /// must still promote instead of riding the lift.
+    pub(in crate::semantics_objects::journal) fn purge_state_changing_absences(
+        &mut self,
+        image: (u64, u64),
+    ) {
+        self.derived_absent.retain(|(absent_image, _), function| {
+            *absent_image != image || disposes_unclaimable_original(*function)
+        });
+    }
+
+    /// Whether taint-overflow key marks are still owed.
+    pub(crate) fn has_taint_overflow_pending(&self) -> bool {
+        !self.taint_overflow_pending.is_empty()
+    }
+}

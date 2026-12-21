@@ -1,0 +1,702 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/pause.rs
+//!
+//! Pause coordinator: servicing stop records.
+
+use super::*;
+
+impl PauseCoordinator {
+    pub(crate) fn service(&mut self, io: &mut impl PauseIo) -> Result<(), PauseError> {
+        if self.policy == PausePolicy::Never {
+            return Ok(());
+        }
+        let received = match self.timed_dequeue(io, None) {
+            Ok(received) => received,
+            Err(error) => return self.fail_cycle(io, error.message(), true),
+        };
+        let Some(received) = received else {
+            let ring_loss = match io.ring_loss() {
+                Ok(loss) => loss,
+                Err(error) => return self.fail_cycle(io, error, true),
+            };
+            if self.armed && ring_loss > self.ring_loss_baseline {
+                self.begin_attempt();
+                return self.fail_cycle(io, "discovery record reservation loss", false);
+            }
+            if self.armed {
+                let authorization = match io.authorization() {
+                    Ok(authorization) => authorization,
+                    Err(error) => return self.fail_cycle(io, error, true),
+                };
+                match authorization {
+                    Some(PAUSE_ARMED) => return Ok(()),
+                    Some(PAUSE_REQUESTED) => {
+                        let now = match io.now_ns() {
+                            Ok(now) => now,
+                            Err(error) => return self.fail_cycle(io, error, true),
+                        };
+                        let deadline = now.saturating_add(CYCLE_NS);
+                        return self.service_requested(io, deadline);
+                    }
+                    Some(_) | None => {
+                        return self.fail_cycle(
+                            io,
+                            "armed pause authorization was absent or unknown",
+                            true,
+                        );
+                    }
+                }
+            }
+            return Ok(());
+        };
+        self.service_received(io, received)
+    }
+
+    pub(super) fn service_requested(
+        &mut self,
+        io: &mut impl PauseIo,
+        fixed_deadline: u64,
+    ) -> Result<(), PauseError> {
+        self.begin_attempt();
+        self.may_be_stopped = true;
+        self.epoch.authorization_consumed = true;
+        let deadline = clamp_deadline(&mut self.failure_deadline, fixed_deadline);
+        if !self.pending_records.is_empty()
+            && let Err(error) = self.apply_unowned(io, Some(deadline))
+        {
+            return self.fail_cycle(io, error.to_string(), error.lifecycle());
+        }
+        loop {
+            match io.cancelled() {
+                Ok(false) => {}
+                Ok(true) => return self.fail_cycle(io, "pause coordination cancelled", true),
+                Err(error) => return self.fail_cycle(io, error, true),
+            }
+            if let Err(error) = self.check_ring_loss(io) {
+                return self.fail_cycle(io, error, false);
+            }
+            match self.timed_dequeue(io, Some(deadline)) {
+                Ok(Some(received))
+                    if matches!(
+                        &received.item,
+                        DiscoveryItem::Record(record)
+                            if exact_pid(record) == self.pid && self.predates_arm(record)
+                    ) =>
+                {
+                    let DiscoveryItem::Record(_) = received.item else {
+                        unreachable!("stale-record guard matched a non-record")
+                    };
+                    if let Err(error) = self.apply_unowned(io, Some(deadline)) {
+                        return self.fail_cycle(io, error.to_string(), error.lifecycle());
+                    }
+                    continue;
+                }
+                Ok(Some(received)) => return self.service_received(io, received),
+                Ok(None) => {
+                    let now = match io.now_ns() {
+                        Ok(now) => now,
+                        Err(error) => return self.fail_cycle(io, error, true),
+                    };
+                    if now >= deadline {
+                        return self.fail_cycle(io, "pause request had no discovery record", false);
+                    }
+                    if let Err(error) = io.wait_one_ms() {
+                        return self.fail_cycle(io, error, true);
+                    }
+                }
+                Err(error) => {
+                    let lifecycle = error.lifecycle();
+                    return self.fail_cycle(io, error.message(), lifecycle);
+                }
+            }
+        }
+    }
+
+    pub(super) fn service_received(
+        &mut self,
+        io: &mut impl PauseIo,
+        received: TimedItem,
+    ) -> Result<(), PauseError> {
+        let mut received = received;
+        if let Some(batch) = received.terminal_batch.take() {
+            if self.terminal_batch.is_some() {
+                self.void_hold();
+                return Err(Self::policy_error(
+                    self.policy,
+                    "more than one terminal discovery batch reached the coordinator",
+                    true,
+                ));
+            }
+            self.terminal_batch = Some(batch);
+        }
+        self.take_stop_candidate_seen(io);
+        let failure_candidate = received.after_ns.saturating_add(CYCLE_NS);
+        clamp_deadline(&mut self.failure_deadline, failure_candidate);
+        match io.cancelled() {
+            Ok(false) => {}
+            Ok(true) => return self.fail_cycle(io, "pause coordination cancelled", true),
+            Err(error) => return self.fail_cycle(io, error, true),
+        }
+        let DiscoveryItem::Record(first) = received.item else {
+            self.begin_attempt();
+            return self.fail_cycle(io, "malformed discovery record in pause epoch", false);
+        };
+        if exact_pid(&first) != self.pid {
+            self.begin_attempt();
+            return self.fail_cycle(io, "unaccounted discovery record in pause epoch", false);
+        }
+
+        if !self.armed {
+            if first.send_signal_rc == 0 {
+                match io.authorization() {
+                    Ok(Some(PAUSE_REQUESTED)) => {
+                        self.may_be_stopped = true;
+                        return self.fail_cycle(
+                            io,
+                            "REQUESTED authorization existed without an active epoch",
+                            true,
+                        );
+                    }
+                    Ok(_) => self.may_be_stopped = false,
+                    Err(error) => return self.fail_cycle(io, error, true),
+                }
+            }
+            return self.apply_unowned(io, None);
+        }
+        if self.predates_arm(&first) {
+            let authorization = match io.authorization() {
+                Ok(authorization) => authorization,
+                Err(error) => return self.fail_cycle(io, error, true),
+            };
+            let deadline = self.failure_deadline.unwrap_or(u64::MAX);
+            match authorization {
+                Some(PAUSE_REQUESTED) => return self.service_requested(io, deadline),
+                Some(PAUSE_ARMED) => {
+                    if let Err(error) = self.apply_unowned_opening_on_error(io, deadline) {
+                        return self.fail_cycle(io, error.to_string(), error.lifecycle());
+                    }
+                    match io.authorization() {
+                        Ok(Some(PAUSE_ARMED)) => {
+                            self.failure_deadline = None;
+                            return Ok(());
+                        }
+                        Ok(Some(PAUSE_REQUESTED)) => return self.service_requested(io, deadline),
+                        Ok(_) => {
+                            return self.fail_cycle(
+                                io,
+                                "stale record authorization was absent or unknown",
+                                true,
+                            );
+                        }
+                        Err(error) => return self.fail_cycle(io, error, true),
+                    }
+                }
+                Some(_) | None => {
+                    return self.fail_cycle(
+                        io,
+                        "stale record authorization was absent or unknown",
+                        true,
+                    );
+                }
+            }
+        }
+        let state = match io.authorization() {
+            Ok(state) => state,
+            Err(error) => return self.fail_cycle(io, error, true),
+        };
+        if self.epoch.authorization_consumed && state != Some(PAUSE_REQUESTED) {
+            return self.fail_cycle(
+                io,
+                "pause request authorization did not remain REQUESTED",
+                true,
+            );
+        }
+        if state != Some(PAUSE_REQUESTED) {
+            // An exact ARMED readback refutes the candidate. The kernel is the
+            // only writer of REQUESTED and never clears it, and this arm is
+            // rewritten only by `arm` (refused while armed) and by a successor
+            // installed on a stopped child with a drained queue — so ARMED here
+            // proves no hook won this arm's CAS. A zero helper result is not
+            // proof of a stop (the producer writes the same zero when there was
+            // no authorization to win: a lifecycle record, or any hook that
+            // fired between epochs), and this one is explained. Anything else —
+            // an authorization that vanished, an unknown value — is unexplained
+            // and stays a lost stop authorization.
+            if self.epoch.zero_candidate && state != Some(PAUSE_ARMED) {
+                self.begin_attempt();
+                return self.fail_cycle(
+                    io,
+                    "zero stop candidate did not retain REQUESTED authorization",
+                    false,
+                );
+            }
+            self.epoch.zero_candidate = false;
+            self.may_be_stopped = false;
+            // Refuted: ARMED still held, so no hook won and nothing stopped
+            // the child — it ran unstopped past this record.
+            self.void_hold();
+            return self.apply_unowned(io, None);
+        }
+        self.may_be_stopped = true;
+        self.begin_attempt();
+        let successor = self.epoch.successor_installed && self.epoch.successor_unresolved;
+        if successor && !self.epoch.resume_succeeded {
+            return self.fail_cycle(io, "successor was consumed before prior resume", true);
+        }
+        let zero_candidate = self.epoch.zero_candidate;
+        self.epoch = PauseEpoch {
+            authorization_consumed: true,
+            zero_candidate,
+            ..PauseEpoch::default()
+        };
+
+        let mut records = Vec::new();
+        let winner = if first.send_signal_rc == COALESCED_NO_HELPER_RC {
+            self.failure_items = 1;
+            if first.status_flags & DISCOVERY_STATUS_COALESCED_NO_HELPER == 0 {
+                return self.fail_cycle(io, "unknown coalesced record status", false);
+            }
+            let provisional_candidate = match cycle_deadline(first.hook_ts_ns) {
+                Ok(deadline) => deadline,
+                Err(error) => return self.fail_cycle(io, error, false),
+            };
+            let provisional = clamp_deadline(&mut self.failure_deadline, provisional_candidate);
+            let provisional = clamp_deadline(&mut self.active_deadline, provisional);
+            if let Err(error) = validate_received(&received, first.hook_ts_ns, provisional) {
+                return self.fail_cycle(io, error, false);
+            }
+            records.push(first);
+            loop {
+                if self.failure_items >= MAX_FAILURE_ITEMS {
+                    return self.fail_cycle(
+                        io,
+                        "coalesced record had no winner within the item budget",
+                        false,
+                    );
+                }
+                let next = match self.timed_dequeue(io, Some(provisional)) {
+                    Ok(next) => next,
+                    Err(error) => {
+                        let lifecycle = error.lifecycle();
+                        return self.fail_cycle(io, error.message(), lifecycle);
+                    }
+                };
+                let Some(next) = next else {
+                    let now = match io.now_ns() {
+                        Ok(now) => now,
+                        Err(error) => return self.fail_cycle(io, error, true),
+                    };
+                    if now >= provisional {
+                        return self.fail_cycle(io, "coalesced record had no winner", false);
+                    }
+                    if let Err(error) = io.wait_one_ms() {
+                        return self.fail_cycle(io, error, true);
+                    }
+                    continue;
+                };
+                let DiscoveryItem::Record(record) = next.item else {
+                    return self.fail_cycle(io, "malformed discovery record before winner", false);
+                };
+                if exact_pid(&record) != self.pid {
+                    return self.fail_cycle(
+                        io,
+                        "unaccounted discovery record before winner",
+                        false,
+                    );
+                }
+                if record.send_signal_rc == COALESCED_NO_HELPER_RC {
+                    self.failure_items += 1;
+                    if record.status_flags & DISCOVERY_STATUS_COALESCED_NO_HELPER == 0 {
+                        return self.fail_cycle(io, "unknown coalesced record status", false);
+                    }
+                    if let Err(error) = validate_received(&next, record.hook_ts_ns, provisional) {
+                        return self.fail_cycle(io, error, false);
+                    }
+                    records.push(record);
+                    continue;
+                }
+                break (next, record);
+            }
+        } else {
+            (received, first)
+        };
+        let (winner_received, winner_record) = winner;
+        if winner_record.send_signal_rc < 0 {
+            self.epoch.rejected = true;
+            self.epoch.zero_candidate = false;
+            self.may_be_stopped = false;
+            let candidate = cycle_deadline(winner_record.hook_ts_ns)
+                .unwrap_or_else(|_| self.failure_deadline.unwrap_or(u64::MAX));
+            let deadline = clamp_deadline(&mut self.failure_deadline, candidate);
+            let deadline = clamp_deadline(&mut self.active_deadline, deadline);
+            records.push(winner_record);
+            return self.reject_cycle(io, deadline);
+        }
+        if winner_record.status_flags & DISCOVERY_STATUS_COALESCED_NO_HELPER != 0 {
+            return self.fail_cycle(io, "winner carried coalesced status", false);
+        }
+        if winner_record.send_signal_rc == 0 {
+            // The record plus REQUESTED proves an accepted request, even if a
+            // later timestamp/deadline check makes confirmation impossible.
+            self.epoch.accepted = true;
+        }
+        let candidate = match cycle_deadline(winner_record.hook_ts_ns) {
+            Ok(deadline) => deadline,
+            Err(error) => return self.fail_cycle(io, error, false),
+        };
+        let deadline = clamp_deadline(&mut self.failure_deadline, candidate);
+        let deadline = clamp_deadline(&mut self.active_deadline, deadline);
+        if let Err(error) = validate_received(&winner_received, winner_record.hook_ts_ns, deadline)
+        {
+            return self.fail_cycle(io, error, false);
+        }
+        if records.iter().any(|record| record.hook_ts_ns > deadline) {
+            return self.fail_cycle(io, MSG_COALESCED_RECORD_DEADLINE, false);
+        }
+        records.push(winner_record);
+
+        if winner_record.send_signal_rc != 0 {
+            return self.fail_cycle(io, "winner carried an unknown helper result", false);
+        }
+        self.may_be_stopped = true;
+        let ring_loss = match io.ring_loss() {
+            Ok(loss) => loss,
+            Err(error) => return self.fail_cycle(io, error, true),
+        };
+        if ring_loss > self.ring_loss_baseline {
+            return self.fail_cycle(io, "discovery ring loss in pause epoch", false);
+        }
+
+        let first_sample = match self.sample_until_stopped(io, deadline) {
+            Ok(sample) => sample,
+            Err((error, lifecycle)) => return self.fail_cycle(io, error, lifecycle),
+        };
+        if let Err(error) = io.wait_one_ms() {
+            return self.fail_cycle(io, error, true);
+        }
+        let second_sample = match self.sample_stopped(io, deadline) {
+            Ok(sample) => sample,
+            Err(error) => return self.fail_cycle(io, error, false),
+        };
+        self.note_hold_sample(second_sample);
+        if second_sample
+            .checked_sub(first_sample)
+            .is_none_or(|delta| delta < SAMPLE_NS)
+        {
+            return self.fail_cycle(io, "stopped snapshots were less than 1 ms apart", false);
+        }
+        #[cfg(test)]
+        raise_test_sigint_while_held();
+        match io.cancelled() {
+            Ok(false) => {}
+            Ok(true) => return self.fail_cycle(io, "pause coordination cancelled", true),
+            Err(error) => return self.fail_cycle(io, error, true),
+        }
+
+        loop {
+            let received = match self.timed_dequeue(io, Some(deadline)) {
+                Ok(received) => received,
+                Err(error) => {
+                    let lifecycle = error.lifecycle();
+                    return self.fail_cycle(io, error.message(), lifecycle);
+                }
+            };
+            let Some(received) = received else { break };
+            let DiscoveryItem::Record(record) = received.item else {
+                return self.fail_cycle(io, "malformed discovery record in causal drain", false);
+            };
+            if exact_pid(&record) != self.pid
+                || record.send_signal_rc != COALESCED_NO_HELPER_RC
+                || record.status_flags & DISCOVERY_STATUS_COALESCED_NO_HELPER == 0
+            {
+                return self.fail_cycle(io, "duplicate or unaccounted pause record", false);
+            }
+            if let Err(error) = validate_received(&received, record.hook_ts_ns, deadline) {
+                return self.fail_cycle(io, error, false);
+            }
+            records.push(record);
+        }
+        if let Err(error) = self.check_ring_loss(io) {
+            return self.fail_cycle(io, error, false);
+        }
+        let marker_seen = match io.marker_seen() {
+            Ok(seen) => seen,
+            Err(error) => return self.fail_cycle(io, error, true),
+        };
+        if marker_seen {
+            return self.fail_cycle(io, "protected marker preceded attachment", false);
+        }
+        let record_count = self.pending_records.len();
+        let outcome = match io.apply_batch(
+            std::mem::take(&mut self.pending_records),
+            Some(deadline),
+            true,
+            true,
+            &mut self.terminal_batch,
+        ) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                if let Some(diagnostic) = error.diagnostic {
+                    self.set_diagnostic(diagnostic);
+                }
+                self.take_stop_candidate_seen(io);
+                return self.fail_cycle(io, error.to_string(), false);
+            }
+        };
+        if let Some(diagnostic) = outcome.diagnostic {
+            self.set_diagnostic(diagnostic);
+        }
+        if !outcome.required_complete {
+            let engine_incomplete =
+                outcome.diagnostic == Some(PauseDiagnostic::EngineIncompleteWithinDeadline);
+            return self.fail_cycle_inner(
+                io,
+                "one or more frozen required attachments failed",
+                false,
+                engine_incomplete,
+            );
+        }
+        if let Err(error) = io.wait_one_ms() {
+            return self.fail_cycle(io, error, true);
+        }
+        match self.sample_stopped(io, deadline) {
+            Ok(sample) => self.note_hold_sample(sample),
+            Err(error) => return self.fail_cycle(io, error, false),
+        }
+        let marker_seen = match io.marker_seen() {
+            Ok(seen) => seen,
+            Err(error) => return self.fail_cycle(io, error, true),
+        };
+        if marker_seen {
+            return self.fail_cycle(io, "protected marker raced attachment", false);
+        }
+        match self.timed_dequeue(io, Some(deadline)) {
+            Ok(None) => {}
+            Ok(Some(_)) => return self.fail_cycle(io, "queue was not empty before resume", false),
+            Err(error) => {
+                let lifecycle = error.lifecycle();
+                return self.fail_cycle(io, error.message(), lifecycle);
+            }
+        }
+
+        let install_successor =
+            record_count == 1 && self.successors_left > 0 && self.rearming_enabled;
+        let mut successor_baseline = None;
+        if install_successor {
+            if let Err(error) = self.remove_and_account(io) {
+                let lifecycle = error.lifecycle();
+                return self.fail_cycle(io, error.to_string(), lifecycle);
+            }
+            let armed_at = io.now_ns().ok();
+            if let Err(error) = io.arm() {
+                return self.fail_cycle(io, error, true);
+            }
+            self.key_issued = true;
+            let authorization = match io.authorization() {
+                Ok(state) => state,
+                Err(error) => return self.fail_cycle(io, error, true),
+            };
+            if authorization != Some(PAUSE_ARMED) {
+                return self.fail_cycle(io, "successor was consumed before prior resume", true);
+            }
+            self.armed_at_ns = armed_at;
+            successor_baseline = match io.ring_loss() {
+                Ok(loss) => Some(loss),
+                Err(error) => return self.fail_cycle(io, error, true),
+            };
+            self.epoch.successor_installed = true;
+            self.epoch.successor_unresolved = true;
+            self.successors_left -= 1;
+            if let Err(error) = io.wait_one_ms() {
+                return self.fail_cycle(io, error, true);
+            }
+            match self.sample_stopped(io, deadline) {
+                Ok(sample) => self.note_hold_sample(sample),
+                Err(error) => return self.fail_cycle(io, error, false),
+            }
+            match io.marker_seen() {
+                Ok(false) => {}
+                Ok(true) => return self.fail_cycle(io, "marker raced successor pre-arm", false),
+                Err(error) => return self.fail_cycle(io, error, true),
+            }
+            match self.timed_dequeue(io, Some(deadline)) {
+                Ok(None) => {}
+                Ok(Some(_)) => {
+                    return self.fail_cycle(io, "successor was consumed before prior resume", true);
+                }
+                Err(error) => {
+                    let lifecycle = error.lifecycle();
+                    return self.fail_cycle(io, error.message(), lifecycle);
+                }
+            }
+        } else if let Err(error) = self.remove_and_account(io) {
+            let lifecycle = error.lifecycle();
+            return self.fail_cycle(io, error.to_string(), lifecycle);
+        }
+
+        if let Err(error) = hold_until_the_attach_tick_passes(io, deadline) {
+            return self.fail_cycle(io, error, true);
+        }
+        match io.cancelled() {
+            Ok(false) => {}
+            Ok(true) => return self.fail_cycle(io, "pause coordination cancelled", true),
+            Err(error) => return self.fail_cycle(io, error, true),
+        }
+        if let Err(error) = self.check_ring_loss(io) {
+            return self.fail_cycle(io, error, false);
+        }
+        self.epoch.resume_attempted = true;
+        if let Err(error) = io.resume() {
+            return self.fail_cycle(io, error, true);
+        }
+        self.epoch.resume_succeeded = true;
+        // The first completing resume freezes the from-start hold: the
+        // child runs past here, so later cycles start a new interval.
+        self.hold_frozen = true;
+        if install_successor {
+            self.epoch = PauseEpoch {
+                successor_installed: true,
+                successor_unresolved: true,
+                resume_attempted: true,
+                resume_succeeded: true,
+                ..PauseEpoch::default()
+            };
+        }
+        if let Err(error) = self.observe_resumed(io, deadline, install_successor) {
+            return self.fail_cycle(io, error, true);
+        }
+        self.counters.confirmed = self.counters.confirmed.saturating_add(1);
+        self.consecutive_engine_incomplete = 0;
+        self.attempt_open = false;
+        self.active_deadline = None;
+        self.failure_deadline = None;
+        self.failure_items = 0;
+        self.armed = install_successor;
+        if !install_successor {
+            self.may_be_stopped = false;
+            self.epoch = PauseEpoch::default();
+            // The chain ends here: the child runs unpaused until the next
+            // frame re-arms. A provider whose table is still unpublished may
+            // be called before its probes attach, and that is said, not
+            // silently absorbed.
+            if io.publication_pending() {
+                io.note_unpaused_publication();
+            }
+        } else {
+            self.ring_loss_baseline = successor_baseline
+                .expect("an installed successor froze its stopped ring-loss baseline");
+        }
+        debug_assert!(self.counters.valid());
+        Ok(())
+    }
+
+    /// Nested revalidation transfers a generation-validated item directly;
+    /// unlike `timed_dequeue`, it has not crossed the coordinator sink yet.
+    pub(super) fn service_deferred(
+        &mut self,
+        io: &mut impl PauseIo,
+        received: TimedItem,
+    ) -> Result<(), PauseError> {
+        if let DiscoveryItem::Record(record) = received.item {
+            self.pending_records.push(record);
+        }
+        self.service_received(io, received)
+    }
+
+    /// A record the live arm cannot have produced. The producer reads its
+    /// causal timestamp *after* the exchange that would have stopped the child,
+    /// so nothing older than this arm ever won it: it is an ordinary record
+    /// left in the ring from before the arm — every hook that fired between
+    /// epochs made one, carrying the same zero helper result an accepted stop
+    /// has. It is neither this epoch's winner nor a stop candidate. Without a
+    /// recorded arm clock nothing is excluded, so the loud reading stands.
+    pub(super) fn predates_arm(&self, record: &DiscoveryRecord) -> bool {
+        self.armed
+            && self
+                .armed_at_ns
+                .is_some_and(|armed_at| record.hook_ts_ns < armed_at)
+    }
+
+    /// Applies records this coordinator did not own. A bounded deadline is used
+    /// while servicing a proven handoff; ordinary/unarmed application is
+    /// unbounded and cannot attribute the record to this pause owner.
+    pub(super) fn apply_unowned(
+        &mut self,
+        io: &mut impl PauseIo,
+        deadline: Option<u64>,
+    ) -> Result<(), PauseError> {
+        if deadline.is_none() && !self.attempt_open {
+            self.failure_deadline = None;
+        }
+        match io.apply_batch(
+            std::mem::take(&mut self.pending_records),
+            deadline,
+            true,
+            false,
+            &mut self.terminal_batch,
+        ) {
+            Ok(outcome) => {
+                if let Some(diagnostic) = outcome.diagnostic {
+                    self.set_diagnostic(diagnostic);
+                }
+                Ok(())
+            }
+            Err(error) => {
+                if let Some(diagnostic) = error.diagnostic {
+                    self.set_diagnostic(diagnostic);
+                }
+                Err(Self::policy_error(self.policy, error.to_string(), false))
+            }
+        }
+    }
+
+    /// A bounded unowned apply whose failure ends this cycle. On error it
+    /// opens the attempt, so the partial closes one, and keeps the category
+    /// the failed apply recorded, which opening the attempt would otherwise
+    /// clear as a leftover. A category left from before is set aside for the
+    /// apply and restored only when it succeeds, as without this wrapper.
+    pub(super) fn apply_unowned_opening_on_error(
+        &mut self,
+        io: &mut impl PauseIo,
+        deadline: u64,
+    ) -> Result<(), PauseError> {
+        let leftover = if self.attempt_open {
+            None
+        } else {
+            self.pending_diagnostic.take()
+        };
+        let result = self.apply_unowned(io, Some(deadline));
+        if result.is_err() {
+            let recorded = self.pending_diagnostic.take();
+            self.begin_attempt();
+            self.pending_diagnostic = recorded;
+        } else if leftover.is_some() {
+            self.pending_diagnostic = leftover;
+        }
+        result
+    }
+
+    pub(super) fn remove_and_account(&mut self, io: &mut impl PauseIo) -> Result<(), PauseError> {
+        let disposition = if self.epoch.rejected {
+            RemovalDisposition::Rejected
+        } else {
+            RemovalDisposition::Normal
+        };
+        let removed = io
+            .remove_authorization()
+            .map_err(|error| Self::policy_error(self.policy, error, true))?;
+        self.classify_authorization(removed, disposition, AuthorizationSource::Removal)
+            .map_err(|error| Self::policy_error(self.policy, error, true))?;
+        Ok(())
+    }
+
+    pub(super) fn check_ring_loss(&mut self, io: &mut impl PauseIo) -> Result<(), String> {
+        let loss = io.ring_loss()?;
+        if loss > self.ring_loss_baseline {
+            Err("discovery ring loss in pause epoch".into())
+        } else {
+            Ok(())
+        }
+    }
+}

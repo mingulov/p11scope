@@ -1,0 +1,22 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/pause.rs
+
+use super::*;
+use crate::attach::DynamicExportIdentity;
+use crate::discovery::engine::TerminalAuthority;
+use crate::discovery::engine::session_fixture::ScriptedSession;
+use crate::discovery::hooks::HookAbi;
+use crate::discovery::identity::PinnedObjectId;
+use crate::discovery::loader::LoaderContextId;
+use crate::fixture_guard::DieWithParent as _;
+include!("tests/part_001.rs");
+include!("tests/part_002.rs");
+include!("tests/part_003.rs");
+include!("tests/part_004.rs");
+include!("tests/part_005.rs");
+include!("tests/part_006.rs");
+include!("tests/part_007.rs");
+include!("tests/part_008.rs");
+include!("tests/part_009.rs");
+include!("tests/part_010.rs");

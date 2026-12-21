@@ -5333,6 +5333,10 @@ def _c_sh_dyn_script():
     assert [site[2] for site in sites] == ["sh-dynamic-script"], sites
     sites, _ = sh_sites_and_edges("c.sh", ". \"$ENV_FILE\"\n")
     assert [site[2] for site in sites] == ["sh-dynamic-script"], sites
+    sites, _ = sh_sites_and_edges(
+        "c.sh", "\"$T4_TOOL_python3\" -I \"$SCRIPT\"\n")
+    assert [site[2] for site in sites] == ["sh-dynamic-head",
+                                           "sh-dynamic-script"], sites
     sites, _ = sh_sites_and_edges("c.sh", "sh \"$0\" --flag\n")
     assert sites == [], sites
     sites, _ = sh_sites_and_edges("c.sh", "sh -s\n")

@@ -323,6 +323,30 @@ fn close_avoiding(
     seen
 }
 
+/// Scrubbed roots that can spawn (fail-closed list).
+///
+/// Only Python roots are checked (`spawn_free` is per-Python-file):
+/// a root missing from the map flags like a spawn (a dropped file
+/// hides the same fact). Shell roots legitimately spawn (drivers);
+/// reached ones are per-site reviewed instead. The transitive
+/// closure is deliberately not enforced file-globally: closure
+/// files span scrubbed and unscrubbed entries (ten legitimate
+/// spawns under the rest path), which needs mode-sensitive
+/// reachability, an escalated owner decision.
+fn scrubbed_root_spawns(
+    scrubbed: &BTreeSet<String>,
+    spawn_free: &BTreeMap<String, bool>,
+) -> Vec<String> {
+    let mut offenders: Vec<String> = scrubbed
+        .iter()
+        .filter(|root| root.ends_with(".py"))
+        .filter(|root| spawn_free.get(root.as_str()) != Some(&true))
+        .cloned()
+        .collect();
+    offenders.sort();
+    offenders
+}
+
 /// Fixpoint closure of `seeds` through `adj`.
 fn close(seeds: &BTreeSet<String>, adj: &BTreeMap<String, Vec<String>>) -> BTreeSet<String> {
     let mut seen = BTreeSet::new();
@@ -660,6 +684,19 @@ fn driver_closure() {
     if got_scrubbed != pinned_scrubbed {
         failures.push(format!(
             "scrubbed_roots drift: got {got_scrubbed:?}, pinned {pinned_scrubbed:?}"
+        ));
+    }
+    let spawn_free: BTreeMap<String, bool> = inventory["spawn_free"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(file, free)| (file, free.as_bool().expect("spawn_free bool")))
+        .collect();
+    for root in scrubbed_root_spawns(&pinned_scrubbed, &spawn_free) {
+        failures.push(format!(
+            "scrubbed py root can spawn: {root} (a suite launched with a \
+             cleared environment must reach no spawn at all)"
         ));
     }
 
@@ -1091,5 +1128,26 @@ mod verdict_tests {
         sorted.sort();
         sorted.dedup();
         assert_eq!(sorted, super::EXECUTED, "EXECUTED stays sorted/unique");
+    }
+
+    #[test]
+    fn scrubbed_root_spawn_check() {
+        let scrubbed: BTreeSet<String> = ["a.py", "b.py", "c.sh"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let free: BTreeMap<String, bool> =
+            [("a.py".to_string(), true), ("b.py".to_string(), false)]
+                .into_iter()
+                .collect();
+        assert_eq!(
+            super::scrubbed_root_spawns(&scrubbed, &free),
+            vec!["b.py".to_string()]
+        );
+        let empty: BTreeMap<String, bool> = BTreeMap::new();
+        assert_eq!(
+            super::scrubbed_root_spawns(&scrubbed, &empty),
+            vec!["a.py".to_string(), "b.py".to_string()]
+        );
     }
 }

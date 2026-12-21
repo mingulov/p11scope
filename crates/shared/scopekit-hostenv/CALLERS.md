@@ -12,8 +12,11 @@ integrated tree it fails by design; run the default content mode.)
 ## Method
 
 Generated, not hand-validated. `scripts/callers_scan.py` greps `src/`
-+ `crates/` (minus `crates/shared/`, whose beside-built crates reuse
-the same symbol names) for the hostenv battery: fd-limit and lease
++ `crates/` (minus `crates/shared/` except
+`crates/shared/scopekit-hostenv/` itself, whose mechanism is live
+production code since the hostenv swap; the remaining beside-built
+crates reuse the same symbol names for dead code) for the hostenv
+battery: fd-limit and lease
 symbols (`FdLease`, `ReservationOwner`, `IoResources`, `ReservedPin`,
 lease method calls, refusal strings), every
 rlimit/capset/capget/prlimit/close-range/mallopt call token, the
@@ -130,6 +133,461 @@ code in nine serving shapes only, each pinned by a differential test:
 | `crates/discover/src/main.rs:1387` | let result = close_inherited_descriptors_with( | close-inherited-with | test |  |
 | `crates/discover/src/main.rs:1414` | let result = close_inherited_descriptors_with( | close-inherited-with | test |  |
 | `crates/discover/src/main.rs:1435` | let result = close_inherited_descriptors_with( | close-inherited-with | test |  |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:36` | pub const MALLOC_ARENA_CAP: i32 = 2; | alloc-cap | prod | SERVED (`scopekit_hostenv::allocator::MALLOC_ARENA_CAP`) |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:39` | pub const MALLOC_ARENA_ENV: &str = "MALLOC_ARENA_MAX"; | alloc-env,alloc-max | prod | SERVED (`scopekit_hostenv::allocator::MALLOC_ARENA_ENV`) |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:43` | pub enum AllocatorTuning { | alloc-tuning | prod | SERVED (`scopekit_hostenv::allocator::AllocatorTuning`) |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:61` | pub fn decide_arena_cap(env: Option<&OsStr>) -> Option<i32> { | alloc-decide | prod | SERVED (`scopekit_hostenv::allocator::decide_arena_cap`) |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:65` | Some(MALLOC_ARENA_CAP) | alloc-cap | prod | SERVED (`scopekit_hostenv::allocator::decide_arena_cap`) |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:72` | fn set_arena_max(arenas: i32) -> bool { | alloc-set | prod | SERVED (`scopekit_hostenv::allocator::set_arena_max`) |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:79` | unsafe { libc::mallopt(libc::M_ARENA_MAX, arenas as libc::c_int) != 0 } | alloc-m-arena,alloc-mallopt | prod | SERVED (`scopekit_hostenv::allocator::set_arena_max`) |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:89` | fn arenas_supported() -> bool { | alloc-supported | prod | SERVED (`scopekit_hostenv::allocator::arenas_supported`) |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:97` | fn map_set_result(ok: bool, arenas: i32) -> AllocatorTuning { | alloc-map,alloc-tuning | prod | SERVED (`scopekit_hostenv::allocator::map_set_result`) |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:99` | AllocatorTuning::Applied { arenas } | alloc-tuning | prod | SERVED (`scopekit_hostenv::allocator::map_set_result`) |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:101` | AllocatorTuning::Failed | alloc-tuning | prod | SERVED (`scopekit_hostenv::allocator::map_set_result`) |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:114` | pub fn map_set_result(ok: bool, arenas: i32) -> super::AllocatorTuning { | alloc-map,alloc-tuning | test |  |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:115` | super::map_set_result(ok, arenas) | alloc-map | test |  |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:121` | pub fn apply_allocator_tuning_for_env(env: Option<&OsStr>) -> AllocatorTuning { | alloc-apply-env,alloc-tuning | prod | SERVED (`scopekit_hostenv::allocator::apply_allocator_tuning_for_env`) |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:122` | let Some(arenas) = decide_arena_cap(env) else { | alloc-decide | prod | SERVED (`scopekit_hostenv::allocator::apply_allocator_tuning_for_env`) |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:123` | return AllocatorTuning::SkippedEnvVar; | alloc-tuning | prod | SERVED (`scopekit_hostenv::allocator::apply_allocator_tuning_for_env`) |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:125` | if !arenas_supported() { | alloc-supported | prod | SERVED (`scopekit_hostenv::allocator::apply_allocator_tuning_for_env`) |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:126` | return AllocatorTuning::Unsupported; | alloc-tuning | prod | SERVED (`scopekit_hostenv::allocator::apply_allocator_tuning_for_env`) |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:128` | map_set_result(set_arena_max(arenas), arenas) | alloc-map,alloc-set | prod | SERVED (`scopekit_hostenv::allocator::apply_allocator_tuning_for_env`) |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:135` | pub fn apply_allocator_tuning() -> AllocatorTuning { | alloc-apply,alloc-tuning | prod | SERVED (`scopekit_hostenv::allocator::apply_allocator_tuning`) |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:136` | apply_allocator_tuning_for_env(std::env::var_os(MALLOC_ARENA_ENV).as_deref()) | alloc-apply-env,alloc-env | prod | SERVED (`scopekit_hostenv::allocator::apply_allocator_tuning`) |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:145` | assert_eq!(decide_arena_cap(None), Some(MALLOC_ARENA_CAP)); | alloc-cap,alloc-decide | test |  |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:146` | assert_eq!(MALLOC_ARENA_CAP, 2); | alloc-cap | test |  |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:153` | decide_arena_cap(Some(OsStr::new(value))), | alloc-decide | test |  |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:155` | "explicit MALLOC_ARENA_MAX={value:?} must win" | alloc-max | test |  |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:163` | apply_allocator_tuning_for_env(Some(OsStr::new("8"))), | alloc-apply-env | test |  |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:164` | AllocatorTuning::SkippedEnvVar | alloc-tuning | test |  |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:171` | map_set_result(true, 2), | alloc-map | test |  |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:172` | AllocatorTuning::Applied { arenas: 2 } | alloc-tuning | test |  |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:174` | assert_eq!(map_set_result(false, 2), AllocatorTuning::Failed); | alloc-map,alloc-tuning | test |  |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:191` | apply_allocator_tuning_for_env(None), | alloc-apply-env | test |  |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:192` | AllocatorTuning::Applied { arenas: 2 } | alloc-tuning | test |  |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:198` | std::env::set_var(MALLOC_ARENA_ENV, "8"); | alloc-env | test |  |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:200` | assert_eq!(apply_allocator_tuning(), AllocatorTuning::SkippedEnvVar); | alloc-apply,alloc-tuning | test |  |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:202` | std::env::remove_var(MALLOC_ARENA_ENV); | alloc-env | test |  |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:205` | apply_allocator_tuning(), | alloc-apply | test |  |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:206` | AllocatorTuning::Applied { arenas: 2 } | alloc-tuning | test |  |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:214` | apply_allocator_tuning_for_env(None), | alloc-apply-env | test |  |
+| `crates/shared/scopekit-hostenv/src/allocator.rs:215` | AllocatorTuning::Unsupported | alloc-tuning | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:19` | pub const CAP_CHOWN_BIT: u32 = 0; | cap-bit | prod | SERVED (`scopekit_hostenv::caps::CAP_*_BIT`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:22` | pub const CAP_DAC_OVERRIDE_BIT: u32 = 1; | cap-bit | prod | SERVED (`scopekit_hostenv::caps::CAP_*_BIT`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:25` | pub const CAP_DAC_READ_SEARCH_BIT: u32 = 2; | cap-bit | prod | SERVED (`scopekit_hostenv::caps::CAP_*_BIT`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:28` | pub const CAP_FOWNER_BIT: u32 = 3; | cap-bit | prod | SERVED (`scopekit_hostenv::caps::CAP_*_BIT`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:31` | pub const CAP_KILL_BIT: u32 = 5; | cap-bit | prod | SERVED (`scopekit_hostenv::caps::CAP_*_BIT`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:35` | pub const CAP_SETGID_BIT: u32 = 6; | cap-bit | prod | SERVED (`scopekit_hostenv::caps::CAP_*_BIT`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:36` | pub const CAP_SETUID_BIT: u32 = 7; | cap-bit | prod | SERVED (`scopekit_hostenv::caps::CAP_*_BIT`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:39` | pub const CAP_SYS_PTRACE_BIT: u32 = 19; | cap-bit | prod | SERVED (`scopekit_hostenv::caps::CAP_*_BIT`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:42` | pub const CAP_SYS_ADMIN_BIT: u32 = 21; | cap-bit | prod | SERVED (`scopekit_hostenv::caps::CAP_*_BIT`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:44` | pub const CAP_PERFMON_BIT: u32 = 38; | cap-bit | prod | SERVED (`scopekit_hostenv::caps::CAP_*_BIT`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:46` | pub const CAP_BPF_BIT: u32 = 39; | cap-bit | prod | SERVED (`scopekit_hostenv::caps::CAP_*_BIT`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:49` | pub const CAP_CHECKPOINT_RESTORE_BIT: u32 = 40; | cap-bit | prod | SERVED (`scopekit_hostenv::caps::CAP_*_BIT`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:54` | pub struct CapSets { | cap-sets | prod | SERVED (`scopekit_hostenv::caps::CapSets`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:63` | pub fn read_sets_via_capget() -> io::Result<CapSets> { | cap-read-capget,cap-sets | prod | SERVED (`scopekit_hostenv::caps::read_sets_via_capget`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:64` | let mut header = CapHeader { | cap-header | prod | SERVED (`scopekit_hostenv::caps::read_sets_via_capget`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:68` | let mut data = [CapData { | cap-data | prod | SERVED (`scopekit_hostenv::caps::read_sets_via_capget`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:75` | if unsafe { libc::syscall(libc::SYS_capget, &mut header, data.as_mut_ptr()) } != 0 { | cap-sys-get | prod | SERVED (`scopekit_hostenv::caps::read_sets_via_capget`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:78` | Ok(CapSets { | cap-sets | prod | SERVED (`scopekit_hostenv::caps::read_sets_via_capget`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:93` | pub fn read_effective() -> Option<u64> { | cap-read-eff | prod | SERVED (`scopekit_hostenv::caps::read_effective`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:100` | struct CapHeader { | cap-header | prod | SERVED (`scopekit_hostenv::caps::CapHeader`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:108` | struct CapData { | cap-data | prod | SERVED (`scopekit_hostenv::caps::CapData`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:116` | fn mask_cap_half(word: CapData, keep: u64, shift: u32) -> CapData { | cap-data | prod | SERVED (`scopekit_hostenv::caps::mask_cap_half`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:119` | CapData { | cap-data | prod | SERVED (`scopekit_hostenv::caps::mask_cap_half`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:132` | pub fn drop_to_keep(keep: u64) -> io::Result<()> { | cap-drop | prod | SERVED (`scopekit_hostenv::caps::drop_to_keep`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:133` | let mut header = CapHeader { | cap-header | prod | SERVED (`scopekit_hostenv::caps::drop_to_keep`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:137` | let mut current = [CapData { | cap-data | prod | SERVED (`scopekit_hostenv::caps::drop_to_keep`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:144` | if unsafe { libc::syscall(libc::SYS_capget, &mut header, current.as_mut_ptr()) } != 0 { | cap-sys-get | prod | SERVED (`scopekit_hostenv::caps::drop_to_keep`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:154` | if unsafe { libc::syscall(libc::SYS_capset, &mut header, masked.as_ptr()) } != 0 { | cap-sys-set | prod | SERVED (`scopekit_hostenv::caps::drop_to_keep`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:161` | libc::PR_CAP_AMBIENT, | cap-ambient | prod | SERVED (`scopekit_hostenv::caps::drop_to_keep`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:162` | libc::PR_CAP_AMBIENT_CLEAR_ALL, | cap-ambient-clear | prod | SERVED (`scopekit_hostenv::caps::drop_to_keep`) |
+| `crates/shared/scopekit-hostenv/src/caps.rs:180` | assert_eq!(CAP_CHOWN_BIT, 0); | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:181` | assert_eq!(CAP_DAC_OVERRIDE_BIT, 1); | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:182` | assert_eq!(CAP_DAC_READ_SEARCH_BIT, 2); | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:183` | assert_eq!(CAP_FOWNER_BIT, 3); | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:184` | assert_eq!(CAP_KILL_BIT, 5); | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:185` | assert_eq!(CAP_SETGID_BIT, 6); | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:186` | assert_eq!(CAP_SETUID_BIT, 7); | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:187` | assert_eq!(CAP_SYS_PTRACE_BIT, 19); | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:188` | assert_eq!(CAP_SYS_ADMIN_BIT, 21); | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:189` | assert_eq!(CAP_PERFMON_BIT, 38); | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:190` | assert_eq!(CAP_BPF_BIT, 39); | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:191` | assert_eq!(CAP_CHECKPOINT_RESTORE_BIT, 40); | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:199` | .find_map(\|line\| line.strip_prefix("CapEff:")) | cap-eff-line | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:201` | assert_eq!(read_effective(), expected); | cap-read-eff | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:222` | let word = CapData { | cap-data | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:230` | CapData { | cap-data | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:239` | CapData { | cap-data | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:248` | CapData { | cap-data | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:256` | let outside = CapData { | cap-data | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:263` | CapData { | cap-data | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:270` | let empty = CapData { | cap-data | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:285` | read_sets_via_capget().map(\|sets\| sets.effective).ok(), | cap-read-capget | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:286` | read_effective(), | cap-read-eff | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:332` | observed = (at("CapEff:"), at("CapPrm:"), at("CapInh:"), at("CapAmb:")); | cap-amb-line,cap-eff-line,cap-inh-line,cap-prm-line | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:361` | let parent_before = read_effective(); | cap-read-eff | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:362` | let observed = child_cap_sets_after((0, 0, 0, 0), \|\| drop_to_keep(0)); | cap-drop | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:368` | assert_eq!(read_effective(), parent_before, "the parent keeps its sets"); | cap-read-eff | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:375` | let parent_before = read_effective(); | cap-read-eff | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:376` | let child = read_sets_via_capget().expect("capget succeeds"); | cap-read-capget | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:379` | \|\| drop_to_keep(u64::MAX), | cap-drop | test |  |
+| `crates/shared/scopekit-hostenv/src/caps.rs:391` | assert_eq!(read_effective(), parent_before, "the parent keeps its sets"); | cap-read-eff | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:23` | pub fn library_handle_budget_exhausted(held: usize, cap: usize) -> bool { | fd-handle-exhausted | prod | SERVED (`scopekit_hostenv::fd::library_handle_budget_exhausted`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:32` | pub fn library_handle_budget_defers_next_new(held: usize, scan_new: usize, cap: usize) -> bool { | fd-handle-defers | prod | SERVED (`scopekit_hostenv::fd::library_handle_budget_defers_next_new`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:39` | pub fn is_handle_exhaustion_errno(errno: i32) -> bool { | fd-is-exhaustion-errno | prod | SERVED (`scopekit_hostenv::fd::is_handle_exhaustion_errno`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:40` | errno == libc::EMFILE \|\| errno == libc::ENFILE | fd-emfile,fd-enfile | prod | SERVED (`scopekit_hostenv::fd::is_handle_exhaustion_errno`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:50` | error.raw_os_error().is_some_and(is_handle_exhaustion_errno) | fd-is-exhaustion-errno | prod | SERVED (`scopekit_hostenv::fd::is_handle_exhaustion_error`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:56` | pub fn nofile_soft_target(soft: u64, hard: u64) -> u64 { | fd-soft-target | prod | SERVED (`scopekit_hostenv::fd::nofile_soft_target`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:63` | pub struct RaiseNofileOutcome { | fd-raise-outcome | prod | SERVED (`scopekit_hostenv::fd::RaiseNofileOutcome`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:75` | pub fn raise_nofile_soft_with( | fd-raise-with | prod | SERVED (`scopekit_hostenv::fd::raise_nofile_soft_with`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:78` | ) -> RaiseNofileOutcome { | fd-raise-outcome | prod | SERVED (`scopekit_hostenv::fd::raise_nofile_soft_with`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:82` | return RaiseNofileOutcome { | fd-raise-outcome | prod | SERVED (`scopekit_hostenv::fd::raise_nofile_soft_with`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:91` | let target = nofile_soft_target(soft, hard); | fd-soft-target | prod | SERVED (`scopekit_hostenv::fd::raise_nofile_soft_with`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:93` | return RaiseNofileOutcome { | fd-raise-outcome | prod | SERVED (`scopekit_hostenv::fd::raise_nofile_soft_with`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:102` | Ok(()) => RaiseNofileOutcome { | fd-raise-outcome | prod | SERVED (`scopekit_hostenv::fd::raise_nofile_soft_with`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:109` | Err(error) => RaiseNofileOutcome { | fd-raise-outcome | prod | SERVED (`scopekit_hostenv::fd::raise_nofile_soft_with`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:123` | rlim_cur: 0, | rlimit-cur | prod | SERVED (`scopekit_hostenv::fd::read_nofile_limits`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:124` | rlim_max: 0, | rlimit-max | prod | SERVED (`scopekit_hostenv::fd::read_nofile_limits`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:127` | if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut current) } != 0 { | rlimit-get,rlimit-nofile | prod | SERVED (`scopekit_hostenv::fd::read_nofile_limits`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:130` | Ok((current.rlim_cur, current.rlim_max)) | rlimit-cur,rlimit-max | prod | SERVED (`scopekit_hostenv::fd::read_nofile_limits`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:137` | pub fn raise_nofile_soft_to_hard() -> RaiseNofileOutcome { | fd-raise-hard,fd-raise-outcome | prod | SERVED (`scopekit_hostenv::fd::raise_nofile_soft_to_hard`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:140` | Err(error) => return raise_nofile_soft_with(\|\| Err(error), \|_\| Ok(())), | fd-raise-with | prod | SERVED (`scopekit_hostenv::fd::raise_nofile_soft_to_hard`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:142` | raise_nofile_soft_with( | fd-raise-with | prod | SERVED (`scopekit_hostenv::fd::raise_nofile_soft_to_hard`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:146` | rlim_cur: target, | rlimit-cur | prod | SERVED (`scopekit_hostenv::fd::raise_nofile_soft_to_hard`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:147` | rlim_max: hard, | rlimit-max | prod | SERVED (`scopekit_hostenv::fd::raise_nofile_soft_to_hard`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:152` | if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &next) } != 0 { | rlimit-nofile,rlimit-set | prod | SERVED (`scopekit_hostenv::fd::raise_nofile_soft_to_hard`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:165` | pub fn raise_nofile() -> io::Result<usize> { | fd-raise | prod | SERVED (`scopekit_hostenv::fd::raise_nofile`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:168` | rlim_cur: hard, | rlimit-cur | prod | SERVED (`scopekit_hostenv::fd::raise_nofile`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:169` | rlim_max: hard, | rlimit-max | prod | SERVED (`scopekit_hostenv::fd::raise_nofile`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:176` | if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) } == 0 { | rlimit-nofile,rlimit-set | prod | SERVED (`scopekit_hostenv::fd::raise_nofile`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:186` | pub fn fd_reserve_breached(open_fds: u64, soft_limit: u64, reserve: u64) -> bool { | fd-breach | prod | SERVED (`scopekit_hostenv::fd::fd_reserve_breached`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:194` | pub fn open_fd_count_in(dir: &Path) -> Option<usize> { | fd-count | prod | SERVED (`scopekit_hostenv::fd::open_fd_count_in`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:213` | pub struct FdReserveTick { | fd-tick | prod | SERVED (`scopekit_hostenv::fd::FdReserveTick`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:219` | impl FdReserveTick { | fd-tick | prod | SERVED (`scopekit_hostenv::fd::FdReserveTick`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:221` | pub fn from_counts(open: u64, soft: u64) -> Self { | fd-tick-from | prod | SERVED (`scopekit_hostenv::fd::from_counts`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:234` | Self::sample_in(Path::new("/proc/self/fd")) | fd-self-fd,fd-tick-sample-in | prod | SERVED (`scopekit_hostenv::fd::sample`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:238` | pub fn sample_in(fd_dir: &Path) -> Option<Self> { | fd-tick-sample-in | prod | SERVED (`scopekit_hostenv::fd::sample_in`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:240` | let open = u64::try_from(open_fd_count_in(fd_dir)?).ok()?; | fd-count | prod | SERVED (`scopekit_hostenv::fd::sample_in`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:241` | Some(Self::from_counts(open, soft)) | fd-tick-from | prod | SERVED (`scopekit_hostenv::fd::sample_in`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:247` | pub fn breached(&self, reserve: u64) -> bool { | fd-tick-breached | prod | SERVED (`scopekit_hostenv::fd::breached`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:248` | fd_reserve_breached(self.open.saturating_add(self.opened), self.soft, reserve) | fd-breach | prod | SERVED (`scopekit_hostenv::fd::breached`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:255` | pub fn note_opened(&mut self) { | fd-tick-note | prod | SERVED (`scopekit_hostenv::fd::note_opened`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:263` | pub fn note_opened_n(&mut self, count: u64) { | fd-tick-note-n | prod | SERVED (`scopekit_hostenv::fd::note_opened_n`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:272` | pub fn note_mount_table_park(&mut self, parked_before: bool, parked_after: bool) { | fd-tick-park | prod | SERVED (`scopekit_hostenv::fd::note_mount_table_park`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:274` | self.note_opened(); | fd-tick-note | prod | SERVED (`scopekit_hostenv::fd::note_mount_table_park`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:299` | pub fn reserve_defers(sample: Option<&FdReserveTick>, reserve: u64) -> bool { | fd-defers,fd-tick | prod | SERVED (`scopekit_hostenv::fd::reserve_defers`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:300` | sample.is_some_and(\|tick\| tick.breached(reserve)) | fd-tick-breached | prod | SERVED (`scopekit_hostenv::fd::reserve_defers`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:308` | pub fn reserve_defers_next_open( | fd-defers-next | prod | SERVED (`scopekit_hostenv::fd::reserve_defers_next_open`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:309` | sample: Option<&FdReserveTick>, | fd-tick | prod | SERVED (`scopekit_hostenv::fd::reserve_defers_next_open`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:314` | fd_reserve_breached( | fd-breach | prod | SERVED (`scopekit_hostenv::fd::reserve_defers_next_open`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:329` | pub fn claim_unreadable_report(slot: &AtomicBool) -> bool { | fd-claim | prod | SERVED (`scopekit_hostenv::fd::claim_unreadable_report`) |
+| `crates/shared/scopekit-hostenv/src/fd.rs:344` | assert!(!library_handle_budget_exhausted(999, 1000)); | fd-handle-exhausted | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:345` | assert!(library_handle_budget_exhausted(1000, 1000)); | fd-handle-exhausted | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:346` | assert!(library_handle_budget_exhausted(1001, 1000)); | fd-handle-exhausted | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:347` | assert!(!library_handle_budget_exhausted(0, 2)); | fd-handle-exhausted | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:348` | assert!(!library_handle_budget_exhausted(1, 2)); | fd-handle-exhausted | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:349` | assert!(library_handle_budget_exhausted(2, 2)); | fd-handle-exhausted | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:354` | assert!(!library_handle_budget_defers_next_new(999, 0, 1000)); | fd-handle-defers | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:355` | assert!(library_handle_budget_defers_next_new(999, 1, 1000)); | fd-handle-defers | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:356` | assert!(library_handle_budget_defers_next_new(1000, 0, 1000)); | fd-handle-defers | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:357` | assert!(library_handle_budget_defers_next_new(0, 0, 0)); | fd-handle-defers | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:358` | assert!(library_handle_budget_defers_next_new(usize::MAX, 0, 1000)); | fd-handle-defers | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:359` | assert!(library_handle_budget_defers_next_new(0, usize::MAX, 1000)); | fd-handle-defers | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:360` | assert!(library_handle_budget_defers_next_new( | fd-handle-defers | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:369` | assert!(is_handle_exhaustion_errno(libc::EMFILE)); | fd-emfile,fd-is-exhaustion-errno | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:370` | assert!(is_handle_exhaustion_errno(libc::ENFILE)); | fd-enfile,fd-is-exhaustion-errno | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:378` | libc::EMFILE + libc::ENFILE, | fd-emfile,fd-enfile | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:383` | assert!(!is_handle_exhaustion_errno(errno), "errno {errno}"); | fd-is-exhaustion-errno | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:389` | for errno in [libc::EMFILE, libc::ENFILE] { | fd-emfile,fd-enfile | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:402` | assert_eq!(nofile_soft_target(1024, 524288), 524288); | fd-soft-target | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:403` | assert_eq!(nofile_soft_target(524288, 524288), 524288); | fd-soft-target | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:405` | nofile_soft_target(1024, libc::RLIM_INFINITY), | fd-soft-target,rlimit-infty | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:406` | libc::RLIM_INFINITY | rlimit-infty | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:409` | assert_eq!(nofile_soft_target(524288, 1024), 524288); | fd-soft-target | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:414` | let outcome = raise_nofile_soft_with( | fd-raise-with | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:430` | let outcome = raise_nofile_soft_with( | fd-raise-with | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:441` | let outcome = raise_nofile_soft_with( | fd-raise-with | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:457` | let outcome = raise_nofile_soft_with( | fd-raise-with | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:472` | assert!(hard >= soft \|\| hard == libc::RLIM_INFINITY); | rlimit-infty | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:478` | let outcome = raise_nofile_soft_to_hard(); | fd-raise-hard | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:496` | let budget = raise_nofile().expect("raise reports a budget"); | fd-raise | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:517` | rlim_cur: target, | rlimit-cur | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:518` | rlim_max: hard, | rlimit-max | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:521` | unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &next) == 0 } | rlimit-nofile,rlimit-set | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:536` | let budget = match raise_nofile() { | fd-raise | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:548` | let outcome = raise_nofile_soft_to_hard(); | fd-raise-hard | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:595` | assert!(FdReserveTick::sample().is_some()); | fd-tick | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:600` | assert!(!fd_reserve_breached(500, 524288, RESERVE)); | fd-breach | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:601` | assert!(!fd_reserve_breached(0, 1024, RESERVE)); | fd-breach | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:602` | assert!(!fd_reserve_breached(1024 - RESERVE, 1024, RESERVE)); | fd-breach | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:603` | assert!(fd_reserve_breached(1024 - RESERVE + 1, 1024, RESERVE)); | fd-breach | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:604` | assert!(fd_reserve_breached(1024, 1024, RESERVE)); | fd-breach | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:605` | assert!(fd_reserve_breached(u64::MAX, u64::MAX, RESERVE)); | fd-breach | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:606` | assert!(!fd_reserve_breached(0, u64::MAX, RESERVE)); | fd-breach | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:607` | assert!(!fd_reserve_breached(0, 1024, 0)); | fd-breach | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:643` | assert_eq!(open_fd_count_in(&dir.path), Some(3)); | fd-count | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:645` | assert_eq!(open_fd_count_in(&empty.path), Some(0)); | fd-count | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:658` | assert_eq!(open_fd_count_in(&missing), None); | fd-count | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:664` | let breached = FdReserveTick::from_counts(soft - RESERVE + 1, soft); | fd-tick,fd-tick-breached,fd-tick-from | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:665` | assert!(breached.breached(RESERVE)); | fd-tick-breached | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:666` | assert!(!breached.breached(RESERVE - 1)); | fd-tick-breached | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:667` | let admitted = FdReserveTick::from_counts(soft - RESERVE, soft); | fd-tick,fd-tick-from | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:668` | assert!(!admitted.breached(RESERVE)); | fd-tick-breached | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:669` | assert!(reserve_defers(Some(&breached), RESERVE)); | fd-defers,fd-tick-breached | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:670` | assert!(!reserve_defers(Some(&admitted), RESERVE)); | fd-defers | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:671` | assert!(!reserve_defers(None, RESERVE)); | fd-defers | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:672` | assert!(!reserve_defers(None, 0)); | fd-defers | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:678` | let tick = FdReserveTick::sample_in(&dir.path).expect("a readable dir snapshots"); | fd-tick,fd-tick-sample-in | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:681` | tick.breached(RESERVE), | fd-tick-breached | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:682` | fd_reserve_breached(3, tick.soft, RESERVE) | fd-breach | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:696` | assert!(FdReserveTick::sample_in(&missing).is_none()); | fd-tick,fd-tick-sample-in | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:702` | let mut tick = FdReserveTick::from_counts(soft - RESERVE, soft); | fd-tick,fd-tick-from | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:703` | assert!(!tick.breached(RESERVE)); | fd-tick-breached | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:704` | tick.note_opened(); | fd-tick-note | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:706` | assert!(tick.breached(RESERVE)); | fd-tick-breached | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:707` | tick.note_opened_n(2); | fd-tick-note-n | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:713` | let mut tick = FdReserveTick::from_counts(u64::MAX, u64::MAX); | fd-tick,fd-tick-from | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:714` | assert!(tick.breached(RESERVE)); | fd-tick-breached | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:715` | tick.note_opened(); | fd-tick-note | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:716` | assert!(tick.breached(RESERVE)); | fd-tick-breached | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:717` | let mut tick = FdReserveTick::from_counts(0, 1000); | fd-tick,fd-tick-from | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:718` | tick.note_opened_n(u64::MAX); | fd-tick-note-n | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:720` | assert!(tick.breached(RESERVE)); | fd-tick-breached | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:731` | let mut tick = FdReserveTick::from_counts(100, 1024); | fd-tick,fd-tick-from | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:732` | tick.note_mount_table_park(before, after); | fd-tick-park | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:740` | let tick = FdReserveTick::from_counts(350, soft); | fd-tick,fd-tick-from | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:741` | assert!(!reserve_defers(Some(&tick), RESERVE)); | fd-defers | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:743` | assert!(!reserve_defers_next_open(Some(&tick), 0, RESERVE)); | fd-defers-next | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:745` | assert!(!reserve_defers_next_open(Some(&tick), 33, RESERVE)); | fd-defers-next | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:747` | assert!(reserve_defers_next_open(Some(&tick), 34, RESERVE)); | fd-defers-next | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:749` | tick.note_opened(); | fd-tick-note | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:750` | assert!(reserve_defers_next_open(Some(&tick), 33, RESERVE)); | fd-defers-next | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:751` | assert!(!reserve_defers_next_open(Some(&tick), 32, RESERVE)); | fd-defers-next | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:756` | let absurd = FdReserveTick::from_counts(u64::MAX, u64::MAX); | fd-tick,fd-tick-from | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:757` | assert!(reserve_defers_next_open(Some(&absurd), 0, RESERVE)); | fd-defers-next | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:758` | let mut tick = FdReserveTick::from_counts(0, 1000); | fd-tick,fd-tick-from | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:759` | tick.note_opened_n(u64::MAX); | fd-tick-note-n | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:760` | assert!(reserve_defers_next_open(Some(&tick), 0, RESERVE)); | fd-defers-next | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:761` | assert!(!reserve_defers_next_open(None, 0, RESERVE)); | fd-defers-next | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:762` | assert!(!reserve_defers_next_open(None, u64::MAX, RESERVE)); | fd-defers-next | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:768` | assert!(claim_unreadable_report(&slot)); | fd-claim | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:769` | assert!(!claim_unreadable_report(&slot)); | fd-claim | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:770` | assert!(!claim_unreadable_report(&slot)); | fd-claim | test |  |
+| `crates/shared/scopekit-hostenv/src/fd.rs:772` | assert!(!claim_unreadable_report(&taken)); | fd-claim | test |  |
+| `crates/shared/scopekit-hostenv/src/label.rs:17` | pub fn parse_label(text: &str) -> Option<String> { | label-parse | prod | SERVED (`scopekit_hostenv::label::parse_label`) |
+| `crates/shared/scopekit-hostenv/src/label.rs:28` | pub fn is_unconfined(label: &str) -> bool { | label-unconfined | prod | SERVED (`scopekit_hostenv::label::is_unconfined`) |
+| `crates/shared/scopekit-hostenv/src/label.rs:34` | pub fn own_label() -> Option<String> { | label-own | prod | SERVED (`scopekit_hostenv::label::own_label`) |
+| `crates/shared/scopekit-hostenv/src/label.rs:35` | let text = std::fs::read_to_string("/proc/self/attr/apparmor/current") | label-attr | prod | SERVED (`scopekit_hostenv::label::own_label`) |
+| `crates/shared/scopekit-hostenv/src/label.rs:36` | .or_else(\|_\| std::fs::read_to_string("/proc/self/attr/current")) | label-attr | prod | SERVED (`scopekit_hostenv::label::own_label`) |
+| `crates/shared/scopekit-hostenv/src/label.rs:38` | parse_label(&text) | label-parse | prod | SERVED (`scopekit_hostenv::label::own_label`) |
+| `crates/shared/scopekit-hostenv/src/label.rs:48` | parse_label("docker-default (enforce)\\n"), | label-parse | test |  |
+| `crates/shared/scopekit-hostenv/src/label.rs:52` | parse_label("p11scope-observer (enforce)"), | label-parse | test |  |
+| `crates/shared/scopekit-hostenv/src/label.rs:55` | assert_eq!(parse_label("unconfined\\n"), Some("unconfined".to_string())); | label-parse | test |  |
+| `crates/shared/scopekit-hostenv/src/label.rs:58` | parse_label("  docker-default\\t(enforce)"), | label-parse | test |  |
+| `crates/shared/scopekit-hostenv/src/label.rs:65` | assert_eq!(parse_label(""), None); | label-parse | test |  |
+| `crates/shared/scopekit-hostenv/src/label.rs:66` | assert_eq!(parse_label("   \\n"), None); | label-parse | test |  |
+| `crates/shared/scopekit-hostenv/src/label.rs:67` | assert_eq!(parse_label("\\t\\n "), None); | label-parse | test |  |
+| `crates/shared/scopekit-hostenv/src/label.rs:70` | parse_label("unconfined_u:unconfined_r:unconfined_t:s0"), | label-parse | test |  |
+| `crates/shared/scopekit-hostenv/src/label.rs:75` | assert_eq!(parse_label("docker-default:foo (enforce)"), None); | label-parse | test |  |
+| `crates/shared/scopekit-hostenv/src/label.rs:78` | parse_label("docker-default note:with:colons"), | label-parse | test |  |
+| `crates/shared/scopekit-hostenv/src/label.rs:85` | assert!(is_unconfined("unconfined")); | label-unconfined | test |  |
+| `crates/shared/scopekit-hostenv/src/label.rs:86` | assert!(!is_unconfined("docker-default")); | label-unconfined | test |  |
+| `crates/shared/scopekit-hostenv/src/label.rs:87` | assert!(!is_unconfined("unconfined-docker")); | label-unconfined | test |  |
+| `crates/shared/scopekit-hostenv/src/label.rs:88` | assert!(!is_unconfined("Unconfined")); | label-unconfined | test |  |
+| `crates/shared/scopekit-hostenv/src/label.rs:89` | assert!(!is_unconfined("")); | label-unconfined | test |  |
+| `crates/shared/scopekit-hostenv/src/label.rs:90` | assert!(!is_unconfined("unconfined\\n")); | label-unconfined | test |  |
+| `crates/shared/scopekit-hostenv/src/label.rs:95` | let direct = std::fs::read_to_string("/proc/self/attr/apparmor/current") | label-attr | test |  |
+| `crates/shared/scopekit-hostenv/src/label.rs:96` | .or_else(\|_\| std::fs::read_to_string("/proc/self/attr/current")) | label-attr | test |  |
+| `crates/shared/scopekit-hostenv/src/label.rs:98` | .and_then(\|text\| parse_label(&text)); | label-parse | test |  |
+| `crates/shared/scopekit-hostenv/src/label.rs:99` | assert_eq!(own_label(), direct); | label-own | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:83` | enum LeaseClass { | fd-lease-class | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:91` | struct ReservationState { | fd-reservation-state | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:121` | pub struct ReservationOwner { | fd-reservation | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:122` | state: Arc<Mutex<ReservationState>>, | fd-reservation-state | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:125` | impl ReservationOwner { | fd-reservation | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:129` | state: Arc::new(Mutex::new(ReservationState { | fd-reservation-state | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:145` | pub fn for_examined(policy: LeasePolicy, cap: usize) -> Self { | fd-for-examined | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:164` | pub fn examined(&self) -> Result<FdLease, LeaseError> { | fd-lease | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:175` | Ok(FdLease { | fd-lease | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:201` | fn reserve(&self, class: LeaseClass, count: usize) -> Result<FdLease, LeaseError> { | fd-lease,fd-lease-class | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:205` | LeaseClass::Retained => (0, policy.retained), | fd-lease-class | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:206` | LeaseClass::Worker => (1, 2 * policy.workers), | fd-lease-class | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:207` | LeaseClass::ImmediatePin => (2, usize::from(policy.headroom >= policy.immediate_fds)), | fd-lease-class | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:208` | LeaseClass::ImmediateIo => { | fd-lease-class | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:227` | Ok(FdLease { | fd-lease | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:231` | immediate_io: matches!(class, LeaseClass::ImmediateIo), | fd-lease-class | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:235` | pub fn batch(&self) -> IoResources { | fd-io-resources | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:236` | IoResources { | fd-io-resources | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:242` | pub fn immediate(&self) -> IoResources { | fd-io-resources | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:243` | IoResources { | fd-io-resources | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:268` | pub struct FdLease { | fd-lease | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:269` | owner: ReservationOwner, | fd-reservation | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:275` | impl FdLease { | fd-lease | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:283` | impl Drop for FdLease { | fd-lease | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:302` | pub struct IoResources { | fd-io-resources | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:303` | owner: ReservationOwner, | fd-reservation | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:307` | impl IoResources { | fd-io-resources | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:308` | pub fn same_owner(&self, owner: &ReservationOwner) -> bool { | fd-reservation | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:312` | pub fn pin(&self) -> Result<FdLease, LeaseError> { | fd-lease | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:315` | LeaseClass::ImmediatePin | fd-lease-class | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:317` | LeaseClass::Retained | fd-lease-class | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:323` | pub fn transient(&self) -> Result<FdLease, LeaseError> { | fd-lease | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:326` | LeaseClass::ImmediateIo | fd-lease-class | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:328` | LeaseClass::Worker | fd-lease-class | prod | SERVED (crate-native lease; no consumer yet) |
+| `crates/shared/scopekit-hostenv/src/lease.rs:350` | fn assert_refused(result: Result<FdLease, LeaseError>, want: LeaseError) { | fd-lease | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:379` | let owner = ReservationOwner::new(sized); | fd-new,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:393` | let gated = ReservationOwner::new(floor); | fd-new,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:408` | let owner = ReservationOwner::new(LeasePolicy { | fd-new,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:419` | let owner = ReservationOwner::new(policy(64, 4, 10)); | fd-new,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:429` | let _ = ReservationOwner::new(policy(4, 4, 10)); | fd-new,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:434` | let owner = ReservationOwner::new(policy(64, 2, 3)); | fd-new,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:463` | let owner = ReservationOwner::new(policy(64, 0, 0)); | fd-new,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:477` | let poor = ReservationOwner::new(policy(2, 0, 0)); | fd-new,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:487` | let exam = ReservationOwner::for_examined(policy(64, 0, 0), 4); | fd-for-examined,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:488` | assert!(!exam.examined().expect("ex").is_immediate_io()); | fd-examined-call | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:491` | let owner = ReservationOwner::new(policy(64, 2, 2)); | fd-new,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:498` | let owner = ReservationOwner::new(policy(64, 1, 1)); | fd-new,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:499` | let other = ReservationOwner::new(policy(64, 1, 1)); | fd-new,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:500` | assert!(owner.batch().same_owner(&owner)); | fd-same-owner-call | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:501` | assert!(owner.immediate().same_owner(&owner)); | fd-same-owner-call | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:502` | assert!(!owner.batch().same_owner(&other)); | fd-same-owner-call | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:503` | assert!(!other.immediate().same_owner(&owner)); | fd-same-owner-call | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:508` | let owner = ReservationOwner::for_examined(policy(64, 0, 0), 2); | fd-for-examined,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:509` | assert_eq!(owner.examined_capacity(), 2); | fd-capacity-call | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:510` | let a = owner.examined().expect("first examined"); | fd-examined-call | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:511` | let b = owner.examined().expect("second examined"); | fd-examined-call | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:512` | assert_refused(owner.examined(), LeaseError::NoHeadroom); | fd-examined-call | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:526` | let owner = ReservationOwner::for_examined(policy(10, 0, 0), 100); | fd-for-examined,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:528` | assert_eq!(owner.examined_capacity(), 7); | fd-capacity-call | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:535` | let _ = ReservationOwner::for_examined(policy(64, 1, 0), 2); | fd-for-examined,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:540` | let owner = ReservationOwner::for_examined(policy(64, 0, 0), 4); | fd-for-examined,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:541` | let lease = owner.examined().expect("examined before reconcile"); | fd-examined-call | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:549` | assert_eq!(owner.examined_capacity(), 0); | fd-capacity-call | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:550` | assert_refused(owner.examined(), LeaseError::NoHeadroom); | fd-examined-call | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:560` | let owner = ReservationOwner::new(policy(64, 2, 2)); | fd-new,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:574` | let fresh = ReservationOwner::new(policy(64, 0, 0)); | fd-new,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:585` | let owner = ReservationOwner::for_examined(policy(64, 0, 0), 4); | fd-for-examined,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:586` | let _lease = owner.examined().expect("examined"); | fd-examined-call | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:610` | fn poisoned_owner() -> ReservationOwner { | fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:612` | let owner = ReservationOwner::new(policy(64, 1, 1)); | fd-new,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:630` | let lease = owner.examined(); | fd-examined-call | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:638` | let owner = ReservationOwner::new(policy(64, 1, 1)); | fd-new,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/src/lease.rs:664` | owner.examined_capacity() | fd-capacity-call | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:17` | pub const INIT_USER_NS_INODE: u64 = 0xEFFF_FFFD; | userns-inode | prod | SERVED (`scopekit_hostenv::userns::INIT_USER_NS_INODE`) |
+| `crates/shared/scopekit-hostenv/src/userns.rs:22` | pub enum ObserverUserNs { | userns-enum | prod | SERVED (`scopekit_hostenv::userns::ObserverUserNs`) |
+| `crates/shared/scopekit-hostenv/src/userns.rs:32` | impl ObserverUserNs { | userns-enum | prod | SERVED (`scopekit_hostenv::userns::ObserverUserNs`) |
+| `crates/shared/scopekit-hostenv/src/userns.rs:34` | pub fn label(&self) -> &'static str { | userns-label-def | prod | SERVED (`scopekit_hostenv::userns::label`) |
+| `crates/shared/scopekit-hostenv/src/userns.rs:44` | pub fn as_bool(&self) -> Option<bool> { | userns-asbool-def | prod | SERVED (`scopekit_hostenv::userns::as_bool`) |
+| `crates/shared/scopekit-hostenv/src/userns.rs:54` | pub fn is_nested_proven(&self) -> bool { | userns-nested-def | prod | SERVED (`scopekit_hostenv::userns::is_nested_proven`) |
+| `crates/shared/scopekit-hostenv/src/userns.rs:85` | pub fn classify_outcome(outcome: UserNsLinkOutcome<'_>) -> ObserverUserNs { | userns-enum | prod | SERVED (`scopekit_hostenv::userns::classify_outcome`) |
+| `crates/shared/scopekit-hostenv/src/userns.rs:87` | UserNsLinkOutcome::Parsed(INIT_USER_NS_INODE) => ObserverUserNs::Initial, | userns-enum,userns-inode | prod | SERVED (`scopekit_hostenv::userns::classify_outcome`) |
+| `crates/shared/scopekit-hostenv/src/userns.rs:88` | UserNsLinkOutcome::Parsed(_) => ObserverUserNs::Nested, | userns-enum | prod | SERVED (`scopekit_hostenv::userns::classify_outcome`) |
+| `crates/shared/scopekit-hostenv/src/userns.rs:89` | UserNsLinkOutcome::Malformed { escaped_link } => ObserverUserNs::Unknown(format!( | userns-enum | prod | SERVED (`scopekit_hostenv::userns::classify_outcome`) |
+| `crates/shared/scopekit-hostenv/src/userns.rs:90` | "/proc/self/ns/user: unexpected link {escaped_link:?}" | userns-link | prod | SERVED (`scopekit_hostenv::userns::classify_outcome`) |
+| `crates/shared/scopekit-hostenv/src/userns.rs:93` | ObserverUserNs::Unknown(format!("/proc/self/ns/user: {error}")) | userns-enum,userns-link | prod | SERVED (`scopekit_hostenv::userns::classify_outcome`) |
+| `crates/shared/scopekit-hostenv/src/userns.rs:100` | pub fn read_own_userns_link() -> std::io::Result<String> { | userns-read-own | prod | SERVED (`scopekit_hostenv::userns::read_own_userns_link`) |
+| `crates/shared/scopekit-hostenv/src/userns.rs:101` | std::fs::read_link("/proc/self/ns/user").map(\|link\| link.to_string_lossy().into_owned()) | userns-link | prod | SERVED (`scopekit_hostenv::userns::read_own_userns_link`) |
+| `crates/shared/scopekit-hostenv/src/userns.rs:110` | assert_eq!(INIT_USER_NS_INODE, 0xEFFF_FFFD); | userns-inode | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:111` | assert_eq!(INIT_USER_NS_INODE, 4026531837); | userns-inode | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:116` | assert_eq!(ObserverUserNs::Initial.label(), "initial"); | userns-enum | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:117` | assert_eq!(ObserverUserNs::Nested.label(), "non-initial"); | userns-enum | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:118` | assert_eq!(ObserverUserNs::Unknown("x".to_string()).label(), "unknown"); | userns-enum | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:119` | assert_eq!(ObserverUserNs::Initial.as_bool(), Some(true)); | userns-enum | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:120` | assert_eq!(ObserverUserNs::Nested.as_bool(), Some(false)); | userns-enum | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:121` | assert_eq!(ObserverUserNs::Unknown("x".to_string()).as_bool(), None); | userns-enum | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:122` | assert!(!ObserverUserNs::Initial.is_nested_proven()); | userns-enum | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:123` | assert!(ObserverUserNs::Nested.is_nested_proven()); | userns-enum | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:124` | assert!(!ObserverUserNs::Unknown("x".to_string()).is_nested_proven()); | userns-enum | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:132` | let link = read_own_userns_link().expect("/proc/self/ns/user reads"); | userns-link,userns-read-own | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:134` | link.starts_with("user:[") && link.ends_with(']'), | userns-shape | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:143` | classify_outcome(Outcome::Parsed(INIT_USER_NS_INODE)), | userns-inode | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:144` | ObserverUserNs::Initial | userns-enum | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:150` | INIT_USER_NS_INODE - 1, | userns-inode | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:151` | INIT_USER_NS_INODE + 1, | userns-inode | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:156` | ObserverUserNs::Nested, | userns-enum | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:165` | ObserverUserNs::Unknown( | userns-enum | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:166` | "/proc/self/ns/user: unexpected link \\"pid:[4026531837]\\"".to_string() | userns-link | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:174` | ObserverUserNs::Unknown( | userns-enum | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:175` | "/proc/self/ns/user: unexpected link \\"a\\\\\\\\nb\\\\\\"q\\"".to_string() | userns-link | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:182` | ObserverUserNs::Unknown(format!( | userns-enum | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:183` | "/proc/self/ns/user: {}", | userns-link | test |  |
+| `crates/shared/scopekit-hostenv/src/userns.rs:195` | escaped_link: "user:[1]", | userns-shape | test |  |
+| `crates/shared/scopekit-hostenv/tests/checker_controls.rs:705` | fn h() { let _ = std::fs::read_dir(\\"/proc/self/fd\\"); }\\n", | fd-self-fd | test |  |
+| `crates/shared/scopekit-hostenv/tests/checker_controls.rs:726` | "the /proc/self/fd literal must row as prod, got:\\n{committed}" | fd-self-fd | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_caps.rs:35` | "CAP_CHOWN_BIT" => port::CAP_CHOWN_BIT, | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_caps.rs:36` | "CAP_DAC_OVERRIDE_BIT" => port::CAP_DAC_OVERRIDE_BIT, | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_caps.rs:37` | "CAP_DAC_READ_SEARCH_BIT" => port::CAP_DAC_READ_SEARCH_BIT, | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_caps.rs:38` | "CAP_FOWNER_BIT" => port::CAP_FOWNER_BIT, | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_caps.rs:39` | "CAP_KILL_BIT" => port::CAP_KILL_BIT, | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_caps.rs:40` | "CAP_SETGID_BIT" => port::CAP_SETGID_BIT, | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_caps.rs:41` | "CAP_SETUID_BIT" => port::CAP_SETUID_BIT, | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_caps.rs:42` | "CAP_SYS_PTRACE_BIT" => port::CAP_SYS_PTRACE_BIT, | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_caps.rs:43` | "CAP_SYS_ADMIN_BIT" => port::CAP_SYS_ADMIN_BIT, | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_caps.rs:44` | "CAP_PERFMON_BIT" => port::CAP_PERFMON_BIT, | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_caps.rs:45` | "CAP_BPF_BIT" => port::CAP_BPF_BIT, | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_caps.rs:46` | "CAP_CHECKPOINT_RESTORE_BIT" => port::CAP_CHECKPOINT_RESTORE_BIT, | cap-bit | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_caps.rs:63` | at("CapEff:")?, | cap-eff-line | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_caps.rs:64` | at("CapPrm:")?, | cap-prm-line | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_caps.rs:65` | at("CapInh:")?, | cap-inh-line | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_caps.rs:66` | at("CapAmb:")?, | cap-amb-line | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_caps.rs:97` | let outcome = port::drop_to_keep(keep); | cap-drop | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_caps.rs:121` | observed = (at("CapEff:"), at("CapPrm:"), at("CapInh:"), at("CapAmb:")); | cap-amb-line,cap-eff-line,cap-inh-line,cap-prm-line | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_caps.rs:221` | let live = port::read_sets_via_capget().expect("capget succeeds"); | cap-read-capget | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_caps.rs:224` | port::read_effective(), | cap-read-eff | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:76` | rlim_cur: 0, | rlimit-cur | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:77` | rlim_max: 0, | rlimit-max | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:81` | unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) }, | rlimit-get,rlimit-nofile | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:85` | (limit.rlim_cur, limit.rlim_max) | rlimit-cur,rlimit-max | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:108` | port::is_handle_exhaustion_errno(errno), | fd-is-exhaustion-errno | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:125` | port::nofile_soft_target(soft, hard), | fd-soft-target | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:135` | port::library_handle_budget_exhausted(held, cap), | fd-handle-exhausted | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:149` | port::library_handle_budget_defers_next_new(held, new, cap), | fd-handle-defers | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:163` | port::fd_reserve_breached(open, soft, reserve), | fd-breach | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:175` | port::claim_unreadable_report(&slot), | fd-claim | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:220` | assert_eq!(port::open_fd_count_in(&missing), None); | fd-count | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:224` | assert_eq!(port::open_fd_count_in(&dir.path.join("0")), None); | fd-count | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:239` | port::open_fd_count_in(&dir.path), | fd-count | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:249` | port::open_fd_count_in(Path::new("/proc/self/fd")).is_some_and(\|count\| count >= 3), | fd-count,fd-self-fd | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:279` | let outcome = port::raise_nofile_soft_with( | fd-raise-with | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:381` | let mut tick = port::FdReserveTick::from_counts(open, soft); | fd-tick,fd-tick-from | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:386` | tick.note_opened_n(parse_u64(count)); | fd-tick-note-n | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:389` | tick.note_mount_table_park( | fd-tick-park | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:394` | tick.note_opened(); | fd-tick-note | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:403` | tick.breached(RECORDED_RESERVE), | fd-tick-breached | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:408` | port::reserve_defers(Some(&tick), RECORDED_RESERVE), | fd-defers | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:413` | port::reserve_defers_next_open(Some(&tick), *scan, RECORDED_RESERVE), | fd-defers-next | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:421` | assert!(!port::reserve_defers(None, RECORDED_RESERVE)); | fd-defers | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:422` | assert!(!port::reserve_defers_next_open(None, 0, RECORDED_RESERVE)); | fd-defers-next | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:423` | assert!(!port::reserve_defers_next_open( | fd-defers-next | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:444` | let outcome = port::raise_nofile_soft_to_hard(); | fd-raise-hard | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:464` | let budget = port::raise_nofile().expect("budget raise succeeds"); | fd-raise | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:474` | let tick = port::FdReserveTick::sample_in(&dir.path).expect("port snapshots"); | fd-tick,fd-tick-sample-in | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:495` | let expected = port::fd_reserve_breached(3, soft, reserve); | fd-breach | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:496` | assert_eq!(tick.breached(reserve), expected, "reserve={reserve}"); | fd-tick-breached | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:498` | port::reserve_defers(Some(&tick), reserve), | fd-defers | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:504` | port::reserve_defers_next_open(Some(&tick), scan_opens, reserve), | fd-defers-next | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:505` | port::fd_reserve_breached( | fd-breach | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_fd.rs:518` | assert!(port::FdReserveTick::sample_in(&missing).is_none()); | fd-tick,fd-tick-sample-in | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_label.rs:32` | assert_eq!(port::parse_label(&text), expected, "text={text:?}"); | label-parse | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_label.rs:48` | port::is_unconfined(&label), | label-unconfined | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_label.rs:61` | let direct = std::fs::read_to_string("/proc/self/attr/apparmor/current") | label-attr | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_label.rs:62` | .or_else(\|_\| std::fs::read_to_string("/proc/self/attr/current")) | label-attr | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_label.rs:64` | .and_then(\|text\| port::parse_label(&text)); | label-parse | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_label.rs:65` | assert_eq!(port::own_label(), direct); | label-own | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_label.rs:68` | let apparmor = std::fs::read_to_string("/proc/self/attr/apparmor/current") | label-attr | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_label.rs:70` | .and_then(\|text\| port::parse_label(&text)); | label-parse | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_label.rs:72` | assert_eq!(port::own_label(), apparmor); | label-own | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_lease.rs:90` | let owner = port::ReservationOwner::new(policy(headroom, 0, 0, recorded)); | fd-new,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_lease.rs:118` | let mut owner = port::ReservationOwner::new(blank); | fd-new,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_lease.rs:119` | let other = port::ReservationOwner::new(blank); | fd-new,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_lease.rs:120` | let mut leases: Vec<Option<port::FdLease>> = Vec::new(); | fd-lease | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_lease.rs:132` | owner = port::ReservationOwner::new(policy(h, w, r, imm)); | fd-new,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_lease.rs:146` | owner = port::ReservationOwner::for_examined( | fd-for-examined,fd-reservation | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_lease.rs:153` | match owner.examined() { | fd-examined-call | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_lease.rs:205` | format!("val:{}", owner.examined_capacity()) | fd-capacity-call | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_lease.rs:215` | format!("val:{}", left.same_owner(right) as u8) | fd-same-owner-call | test |  |
+| `crates/shared/scopekit-hostenv/tests/differential_userns.rs:30` | fn replay(parsed: Option<u64>, escaped: &str) -> port::ObserverUserNs { | userns-enum | test |  |
 | `src/allocator.rs:56` | assert_eq!(decide_arena_cap(None), Some(MALLOC_ARENA_CAP)); | alloc-cap,alloc-decide | test |  |
 | `src/allocator.rs:57` | assert_eq!(MALLOC_ARENA_CAP, 2); | alloc-cap | test |  |
 | `src/allocator.rs:64` | decide_arena_cap(Some(OsStr::new(value))), | alloc-decide | test |  |

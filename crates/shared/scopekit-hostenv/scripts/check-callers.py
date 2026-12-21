@@ -36,7 +36,9 @@ hand-written Notes column, which the gate does not parse).
    one by one; they are not in the table.
 
 Universe: `src/` + `crates/` (the lane brief scope), minus
-`crates/shared/` (beside-built crates reuse the same symbol names).
+`crates/shared/` except `crates/shared/scopekit-hostenv/` itself
+(the remaining beside-built crates reuse the same symbol names for
+dead code; this crate's mechanism is live since the hostenv swap).
 `tests/` is out of scope by brief; test files touching hostenv
 vocabulary there (guards + fixtures) are noted as prose in
 CALLERS.md, not rowed.

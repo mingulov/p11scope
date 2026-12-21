@@ -678,9 +678,13 @@ def scan(root):
     the gate's original layers. Syntax labels are attributed on
     the code-only line (string/comment contents blanked, format
     captures kept); LITERAL_LABELS are attributed on the raw line.
-    The universe is `src/` + `crates/` minus exactly
-    `crates/shared/` (post-filtered by prefix, so a `shared/`
-    directory anywhere else stays in scope).
+    The universe is `src/` + `crates/` minus `crates/shared/`
+    except this crate's own directory
+    (`crates/shared/scopekit-hostenv/`), whose mechanism is live
+    production code since the hostenv swap (post-filtered by
+    prefix, so a `shared/` directory anywhere else stays in
+    scope). The remaining beside-built crates still reuse the
+    same symbol names for dead code and stay excluded.
     """
     models = {}
 
@@ -732,7 +736,10 @@ def scan(root):
             [e for e in patterns if e[0] in LITERAL_LABELS])
         for path, lno, text in run_grep(patterns):
             if path == "crates/shared" or path.startswith("crates/shared/"):
-                continue
+                if path != "crates/shared/scopekit-hostenv" and not path.startswith(
+                    "crates/shared/scopekit-hostenv/"
+                ):
+                    continue
             code_lines = model(path).code_lines
             code_text = code_lines[lno - 1] if 1 <= lno <= len(code_lines) else text
             labels = attribute_patterns(compiled_syntax, path, code_text)

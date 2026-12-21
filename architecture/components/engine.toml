@@ -1,14 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-# Engine component spec for the v0.7.3 field regroup (crates/devtools/regroup).
-# Seed: Appendix C of the v0.7.3 modularization execution plan, Revision 1
-# (external controller-workspace document, not part of this repository:
-# docs/superpowers/plans/2026-12-03-v073-modularization-execution-plan.md),
-# checked against struct Engine at 810cadbdb: all 315 names resolve,
-# none missing, none new. Field lists are in struct declaration order. Owner paths
-# are relative to src/discovery/. `level` is the v0.7.3 target level of plan table 2.9.
-# `drop_notes` holds the one-line drop-order reason per sensitive field (plan 3.3).
-# `stay` lists the 52 shared fields that remain directly on Engine.
+# Engine component spec for the field regroup (crates/devtools/regroup):
+#
+#   regroup plan  --spec architecture/components/engine.toml --tree . --component NAME
+#   regroup apply --spec architecture/components/engine.toml --tree . --component NAME
+#
+# Components are listed in the order to privatize them: fewest outside uses
+# first, `selection` and `retire` last. Field lists are in struct declaration
+# order. `stay` lists the fields that remain directly on Engine (`views`
+# becomes the view table owner; `module_only` is configuration). `drop_notes`
+# holds the one-line drop-order reason per sensitive field.
+#
+# `pid_class` is declared in selection.rs, not selection/pid_class.rs: the
+# tool can only place a component struct in a direct child of engine.rs.
+
+schema_version = 1
 
 stay = [
   "return_probe_admission",
@@ -46,6 +52,7 @@ stay = [
   "scope",
   "hooks",
   "module_hints",
+  "module_only",
   "malformed_discovery",
   "refresh_queue",
   "scheduler",
@@ -66,14 +73,72 @@ stay = [
 ]
 
 [struct]
-file = "src/discovery/engine.rs"
 name = "Engine"
+file = "src/discovery/engine.rs"
+constructor = "empty"
+constructor_file = "src/discovery/engine/initial/construction.rs"
+
+[[component]]
+field = "taps"
+struct_name = "ExitTapState"
+owner_file = "src/discovery/engine/exit_taps.rs"
+fields = [
+  "exit_taps",
+  "exit_tap_overflow",
+  "exit_taps_enabled",
+]
+
+[[component]]
+field = "pid_class"
+struct_name = "PidClassCache"
+owner_file = "src/discovery/engine/selection.rs"
+fields = [
+  "pid_class_cache",
+  "pid_cache_hits",
+  "pid_cache_misses",
+]
+
+[[component]]
+field = "carried"
+struct_name = "CarriedState"
+owner_file = "src/discovery/engine/carried.rs"
+fields = [
+  "carried_drop_computations_for_test",
+  "carried_drop_cache_hits_for_test",
+  "carrier_pins_reclaimed_for_test",
+  "carrier_reclaim_pending",
+  "last_selection_deferred_any",
+  "last_scope_walk_complete",
+  "carried_drop_cache",
+]
+
+[[component]]
+field = "view_ids"
+struct_name = "ViewIdAllocator"
+owner_file = "src/discovery/engine/views.rs"
+fields = [
+  "next_view_id",
+  "retired_view_ids",
+  "held_view_ids",
+  "named_view_ids",
+]
+
+[[component]]
+field = "expected_exit"
+struct_name = "ExpectedExitState"
+owner_file = "src/discovery/engine/retire.rs"
+fields = [
+  "expected_target_exit_pending",
+  "expected_target_exit",
+  "expected_target_exit_since",
+  "expected_target_exit_blocked",
+  "expected_target_exit_tripped",
+]
 
 [[component]]
 field = "trace"
-struct = "TraceState"
-owner = "engine/trace.rs"
-level = 3
+struct_name = "TraceState"
+owner_file = "src/discovery/engine/trace.rs"
 fields = [
   "trace_seeds",
   "trace_by_view",
@@ -100,10 +165,25 @@ trace_active = "TraceWorkTicket holds a ProofSession whose Authority is Arc-shar
 trace_terminal = "Same shape as trace_active: a TraceWorkTicket on Arc-shared ProofSession/Authority (TraceWorkTicket@engine.rs:142-157); Arc-held map fds (RetainedEvents/RetainedDiscovery) only, no Drop impl; order among Engine holders is preserved."
 
 [[component]]
+field = "owned_watch"
+struct_name = "OwnedWatchState"
+owner_file = "src/discovery/engine/owned_watch.rs"
+fields = [
+  "owned_learn_proofs_built_for_test",
+  "owned_watch_unproven",
+  "owned_incomplete_scans",
+  "owned_table_gap_scans",
+  "owned_watch_seen",
+  "owned_watch_last_ns",
+  "owned_watch_cursor",
+  "owned_watch_run_budget_ns",
+  "owned_watch_cheap_scan_bytes",
+]
+
+[[component]]
 field = "learn"
-struct = "LearnState"
-owner = "engine/learn.rs"
-level = 3
+struct_name = "LearnState"
+owner_file = "src/discovery/engine/learn.rs"
 fields = [
   "file_learner",
   "learned_rx",
@@ -119,6 +199,7 @@ fields = [
   "learned_staged_files",
   "learned_event_loss",
   "learned_cap_skipped",
+  "learned_proof_gaps",
   "owned_learned_staged",
   "owned_learn_file_probes_for_test",
   "owned_learn_stage_attempts_for_test",
@@ -140,56 +221,41 @@ learned_rx = "learned_rx drops after file_learner (order preserved): orderly shu
 pending_learned = "Vec<LearnedCandidate>: each candidate owns one fd independently (LearnedCandidate@fanotify.rs:101-111); drops close fds with no Engine-visible effect."
 owned_learn_deferred = "DeferredOwnedLearn (DeferredOwnedLearn@engine.rs:5992-5998) holds Arc<PidPin> (PidPin@process.rs:1411-1416, pidfd close at last share), Rc<PinnedObjects> (TableHandle@handle_table.rs:66-72 Arc<File> shares) and CustodyCharge@process.rs:1420-1422 custody-lease charges; all closes and refunds run through owned Arc/Rc handles naming no other Engine field."
 
-
 [[component]]
-field = "owned_watch"
-struct = "OwnedWatchState"
-owner = "engine/owned_watch.rs"
-level = 3
+field = "attach_debt"
+struct_name = "AttachDebtState"
+owner_file = "src/discovery/engine/attach_debt.rs"
 fields = [
-  "owned_learn_proofs_built_for_test",
-  "owned_watch_unproven",
-  "owned_incomplete_scans",
-  "owned_table_gap_scans",
-  "owned_watch_seen",
-  "owned_watch_last_ns",
-  "owned_watch_cursor",
-  "owned_watch_run_budget_ns",
-  "owned_watch_cheap_scan_bytes",
+  "closed_skip_debt",
 ]
 
 [[component]]
-field = "carried"
-struct = "CarriedState"
-owner = "engine/carried.rs"
-level = 3
+field = "leader_exit"
+struct_name = "LeaderExitState"
+owner_file = "src/discovery/engine/leader_exit.rs"
 fields = [
-  "carried_drop_computations_for_test",
-  "carried_drop_cache_hits_for_test",
-  "carrier_pins_reclaimed_for_test",
-  "carrier_reclaim_pending",
-  "last_selection_deferred_any",
-  "last_scope_walk_complete",
-  "carried_drop_cache",
-]
-
-[[component]]
-field = "view_ids"
-struct = "ViewIdAllocator"
-owner = "engine/views.rs"
-level = 3
-fields = [
-  "next_view_id",
-  "retired_view_ids",
-  "held_view_ids",
-  "named_view_ids",
+  "immediate_exec_recovery_frame",
+  "pending_leader_exit_views",
+  "pending_leader_exit_order",
+  "counted_leader_exit_views",
+  "leader_exit_hook_ns",
+  "group_last_record_ns",
+  "exited_removed_leader_exit_views",
+  "released_leader_exit_proofs",
+  "static_probes_process_wide",
+  "unmatched_leader_exit_events",
+  "consumed_leader_exit_events",
+  "cgroup_ingress_overflow",
+  "all_leader_exit_events",
+  "exit_order_overflow",
+  "exit_map",
+  "task_uprobe_link_losses",
 ]
 
 [[component]]
 field = "handles"
-struct = "HandleState"
-owner = "engine/views.rs"
-level = 2
+struct_name = "HandleState"
+owner_file = "src/discovery/engine/views.rs"
 fields = [
   "handle_table",
   "handles_deferred",
@@ -202,9 +268,8 @@ handle_table = "HandleTable rows' only fd handle is Weak<File> (Row@handle_table
 
 [[component]]
 field = "turnover"
-struct = "TurnoverState"
-owner = "engine/views.rs"
-level = 2
+struct_name = "TurnoverState"
+owner_file = "src/discovery/engine/views.rs"
 fields = [
   "max_scan_pids",
   "polling_rescans_queued",
@@ -218,9 +283,8 @@ fields = [
 
 [[component]]
 field = "prearm_watch"
-struct = "EnginePrearmState"
-owner = "engine/prearm.rs"
-level = 2
+struct_name = "EnginePrearmState"
+owner_file = "src/discovery/engine/prearm_watch.rs"
 fields = [
   "prearm",
   "prearm_witness",
@@ -232,9 +296,8 @@ prearm_witness_live = "StartupWitness<LiveBackend> owns WitnessFile fds, a pidfd
 
 [[component]]
 field = "terminal"
-struct = "TerminalState"
-owner = "engine/terminal.rs"
-level = 2
+struct_name = "TerminalState"
+owner_file = "src/discovery/engine/finish.rs"
 fields = [
   "terminal_batch",
   "terminal_journal",
@@ -243,9 +306,8 @@ fields = [
 
 [[component]]
 field = "graph"
-struct = "GraphState"
-owner = "engine/graph_machine.rs"
-level = 3
+struct_name = "GraphState"
+owner_file = "src/discovery/engine/graph.rs"
 fields = [
   "collected_finish_actions",
   "collected_finish_assessment_after",
@@ -272,12 +334,10 @@ graph_backing = "GraphBacking (GraphBacking@engine.rs:6389) and its InstalledPin
 collected_graph = "CollectedGraph (CollectedGraph@engine.rs:6886) owns leases — GraphBacking, PinnedConservativeCursor, ScannedRebindCursor, ConservativePlanCursor, CollectedFacts, RetainedScannedInputs, RetainedRetirementInput, ConservativePinSelection and RawResume storages plus InstalledPinsBacking, InstalledModulesBacking and InstalledPlanBacking members — refunded via their own Arcs (ResourceLease@src/semantics_edge/resources.rs:400-418); TableHandle Arc<File> shares via its PinnedConservativeCursor output cursors, close only at last share; plus a RetiredFileHandoff chain (close_some-staged); no Drop impl; all effects field-local."
 retired_files = "Option<Box<RetiredFileHandoff>> (RetiredFileHandoff@engine.rs:925): each link holds Vec<Arc<File>> plus one lease (RetiredFileHandoff@src/discovery/identity.rs:7502-7507), links chain through prev, staged by close_some(max) (close_some@src/discovery/identity.rs:7497-7501,7534-7546) once the terminal detach completes; no Drop impl; closes/refunds field-local."
 
-
 [[component]]
 field = "pressure"
-struct = "PressureState"
-owner = "engine/pressure.rs"
-level = 2
+struct_name = "PressureState"
+owner_file = "src/discovery/engine/pressure.rs"
 fields = [
   "pressure_service_active",
   "pressure_selected",
@@ -289,77 +349,9 @@ fields = [
 ]
 
 [[component]]
-field = "retire"
-struct = "RetireState"
-owner = "engine/retire.rs"
-level = 2
-fields = [
-  "pending_global_retirement",
-  "revival_observed_detached",
-  "revival_finalized",
-  "withheld_revivable",
-  "global_retirement_frame_owed",
-  "pending_rejected_keys",
-  "pending_superseded_keys",
-  "pending_retirements",
-  "retirement_intents",
-  "ready_expected_removals",
-  "ended_pid_retirement",
-  "ended_loader_origins",
-  "coverage_retire",
-  "exit_proven_views",
-  "final_exit_views_for_test",
-  "last_retirement_caller_line_for_test",
-  "names_inspected",
-]
-
-[component.drop_notes]
-ended_pid_retirement = "PendingEndedPidRetirement (PendingEndedPidRetirement@engine.rs:4957) owns one ProcessView (ProcessView@process.rs:846-860: ParkedMountTable@process.rs:545-551 parked table fd plus lease plus pidfd Arc); its EndedPidRetirement proof (EndedPidRetirement@ended_pid_retirement.rs:22-28) adds one Arc-shared discovery map fd (RetainedDiscovery@src/events.rs:61-65) and one PidPin (PidPin@process.rs:1411-1416, pidfd plus CustodyCharge@process.rs:1420-1422 custody lease); all closes and refunds run through owned handles naming no other Engine field."
-ended_loader_origins = "EndedLoaderOrigin (EndedLoaderOrigin@engine.rs:4963) holds Arc<PidPin>: pidfd close and CustodyCharge lease refund at last share (PidPin@process.rs:1411-1416, CustodyCharge@process.rs:1420-1422); effects field-local."
-pending_global_retirement = "RetirementTicket (RetirementTicket@native_retirement.rs:19-27) reaches BatchState FileLeases shares (BatchTicket@cleanup_worker.rs:489-492, BatchState@cleanup_worker.rs:494-501, FileLeases@cleanup_worker.rs:168) and CollectedCleanupRetention leases/files (CollectedCleanupRetention@cleanup_worker.rs:183-188: RetainedOwners@cleanup_worker.rs:174-178 files, TableHandle@handle_table.rs:66-72 shares) through ticket/batch Arcs; last-share closes and refunds run through owned Arcs while WorkerState::drop only forgets quarantined DetailedClose slots and retentions (WorkerState@cleanup_worker.rs:659-665, DetailedClose@cleanup_worker.rs:639-646), so nested OwnedLink (OwnedLink@cleanup_worker.rs:31-47, CounterKeepalive@counter_banks.rs:2198-2201, NativeCustody@counter_banks.rs:2153-2158) detach-drops never run here; nothing names another Engine field."
-
-[[component]]
-field = "expected_exit"
-struct = "ExpectedExitState"
-owner = "engine/retire.rs"
-level = 3
-fields = [
-  "expected_target_exit_pending",
-  "expected_target_exit",
-  "expected_target_exit_since",
-  "expected_target_exit_blocked",
-  "expected_target_exit_tripped",
-]
-
-[[component]]
-field = "leader_exit"
-struct = "LeaderExitState"
-owner = "engine/leader_exit.rs"
-level = 3
-fields = [
-  "immediate_exec_recovery_frame",
-  "pending_leader_exit_views",
-  "pending_leader_exit_order",
-  "counted_leader_exit_views",
-  "leader_exit_hook_ns",
-  "group_last_record_ns",
-  "exited_removed_leader_exit_views",
-  "released_leader_exit_proofs",
-  "static_probes_process_wide",
-  "unmatched_leader_exit_events",
-  "consumed_leader_exit_events",
-  "cgroup_ingress_overflow",
-  "all_leader_exit_events",
-  "exit_order_overflow",
-  "exit_map",
-  "task_uprobe_link_losses",
-]
-
-[[component]]
 field = "cgroup"
-struct = "EngineCgroupState"
-owner = "engine/cgroup.rs"
-level = 2
+struct_name = "EngineCgroupState"
+owner_file = "src/discovery/engine/cgroup.rs"
 fields = [
   "base_counters",
   "pid_descendant_gaps",
@@ -370,9 +362,8 @@ fields = [
 
 [[component]]
 field = "newcomer"
-struct = "NewcomerState"
-owner = "engine/newcomer.rs"
-level = 3
+struct_name = "NewcomerState"
+owner_file = "src/discovery/engine/newcomer.rs"
 fields = [
   "newcomer_first_seen",
   "newcomer_counted",
@@ -394,21 +385,9 @@ fields = [
 ]
 
 [[component]]
-field = "pid_class"
-struct = "PidClassCache"
-owner = "engine/pid_select.rs"
-level = 3
-fields = [
-  "pid_class_cache",
-  "pid_cache_hits",
-  "pid_cache_misses",
-]
-
-[[component]]
 field = "getter"
-struct = "GetterState"
-owner = "engine/exports.rs"
-level = 2
+struct_name = "GetterState"
+owner_file = "src/discovery/engine/getter.rs"
 fields = [
   "loader_context_gap_views",
   "loader_context_gap_unsettled",
@@ -428,9 +407,8 @@ fields = [
 
 [[component]]
 field = "loader"
-struct = "LoaderState"
-owner = "engine/loader_scan.rs"
-level = 2
+struct_name = "LoaderState"
+owner_file = "src/discovery/engine/loader.rs"
 fields = [
   "paused_loader_views",
   "unpaused_loader_views",
@@ -467,24 +445,9 @@ fields = [
 ]
 
 [[component]]
-field = "selection"
-struct = "SelectionState"
-owner = "engine/selection.rs"
-level = 2
-fields = [
-  "next_selection_binding_id",
-  "selection_bindings",
-  "selection_claims",
-  "selection_tables",
-  "broad_admit",
-  "counter_hint",
-]
-
-[[component]]
 field = "frame"
-struct = "FrameState"
-owner = "engine/notes.rs"
-level = 3
+struct_name = "FrameState"
+owner_file = "src/discovery/engine/frame.rs"
 fields = [
   "frame_fresh_blocked",
   "discovery_held_high_water",
@@ -503,9 +466,8 @@ fields = [
 
 [[component]]
 field = "publish"
-struct = "PublishState"
-owner = "engine/publish.rs"
-level = 2
+struct_name = "PublishState"
+owner_file = "src/discovery/engine/publish.rs"
 fields = [
   "held_refresh_skipped_for_test",
   "plan_rebuild_stable",
@@ -521,10 +483,10 @@ fields = [
 
 [[component]]
 field = "apply_knobs"
-struct = "ApplyTestKnobs"
-owner = "engine/apply.rs"
-level = 1
+struct_name = "ApplyTestKnobs"
+owner_file = "src/discovery/engine/apply_knobs.rs"
 fields = [
+  "restage_deferral_between_builds_for_test",
   "fail_next_apply_for_test",
   "fail_next_apply_reason_for_test",
   "capture_candidates_for_test",
@@ -540,21 +502,9 @@ fields = [
 captured_candidates_for_test = "Vec<CapturedCandidateForTest> (CapturedCandidateForTest@engine.rs:6077) holds PinnedObjects (PinnedObjects@src/discovery/identity.rs:2140) whose entries hold TableHandle Arc<File> shares (TableHandle@handle_table.rs:66-72), close only at last share; test-only; effects field-local."
 
 [[component]]
-field = "taps"
-struct = "ExitTapState"
-owner = "engine/lifecycle.rs"
-level = 3
-fields = [
-  "exit_taps",
-  "exit_tap_overflow",
-  "exit_taps_enabled",
-]
-
-[[component]]
 field = "tick"
-struct = "TickState"
-owner = "engine/inv_tick.rs"
-level = 3
+struct_name = "TickState"
+owner_file = "src/discovery/engine/inv_tick.rs"
 fields = [
   "inventory_tick_serial",
   "child_priority_spared",
@@ -566,3 +516,55 @@ fields = [
   "quantum_deferral_records",
   "skip_tick_arm_for_test",
 ]
+
+[[component]]
+field = "resume_arm"
+struct_name = "ResumeArmState"
+owner_file = "src/discovery/engine/resume_arm.rs"
+fields = [
+  "resume_arms",
+  "lose_frame_after_arm_for_test",
+  "fail_stride_arm_for_test",
+]
+
+[[component]]
+field = "selection"
+struct_name = "SelectionState"
+owner_file = "src/discovery/engine/selection.rs"
+fields = [
+  "next_selection_binding_id",
+  "selection_bindings",
+  "selection_claims",
+  "selection_tables",
+  "broad_admit",
+  "counter_hint",
+]
+
+[[component]]
+field = "retire"
+struct_name = "RetireState"
+owner_file = "src/discovery/engine/retire.rs"
+fields = [
+  "pending_global_retirement",
+  "revival_observed_detached",
+  "revival_finalized",
+  "withheld_revivable",
+  "global_retirement_frame_owed",
+  "pending_rejected_keys",
+  "pending_superseded_keys",
+  "pending_retirements",
+  "retirement_intents",
+  "ready_expected_removals",
+  "ended_pid_retirement",
+  "ended_loader_origins",
+  "coverage_retire",
+  "exit_proven_views",
+  "final_exit_views_for_test",
+  "last_retirement_caller_line_for_test",
+  "names_inspected",
+]
+
+[component.drop_notes]
+ended_pid_retirement = "PendingEndedPidRetirement (PendingEndedPidRetirement@engine.rs:4957) owns one ProcessView (ProcessView@process.rs:846-860: ParkedMountTable@process.rs:545-551 parked table fd plus lease plus pidfd Arc); its EndedPidRetirement proof (EndedPidRetirement@ended_pid_retirement.rs:22-28) adds one Arc-shared discovery map fd (RetainedDiscovery@src/events.rs:61-65) and one PidPin (PidPin@process.rs:1411-1416, pidfd plus CustodyCharge@process.rs:1420-1422 custody lease); all closes and refunds run through owned handles naming no other Engine field."
+ended_loader_origins = "EndedLoaderOrigin (EndedLoaderOrigin@engine.rs:4963) holds Arc<PidPin>: pidfd close and CustodyCharge lease refund at last share (PidPin@process.rs:1411-1416, CustodyCharge@process.rs:1420-1422); effects field-local."
+pending_global_retirement = "RetirementTicket (RetirementTicket@native_retirement.rs:19-27) reaches BatchState FileLeases shares (BatchTicket@cleanup_worker.rs:489-492, BatchState@cleanup_worker.rs:494-501, FileLeases@cleanup_worker.rs:168) and CollectedCleanupRetention leases/files (CollectedCleanupRetention@cleanup_worker.rs:183-188: RetainedOwners@cleanup_worker.rs:174-178 files, TableHandle@handle_table.rs:66-72 shares) through ticket/batch Arcs; last-share closes and refunds run through owned Arcs while WorkerState::drop only forgets quarantined DetailedClose slots and retentions (WorkerState@cleanup_worker.rs:659-665, DetailedClose@cleanup_worker.rs:639-646), so nested OwnedLink (OwnedLink@cleanup_worker.rs:31-47, CounterKeepalive@counter_banks.rs:2198-2201, NativeCustody@counter_banks.rs:2153-2158) detach-drops never run here; nothing names another Engine field."

@@ -174,6 +174,16 @@ mod teardown_budget;
 mod terminal_batch;
 mod trace_ticket;
 
+// Component owners; the field regroup moves each one's state into its file.
+mod apply_knobs;
+mod attach_debt;
+mod exit_taps;
+mod frame;
+mod inv_tick;
+mod newcomer;
+mod prearm_watch;
+mod publish;
+
 use self::carried::*;
 use self::initial::*;
 

@@ -77,6 +77,43 @@ class AdvisoryTests(unittest.TestCase):
         tool.chmod(0o700)
         return tool
 
+    def move_stub(self, path, heads):
+        tool = path / "verifier"
+        tool.write_text(
+            "#!" + sys.executable + "\n"
+            "import json, sys\n"
+            "base, head = sys.argv[2], sys.argv[4]\n"
+            f"moves = {json.dumps(list(heads))}\n"
+            "if head in moves:\n"
+            "    files = [{\"path\": \"unit.rs\", \"status\": \"modified\"}]\n"
+            "    items = (2, 2); violations = []; move_only = True; rc = 0\n"
+            "else:\n"
+            "    files = [{\"path\": \"unit.rs\", \"status\": \"modified\"}]\n"
+            "    items = (2, 3); move_only = False; rc = 1\n"
+            "    violations = [{\"kind\": \"Added\", \"site\": \"fn three @ unit.rs:3\","
+            " \"detail\": \"\"}]\n"
+            "print(json.dumps(dict(schema=\"p11scope-movecheck/1\", base=base, head=head,\n"
+            "                     files=files, items_base=items[0], items_head=items[1],\n"
+            "                     moved=[], allowed=[], renamed_tests=[], pub_in_paths={},\n"
+            "                     violations=violations, move_only=move_only)))\n"
+            "sys.exit(rc)\n", encoding="utf-8")
+        tool.chmod(0o700)
+        return tool
+
+    def mixed_repo(self, path):
+        root = path / "repo"
+        root.mkdir()
+        self.git(root, "init", "-qb", "work")
+        self.git(root, "config", "user.name", "test")
+        self.git(root, "config", "user.email", "test@example.invalid")
+        self.git(root, "config", "commit.gpgsign", "false")
+        (root / "Cargo.toml").write_text('[package]\nname = "mixed"\nversion = "1.0.0"\n')
+        (root / "unit.rs").write_text("fn one() {}\nfn two() {}\n")
+        (root / "run.sh").write_text("original\n")
+        self.git(root, "add", ".")
+        self.git(root, "commit", "-qm", "base")
+        return root, self.git(root, "rev-parse", "HEAD")
+
     def advise(self, root, before, after, *args, summary=True):
         env = dict(os.environ)
         out = None
@@ -177,6 +214,90 @@ class AdvisoryTests(unittest.TestCase):
             header, edges = self.parse(proc, written)
             self.assertEqual(edges[0].group(2), "ordinary")
             self.assertEqual(header.group(9), "claim-red")
+
+    def test_mixed_cargo_move_is_unqualified_with_and_without_claim(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            root, base = self.mixed_repo(path)
+            (root / "Cargo.toml").write_text('[package]\nname = "mixed"\nversion = "1.0.1"\n')
+            (root / "unit.rs").write_text("fn two() {}\nfn one() {}\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "reorder")
+            plain = self.git(root, "rev-parse", "HEAD")
+            (root / "Cargo.toml").write_text('[package]\nname = "mixed"\nversion = "1.0.2"\n')
+            (root / "unit.rs").write_text("fn one() {}\nfn two() {}\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "reorder\n\nSplit: pure-move\n")
+            claimed = self.git(root, "rev-parse", "HEAD")
+            tool = self.move_stub(path, (plain, claimed))
+            proc, written = self.advise(root, base, claimed, "--tool", tool)
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            header, edges = self.parse(proc, written)
+            self.assertEqual((header.group(3), header.group(4),
+                              header.group(7), header.group(8),
+                              header.group(9)),
+                             ("2", "0", "1", "1", "claim-red"))
+            self.assertEqual(
+                [(edge.group(1), edge.group(2), edge.group(3), edge.group(4))
+                 for edge in edges],
+                [(plain, "unqualified", "false",
+                  "unqualified: mixed edge: Cargo changes accompany the Rust "
+                  "move (1 file)"),
+                 (claimed, "unqualified", "true",
+                  "unqualified: mixed edge: Cargo changes accompany the Rust "
+                  "move (1 file)")])
+
+    def test_mixed_non_rust_move_is_unqualified_with_and_without_claim(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            root, base = self.mixed_repo(path)
+            (root / "run.sh").write_text("echo one\n")
+            (root / "unit.rs").write_text("fn two() {}\nfn one() {}\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "reorder")
+            plain = self.git(root, "rev-parse", "HEAD")
+            (root / "run.sh").write_text("echo two\n")
+            (root / "unit.rs").write_text("fn one() {}\nfn two() {}\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "reorder\n\nSplit: pure-move\n")
+            claimed = self.git(root, "rev-parse", "HEAD")
+            tool = self.move_stub(path, (plain, claimed))
+            proc, written = self.advise(root, base, claimed, "--tool", tool)
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            header, edges = self.parse(proc, written)
+            self.assertEqual((header.group(3), header.group(4),
+                              header.group(7), header.group(8),
+                              header.group(9)),
+                             ("2", "0", "1", "1", "claim-red"))
+            self.assertEqual(
+                [(edge.group(1), edge.group(2), edge.group(3), edge.group(4))
+                 for edge in edges],
+                [(plain, "unqualified", "false",
+                  "unqualified: mixed edge: paths outside the move proof "
+                  "(1 path)"),
+                 (claimed, "unqualified", "true",
+                  "unqualified: mixed edge: paths outside the move proof "
+                  "(1 path)")])
+
+    def test_mixed_cargo_and_non_rust_move_names_both(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            root, base = self.mixed_repo(path)
+            (root / "Cargo.toml").write_text('[package]\nname = "mixed"\nversion = "1.0.1"\n')
+            (root / "run.sh").write_text("echo behavior-change\n")
+            (root / "unit.rs").write_text("fn two() {}\nfn one() {}\n")
+            self.git(root, "add", ".")
+            self.git(root, "commit", "-qm", "reorder\n\nSplit: pure-move\n")
+            head = self.git(root, "rev-parse", "HEAD")
+            tool = self.move_stub(path, (head,))
+            proc, written = self.advise(root, base, head, "--tool", tool)
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            _, edges = self.parse(proc, written)
+            self.assertEqual(
+                [(item.group(2), item.group(4)) for item in edges],
+                [("unqualified",
+                  "unqualified: mixed edge: Cargo changes accompany the Rust "
+                  "move (1 file); paths outside the move proof (1 path)")])
 
     def test_zero_or_unknown_before_falls_back_to_dev_merge_base(self):
         with tempfile.TemporaryDirectory() as temp:

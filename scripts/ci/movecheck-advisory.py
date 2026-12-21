@@ -19,7 +19,6 @@ back to merge-base(BEFORE, AFTER).
 import argparse
 import importlib.util
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -77,6 +76,46 @@ def one_line(text):
     return " ".join(str(text).split())
 
 
+def full_paths(root, parent, head):
+    """Every path the edge touches (unlike candidate_paths, no suffix filter)."""
+    raw = fwd.git(root, "diff", "--name-status", "--no-renames", "-z",
+                  parent, head, "--")
+    if not raw:
+        return {}
+    if not raw.endswith(b"\0"):
+        raise ValueError("truncated full path census")
+    fields = raw[:-1].decode("utf-8").split("\0")
+    if len(fields) % 2:
+        raise ValueError("malformed full path census")
+    paths = {}
+    for status, path in zip(fields[::2], fields[1::2]):
+        if status not in {"A", "M", "D", "T"} or not path or path in paths:
+            raise ValueError("invalid or duplicate full census path")
+        paths[path] = status
+    return paths
+
+
+def mixed_edge_reason(root, parent, head, paths):
+    """Why a Rust move-only verdict is not an edge-wide pure move.
+
+    Returns None when the move proof covers the whole edge: only Rust
+    files changed and no Cargo input accompanied the move. A Cargo
+    version bump or any non-Rust change beside the move keeps the edge
+    out of the cheap pure-move review, however ordinary each part is.
+    """
+    cargo = [path for path in paths if not path.endswith(".rs")]
+    outside = sorted(set(full_paths(root, parent, head)) - set(paths))
+    parts = []
+    if cargo:
+        plural = "" if len(cargo) == 1 else "s"
+        parts.append("Cargo changes accompany the Rust move "
+                     f"({len(cargo)} file{plural})")
+    if outside:
+        plural = "" if len(outside) == 1 else "s"
+        parts.append(f"paths outside the move proof ({len(outside)} path{plural})")
+    return "; ".join(parts) or None
+
+
 def classify_edge(root, tool, parent, head, test_owner_mode):
     """(disposition, detail) for one edge; never raises on verdicts."""
     paths = fwd.candidate_paths(root, parent, head)
@@ -90,6 +129,9 @@ def classify_edge(root, tool, parent, head, test_owner_mode):
             subprocess.TimeoutExpired) as exc:
         return "unqualified", f"unqualified: {one_line(exc)}"
     if status == "move-only":
+        mixed = mixed_edge_reason(root, parent, head, paths)
+        if mixed is not None:
+            return "unqualified", f"unqualified: mixed edge: {mixed}"
         return "move", "move-only"
     if status in ORDINARY:
         return "ordinary", status

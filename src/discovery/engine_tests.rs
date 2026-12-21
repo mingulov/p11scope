@@ -111,9 +111,9 @@ include!("engine_tests/part_079.rs");
 include!("engine_tests/part_080.rs");
 
 pub(crate) mod detailed_proof_driver {
-include!("engine_tests/part_081.rs");
-include!("engine_tests/part_082.rs");
-include!("engine_tests/part_083.rs");
+    include!("engine_tests/part_081.rs");
+    include!("engine_tests/part_082.rs");
+    include!("engine_tests/part_083.rs");
 }
 include!("engine_tests/part_084.rs");
 include!("engine_tests/part_085.rs");

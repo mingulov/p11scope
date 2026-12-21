@@ -6862,6 +6862,8 @@ mod tests {
             "{error}"
         );
         assert!(!io.events.contains(&"resume"));
+        assert!(!coordinator.epoch.removal_doubt);
+        assert!(!coordinator.may_be_stopped);
     }
 
     /// Healthy twin: the same cleanup with a genuinely clean ARMED removal

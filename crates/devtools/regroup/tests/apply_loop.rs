@@ -149,6 +149,41 @@ fn constructor_in_a_child_file() {
     );
 }
 
+/// A same-named struct in an excluded tree does not defeat the
+/// uniqueness proof.
+#[test]
+fn excluded_trees_do_not_count_as_a_second_type() {
+    let spec = spec("src/engine/trace.rs").replace(
+        "schema_version = 1\n",
+        "schema_version = 1\nguard_exclude = [\"tool/**\"]\n",
+    );
+    let tree = fixture_tree(
+        "apply-excluded-type",
+        &[
+            ("spec.toml", &spec),
+            ("src/engine.rs", ENGINE_BASE),
+            ("src/engine/trace.rs", TRACE_BASE),
+            ("tool/fixture.rs", "pub struct Engine;\n"),
+        ],
+    );
+    let cargo = fake_cargo("apply-excluded-type", &[String::new()]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+}
+
 #[test]
 fn knockon_tolerated() {
     let tree = fixture_tree(

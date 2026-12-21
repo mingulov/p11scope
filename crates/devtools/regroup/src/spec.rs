@@ -84,7 +84,8 @@ pub struct Spec {
     #[serde(default)]
     pub guard: Vec<GuardRow>,
     /// Tree-relative glob patterns excluded from guard-literal
-    /// scanning (`*` within a segment, `**` across segments).
+    /// scanning and from the one-type-of-this-name proof (`*` within a
+    /// segment, `**` across segments).
     #[serde(default)]
     pub guard_exclude: Vec<String>,
 }

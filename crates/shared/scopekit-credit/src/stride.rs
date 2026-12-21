@@ -132,9 +132,19 @@ mod tests {
         let probe = Rc::clone(&seen);
         let _guard = crate::test_hook::hold(move |units| probe.borrow_mut().push(units));
         let mut stride = Stride::new();
-        for _ in 0..70 {
-            let _ = stride.unit(&|| false);
+        let polls = Cell::new(0);
+        let stop = || {
+            polls.set(polls.get() + 1);
+            seen.borrow().last().copied() == Some(u64::from(STRIDE))
+        };
+        for unit in 1..=70 {
+            assert_eq!(
+                stride.unit(&stop),
+                unit == u64::from(STRIDE),
+                "the lap's visit must be visible to its stop poll"
+            );
         }
+        assert_eq!(polls.get(), 1);
         assert_eq!(seen.borrow().len(), 70);
         assert_eq!(seen.borrow()[63], 64);
     }

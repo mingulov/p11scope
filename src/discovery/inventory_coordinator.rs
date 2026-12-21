@@ -2352,83 +2352,7 @@ const FOLD_CALLERS_PER_PUBLICATION: usize = 1024;
 /// atomic commit folds every member at once, so an abort only defers
 /// work. The streaming wrapper paces its terminal certification
 /// against the same stride.
-pub(crate) const FOLD_PLAN_STRIDE: u64 = 64;
-
-/// One retire call's planning stride cursor: counts examined units
-/// across every planning scan and asks the stop source every
-/// [`FOLD_PLAN_STRIDE`] units.
-struct FoldStride {
-    used: u64,
-}
-
-impl FoldStride {
-    fn new() -> Self {
-        Self { used: 0 }
-    }
-
-    /// Spend one unit of a bounded budget: true while the spent units
-    /// stay within `budget` (the unit is then counted), false once the
-    /// budget is used up (nothing is counted).
-    fn spend_within(&mut self, budget: u64) -> bool {
-        if self.used >= budget {
-            return false;
-        }
-        self.used = self.used.saturating_add(1);
-        true
-    }
-
-    /// Count one examined unit; true when the stride lapped and the
-    /// stop source asks to abort.
-    fn unit(&mut self, stop: &dyn Fn() -> bool) -> bool {
-        self.used = self.used.saturating_add(1);
-        #[cfg(test)]
-        test_visit_hook::fire(self.used);
-        self.used.is_multiple_of(FOLD_PLAN_STRIDE) && stop()
-    }
-}
-
-/// Test-only visit hook for the shared pacing stride: twins trip the
-/// wired stop source from per-visit callbacks while the production
-/// paths poll it through their own [`InventoryCoordinator::stop_query`]
-/// queries, so the twins prove the production wiring instead of an
-/// injected predicate. Both the fold-planning stride and the
-/// streaming certification stride fire it. Thread-local with an RAII
-/// guard, so a panicking twin never leaks its hook into the next test
-/// on the thread.
-#[cfg(test)]
-pub(crate) mod test_visit_hook {
-    /// One held per-visit callback, when a twin armed one.
-    type VisitHook = Option<Box<dyn Fn(u64)>>;
-    std::thread_local! {
-        static HOOK: std::cell::RefCell<VisitHook> =
-            const { std::cell::RefCell::new(None) };
-    }
-
-    /// Hold a visit hook for the guard's lifetime; dropping the guard
-    /// clears it.
-    pub(crate) fn hold(hook: impl Fn(u64) + 'static) -> VisitHookGuard {
-        HOOK.with(|held| *held.borrow_mut() = Some(Box::new(hook)));
-        VisitHookGuard
-    }
-
-    /// Clears the held visit hook on drop, including on panic.
-    pub(crate) struct VisitHookGuard;
-
-    impl Drop for VisitHookGuard {
-        fn drop(&mut self) {
-            HOOK.with(|held| held.borrow_mut().take());
-        }
-    }
-
-    /// Fire the held hook, if any, with the current unit count.
-    pub(crate) fn fire(units: u64) {
-        HOOK.with(|held| {
-            if let Some(hook) = held.borrow().as_ref() {
-                hook(units);
-            }
-        });
-    }
-}
+pub(crate) const FOLD_PLAN_STRIDE: u64 = scopekit_credit::STRIDE as u64;
 
 /// What one caller's fold removed: whether it carried attributed
 /// calls plus the folded row keys (the seam drops their stream
@@ -20874,7 +20798,7 @@ exit 0
         // Trip the wired counter from the visit hook past planning and
         // into the match: the next stride lap aborts inside the matcher.
         let before = native.scene.coordinator.forwarding_match_visits_for_test();
-        let _guard = test_visit_hook::hold({
+        let _guard = scopekit_credit::test_hook::hold({
             let wired = std::sync::Arc::clone(&wired);
             move |units| {
                 if units > 30 {
@@ -20976,7 +20900,7 @@ exit 0
             .coordinator
             .set_stop_source(std::sync::Arc::clone(&wired));
         let before = native.scene.coordinator.forwarding_match_visits_for_test();
-        let _guard = test_visit_hook::hold({
+        let _guard = scopekit_credit::test_hook::hold({
             let wired = std::sync::Arc::clone(&wired);
             move |units| {
                 if units > 10 {

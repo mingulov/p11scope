@@ -174,7 +174,7 @@ spellings. Deliberately outside, with their owners:
 | `src/fanotify.rs:2038` | `mount_identity_of_fd` | `exact:libc-major` | `dev::StatDev` | SERVED | switch: StatDev::decode (module mount owns MountIdentity) |
 | `src/fanotify.rs:2039` | `mount_identity_of_fd` | `exact:libc-minor` | `dev::StatDev` | SERVED | switch: StatDev::decode (module mount owns MountIdentity) |
 | `src/inventory/diff/input.rs:1245` | `parse_module` | `exact:to_kdev` | `dev::MapsDev` | SERVED | switch: to_kernel on the structured pair |
-| `src/inventory/dashboard_run.rs:1896` | `module_json` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
+| `src/inventory/dashboard_run.rs:1885` | `module_json` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
 | `src/inventory/present/rows.rs:441` | `unknown_exe_label` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
 | `src/inventory/present/rows.rs:1645` | `render_snapshot_inner` | `exact:from_kdev` | `dev::KernelDev` | SERVED | switch: KernelDev::from_word(dev).decode() (also claimed by scopekit-procfs; step-0 reconcile) |
 
@@ -997,7 +997,7 @@ The file universe rows every production file-identity line: 43 ported definition
 | `src/discovery/inventory_coordinator.rs:1206` | `retain_current_tasks` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
 | `src/discovery/inventory_coordinator.rs:2163` | `<top>` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
 | `src/discovery/inventory_coordinator.rs:2164` | `live_caller` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
-| `src/discovery/inventory_coordinator.rs:4205` | `of` | `exact:file-of-def` | - | OUT unrelated constructor sharing the name | not a FileIdentity copy (in of) |
+| `src/discovery/inventory_coordinator.rs:4129` | `of` | `exact:file-of-def` | - | OUT unrelated constructor sharing the name | not a FileIdentity copy (in of) |
 | `src/discovery/inventory_coordinator/catalog.rs:310` | `<top>` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
 | `src/discovery/inventory_coordinator/counts.rs:1231` | `<top>` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |
 | `src/discovery/inventory_coordinator/exec_stash.rs:422` | `<top>` | `exact:file-pin` | - | OUT process pin or generic param, not the file pin | boundary |

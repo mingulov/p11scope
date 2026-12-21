@@ -842,7 +842,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let budget = u64::try_from(credits.max(1))
             .unwrap_or(u64::MAX)
             .saturating_mul(FOLD_PLAN_STRIDE);
-        let mut stride = FoldStride::new();
+        let mut stride = scopekit_credit::Stride::new();
         while !self.pending_close_queue.is_empty() {
             if stop() || !stride.spend_within(budget) {
                 break;

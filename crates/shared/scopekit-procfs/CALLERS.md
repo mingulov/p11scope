@@ -452,7 +452,7 @@ the switch-over lane rules on each):
 | `src/doctor.rs:1591` | `assess_target_readability` | `exact:MapIndex::new` | `maps::MapIndex::new` | - | IN | MapIndex::new \| maps::MapIndex::new |
 | `src/inspect_system/assemble.rs:703` | `retain_refused_to_unselected` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `src/inspect_system/collect.rs:740` | `collect_members_identity` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
-| `src/inventory/dashboard_run.rs:1896` | `module_json` | `exact:Device::from_kdev` | `maps::Device::from_kdev` | - | IN | Device::from_kdev \| maps::Device::from_kdev |
+| `src/inventory/dashboard_run.rs:1885` | `module_json` | `exact:Device::from_kdev` | `maps::Device::from_kdev` | - | IN | Device::from_kdev \| maps::Device::from_kdev |
 | `src/inventory/present/rows.rs:441` | `unknown_exe_label` | `exact:Device::from_kdev` | `maps::Device::from_kdev` | - | IN | Device::from_kdev \| maps::Device::from_kdev |
 | `src/inventory/present/rows.rs:1645` | `render_snapshot_inner` | `exact:Device::from_kdev` | `maps::Device::from_kdev` | - | IN | Device::from_kdev \| maps::Device::from_kdev |
 | `src/uretprobe_hazard.rs:956` | `own_text_file_offset` | `exact:parse_maps` | `maps::parse_maps` | `parse_maps_matches_the_oracle:oracle::parse_maps:procfs::parse_maps` | IN | maps parse |

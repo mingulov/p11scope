@@ -7,9 +7,8 @@
 //! production paths poll it through their own stop queries, so the
 //! twins prove the production wiring instead of an injected predicate.
 //! Thread-local with an RAII guard, so a panicking twin never leaks its
-//! hook into the next test on the thread. Only compiled with the
-//! `test-hook` feature, which nothing enables yet: the observer has no
-//! dependency on this crate, so production builds keep the zero-cost stride.
+//! hook into the next test on the thread. The observer enables `test-hook`
+//! only for tests; production builds keep the zero-cost stride.
 
 /// One held per-visit callback, when a twin armed one.
 type VisitHook = Option<Box<dyn Fn(u64)>>;

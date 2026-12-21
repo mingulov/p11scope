@@ -192,11 +192,11 @@ text	3.1-q	src/discovery/engine/tick.rs	Engine::step_graph_install::"units < GRA
 text	3.1-r	src/discovery/engine/tick.rs	Engine::step_graph_reclaim::"reclaim(GRAPH_STRIDE)"	stride reclaim
 text	3.1-s	src/discovery/engine/tick.rs	Engine::step_graph_reclaim::"0..GRAPH_STRIDE"	close strides
 text	3.1-t	src/discovery/engine/learn.rs	Engine::learn_owned_proofs_with_views::"while attempted_this_apply < GRAPH_STRIDE"	row 3.1 site
-def	3.2-a	src/discovery/inventory_coordinator.rs	struct FoldStride	stride cursor
+def	3.2-a	crates/shared/scopekit-credit/src/stride.rs	struct Stride	canonical stride cursor
 def	3.2-b	src/discovery/inventory_coordinator.rs	const FOLD_PLAN_STRIDE	stride value
 def	3.2-c	src/discovery/inventory_coordinator/window.rs	InventoryCoordinator::drain_close_queue	bounded counting
 def	3.2-d	src/discovery/inventory_coordinator/fold.rs	InventoryCoordinator::retire_inner	stop polling
-def	3.3	src/inventory/dashboard_run.rs	fn cert_unit	streaming stride twin
+def	3.3	src/inventory/dashboard_run.rs	fn retire_rendered_callers_with_stop	streaming consumer
 def	3.4-a	src/discovery/scan/acquire.rs	const MOUNTINFO_STRIDE	line stride
 def	3.4-b	src/discovery/scan/acquire.rs	const MOUNTINFO_BYTE_STRIDE	byte stride
 text	3.4-c	src/discovery/scan/acquire.rs	fn scan_mountinfo_segment::"u64::try_from(MOUNTINFO_STRIDE)"	row 3.4 site
@@ -217,11 +217,11 @@ def	3.10	src/semantics_objects/journal/ingest.rs	const SCOPED_RECOVERY_SLICE	64-
 def	3.11	src/discovery/scan_pass.rs	const HASH_RESUME_CAP	hash carry cap
 def	3.12	src/discovery/native_binding.rs	const HOLDER_SCAN_UNITS_PER_VISIT	pool sizing factor
 text	3.13	src/process/metered_io.rs	fn find_line::"rows.is_multiple_of(64)"	row admits
-def	3.14-a	src/discovery/inventory_coordinator.rs	mod test_visit_hook	visit hook module
-text	3.14-b	src/discovery/inventory_coordinator.rs	FoldStride::unit::"test_visit_hook::fire(self.used)"	stride hook fire
-text	3.14-c	src/inventory/dashboard_run.rs	fn cert_unit::"test_visit_hook::fire(*units)"	cert hook fire
-text	3.14-d	src/inventory/edge_stream_tests.rs	fn fold_certification_aborts_and_resumes_at_every_stride_phase::"test_visit_hook::hold"	hook twin
-text	3.14-e	src/discovery/inventory_coordinator.rs	mod tests::"test_visit_hook::hold"	hook twins
+def	3.14-a	crates/shared/scopekit-credit/src/test_hook.rs	fn hold	owned visit hook module
+text	3.14-b	crates/shared/scopekit-credit/src/stride.rs	Stride::unit::"crate::test_hook::fire(self.used)"	stride hook fires before stop
+text	3.14-c	src/inventory/dashboard_run.rs	fn retire_rendered_callers_with_stop::"stride.unit(stop)"	certification uses shared stride
+text	3.14-d	src/inventory/edge_stream_tests.rs	fn fold_certification_aborts_and_resumes_at_every_stride_phase::"scopekit_credit::test_hook::hold"	hook twin
+text	3.14-e	src/discovery/inventory_coordinator.rs	mod tests::"scopekit_credit::test_hook::hold"	hook twins
 def	4.1-a	src/process/metered_io.rs	struct MeteredFile	metered primitives
 def	4.1-b	src/process/metered_io.rs	MeteredFile::open	row 4.1 site
 def	4.1-c	src/process/metered_io.rs	MeteredFile::directory	row 4.1 site
@@ -392,10 +392,10 @@ def	oracle-activation-a	src/attach/inventory/activation.rs	struct ScrubBudget	sc
 def	oracle-activation-b	src/attach/inventory/activation.rs	const INFO_SCRUB_OPS_PER_POLL	scrub op allowance
 def	oracle-capture-a	src/attach/inventory/capture.rs	struct InfoRetryBudget	injected-clock gate
 def	oracle-capture-b	src/attach/inventory/capture.rs	const INFO_RETURN_RETRY_PER_EXTEND	per-extend allowance
-def	oracle-cert-a	src/inventory/dashboard_run.rs	fn cert_unit	streaming stride twin
+def	oracle-cert-a	src/inventory/dashboard_run.rs	fn retire_rendered_callers_with_stop	current counterpart to historical cert_unit
 def	oracle-cgroup-a	src/scope/inventory_cgroup.rs	fn charge	oracle cgroup import
 def	oracle-cgroup-b	src/scope/inventory_cgroup.rs	struct CgroupWalkLimits	oracle cgroup import
-def	oracle-coordinator-a	src/discovery/inventory_coordinator.rs	struct FoldStride	stride cursor
+def	oracle-coordinator-a	crates/shared/scopekit-credit/src/stride.rs	struct Stride	current owner corresponding to historical FoldStride
 def	oracle-coordinator-b	src/discovery/inventory_coordinator.rs	struct HolderScanBudget	interior-mutable pool
 def	oracle-coordinator-c	src/discovery/inventory_coordinator.rs	const FOLD_PLAN_STRIDE	stride value
 def	oracle-coordinator-d	src/discovery/native_binding.rs	const HOLDER_SCAN_UNITS_PER_VISIT	pool sizing factor

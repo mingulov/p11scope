@@ -140,6 +140,11 @@ kind = "dev"
 [[edge]]
 from = "p11scope"
 to = "scopekit-credit"
+kind = "normal"
+
+[[edge]]
+from = "p11scope"
+to = "scopekit-credit"
 kind = "dev"
 
 [[edge]]

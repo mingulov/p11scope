@@ -2199,7 +2199,7 @@ fn fold_certification_aborts_and_resumes_at_every_stride_phase() {
         // The signal travels hook -> wired counter -> production stop
         // query: no injected predicate stands between the trip and the
         // abort, so the abort below proves the production wiring.
-        let _guard = crate::discovery::engine::inventory_coordinator::test_visit_hook::hold({
+        let _guard = scopekit_credit::test_hook::hold({
             let wired = std::sync::Arc::clone(&wired);
             move |units| {
                 if units > trip_after {

@@ -975,7 +975,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         handoff: &mut Vec<Arc<PidPin>>,
         spent: &mut usize,
     ) -> FoldReceipt {
-        let mut stride = FoldStride::new();
+        let mut stride = scopekit_credit::Stride::new();
         // One referenced-caller set per call, not one scan per candidate:
         // steady state can render the whole caller budget every pass.
         // The scan is pure: an abort leaves the carry untouched.

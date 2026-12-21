@@ -599,17 +599,6 @@ pub(super) fn stream_view_guarded(
     Some(presentation)
 }
 
-/// Count one terminal-certification unit; true when the stride
-/// lapped and the stop source asks to abandon the pass. Certification
-/// paces against the same INV-2 stride as fold planning.
-pub(super) fn cert_unit(units: &mut u64, stop: &dyn Fn() -> bool) -> bool {
-    *units = units.saturating_add(1);
-    #[cfg(test)]
-    crate::discovery::engine::inventory_coordinator::test_visit_hook::fire(*units);
-    units.is_multiple_of(crate::discovery::engine::inventory_coordinator::FOLD_PLAN_STRIDE)
-        && stop()
-}
-
 /// What one streaming-wrapper certification pass examined: the shared
 /// stride units plus how far each scan reached. Tests trip the wired
 /// stop source mid-pass and assert the reach freezes, the carry stays
@@ -673,12 +662,12 @@ pub(super) fn retire_rendered_callers_with_stop<Source: ProcessSource>(
     // caller-ID copy, the membership reads, the identity build with
     // its path-minimum scan, and the carry stage — so a stop abandons
     // the pass within one stride with the coordinator carry untouched.
-    let mut units = 0u64;
+    let mut stride = scopekit_credit::Stride::new();
     let mut ids: Vec<crate::discovery::caller_registry::CallerId> =
         Vec::with_capacity(view.callers.len());
     for caller in view.callers.iter() {
-        if cert_unit(&mut units, stop) {
-            report.units = units;
+        if stride.unit(stop) {
+            report.units = stride.used();
             return report;
         }
         ids.push(caller.id);
@@ -708,8 +697,8 @@ pub(super) fn retire_rendered_callers_with_stop<Source: ProcessSource>(
                 .entry(record.caller)
                 .or_default()
                 .push(record.id);
-            if cert_unit(&mut units, stop) {
-                report.units = units;
+            if stride.unit(stop) {
+                report.units = stride.used();
                 return report;
             }
         }
@@ -719,8 +708,8 @@ pub(super) fn retire_rendered_callers_with_stop<Source: ProcessSource>(
         let mut identities: Option<IdentityIndex<'_>> = None;
         let mut foldable = Vec::new();
         for id in ids {
-            if cert_unit(&mut units, stop) {
-                report.units = units;
+            if stride.unit(stop) {
+                report.units = stride.used();
                 return report;
             }
             let candidate = coordinator.adapter().record(id).is_some_and(|record| {
@@ -739,8 +728,8 @@ pub(super) fn retire_rendered_callers_with_stop<Source: ProcessSource>(
                 // stop.
                 let mut streamed = true;
                 for edge in coordinator.registry().edges_of(id) {
-                    if cert_unit(&mut units, stop) {
-                        report.units = units;
+                    if stride.unit(stop) {
+                        report.units = stride.used();
                         return report;
                     }
                     if !state.edges.has_record(id, edge.module) {
@@ -750,8 +739,8 @@ pub(super) fn retire_rendered_callers_with_stop<Source: ProcessSource>(
                 }
                 if streamed && let Some(members) = instances_by_caller.get(&id) {
                     for instance in members {
-                        if cert_unit(&mut units, stop) {
-                            report.units = units;
+                        if stride.unit(stop) {
+                            report.units = stride.used();
                             return report;
                         }
                         if !state.instances.has_record(*instance) {
@@ -768,9 +757,9 @@ pub(super) fn retire_rendered_callers_with_stop<Source: ProcessSource>(
             if identities.is_none() {
                 // Two statements: the pacing closure borrows the
                 // counter, so it must drop before the abort reads it.
-                let built = IdentityIndex::new_counted(view, || cert_unit(&mut units, stop));
+                let built = IdentityIndex::new_counted(view, || stride.unit(stop));
                 let Some(built) = built else {
-                    report.units = units;
+                    report.units = stride.used();
                     return report;
                 };
                 report.identity_built = true;
@@ -779,8 +768,8 @@ pub(super) fn retire_rendered_callers_with_stop<Source: ProcessSource>(
             let index = identities.as_ref().expect("built above");
             let mut edges_terminal = true;
             for edge in coordinator.registry().edges_of(id) {
-                if cert_unit(&mut units, stop) {
-                    report.units = units;
+                if stride.unit(stop) {
+                    report.units = stride.used();
                     return report;
                 }
                 let terminal = view
@@ -805,8 +794,8 @@ pub(super) fn retire_rendered_callers_with_stop<Source: ProcessSource>(
             let mut instances_terminal = true;
             if let Some(members) = instances_by_caller.get(&id) {
                 for instance in members {
-                    if cert_unit(&mut units, stop) {
-                        report.units = units;
+                    if stride.unit(stop) {
+                        report.units = stride.used();
                         return report;
                     }
                     let (Some(in_at), Some(edge_at)) = (
@@ -834,7 +823,7 @@ pub(super) fn retire_rendered_callers_with_stop<Source: ProcessSource>(
                 foldable.push(id);
             }
         }
-        report.units = units;
+        report.units = stride.used();
         foldable
     } else {
         ids
@@ -851,13 +840,13 @@ pub(super) fn retire_rendered_callers_with_stop<Source: ProcessSource>(
     report.certified = foldable.len();
     let mut certified: BTreeSet<crate::discovery::caller_registry::CallerId> = BTreeSet::new();
     for id in foldable.iter() {
-        if cert_unit(&mut units, stop) {
-            report.units = units;
+        if stride.unit(stop) {
+            report.units = stride.used();
             return report;
         }
         certified.insert(*id);
     }
-    report.units = units;
+    report.units = stride.used();
     coordinator.set_rendered_callers(certified);
     report.committed = true;
     // The fold paces its planning strides against the live stop

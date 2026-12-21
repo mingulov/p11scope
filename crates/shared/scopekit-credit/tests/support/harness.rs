@@ -341,10 +341,10 @@ impl HolderT {
 // --- D8/D9: FoldStride + cert_unit -------------------------------------------
 ///
 /// `FoldStride::{new, spend_within, unit}`
-/// (`src/discovery/inventory_coordinator.rs:2360-2388`) and `cert_unit`
-/// (`src/inventory/dashboard_run.rs:605-611`), minus the test-hook fire (the
-/// hook has its own tests; the stride tests run without the
-/// `test-hook` feature). `FOLD_PLAN_STRIDE = 64` (`src/discovery/inventory_coordinator.rs:2355`).
+/// are the historical inventory cursor and the external-counter twin.
+/// This transcription stays tied to the frozen oracle at `656260c35`,
+/// including its literal 64 and exclusion of the historical test hook.
+/// The current caller ownership is listed separately in CALLERS.md.
 #[derive(Debug, Clone, Copy)]
 pub struct FoldT {
     pub used: u64,
@@ -723,7 +723,7 @@ pub fn reclaim_t(work: usize) -> Option<usize> {
 }
 
 /// `quantum = work.min(STRIDE)` slicing
-/// (`inventory_coordinator.rs:3045/3072`, `machine.rs:3023/...`).
+/// (`inventory_coordinator.rs:2969/2996`, `machine.rs:3023/...`).
 pub fn quantum_t(work: usize, stride: usize) -> usize {
     work.min(stride)
 }

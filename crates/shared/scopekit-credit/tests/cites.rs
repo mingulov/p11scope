@@ -42,10 +42,10 @@ fn run_checker(args: &[&str]) -> String {
 
 /// Pinned prose-cite census: update the numbers together when a doc
 /// edit intentionally adds or removes cites (the checker prints them).
-const EXPECTED_CITES: usize = 425;
-const EXPECTED_PAIRS: usize = 141;
+const EXPECTED_CITES: usize = 422;
+const EXPECTED_PAIRS: usize = 142;
 const EXPECTED_ALLOWED: usize = 0;
-const EXPECTED_NEEDLES: usize = 592;
+const EXPECTED_NEEDLES: usize = 587;
 
 #[test]
 fn prose_cites_name_live_lines() {

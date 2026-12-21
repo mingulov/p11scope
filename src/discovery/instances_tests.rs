@@ -10,8 +10,8 @@ include!("instances_tests/part_001.rs");
 /// unlike the legacy scalar epoch fixtures below. The I/O script supplies
 /// stable reads; identity, range, epoch and original-fence checks remain real.
 mod full_image {
-include!("instances_tests/part_002.rs");
-include!("instances_tests/part_003.rs");
+    include!("instances_tests/part_002.rs");
+    include!("instances_tests/part_003.rs");
 }
 include!("instances_tests/part_004.rs");
 include!("instances_tests/part_005.rs");

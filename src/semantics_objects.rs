@@ -43,11 +43,6 @@ use p11scope_ebpf_common::object_policy::{
 };
 use std::fmt;
 
-mod facts;
-mod views;
-pub(crate) use facts::*;
-pub(crate) use views::*;
-
 /// The v3 ceiling of accessing-session relations per object. Current
 /// accepted authority proves at most one (the view's own session); no
 /// cross-session identity input exists, so storage does not reserve 32.
@@ -76,6 +71,11 @@ macro_rules! redacted_debug {
         }
     };
 }
+
+mod facts;
+mod views;
+pub(crate) use facts::*;
+pub(crate) use views::*;
 
 /// A nonzero PKCS#11 object handle word. Private; never formatted.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

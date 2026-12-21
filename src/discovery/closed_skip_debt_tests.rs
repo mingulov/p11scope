@@ -14,7 +14,7 @@ use super::{
     initial_export_route, same_object_scan_and_manifest, with_getters,
 };
 use crate::discovery::engine::getter::skipped_exports::{
-    ClosedSkipDebt, SKIPPED_EXPORT_REQUESTS_FOR_TEST, StoredSeed,
+    BlockedStaticTarget, ClosedSkipDebt, SKIPPED_EXPORT_REQUESTS_FOR_TEST, StoredSeed,
 };
 use crate::discovery::engine::{UNPAID_SKIP_REASON, UNPAID_SKIP_SUBJECT};
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,7 +67,7 @@ fn owed_debt(tail: bool, dynamic: bool, getter: bool) -> ClosedSkipDebt {
         tail_request_owed: tail,
         dynamic_owed: dynamic,
         getter_owed: getter,
-        static_modules: BTreeSet::new(),
+        static_targets: BTreeSet::new(),
         static_seeds: Vec::new(),
     }
 }
@@ -140,7 +140,16 @@ fn closed_batch_loader_record_skip_is_requested_and_reattached() {
         !owed.tail_request_owed && owed.dynamic_owed && !owed.getter_owed,
         "owed until attempted; the request is spent: {owed:?}"
     );
-    assert_eq!(owed.static_modules, BTreeSet::from([module_key.clone()]));
+    assert!(
+        !owed.static_targets.is_empty(),
+        "the closed scan owes exact targets: {owed:?}"
+    );
+    assert!(
+        owed.static_targets.iter().all(
+            |target| target.key.as_ref() == Some(&module_key) && target.object == module_object
+        ),
+        "every target names the rediscovered module: {owed:?}"
+    );
     assert_eq!(owed.static_seeds.len(), 1, "the seed is stored: {owed:?}");
     assert_eq!(owed.static_seeds[0].key, Some(module_key));
     assert_eq!(owed.static_seeds[0].object, module_object);
@@ -172,8 +181,8 @@ fn closed_batch_loader_record_skip_is_requested_and_reattached() {
 
 /// KI-54, loss half: when no open tick runs before the capture ends,
 /// the retry cannot run, so the skip is named once at capture end.
-/// Twin: a view whose process is in its final exit can make no further
-/// call through the hooks, so its skip stays silent.
+/// Twin: a view whose process is in its final exit names it too —
+/// the skipped window was live.
 #[test]
 fn closed_batch_loader_record_skip_unretried_is_named_at_capture_end() {
     for ending in [false, true] {
@@ -191,8 +200,8 @@ fn closed_batch_loader_record_skip_unretried_is_named_at_capture_end() {
         engine.settle_frame_deferrals_at_capture_end();
         assert_eq!(
             unretried_skip_rows(&engine),
-            usize::from(!ending),
-            "ending={ending}: {:?}",
+            1,
+            "ending={ending}: a final exit excuses nothing: {:?}",
             engine.counters.object_skips
         );
         assert!(
@@ -288,7 +297,7 @@ fn open_loader_record_batch_owes_no_skip() {
 /// readable as the same generation, and nothing during the collected
 /// finish (no service pass follows it): those debts stay for capture
 /// end. A debt the site's owner already requested is not requested
-/// again. The ended view's debt is silent at capture end.
+/// again. The ended view's debt names the same row at capture end.
 #[test]
 fn batch_tail_requests_only_owed_live_views() {
     let live = SettledChild::spawn();
@@ -358,15 +367,20 @@ fn batch_tail_requests_only_owed_live_views() {
     engine.request_batch_tail_skips();
     assert!(skipped_export_requests().is_empty());
 
-    // Capture end: an ended process is silent; any live debt names the
-    // one row, beside an ended one too.
+    // Capture end: release files at once and the ended process names
+    // too; all three collapse to the one row.
     engine.clear_skip_debt(live_view);
+    assert_eq!(
+        unretried_skip_rows(&engine),
+        1,
+        "release files live debt at once"
+    );
     engine.clear_skip_debt(owner_view);
     engine.settle_frame_deferrals_at_capture_end();
     assert_eq!(
         unretried_skip_rows(&engine),
-        0,
-        "an ended process is silent"
+        1,
+        "the ended process names the same row"
     );
     assert!(engine.closed_skip_debt.is_empty());
     engine.owe_skip_work(ended_view, true, true, false, BTreeSet::new(), Vec::new());
@@ -393,10 +407,11 @@ fn batch_tail_requests_only_owed_live_views() {
     drop((live, owner));
 }
 
-/// Releasing a view settles its debt: the released generation runs no
-/// further code through the hooks it skipped, and the id may recycle.
+/// Releasing a view files its unpaid debt at once: the skip already
+/// left a live window unhooked, and the release is not a re-attempt.
+/// Capture end then finds no debt and files nothing more (one row).
 #[test]
-fn released_view_drops_its_skip_debt() {
+fn released_view_files_its_unpaid_skip_debt() {
     let child = SettledChild::spawn();
     let mut engine = Engine::empty();
     let view = ProcessViewId(0);
@@ -407,8 +422,9 @@ fn released_view_drops_its_skip_debt() {
     engine.owe_skip_work(view, true, true, false, BTreeSet::new(), Vec::new());
     engine.release_view_id(view);
     assert!(engine.closed_skip_debt.is_empty());
+    assert_eq!(unretried_skip_rows(&engine), 1);
     engine.settle_frame_deferrals_at_capture_end();
-    assert_eq!(unretried_skip_rows(&engine), 0);
+    assert_eq!(unretried_skip_rows(&engine), 1);
 }
 
 /// The shared booking helper owes a skip only while additions are
@@ -479,11 +495,12 @@ fn closed_startup_skip_is_owed_and_named_open_is_not() {
     }
 }
 
-/// A view whose original exit is proven makes no further call through
-/// the hooks it skipped, even before its final exit is read, so its
-/// debt stays silent at capture end.
+/// A view whose original exit is proven still names its unpaid debt
+/// at capture end: the skip left a live window unhooked before the
+/// exit, and the row claims no missed-call count. Naming consults no
+/// exit proof, so the scripted proof stays unconsumed.
 #[test]
-fn proven_exit_skip_debt_is_silent_at_capture_end() {
+fn proven_exit_skip_debt_is_named_at_capture_end() {
     let (_fixture, mut engine, record, mut session, view, _pid) = closed_loader_record_route();
     let _ = apply_closed_batch(&mut engine, &mut session, vec![record]);
     assert!(engine.closed_skip_debt.contains_key(&view));
@@ -493,11 +510,12 @@ fn proven_exit_skip_debt_is_silent_at_capture_end() {
         .borrow_mut()
         .push_back(PinProbeAnswer::Exited(Ok(true)));
     engine.name_unpaid_skip_debt_at_capture_end();
-    assert!(
-        engine.pin_probe_script.borrow().is_empty(),
-        "the capture-end check consumed the exit proof"
+    assert_eq!(
+        engine.pin_probe_script.borrow().len(),
+        1,
+        "naming consults no exit proof"
     );
-    assert_eq!(unretried_skip_rows(&engine), 0);
+    assert_eq!(unretried_skip_rows(&engine), 1);
     assert!(engine.closed_skip_debt.is_empty());
 }
 
@@ -810,15 +828,12 @@ fn owed_getter_pass_pays_getter_debt() {
     );
 }
 
-/// Blocker 3: capture-end final-exit proofs share one 1024-unit
-/// budget across all debtors instead of minting one per view. The
-/// boundary is exact: 1024 scripted-ending debtors prove silent, the
-/// 1025th exhausts the budget and its loss is conservatively named.
-/// Before, every debtor got a fresh budget and any number stayed
-/// silent, multiplying serial proof work without bound.
+/// Final exit is not an excuse either: any number of debtors in
+/// their final exit still name the loss, exactly once. No exit proof
+/// is consulted, so no budget can suppress or stall naming.
 #[test]
-fn capture_end_exit_proofs_share_one_budget() {
-    for (debtors, rows) in [(1024u32, 0), (1025u32, 1)] {
+fn capture_end_names_final_exit_debtors_once() {
+    for debtors in [1u32, 1025u32] {
         let mut engine = Engine::empty();
         for n in 0..debtors {
             let view = ProcessViewId(n);
@@ -826,7 +841,7 @@ fn capture_end_exit_proofs_share_one_budget() {
             engine.final_exit_views_for_test.insert(view);
         }
         engine.settle_frame_deferrals_at_capture_end();
-        assert_eq!(unretried_skip_rows(&engine), rows, "debtors={debtors}");
+        assert_eq!(unretried_skip_rows(&engine), 1, "debtors={debtors}");
         assert!(
             engine.closed_skip_debt.is_empty(),
             "capture end settles all"
@@ -902,35 +917,88 @@ fn capacity_backlog_terminal_drain_still_names_unpaid_skip() {
     );
 }
 
-/// Static payment, module arm: a modules-only debt (no stored seeds,
-/// as a closed tick apply owes for a seedless module) is paid once an
-/// open loader re-scan attaches the module's slots. The map surgery
-/// below only isolates the modules-only shape; the re-scan and the
-/// payment check are production.
+/// Static payment, exact-target arm: a targets-only debt (no stored
+/// seeds, as a closed tick apply owes) is paid once an open loader
+/// re-scan attaches the exact blocked hook sites. The map surgery
+/// below only isolates the targets-only shape; the owe, the re-scan
+/// and the payment check are production.
 #[test]
 fn settled_module_without_stored_seeds_pays_static() {
     let (_fixture, mut engine, record, mut session, view, _pid) = closed_loader_record_route();
     let _ = apply_closed_batch(&mut engine, &mut session, vec![record]);
-    let module = engine
-        .modules
-        .iter()
-        .find(|module| module.scanned.view == view)
-        .expect("the record scan rediscovered the provider module");
-    let key = engine
-        .pinned
-        .owned_timing_key(module.object)
-        .expect("the committed module has a timing key");
+    let targets = engine
+        .closed_skip_debt
+        .get(&view)
+        .expect("the closed scan owes its skip")
+        .static_targets
+        .clone();
+    assert!(
+        !targets.is_empty(),
+        "the closed scan owes exact targets: {:?}",
+        engine.closed_skip_debt
+    );
     engine.closed_skip_debt.clear();
-    engine.owe_skip_work(view, false, false, false, BTreeSet::from([key]), Vec::new());
+    engine.owe_skip_work(view, false, false, false, targets, Vec::new());
     session.counters.loader_hits = 2;
     apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
     assert!(
         engine.closed_skip_debt.is_empty(),
-        "the re-attached module pays modules-only debt: {:?}",
+        "the re-attached hook sites pay targets-only debt: {:?}",
         engine.closed_skip_debt
     );
     engine.settle_frame_deferrals_at_capture_end();
     assert_eq!(unretried_skip_rows(&engine), 0);
+}
+
+/// F2 probe (a), permanent: an already-active sibling slot does not
+/// pay a blocked growth target for the same module. The open batch
+/// attaches the seed slot; the owed growth site was never attempted,
+/// so one payment check keeps it and capture end names it. Before,
+/// the module-level check paid on the sibling and the loss vanished.
+#[test]
+fn partial_static_growth_is_not_paid_by_sibling_slot() {
+    let (_fixture, mut engine, record, mut session, view, _pid) = closed_loader_record_route();
+    apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
+    assert!(
+        engine.closed_skip_debt.is_empty(),
+        "control: the open batch owes nothing"
+    );
+    let module = engine.modules[0].clone();
+    let key = engine
+        .pinned
+        .owned_timing_key(module.object)
+        .expect("the committed module has a timing key");
+    let active: BTreeSet<u64> = engine
+        .plan
+        .slots
+        .iter()
+        .filter(|slot| engine.plan.is_active(slot.index) && slot.object == module.object)
+        .map(|slot| slot.file_offset)
+        .collect();
+    assert!(
+        !active.is_empty(),
+        "control: the seed slot is active for the module"
+    );
+    let growth_offset = active.iter().max().expect("active offsets") + 0x1000;
+    let growth = BlockedStaticTarget {
+        key: Some(key),
+        object: module.object,
+        file_offset: growth_offset,
+    };
+    let _ = skipped_export_requests();
+    engine.owe_tick_blocked_static(&BTreeSet::from([growth]));
+    assert!(
+        engine.closed_skip_debt.contains_key(&view),
+        "the tick owe books the growth target"
+    );
+    engine.pay_settled_static_skip(view);
+    assert!(
+        engine.closed_skip_debt.contains_key(&view),
+        "the sibling slot pays nothing: {:?}",
+        engine.closed_skip_debt
+    );
+    engine.settle_frame_deferrals_at_capture_end();
+    assert_eq!(unretried_skip_rows(&engine), 1);
 }
 
 /// Static payment matrix: seeds pay by exact slot, by module timing
@@ -960,6 +1028,13 @@ fn static_payment_matches_exact_slots_and_keys() {
         .owned_timing_key(object)
         .expect("control: the attached object has a timing key");
     assert_ne!(object, PinnedObjectId(u32::MAX));
+    assert!(
+        engine.plan.slots.iter().all(|slot| {
+            !engine.plan.is_active(slot.index)
+                || (slot.object, slot.file_offset) != (object, file_offset + 1)
+        }),
+        "control: no active slot sits at the +1 probe offset"
+    );
 
     // Exact seed: paid.
     engine.owe_skip_work(
@@ -1055,10 +1130,102 @@ fn static_payment_matches_exact_slots_and_keys() {
     );
     engine.closed_skip_debt.clear();
 
-    // Modules: a settled module is paid, an unmatched key is kept.
-    engine.owe_skip_work(view, false, false, false, BTreeSet::from([key]), Vec::new());
+    // Exact target: paid.
+    engine.owe_skip_work(
+        view,
+        false,
+        false,
+        false,
+        BTreeSet::from([BlockedStaticTarget {
+            key: Some(key.clone()),
+            object,
+            file_offset,
+        }]),
+        Vec::new(),
+    );
     engine.pay_settled_static_skip(view);
-    assert!(engine.closed_skip_debt.is_empty(), "settled module paid");
+    assert!(engine.closed_skip_debt.is_empty(), "exact target paid");
+
+    // Same module, a sibling offset that was never attempted: kept.
+    // This is the F2 shape: the attached slot must not pay for it.
+    engine.owe_skip_work(
+        view,
+        false,
+        false,
+        false,
+        BTreeSet::from([BlockedStaticTarget {
+            key: Some(key.clone()),
+            object,
+            file_offset: file_offset + 1,
+        }]),
+        Vec::new(),
+    );
+    engine.pay_settled_static_skip(view);
+    assert!(
+        engine.closed_skip_debt.contains_key(&view),
+        "sibling offset kept"
+    );
+    engine.closed_skip_debt.clear();
+
+    // Key-only match with a stale object id (the re-pin path): paid.
+    engine.owe_skip_work(
+        view,
+        false,
+        false,
+        false,
+        BTreeSet::from([BlockedStaticTarget {
+            key: Some(key.clone()),
+            object: PinnedObjectId(u32::MAX),
+            file_offset,
+        }]),
+        Vec::new(),
+    );
+    engine.pay_settled_static_skip(view);
+    assert!(
+        engine.closed_skip_debt.is_empty(),
+        "key match pays across re-pins"
+    );
+
+    // Keyless with a numeric match: paid by the fallback.
+    engine.owe_skip_work(
+        view,
+        false,
+        false,
+        false,
+        BTreeSet::from([BlockedStaticTarget {
+            key: None,
+            object,
+            file_offset,
+        }]),
+        Vec::new(),
+    );
+    engine.pay_settled_static_skip(view);
+    assert!(
+        engine.closed_skip_debt.is_empty(),
+        "keyless numeric match paid"
+    );
+
+    // Keyless without a numeric match: kept.
+    engine.owe_skip_work(
+        view,
+        false,
+        false,
+        false,
+        BTreeSet::from([BlockedStaticTarget {
+            key: None,
+            object,
+            file_offset: file_offset + 1,
+        }]),
+        Vec::new(),
+    );
+    engine.pay_settled_static_skip(view);
+    assert!(
+        engine.closed_skip_debt.contains_key(&view),
+        "keyless mismatch kept"
+    );
+    engine.closed_skip_debt.clear();
+
+    // A foreign module's target is kept.
     let (_other_fixture, other_engine, _other_session) = initial_export_route();
     let other_module = other_engine.modules[0].clone();
     let other_key = other_engine
@@ -1070,13 +1237,17 @@ fn static_payment_matches_exact_slots_and_keys() {
         false,
         false,
         false,
-        BTreeSet::from([other_key]),
+        BTreeSet::from([BlockedStaticTarget {
+            key: Some(other_key),
+            object: other_module.object,
+            file_offset,
+        }]),
         Vec::new(),
     );
     engine.pay_settled_static_skip(view);
     assert!(
         engine.closed_skip_debt.contains_key(&view),
-        "unmatched module kept"
+        "foreign target kept"
     );
     engine.closed_skip_debt.clear();
 }
@@ -1112,88 +1283,132 @@ fn second_closed_batch_reowes_without_duplicating_seeds() {
     assert_eq!(owed.static_seeds.len(), 1, "seeds dedup: {owed:?}");
     assert_eq!(
         skipped_export_requests(),
-        vec![(view, SkipOrigin::BatchTailClosed)],
-        "the fresh skip is requested again"
+        vec![
+            (view, SkipOrigin::TickStaticClosed),
+            (view, SkipOrigin::BatchTailClosed)
+        ],
+        "the fresh skip is requested again, by the tick owe and the tail"
     );
     assert!(engine.refresh_queue.contains_key(&pid));
     engine.settle_frame_deferrals_at_capture_end();
     assert_eq!(unretried_skip_rows(&engine), 1);
 }
 
-/// The tick static owe maps blocked module keys to their exact
-/// views, with no tail request (the tick's own tail requested the
-/// retry), and owes nothing for a key no committed module carries.
+/// The tick static owe maps blocked exact targets to their views by
+/// object id, requests every still-live mapped view at once (a
+/// static-only block has no export half for the tail to see), and owes
+/// nothing for a target no committed module carries.
 #[test]
 fn tick_blocked_static_owes_exact_views() {
     let (_fixture, mut engine, _session) = initial_export_route();
     let view = engine.views[0].id();
+    let pid = engine.views[0].pid();
     let module = engine.modules[0].clone();
     let key = engine
         .pinned
         .owned_timing_key(module.object)
         .expect("the committed module has a timing key");
-    engine.owe_tick_blocked_static(&BTreeSet::from([key.clone()]));
+    let target = BlockedStaticTarget {
+        key: Some(key),
+        object: module.object,
+        file_offset: 0x40,
+    };
+    let _ = skipped_export_requests();
+    engine.owe_tick_blocked_static(&BTreeSet::from([target.clone()]));
     assert_eq!(
         engine.closed_skip_debt.get(&view),
         Some(&ClosedSkipDebt {
             tail_request_owed: false,
             dynamic_owed: false,
             getter_owed: false,
-            static_modules: BTreeSet::from([key.clone()]),
+            static_targets: BTreeSet::from([target]),
             static_seeds: Vec::new(),
         }),
         "exact view, no tail request: {:?}",
         engine.closed_skip_debt
     );
+    assert_eq!(
+        skipped_export_requests(),
+        vec![(view, SkipOrigin::TickStaticClosed)],
+        "the tick owe requests the live view itself"
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&pid),
+        "the request is queued for the next tick"
+    );
     engine.settle_frame_deferrals_at_capture_end();
     assert_eq!(
         unretried_skip_rows(&engine),
         1,
-        "modules-only debt is named"
+        "targets-only debt is named"
     );
     assert!(engine.closed_skip_debt.is_empty());
-    // A key from another engine's file matches no committed module.
+    // A target whose object no committed module carries owes nothing,
+    // even with a real timing key: mapping is by object, not by key.
+    use crate::discovery::identity::PinnedObjectId;
+
     let (_other_fixture, other_engine, _other_session) = initial_export_route();
     let other_module = other_engine.modules[0].clone();
     let other_key = other_engine
         .pinned
         .owned_timing_key(other_module.object)
         .expect("the other module has a timing key");
-    engine.owe_tick_blocked_static(&BTreeSet::from([other_key]));
+    assert!(
+        engine
+            .modules
+            .iter()
+            .all(|module| module.object != PinnedObjectId(u32::MAX)),
+        "control: the probe object is absent"
+    );
+    let _ = skipped_export_requests();
+    engine.owe_tick_blocked_static(&BTreeSet::from([BlockedStaticTarget {
+        key: Some(other_key),
+        object: PinnedObjectId(u32::MAX),
+        file_offset: 0x40,
+    }]));
     assert!(
         engine.closed_skip_debt.is_empty(),
-        "unmatched keys owe nothing: {:?}",
+        "unmatched targets owe nothing: {:?}",
         engine.closed_skip_debt
     );
-    // Direct bookings union module sets across calls.
+    assert!(
+        skipped_export_requests().is_empty(),
+        "unmatched targets request nothing"
+    );
+    // Direct bookings union target sets across calls.
+    let first = BlockedStaticTarget {
+        key: None,
+        object: module.object,
+        file_offset: 0x40,
+    };
+    let second = BlockedStaticTarget {
+        key: None,
+        object: module.object,
+        file_offset: 0x80,
+    };
     engine.owe_skip_work(
         view,
         false,
         false,
         false,
-        BTreeSet::from([key.clone()]),
+        BTreeSet::from([first.clone()]),
         Vec::new(),
     );
-    let (_third_fixture, third_engine, _third_session) = initial_export_route();
-    let third_key = third_engine
-        .pinned
-        .owned_timing_key(third_engine.modules[0].object)
-        .expect("the third module has a timing key");
     engine.owe_skip_work(
         view,
         false,
         false,
         false,
-        BTreeSet::from([third_key.clone()]),
+        BTreeSet::from([second.clone()]),
         Vec::new(),
     );
     assert_eq!(
         engine
             .closed_skip_debt
             .get(&view)
-            .map(|debt| &debt.static_modules),
-        Some(&BTreeSet::from([key, third_key])),
-        "module bookings union"
+            .map(|debt| &debt.static_targets),
+        Some(&BTreeSet::from([first, second])),
+        "target bookings union"
     );
 }
 
@@ -1446,5 +1661,270 @@ fn failed_seed_reattach_keeps_static_debt() {
         unretried_skip_rows(&engine),
         1,
         "the persistence is named beside the failure's own row"
+    );
+}
+
+/// F1 (review probe, permanent): a closed loader-record skip followed
+/// by a real process exit before any retry still names the loss. The
+/// window between the skip and the exit was live and unhooked; the
+/// exit answers future execution, not that elapsed window.
+#[test]
+fn exit_before_retry_does_not_silence_unpaid_skip() {
+    let (mut fixture, mut engine, record, mut session, view, _pid) = closed_loader_record_route();
+    let _ = apply_closed_batch(&mut engine, &mut session, vec![record]);
+    assert!(
+        engine.closed_skip_debt.contains_key(&view),
+        "the closed scan owes its skip"
+    );
+    fixture.child.kill().unwrap();
+    fixture.child.wait().unwrap();
+    assert!(engine.exit_proven(view), "control: the exit is proven");
+    engine.settle_frame_deferrals_at_capture_end();
+    assert_eq!(unretried_skip_rows(&engine), 1);
+    assert!(engine.closed_skip_debt.is_empty());
+}
+
+/// F1 (review probe, permanent): releasing the debtor through the
+/// production closed-record route files the row at once; capture end
+/// then finds no debt and files nothing more.
+#[test]
+fn release_before_capture_end_files_unpaid_skip() {
+    let (_fixture, mut engine, record, mut session, view, _pid) = closed_loader_record_route();
+    let _ = apply_closed_batch(&mut engine, &mut session, vec![record]);
+    assert!(
+        engine.closed_skip_debt.contains_key(&view),
+        "the closed scan owes its skip"
+    );
+    engine.release_view_id(view);
+    assert!(engine.closed_skip_debt.is_empty());
+    assert_eq!(unretried_skip_rows(&engine), 1);
+    engine.settle_frame_deferrals_at_capture_end();
+    assert_eq!(unretried_skip_rows(&engine), 1);
+}
+
+/// F2 probe (b), permanent: blocking unperformed static work records
+/// each new and replacement slot's exact hook site (object and file
+/// offset) beside its module key, and deactivates the slots. A later
+/// growth slot for an already-active module is therefore owed as its
+/// own site, never as the module.
+#[test]
+fn blocked_static_records_exact_slot_targets() {
+    use crate::discovery::engine::ApplyOutcome;
+    use crate::discovery::engine::records::{block_unperformed_static, delta_timing_targets};
+    use crate::discovery::identity::PinnedObjectId;
+    use crate::plan::{AttachDelta, AttachPlan, ModuleId, Slot};
+
+    fn slot(index: u32, object: u32, file_offset: u64, module: u32) -> Slot {
+        Slot {
+            index,
+            descriptor_index: 1,
+            object: PinnedObjectId(object),
+            object_path: format!("/proc/self/fd/{object}"),
+            file_offset,
+            names: vec!["C_Sign".into()],
+            aliased: false,
+            semantics: crate::kinds::DESCRIPTORS[1],
+            semantic_authorized: true,
+            semantic_ambiguous: false,
+            fork_safe: false,
+            module_ids: vec![ModuleId(module)],
+        }
+    }
+
+    let (_fixture, engine, _session) = initial_export_route();
+    let module = engine.modules[0].clone();
+    let key = engine
+        .pinned
+        .owned_timing_key(module.object)
+        .expect("the committed module has a timing key");
+    let owners = BTreeMap::from([(ModuleId(3), key.clone())]);
+    // A growth addition plus a partial replacement for the owned
+    // module, and an addition whose module has no timing owner.
+    let delta = AttachDelta {
+        new: vec![slot(0, 7, 0x1000, 3), slot(1, 7, 0x2000, 9)],
+        replace: vec![slot(2, 7, 0x3000, 3)],
+        retire: Vec::new(),
+    };
+    let mut plan =
+        AttachPlan::from_slots(delta.new.iter().chain(&delta.replace).cloned().collect());
+    let mut outcome = ApplyOutcome::default();
+    block_unperformed_static(&mut plan, &delta, &owners, &mut outcome);
+    assert_eq!(
+        outcome.static_failure_targets,
+        BTreeSet::from([
+            BlockedStaticTarget {
+                key: Some(key.clone()),
+                object: PinnedObjectId(7),
+                file_offset: 0x1000,
+            },
+            BlockedStaticTarget {
+                key: None,
+                object: PinnedObjectId(7),
+                file_offset: 0x2000,
+            },
+            BlockedStaticTarget {
+                key: Some(key.clone()),
+                object: PinnedObjectId(7),
+                file_offset: 0x3000,
+            },
+        ]),
+        "every blocked slot owed at its own site: {:?}",
+        outcome.static_failure_targets
+    );
+    assert_eq!(
+        outcome.static_failures,
+        BTreeSet::from([key]),
+        "the key-level failures are unchanged"
+    );
+    assert!(
+        [0, 1, 2].iter().all(|index| !plan.is_active(*index)),
+        "blocked slots deactivate"
+    );
+    assert_eq!(
+        delta_timing_targets(&delta, &owners),
+        outcome.static_failure_targets,
+        "the delta helper agrees with the blocked set"
+    );
+}
+
+/// F2 probe (c), permanent: the pre-scan resume stride does not pay
+/// static debt for hook sites that never re-derived. The stride runs
+/// the export wrapper before the tick's scan rebuilds candidates; an
+/// exact growth target stays owed through it and is named at capture
+/// end, while the tick owe still requests the retry.
+#[test]
+fn resume_stride_does_not_pay_static_before_rederivation() {
+    let (_fixture, mut engine, record, mut session, view, pid) = closed_loader_record_route();
+    apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
+    assert!(
+        engine.closed_skip_debt.is_empty(),
+        "control: the open batch owes nothing"
+    );
+    let module = engine.modules[0].clone();
+    let key = engine
+        .pinned
+        .owned_timing_key(module.object)
+        .expect("the committed module has a timing key");
+    let active: BTreeSet<u64> = engine
+        .plan
+        .slots
+        .iter()
+        .filter(|slot| engine.plan.is_active(slot.index) && slot.object == module.object)
+        .map(|slot| slot.file_offset)
+        .collect();
+    assert!(
+        !active.is_empty(),
+        "control: the seed slot is active for the module"
+    );
+    let growth = BlockedStaticTarget {
+        key: Some(key),
+        object: module.object,
+        file_offset: active.iter().max().expect("active offsets") + 0x1000,
+    };
+    let _ = skipped_export_requests();
+    engine.owe_tick_blocked_static(&BTreeSet::from([growth]));
+    assert_eq!(
+        skipped_export_requests(),
+        vec![(view, SkipOrigin::TickStaticClosed)],
+        "the tick owe requests the retry"
+    );
+    assert!(
+        engine.refresh_queue.contains_key(&pid),
+        "the request is queued"
+    );
+    engine.record_resume_arm(view);
+    let mut additions = true;
+    let mut incomplete = BTreeSet::new();
+    engine
+        .serve_resume_arm_stride(
+            &mut session,
+            &mut additions,
+            &mut PendingViewRetirements::new(),
+            &mut PauseClosure::new(true),
+            &mut incomplete,
+        )
+        .expect("the stride serves the intent");
+    assert!(
+        engine.closed_skip_debt.contains_key(&view),
+        "the pre-scan stride pays no unrederived site: {:?}",
+        engine.closed_skip_debt
+    );
+    engine.settle_frame_deferrals_at_capture_end();
+    assert_eq!(unretried_skip_rows(&engine), 1);
+}
+
+/// The tick-owe predicate, pinned as a truth table over real
+/// outcomes: a refused or deferred apply never owes (its retained
+/// request owns the retry), an open apply never owes, and a committed
+/// closed apply owes exactly when it blocked targets.
+#[test]
+fn tick_owe_predicate_refusals_and_open_applies_owe_nothing() {
+    use crate::discovery::engine::{ApplyDisposition, ApplyOutcome};
+
+    let target = BlockedStaticTarget {
+        key: None,
+        object: crate::discovery::identity::PinnedObjectId(7),
+        file_offset: 0x1000,
+    };
+    let outcome_with = |disposition: ApplyDisposition, blocked: bool| ApplyOutcome {
+        disposition,
+        static_failure_targets: if blocked {
+            BTreeSet::from([target.clone()])
+        } else {
+            BTreeSet::new()
+        },
+        ..ApplyOutcome::default()
+    };
+    for disposition in [
+        ApplyDisposition::Refused,
+        ApplyDisposition::Deferred,
+        ApplyDisposition::ConservativeRetirement,
+        ApplyDisposition::Accepted,
+    ] {
+        for additions_allowed in [true, false] {
+            for blocked in [true, false] {
+                let outcome = outcome_with(disposition, blocked);
+                let want = !outcome.retains_intent() && !additions_allowed && blocked;
+                assert_eq!(
+                    Engine::should_owe_tick_blocked_static(&outcome, additions_allowed),
+                    want,
+                    "disposition={disposition:?} additions_allowed={additions_allowed} blocked={blocked}"
+                );
+            }
+        }
+    }
+}
+
+/// The tick owe requests only still-live views: a dead mapped view
+/// keeps its debt for release/capture-end naming but gets no request,
+/// since no retry can run for it.
+#[test]
+fn tick_owe_requests_only_live_views() {
+    let (mut fixture, mut engine, record, mut session, view, _pid) = closed_loader_record_route();
+    apply_ordinary_batch(&mut engine, &mut session, vec![record]).unwrap();
+    let module = engine.modules[0].clone();
+    let key = engine
+        .pinned
+        .owned_timing_key(module.object)
+        .expect("the committed module has a timing key");
+    fixture.child.kill().unwrap();
+    fixture.child.wait().unwrap();
+    assert!(
+        !engine.views[0].still_the_same(),
+        "control: the view is dead"
+    );
+    let _ = skipped_export_requests();
+    engine.owe_tick_blocked_static(&BTreeSet::from([BlockedStaticTarget {
+        key: Some(key),
+        object: module.object,
+        file_offset: 0x40,
+    }]));
+    assert!(
+        engine.closed_skip_debt.contains_key(&view),
+        "the dead view still owes its blocked site"
+    );
+    assert!(
+        skipped_export_requests().is_empty(),
+        "no request for a dead view"
     );
 }

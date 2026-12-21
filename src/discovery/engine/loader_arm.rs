@@ -2247,7 +2247,7 @@ impl Engine {
             if !skipped {
                 self.pay_attempted_skip_work(view, true, false);
             }
-            if closed_on_entry && (skipped || !outcome.static_failures.is_empty()) {
+            if closed_on_entry && (skipped || !outcome.static_failure_targets.is_empty()) {
                 let seeds = collected
                     .count_only_seeds
                     .iter()
@@ -2258,7 +2258,7 @@ impl Engine {
                     true,
                     skipped,
                     false,
-                    outcome.static_failures.clone(),
+                    outcome.static_failure_targets.clone(),
                     seeds,
                 );
             }

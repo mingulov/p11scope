@@ -458,9 +458,12 @@ impl Engine {
         );
         // KI-54, typed: each half owes the work it skipped while closed
         // and pays the work it attempted; a dynamic-only refresh never
-        // pays blocked static slots. Static coverage is plan-read, after
-        // the tick's apply committed it. A skip now is booked by the
-        // caller.
+        // pays blocked static slots. Static payment matches exact
+        // blocked hook sites against the committed plan, so it is safe
+        // on every path that runs this wrapper — the tick export loop,
+        // the owed getter passes, and the pre-scan resume stride: an
+        // exact site is paid only once its hook is active again. A skip
+        // now is booked by the caller.
         let closed = !*additions_allowed;
         self.owe_skip_work(
             view,

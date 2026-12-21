@@ -1845,12 +1845,13 @@ impl Engine {
                 );
             });
         }
-        if !outcome.retains_intent() && !*additions_allowed && !outcome.static_failures.is_empty() {
+        if Self::should_owe_tick_blocked_static(&outcome, *additions_allowed) {
             // KI-54: a closed tick that blocked static slots owes their
-            // modules. The tick's own tail already requested the dynamic
-            // retry; static re-derives on the next open tick (carried
-            // tables plus replayed seeds), or the capture end names it.
-            self.owe_tick_blocked_static(&outcome.static_failures);
+            // exact targets and requests the retry at once (a static-only
+            // block has no export half for the tail to see). Static
+            // re-derives on the requested tick (carried tables plus
+            // replayed seeds), or the capture end names it.
+            self.owe_tick_blocked_static(&outcome.static_failure_targets);
         }
         // Only a published newcomer is retained and armed. An unpublished one
         // committed nothing, so it stays in `new_views` for release and is

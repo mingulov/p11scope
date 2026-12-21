@@ -2983,6 +2983,12 @@ struct ApplyOutcome {
     missing_contexts: Vec<LoaderContextId>,
     static_completions: Vec<(BTreeSet<PinnedTimingKey>, Option<u64>)>,
     static_failures: BTreeSet<PinnedTimingKey>,
+    /// The same blocked slots as `static_failures`, identified exactly
+    /// (module timing key, object, file offset) for the KI-54 skip debt,
+    /// which must pay only the hook site that was actually re-attached.
+    /// Filled beside every `static_failures` write; existing key-level
+    /// consumers are unchanged.
+    static_failure_targets: BTreeSet<getter::skipped_exports::BlockedStaticTarget>,
     newly_rejected_keys: BTreeSet<ObjectKey>,
     selection_authorized: bool,
     /// Inventory newcomers (`extra_views`) this apply left unpublished: none

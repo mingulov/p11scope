@@ -29,20 +29,22 @@
 //! `publish_batch_tail`), which requests it after every completion of
 //! the batch, so the request survives to the next open tick.
 //!
-//! Every closed skip is a typed debt ([`ClosedSkipDebt`]) until paid
-//! or the view is released. Each attach path pays only the work it
-//! actually attempted ([`Engine::pay_attempted_skip_work`]): a loader
-//! re-scan pays dynamic exports but never manifest getters, which it
-//! does not attempt, and a dynamic-only refresh never pays blocked
-//! static slots. Blocked count-only seeds are stored in the debt and
-//! replayed into the next open candidate
-//! ([`Engine::replay_owed_seeds_into_candidate`]), because seeds place
-//! explicitly and no rescan re-derives them; table slots re-derive from
-//! carried tables. Static work is paid once the plan covers it
-//! ([`Engine::pay_settled_static_skip`]). A debt still unpaid at capture
-//! end is the loss the retry could not prevent: it is named once
-//! ([`Engine::name_unpaid_skip_debt_at_capture_end`]) unless the process
-//! ended and can make no further call.
+//! Every closed skip is a typed debt ([`ClosedSkipDebt`]) until paid.
+//! Each attach path pays only the work it actually attempted
+//! ([`Engine::pay_attempted_skip_work`]): a loader re-scan pays dynamic
+//! exports but never manifest getters, which it does not attempt, and a
+//! dynamic-only refresh never pays blocked static slots. Blocked
+//! count-only seeds are stored in the debt and replayed into the next
+//! open candidate ([`Engine::replay_owed_seeds_into_candidate`]), because
+//! seeds place explicitly and no rescan re-derives them; table slots
+//! re-derive from carried tables. Static work is paid once the plan
+//! covers it ([`Engine::pay_settled_static_skip`]). Release, process
+//! exit and final exit are not payment: the skip already left a live
+//! window unhooked, so a debt still unpaid is filed at release
+//! ([`Engine::clear_skip_debt`]) or named once at capture end
+//! ([`Engine::name_unpaid_skip_debt_at_capture_end`]). The row states
+//! only that the hooks were never attached again and gives no
+//! missed-call count, so it is never a false claim about the window.
 
 use super::super::initial::place_count_only_seed;
 use super::super::initial_plan::SeedPlacement;
@@ -67,6 +69,9 @@ pub(crate) enum SkipOrigin {
     /// The batch tail, for a loader-record scan skip after additions
     /// closed.
     BatchTailClosed,
+    /// The tick itself, for static slots its closed apply blocked
+    /// (a static-only block has no export half for the tail to see).
+    TickStaticClosed,
 }
 
 /// One view's hook work skipped while additions were closed (KI-54).
@@ -83,9 +88,12 @@ pub(crate) struct ClosedSkipDebt {
     pub(crate) dynamic_owed: bool,
     /// Manifest-located getter hooks skipped.
     pub(crate) getter_owed: bool,
-    /// Modules whose static slots a closed apply blocked, by capture
-    /// timing key (content identity, stable across re-pins).
-    pub(crate) static_modules: BTreeSet<PinnedTimingKey>,
+    /// Static slot targets a closed apply blocked, each identified
+    /// exactly (module timing key, object, file offset). A module-level
+    /// key would let any already-active sibling slot pay for growth
+    /// slots that were never re-attempted; exact targets pay only when
+    /// the blocked hook itself is active again.
+    pub(crate) static_targets: BTreeSet<BlockedStaticTarget>,
     /// Count-only seeds the closed apply blocked, for replay into the
     /// next open candidate.
     pub(crate) static_seeds: Vec<StoredSeed>,
@@ -112,18 +120,30 @@ impl StoredSeed {
     }
 }
 
+/// One static slot target a closed apply blocked: the hook site that
+/// must become active again before the debt pays. The timing key is
+/// the stable content identity (survives re-pins); the object id is
+/// the owe-time fallback. Same shape as [`StoredSeed`], without replay:
+/// table slots re-derive from carried tables, so only payment needs it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct BlockedStaticTarget {
+    pub(crate) key: Option<PinnedTimingKey>,
+    pub(crate) object: PinnedObjectId,
+    pub(crate) file_offset: u64,
+}
+
 impl ClosedSkipDebt {
     /// Unpaid work remains: a bare tail-request bit is moot, with
     /// nothing left to retry or name.
     fn has_unpaid_work(&self) -> bool {
         self.dynamic_owed
             || self.getter_owed
-            || !self.static_modules.is_empty()
+            || !self.static_targets.is_empty()
             || !self.static_seeds.is_empty()
     }
 
     fn has_unpaid_static(&self) -> bool {
-        !self.static_modules.is_empty() || !self.static_seeds.is_empty()
+        !self.static_targets.is_empty() || !self.static_seeds.is_empty()
     }
 }
 
@@ -149,23 +169,23 @@ impl Engine {
         tail_requests: bool,
         dynamic: bool,
         getter: bool,
-        static_modules: BTreeSet<PinnedTimingKey>,
+        static_targets: BTreeSet<BlockedStaticTarget>,
         static_seeds: Vec<StoredSeed>,
     ) {
-        if !dynamic && !getter && static_modules.is_empty() && static_seeds.is_empty() {
+        if !dynamic && !getter && static_targets.is_empty() && static_seeds.is_empty() {
             return;
         }
         let debt = self.closed_skip_debt.entry(view).or_insert(ClosedSkipDebt {
             tail_request_owed: false,
             dynamic_owed: false,
             getter_owed: false,
-            static_modules: BTreeSet::new(),
+            static_targets: BTreeSet::new(),
             static_seeds: Vec::new(),
         });
         debt.tail_request_owed |= tail_requests;
         debt.dynamic_owed |= dynamic;
         debt.getter_owed |= getter;
-        debt.static_modules.extend(static_modules);
+        debt.static_targets.extend(static_targets);
         for seed in static_seeds {
             if !debt.static_seeds.contains(&seed) {
                 debt.static_seeds.push(seed);
@@ -196,11 +216,14 @@ impl Engine {
     }
 
     /// Pays blocked static work the committed plan now covers: every
-    /// owed module has an active slot and every owed seed its exact
-    /// active slot. A seed matches by module timing key (stable across
-    /// re-pins), falling back to the owe-time object id. An open
-    /// re-attempt that failed keeps the debt: its own failure row names
-    /// the cause, and the capture-end row names the persistence.
+    /// owed target has its exact active slot, and every owed seed its
+    /// exact active slot. A target matches by object id and file offset,
+    /// falling back to module timing key (stable across re-pins) and
+    /// file offset. An already-active sibling slot — same module, a
+    /// different hook site — pays nothing: the blocked growth slot was
+    /// never re-attempted. An open re-attempt that failed keeps the
+    /// debt: its own failure row names the cause, and the capture-end
+    /// row names the persistence.
     pub(in crate::discovery::engine) fn pay_settled_static_skip(&mut self, view: ProcessViewId) {
         if !self
             .closed_skip_debt
@@ -209,7 +232,6 @@ impl Engine {
         {
             return;
         }
-        let mut active_modules = BTreeSet::new();
         let mut active_targets = BTreeSet::new();
         let mut active_keyed_targets = BTreeSet::new();
         for slot in &self.plan.slots {
@@ -218,14 +240,17 @@ impl Engine {
             }
             active_targets.insert((slot.object, slot.file_offset));
             if let Some(key) = self.pinned.owned_timing_key(slot.object) {
-                active_keyed_targets.insert((key.clone(), slot.file_offset));
-                active_modules.insert(key);
+                active_keyed_targets.insert((key, slot.file_offset));
             }
         }
         let settled = match self.closed_skip_debt.get_mut(&view) {
             Some(debt) => {
-                debt.static_modules
-                    .retain(|key| !active_modules.contains(key));
+                debt.static_targets.retain(|target| {
+                    !(active_targets.contains(&(target.object, target.file_offset))
+                        || target.key.as_ref().is_some_and(|key| {
+                            active_keyed_targets.contains(&(key.clone(), target.file_offset))
+                        }))
+                });
                 debt.static_seeds.retain(|seed| {
                     !(active_targets.contains(&(seed.object, seed.file_offset))
                         || seed.key.as_ref().is_some_and(|key| {
@@ -241,17 +266,34 @@ impl Engine {
         }
     }
 
-    /// Owes modules whose static slots a closed tick apply blocked. The
-    /// tick's own tail already requested the dynamic retry; static slots
-    /// re-derive from carried tables (plus replayed seeds) on the next
-    /// open tick, or the capture end names them. Never owed when the
-    /// apply refused: nothing committed, so the retained request owns
-    /// the retry. Keys map through the just-committed modules, which
-    /// production assigns beside a refresh, so every mapped view is
-    /// retained (test seams excepted).
+    /// Whether a closed tick apply's blocked static slots are owed as
+    /// skip debt: the apply committed (a refusal retains its own retry
+    /// intent, so the retained request owns the retry) and blocked
+    /// exact targets while additions stayed closed. Targets, not module
+    /// keys, decide: a blocked slot whose module has no timing owner is
+    /// still blocked work.
+    pub(in crate::discovery::engine) fn should_owe_tick_blocked_static(
+        outcome: &ApplyOutcome,
+        additions_allowed: bool,
+    ) -> bool {
+        !outcome.retains_intent()
+            && !additions_allowed
+            && !outcome.static_failure_targets.is_empty()
+    }
+
+    /// Owes exact static targets a closed tick apply blocked, and
+    /// requests every still-live mapped view at once: a static-only
+    /// block has no export half, so the tail would never see it, and a
+    /// view without a request is never revisited. Static slots re-derive
+    /// from carried tables (plus replayed seeds) on the requested tick,
+    /// or the capture end names them. Targets map through the
+    /// just-committed modules by object id — the blocked slot attached
+    /// into that object — so a shared provider owes every view that
+    /// maps it. Never owed when the apply refused: nothing committed,
+    /// so the retained request owns the retry.
     pub(in crate::discovery::engine) fn owe_tick_blocked_static(
         &mut self,
-        blocked: &BTreeSet<PinnedTimingKey>,
+        blocked: &BTreeSet<BlockedStaticTarget>,
     ) {
         #[cfg(test)]
         {
@@ -259,22 +301,42 @@ impl Engine {
                 .owe_tick_blocked_static_calls_for_test
                 .saturating_add(1);
         }
-        for key in blocked {
-            let views: Vec<ProcessViewId> = self
+        for target in blocked {
+            let views: Vec<(ProcessViewId, Option<u32>)> = self
                 .modules
                 .iter()
-                .filter(|module| self.pinned.owned_timing_key(module.object).as_ref() == Some(key))
-                .map(|module| module.scanned.view)
+                .filter(|module| module.object == target.object)
+                .map(|module| {
+                    let live = self
+                        .views
+                        .iter()
+                        .find(|view| view.id() == module.scanned.view);
+                    (
+                        module.scanned.view,
+                        live.filter(|view| view.still_the_same())
+                            .map(|view| view.pid()),
+                    )
+                })
                 .collect();
-            for view in views {
+            for (view, pid) in views {
                 self.owe_skip_work(
                     view,
                     false,
                     false,
                     false,
-                    BTreeSet::from([key.clone()]),
+                    BTreeSet::from([target.clone()]),
                     Vec::new(),
                 );
+                if let Some(pid) = pid {
+                    let origin = SkipOrigin::TickStaticClosed;
+                    #[cfg(test)]
+                    SKIPPED_EXPORT_REQUESTS_FOR_TEST.with(|log| {
+                        log.borrow_mut().push((view, origin));
+                    });
+                    #[cfg(not(test))]
+                    let _ = origin;
+                    self.request_refresh(pid, crate::attach::monotonic_ns());
+                }
             }
         }
     }
@@ -327,10 +389,20 @@ impl Engine {
         }
     }
 
-    /// Drops `view`'s debt whole: a released generation runs no
-    /// further code through the hooks it skipped.
+    /// Settles `view`'s debt at release: unpaid work is filed now, not
+    /// dropped. The skip already left a live window unhooked, and the
+    /// release is not a re-attempt, so the row is owed whether the
+    /// release is a scope departure or a process exit. Filing is
+    /// idempotent with capture-end naming (same subject and reason).
     pub(in crate::discovery::engine) fn clear_skip_debt(&mut self, view: ProcessViewId) {
+        let unpaid = self
+            .closed_skip_debt
+            .get(&view)
+            .is_some_and(ClosedSkipDebt::has_unpaid_work);
         self.closed_skip_debt.remove(&view);
+        if unpaid {
+            self.mark_partial(UNPAID_SKIP_SUBJECT, UNPAID_SKIP_REASON);
+        }
     }
 
     /// The batch tail: requests every view the loader-record scan owes,
@@ -369,19 +441,14 @@ impl Engine {
         }
     }
 
-    /// Capture end: every debt still unpaid names its loss once, unless
-    /// its process ended (exited, or in its final exit), which can make
-    /// no further call through the skipped hooks.
+    /// Capture end: every debt still unpaid names its loss once. Ended
+    /// processes are not excused: the skip already left a live window
+    /// unhooked, and the row claims no missed-call count, so exit and
+    /// final exit are not payment either. No exit proof is consulted,
+    /// so naming needs no budget.
     pub(in crate::discovery::engine) fn name_unpaid_skip_debt_at_capture_end(&mut self) {
         let unpaid = std::mem::take(&mut self.closed_skip_debt);
-        // One bound for the whole batch: a per-view budget would multiply
-        // the 1024-unit/20 ms final-exit proof by the debtor count, a
-        // capture-end stall at scale. Exhaustion stays conservative.
-        let mut work = crate::process::leader_exit::LeaderExitReadBudget::for_final_exit_proof();
-        if unpaid.iter().any(|(view, debt)| {
-            debt.has_unpaid_work()
-                && !(self.exit_proven(*view) || self.original_ending_within(*view, &mut work))
-        }) {
+        if unpaid.values().any(ClosedSkipDebt::has_unpaid_work) {
             self.mark_partial(UNPAID_SKIP_SUBJECT, UNPAID_SKIP_REASON);
         }
     }

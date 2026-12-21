@@ -95,8 +95,9 @@ that loads no further library keeps them unhooked for the rest of the
 capture, and calls through them are not counted. This is usually
 reported as a partial pause, but not always.
 
-The 0.8.2 candidate requests a retry after the batch. If a retained view is not known to be
-exiting and the retry has not run by capture end, discovery records an unresolved coverage gap.
+The 0.8.2 candidate requests a retry after the batch. If the retry has not run by
+capture end, discovery records an unresolved coverage gap. Release, process exit
+and final exit do not excuse it: the skip already left a live window unhooked.
 Terminal output names it `live export hook`; version-3 JSON keeps the generic
 `discovery subject` / `discovery unavailable` row. Neither gives a missed-call count.
 An attempted retry need not succeed: a later failure has its own reporting path.

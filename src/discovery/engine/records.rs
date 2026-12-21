@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/discovery/engine.rs
 
+use super::getter::skipped_exports::BlockedStaticTarget;
 use super::*;
 impl Engine {
     pub fn capture_facts(&self) -> render::CaptureFacts {
@@ -554,6 +555,7 @@ impl Engine {
             .collect();
         let timing_owners = candidate_timing_owners(&candidate);
         let target_modules = delta_timing_keys(&candidate.delta, &timing_owners);
+        let target_module_targets = delta_timing_targets(&candidate.delta, &timing_owners);
         #[cfg(feature = "h6-reexec-diagnostic")]
         let preflight_span = session.reexec_diagnostic().filter(|d| d.active()).map(|d| {
             d.begin(
@@ -605,6 +607,7 @@ impl Engine {
         outcome.newly_rejected_keys = admission.newly_rejected_keys;
         if !outcome.missing_contexts.is_empty() {
             outcome.static_failures = target_modules;
+            outcome.static_failure_targets = target_module_targets;
             *additions_allowed = false;
             self.mark_partial(
                 "live discovery identity",
@@ -697,6 +700,7 @@ impl Engine {
         }
         if generation_stale {
             outcome.static_failures = target_modules;
+            outcome.static_failure_targets = target_module_targets;
             *additions_allowed = false;
             // An apply aborted only by proven exits is the ordinary end
             // of those processes, not a discovery loss: every call was
@@ -736,6 +740,7 @@ impl Engine {
         }
         if !admission.targets_ok {
             outcome.static_failures = target_modules;
+            outcome.static_failure_targets = target_module_targets;
             self.mark_partial(
                 "live discovery transaction",
                 "candidate preflight failed; canonical identity, plan, and links were unchanged",
@@ -1063,6 +1068,9 @@ impl Engine {
             outcome
                 .static_failures
                 .extend(target_modules.iter().cloned());
+            outcome
+                .static_failure_targets
+                .extend(target_module_targets.iter().cloned());
         }
         let may_add = *additions_allowed;
         // Whether the attach mutation for `delta.new` ran. A precheck that
@@ -1425,6 +1433,9 @@ impl Engine {
                                 outcome
                                     .static_failures
                                     .extend(slot_timing_keys(slot, &timing_owners));
+                                outcome
+                                    .static_failure_targets
+                                    .extend(slot_timing_targets(slot, &timing_owners));
                             }
                         }
                     }
@@ -1435,6 +1446,13 @@ impl Engine {
                                 .replace
                                 .iter()
                                 .flat_map(|slot| slot_timing_keys(slot, &timing_owners)),
+                        );
+                        outcome.static_failure_targets.extend(
+                            candidate
+                                .delta
+                                .replace
+                                .iter()
+                                .flat_map(|slot| slot_timing_targets(slot, &timing_owners)),
                         );
                         if session.detach_failures().len() > detach_failures {
                             *additions_allowed = false;
@@ -1547,6 +1565,7 @@ impl Engine {
             candidate,
             extra_views,
             target_modules,
+            target_module_targets,
             new_targets_attached,
             attach_ran,
             additions_allowed,
@@ -1625,6 +1644,7 @@ impl Engine {
         mut candidate: LiveCandidate,
         extra_views: &[&ProcessView],
         target_modules: BTreeSet<PinnedTimingKey>,
+        target_module_targets: BTreeSet<BlockedStaticTarget>,
         new_targets_attached: bool,
         attach_ran: bool,
         additions_allowed: &mut bool,
@@ -1655,6 +1675,7 @@ impl Engine {
         if retired {
             *additions_allowed = false;
             outcome.static_failures.extend(target_modules);
+            outcome.static_failure_targets.extend(target_module_targets);
             let dropped: BTreeSet<_> = outcome
                 .stale_views
                 .union(&outcome.unpublished_views)
@@ -1705,6 +1726,9 @@ impl Engine {
                 outcome
                     .static_failures
                     .extend(slot_timing_keys(slot, &owners));
+                outcome
+                    .static_failure_targets
+                    .extend(slot_timing_targets(slot, &owners));
                 candidate.plan.deactivate(slot.index);
             }
             if !unattached.is_empty() {
@@ -3669,6 +3693,9 @@ pub(super) fn block_unperformed_static(
                 .iter()
                 .filter_map(|module| owners.get(module).cloned()),
         );
+        outcome
+            .static_failure_targets
+            .extend(slot_timing_targets(slot, owners));
         candidate_plan.deactivate(slot.index);
     }
     // A failed replacement must not revive its old descriptor or reuse
@@ -3700,6 +3727,39 @@ pub(super) fn slot_timing_keys(
     slot.module_ids
         .iter()
         .filter_map(|module| owners.get(module).cloned())
+        .collect()
+}
+
+/// The exact static targets of one delta slot (KI-54): one target per
+/// owning module, each carrying the slot's hook site (object and file
+/// offset) beside the module's timing key. A slot whose module has no
+/// owner still records its site with a `None` key: payment matches by
+/// object and offset first.
+pub(super) fn slot_timing_targets(
+    slot: &plan::Slot,
+    owners: &BTreeMap<plan::ModuleId, PinnedTimingKey>,
+) -> Vec<BlockedStaticTarget> {
+    slot.module_ids
+        .iter()
+        .map(|module| BlockedStaticTarget {
+            key: owners.get(module).cloned(),
+            object: slot.object,
+            file_offset: slot.file_offset,
+        })
+        .collect()
+}
+
+/// The exact static targets of a whole delta, beside
+/// [`delta_timing_keys`].
+pub(super) fn delta_timing_targets(
+    delta: &plan::AttachDelta,
+    owners: &BTreeMap<plan::ModuleId, PinnedTimingKey>,
+) -> BTreeSet<BlockedStaticTarget> {
+    delta
+        .new
+        .iter()
+        .chain(&delta.replace)
+        .flat_map(|slot| slot_timing_targets(slot, owners))
         .collect()
 }
 

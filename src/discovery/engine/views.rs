@@ -199,7 +199,8 @@ impl Engine {
         self.startup_arms_attempted.remove(&id);
         self.getter_pass_owed.remove(&id);
         // Debt belongs to the retained view, not its recyclable numeric ID.
-        // A release can be a scope departure, not proof the process exited.
+        // A release can be a scope departure, not proof the process exited,
+        // and neither is payment: clearing files the row for unpaid work.
         self.clear_skip_debt(id);
         // Its selection bindings fail closed now, as a retirement's do: a
         // C_GetInterface selection on the released view is never reported

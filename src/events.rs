@@ -4107,6 +4107,14 @@ mod tests {
         );
     }
 
+    /// L5 stub: a `None` behind a busy head sets no `drained_at`; an
+    /// empty `None` (positions equal) stamps it to `consumed`. Real
+    /// test lands with the drain-state API.
+    #[test]
+    fn drain_empty_read_stamps_drained_at_only_when_truly_empty() {
+        panic!("needs DiscoveryDrain::drained_at: fails until the drain-state API lands");
+    }
+
     /// E04 correctness gate: one retained consumer serves two quanta; a
     /// malformed record in quantum 1 plus valid records in quantum 2 is
     /// counted exactly once — per-poll deltas, never re-summed totals.

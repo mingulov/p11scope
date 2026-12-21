@@ -64555,6 +64555,155 @@ fn order_ledger_repeat_overflow_does_not_dirty_publication_inputs() {
     );
 }
 
+/// dv2 F1: a same-pid record hooked before a leader exit is still
+/// undelivered (pre-consumption) when the ledger fills past the retire
+/// floor and a frame runs. Retirement must wait for it: the entry is
+/// kept, and the late record — consumed after the pid was recycled —
+/// is judged against its exit proof, filing the dropped-work loss
+/// instead of reading a live successor. Red while retirement consults
+/// userspace containers only.
+#[test]
+fn order_ledger_retirement_waits_for_undelivered_ring_record() {
+    let (mut engine, proc_root) = r2_full_queue_engine(Scope::System);
+    engine.frame_work_budget_ns = u64::MAX;
+    let pid = FAKE_PID_FLOOR + 500_000;
+    // The pid reads live: a recycled successor holds it now, so only
+    // the recorded exit proof can prove the late record's generation
+    // ended.
+    std::fs::create_dir(proc_root.path().join(pid.to_string())).unwrap();
+    engine.record_all_leader_exit(pid, 2_500_000);
+    for offset in 0..(MAX_SCAN_PIDS as u32 - 1) {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 1_000 + u64::from(offset));
+    }
+    assert_eq!(engine.all_leader_exit_events.len(), MAX_SCAN_PIDS);
+    // The same-pid exec hooked BEFORE the exit sits undelivered in the
+    // session while the frame below fills past the bound.
+    let mut late = exec_record_for(pid);
+    late.hook_ts_ns = 2_000_000;
+    let mut session = ScriptedSession::default();
+    session.dequeues = [Ok(Some(crate::events::DiscoveryItem::Record(late)))].into();
+    engine
+        .apply_discovery_batch(
+            &mut session,
+            vec![exit_record_for(FAKE_PID_FLOOR + 200_000, 9_000)],
+            0,
+        )
+        .expect("the over-bound batch applies");
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 2_500_000)),
+        "the undelivered record's exit proof survives the frame's retirement",
+    );
+    // The late record arrives after the recycle: its waiter must read
+    // the kept proof (EndedGeneration), so the refused refresh drops
+    // honestly instead of deferring onto a "live" successor.
+    engine
+        .service_backlog_quantum(&mut session)
+        .expect("the backlog pass pulls the late record");
+    assert_eq!(
+        r2_refusal(&engine, false),
+        R2Refusal {
+            accepted: false,
+            truncated: 1,
+            dropped: 0,
+            dropped_unknown: 1,
+            max_dropped_age_ms: None,
+            refresh_rows: vec![super::REFRESH_QUEUE_DROPPED_REASON.to_string()],
+        },
+        "the late record's refused refresh drops against its exit proof",
+    );
+}
+
+/// Retirement runs only inside a proven frame: direct taps with no
+/// frame (hence no ring proof) can never retire, so a bound-free feed
+/// files the honest overflow exactly once, earlier proofs keep
+/// answering, and repeat overflows move no publication input. Red
+/// while taps retire at overflow.
+#[test]
+fn order_ledger_unproven_feed_files_one_honest_overflow() {
+    let mut engine = Engine::empty();
+    engine.scope = Scope::System;
+    let base = FAKE_PID_FLOOR + 100_000;
+    for offset in 0..MAX_SCAN_PIDS as u32 {
+        engine.record_all_leader_exit(base + offset, 1_000 + u64::from(offset));
+    }
+    assert_eq!(engine.all_leader_exit_events.len(), MAX_SCAN_PIDS);
+    engine.record_all_leader_exit(base + MAX_SCAN_PIDS as u32, 9_000);
+    let overflows: Vec<_> = engine
+        .counters
+        .object_skips
+        .iter()
+        .filter(|skip| skip.reason.contains("exit-order ledger overflowed"))
+        .collect();
+    assert_eq!(overflows.len(), 1, "one honest overflow, never a silent drop");
+    assert!(
+        engine.all_leader_exit_events.contains(&(base, 1_000)),
+        "earlier entries keep proving order past the overflow"
+    );
+    let revision = engine.facts_revision;
+    engine.record_all_leader_exit(base + MAX_SCAN_PIDS as u32 + 1, 9_001);
+    assert_eq!(
+        engine.facts_revision, revision,
+        "the repeat overflow moves no publication input"
+    );
+}
+
+/// L2 stub: an empty read followed by one more delivered dequeue mints
+/// no proof (`ConsumedSinceDrain`) and retires nothing. Real test lands
+/// with the ring-proof API.
+#[test]
+fn order_ledger_ring_proof_refuses_when_dequeue_follows_the_empty_read() {
+    panic!("needs DiscoveryRingProof: fails until the ring-proof API lands");
+}
+
+/// L3 stub: an older-hook record sitting in the staged FIFO mints no
+/// proof (`Staged`); the entry is kept and the record later gets its
+/// exit proof. Real test lands with the ring-proof API.
+#[test]
+fn order_ledger_ring_proof_refuses_with_a_staged_record() {
+    panic!("needs DiscoveryRingProof: fails until the ring-proof API lands");
+}
+
+/// L4 stub: no DISCOVERY consumer mints no proof (`NoConsumer`) and no
+/// empty read mints none either (`NeverDrained`); nothing retires.
+/// Real test lands with the ring-proof API.
+#[test]
+fn order_ledger_ring_proof_refuses_without_a_drained_consumer() {
+    panic!("needs DiscoveryRingProof: fails until the ring-proof API lands");
+}
+
+/// L6 stub: at site A the frame's own just-received vector holds an
+/// older-hook record for a ledger pid; the entry survives the retire
+/// and the record is judged `EndedGeneration`. Real test lands with
+/// the ring-proof API.
+#[test]
+fn order_ledger_frame_retire_keeps_frame_vector_proof() {
+    panic!("needs retire_exit_order_at_ring_proof: fails until the retire sites land");
+}
+
+/// L7 stub: L6 through `service_backlog_quantum_inner`, both with a
+/// fresh pull and with the pending-drain arm. Real test lands with the
+/// ring-proof API.
+#[test]
+fn order_ledger_backlog_retire_keeps_frame_vector_proof() {
+    panic!("needs retire_exit_order_at_ring_proof: fails until the retire sites land");
+}
+
+/// L8 stub (site A): 3 x 1,024 distinct settled exits in batches of
+/// 256 with a proof each frame file zero overflow rows, tally
+/// `Proven > 0`, and never hold above 1,024 entries. Real test lands
+/// with the ring-proof API.
+#[test]
+fn order_ledger_proven_frames_never_file_false_partial() {
+    panic!("needs ExitOrderRingProof tally: fails until the ring-proof API lands");
+}
+
+/// L8 stub (site B): the L8 feed through the backlog quantum. Real
+/// test lands with the ring-proof API.
+#[test]
+fn order_ledger_proven_backlog_never_files_false_partial() {
+    panic!("needs ExitOrderRingProof tally: fails until the ring-proof API lands");
+}
+
 fn polling_engine_with_full_exec_queue(
     count: usize,
 ) -> (Vec<SystemScopeChildGuard>, Engine, Vec<u32>) {

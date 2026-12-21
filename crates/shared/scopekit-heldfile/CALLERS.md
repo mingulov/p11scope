@@ -1396,7 +1396,7 @@ Mirror/delta rows for the read core (the bounded-read contract):
 | retention unbounded past the fstat length | refuses past `MAX_RETAINED_OBJECT_BYTES` (1 GiB) at `cap + 1` with `read failed: object past the … retained bound: …` (`ReadKind::Read`) | new refusal, byte-identical text |
 | over-reporting reader panics indexing the offer | clamped to the offered chunk (`read.min(want)`) | panic retired, same clamp in-tree |
 | interrupted reader error bubbles immediately | retries to `MAX_CONSECUTIVE_INTERRUPTED_READS` (100) consecutive, then `read failed: …` (`ReadKind::Read`); resets on progress | new cap, same refusal text past it |
-| `read_object_bytes_with_digest` (bytes + streamed SHA-256) | same name and signature via `read_object_bytes_with_digest`; the historical digesting `read_object_bytes_with` is kept as its alias | none beyond the alias |
+| `read_object_bytes_with_digest` (bytes + streamed SHA-256) | same name and signature for both entries: bytes-only `read_object_bytes_with`, digesting `read_object_bytes_with_digest` | none |
 | `eof_at` EOF probe for bounding readers | `eof_at`, same one-byte probe | none |
 | `read_object_bytes_capped*` + pin/torn logic (`CappedRead`, `file changed during read; …`) | not ported: the capped read is bounded-inspection composition staying in manifest (its pin discipline is the caller's proof, not a held-read seam); inventory rows for its defs/calls are `different-shape` | deliberate non-port, rows above |
 

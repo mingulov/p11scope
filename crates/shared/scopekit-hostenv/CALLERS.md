@@ -14,9 +14,9 @@ integrated tree it fails by design; run the default content mode.)
 Generated, not hand-validated. `scripts/callers_scan.py` greps `src/`
 + `crates/` (minus `crates/shared/` except
 `crates/shared/scopekit-hostenv/` itself, whose mechanism is live
-production code since the hostenv swap; the remaining beside-built
-crates reuse the same symbol names for dead code) for the hostenv
-battery: fd-limit and lease
+production code since the hostenv swap; each remaining shared
+crate carries its own caller inventory, so their rows live there)
+for the hostenv battery: fd-limit and lease
 symbols (`FdLease`, `ReservationOwner`, `IoResources`, `ReservedPin`,
 lease method calls, refusal strings), every
 rlimit/capset/capget/prlimit/close-range/mallopt call token, the

@@ -683,8 +683,9 @@ def scan(root):
     (`crates/shared/scopekit-hostenv/`), whose mechanism is live
     production code since the hostenv swap (post-filtered by
     prefix, so a `shared/` directory anywhere else stays in
-    scope). The remaining beside-built crates still reuse the
-    same symbol names for dead code and stay excluded.
+    scope). The remaining shared crates stay excluded because each
+    carries its own caller inventory, not because they are dead:
+    their rows live in their own CALLERS.md files.
     """
     models = {}
 

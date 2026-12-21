@@ -1,0 +1,376 @@
+
+/// A stalled census (the 10 ms `within` budget) reports a timeout,
+/// distinct from entry, cap and syscall failures: only the timeout is
+/// retryable next pass, the rest fail closed (the v7.3.1-n34 trigger
+/// was a scheduling stall, not FD pressure).
+#[test]
+fn d3b_census_timeout_reports_distinct_from_other_failures() {
+    let entries = || [Ok::<_, ()>(()), Ok(()), Ok(())].into_iter();
+    assert_eq!(
+        census_allowance_typed(100, entries(), 4, || false).unwrap_err(),
+        CensusError::Timeout,
+        "a scheduling stall is a timeout"
+    );
+    assert!(
+        matches!(
+            census_allowance_typed(100, [Ok(()), Err(())].into_iter(), 4, || true).unwrap_err(),
+            CensusError::Unavailable(_)
+        ),
+        "an entry failure fails closed"
+    );
+    assert!(
+        matches!(
+            census_allowance_typed(100, entries(), 3, || true).unwrap_err(),
+            CensusError::Unavailable(_)
+        ),
+        "a cap overrun fails closed"
+    );
+    // The legacy rendering stays uniform: existing refusal text is
+    // unchanged whichever way the census failed.
+    assert_eq!(CensusError::Timeout.to_string(), FD_CENSUS_REASON);
+}
+
+/// The per-census wall budget stays 10 ms per pass: timeouts are
+/// retried, never budgeted away by raising the constant.
+#[test]
+fn d3b_census_budget_stays_ten_milliseconds() {
+    assert_eq!(
+        FD_CENSUS_BUDGET_MS, 10,
+        "the census budget is per-pass and never raised"
+    );
+}
+
+#[test]
+fn d3b_census_reconciliation_requires_quiescence_and_counts_holds_once() {
+    let owner = ReservationOwner::for_examined(SegmentPolicy::from_headroom(10, 0, 0), 2);
+    let hold = owner.examined().unwrap();
+    let held_file = std::fs::File::open("/dev/null").unwrap();
+    let immediate = owner.immediate();
+    let pin = immediate.pin().unwrap();
+    let fresh = SegmentPolicy::from_headroom(6, 1, 1);
+    assert!(
+        owner.reconcile(fresh).is_err(),
+        "live confirmation pin rebased"
+    );
+    drop(pin);
+    let worker = immediate.transient().unwrap();
+    assert!(
+        owner.reconcile(fresh).is_err(),
+        "live transient worker rebased"
+    );
+    drop(worker);
+    owner.reconcile(fresh).unwrap();
+    assert!(
+        owner.examined().is_err(),
+        "new custody after the census boundary"
+    );
+    let batch = owner.batch();
+    let pin = batch.pin().unwrap();
+    let transient = batch.transient().unwrap();
+    let immediate_pin = immediate.pin().unwrap();
+    let immediate_io = immediate.transient().unwrap();
+    assert_eq!(owner.state_for_test().0, [1, 2, 1, 2]);
+    assert_eq!(owner.examined_for_test().0, 1);
+    drop((pin, transient, immediate_pin, immediate_io));
+    drop(held_file);
+    drop(hold);
+    assert_eq!(owner.state_for_test().0, [0; 4]);
+    assert_eq!(owner.examined_for_test().0, 0);
+}
+
+/// A delivered reply does not release the worker's source Arc. The observer
+/// owns no source, and the next immediate operation awaits real destruction.
+#[test]
+fn d3a_directory_final_drop_fences_immediate_reuse() {
+    let policy = SegmentPolicy::from_headroom(3, 4, 2);
+    let owner = ReservationOwner::new(policy);
+    let resources = owner.immediate();
+    let lease = resources.transient().unwrap();
+    let held = Arc::new(HeldMapFiles {
+        dir: Some(MapFilesDir::open(std::process::id()).unwrap()),
+        lease: Some(lease),
+        closed: DropFence::default(),
+        observer: None,
+    });
+    let weak = Arc::downgrade(&held);
+    let observer = held.closed.clone(); // no source Arc in the observer
+    let delivered = std::sync::Barrier::new(2);
+    let release = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let worker_source = held.clone();
+        scope.spawn(|| {
+            delivered.wait(); // analogous to proof result delivery
+            release.wait();
+            drop(worker_source);
+        });
+        drop(held);
+        delivered.wait();
+        assert!(
+            weak.upgrade()
+                .unwrap()
+                .dir
+                .as_ref()
+                .unwrap()
+                .directory_metadata()
+                .is_ok()
+        );
+        assert_eq!(owner.state_for_test().0, [0, 0, 0, 2]);
+        assert!(resources.transient().is_err());
+        assert!(!*observer.0.0.lock().unwrap());
+        release.wait();
+        observer.wait();
+        assert!(weak.upgrade().is_none());
+        assert_eq!(owner.state_for_test().0, [0; 4]);
+        let next = resources.transient().unwrap();
+        drop(next);
+    });
+    assert_eq!(owner.state_for_test().0, [0; 4]);
+}
+
+/// Characterization (pins today's sweep rule): a userspace `map_files`
+/// identity equal to the held object's joins, and an unequal one refuses
+/// with the mismatch loss. The K1 witness avoids the joining shape for
+/// overlay keys by never producing `MapFiles` proofs.
+#[test]
+fn k1_sweep_userspace_identity_equality_joins() {
+    let expected = FileIdentity { dev: 42, ino: 7 };
+    let entry = mapping(0x7f00_0000, b"r-xp", 7, "/opt/prov.so");
+    let mapped =
+        MappedIdentities::from([((entry.start, entry.end), RangeProof::MapFiles(expected))]);
+    prove_match(expected, None, &[&entry], &mapped, false).expect("equal userspace identity joins");
+    let other = FileIdentity { dev: 42, ino: 9 };
+    let mapped = MappedIdentities::from([((entry.start, entry.end), RangeProof::MapFiles(other))]);
+    let (loss, _) = prove_match(expected, None, &[&entry], &mapped, false)
+        .expect_err("unequal identity refuses");
+    assert_eq!(loss, AttributionLoss::IdentityMismatch);
+}
+
+/// K2 RED (R1a): an overlay key whose kernel run is unavailable (here: the
+/// pure-userspace sweep, which never runs the kernel) yields the named
+/// loss, never a userspace-identity edge — even when the identities agree.
+#[test]
+fn k2_sweep_overlay_userspace_equality_refuses() {
+    let checks = Checks {
+        fs_magic: BTreeMap::from([(
+            OBJECT,
+            Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC),
+        )]),
+        ..Checks::default()
+    };
+    let index = provider_index(&checks);
+    let sweep = [(1001u32, provider_caller())];
+    let mut probe = Probe::over(&sweep);
+    let out = run(&sweep, &BTreeSet::new(), &index, &mut probe);
+    assert_eq!(out.probed, 1, "the confirm still runs; the prove refuses");
+    assert!(
+        out.members.is_empty(),
+        "overlay userspace equality joined: {:?}",
+        out.members
+    );
+    let labels: Vec<&str> = out.losses.keys().map(|loss| loss.label()).collect();
+    assert_eq!(
+        labels,
+        ["overlay_kernel_unavailable"],
+        "losses: {:?}",
+        out.member_losses
+    );
+}
+
+/// K2: the prove step refuses agreeing userspace identity and ladder
+/// refusal markers for overlay keys with the named loss, keeps the
+/// read-failure loss for genuinely unreadable proofs, and still joins on
+/// the kernel proof.
+#[test]
+fn k2_prove_match_overlay_refuses_userspace_joins_kernel() {
+    let expected = FileIdentity { dev: 42, ino: 7 };
+    let entry = mapping(0x7f00_0000, b"r-xp", 7, "/opt/prov.so");
+    let range = (entry.start, entry.end);
+    let mapped = MappedIdentities::from([(range, RangeProof::MapFiles(expected))]);
+    let (loss, _) = prove_match(expected, None, &[&entry], &mapped, true)
+        .expect_err("overlay userspace equality refuses");
+    assert_eq!(loss, AttributionLoss::OverlayKernelUnavailable);
+    let mapped = MappedIdentities::from([(range, RangeProof::OverlayRefused)]);
+    let (loss, detail) = prove_match(expected, None, &[&entry], &mapped, true)
+        .expect_err("overlay refusal marker refuses");
+    assert_eq!(loss, AttributionLoss::OverlayKernelUnavailable);
+    assert_eq!(
+        detail,
+        "the range 7f000000-7f001000 needs the kernel proof (overlayfs or an \
+         unproven filesystem) and no kernel proof covered it"
+    );
+    let slots = BTreeSet::from([Slot(0)]);
+    let mapped = MappedIdentities::from([(range, RangeProof::Kernel(Slot(0)))]);
+    prove_match(expected, Some(&slots), &[&entry], &mapped, true)
+        .expect("overlay kernel proof joins");
+    let mapped = MappedIdentities::from([(range, RangeProof::Unavailable("denied".into()))]);
+    let (loss, _) = prove_match(expected, None, &[&entry], &mapped, true)
+        .expect_err("overlay read failure refuses");
+    assert_eq!(loss, AttributionLoss::MapFilesUnavailable);
+}
+
+/// K1-R2: the private witness session proves a watched overlay caller in
+/// the kernel (no attach-set exclusions); its verdict joins like a
+/// sweep kernel proof, never like userspace identity.
+#[test]
+fn k1_r2_prove_match_witnessed_joins_overlay() {
+    let expected = FileIdentity { dev: 42, ino: 7 };
+    let entry = mapping(0x7f00_0000, b"r-xp", 7, "/opt/prov.so");
+    let range = (entry.start, entry.end);
+    let mapped = MappedIdentities::from([(range, RangeProof::Witnessed)]);
+    prove_match(expected, None, &[&entry], &mapped, true).expect("witnessed overlay joins");
+}
+
+/// K2 RED (R1b): an unproven filesystem (`statfs` unreadable) refuses
+/// like overlayfs — fail closed, matching the deep-scan witness rule.
+#[test]
+fn k2_sweep_unproven_fs_magic_refuses() {
+    let checks = Checks {
+        fs_magic: BTreeMap::from([(OBJECT, None)]),
+        ..Checks::default()
+    };
+    let index = provider_index(&checks);
+    let sweep = [(1001u32, provider_caller())];
+    let mut probe = Probe::over(&sweep);
+    let out = run(&sweep, &BTreeSet::new(), &index, &mut probe);
+    assert_eq!(out.probed, 1, "the confirm still runs; the prove refuses");
+    assert!(
+        out.members.is_empty(),
+        "unproven userspace equality joined: {:?}",
+        out.members
+    );
+    let labels: Vec<&str> = out.losses.keys().map(|loss| loss.label()).collect();
+    assert_eq!(
+        labels,
+        ["overlay_kernel_unavailable"],
+        "losses: {:?}",
+        out.member_losses
+    );
+}
+
+/// K2 control: a non-overlay key keeps today's userspace fallback edge.
+#[test]
+fn k2_sweep_non_overlay_userspace_equality_still_joins() {
+    let checks = Checks {
+        fs_magic: BTreeMap::from([(OBJECT, Some(EXT4_MAGIC))]),
+        ..Checks::default()
+    };
+    let index = provider_index(&checks);
+    let sweep = [(1001u32, provider_caller())];
+    let mut probe = Probe::over(&sweep);
+    let out = run(&sweep, &BTreeSet::new(), &index, &mut probe);
+    let pids: Vec<u32> = out.members.iter().map(|member| member.pid).collect();
+    assert_eq!(pids, [1001]);
+    assert!(out.losses.is_empty(), "{:?}", out.member_losses);
+}
+
+/// K2 RED (R1a): refusal is per key, not per process — one caller mapping
+/// an overlay provider and a plain provider keeps the plain edge while the
+/// overlay key yields the named loss.
+#[test]
+fn k2_sweep_mixed_overlay_and_plain_keys_split() {
+    const PLAIN_OBJECT: PinnedObjectId = PinnedObjectId(9);
+    const OVERLAY_INO: u64 = 7_101;
+    const PLAIN_INO: u64 = 7_102;
+    let mut entries = object(0x1000_0000, OVERLAY_INO, "/opt/overlay.so");
+    entries.extend(object(0x2000_0000, PLAIN_INO, "/opt/plain.so"));
+    let checks = Checks {
+        identities: BTreeMap::from([
+            (OBJECT, Ok(vm_file(OVERLAY_INO))),
+            (PLAIN_OBJECT, Ok(vm_file(PLAIN_INO))),
+        ]),
+        fs_magic: BTreeMap::from([
+            (
+                OBJECT,
+                Some(p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC),
+            ),
+            (PLAIN_OBJECT, Some(EXT4_MAGIC)),
+        ]),
+        ..Checks::default()
+    };
+    let index = KnownKeyIndex::build(
+        [
+            (key(OVERLAY_INO), Some(OBJECT)),
+            (key(PLAIN_INO), Some(PLAIN_OBJECT)),
+        ],
+        &BTreeMap::from([(key(OVERLAY_INO), OBJECT), (key(PLAIN_INO), PLAIN_OBJECT)]),
+        [],
+        &checks,
+    )
+    .0;
+    let sweep = [(1001u32, entries)];
+    let mut probe = Probe::over(&sweep);
+    let out = run(&sweep, &BTreeSet::new(), &index, &mut probe);
+    assert_eq!(out.members.len(), 1, "{:?}", out.member_losses);
+    let keys: Vec<ObjectKey> = out.members[0].objects.iter().map(|o| o.key).collect();
+    assert_eq!(keys, [key(PLAIN_INO)], "{:?}", out.member_losses);
+    let labels: Vec<&str> = out.losses.keys().map(|loss| loss.label()).collect();
+    assert_eq!(
+        labels,
+        ["overlay_kernel_unavailable"],
+        "losses: {:?}",
+        out.member_losses
+    );
+}
+
+/// K2 (witness): every userspace proof entry point refuses with the
+/// fixed marker, so a lost kernel run can never degrade to an edge.
+#[test]
+fn k1_witness_adapter_refuses_userspace_proof() {
+    let mut adapter = WitnessNoFallback::new(Io::healthy());
+    assert_eq!(
+        adapter.mapped_file(10_001, 0, 0x1000),
+        Err(WITNESS_NO_USERSPACE_PROOF.to_string())
+    );
+    let results = adapter.mapped_files(10_001, &[(0, 0x1000), (0x1000, 0x2000)]);
+    assert_eq!(results.len(), 2);
+    for result in &results {
+        assert_eq!(
+            result.as_ref().expect_err("batched proof refuses"),
+            WITNESS_NO_USERSPACE_PROOF
+        );
+    }
+    let reserved = adapter.mapped_files_reserved(10_001, &[(0, 0x1000)], None);
+    assert_eq!(reserved, vec![Err(WITNESS_NO_USERSPACE_PROOF.to_string())]);
+}
+
+/// The adapter refuses even when the inner IO would serve the read, and
+/// delegates every non-proof method untouched.
+#[test]
+fn k1_witness_adapter_delegates_everything_else() {
+    let mut inner = Io::healthy();
+    inner.mapped.insert(0, Ok(FileIdentity { dev: 1, ino: 2 }));
+    let mut adapter = WitnessNoFallback::new(inner);
+    assert!(
+        adapter.mapped_file(10_001, 0, 0x1000).is_err(),
+        "a servable inner read still refuses"
+    );
+    assert_eq!(adapter.open(10_001), Ok(1));
+    assert_eq!(adapter.start_time(&1), Some(4_242));
+    assert!(adapter.still_the_same(&1));
+    assert_eq!(adapter.exe(10_001), Some(exe()));
+    assert_eq!(
+        adapter.maps(10_001, &mut CaptureWorkBudget::default()),
+        Ok(provider_caller())
+    );
+    assert!(!adapter.gone(10_001));
+    assert!(
+        adapter
+            .mint_member(10_001, &1, &mut CaptureWorkBudget::default())
+            .is_ok()
+    );
+    assert!(adapter.take_member().is_none());
+    adapter.return_member(10_001, None);
+}
+
+/// The kernel run keeps its retained pidfd through the adapter;
+/// without it the run itself would fall back.
+#[test]
+fn k1_witness_adapter_keeps_the_kernel_run_pidfd() {
+    let mut inner = OsConfirmIo::with_pool(None);
+    let pin = inner.open(std::process::id()).expect("own pid opens");
+    let adapter = WitnessNoFallback::new(inner);
+    assert!(
+        adapter.borrowed_pidfd(&pin).is_some(),
+        "the adapter delegates the retained pidfd"
+    );
+}

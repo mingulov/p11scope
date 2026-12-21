@@ -54,10 +54,6 @@ const SETRLIMIT_ALLOWED_FILES: &[&str] = &[
 /// file-level allowance.
 const SETRLIMIT_ALLOWED_SITES: &[(&str, &str)] = &[
     (
-        "src/fd_budget.rs",
-        ",&next)}!=0{returnErr(std::io::Error::last_os_error().to_string());}Ok(())",
-    ),
-    (
         "crates/shared/scopekit-hostenv/src/fd.rs",
         ",&next)}!=0{returnErr(io::Error::last_os_error());}Ok(())",
     ),

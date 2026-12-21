@@ -163,6 +163,11 @@ to = "scopekit-hostenv"
 kind = "normal"
 
 [[edge]]
+from = "p11scope"
+to = "scopekit-hostenv"
+kind = "dev"
+
+[[edge]]
 from = "scopekit-heldfile"
 to = "p11scope-manifest"
 kind = "dev"

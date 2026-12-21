@@ -102,6 +102,20 @@ fn map_set_result(ok: bool, arenas: i32) -> AllocatorTuning {
     }
 }
 
+/// Test-only seam for the application unit pin of the fail-open
+/// mapping. The mapper itself stays private; this door exists only
+/// so the old owner's test keeps its name and assertions after the
+/// swap. Production builds never enable it.
+#[cfg(feature = "test-hook")]
+pub mod test_hook {
+    /// Maps the `mallopt` outcome to its tuning verdict: a refused
+    /// call reports `AllocatorTuning::Failed` and the capture
+    /// continues.
+    pub fn map_set_result(ok: bool, arenas: i32) -> super::AllocatorTuning {
+        super::map_set_result(ok, arenas)
+    }
+}
+
 /// Applies the arena cap for an injected environment value. Production
 /// calls [`apply_allocator_tuning`], which reads the real environment.
 pub fn apply_allocator_tuning_for_env(env: Option<&OsStr>) -> AllocatorTuning {

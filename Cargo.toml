@@ -54,6 +54,7 @@ unicode-width = { version = "=0.2.2", default-features = false }
 
 [dev-dependencies]
 scopekit-credit = { version = "0.0.0", path = "crates/shared/scopekit-credit", features = ["test-hook"] }
+scopekit-hostenv = { version = "0.0.0", path = "crates/shared/scopekit-hostenv", features = ["test-hook"] }
 scopekit-procfs = { version = "0.0.0", path = "crates/shared/scopekit-procfs", features = ["test-hook"] }
 jsonschema = { version = "0.60", default-features = false }
 object = { version = "0.39", default-features = false, features = ["read", "std"] }

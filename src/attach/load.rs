@@ -321,6 +321,8 @@ pub(super) enum IdentityPreparation {
     ReadCookie,
     WriteBankSelect,
     ReadBankSelect,
+    WriteLoaderGate,
+    ReadLoaderGate,
     WriteOwner,
     ReadOwner,
     WriteRoot,
@@ -343,6 +345,10 @@ pub(super) fn prepare_identity_with(
         IdentityPreparation::WriteBankSelect,
         IdentityPreparation::ReadBankSelect,
     ]);
+    let loader_gate = gate.then_some([
+        IdentityPreparation::WriteLoaderGate,
+        IdentityPreparation::ReadLoaderGate,
+    ]);
     let rest = [
         IdentityPreparation::WriteOwner,
         IdentityPreparation::ReadOwner,
@@ -353,6 +359,7 @@ pub(super) fn prepare_identity_with(
     for step in image
         .into_iter()
         .chain(bank.into_iter().flatten())
+        .chain(loader_gate.into_iter().flatten())
         .chain(rest)
         .chain(owned.then_some(IdentityPreparation::SeedRoot))
         .chain(owned.then_some(IdentityPreparation::ReadSeed))
@@ -365,6 +372,7 @@ pub(super) fn prepare_identity_with(
             IdentityPreparation::Freeze("OWNER_CTL"),
             IdentityPreparation::Freeze("ROOT_CTL"),
         ])
+        .chain(gate.then_some(IdentityPreparation::Freeze("LOADER_GATE_CTL")))
     {
         operation(step).with_context(|| format!("identity preparation {step:?}"))?;
     }
@@ -460,6 +468,46 @@ pub(super) fn validate_bank_select_readback(
 ) -> Result<()> {
     if bank_select_fields(actual) != bank_select_fields(expected) {
         bail!("IMAGE_BANK_SELECT exact readback differs from initial select");
+    }
+    Ok(())
+}
+
+/// The gate control image every gate-1 load publishes before links:
+/// limit 256 and row format 2 with every counter zero, so BPF's
+/// `gate_control()` validator accepts the cell and cutover can latch.
+/// The acknowledgement store (U1-U3) lands separately; publication is
+/// what makes the cell well-formed, not acknowledged.
+pub(super) fn initial_loader_gate_control() -> LoaderGateControlV2 {
+    LoaderGateControlV2 {
+        limit: u64::from(LOADER_GATE_SLOTS),
+        format: LOADER_GATE_ROW_FORMAT,
+        ..Default::default()
+    }
+}
+
+pub(super) fn loader_gate_control_fields(c: LoaderGateControlV2) -> [u64; 12] {
+    [
+        c.limit,
+        c.cutover,
+        c.admitted,
+        c.refusals,
+        c.retired,
+        c.reclaims,
+        c.retained,
+        c.retained_peak,
+        c.update_losses,
+        c.corrupt,
+        c.undecided,
+        c.format,
+    ]
+}
+
+pub(super) fn validate_loader_gate_control_readback(
+    expected: LoaderGateControlV2,
+    actual: LoaderGateControlV2,
+) -> Result<()> {
+    if loader_gate_control_fields(actual) != loader_gate_control_fields(expected) {
+        bail!("LOADER_GATE_CTL exact readback differs from initial control");
     }
     Ok(())
 }
@@ -576,6 +624,7 @@ pub(super) fn prepare_identity(
         .transpose()?;
     let root = initial_root_control(root_pidfd.is_some());
     let bank_select = initial_bank_select();
+    let gate_control = initial_loader_gate_control();
     prepare_identity_with(root_pidfd.is_some(), gate, |step| {
         match step {
             IdentityPreparation::WriteCookie => {
@@ -603,6 +652,18 @@ pub(super) fn prepare_identity(
                         .context("IMAGE_BANK_SELECT map")?,
                 )?;
                 validate_bank_select_readback(bank_select, select.get(&0, 0)?)?;
+            }
+            IdentityPreparation::WriteLoaderGate => {
+                let mut control: Array<_, LoaderGateControlV2> = Array::try_from(
+                    ebpf.map_mut("LOADER_GATE_CTL")
+                        .context("LOADER_GATE_CTL map")?,
+                )?;
+                control.set(0, gate_control, 0)?;
+            }
+            IdentityPreparation::ReadLoaderGate => {
+                let control: Array<_, LoaderGateControlV2> =
+                    Array::try_from(ebpf.map("LOADER_GATE_CTL").context("LOADER_GATE_CTL map")?)?;
+                validate_loader_gate_control_readback(gate_control, control.get(&0, 0)?)?;
             }
             IdentityPreparation::WriteOwner => {
                 let mut control: Array<_, ThreadOwnerControl> =

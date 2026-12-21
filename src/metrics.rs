@@ -2646,4 +2646,37 @@ mod tests {
             "retirement fixture compile must keep its -D site"
         );
     }
+
+    #[test]
+    fn loader_transitions_links_published_initial_control() {
+        use p11scope_ebpf_common::{
+            LOADER_GATE_ROW_FORMAT, LOADER_GATE_SLOTS, LoaderGateControlV2,
+        };
+        // The loader-published image (limit 256, format 2, zero
+        // counters) links to zero totals; absence or a malformed
+        // cell refuses instead of publishing zeros.
+        let published = LoaderGateControlV2 {
+            limit: u64::from(LOADER_GATE_SLOTS),
+            format: LOADER_GATE_ROW_FORMAT,
+            ..Default::default()
+        };
+        assert_eq!(
+            LoaderTransitions::from_control(Some(published)),
+            Some(LoaderTransitions::default())
+        );
+        assert_eq!(LoaderTransitions::from_control(None), None);
+        let mut wrong_limit = published;
+        wrong_limit.limit = 0;
+        assert_eq!(LoaderTransitions::from_control(Some(wrong_limit)), None);
+        let mut wrong_format = published;
+        wrong_format.format = 1;
+        assert_eq!(LoaderTransitions::from_control(Some(wrong_format)), None);
+        let mut counted = published;
+        counted.admitted = 3;
+        counted.refusals = 1;
+        let linked = LoaderTransitions::from_control(Some(counted)).expect("counted cell links");
+        assert_eq!(linked.arms, 3);
+        assert_eq!(linked.refusals, 1);
+        assert_eq!(linked.reclaims, 0);
+    }
 }

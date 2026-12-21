@@ -2795,9 +2795,10 @@ fn loader_gate_build_matches_embedded_object() {
 #[test]
 fn gate_session_binds_live_gate_and_bank_cells() -> anyhow::Result<()> {
     // The doctor self-preflight session, kept alive to read the cells:
-    // gate-1 exposes the published select word and the real (still
-    // unpublished) gate/bank cells; gate-0 exposes none, and both
-    // snapshot mappings report their honest refusal.
+    // gate-1 exposes the published select word and gate control
+    // (limit 256, format 2, zero counters) while bank B stays
+    // unpublished; gate-0 exposes none, and both snapshot
+    // mappings report their honest refusal.
     let session = super::Session::start_inner(
         &super::Scope::Pid(std::process::id()),
         super::CapturePolicy::Allowlisted,
@@ -2822,10 +2823,18 @@ fn gate_session_binds_live_gate_and_bank_cells() -> anyhow::Result<()> {
         let gate = session
             .loader_gate_control()?
             .expect("gate-1 binds LOADER_GATE_CTL");
-        assert_eq!(
-            gate.limit, 0,
-            "gate control is unpublished before the acknowledgement wiring"
-        );
+        assert_eq!(gate.limit, 256, "loader publishes the slot limit");
+        assert_eq!(gate.format, 2, "loader publishes the row format");
+        assert_eq!(gate.cutover, 0);
+        assert_eq!(gate.admitted, 0);
+        assert_eq!(gate.refusals, 0);
+        assert_eq!(gate.retired, 0);
+        assert_eq!(gate.reclaims, 0);
+        assert_eq!(gate.retained, 0);
+        assert_eq!(gate.retained_peak, 0);
+        assert_eq!(gate.update_losses, 0);
+        assert_eq!(gate.corrupt, 0);
+        assert_eq!(gate.undecided, 0);
         let bank_b = session
             .bank_b_control()?
             .expect("gate-1 binds COOKIE_CTL_B");
@@ -2834,9 +2843,10 @@ fn gate_session_binds_live_gate_and_bank_cells() -> anyhow::Result<()> {
             "bank B is unpublished before its preparation"
         );
         assert!(session.loader_gate_ack_map().is_some());
-        assert!(
-            crate::metrics::loader_transitions(&session)?.is_none(),
-            "unpublished gate control refuses honestly"
+        assert_eq!(
+            crate::metrics::loader_transitions(&session)?,
+            Some(crate::metrics::LoaderTransitions::default()),
+            "published gate control links zero totals"
         );
         assert!(
             crate::metrics::image_transitions(&session)?.is_none(),
@@ -3039,6 +3049,8 @@ fn gate_preparation_publishes_bank_select_before_freeze() {
             IdentityPreparation::ReadCookie,
             IdentityPreparation::WriteBankSelect,
             IdentityPreparation::ReadBankSelect,
+            IdentityPreparation::WriteLoaderGate,
+            IdentityPreparation::ReadLoaderGate,
             IdentityPreparation::WriteOwner,
             IdentityPreparation::ReadOwner,
             IdentityPreparation::WriteRoot,
@@ -3052,6 +3064,7 @@ fn gate_preparation_publishes_bank_select_before_freeze() {
             IdentityPreparation::Freeze("COOKIE_CTL"),
             IdentityPreparation::Freeze("OWNER_CTL"),
             IdentityPreparation::Freeze("ROOT_CTL"),
+            IdentityPreparation::Freeze("LOADER_GATE_CTL"),
         ]
     );
     for fail in 0..expected.len() {
@@ -3070,6 +3083,100 @@ fn gate_preparation_publishes_bank_select_before_freeze() {
         assert!(result.is_err());
         assert!(!linked);
         assert_eq!(calls, expected[..=fail]);
+    }
+}
+
+#[test]
+fn gate_preparation_publishes_loader_control_before_freeze() {
+    // Gate-1 preparation publishes limit 256 / format 2 with an exact
+    // readback, then freezes LOADER_GATE_CTL against userspace writes
+    // while LOADER_GATE_ACK stays writable for the later U1-U3 store.
+    // Publication runs before links: every step below precedes program
+    // loads in the session order.
+    let mut observed = Vec::new();
+    prepare_identity_with(true, true, |step| {
+        observed.push(step);
+        Ok(())
+    })
+    .unwrap();
+    let position = |step| observed.iter().position(|actual| *actual == step).unwrap();
+    assert!(
+        position(IdentityPreparation::WriteLoaderGate)
+            < position(IdentityPreparation::ReadLoaderGate)
+    );
+    assert!(
+        position(IdentityPreparation::ReadLoaderGate)
+            < position(IdentityPreparation::Freeze("LOADER_GATE_CTL"))
+    );
+    assert!(
+        !observed.contains(&IdentityPreparation::Freeze("LOADER_GATE_ACK")),
+        "the acknowledgement map stays unfrozen"
+    );
+    for fail in 0..observed.len() {
+        let mut calls = Vec::new();
+        let mut linked = false;
+        let result = prepare_identity_with(true, true, |step| {
+            calls.push(step);
+            if calls.len() == fail + 1 {
+                bail!("injected loader-gate setup failure");
+            }
+            Ok(())
+        })
+        .map(|()| {
+            linked = true;
+        });
+        assert!(result.is_err());
+        assert!(!linked);
+        assert_eq!(calls, observed[..=fail]);
+    }
+}
+
+#[test]
+fn initial_loader_gate_control_publishes_limit_format() {
+    // The loader-published image BPF's gate_control() accepts: limit
+    // 256, format 2, every counter zero. Every word is pinned: a wrong
+    // limit or format fails the gate closed and cutover never latches.
+    let control = super::initial_loader_gate_control();
+    assert_eq!(control.limit, 256);
+    assert_eq!(control.cutover, 0);
+    assert_eq!(control.admitted, 0);
+    assert_eq!(control.refusals, 0);
+    assert_eq!(control.retired, 0);
+    assert_eq!(control.reclaims, 0);
+    assert_eq!(control.retained, 0);
+    assert_eq!(control.retained_peak, 0);
+    assert_eq!(control.update_losses, 0);
+    assert_eq!(control.corrupt, 0);
+    assert_eq!(control.undecided, 0);
+    assert_eq!(control.format, 2);
+}
+
+#[test]
+fn loader_gate_control_readback_rejects_each_field_mismatch() {
+    let expected = super::initial_loader_gate_control();
+    super::validate_loader_gate_control_readback(expected, expected).unwrap();
+    // Twelve u64 words; each one alone must fail the exact readback.
+    for word in 0..12 {
+        let mut actual = expected;
+        let cell = match word {
+            0 => &mut actual.limit,
+            1 => &mut actual.cutover,
+            2 => &mut actual.admitted,
+            3 => &mut actual.refusals,
+            4 => &mut actual.retired,
+            5 => &mut actual.reclaims,
+            6 => &mut actual.retained,
+            7 => &mut actual.retained_peak,
+            8 => &mut actual.update_losses,
+            9 => &mut actual.corrupt,
+            10 => &mut actual.undecided,
+            _ => &mut actual.format,
+        };
+        *cell = cell.wrapping_add(1);
+        assert!(
+            super::validate_loader_gate_control_readback(expected, actual).is_err(),
+            "word {word} must fail the readback"
+        );
     }
 }
 
@@ -3096,6 +3203,26 @@ fn gate0_preparation_has_no_bank_steps() {
     .unwrap();
     assert!(!unowned.contains(&IdentityPreparation::WriteBankSelect));
     assert!(!unowned.contains(&IdentityPreparation::ReadBankSelect));
+}
+
+#[test]
+fn gate0_preparation_has_no_loader_gate_steps() {
+    // Gate-0 preparation publishes and freezes no gate control: the
+    // object carries no gate maps, so publication would refuse.
+    for owned in [false, true] {
+        let mut observed = Vec::new();
+        prepare_identity_with(owned, false, |step| {
+            observed.push(step);
+            Ok(())
+        })
+        .unwrap();
+        assert!(!observed.contains(&IdentityPreparation::WriteLoaderGate));
+        assert!(!observed.contains(&IdentityPreparation::ReadLoaderGate));
+        assert!(
+            !observed.contains(&IdentityPreparation::Freeze("LOADER_GATE_CTL")),
+            "gate-0 freezes no gate control"
+        );
+    }
 }
 
 #[test]

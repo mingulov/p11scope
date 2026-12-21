@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Retired manifest paths for the heldfile ownership swap.
+# schema = "p11scope-retired-paths/1"
+#
+# Every item below moved from crates/manifest/src/identity.rs to
+# scopekit-heldfile; the manifest keeps a same-name forward (public
+# items) or re-export (ProbeBudget pair), so callers are unchanged.
+# The _errno twins collapse onto the crate's errno-carrying entries.
+# Not retired (stayed in the manifest, no rows): the inspect_file*
+# parsers, the pin-bracketed capped read core (read_object_bytes_capped*,
+# CappedRead, overcap_head_intact, read_pin), OpenObjectError,
+# MAX_CONSECUTIVE_INTERRUPTED_READS (pinned equal to the crate twin),
+# SelfMappingProbe / KernelSelfMappingProbe, and the mapping submodule.
+
+schema = "p11scope-retired-paths/1"
+
+[[path]]
+old = "crates/manifest/src/identity.rs::open_object"
+new = "scopekit_heldfile::open::open_object"
+state = "forward"
+
+[[path]]
+old = "crates/manifest/src/identity.rs::open_object_errno"
+new = "scopekit_heldfile::open::open_object"
+state = "forward"
+
+[[path]]
+old = "crates/manifest/src/identity.rs::open_regular"
+new = "scopekit_heldfile::open::open_regular"
+state = "forward"
+
+[[path]]
+old = "crates/manifest/src/identity.rs::open_regular_errno"
+new = "scopekit_heldfile::open::open_regular"
+state = "forward"
+
+[[path]]
+old = "crates/manifest/src/identity.rs::read_object_bytes"
+new = "scopekit_heldfile::read::read_object_bytes"
+state = "forward"
+
+[[path]]
+old = "crates/manifest/src/identity.rs::read_object_bytes_with"
+new = "scopekit_heldfile::read::read_object_bytes_with"
+state = "forward"
+
+[[path]]
+old = "crates/manifest/src/identity.rs::read_object_bytes_with_digest"
+new = "scopekit_heldfile::read::read_object_bytes_with_digest"
+state = "forward"
+
+[[path]]
+old = "crates/manifest/src/identity.rs::read_object_bytes_with_inner"
+new = "scopekit_heldfile::read::read_object_bytes_with_inner"
+state = "forward"
+
+[[path]]
+old = "crates/manifest/src/identity.rs::MAX_RETAINED_OBJECT_BYTES"
+new = "scopekit_heldfile::read::MAX_RETAINED_OBJECT_BYTES"
+state = "forward"
+
+[[path]]
+old = "crates/manifest/src/identity.rs::hex"
+new = "scopekit_heldfile::hash::hex"
+state = "forward"
+
+[[path]]
+old = "crates/manifest/src/identity.rs::eof_at"
+new = "scopekit_heldfile::read::eof_at"
+state = "forward"
+
+[[path]]
+old = "crates/manifest/src/identity.rs::ProbeBudget"
+new = "scopekit_heldfile::budget::ProbeBudget"
+state = "forward"
+
+[[path]]
+old = "crates/manifest/src/identity.rs::UnboundedProbeBudget"
+new = "scopekit_heldfile::budget::UnboundedProbeBudget"
+state = "forward"

@@ -1,0 +1,311 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+
+use super::*;
+
+impl RawJointQuantum {
+    pub(crate) fn birth_cut(&self) -> Option<&super::super::JournalBirthCut> {
+        self.cuts.as_ref().map(|cuts| &cuts.birth)
+    }
+
+    /// The production cursor-bound collector. `stop` is the genuine terminal
+    /// producer position when present; ordinary service leaves it absent.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn collect_bounded_with_adapter<S: BoundedRecordSource>(
+        drain: &mut EventDrain<S>,
+        descriptors: &[ObjectDescriptorWire; MAX_DESCRIPTORS as usize],
+        limit: usize,
+        stop: Option<usize>,
+        fault: &impl FaultEpoch,
+        producers: &SessionDrainProducers,
+        reserve: impl FnOnce(usize) -> Result<ResourceLease, SemanticResourceRefusal>,
+        adapter: &mut JournalAdapter,
+    ) -> Result<Self, RawQuantumRefusal> {
+        Self::begin_bounded_with_adapter(
+            drain,
+            descriptors,
+            limit,
+            limit.min(1_024),
+            stop,
+            fault,
+            producers,
+            reserve,
+            adapter,
+        )
+        .map(|(raw, _)| raw)
+    }
+
+    /// Allocate the complete original independently from its first work slice.
+    /// None means no cursor poll occurred, never an observed-empty proof.
+    #[allow(clippy::too_many_arguments)] // Same owner/cursor inputs plus independent capacity and work.
+    pub(crate) fn begin_bounded_with_adapter<S: BoundedRecordSource>(
+        drain: &mut EventDrain<S>,
+        descriptors: &[ObjectDescriptorWire; MAX_DESCRIPTORS as usize],
+        capacity: usize,
+        initial_work: usize,
+        stop: Option<usize>,
+        fault: &impl FaultEpoch,
+        producers: &SessionDrainProducers,
+        reserve: impl FnOnce(usize) -> Result<ResourceLease, SemanticResourceRefusal>,
+        adapter: &mut JournalAdapter,
+    ) -> Result<(Self, Option<crate::events::DispatchPoll>), RawQuantumRefusal> {
+        if initial_work > 1_024 {
+            return Err(RawQuantumRefusal::InvalidLimit);
+        }
+        let start = drain.consumption_cut().map_err(RawQuantumRefusal::Cursor)?;
+        if !producers.matches_events(start.events()) || !adapter.bind_resource_producers(producers)
+        {
+            return Err(RawQuantumRefusal::ForeignCapture);
+        }
+        let birth = adapter
+            .resolve_birth_cut(&start, producers)
+            .map_err(RawQuantumRefusal::Cut)?;
+        adapter
+            .ledger
+            .prepare_capacity()
+            .map_err(RawQuantumRefusal::Ledger)?;
+        let mut raw = Self::collect_inner(
+            drain,
+            descriptors,
+            capacity,
+            fault,
+            producers,
+            reserve,
+            Some((
+                &mut adapter.ledger,
+                &adapter.open,
+                producers,
+                &adapter.tainted_images,
+                &adapter.derived_absent,
+            )),
+            0,
+        )?;
+        // Read no more records than the shared ledger can reserve for. At
+        // least one record keeps a requested first poll real; a full ledger
+        // then refuses that START exactly as before, with its loss disclosed.
+        let initial_work = match raw.shared_intake_room(&adapter.ledger) {
+            Some(room) => initial_work.min(room.max(1)),
+            None => initial_work,
+        };
+        let poll = (initial_work != 0).then(|| {
+            raw.poll_slice_using(
+                drain,
+                descriptors,
+                initial_work.min(capacity),
+                fault,
+                Some((
+                    &mut adapter.ledger,
+                    &adapter.open,
+                    producers,
+                    &adapter.tainted_images,
+                    &adapter.derived_absent,
+                )),
+                |drain, rows, work, ordinary, journal| {
+                    Self::read_bounded_slice(drain, rows, work, stop, ordinary, journal)
+                },
+            )
+        });
+        raw.cuts = Some(RawCuts {
+            start,
+            end: poll.and_then(|_| drain.consumption_cut().ok()),
+            poll,
+            birth,
+        });
+        Ok((raw, poll))
+    }
+
+    pub(super) fn read_bounded_slice<S: BoundedRecordSource>(
+        drain: &mut EventDrain<S>,
+        rows: &[ObjectDescriptorWire; MAX_DESCRIPTORS as usize],
+        work: usize,
+        stop: Option<usize>,
+        ordinary: &mut dyn FnMut(DecodedEventRecord) -> ControlFlow<()>,
+        journal: &mut dyn FnMut(JournalRecord) -> ControlFlow<()>,
+    ) -> anyhow::Result<crate::events::DispatchPoll> {
+        let Some(stop) = stop else {
+            return Ok(drain.poll_dispatched_quantum(Some(work), rows, ordinary, journal));
+        };
+        let delivered = Cell::new(0usize);
+        let malformed = drain.malformed();
+        let (post_stop, backlog) = crate::events::poll_dispatched_records_to_position(
+            drain,
+            stop,
+            Some(work),
+            rows,
+            |record| {
+                delivered.set(delivered.get() + 1);
+                ordinary(record)
+            },
+            |record| {
+                delivered.set(delivered.get() + 1);
+                journal(record)
+            },
+        )?;
+        anyhow::ensure!(!post_stop, "records beyond original terminal cut");
+        Ok(crate::events::DispatchPoll {
+            attempted: delivered.get() + drain.malformed().saturating_sub(malformed) as usize,
+            backlog,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn continue_bounded_with_adapter<S: BoundedRecordSource>(
+        &mut self,
+        drain: &mut EventDrain<S>,
+        descriptors: &[ObjectDescriptorWire; MAX_DESCRIPTORS as usize],
+        work: usize,
+        stop: Option<usize>,
+        fault: &impl FaultEpoch,
+        producers: &SessionDrainProducers,
+        adapter: &mut JournalAdapter,
+    ) -> Result<crate::events::DispatchPoll, RawQuantumRefusal> {
+        let current = drain.consumption_cut().map_err(RawQuantumRefusal::Cursor)?;
+        if !self
+            .cuts
+            .as_ref()
+            .and_then(|cuts| match cuts.poll {
+                None => Some(&cuts.start),
+                Some(_) => cuts.end.as_ref(),
+            })
+            .is_some_and(|end| end.same_boundary(&current))
+            || !producers.matches_events(current.events())
+            || !self.matches_producers(producers)
+            || !adapter.bind_resource_producers(producers)
+        {
+            return Err(RawQuantumRefusal::ForeignDrain);
+        }
+        if self.ledger_generation.is_none() || self.ledger_generation != adapter.ledger.generation()
+        {
+            return Err(RawQuantumRefusal::ForeignLedger);
+        }
+        if descriptors != &self.descriptors {
+            return Err(RawQuantumRefusal::ForeignDescriptors);
+        }
+        if !(1..=1_024).contains(&work) {
+            return Err(RawQuantumRefusal::InvalidLimit);
+        }
+        if self.h0_pending || self.completed_delivered {
+            return Err(RawQuantumRefusal::H0Active);
+        }
+        if self.attempted == self.capacity {
+            return Err(RawQuantumRefusal::Capacity);
+        }
+        self.observe_counters(drain.malformed(), drain.discarded());
+        self.observe_fault(fault.fault_epoch())
+            .map_err(RawQuantumRefusal::Fault)?;
+        // The same shared-ledger bound as the first slice; the machine
+        // closes a quantum whose room is spent rather than asking for more.
+        let room = self
+            .shared_intake_room(&adapter.ledger)
+            .map_or(usize::MAX, |room| room.max(1));
+        let poll = self.poll_slice_using(
+            drain,
+            descriptors,
+            work.min(self.capacity - self.attempted).min(room),
+            fault,
+            Some((
+                &mut adapter.ledger,
+                &adapter.open,
+                producers,
+                &adapter.tainted_images,
+                &adapter.derived_absent,
+            )),
+            |drain, rows, work, ordinary, journal| {
+                Self::read_bounded_slice(drain, rows, work, stop, ordinary, journal)
+            },
+        );
+        let cuts = self.cuts.as_mut().expect("checked original cuts");
+        cuts.end = drain.consumption_cut().ok();
+        cuts.poll = Some(poll);
+        Ok(poll)
+    }
+
+    pub(super) fn storage_bytes(limit: usize) -> usize {
+        // All four arrays coexist. reserve_exact requests capacity once;
+        // callbacks never grow them. Include each allocation's padding.
+        limit
+            * (size_of::<JournalIngestItem>()
+                + size_of::<DecodedEventRecord>()
+                + size_of::<H0Origin>())
+            + limit.min(super::super::MAX_UNSETTLED_STAGED) * size_of::<RawInvocation>()
+            + 4 * OWNED_ALLOCATION_PADDING
+            + size_of::<Self>()
+    }
+
+    pub(crate) fn matches_producers(&self, producers: &SessionDrainProducers) -> bool {
+        self.producers.same_producers(producers)
+    }
+
+    pub(crate) fn pending_h0_records(&self) -> usize {
+        self.ordinary.len()
+    }
+
+    /// Scheduling only: whether this quantum holds a journaled START
+    /// whose END may still arrive. A BEGIN counts as open when this
+    /// quantum owns its raw reservation, it is neither terminal nor
+    /// poisoned, it promises an END, and its function is modeled and
+    /// affecting. Read-only: it grants no admission or custody.
+    pub(crate) fn has_open_affecting_start(&self) -> bool {
+        self.invocations.iter().any(|entry| {
+            entry.owns_raw
+                && !entry.terminal
+                && !entry.poisoned
+                && !entry.begin.no_end()
+                && entry
+                    .begin
+                    .descriptor()
+                    .checked_sub(1)
+                    .is_some_and(|function| {
+                        endpoint_class(function) == Some(EndpointClass::ModeledAffecting)
+                    })
+        })
+    }
+
+    /// Scheduling only: whether every pending H0 record is a
+    /// `COUNT_ONLY` setup call under the lane's plan — a call H0 will
+    /// count but never admit. Empty is false, and an unresolvable
+    /// slot is false: when unsure, the quantum closes. Read-only.
+    pub(crate) fn h0_records_all_count_only(&self, plan: &AttachPlan) -> bool {
+        if self.ordinary.is_empty() {
+            return false;
+        }
+        self.ordinary.iter().all(|record| {
+            plan.slots
+                .iter()
+                .find(|slot| slot.index == record.base.event.slot)
+                .is_some_and(|slot| plan.effective_semantics(slot) == SlotSemantics::COUNT_ONLY)
+        })
+    }
+
+    /// Scheduling only: whether the BEGIN-tracking table can take no
+    /// more invocations, or collection already refused a record.
+    /// Read-only.
+    pub(crate) fn begin_table_full_or_refused(&self) -> bool {
+        self.resource_refused || self.invocations.len() >= self.invocations.capacity()
+    }
+
+    /// Scheduling only: how many more wire records this quantum may read
+    /// while reservations held outside it (key associations, STARTs
+    /// carried from earlier quanta) share the ledger's fixed table. A
+    /// record mints at most one reservation, so reading no more than the
+    /// room never refuses a START for want of one. None when nothing
+    /// outside holds a slot: the quantum keeps its own BEGIN-table bound.
+    pub(crate) fn shared_intake_room(&self, ledger: &StagingLedger) -> Option<usize> {
+        let owned = self
+            .invocations
+            .iter()
+            .filter(|entry| entry.owns_raw)
+            .count();
+        (ledger.census() > owned).then(|| ledger.reservation_room())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn resource_refused_for_test(&self) -> bool {
+        self.resource_refused
+    }
+
+    #[cfg(test)]
+    pub(crate) fn invocations_for_test(&self) -> usize {
+        self.invocations.len()
+    }
+}

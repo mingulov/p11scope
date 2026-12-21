@@ -1,0 +1,273 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Retired (swapped) host-environment paths: every item whose body moved from
+# the application into scopekit-hostenv and is now served from the crate
+# (re-export, thin call wrapper, or newtype-forwarded method). App-side
+# composers that kept their logic (userns classify/observer, fd nofile line)
+# and staying policy/text are not rows. Schema p11scope-retired-paths/1.
+schema = "p11scope-retired-paths/1"
+
+[[path]]
+old = "src/fd_budget.rs::library_handle_budget_exhausted"
+new = "scopekit_hostenv::fd::library_handle_budget_exhausted"
+state = "forward"
+
+[[path]]
+old = "src/fd_budget.rs::library_handle_budget_defers_next_new"
+new = "scopekit_hostenv::fd::library_handle_budget_defers_next_new"
+state = "forward"
+
+[[path]]
+old = "src/fd_budget.rs::is_handle_exhaustion_errno"
+new = "scopekit_hostenv::fd::is_handle_exhaustion_errno"
+state = "forward"
+
+[[path]]
+old = "src/fd_budget.rs::nofile_soft_target"
+new = "scopekit_hostenv::fd::nofile_soft_target"
+state = "forward"
+
+[[path]]
+old = "src/fd_budget.rs::RaiseNofileOutcome"
+new = "scopekit_hostenv::fd::RaiseNofileOutcome"
+state = "forward"
+
+[[path]]
+old = "src/fd_budget.rs::raise_nofile_soft_with"
+new = "scopekit_hostenv::fd::raise_nofile_soft_with"
+state = "forward"
+
+[[path]]
+old = "src/fd_budget.rs::raise_nofile_soft_to_hard"
+new = "scopekit_hostenv::fd::raise_nofile_soft_to_hard"
+state = "forward"
+
+[[path]]
+old = "src/fd_budget.rs::fd_reserve_breached"
+new = "scopekit_hostenv::fd::fd_reserve_breached"
+state = "forward"
+
+[[path]]
+old = "src/fd_budget.rs::open_fd_count_in"
+new = "scopekit_hostenv::fd::open_fd_count_in"
+state = "forward"
+
+[[path]]
+old = "src/fd_budget.rs::claim_unreadable_report"
+new = "scopekit_hostenv::fd::claim_unreadable_report"
+state = "forward"
+
+[[path]]
+old = "src/fd_budget.rs::FdReserveTick"
+new = "scopekit_hostenv::fd::FdReserveTick"
+state = "forward"
+
+[[path]]
+old = "src/fd_budget.rs::FdReserveTick::from_counts"
+new = "scopekit_hostenv::fd::FdReserveTick::from_counts"
+state = "forward"
+
+[[path]]
+old = "src/fd_budget.rs::FdReserveTick::sample"
+new = "scopekit_hostenv::fd::FdReserveTick::sample"
+state = "forward"
+
+[[path]]
+old = "src/fd_budget.rs::FdReserveTick::sample_in"
+new = "scopekit_hostenv::fd::FdReserveTick::sample_in"
+state = "forward"
+
+[[path]]
+old = "src/fd_budget.rs::FdReserveTick::breached"
+new = "scopekit_hostenv::fd::FdReserveTick::breached"
+state = "forward"
+
+[[path]]
+old = "src/fd_budget.rs::FdReserveTick::note_opened"
+new = "scopekit_hostenv::fd::FdReserveTick::note_opened"
+state = "forward"
+
+[[path]]
+old = "src/fd_budget.rs::FdReserveTick::note_opened_n"
+new = "scopekit_hostenv::fd::FdReserveTick::note_opened_n"
+state = "forward"
+
+[[path]]
+old = "src/fd_budget.rs::FdReserveTick::note_mount_table_park"
+new = "scopekit_hostenv::fd::FdReserveTick::note_mount_table_park"
+state = "forward"
+
+[[path]]
+old = "src/fd_budget.rs::FdReserveTick::opened_for_test"
+new = "scopekit_hostenv::fd::FdReserveTick::opened"
+state = "forward"
+
+[[path]]
+old = "src/fd_budget.rs::reserve_defers"
+new = "scopekit_hostenv::fd::reserve_defers"
+state = "forward"
+
+[[path]]
+old = "src/fd_budget.rs::reserve_defers_next_open"
+new = "scopekit_hostenv::fd::reserve_defers_next_open"
+state = "forward"
+
+[[path]]
+old = "src/caps.rs::CAP_CHOWN_BIT"
+new = "scopekit_hostenv::caps::CAP_CHOWN_BIT"
+state = "forward"
+
+[[path]]
+old = "src/caps.rs::CAP_DAC_OVERRIDE_BIT"
+new = "scopekit_hostenv::caps::CAP_DAC_OVERRIDE_BIT"
+state = "forward"
+
+[[path]]
+old = "src/caps.rs::CAP_DAC_READ_SEARCH_BIT"
+new = "scopekit_hostenv::caps::CAP_DAC_READ_SEARCH_BIT"
+state = "forward"
+
+[[path]]
+old = "src/caps.rs::CAP_FOWNER_BIT"
+new = "scopekit_hostenv::caps::CAP_FOWNER_BIT"
+state = "forward"
+
+[[path]]
+old = "src/caps.rs::CAP_KILL_BIT"
+new = "scopekit_hostenv::caps::CAP_KILL_BIT"
+state = "forward"
+
+[[path]]
+old = "src/caps.rs::CAP_SETGID_BIT"
+new = "scopekit_hostenv::caps::CAP_SETGID_BIT"
+state = "forward"
+
+[[path]]
+old = "src/caps.rs::CAP_SETUID_BIT"
+new = "scopekit_hostenv::caps::CAP_SETUID_BIT"
+state = "forward"
+
+[[path]]
+old = "src/caps.rs::CAP_SYS_PTRACE_BIT"
+new = "scopekit_hostenv::caps::CAP_SYS_PTRACE_BIT"
+state = "forward"
+
+[[path]]
+old = "src/caps.rs::CAP_SYS_ADMIN_BIT"
+new = "scopekit_hostenv::caps::CAP_SYS_ADMIN_BIT"
+state = "forward"
+
+[[path]]
+old = "src/caps.rs::CAP_PERFMON_BIT"
+new = "scopekit_hostenv::caps::CAP_PERFMON_BIT"
+state = "forward"
+
+[[path]]
+old = "src/caps.rs::CAP_BPF_BIT"
+new = "scopekit_hostenv::caps::CAP_BPF_BIT"
+state = "forward"
+
+[[path]]
+old = "src/caps.rs::CAP_CHECKPOINT_RESTORE_BIT"
+new = "scopekit_hostenv::caps::CAP_CHECKPOINT_RESTORE_BIT"
+state = "forward"
+
+[[path]]
+old = "src/caps.rs::CapSets"
+new = "scopekit_hostenv::caps::CapSets"
+state = "forward"
+
+[[path]]
+old = "src/caps.rs::read_sets_via_capget"
+new = "scopekit_hostenv::caps::read_sets_via_capget"
+state = "forward"
+
+[[path]]
+old = "src/caps.rs::read_effective"
+new = "scopekit_hostenv::caps::read_effective"
+state = "forward"
+
+[[path]]
+old = "src/caps.rs::drop_to_keep"
+new = "scopekit_hostenv::caps::drop_to_keep"
+state = "forward"
+
+[[path]]
+old = "src/userns.rs::INIT_USER_NS_INODE"
+new = "scopekit_hostenv::userns::INIT_USER_NS_INODE"
+state = "forward"
+
+[[path]]
+old = "src/userns.rs::ObserverUserNs"
+new = "scopekit_hostenv::userns::ObserverUserNs"
+state = "forward"
+
+[[path]]
+old = "src/userns.rs::ObserverUserNs::label"
+new = "scopekit_hostenv::userns::ObserverUserNs::label"
+state = "forward"
+
+[[path]]
+old = "src/userns.rs::ObserverUserNs::as_bool"
+new = "scopekit_hostenv::userns::ObserverUserNs::as_bool"
+state = "forward"
+
+[[path]]
+old = "src/userns.rs::ObserverUserNs::is_nested_proven"
+new = "scopekit_hostenv::userns::ObserverUserNs::is_nested_proven"
+state = "forward"
+
+[[path]]
+old = "src/userns.rs::read_own_userns_link"
+new = "scopekit_hostenv::userns::read_own_userns_link"
+state = "forward"
+
+[[path]]
+old = "src/process_access.rs::parse_label"
+new = "scopekit_hostenv::label::parse_label"
+state = "forward"
+
+[[path]]
+old = "src/process_access.rs::is_unconfined"
+new = "scopekit_hostenv::label::is_unconfined"
+state = "forward"
+
+[[path]]
+old = "src/process_access.rs::own_label"
+new = "scopekit_hostenv::label::own_label"
+state = "forward"
+
+[[path]]
+old = "src/allocator.rs::MALLOC_ARENA_CAP"
+new = "scopekit_hostenv::allocator::MALLOC_ARENA_CAP"
+state = "forward"
+
+[[path]]
+old = "src/allocator.rs::MALLOC_ARENA_ENV"
+new = "scopekit_hostenv::allocator::MALLOC_ARENA_ENV"
+state = "forward"
+
+[[path]]
+old = "src/allocator.rs::AllocatorTuning"
+new = "scopekit_hostenv::allocator::AllocatorTuning"
+state = "forward"
+
+[[path]]
+old = "src/allocator.rs::decide_arena_cap"
+new = "scopekit_hostenv::allocator::decide_arena_cap"
+state = "forward"
+
+[[path]]
+old = "src/allocator.rs::apply_allocator_tuning_for_env"
+new = "scopekit_hostenv::allocator::apply_allocator_tuning_for_env"
+state = "forward"
+
+[[path]]
+old = "src/allocator.rs::apply_allocator_tuning"
+new = "scopekit_hostenv::allocator::apply_allocator_tuning"
+state = "forward"
+
+[[path]]
+old = "src/process.rs::raise_nofile"
+new = "scopekit_hostenv::fd::raise_nofile"
+state = "forward"

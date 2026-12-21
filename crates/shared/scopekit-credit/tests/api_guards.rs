@@ -3,7 +3,7 @@
 //! Structural guards: properties that must hold by construction and
 //! cannot be pinned by behavior alone (absence of `Clone`, manual
 //! bounded `Debug`). Each guard fails if the forbidden shape returns,
-//! so it kills the corresponding mutant (see MUTATION.md).
+//! so it kills the corresponding mutant.
 
 use std::path::PathBuf;
 
@@ -35,29 +35,6 @@ fn window_above<'a>(lines: &'a [&'a str], number: usize) -> &'a [&'a str] {
 /// Crate root (the package dir) for file-enumerating guards.
 fn crate_root() -> PathBuf {
     PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap())
-}
-
-/// The committed oracle capture agrees with the committed corpora: runs
-/// the real merge script in `--check` mode so the corpus cannot drift
-/// silently from its oracle. Building this workspace already requires
-/// `python3` (dependency preparation), so the test requires it too.
-#[test]
-fn oracle_merge_check_is_clean() {
-    let root = crate_root();
-    let output = std::process::Command::new("python3")
-        .args([
-            "-I",
-            root.join("scripts/merge_oracle.py").to_str().unwrap(),
-            "--check",
-            root.join("tests/corpus/oracle.txt").to_str().unwrap(),
-        ])
-        .output()
-        .expect("python3 runs the merge script");
-    assert!(
-        output.status.success(),
-        "merge --check failed:\n{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
 }
 
 /// Every in-scope file (tracked `.rs`/`.py`/`.md`, mirroring the

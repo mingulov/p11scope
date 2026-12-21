@@ -2277,6 +2277,23 @@ fn tied_child_rel<'a>(
         .map(|(child, _)| child)
 }
 
+/// True when a `self::child` use written in `use_chain` resolves to
+/// the tied child: the use's enclosing module path (inline `mod`
+/// frames, outermost first) must equal the declaration chain
+/// (`None` = a top-level declaration). Non-module frames never
+/// affect `self` resolution, so only `Mod` frames compare.
+fn facade_use_targets_child(use_chain: &[EnvelopeFrame], decl_canons: Option<&[String]>) -> bool {
+    let use_mods: Vec<&str> = use_chain
+        .iter()
+        .filter(|frame| frame.container == Container::Mod)
+        .map(|frame| frame.canon.as_str())
+        .collect();
+    match decl_canons {
+        None => use_mods.is_empty(),
+        Some(canons) => use_mods == canons.iter().map(String::as_str).collect::<Vec<_>>(),
+    }
+}
+
 /// True when a facade glob visibility exactly matches the requirement.
 fn facade_vis_matches(actual: &VisDetail, required: &RequiredVis) -> bool {
     match (actual, required) {
@@ -2463,6 +2480,15 @@ impl State<'_> {
                         else {
                             return ok(UseClass::Other("re-export of an unknown child".to_owned()));
                         };
+                        let decl = self
+                            .nested_chains
+                            .get(&(file.to_owned(), child_rel.clone()))
+                            .map(Vec::as_slice);
+                        if !facade_use_targets_child(&head_item.chain, decl) {
+                            return ok(UseClass::Other(
+                                "re-export does not resolve to the tied child".to_owned(),
+                            ));
+                        }
                         self.facade_seen.insert((file.to_owned(), name.clone()));
                         if !self.facade_root.insert((file.to_owned(), name.clone())) {
                             return ok(UseClass::Other("duplicate facade re-export".to_owned()));
@@ -2487,6 +2513,15 @@ impl State<'_> {
                         else {
                             return ok(UseClass::Other("import from an unknown child".to_owned()));
                         };
+                        let decl = self
+                            .nested_chains
+                            .get(&(file.to_owned(), child_rel.clone()))
+                            .map(Vec::as_slice);
+                        if !facade_use_targets_child(&head_item.chain, decl) {
+                            return ok(UseClass::Other(
+                                "import does not resolve to the tied child".to_owned(),
+                            ));
+                        }
                         let imported = named.ident.to_string();
                         let found: Vec<&NormItem> = self
                             .head_items
@@ -3310,6 +3345,32 @@ mod tests {
             "declaration resolves to src/a.rs, which has no file in the tree, \
              not the child src/b.rs"
         );
+    }
+
+    /// A facade use resolves to the tied child only from the declaring
+    /// module: a top-level declaration needs a top-level use, a nested
+    /// one the same inline-module path. Transparent frames never move
+    /// the module, so only `Mod` frames compare (collected use chains
+    /// are `Mod`-only; the mixed row pins the helper's contract).
+    #[test]
+    fn facade_use_targets_child_keys_the_module_path() {
+        let frame = |container: Container, name: &str| EnvelopeFrame {
+            container,
+            name: name.to_owned(),
+            canon: name.to_owned(),
+            vis: VisDetail::Private,
+        };
+        let top: &[EnvelopeFrame] = &[];
+        let in_m = [frame(Container::Mod, "m")];
+        let in_other = [frame(Container::Mod, "other")];
+        let mixed = [frame(Container::Mod, "m"), frame(Container::Impl, "Engine")];
+        let decl_m = ["m".to_owned()];
+        assert!(facade_use_targets_child(top, None));
+        assert!(!facade_use_targets_child(&in_m, None));
+        assert!(facade_use_targets_child(&in_m, Some(&decl_m)));
+        assert!(!facade_use_targets_child(top, Some(&decl_m)));
+        assert!(!facade_use_targets_child(&in_other, Some(&decl_m)));
+        assert!(facade_use_targets_child(&mixed, Some(&decl_m)));
     }
 
     /// A graph fixture whose roots are exactly `roots` (empty files).

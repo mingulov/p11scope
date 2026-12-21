@@ -1,4 +1,3 @@
-
 use super::*;
 
 fn row(len: u64) -> CounterRow {

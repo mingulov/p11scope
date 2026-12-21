@@ -1,4 +1,3 @@
-
 use super::*;
 
 /// The stub bodies above must fail these until implemented (RED).

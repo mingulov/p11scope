@@ -3757,6 +3757,8 @@ mod tests {
         fail_original_exited: bool,
         resume_authorization: Option<Option<u64>>,
         resumed: bool,
+        removal_hides_win: bool,
+        hidden_wins_removed: u64,
         post_resume_all_stopped: bool,
         post_resume_now: VecDeque<Result<u64, String>>,
         ring_losses: VecDeque<Result<u64, String>>,
@@ -3823,6 +3825,8 @@ mod tests {
                 fail_original_exited: false,
                 resume_authorization: None,
                 resumed: false,
+                removal_hides_win: false,
+                hidden_wins_removed: 0,
                 post_resume_all_stopped: false,
                 post_resume_now: VecDeque::new(),
                 ring_losses: VecDeque::new(),
@@ -3972,7 +3976,14 @@ mod tests {
             if self.fail_remove {
                 return Err("remove".into());
             }
-            Ok(self.authorization.take())
+            let removed = self.authorization.take();
+            if self.removal_hides_win && removed == Some(PAUSE_ARMED) {
+                // Models a hook winning between the map lookup and the
+                // delete: userspace observed ARMED but deleted a won
+                // REQUESTED, so the child is stopped with no recorded win.
+                self.hidden_wins_removed = self.hidden_wins_removed.saturating_add(1);
+            }
+            Ok(removed)
         }
 
         fn apply_batch(
@@ -4452,6 +4463,43 @@ mod tests {
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),
             1
+        );
+    }
+
+    /// Successor-subcase twin: the first cycle confirms with its successor
+    /// arm still live, then a failure cleanup removes that ARMED successor
+    /// while the child runs. A hook may have won inside that removal just
+    /// like any other, so the cleanup protectively resumes; the first
+    /// cycle's normal resume plus the doubt resume make two.
+    #[test]
+    fn successor_arm_removal_hiding_a_won_stop_is_protectively_resumed() {
+        let mut io = successful_io(vec![record(10, 0, false)]);
+        io.resume_authorization = Some(Some(PAUSE_ARMED));
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.arm_for_test();
+
+        coordinator.service(&mut io).unwrap();
+        assert_eq!(coordinator.counters(), PauseCounters::confirmed(1));
+
+        io.ring_losses = VecDeque::from([Ok(1)]);
+        io.queue.push_back(Ok(None));
+        io.removal_hides_win = true;
+
+        coordinator.service(&mut io).unwrap();
+
+        assert_eq!(io.hidden_wins_removed, 1);
+        assert_eq!(
+            coordinator.counters(),
+            PauseCounters {
+                attempts: 2,
+                confirmed: 1,
+                partial: 1,
+                unavailable: 0,
+            }
+        );
+        assert_eq!(
+            io.events.iter().filter(|event| **event == "resume").count(),
+            2
         );
     }
 
@@ -6724,6 +6772,60 @@ mod tests {
         coordinator.service(&mut io).unwrap();
 
         assert_eq!(coordinator.counters(), PauseCounters::partial(1));
+        assert_eq!(
+            io.events.iter().filter(|event| **event == "resume").count(),
+            1
+        );
+    }
+
+    /// Failure-twin interleaving: a hook wins between the removal's map
+    /// lookup and its delete, so the cleanup deletes a won REQUESTED while
+    /// observing ARMED. The child is stopped with no recorded win; the
+    /// cleanup must protectively resume it and file the usual partial gap
+    /// instead of wedging the child while the capture continues unpaused.
+    #[test]
+    fn fail_cleanup_removal_hiding_a_won_stop_is_protectively_resumed() {
+        let mut io = FakeIo {
+            authorization: Some(PAUSE_ARMED),
+            ring_losses: VecDeque::from([Ok(1)]),
+            removal_hides_win: true,
+            ..FakeIo::default()
+        };
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.arm_for_test();
+
+        coordinator.service(&mut io).unwrap();
+
+        assert_eq!(io.hidden_wins_removed, 1);
+        assert_eq!(coordinator.counters(), PauseCounters::partial(1));
+        assert!(io.events.contains(&"remove"));
+        assert!(io.resumed);
+        assert_eq!(
+            io.events.iter().filter(|event| **event == "resume").count(),
+            1
+        );
+    }
+
+    /// Healthy twin: the same cleanup with a genuinely clean ARMED removal
+    /// cannot distinguish itself from the hidden-win twin above — the win, if
+    /// any, is already deleted — so it takes the same protective resume. On a
+    /// running child the SIGCONT is a harmless no-op; the gap stays the usual
+    /// single partial.
+    #[test]
+    fn fail_cleanup_removal_of_clean_arm_is_protectively_resumed() {
+        let mut io = FakeIo {
+            authorization: Some(PAUSE_ARMED),
+            ring_losses: VecDeque::from([Ok(1)]),
+            ..FakeIo::default()
+        };
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.arm_for_test();
+
+        coordinator.service(&mut io).unwrap();
+
+        assert_eq!(io.hidden_wins_removed, 0);
+        assert_eq!(coordinator.counters(), PauseCounters::partial(1));
+        assert!(io.resumed);
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),
             1
@@ -9040,6 +9142,63 @@ mod tests {
         assert_eq!(coordinator.counters(), PauseCounters::confirmed(1));
     }
 
+    /// Re-arm twin of the won arm: a later arm (a key was already issued
+    /// and the hold start already snapshotted) whose read-back is won is
+    /// armed exactly like the first one, and the first arm's hold start is
+    /// not moved by the re-arm's clock.
+    #[test]
+    fn rearm_readback_requested_is_a_won_arm_not_a_failure() {
+        let mut io = FakeIo::default();
+        io.now.push_front(Ok(5));
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+
+        assert_eq!(coordinator.arm(&mut io).unwrap(), ArmResult::Armed);
+
+        // The epoch ended without retiring the policy: a fresh insert is
+        // owed while issuance and the hold start stay from the first arm.
+        coordinator.armed = false;
+        io.now.push_front(Ok(50));
+        io.authorization_results = VecDeque::from([Ok(Some(PAUSE_REQUESTED))]);
+
+        assert_eq!(coordinator.arm(&mut io).unwrap(), ArmResult::Armed);
+
+        assert!(coordinator.is_armed());
+        assert!(coordinator.key_issued);
+        assert_eq!(coordinator.hold_start_ns, Some(5));
+        assert_eq!(coordinator.successors_left, MAX_SUCCESSORS_PER_ARM);
+        assert_eq!(io.events, ["arm", "read", "arm", "read"]);
+        assert_eq!(io.arm_failed_notes, 0);
+        assert_eq!(io.unconfirmed_notes, 0);
+    }
+
+    /// The successor-install read-back pins the stopped-child proof: the
+    /// child was sampled stopped with a drained queue, so no hook can have
+    /// won the successor insert, and a REQUESTED read-back there is a
+    /// lifecycle failure naming the consumed successor. The queue below is
+    /// empty at the post-install check, so this failure comes from the
+    /// read-back guard itself and nothing else.
+    #[test]
+    fn successor_install_readback_requested_is_lifecycle_fatal() {
+        let mut io = successful_io(vec![record(10, 0, false)]);
+        io.authorization_results =
+            VecDeque::from([Ok(Some(PAUSE_REQUESTED)), Ok(Some(PAUSE_REQUESTED))]);
+        io.resume_authorization = Some(Some(PAUSE_REQUESTED));
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.arm_for_test();
+
+        let error = coordinator.service(&mut io).unwrap_err();
+
+        assert!(error.lifecycle());
+        assert_eq!(
+            error.messages[0],
+            "successor was consumed before prior resume"
+        );
+        assert_eq!(
+            io.events.iter().filter(|event| **event == "resume").count(),
+            1
+        );
+    }
+
     /// Only the won REQUESTED is a legitimate arm read-back. A vanished
     /// key or an unknown value has no writer that produces it — the
     /// kernel only exchanges ARMED for REQUESTED and never clears the
@@ -9063,6 +9222,29 @@ mod tests {
             );
             assert!(!coordinator.is_armed(), "readback {readback:?}");
         }
+    }
+
+    /// Terminal-twin interleaving: the same hidden win, but the cleanup is
+    /// terminal (here via a fatal arm read-back). The terminal removal also
+    /// cannot prove no hook won, so it protectively resumes before reporting
+    /// the lifecycle failure; the hidden stop never survives the cleanup.
+    #[test]
+    fn terminal_cleanup_removal_hiding_a_won_stop_is_protectively_resumed() {
+        let mut io = FakeIo::default();
+        io.now.push_front(Ok(5));
+        io.authorization_results = VecDeque::from([Ok(None)]);
+        io.removal_hides_win = true;
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+
+        let error = coordinator.arm(&mut io).unwrap_err();
+
+        assert!(error.lifecycle());
+        assert_eq!(io.hidden_wins_removed, 1);
+        assert!(io.resumed);
+        assert_eq!(
+            io.events.iter().filter(|event| **event == "resume").count(),
+            1
+        );
     }
 
     #[test]

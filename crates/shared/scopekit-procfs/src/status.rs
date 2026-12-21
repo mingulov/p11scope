@@ -19,8 +19,8 @@ pub const STATUS_LIMIT: u64 = 8192;
 
 /// The `Tgid:` field of a `/proc/<pid>/status` text: the first line with
 /// the prefix, trimmed and parsed as `u32`. Refuses when the line is
-/// missing or malformed (the three call sites all fail their proof on
-/// `None`).
+/// missing or malformed. Callers keep their own acquisition and refusal
+/// rules; the first field is authoritative even when a later one parses.
 pub fn status_tgid(status: &str) -> Result<u32, ParseError> {
     status
         .lines()
@@ -189,6 +189,9 @@ mod tests {
         assert!(status_tgid("Name:\tx\n").is_err());
         assert!(status_tgid("Tgid:\txx\n").is_err());
         assert!(status_tgid("Tgid:\n").is_err());
+        assert!(status_tgid("Pid:\t43\nNStgid:\t42\n").is_err());
+        assert!(status_tgid("Tgid:\txx\nTgid:\t42\n").is_err());
+        assert_eq!(status_tgid("Tgid:\t42\nTgid:\t43\n"), Ok(42));
     }
 
     #[test]

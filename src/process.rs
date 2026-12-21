@@ -2263,10 +2263,7 @@ pub(crate) fn raise_nofile() -> io::Result<usize> {
 /// fail closed.
 fn tgid_of(pid: u32) -> Option<u32> {
     let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-    status
-        .lines()
-        .find_map(|line| line.strip_prefix("Tgid:"))
-        .and_then(|value| value.trim().parse::<u32>().ok())
+    scopekit_procfs::status::status_tgid(&status).ok()
 }
 
 fn pidfd_open(pid: u32) -> io::Result<OwnedFd> {
@@ -3985,6 +3982,8 @@ int main(int argc, char **argv) {
             std::fs::metadata(format!("/proc/{}/task/{tid}", group.pid())).is_ok(),
             "the member thread is live"
         );
+        assert_eq!(tgid_of(group.pid()), Some(group.pid()));
+        assert_eq!(tgid_of(tid), Some(group.pid()));
         assert!(
             ProcessView::open(ProcessViewId(97), tid).is_err(),
             "a non-leader TID view is refused"

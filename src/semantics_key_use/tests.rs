@@ -1,0 +1,221 @@
+use super::*;
+use crate::semantics_objects::journal::{BirthKind, JournalDomainProof};
+
+fn proof(cookie: u64, incarnation: u32, era: u64) -> JournalDomainProof {
+    JournalDomainProof::scripted_for_test(cookie, 0, 0, 0, 0, incarnation, era)
+}
+
+fn receipt(proof: JournalDomainProof) -> BootstrapReceipt {
+    BootstrapReceipt::scripted(proof, BirthKind::AttachObserved, 7, 0)
+}
+
+fn fallen_back(old: BootstrapReceipt) -> JointStaging {
+    let mut feed = JointStaging::select_s1_only();
+    feed.selected_receipt = Some(old);
+    feed.degraded_window = Some(DegradedWindow::Fallback);
+    feed.segment_resumable = false;
+    feed
+}
+
+/// The association refuses early exactly the births the drain
+/// would refuse as segment-unresumable: same-domain births onto
+/// a fallback-closed proof-destroyed segment. Everything else
+/// proceeds to the drain's own decision.
+#[test]
+fn reselect_segment_doomed_names_only_drain_refused_births() {
+    let old_proof = proof(71, 3, 9);
+    let old = receipt(old_proof);
+    // Same proof lineage onto a destroyed segment: doomed.
+    let feed = fallen_back(old);
+    assert!(feed.reselect_segment_doomed(&old_proof));
+    // A superseding incarnation reseeds past the destroyed
+    // segment: allowed.
+    let feed = fallen_back(old);
+    assert!(!feed.reselect_segment_doomed(&proof(71, 4, 9)));
+    // A foreign lineage refuses Foreign at the drain, not
+    // segment: allowed here.
+    let feed = fallen_back(old);
+    assert!(!feed.reselect_segment_doomed(&proof(72, 3, 9)));
+    // Same incarnation but another era is another domain (also
+    // Foreign at the drain): allowed here.
+    let feed = fallen_back(old);
+    assert!(!feed.reselect_segment_doomed(&proof(71, 3, 10)));
+    // A loss-closed segment reseeds: allowed.
+    let mut feed = fallen_back(old);
+    feed.degraded_window = Some(DegradedWindow::Loss);
+    assert!(!feed.reselect_segment_doomed(&old_proof));
+    // A resumable fallback segment reseeds: allowed.
+    let mut feed = fallen_back(old);
+    feed.segment_resumable = true;
+    assert!(!feed.reselect_segment_doomed(&old_proof));
+    // No selected receipt: nothing to reseed onto (the drain
+    // refuses NoSegment instead): allowed here.
+    let mut feed = fallen_back(old);
+    feed.selected_receipt = None;
+    assert!(!feed.reselect_segment_doomed(&old_proof));
+    // No degraded window (pristine feed): allowed.
+    let mut feed = fallen_back(old);
+    feed.degraded_window = None;
+    assert!(!feed.reselect_segment_doomed(&old_proof));
+    // A cooling feed is not reseedable yet (the drain refuses
+    // NoSegment instead): allowed here.
+    let mut feed = fallen_back(old);
+    feed.reseeded_cooldown = 3;
+    assert!(!feed.reselect_segment_doomed(&old_proof));
+}
+
+/// The association refuses early exactly the births the reseed
+/// arm would refuse as stuck-barred: a superseding fresh proof
+/// onto a stuck-degraded feed. Same-proof retries, unbarred
+/// feeds, foreign lineages and segment-doomed births all proceed
+/// (the arm decides those). The probe omits the arm's cut checks
+/// (NoProgress/BelowFence) by design: the birth cut is not
+/// available pre-consume, and the bar blocks the arm however
+/// stale the cut is — in the double-blocked corner the probe
+/// names the bar where the arm would name the cut, and both
+/// blockers are real.
+#[test]
+fn reseed_stuck_barred_names_only_barred_reseeds() {
+    fn barred(old: BootstrapReceipt) -> JointStaging {
+        let mut feed = JointStaging::select_s1_only();
+        feed.selected_receipt = Some(old);
+        feed.degraded_window = Some(DegradedWindow::Loss);
+        feed.segment_resumable = false;
+        feed.fresh_reseed_barred = true;
+        feed
+    }
+    let old_proof = proof(71, 3, 9);
+    let old = receipt(old_proof);
+    // Fresh proof onto a stuck-degraded feed: barred.
+    let feed = barred(old);
+    assert!(feed.reseed_stuck_barred(&proof(71, 4, 9)));
+    // Same proof retries past the bar (F6 narrowness): allowed.
+    let feed = barred(old);
+    assert!(!feed.reseed_stuck_barred(&old_proof));
+    // Unbarred feed: allowed.
+    let mut feed = barred(old);
+    feed.fresh_reseed_barred = false;
+    assert!(!feed.reseed_stuck_barred(&proof(71, 4, 9)));
+    // A foreign lineage refuses Foreign at the arm, not barred:
+    // allowed here.
+    let feed = barred(old);
+    assert!(!feed.reseed_stuck_barred(&proof(72, 4, 9)));
+    // Same incarnation but another era is another domain (also
+    // Foreign at the arm): allowed here.
+    let feed = barred(old);
+    assert!(!feed.reseed_stuck_barred(&proof(71, 3, 10)));
+    // A fallback-closed proof-destroyed segment refuses Segment
+    // at the arm (same proof), not barred: allowed here.
+    let mut feed = barred(old);
+    feed.degraded_window = Some(DegradedWindow::Fallback);
+    assert!(!feed.reseed_stuck_barred(&old_proof));
+    // ...while a superseding incarnation bypasses the segment
+    // doom and reaches the bar: barred.
+    let mut feed = barred(old);
+    feed.degraded_window = Some(DegradedWindow::Fallback);
+    assert!(feed.reseed_stuck_barred(&proof(71, 4, 9)));
+    // No selected receipt: nothing to reseed onto (the arm
+    // refuses NoSegment instead): allowed here.
+    let mut feed = barred(old);
+    feed.selected_receipt = None;
+    assert!(!feed.reseed_stuck_barred(&proof(71, 4, 9)));
+    // No degraded window (pristine feed): allowed.
+    let mut feed = barred(old);
+    feed.degraded_window = None;
+    assert!(!feed.reseed_stuck_barred(&proof(71, 4, 9)));
+    // A cooling feed is not reseedable yet (the arm refuses
+    // NoSegment instead): allowed here.
+    let mut feed = barred(old);
+    feed.reseeded_cooldown = 3;
+    assert!(!feed.reseed_stuck_barred(&proof(71, 4, 9)));
+}
+
+/// RED twin (stuck bar recovery): the bar lifts on fresh proof of
+/// health alone — a served cooldown plus a healthy session — with
+/// no void, and only then. Each blocker alone keeps it.
+#[test]
+fn stuck_bar_lifts_after_cooldown_and_health_without_a_void() {
+    fn barred(old: BootstrapReceipt) -> JointStaging {
+        let mut feed = JointStaging::select_s1_only();
+        feed.selected_receipt = Some(old);
+        feed.degraded_window = Some(DegradedWindow::Loss);
+        feed.fresh_reseed_barred = true;
+        feed
+    }
+    let old = receipt(proof(71, 3, 9));
+    let fresh = proof(71, 4, 9);
+    // Cooling: kept, healthy or not.
+    let mut feed = barred(old);
+    feed.reseeded_cooldown = 1;
+    assert!(!feed.lift_settled_stuck_bar(true));
+    assert!(!feed.lift_settled_stuck_bar(false));
+    // Served, but the session is still unhealthy: kept.
+    feed.tick_reseed_cooldown();
+    assert!(!feed.lift_settled_stuck_bar(false));
+    assert!(feed.reseed_stuck_barred(&fresh), "still barred");
+    // Served and healthy: lifted, once.
+    assert!(feed.lift_settled_stuck_bar(true));
+    assert!(!feed.lift_settled_stuck_bar(true), "lifts once");
+    assert!(!feed.reseed_stuck_barred(&fresh), "the fresh proof reseeds");
+    assert!(!feed.fresh_reseed_barred);
+    // An unbarred feed reports no lift.
+    let mut feed = barred(old);
+    feed.fresh_reseed_barred = false;
+    assert!(!feed.lift_settled_stuck_bar(true));
+}
+
+/// Flowing heads never trip the stuck backstop: a head that
+/// seals (pops) with a new head behind it resets the streak,
+/// and drained staging resets it too — only the SAME
+/// unconsumed head across the TTL expires. Kills the
+/// never-reset mutant.
+#[test]
+fn flowing_backlog_heads_never_expire() {
+    fn head(position: u64) -> StagedCall {
+        StagedCall {
+            facts: SemanticCall {
+                function: "C_Sign".into(),
+                ..SemanticCall::default()
+            },
+            origin: EffectOrigin {
+                function: "C_Sign".into(),
+                session: 7,
+                ts_ns: 0,
+            },
+            position,
+            resource_native: None,
+            resource_origin: None,
+            original_invocation: None,
+        }
+    }
+    let mut feed = JointStaging::select_s1_only();
+    feed.staged.push_back(head(41));
+    for _ in 0..BACKLOG_HEAD_STUCK_TTL_PASSES {
+        feed.tick_backlog_stuck();
+    }
+    assert_eq!(
+        feed.backlog_head_stuck(),
+        BACKLOG_HEAD_STUCK_TTL_PASSES - 1,
+        "the first tick arms the streak at zero"
+    );
+    // The head seals and the next head stages: progress.
+    feed.staged.pop_front();
+    feed.staged.push_back(head(42));
+    for _ in 0..BACKLOG_HEAD_STUCK_TTL_PASSES {
+        feed.tick_backlog_stuck();
+    }
+    assert_eq!(
+        feed.backlog_head_stuck(),
+        BACKLOG_HEAD_STUCK_TTL_PASSES - 1,
+        "a changed head restarts the streak"
+    );
+    assert!(
+        feed.take_expired_backlog_head().is_none(),
+        "flowing heads never expire"
+    );
+    assert_eq!(feed.staged.len(), 1, "nothing disposed");
+    // Drained staging resets as well.
+    feed.staged.pop_front();
+    feed.tick_backlog_stuck();
+    assert_eq!(feed.backlog_head_stuck(), 0, "drained staging resets");
+}

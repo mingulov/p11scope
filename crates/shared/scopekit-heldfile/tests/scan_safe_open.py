@@ -146,6 +146,7 @@ PATTERNS = [
         r"\bread_object_bytes(?:_capped(?:_with_digest|_inner)?"
         r"|_with(?:_digest|_inner)?)?\b"), None),
     ("hex", re.compile(r"identity::hex|fn hex\(|(?<![\w.])hex\s*\("), None),
+    ("eof_at", re.compile(r"\beof_at\b"), None),
     ("rooted_entries", re.compile(
         r"\bopen_rooted_detailed\b|\bopen_rooted_object_detailed\b"
         r"|\bopen_mapped_object\b|\bopen_mapped\b"
@@ -215,6 +216,11 @@ def scan():
 
 
 # --- fail-closed canaries -------------------------------------------------
+RETIRED_TABLE = ROOT / "architecture/retired-paths.d/heldfile.toml"
+# Retired items with no pattern family by design: bound constants
+# with no production callers (def, re-export and pin-test references
+# only). Everything else retired must hit at least one family.
+KNOWN_UNPATTERNED = {"MAX_RETAINED_OBJECT_BYTES"}
 # (line, relpath, family that must hit) per pattern family; negatives must
 # hit nothing (or not the named family). A canary miss means the pattern
 # stopped seeing a spelling the inventory claims to cover: red.
@@ -240,6 +246,8 @@ CANARY_HITS = [
     ("let s = self::hex(&digest);", "src/x.rs", "hex"),
     ("let s = hex(&digest);", "crates/manifest/src/identity.rs", "hex"),
     ("pub fn hex(bytes: &[u8]) -> String { todo!() }", "src/x.rs", "hex"),
+    ("if identity::eof_at(file, offset)? {", "src/x.rs", "eof_at"),
+    ("pub fn eof_at(file: &std::fs::File, offset: u64) -> std::io::Result<bool> {", "src/x.rs", "eof_at"),
     ("let f = open_rooted_detailed(&v, p)?;", "src/x.rs", "rooted_entries"),
     ("let f = open_rooted_object_detailed(&v, p)?;", "src/x.rs", "rooted_entries"),
     ("let f = open_mapped_object(&v, p)?;", "src/x.rs", "rooted_entries"),
@@ -276,6 +284,7 @@ CANARY_HITS = [
 
 CANARY_MISSES = [
     ("see `open_object` in the docs", "src/x.rs"),
+    ("let eof_atomic = at_eof;", "src/x.rs"),
     ("let hex_value = 1;", "crates/manifest/src/identity.rs"),
     ("let v = parse_hex_field(f)?;", "crates/manifest/src/identity.rs"),
     ("let v = identify(&p)?;", "src/process.rs"),
@@ -324,6 +333,7 @@ def self_test():
     for needle, must_violate, what in [
             ("pub fn fd_mount_id(", True, "identity fd_mount_id (staying)"),
             ("pub fn open_object(", False, "identity open_object (ported)"),
+            ("pub fn eof_at(", False, "identity eof_at (ported)"),
             ("pub use scopekit_heldfile::{ProbeBudget,", True,
              "identity budget re-export (use, not def)")]:
         ln = find_line(id_lines, needle, what)
@@ -1345,6 +1355,38 @@ def self_test():
             {n: (s, e) for s, e, n in fn_spans(fake_cr)} != \
             {"cr_staying": (1, 4), "cr_after": (5, 7)}:
         failures.append("canary: cr-string braces corrupt item spans")
+    # Retired-table coverage: every swapped old item must be visible
+    # to at least one pattern family, or be a pinned
+    # KNOWN_UNPATTERNED exception. A moved function with no regex is
+    # otherwise invisible to the strict-equality green: the canary
+    # probes each retired name with a canonical use line. The
+    # exception set is exact in both directions, so adding a family
+    # for an exception (or dropping a family) turns red until the
+    # pin is updated in review.
+    retired_names = []
+    try:
+        with open(RETIRED_TABLE, "rb") as handle:
+            retired = tomllib.load(handle)
+        if retired.get("schema") != "p11scope-retired-paths/1":
+            raise ValueError("schema %r" % retired.get("schema"))
+        retired_names = [p["old"].rsplit("::", 1)[1]
+                         for p in retired["path"]]
+    except (OSError, ValueError, KeyError, IndexError) as error:
+        failures.append("canary: retired table unreadable: %s" % error)
+    uncovered = []
+    for name in retired_names:
+        if name[0].isupper():
+            probe = "let _retired_probe: %s = x;" % name
+        else:
+            probe = "let _retired_probe = %s(x)?;" % name
+        if not hits_for_line(
+                probe, "crates/manifest/src/identity.rs"):
+            uncovered.append(name)
+    if set(uncovered) != KNOWN_UNPATTERNED:
+        failures.append(
+            "canary: retired items without a pattern family: %r "
+            "(want exactly %r)"
+            % (sorted(uncovered), sorted(KNOWN_UNPATTERNED)))
     for failure in failures:
         print("SELF-TEST FAIL: %s" % failure)
     if not failures:
@@ -1394,6 +1436,7 @@ CRATE_DEF_ITEMS = {
     "crates/shared/scopekit-heldfile/src/read.rs": {
         "read_object_bytes", "read_object_bytes_with",
         "read_object_bytes_with_digest", "read_object_bytes_with_inner",
+        "eof_at",
     },
     "crates/shared/scopekit-heldfile/src/hash.rs": {"hex"},
     # budget.rs and lib.rs surface the family only through `use`

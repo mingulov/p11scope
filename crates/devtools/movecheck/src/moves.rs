@@ -1197,12 +1197,8 @@ impl<'o> State<'o> {
                 if matches!(kind, MatchKind::Same) || !self.may_match(base_item, kind) {
                     continue;
                 }
-                let nested = strip_canons(
-                    kind,
-                    &self.nested_chains,
-                    &base_item.file,
-                    &head_item.file,
-                );
+                let nested =
+                    strip_canons(kind, &self.nested_chains, &base_item.file, &head_item.file);
                 match vis_transition(
                     base_item,
                     &head_item,
@@ -4083,12 +4079,7 @@ mod tests {
             None
         );
         assert_eq!(
-            strip_canons(
-                MatchKind::Recipe,
-                &chains,
-                "src/a.rs",
-                "src/a/other.rs"
-            ),
+            strip_canons(MatchKind::Recipe, &chains, "src/a.rs", "src/a/other.rs"),
             None
         );
     }
@@ -4117,7 +4108,12 @@ mod tests {
             item
         };
         let decl = |names: &[&str]| {
-            Some(names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>())
+            Some(
+                names
+                    .iter()
+                    .map(|name| (*name).to_owned())
+                    .collect::<Vec<_>>(),
+            )
         };
         let run = |base: &NormItem, head: &NormItem, nested: Option<&[String]>| {
             vis_transition(base, head, &graph, &empty, nested)
@@ -4139,7 +4135,10 @@ mod tests {
         let same = head(vec![frame(Container::Mod, "m")]);
         assert_eq!(run(&base, &same, canons.as_deref()), VisVerdict::No);
         // A stripped residual with an inline module refuses.
-        let deep_base = item(vec![frame(Container::Mod, "m"), frame(Container::Mod, "inner")]);
+        let deep_base = item(vec![
+            frame(Container::Mod, "m"),
+            frame(Container::Mod, "inner"),
+        ]);
         let deep_head = head(vec![frame(Container::Mod, "inner")]);
         assert_eq!(
             run(&deep_base, &deep_head, canons.as_deref()),

@@ -491,10 +491,10 @@ static PAUSE_PIDS: HashMap<PauseKey, u64> = HashMap::with_max_entries(1, 0);
 #[map]
 static STOP_GATE: Array<u64> = Array::with_max_entries(1, BPF_F_MMAPABLE);
 
-/// T-L2c loader gate storage (activation builds only): one single-word
-/// row per loader slot plus the single control cell the L4b producer
-/// counts in. Native `loader_gate.c` externs these symbols; host
-/// harnesses define stub bytes until activation wires the real maps.
+/// T-L2c loader gate storage (gate-1 builds): one single-word row per
+/// loader slot plus the single control cell the L4b producer counts
+/// in. Native `loader_gate.c` externs these symbols; host harnesses
+/// define stub bytes instead of the real maps.
 #[allow(unexpected_cfgs)]
 #[cfg(all(p11scope_loader_gate, not(feature = "inventory-only")))]
 #[map]

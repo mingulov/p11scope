@@ -45,9 +45,9 @@
  * the twin harnesses, required by activation): under-scoping the drain
  * set to delta-0 producers strands live twins.
  *
- * Not yet compiled into any BPF object and not yet consulted by any
- * producer: activation wires the maps and call sites. Host harnesses
- * execute this unit with stub map storage. */
+ * Compiled into gate-1 Detailed objects with the maps and call sites
+ * wired; gate-0 builds carry none of it. Host harnesses execute this
+ * unit with stub map storage. */
 
 typedef unsigned int u32;
 typedef unsigned long long u64;
@@ -140,9 +140,9 @@ _Static_assert(__builtin_offsetof(struct loader_gate_control, corrupt) == 72, "g
 _Static_assert(__builtin_offsetof(struct loader_gate_control, undecided) == 80, "gate undecided");
 _Static_assert(__builtin_offsetof(struct loader_gate_control, format) == 88, "gate format");
 
-/* Future real Rust map symbols; only their addresses enter map helpers.
- * The Rust maps land with activation; until then the host harnesses
- * define these bytes and route lookups to stub storage. */
+/* Real Rust map symbols; only their addresses enter map helpers.
+ * Host harnesses define these bytes and route lookups to stub
+ * storage instead. */
 extern unsigned char LOADER_GATE;
 extern unsigned char LOADER_GATE_CTL;
 extern unsigned char LOADER_GATE_ACK;

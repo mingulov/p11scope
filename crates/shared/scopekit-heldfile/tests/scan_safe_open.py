@@ -295,13 +295,18 @@ def self_test():
             "src/process/view_filesystem.rs", host_line, lines) is not None:
         failures.append("canary: donor-def on open_host_regular (ported) wrongly caught")
     # The mixed manifest donor file is modelled per item, not exempt:
-    # a staying item there must violate, ported items must not.
+    # a staying item there must violate, ported items must not. The
+    # swap retired the donor's only ported impl block; the budget
+    # re-export (a use, not a def) must violate instead, so a
+    # donor-def row there is refused and a reverted twin is caught
+    # by the missing anchor.
     id_rel = "crates/manifest/src/identity.rs"
     id_lines = (ROOT / id_rel).read_text(encoding="utf-8").splitlines()
     for needle, must_violate, what in [
             ("pub fn fd_mount_id(", True, "identity fd_mount_id (staying)"),
             ("pub fn open_object(", False, "identity open_object (ported)"),
-            ("impl ProbeBudget for", False, "identity impl ProbeBudget (ported)")]:
+            ("pub use scopekit_heldfile::{ProbeBudget,", True,
+             "identity budget re-export (use, not def)")]:
         ln = find_line(id_lines, needle, what)
         if ln is not None and (donor_def_violation(id_rel, ln, id_lines) is None) == must_violate:
             failures.append("canary: donor-def teeth wrong for %s" % what)

@@ -254,12 +254,9 @@ def	4.2-l	src/process.rs	fn metered_pid_generation	generation proof
 text	4.2-m	src/process.rs	PidPin::metered_generation::"metered_io::poll_ready_once"	process admit builders
 def	4.3	src/discovery/scan_pass.rs	ScanPassOwner::admit_resume_syscall	stop-latched admission
 def	4.4	src/semantics_objects/credit.rs	struct Paid	sealed pay token
-def	4.5-a	crates/manifest/src/identity.rs	trait ProbeBudget	probe accounting trait
-def	4.5-b	crates/manifest/src/identity.rs	struct UnboundedProbeBudget	unbounded probe budget
+def	4.5-a	crates/shared/scopekit-credit/src/probe.rs	trait ProbeBudget	probe accounting trait
+def	4.5-b	crates/shared/scopekit-credit/src/probe.rs	struct UnboundedProbeBudget	unbounded probe budget
 def	4.5-c	src/discovery/identity/file_proofs_identity.rs	struct BudgetAdapter	capture-budget adapter
-verbatim	4.5-d	crates/shared/scopekit-credit/src/probe.rs	trait ProbeBudget	crates/manifest/src/identity.rs::trait ProbeBudget
-verbatim	4.5-e	crates/shared/scopekit-credit/src/probe.rs	struct UnboundedProbeBudget	crates/manifest/src/identity.rs::struct UnboundedProbeBudget
-verbatim	4.5-f	crates/shared/scopekit-credit/src/probe.rs	impl ProbeBudget for UnboundedProbeBudget	crates/manifest/src/identity.rs::impl ProbeBudget for UnboundedProbeBudget
 def	5.1-a	src/discovery/caller_registry.rs	struct CallerRegistry	registry tables
 def	5.1-b	src/discovery/caller_registry/instance_input/instance_state.rs	struct StagedDisposalCursor	disposal cursor
 text	5.1-c	src/discovery/caller_registry.rs	struct CallerRegistry::"joint_keyuse"	key-use reducer

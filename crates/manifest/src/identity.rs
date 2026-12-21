@@ -1109,46 +1109,15 @@ pub const OVERLAYFS_SUPER_MAGIC: u64 = 0x794c_7630;
 #[cfg(feature = "identify")]
 pub const BTRFS_SUPER_MAGIC: u64 = 0x9123_683e;
 
-/// The accounting surface the probe's `/proc/self/maps` read charges. The
-/// observer adapts `CaptureWorkBudget` 1:1 (deadline, per-chunk and per-line
-/// units, bytes); the helper has no budget and passes
+/// The accounting surface the probe's `/proc/self/maps` read charges,
+/// re-exported from the shared owner: the observer adapts
+/// `CaptureWorkBudget` 1:1 (deadline, per-chunk and per-line units,
+/// bytes); the helper has no budget and passes
 /// [`UnboundedProbeBudget`]. The 1 MiB single-line cap and stop-at-match
-/// bound apply in both.
+/// bound apply in both. See `scopekit_heldfile::budget`, which re-exports
+/// `scopekit_credit::probe`.
 #[cfg(feature = "identify")]
-pub trait ProbeBudget {
-    /// True when the caller is already stopped (deadline or ceiling).
-    fn probe_expired(&mut self) -> bool;
-    /// Bytes the read may take this chunk, honouring the caller's ceilings.
-    fn probe_allowed_io(&mut self, operation_bytes: u64, wanted: usize) -> usize;
-    /// Spend one work unit; false refuses (exhausted).
-    fn probe_spend(&mut self) -> bool;
-    /// Record bytes actually read.
-    fn probe_record_io(&mut self, bytes: usize);
-}
-
-/// [`ProbeBudget`] for callers without a capture budget: never expires,
-/// always allows, always spends, records nothing. The probe's own bounds
-/// (stop at the mapping's line, 1 MiB single-line cap, fail closed) still
-/// apply.
-#[cfg(feature = "identify")]
-pub struct UnboundedProbeBudget;
-
-#[cfg(feature = "identify")]
-impl ProbeBudget for UnboundedProbeBudget {
-    fn probe_expired(&mut self) -> bool {
-        false
-    }
-
-    fn probe_allowed_io(&mut self, _operation_bytes: u64, wanted: usize) -> usize {
-        wanted
-    }
-
-    fn probe_spend(&mut self) -> bool {
-        true
-    }
-
-    fn probe_record_io(&mut self, _bytes: usize) {}
-}
+pub use scopekit_heldfile::{ProbeBudget, UnboundedProbeBudget};
 
 #[cfg(feature = "identify")]
 pub trait SelfMappingProbe {

@@ -2,13 +2,14 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! The probe budget: reconcile owner for cross-crate probe accounting.
 //!
-//! Seeded verbatim from `crates/manifest/src/identity.rs:1197-1236` (the
-//! `ProbeBudget` trait, `UnboundedProbeBudget`, and their docs); the only
-//! delta is the dropped `#[cfg(feature = "identify")]` gates, which are
-//! manifest-crate wiring with no meaning in this always-on crate. Nothing
-//! uses this module yet: at the heldfile/procfs swaps their budget twins
-//! re-export these items instead of their own copies (see `CALLERS.md`
-//! §4.5). `anchors.tsv` pins the seed verbatim against the manifest text.
+//! Seeded verbatim from the manifest `ProbeBudget` twin (the trait,
+//! `UnboundedProbeBudget`, and their docs; the twin retired at the
+//! heldfile swap); the only delta is the dropped
+//! `#[cfg(feature = "identify")]` gates, which are manifest-crate
+//! wiring with no meaning in this always-on crate. The heldfile
+//! budget re-exports these items since the heldfile swap; the procfs
+//! twin follows at B5 (see `CALLERS.md` §4.5). `anchors.tsv` pins
+//! this module as the single definition.
 
 /// The accounting surface the probe's `/proc/self/maps` read charges. The
 /// observer adapts `CaptureWorkBudget` 1:1 (deadline, per-chunk and per-line

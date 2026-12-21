@@ -209,7 +209,7 @@ use self::views::*;
 pub(crate) use self::apply_outcome::*;
 use self::batch_work::*;
 pub(crate) use self::candidate::*;
-pub(crate) use self::collected_graph::*;
+use self::collected_graph::*;
 use self::decoded_occurrence::*;
 pub(crate) use self::deep_scan::*;
 use self::discovery_evidence::*;

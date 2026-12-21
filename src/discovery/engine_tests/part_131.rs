@@ -327,17 +327,15 @@ fn custody_transfer_is_def(chars: &[char], at: usize) -> bool {
 /// fails closed). Each entry cites its definition (verified by
 /// the gate) and its Drop proof lives in Table M. There are no
 /// rows for releases: anything else fails.
-const CUSTODY_RECEIVING_CTORS: [(&str, &str, usize, &str); 2] = [
+const CUSTODY_RECEIVING_CTORS: [(&str, &str, &str); 2] = [
     (
         "SystemScopeChildGuard::new",
         "src/discovery/engine_tests.rs",
-        55969,
         "fn new(child: std::process::Child)",
     ),
     (
         "OwnedMapper::from_child",
         "src/discovery/test_subject.rs",
-        30,
         "fn from_child(",
     ),
 ];
@@ -348,7 +346,7 @@ const CUSTODY_RECEIVING_CTORS: [(&str, &str, usize, &str); 2] = [
 fn custody_caller_is_allowlisted(caller: &str) -> bool {
     CUSTODY_RECEIVING_CTORS
         .iter()
-        .any(|(name, _, _, _)| caller == *name)
+        .any(|(name, _, _)| caller == *name)
 }
 
 /// Transfer classification of one file: bare ownership ops and
@@ -552,39 +550,92 @@ fn custody_basename(value: &str) -> &str {
     base.split_whitespace().next().unwrap_or(base)
 }
 
-/// Exact one-to-one correspondence between audited occurrences
-/// and exemption rows: every occurrence matches exactly one row
-/// (file, line, column, token) and every row matches exactly one
-/// occurrence. A second occurrence on a row's line (Devin F2)
-/// matches no row and fails here; a stale or duplicated row fails
-/// on the other side.
+/// The function whose body holds the 1-based `line`: the nearest line
+/// above that opens a function at a smaller indentation. Text at
+/// column zero that opens none (embedded C) is skipped.
+fn custody_enclosing_fn(source: &str, line: usize) -> String {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut inner = usize::MAX;
+    for text in lines[..line].iter().rev() {
+        let code = text.trim_start();
+        let indent = text.len() - code.len();
+        if code.is_empty() || indent >= inner {
+            continue;
+        }
+        if let Some(name) = crate::test_support::fn_prefix::fn_def_name(text) {
+            return name;
+        }
+        if indent == 0 {
+            continue;
+        }
+        // A signature's own continuation lines share its indentation.
+        inner = if code.starts_with([')', '{']) || code.starts_with("where") {
+            indent + 1
+        } else {
+            indent
+        };
+    }
+    panic!("no function encloses line {line}");
+}
+
+/// Every occurrence is blessed by exactly one row and every row by
+/// exactly one occurrence, keyed by (file, enclosing fn, token).
 fn custody_rows_cover_exactly(
     what: &str,
+    files: &[(&str, &str)],
     occs: &[(String, usize, usize, String)],
-    rows: &[(&str, usize, usize, &str, &str, &str)],
+    rows: &[(&str, &str, &str, &str)],
 ) {
+    let mut found: std::collections::BTreeMap<(&str, String, &str), Vec<String>> =
+        std::collections::BTreeMap::new();
     for (name, line, col, token) in occs {
-        let hits = rows
+        let source = files
             .iter()
-            .filter(|(file, row_line, row_col, row_token, _, _)| {
-                file == name && row_line == line && row_col == col && row_token == token
-            })
-            .count();
+            .find(|(file, _)| file == name)
+            .expect("occurrences come from the scanned files")
+            .1;
+        found
+            .entry((name, custody_enclosing_fn(source, *line), token))
+            .or_default()
+            .push(format!("{name}:{line}:{col}"));
+    }
+    for (file, token, enclosing, why) in rows {
+        let key = (*file, (*enclosing).to_string(), *token);
+        let sites = found
+            .get_mut(&key)
+            .filter(|sites| !sites.is_empty())
+            .unwrap_or_else(|| {
+                panic!(
+                    "exemption {file} {enclosing} ({token:?}) matches no {what} occurrence — drop or fix the row ({why})"
+                )
+            });
+        sites.pop();
+    }
+    for ((_, enclosing, token), sites) in &found {
         assert!(
-            hits == 1,
-            "{name}:{line}:{col}: {what} ({token:?}) matches {hits} rows, want exactly 1 — wrap it in a guard or fix the exemption rows"
+            sites.is_empty(),
+            "{sites:?}: {what} ({token:?}) in {enclosing} has no row — wrap it in a guard or fix the exemption rows"
         );
     }
-    for (file, line, col, token, _, why) in rows {
-        let hits = occs
-            .iter()
-            .filter(|(name, occ_line, occ_col, occ_token)| {
-                name == file && occ_line == line && occ_col == col && occ_token == token
-            })
-            .count();
-        assert!(
-            hits == 1,
-            "exemption {file}:{line}:{col} ({token:?}) matches {hits} {what} occurrences, want exactly 1 — drop or fix the row ({why})"
-        );
-    }
+}
+
+/// The row check refuses a second occurrence in one function, a
+/// retargeted row and a stale row.
+#[test]
+fn custody_rows_refuse_unlisted_retargeted_and_stale_sites() {
+    let source = "impl Host {\n    fn outer(\n        &self,\n    ) {\n        fn nested() {\n            spawn();\n        }\n        spawn();\n    }\n}\n";
+    assert_eq!(custody_enclosing_fn(source, 6), "nested");
+    assert_eq!(custody_enclosing_fn(source, 8), "outer");
+    let files = [("a.rs", source)];
+    let site = |line: usize| ("a.rs".to_string(), line, 9, "t".to_string());
+    let refused = |occs: Vec<(String, usize, usize, String)>, row: &'static str| {
+        std::panic::catch_unwind(move || {
+            custody_rows_cover_exactly("spawn", &files, &occs, &[("a.rs", "t", row, "why")]);
+        })
+        .is_err()
+    };
+    assert!(!refused(vec![site(8)], "outer"));
+    assert!(refused(vec![site(8), site(8)], "outer"), "second site");
+    assert!(refused(vec![site(8)], "nested"), "retargeted row");
+    assert!(refused(vec![], "outer"), "stale row");
 }

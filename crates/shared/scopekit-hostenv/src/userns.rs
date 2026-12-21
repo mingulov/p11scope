@@ -9,8 +9,8 @@
 //! (plan §2.8 rule 2); this crate keeps no copy of it and takes the
 //! parse outcome as input. The link-text escaper
 //! (`render::escape_controls`) and the cause vocabulary stay in the
-//! application; the singleton query (`observer`, `in_init_user_ns`)
-//! moves at wave 3 step 0 with the procfs edge; see `CALLERS.md`.
+//! application. It composes read and verdict here with its own cached
+//! query, exact grammar and terminal evidence; see `CALLERS.md`.
 
 /// `PROC_USER_INIT_INO`: the nsfs inode of the initial user namespace
 /// (`include/linux/proc_ns.h`).

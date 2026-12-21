@@ -147,6 +147,10 @@ const CTOR_SITES: &[(&str, &str)] = &[
 const TWIN_SITES: &[(&str, &str)] = &[
     (
         "src/discovery/inventory_coordinator.rs",
+        "fold_plan_aborts_mid_stride_on_stop_and_resumes_exact",
+    ),
+    (
+        "src/discovery/inventory_coordinator.rs",
         "fold_forwarding_match_aborts_on_stop_and_resumes_exact",
     ),
     (
@@ -263,14 +267,130 @@ fn twin_site_ok(source: &str, func: &str) -> bool {
     bodies.len() == 1 && count_calls_in_block(bodies[0], CANONICAL_HOOK) == 1
 }
 
+/// (file, function, expected (method, count) pairs): the constructor
+/// token alone cannot prove the cursor paces anything — a decoy
+/// `Stride::new()` next to a renamed local counter would pass the
+/// count above — so each site also pins the exact paced operations
+/// performed on its cursor binding.
+type UseSite<'a> = (&'a str, &'a str, &'a [(&'a str, usize)]);
+const USE_SITES: &[UseSite<'_>] = &[
+    (
+        "src/discovery/inventory_coordinator/fold.rs",
+        "retire_inner",
+        &[("unit", 9)],
+    ),
+    (
+        "src/discovery/inventory_coordinator/window.rs",
+        "drain_close_queue",
+        &[("spend_within", 1)],
+    ),
+    (
+        "src/inventory/dashboard_run.rs",
+        "retire_rendered_callers_with_stop",
+        &[("unit", 9), ("used", 11)],
+    ),
+];
+
+/// Names bound to exactly one canonical construction.
+struct BindingSweep {
+    bindings: Vec<String>,
+}
+
+impl<'ast> Visit<'ast> for BindingSweep {
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        if let Some(init) = &local.init
+            && let Expr::Call(call) = init.expr.as_ref()
+            && let Expr::Path(path) = call.func.as_ref()
+            && path.qself.is_none()
+            && path_is(&path.path, CANONICAL_CTOR)
+            && let syn::Pat::Ident(named) = &local.pat
+        {
+            self.bindings.push(named.ident.to_string());
+        }
+        syn::visit::visit_local(self, local);
+    }
+}
+
+/// Method calls whose receiver is the cursor binding: per-expected
+/// counts plus any call to another method.
+struct ReceiverSweep<'a> {
+    binding: &'a str,
+    expected: &'a [(&'a str, usize)],
+    counts: Vec<usize>,
+    other: usize,
+}
+
+impl<'ast, 'a> Visit<'ast> for ReceiverSweep<'a> {
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        if let Expr::Path(path) = call.receiver.as_ref()
+            && path.qself.is_none()
+            && path_is(&path.path, &[self.binding])
+        {
+            let name = call.method.to_string();
+            match self.expected.iter().position(|&(want, _)| want == name) {
+                Some(index) => self.counts[index] += 1,
+                None => self.other += 1,
+            }
+        }
+        syn::visit::visit_expr_method_call(self, call);
+    }
+}
+
+/// One use site: the function exists once, binds exactly one cursor
+/// through the canonical path, and performs exactly the expected
+/// paced operations on that binding — no missing, extra, or
+/// other-method calls. The binding name itself is free.
+fn cursor_uses_ok(source: &str, func: &str, expected: &[(&str, usize)]) -> Result<(), String> {
+    let file = syn::parse_file(source).expect("valid Rust source");
+    let bodies = fn_bodies(&file, func);
+    if bodies.len() != 1 {
+        return Err(format!("want 1 fn {func}, found {}", bodies.len()));
+    }
+    let mut bindings = BindingSweep {
+        bindings: Vec::new(),
+    };
+    bindings.visit_block(bodies[0]);
+    if bindings.bindings.len() != 1 {
+        return Err(format!(
+            "want 1 canonical binding, found {}",
+            bindings.bindings.len()
+        ));
+    }
+    let mut sweep = ReceiverSweep {
+        binding: &bindings.bindings[0],
+        expected,
+        counts: vec![0; expected.len()],
+        other: 0,
+    };
+    sweep.visit_block(bodies[0]);
+    let mut problems = Vec::new();
+    for (&(name, want), &got) in expected.iter().zip(&sweep.counts) {
+        if got != want {
+            problems.push(format!("{name}: want {want}, got {got}"));
+        }
+    }
+    if sweep.other != 0 {
+        problems.push(format!("{} call(s) to other method(s)", sweep.other));
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "binding {}: {}",
+            sweep.binding,
+            problems.join("; ")
+        ))
+    }
+}
+
 /// Production-wide construction count: exactly the three sites, no more.
 fn global_ctor_count_ok(count: usize) -> bool {
     count == 3
 }
 
-/// Production-wide hook count: exactly the three twins, no more.
+/// Production-wide hook count: exactly the four twins, no more.
 fn global_hook_count_ok(count: usize) -> bool {
-    count == 3
+    count == 4
 }
 
 fn repo_file(relative: &str) -> String {
@@ -356,6 +476,22 @@ fn production_cursors_come_from_the_shared_owner() {
 }
 
 #[test]
+fn cursor_bindings_perform_the_paced_operations() {
+    assert_eq!(USE_SITES.len(), 3, "a dropped use site must fail loudly");
+    let mut problems = Vec::new();
+    for (file, func, expected) in USE_SITES {
+        if let Err(detail) = cursor_uses_ok(&repo_file(file), func, expected) {
+            problems.push(format!("{file}::{func}: {detail}"));
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "cursor use drift:\n{}",
+        problems.join("\n")
+    );
+}
+
+#[test]
 fn no_production_stride_duplicates() {
     assert_eq!(
         FORBIDDEN_IDENTS.len(),
@@ -381,7 +517,7 @@ fn no_production_stride_duplicates() {
 
 #[test]
 fn hook_twins_use_the_canonical_hook() {
-    assert_eq!(TWIN_SITES.len(), 3, "a dropped twin site must fail loudly");
+    assert_eq!(TWIN_SITES.len(), 4, "a dropped twin site must fail loudly");
     let mut problems = Vec::new();
     for (file, func) in TWIN_SITES {
         if !twin_site_ok(&repo_file(file), func) {
@@ -394,7 +530,7 @@ fn hook_twins_use_the_canonical_hook() {
     }
     if !global_hook_count_ok(total) {
         problems.push(format!(
-            "{total} canonical hook installations production-wide, want 3"
+            "{total} canonical hook installations production-wide, want 4"
         ));
     }
     assert!(
@@ -467,6 +603,47 @@ fn refuses_redirected_duplicate_and_missing_cursors() {
 }
 
 #[test]
+fn refuses_decoy_and_recounted_cursor_uses() {
+    let healthy = "impl C { fn retire_inner(&mut self) { let mut stride = scopekit_credit::Stride::new(); let _ = stride.unit(&|| false); let _ = stride.unit(&|| false); } }";
+    assert!(cursor_uses_ok(healthy, "retire_inner", &[("unit", 2)]).is_ok());
+    // A renamed binding that still paces through the cursor is fine:
+    // use is what matters, not the name.
+    let renamed = "impl C { fn retire_inner(&mut self) { let mut cursor = scopekit_credit::Stride::new(); let _ = cursor.unit(&|| false); let _ = cursor.unit(&|| false); } }";
+    assert!(cursor_uses_ok(renamed, "retire_inner", &[("unit", 2)]).is_ok());
+    // A decoy cursor next to a renamed local pacer: no paced
+    // operation runs on the canonical binding.
+    let decoy = "impl C { fn retire_inner(&mut self) { let mut stride = scopekit_credit::Stride::new(); let mut local: u64 = 0; let _ = local_unit(&mut local, &|| false); } }";
+    assert!(
+        cursor_uses_ok(decoy, "retire_inner", &[("unit", 2)]).is_err(),
+        "decoy cursor must be refused"
+    );
+    let missing = healthy.replace(
+        "let _ = stride.unit(&|| false); let _ = stride.unit(&|| false);",
+        "let _ = stride.unit(&|| false);",
+    );
+    assert!(
+        cursor_uses_ok(&missing, "retire_inner", &[("unit", 2)]).is_err(),
+        "dropped use must be refused"
+    );
+    let extra = healthy.replace(
+        "let _ = stride.unit(&|| false); }",
+        "let _ = stride.unit(&|| false); let _ = stride.unit(&|| false); }",
+    );
+    assert!(
+        cursor_uses_ok(&extra, "retire_inner", &[("unit", 2)]).is_err(),
+        "extra use must be refused"
+    );
+    let other = healthy.replace(
+        "let _ = stride.unit(&|| false); let _ = stride.unit(&|| false);",
+        "let _ = stride.unit(&|| false); let _ = stride.used();",
+    );
+    assert!(
+        cursor_uses_ok(&other, "retire_inner", &[("unit", 2)]).is_err(),
+        "other-method use must be refused"
+    );
+}
+
+#[test]
 fn refuses_old_and_duplicate_twin_hooks() {
     let healthy = "fn twin() { let _guard = scopekit_credit::test_hook::hold(|units| {}); }";
     assert!(twin_site_ok(healthy, "twin"));
@@ -482,7 +659,7 @@ fn refuses_old_and_duplicate_twin_hooks() {
         !twin_site_ok(missing, "twin"),
         "missing hook must be refused"
     );
-    assert!(global_hook_count_ok(3));
-    assert!(!global_hook_count_ok(2));
-    assert!(!global_hook_count_ok(4));
+    assert!(global_hook_count_ok(4));
+    assert!(!global_hook_count_ok(3));
+    assert!(!global_hook_count_ok(5));
 }

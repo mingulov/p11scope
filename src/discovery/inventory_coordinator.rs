@@ -20540,7 +20540,29 @@ exit 0
                 Some(ids[0]),
             );
         }
-        native.scene.coordinator.note_rendered_callers(&ids);
+        // One foreign row in adjudication (fires the referenced
+        // scan), one noted-but-missing row (fires the drops scan) and
+        // one bound pair (fires the pair scan): every fold pacing
+        // point fires at least once across the two passes.
+        native
+            .scene
+            .coordinator
+            .pending_adjudication
+            .insert(CallerId(999_998), 5020);
+        let target = PairKey::scripted(domain, 500, 0, 0);
+        native.scene.coordinator.pair_targets.insert(
+            target,
+            PairTarget::scripted_bound(
+                ids[0],
+                ModuleKey::physical(8, 1, 7000, None, "/fold/pair.so"),
+                0,
+                10,
+                10,
+            ),
+        );
+        let mut noted = ids.clone();
+        noted.push(CallerId(999_999));
+        native.scene.coordinator.note_rendered_callers(&noted);
         // Quiet at the entry gate, tripped at the first stride check:
         // the abort lands exactly one nonzero stride in.
         let checks = std::cell::Cell::new(0u64);
@@ -20548,6 +20570,14 @@ exit 0
             checks.set(checks.get() + 1);
             checks.get() > 1
         };
+        // One hook across both passes: the aborted pass counts one
+        // stride, the resumed pass restarts its own cursor, and nothing
+        // fires between them.
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let probe = std::rc::Rc::clone(&seen);
+        let _hook = scopekit_credit::test_hook::hold(move |units| {
+            probe.borrow_mut().push(units);
+        });
         assert_eq!(
             native
                 .scene
@@ -20576,9 +20606,9 @@ exit 0
             .coordinator
             .binder
             .release_cookie_visits_for_test();
-        assert!(
-            cookies > 0 && cookies < 308,
-            "the cookie scan aborts partway: {cookies} of 308"
+        assert_eq!(
+            cookies, 36,
+            "the cookie scan aborts at the exact strided position: {cookies} of 308"
         );
         assert_eq!(
             native.scene.coordinator.rendered_callers.len(),
@@ -20608,6 +20638,15 @@ exit 0
                 .cookie_bound_owners_for_test()
                 .is_empty(),
             "the resumed fold clears every cookie exactly once"
+        );
+        drop(_hook);
+        let mut visits: Vec<u64> = (1..=64).collect();
+        visits.extend(1..=348);
+        assert_eq!(
+            *seen.borrow(),
+            visits,
+            "the aborted pass counts one stride, the resumed pass counts \
+             every paced unit exactly once, nothing fires between them"
         );
     }
 

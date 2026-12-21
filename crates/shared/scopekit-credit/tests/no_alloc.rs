@@ -2,7 +2,8 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! The hot primitives never allocate: `io()`, `try_unit`,
 //! `try_units`, `spend_after` and the readouts run under a counting
-//! allocator scoped to the measured thread. This binary holds a
+//! allocator scoped to the measured thread, as do the shared stride
+//! cursor's `unit`, `spend_within` and `used`. This binary holds a
 //! single test; other threads' allocations (harness, profiler
 //! runtime) are outside the window by construction, while any
 //! allocation the hot primitives make on this thread still counts.
@@ -43,7 +44,7 @@ static A: Counting = Counting;
 
 #[test]
 fn hot_primitives_never_allocate() {
-    use scopekit_credit::{Credit, ManualClock, PostDebitSite};
+    use scopekit_credit::{Credit, ManualClock, PostDebitSite, Stride};
     use std::hint::black_box;
     use std::time::{Duration, Instant};
 
@@ -58,6 +59,8 @@ fn hot_primitives_never_allocate() {
     let mut small = Credit::units(1);
     let mut spent = Credit::units(0);
     let site = PostDebitSite::JointMachine;
+    let mut stride = Stride::new();
+    let mut bounded = Stride::new();
     let _ = black_box(big.try_unit());
     let _ = black_box(timed.available());
     let _ = black_box(small.io().is_ok());
@@ -81,6 +84,13 @@ fn hot_primitives_never_allocate() {
         checksum += u64::from(black_box(small.io().is_ok()));
         checksum += u64::from(black_box(spent.try_units(1).is_ok()));
         checksum += u64::from(black_box(spent.available()));
+        // The shared stride cursor: lap and non-lap units, a bounded
+        // spend to exhaustion, and the readout. The stop closures
+        // capture nothing, so the calls stay allocation-free.
+        checksum += u64::from(black_box(stride.unit(&|| false)));
+        checksum += u64::from(black_box(stride.unit(&|| true)));
+        checksum += u64::from(black_box(bounded.spend_within(100)));
+        checksum += black_box(stride.used());
     }
     let after = ALLOCS.load(Ordering::SeqCst);
     MEASURED.with(|flag| flag.set(false));

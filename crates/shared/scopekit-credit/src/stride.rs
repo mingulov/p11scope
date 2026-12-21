@@ -35,6 +35,7 @@ impl Stride {
     }
 
     /// Units counted so far, for bound tables and certification reports.
+    #[inline]
     pub fn used(&self) -> u64 {
         self.used
     }
@@ -42,6 +43,7 @@ impl Stride {
     /// Spend one unit of a bounded budget: true while the spent units
     /// stay within `budget` (the unit is then counted), false once the
     /// budget is used up (nothing is counted).
+    #[inline]
     pub fn spend_within(&mut self, budget: u64) -> bool {
         if self.used >= budget {
             return false;
@@ -53,6 +55,7 @@ impl Stride {
     /// Count one examined unit; true when the stride lapped and the stop
     /// source asks to abort. The stop source is only consulted on a lap
     /// boundary, never between laps.
+    #[inline]
     pub fn unit(&mut self, stop: &dyn Fn() -> bool) -> bool {
         self.used = self.used.saturating_add(1);
         #[cfg(feature = "test-hook")]

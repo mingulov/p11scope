@@ -706,7 +706,7 @@ fn differential_read_core_matches_in_tree_through_inspect() {
             });
             let new_trace = std::cell::RefCell::new(Vec::new());
             let covered = Cell::new(0u64);
-            let new = held::read_object_bytes_with(&file, |file, bytes, offset| {
+            let new = held::read_object_bytes_with_digest(&file, |file, bytes, offset| {
                 traced(&new_trace, kind, file, bytes, offset, &covered)
             });
             // Identical call sequences: same bounds, same chunking, same
@@ -923,7 +923,7 @@ fn differential_read_bytes_match_in_tree_digest_on_generated_inputs() {
             ret
         });
         let new_trace = std::cell::RefCell::new(Vec::new());
-        let (data, digest) = held::read_object_bytes_with(&file, |file, bytes, offset| {
+        let (data, digest) = held::read_object_bytes_with_digest(&file, |file, bytes, offset| {
             let end = width.min(bytes.len());
             let ret = file.read_at(&mut bytes[..end], offset);
             new_trace.borrow_mut().push((

@@ -3,9 +3,11 @@
 //!
 //! Bounded positional reads of a held descriptor, with the content hash of
 //! exactly the bytes read. Ported from the in-tree whole-file read core:
-//! one pass through the caller's reader in [`READ_CHUNK_BYTES`] chunks,
-//! streaming the same chunks into SHA-256, so the digest and the bytes
-//! share one read and no second pass touches the file.
+//! one pass through the caller's reader in [`READ_CHUNK_BYTES`] chunks.
+//! The digesting entries stream the same chunks into SHA-256, so the
+//! digest and the bytes share one read and no second pass touches the
+//! file; [`read_object_bytes_with`] returns the bytes unhashed for
+//! callers that only parse them.
 //!
 //! The contract is the bounded-read contract: no length comes from
 //! `fstat`; the loop reads to end-of-file (a zero read) under
@@ -109,19 +111,18 @@ pub fn eof_at(file: &std::fs::File, offset: u64) -> std::io::Result<bool> {
 }
 
 /// Reads the whole held object through positional reads, returning the
-/// bytes. The digest the same chunks stream into is dropped; callers that
-/// need it use [`read_object_bytes_with`].
+/// bytes unhashed. Callers that identify the bytes use
+/// [`read_object_bytes_with_digest`].
 pub fn read_object_bytes(file: &std::fs::File) -> Result<Vec<u8>, crate::HeldError> {
     use std::os::unix::fs::FileExt as _;
 
-    let (data, _) =
-        read_object_bytes_with(file, |file, bytes, offset| file.read_at(bytes, offset))?;
-    Ok(data)
+    read_object_bytes_with(file, |file, bytes, offset| file.read_at(bytes, offset))
 }
 
-/// Reads the whole held object through `reader`, returning the bytes with
-/// the SHA-256 the same chunks streamed into. The reader seam keeps the
-/// in-tree shape exactly (`FnMut(&File, &mut [u8], u64) ->
+/// Reads the whole held object through `reader`, returning the bytes
+/// without hashing them: the facts/snapshot shape, where the caller
+/// parses the retained bytes without identifying the file. The reader
+/// seam keeps the in-tree shape exactly (`FnMut(&File, &mut [u8], u64) ->
 /// io::Result<usize>`): every existing charging adapter moves unchanged.
 ///
 /// Contract, ported clause by clause from the bounded in-tree core:
@@ -136,10 +137,21 @@ pub fn read_object_bytes(file: &std::fs::File) -> Result<Vec<u8>, crate::HeldErr
 /// clamped to what it was offered, never a panic. Non-regular
 /// descriptors refuse with `NotRegular` before any read.
 ///
-/// [`read_object_bytes_with_digest`] is the same read under the
-/// in-tree digesting name; this entry point keeps the crate's
-/// historical name and digesting signature.
+/// Callers that identify the bytes use
+/// [`read_object_bytes_with_digest`].
 pub fn read_object_bytes_with(
+    file: &std::fs::File,
+    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+) -> Result<Vec<u8>, crate::HeldError> {
+    let (data, _) = read_object_bytes_with_inner(file, reader, false, retained_cap_len())?;
+    Ok(data)
+}
+
+/// The digesting whole-object read under the in-tree name: the same
+/// contract as [`read_object_bytes_with`], plus the SHA-256 over the
+/// retained bytes for the caller's file identity, streamed over the
+/// same chunks the parse accumulates.
+pub fn read_object_bytes_with_digest(
     file: &std::fs::File,
     reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
 ) -> Result<(Vec<u8>, [u8; 32]), crate::HeldError> {
@@ -148,16 +160,6 @@ pub fn read_object_bytes_with(
         data,
         digest.expect("the digesting read always fills the digest"),
     ))
-}
-
-/// The digesting whole-object read under the in-tree name: same
-/// contract as [`read_object_bytes_with`], plus the SHA-256 over the
-/// retained bytes for the caller's file identity.
-pub fn read_object_bytes_with_digest(
-    file: &std::fs::File,
-    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
-) -> Result<(Vec<u8>, [u8; 32]), crate::HeldError> {
-    read_object_bytes_with(file, reader)
 }
 
 fn retained_cap_len() -> usize {
@@ -259,7 +261,7 @@ mod tests {
         let bytes: Vec<u8> = (0..10_000u32).map(|i| (i % 251) as u8).collect();
         let file = fixture("roundtrip", &bytes);
         let (data, digest) =
-            read_object_bytes_with(&file, |file, bytes, offset| file.read_at(bytes, offset))
+            read_object_bytes_with_digest(&file, |file, bytes, offset| file.read_at(bytes, offset))
                 .unwrap();
         assert_eq!(data, bytes);
         assert_eq!(digest, <[u8; 32]>::from(sha2::Sha256::digest(&bytes)));
@@ -275,7 +277,7 @@ mod tests {
     fn empty_file_reads_empty_with_empty_digest() {
         let file = fixture("empty", b"");
         let (data, digest) =
-            read_object_bytes_with(&file, |file, bytes, offset| file.read_at(bytes, offset))
+            read_object_bytes_with_digest(&file, |file, bytes, offset| file.read_at(bytes, offset))
                 .unwrap();
         assert!(data.is_empty());
         assert_eq!(digest, <[u8; 32]>::from(sha2::Sha256::digest([])));
@@ -298,7 +300,7 @@ mod tests {
         let max_chunk = Cell::new(0usize);
         let calls = Cell::new(0u64);
         let mut covered = 0u64;
-        let (data, _) = read_object_bytes_with(&file, |file, bytes, offset| {
+        let data = read_object_bytes_with(&file, |file, bytes, offset| {
             calls.set(calls.get() + 1);
             max_chunk.set(max_chunk.get().max(bytes.len()));
             let read = file.read_at(bytes, offset)?;
@@ -321,7 +323,7 @@ mod tests {
         // convergence; larger would only burn memset time.
         let bytes = vec![0x5Au8; 8_000];
         let file = fixture("partial", &bytes);
-        let (data, _) = read_object_bytes_with(&file, |file, bytes, offset| {
+        let data = read_object_bytes_with(&file, |file, bytes, offset| {
             // One byte per call: the slowest legal reader still converges.
             file.read_at(&mut bytes[..1], offset)
         })
@@ -336,7 +338,7 @@ mod tests {
         // the empty bytes the reader reported.
         let file = fixture("short", &[0x11u8; 4096]);
         let calls = Cell::new(0);
-        let (data, digest) = read_object_bytes_with(&file, |_, bytes, _| {
+        let (data, digest) = read_object_bytes_with_digest(&file, |_, bytes, _| {
             let call = calls.get();
             calls.set(call + 1);
             if call == 0 { Ok(0) } else { Ok(bytes.len()) }
@@ -351,7 +353,7 @@ mod tests {
     fn a_mid_file_zero_read_ends_with_the_covered_prefix() {
         let file = fixture("short-mid", &[0x22u8; 4096]);
         let calls = Cell::new(0);
-        let (data, digest) = read_object_bytes_with(&file, |file, bytes, offset| {
+        let (data, digest) = read_object_bytes_with_digest(&file, |file, bytes, offset| {
             let call = calls.get();
             calls.set(call + 1);
             if call == 0 {
@@ -377,7 +379,7 @@ mod tests {
         // offered chunk.
         let file = fixture("overreturn", &[0x11u8; 100]);
         let calls = Cell::new(0);
-        let (data, digest) = read_object_bytes_with(&file, |_, bytes, _| {
+        let (data, digest) = read_object_bytes_with_digest(&file, |_, bytes, _| {
             let call = calls.get();
             calls.set(call + 1);
             if call == 0 {
@@ -416,7 +418,7 @@ mod tests {
         let bytes = vec![0x44u8; 100];
         let file = fixture("interrupted-ok", &bytes);
         let faults = Cell::new(MAX_CONSECUTIVE_INTERRUPTED_READS);
-        let (data, _) = read_object_bytes_with(&file, |file, bytes, offset| {
+        let data = read_object_bytes_with(&file, |file, bytes, offset| {
             if faults.get() > 0 {
                 faults.set(faults.get() - 1);
                 return Err(interrupted_error());
@@ -453,7 +455,7 @@ mod tests {
         // between storms keeps the read alive.
         let file = fixture("interrupted-reset", &[0xA5, 0x5A]);
         let calls = Cell::new(0u32);
-        let (data, _) = read_object_bytes_with(&file, |file, bytes, offset| {
+        let data = read_object_bytes_with(&file, |file, bytes, offset| {
             let call = calls.get();
             calls.set(call + 1);
             if call < 100 || (101..201).contains(&call) {
@@ -581,7 +583,7 @@ mod tests {
         drop(created);
         let file = crate::open_regular(&path).unwrap();
         let (data, digest) =
-            read_object_bytes_with(&file, |file, bytes, offset| file.read_at(bytes, offset))
+            read_object_bytes_with_digest(&file, |file, bytes, offset| file.read_at(bytes, offset))
                 .unwrap();
         assert_eq!(data.len(), len);
         assert!(data.iter().all(|byte| *byte == 0));

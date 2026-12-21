@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com> */
-/* Qualification-only x86-64 preload probe. The product's actual loader owns
- * relocations, maps, flags, program types and lifetime. Only verifier logging
- * changes: one bounded STATS buffer on its original BPF_PROG_LOAD call.
- * Successful stats are needed on 5.15, before prog_info.verified_insns existed.
+/* Qualification-only native preload probe (x86-64 or AArch64). The product's
+ * actual loader owns relocations, maps, flags, program types and lifetime.
+ * Only verifier logging changes: one bounded STATS buffer on its original
+ * BPF_PROG_LOAD call. Successful stats are needed on 5.15, before
+ * prog_info.verified_insns existed.
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -21,8 +22,16 @@
 #include <sys/utsname.h>
 #include <unistd.h>
 
-#if !defined(__x86_64__) || SYS_bpf != 321
+#if defined(__x86_64__)
+#if SYS_bpf != 321
 #error "This qualification probe requires the native Linux x86-64 syscall ABI"
+#endif
+#elif defined(__aarch64__)
+#if SYS_bpf != 280
+#error "This qualification probe requires the native Linux AArch64 syscall ABI"
+#endif
+#else
+#error "This qualification probe requires the native Linux x86-64 or AArch64 syscall ABI"
 #endif
 
 #ifndef PROBE_FORWARD_ONLY
@@ -59,10 +68,23 @@ static void bind_observer(void)
 }
 
 /* Do not read nonexistent C varargs. This is the same native register shuffle
- * as libc's syscall entry: arg6 remains the original caller's stack word.
- * Unknown calls enter the kernel with those exact original argument bits.
- * Only SYS_bpf tail-branches into the fixed (number,cmd,attr,size) C ABI.
+ * as libc's syscall entry. On x86-64 arg6 remains the original caller's
+ * stack word; on AArch64 all seven words (number plus six arguments)
+ * arrive in x0-x6, so no stack word is read. Unknown calls enter the
+ * kernel with those exact original argument bits. Only SYS_bpf
+ * tail-branches into the fixed (number,cmd,attr,size) C ABI.
  */
+#if defined(__aarch64__)
+__asm__(
+    ".text\n.globl syscall\n.type syscall,@function\nsyscall:\n"
+    "cmp x0, #280\nb.eq p11scope_verifier_bpf\n"
+    "mov x8, x0\nmov x0, x1\nmov x1, x2\nmov x2, x3\n"
+    "mov x3, x4\nmov x4, x5\nmov x5, x6\nsvc #0\n"
+    "cmn x0, #4095\nb.cs 1f\nret\n"
+    "1: neg w0, w0\nb p11scope_verifier_errno\n"
+    ".size syscall,.-syscall\n"
+);
+#else
 __asm__(
     ".text\n.globl syscall\n.type syscall,@function\nsyscall:\n"
     "cmpq $321,%rdi\nje p11scope_verifier_bpf\n"
@@ -72,6 +94,7 @@ __asm__(
     "1: negl %eax\nmovl %eax,%edi\njmp p11scope_verifier_errno\n"
     ".size syscall,.-syscall\n"
 );
+#endif
 
 __attribute__((visibility("hidden")))
 long p11scope_verifier_errno(int value)
@@ -83,9 +106,18 @@ long p11scope_verifier_errno(int value)
 static long raw_bpf(unsigned cmd, const void *attr, unsigned size)
 {
     long result;
+#if defined(__aarch64__)
+    register long number __asm__("x8") = (long)SYS_bpf;
+    register long arg0 __asm__("x0") = (long)cmd;
+    register long arg1 __asm__("x1") = (long)(uintptr_t)attr;
+    register long arg2 __asm__("x2") = (long)size;
+    __asm__ volatile("svc #0" : "+r"(arg0) : "r"(number), "r"(arg1), "r"(arg2) : "memory", "cc");
+    result = arg0;
+#else
     __asm__ volatile("syscall" : "=a"(result)
                      : "a"((long)SYS_bpf), "D"((long)cmd), "S"(attr), "d"((long)size)
                      : "rcx", "r11", "memory");
+#endif
     return result >= -4095 && result < 0 ? p11scope_verifier_errno((int)-result) : result;
 }
 

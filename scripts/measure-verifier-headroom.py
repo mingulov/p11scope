@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 """Measure successful verifier work through the actual native loader on Linux.
 
-Build the bounded x86-64 probe elsewhere with `build OUTDIR`. `run` NEVER builds:
+Build the bounded native probe (x86-64 or AArch64) elsewhere with `build OUTDIR`. `run` NEVER builds:
 it preloads that probe into one supplied observer, checks the exact host kernel
 and prebuilt input hashes, and requires successful, FD/BTF-bound verifier STATS
 for every affected root with at least five percent of the actual limit unused.
@@ -229,14 +229,18 @@ def read_records(path):
         raise MeasurementError('invalid measurement JSON') from error
 
 
-def prebuilt(path, expected_hash):
+NATIVE_MACHINES = {'x86_64': (b'\x3e\x00', 'x86-64'), 'aarch64': (b'\xb7\x00', 'aarch64')}
+
+
+def prebuilt(path, expected_hash, arch):
     resolved = Path(path).resolve(strict=True)
     require(resolved.is_file(), 'prebuilt input is not a file')
+    machine, name = NATIVE_MACHINES[arch]
     digest = hashlib.sha256()
     with resolved.open('rb') as stream:
         elf = stream.read(20)
-        require(elf[:6] == b'\x7fELF\x02\x01' and len(elf) == 20 and elf[18:20] == b'\x3e\x00',
-                'prebuilt input must be a native little-endian x86-64 ELF')
+        require(elf[:6] == b'\x7fELF\x02\x01' and len(elf) == 20 and elf[18:20] == machine,
+                f'prebuilt input must be a native little-endian {name} ELF')
         digest.update(elf)
         while block := stream.read(1024 * 1024):
             digest.update(block)
@@ -251,8 +255,9 @@ def append_record(fd, record):
 
 
 def run(args):
-    require(platform.machine() == 'x86_64' and platform.release() == args.kernel,
-            'measurement host does not match the exact requested x86-64 kernel')
+    _machine, name = NATIVE_MACHINES[args.arch]
+    require(platform.machine() == args.arch and platform.release() == args.kernel,
+            f'measurement host does not match the exact requested {name} kernel')
     require(math.isfinite(args.timeout) and 0 < args.timeout <= 3600, 'timeout must be finite and at most one hour')
     require(digest_text(args.candidate, 40), 'candidate must be a full nonzero revision')
     require(not os.environ.get('LD_PRELOAD') and 'P11SCOPE_VERIFIER_STATS_FD' not in os.environ,
@@ -260,9 +265,9 @@ def run(args):
     require('P11SCOPE_VERIFIER_STATS_OWNER_PID' not in os.environ, 'refuse an inherited probe owner')
     require(args.command and args.command[0] == '--' and len(args.command) >= 2,
             'supply -- followed by the actual prebuilt observer command')
-    executable = prebuilt(args.command[1], args.executable_sha256)
+    executable = prebuilt(args.command[1], args.executable_sha256, args.arch)
     require(os.access(executable, os.X_OK), 'observer input is not executable')
-    probe = prebuilt(args.probe, args.probe_sha256)
+    probe = prebuilt(args.probe, args.probe_sha256, args.arch)
     require(not any(character.isspace() or character == ':' for character in str(probe)),
             'preload path contains an LD_PRELOAD separator')
     header = {'record': 'measurement', 'contract': CONTRACT, 'candidate': args.candidate,
@@ -400,7 +405,7 @@ def self_test(probe=None):
         probe_hash = hashlib.sha256(probe.read_bytes()).hexdigest()
         prefix = [sys.executable, '-I', str(Path(__file__).resolve()), 'run', '--probe', str(probe),
                   '--probe-sha256', probe_hash, '--kernel', platform.release(),
-                  '--candidate', 'a' * 40, '--variant', 'default']
+                  '--arch', platform.machine(), '--candidate', 'a' * 40, '--variant', 'default']
         with tempfile.TemporaryDirectory(prefix='headroom-check-',
                                           dir=os.environ.get('TMPDIR', '/var/tmp/p11scope-ws-tmp')) as temporary:
             for name, binary, extra, timeout, message in (
@@ -546,6 +551,7 @@ def main():
     runner = commands.add_parser('run', help='prebuilt-only real loader measurement')
     for flag in ('probe', 'probe-sha256', 'executable-sha256', 'kernel', 'candidate', 'output'):
         runner.add_argument('--' + flag, required=True)
+    runner.add_argument('--arch', choices=sorted(NATIVE_MACHINES), default='x86_64')
     runner.add_argument('--variant', choices=VARIANTS, required=True)
     runner.add_argument('--timeout', type=float, default=60)
     runner.add_argument('command', nargs=argparse.REMAINDER)

@@ -978,15 +978,15 @@ src/process.rs:1590 [procfs]
 src/process.rs:1734 [comment]
 src/process.rs:1736 [procfs]
 src/process.rs:1748 [comment]
-src/process.rs:2298 [donor-def]
-src/process.rs:2303 [donor-def]
-src/process.rs:2331 [adopt]
-src/process.rs:2332 [adopt]
-src/process.rs:2358 [adopt]
-src/process.rs:2359 [adopt]
-src/process.rs:3367 [donor-test]
-src/process.rs:3379 [donor-test]
-src/process.rs:3415 [donor-test]
+src/process.rs:2295 [donor-def]
+src/process.rs:2300 [donor-def]
+src/process.rs:2328 [adopt]
+src/process.rs:2329 [adopt]
+src/process.rs:2355 [adopt]
+src/process.rs:2356 [adopt]
+src/process.rs:3364 [donor-test]
+src/process.rs:3376 [donor-test]
+src/process.rs:3412 [donor-test]
 src/process/cold_view_tests.rs:311 [no-change]
 src/process/leader_exit.rs:236 [procfs]
 src/process/leader_exit.rs:525 [procfs]
@@ -1492,7 +1492,7 @@ the later identity lane may retype it):
 | `is_resolution_errno` (`:596-601`) | `fallback_allowed` (in-crate) |
 | `host_fallback_allowed` (`:547-554`), `fallback_allowed` (`:562-576`) | `open_mapped_fallback` `:1020` (stays in app; calls this predicate at the switchover) |
 | `retry_transient_open` (`:719-736`) | Rooted pin `:1176` (in-crate) |
-| `TRANSIENT_PROBE_RETRIES`, `is_transient_probe_error` (`src/process.rs:2298-2308`) | Rooted retry (in-crate) and the process census pidfd poll (`src/process.rs:2331,2358`; adopts this owner at the switchover) |
+| `TRANSIENT_PROBE_RETRIES`, `is_transient_probe_error` (`src/process.rs:2295-2305`) | Rooted retry (in-crate) and the process census pidfd poll (`src/process.rs:2328,2355`; adopts this owner at the switchover) |
 
 ## `inspect_file*`: different shape (served via composition, not a port)
 

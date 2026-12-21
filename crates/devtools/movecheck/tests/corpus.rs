@@ -190,6 +190,9 @@ edit_kinds! {
     VisPathNestedStripDepth1Residual,
     VisPathNestedStripDepth2Residual,
     VisPathNestedStripSameChain,
+    VisPathNestedStripTopLevelNarrows,
+    VisPathNestedStripImplMemberOutside,
+    VisPathNestedStripExternOutside,
     VisToPubInPath,
     VisChangedSameFile,
     VisTwoPubInPaths,
@@ -250,6 +253,14 @@ edit_kinds! {
     MacroCallEnvelopeChanged,
     FacadeNarrowCrate,
     FacadeNamedPinExact,
+    FacadeNestedInnerNamed,
+    FacadeNestedInnerGlob,
+    FacadeNestedWrongRootNamed,
+    FacadeNestedWrongRootGlob,
+    FacadeNestedWrongInlineNamed,
+    FacadeNestedWrongInlineGlob,
+    FacadePlainWrongInlineNamed,
+    FacadePlainWrongInlineGlob,
     RefusalSuperInMoved,
     RefusalSuperSuperNested,
     SuperTestsOutUnaffected,
@@ -483,6 +494,9 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::VisPathNestedStripDepth1Residual => "VisPathNestedStripDepth1Residual",
         EditKind::VisPathNestedStripDepth2Residual => "VisPathNestedStripDepth2Residual",
         EditKind::VisPathNestedStripSameChain => "VisPathNestedStripSameChain",
+        EditKind::VisPathNestedStripTopLevelNarrows => "VisPathNestedStripTopLevelNarrows",
+        EditKind::VisPathNestedStripImplMemberOutside => "VisPathNestedStripImplMemberOutside",
+        EditKind::VisPathNestedStripExternOutside => "VisPathNestedStripExternOutside",
         EditKind::VisToPubInPath => "VisToPubInPath",
         EditKind::VisChangedSameFile => "VisChangedSameFile",
         EditKind::VisTwoPubInPaths => "VisTwoPubInPaths",
@@ -542,6 +556,14 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::MacroCallEnvelopeChanged => "MacroCallEnvelopeChanged",
         EditKind::FacadeNarrowCrate => "FacadeNarrowCrate",
         EditKind::FacadeNamedPinExact => "FacadeNamedPinExact",
+        EditKind::FacadeNestedInnerNamed => "FacadeNestedInnerNamed",
+        EditKind::FacadeNestedInnerGlob => "FacadeNestedInnerGlob",
+        EditKind::FacadeNestedWrongRootNamed => "FacadeNestedWrongRootNamed",
+        EditKind::FacadeNestedWrongRootGlob => "FacadeNestedWrongRootGlob",
+        EditKind::FacadeNestedWrongInlineNamed => "FacadeNestedWrongInlineNamed",
+        EditKind::FacadeNestedWrongInlineGlob => "FacadeNestedWrongInlineGlob",
+        EditKind::FacadePlainWrongInlineNamed => "FacadePlainWrongInlineNamed",
+        EditKind::FacadePlainWrongInlineGlob => "FacadePlainWrongInlineGlob",
         EditKind::RefusalSuperInMoved => "RefusalSuperInMoved",
         EditKind::RefusalSuperSuperNested => "RefusalSuperSuperNested",
         EditKind::SuperTestsOutUnaffected => "SuperTestsOutUnaffected",
@@ -1386,6 +1408,155 @@ mod m {
         path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
         allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
         must_mention: Some("secret"),
+    },
+    // A top-level item narrowed into a nested child: the base chain is
+    // empty, so it cannot strip past the declaration chain, and the
+    // head `pub(super)` names `crate::parent::m` instead of the base
+    // `crate::parent`. Evaluating the raw empty residual as if the
+    // child were direct would grant a non-exact re-expression (and
+    // break the unchanged caller, which may no longer name `helper`).
+    Case {
+        kind: EditKind::VisPathNestedStripTopLevelNarrows, name: "vis-path-nested-strip-toplevel-narrows",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn helper() -> u32 {
+    1
+}
+
+fn caller() -> u32 {
+    helper() + 1
+}
+
+mod m {
+    fn occupant() -> u32 {
+        0
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+fn caller() -> u32 {
+    helper() + 1
+}
+
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+
+    fn occupant() -> u32 {
+        0
+    }
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(super) fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("helper"),
+    },
+    // Transparent-`impl` twin of the narrowing case above: owner and
+    // member move together (a private owner, so no facade obligation
+    // couples this strip check to facade placement), but the member
+    // chain never sat inside the declaration ancestry, so the
+    // private-to-`pub(super)` step is not an exact re-expression.
+    Case {
+        kind: EditKind::VisPathNestedStripImplMemberOutside, name: "vis-path-nested-strip-impl-member-outside",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+struct Engine {
+    seed: u32,
+}
+
+impl Engine {
+    fn run(&self) -> u32 {
+        self.seed
+    }
+}
+
+mod m {
+    fn occupant() -> u32 {
+        0
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+
+    fn occupant() -> u32 {
+        0
+    }
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+struct Engine {
+    seed: u32,
+}
+
+impl Engine {
+    pub(super) fn run(&self) -> u32 {
+        self.seed
+    }
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("run"),
+    },
+    // Transparent-`extern` twin: the foreign block moves whole into
+    // the nested child, but its chain never sat inside the declaration
+    // ancestry, so the private-to-`pub(super)` step is not an exact
+    // re-expression.
+    Case {
+        kind: EditKind::VisPathNestedStripExternOutside, name: "vis-path-nested-strip-extern-outside",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+unsafe extern "C" {
+    fn foreign(seed: u32) -> u32;
+}
+
+mod m {
+    fn occupant() -> u32 {
+        0
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+
+    fn occupant() -> u32 {
+        0
+    }
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+unsafe extern "C" {
+    pub(super) fn foreign(seed: u32) -> u32;
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("foreign"),
     },
     Case {
         kind: EditKind::VisTestsOutMemberPrivateToSuper, name: "vis-tests-out-member-private-to-pub-super-is-widening",
@@ -7629,6 +7800,379 @@ fn helper() -> u32 {
         allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
         must_mention: Some("unexpected use shape"),
     },
+    // A nested child keeps its root path through a re-export written
+    // where the child resolves: inside the declaring inline module.
+    // The named import covers the moved public item exactly.
+    Case {
+        kind: EditKind::FacadeNestedInnerNamed, name: "facade-nested-inner-named",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    pub fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+
+    pub use self::child::helper;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::RootHelperImport],
+        must_mention: None,
+    },
+    // Glob twin of the case above: the re-export inside the declaring
+    // module covers the moved public item.
+    Case {
+        kind: EditKind::FacadeNestedInnerGlob, name: "facade-nested-inner-glob",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    pub fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+
+    pub use self::child::*;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
+        must_mention: None,
+    },
+    // The same named import written at the root cannot resolve to the
+    // nested child (there is no `crate::parent::child`), so it covers
+    // nothing: the line itself fails and the facade stays missing.
+    Case {
+        kind: EditKind::FacadeNestedWrongRootNamed, name: "facade-nested-wrong-root-named",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    pub fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub use self::child::helper;
+
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged, ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("does not resolve to the tied child"),
+    },
+    // Glob twin of the case above: the root glob names no child.
+    Case {
+        kind: EditKind::FacadeNestedWrongRootGlob, name: "facade-nested-wrong-root-glob",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    pub fn helper() -> u32 {
+        1
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub use self::child::*;
+
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged, ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("does not resolve to the tied child"),
+    },
+    // The named import inside a different inline module resolves to
+    // that module's (absent) child, not the tied one: same double miss.
+    Case {
+        kind: EditKind::FacadeNestedWrongInlineNamed, name: "facade-nested-wrong-inline-named",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    pub fn helper() -> u32 {
+        1
+    }
+}
+
+mod other {
+    fn keeper() -> u32 {
+        0
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+
+mod other {
+    pub use self::child::helper;
+
+    fn keeper() -> u32 {
+        0
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged, ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("does not resolve to the tied child"),
+    },
+    // Glob twin of the case above.
+    Case {
+        kind: EditKind::FacadeNestedWrongInlineGlob, name: "facade-nested-wrong-inline-glob",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    pub fn helper() -> u32 {
+        1
+    }
+}
+
+mod other {
+    fn keeper() -> u32 {
+        0
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+
+mod other {
+    pub use self::child::*;
+
+    fn keeper() -> u32 {
+        0
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged, ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("does not resolve to the tied child"),
+    },
+    // The placement rule also keys a top-level child: a named import
+    // inside an inline module cannot resolve to it.
+    Case {
+        kind: EditKind::FacadePlainWrongInlineNamed, name: "facade-plain-wrong-inline-named",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn helper() -> u32 {
+    1
+}
+
+mod m {
+    fn keeper() -> u32 {
+        0
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+mod m {
+    pub use self::child::helper;
+
+    fn keeper() -> u32 {
+        0
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged, ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("does not resolve to the tied child"),
+    },
+    // Glob twin of the case above.
+    Case {
+        kind: EditKind::FacadePlainWrongInlineGlob, name: "facade-plain-wrong-inline-glob",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn helper() -> u32 {
+    1
+}
+
+mod m {
+    fn keeper() -> u32 {
+        0
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod child;
+
+mod m {
+    pub use self::child::*;
+
+    fn keeper() -> u32 {
+        0
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged, ViolationKind::UseChanged]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("does not resolve to the tied child"),
+    },
     Case {
         kind: EditKind::FacadePinExact, name: "facade-pin-exact",
         base: &[
@@ -11701,6 +12245,78 @@ const MODULE_CONTEXTS: &[ModuleContext] = &[
         occupants: &["src/parent/n/occupant.rs"],
     },
     ModuleContext {
+        name: "vis-path-nested-strip-toplevel-narrows",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "vis-path-nested-strip-impl-member-outside",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "vis-path-nested-strip-extern-outside",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "facade-nested-inner-named",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "facade-nested-inner-glob",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "facade-nested-wrong-root-named",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "facade-nested-wrong-root-glob",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "facade-nested-wrong-inline-named",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "facade-nested-wrong-inline-glob",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
         name: "path-nested-in-mod-rs",
         roots: &[],
         test_roots: &[],
@@ -12273,7 +12889,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 285, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 296, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();
@@ -13232,7 +13848,7 @@ fn oracle_grants_compile_with_rustc() {
         stale.join(", ")
     );
     assert_eq!(
-        compiled, 170,
+        compiled, 174,
         "grant oracle: compiled count moved (grants added or lost?)"
     );
     assert!(

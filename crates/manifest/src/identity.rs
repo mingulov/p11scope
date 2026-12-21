@@ -16,6 +16,7 @@
 use object::Object as _;
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "identify")]
 pub use self::bounded::*;
 
 #[cfg(feature = "identify")]

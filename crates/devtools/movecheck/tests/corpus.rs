@@ -338,6 +338,17 @@ edit_kinds! {
     RefusalPlainInBlock,
     RefusalCyclicModules,
     RefusalDualProvenance,
+    NestedOutsideModule,
+    NestedNeedsReimport,
+    NestedInherentMember,
+    NestedExternMember,
+    NestedCarriedUse,
+    NestedTraitNoImport,
+    NestedReimportHealthy,
+    NestedPubNamedImport,
+    NestedTraitGlob,
+    NestedEmptyImplRides,
+    NestedPubInImport,
 }
 
 /// Display name per kind. Deliberately exhaustive with no wildcard: adding
@@ -642,6 +653,17 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::RefusalPlainInBlock => "RefusalPlainInBlock",
         EditKind::RefusalCyclicModules => "RefusalCyclicModules",
         EditKind::RefusalDualProvenance => "RefusalDualProvenance",
+        EditKind::NestedOutsideModule => "NestedOutsideModule",
+        EditKind::NestedNeedsReimport => "NestedNeedsReimport",
+        EditKind::NestedInherentMember => "NestedInherentMember",
+        EditKind::NestedExternMember => "NestedExternMember",
+        EditKind::NestedCarriedUse => "NestedCarriedUse",
+        EditKind::NestedTraitNoImport => "NestedTraitNoImport",
+        EditKind::NestedReimportHealthy => "NestedReimportHealthy",
+        EditKind::NestedPubNamedImport => "NestedPubNamedImport",
+        EditKind::NestedTraitGlob => "NestedTraitGlob",
+        EditKind::NestedEmptyImplRides => "NestedEmptyImplRides",
+        EditKind::NestedPubInImport => "NestedPubInImport",
     }
 }
 
@@ -1263,7 +1285,9 @@ pub(super) fn helper() -> u32 {
     // Residual twin of the depth-1 exact case: the declaration chain
     // strips `mod m`, but `mod inner` survives in the child, so the
     // pre-move scope (`m::inner`) is narrower than what head
-    // `pub(super)` denotes (the child module). Still a widening.
+    // `pub(super)` denotes (the child module). The nested allowlist
+    // refuses the moved `mod inner` twin first: its path is gone with
+    // no same-module re-import, and the widened secret stays residual.
     Case {
         kind: EditKind::VisPathNestedStripDepth1Residual, name: "vis-path-nested-strip-depth1-residual-is-widening",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
@@ -1302,12 +1326,16 @@ mod inner {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
-        must_mention: Some("secret"),
+        path_loaded: &[],
+        expect: Expect::Refusal("not provable as pure move: mod `inner` needs a same-module re-import"),
+        allowed: &[],
+        must_mention: None,
     },
     // Residual twin of the depth-2 exact case: both declaration
-    // frames strip and the surviving `mod inner` still widens.
+    // frames strip and the surviving `mod inner` still widens. The
+    // nested allowlist refuses the moved `mod inner` twin first: its
+    // path is gone with no same-module re-import, and the widened
+    // secret stays residual.
     Case {
         kind: EditKind::VisPathNestedStripDepth2Residual, name: "vis-path-nested-strip-depth2-residual-is-widening",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
@@ -1350,9 +1378,10 @@ mod inner {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
-        must_mention: Some("secret"),
+        path_loaded: &[],
+        expect: Expect::Refusal("not provable as pure move: mod `inner` needs a same-module re-import"),
+        allowed: &[],
+        must_mention: None,
     },
     // Tests-out member twin of the free-item widening case: a method
     // extracted from `mod tests` keeps its `impl` frame, but the
@@ -1363,6 +1392,8 @@ mod inner {
     // item keeps its own chain (`mod m` moves whole into the child),
     // so the base chain does not strip to the head chain past the
     // declaration chain and no strip applies. Still a widening.
+    // The nested allowlist refuses the moved top-level `mod m` twin
+    // first: it comes from outside the declaration module.
     Case {
         kind: EditKind::VisPathNestedStripSameChain, name: "vis-path-nested-same-chain-no-strip-is-widening",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
@@ -1409,9 +1440,10 @@ mod m {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
-        must_mention: Some("secret"),
+        path_loaded: &[],
+        expect: Expect::Refusal("not provable as pure move: mod `m` moved from outside the declaration module"),
+        allowed: &[],
+        must_mention: None,
     },
     // A top-level item narrowed into a nested child: the base chain is
     // empty, so it cannot strip past the declaration chain, and the
@@ -1469,7 +1501,9 @@ pub(super) fn helper() -> u32 {
     // member move together (a private owner, so no facade obligation
     // couples this strip check to facade placement), but the member
     // chain never sat inside the declaration ancestry, so the
-    // private-to-`pub(super)` step is not an exact re-expression.
+    // private-to-`pub(super)` step is not an exact re-expression. The
+    // nested allowlist refuses the moved top-level owner first: it
+    // comes from outside the declaration module.
     Case {
         kind: EditKind::VisPathNestedStripImplMemberOutside, name: "vis-path-nested-strip-impl-member-outside",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
@@ -1516,9 +1550,10 @@ impl Engine {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
-        must_mention: Some("run"),
+        path_loaded: &[],
+        expect: Expect::Refusal("not provable as pure move: struct `Engine` moved from outside the declaration module"),
+        allowed: &[],
+        must_mention: None,
     },
     // Transparent-`extern` twin: the foreign block moves whole into
     // the nested child, but its chain never sat inside the declaration
@@ -7977,7 +8012,8 @@ pub fn helper() -> u32 {
     },
     // The same named import written at the root cannot resolve to the
     // nested child (there is no `crate::parent::child`), so it covers
-    // nothing: the line itself fails and the facade stays missing.
+    // nothing. The nested allowlist refuses the moved twin: no
+    // same-module re-import restores its path.
     Case {
         kind: EditKind::FacadeNestedWrongRootNamed, name: "facade-nested-wrong-root-named",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
@@ -8014,11 +8050,14 @@ pub fn helper() -> u32 {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged, ViolationKind::UseChanged]),
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
-        must_mention: Some("does not resolve to the tied child"),
+        path_loaded: &[],
+        expect: Expect::Refusal("not provable as pure move: fn `helper` needs a same-module re-import"),
+        allowed: &[],
+        must_mention: None,
     },
-    // Glob twin of the case above: the root glob names no child.
+    // Glob twin of the case above: the root glob names no child,
+    // and the nested allowlist refuses the moved twin for the missing
+    // same-module re-import.
     Case {
         kind: EditKind::FacadeNestedWrongRootGlob, name: "facade-nested-wrong-root-glob",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
@@ -8055,12 +8094,15 @@ pub fn helper() -> u32 {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged, ViolationKind::UseChanged]),
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
-        must_mention: Some("does not resolve to the tied child"),
+        path_loaded: &[],
+        expect: Expect::Refusal("not provable as pure move: fn `helper` needs a same-module re-import"),
+        allowed: &[],
+        must_mention: None,
     },
     // The named import inside a different inline module resolves to
     // that module's (absent) child, not the tied one: same double miss.
+    // The nested allowlist refuses the moved twin for the missing
+    // same-module re-import.
     Case {
         kind: EditKind::FacadeNestedWrongInlineNamed, name: "facade-nested-wrong-inline-named",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
@@ -8109,11 +8151,12 @@ pub fn helper() -> u32 {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged, ViolationKind::UseChanged]),
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
-        must_mention: Some("does not resolve to the tied child"),
+        path_loaded: &[],
+        expect: Expect::Refusal("not provable as pure move: fn `helper` needs a same-module re-import"),
+        allowed: &[],
+        must_mention: None,
     },
-    // Glob twin of the case above.
+    // Glob twin of the case above: same allowlist refusal.
     Case {
         kind: EditKind::FacadeNestedWrongInlineGlob, name: "facade-nested-wrong-inline-glob",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
@@ -8162,9 +8205,10 @@ pub fn helper() -> u32 {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged, ViolationKind::UseChanged]),
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
-        must_mention: Some("does not resolve to the tied child"),
+        path_loaded: &[],
+        expect: Expect::Refusal("not provable as pure move: fn `helper` needs a same-module re-import"),
+        allowed: &[],
+        must_mention: None,
     },
     // The placement rule also keys a top-level child: a named import
     // inside an inline module cannot resolve to it.
@@ -10688,6 +10732,8 @@ fn helper() -> u32 {
     },
     // Nested children take the recipe facade rule: externally visible
     // content without a root re-export narrows root paths.
+    // The nested allowlist refuses the moved twin for the missing
+    // same-module re-import.
     Case {
         kind: EditKind::PathNestedPub, name: "path-nested-pub-needs-facade",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
@@ -10722,9 +10768,10 @@ pub fn wide() -> u32 {
 }
 "#),
         ],
-        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::UseChanged]),
-        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
-        must_mention: Some("facade missing"),
+        path_loaded: &[],
+        expect: Expect::Refusal("not provable as pure move: fn `wide` needs a same-module re-import"),
+        allowed: &[],
+        must_mention: None,
     },
     // Extracting a nested inline module through a nested `#[path]`
     // declaration (the tests-out shape at depth) is not modeled: the
@@ -12064,6 +12111,533 @@ pub(in crate::parent) fn secret() -> u32 {
         allowed: &[AllowedKind::TestsOut, AllowedKind::NewFileHeader, AllowedKind::Visibility],
         must_mention: None,
     },
+    // A facade in the declaration module cannot recreate a path from
+    // anywhere else: the root `pub fn helper` loses its public path
+    // and the move refuses.
+    Case {
+        kind: EditKind::NestedOutsideModule, name: "nested-outside-module-pub-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn helper() -> u32 {
+    1
+}
+
+pub mod m {}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub mod m {
+    #[path = "../child.rs"]
+    mod child;
+    pub use self::child::helper;
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[],
+        expect: Expect::Refusal("not provable as pure move: fn `helper` moved from outside the declaration module"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // `pub(crate)` twin of the case above: same outside-module refusal.
+    Case {
+        kind: EditKind::NestedOutsideModule, name: "nested-outside-module-crate-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub(crate) fn helper() -> u32 {
+    1
+}
+
+pub mod m {}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub mod m {
+    #[path = "../child.rs"]
+    mod child;
+    pub(crate) use self::child::helper;
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(crate) fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[],
+        expect: Expect::Refusal("not provable as pure move: fn `helper` moved from outside the declaration module"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // Glob twin of the case above: a wrong-module glob covers nothing.
+    Case {
+        kind: EditKind::NestedOutsideModule, name: "nested-outside-module-glob-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub fn helper() -> u32 {
+    1
+}
+
+pub mod m {}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+pub mod m {
+    #[path = "../child.rs"]
+    mod child;
+    pub use self::child::*;
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[],
+        expect: Expect::Refusal("not provable as pure move: fn `helper` moved from outside the declaration module"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // Removing `String` from `m` rebinds the unchanged caller through
+    // the prelude; without a same-module re-import the move refuses.
+    Case {
+        kind: EditKind::NestedNeedsReimport, name: "nested-needs-reimport-prelude-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    struct String;
+    pub fn caller() -> usize {
+        core::mem::size_of::<String>()
+    }
+}
+
+pub fn entry() -> usize {
+    m::caller()
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+    pub fn caller() -> usize {
+        core::mem::size_of::<String>()
+    }
+}
+
+pub fn entry() -> usize {
+    m::caller()
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(super) struct String;
+"#),
+        ],
+        path_loaded: &[],
+        expect: Expect::Refusal("not provable as pure move: struct `String` needs a same-module re-import"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // Glob-import twin of the case above: the residual caller rebinds
+    // through the pre-existing glob instead of the prelude.
+    Case {
+        kind: EditKind::NestedNeedsReimport, name: "nested-needs-reimport-glob-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    fn helper() -> u32 {
+        1
+    }
+    use super::shadow::*;
+    pub fn caller() -> u32 {
+        helper()
+    }
+}
+
+mod shadow {
+    pub fn helper() -> u32 {
+        0
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+    use super::shadow::*;
+    pub fn caller() -> u32 {
+        helper()
+    }
+}
+
+mod shadow {
+    pub fn helper() -> u32 {
+        0
+    }
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(super) fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[],
+        expect: Expect::Refusal("not provable as pure move: fn `helper` needs a same-module re-import"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // Inherent members resolve through their type, never the module
+    // namespace, so no covering import can name them: refused.
+    Case {
+        kind: EditKind::NestedInherentMember, name: "nested-inherent-member-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    struct Foo;
+    impl Foo {
+        fn method() -> u32 {
+            1
+        }
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(super) struct Foo;
+impl Foo {
+    fn method() -> u32 {
+        1
+    }
+}
+"#),
+        ],
+        path_loaded: &[],
+        expect: Expect::Refusal("not provable as pure move: inherent member `Foo::method` cannot be re-imported into its base module"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // Extern members likewise cannot be re-imported by name: refused.
+    Case {
+        kind: EditKind::NestedExternMember, name: "nested-extern-member-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    extern "C" {
+        fn foreign() -> u32;
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+extern "C" {
+    fn foreign() -> u32;
+}
+"#),
+        ],
+        path_loaded: &[],
+        expect: Expect::Refusal("not provable as pure move: extern member `foreign` cannot be re-imported into its base module"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // A carried `use` twins across the nested boundary, but imports
+    // are scope-sensitive in ways no import restores: refused.
+    Case {
+        kind: EditKind::NestedCarriedUse, name: "nested-carried-use-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    use std::collections::HashMap;
+    fn helper() -> u32 {
+        1
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+use std::collections::HashMap;
+
+pub(super) fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[],
+        expect: Expect::Refusal("is outside the nested allowlist"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // A public trait with no covering import: downstream users of the
+    // trait path break, so the member twin refuses.
+    Case {
+        kind: EditKind::NestedTraitNoImport, name: "nested-trait-no-import-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    pub trait T {
+        fn method() -> u32;
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub trait T {
+    fn method() -> u32;
+}
+"#),
+        ],
+        path_loaded: &[],
+        expect: Expect::Refusal("needs a same-module re-import"),
+        allowed: &[],
+        must_mention: None,
+    },
+    // The healthy control: the prelude move with the original-scope
+    // re-import keeps the caller's binding and stays move-only.
+    Case {
+        kind: EditKind::NestedReimportHealthy, name: "nested-reimport-healthy-stays",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    struct String;
+    pub fn caller() -> usize {
+        core::mem::size_of::<String>()
+    }
+}
+
+pub fn entry() -> usize {
+    m::caller()
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+    use self::child::String;
+    pub fn caller() -> usize {
+        core::mem::size_of::<String>()
+    }
+}
+
+pub fn entry() -> usize {
+    m::caller()
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(super) struct String;
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Visibility, AllowedKind::RootHelperImport],
+        must_mention: None,
+    },
+    // A public item from inside the declaration module with an exact
+    // same-module named import restores its path and stays move-only.
+    Case {
+        kind: EditKind::NestedPubNamedImport, name: "nested-pub-named-import-stays",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    pub fn helper() -> u32 {
+        1
+    }
+    pub fn caller() -> u32 {
+        helper()
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+    pub use self::child::helper;
+    pub fn caller() -> u32 {
+        helper()
+    }
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::RootHelperImport],
+        must_mention: None,
+    },
+    // A public trait with an exact same-module glob: the trait name
+    // rebinds and its members ride it, staying move-only.
+    Case {
+        kind: EditKind::NestedTraitGlob, name: "nested-trait-glob-stays",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    pub trait T {
+        fn method() -> u32;
+    }
+    pub fn caller() -> u32 {
+        0
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+    pub use self::child::*;
+    pub fn caller() -> u32 {
+        0
+    }
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub trait T {
+    fn method() -> u32;
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Facade],
+        must_mention: None,
+    },
+    // An empty impl twins with its type and rides: no names, no gate.
+    Case {
+        kind: EditKind::NestedEmptyImplRides, name: "nested-empty-impl-rides",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    struct Foo;
+    impl Foo {}
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(super) struct Foo;
+impl Foo {}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Visibility],
+        must_mention: None,
+    },
+    // A `pub(in …)`-visible import inside the nested declaring module
+    // is not proven visible there, so the move refuses (false red).
+    Case {
+        kind: EditKind::NestedPubInImport, name: "nested-pubin-import-refused",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    pub(in crate::parent::m) fn helper() -> u32 {
+        1
+    }
+    pub fn caller() -> u32 {
+        helper()
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+    pub(in crate::parent::m) use self::child::helper;
+    pub fn caller() -> u32 {
+        helper()
+    }
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(in crate::parent::m) fn helper() -> u32 {
+    1
+}
+"#),
+        ],
+        path_loaded: &[],
+        expect: Expect::Refusal("helper import of helper from child child is not visible in src/parent.rs"),
+        allowed: &[],
+        must_mention: None,
+    },
 ];
 
 /// Crate-shape context per corpus case: corpus files are compared
@@ -12520,6 +13094,118 @@ const MODULE_CONTEXTS: &[ModuleContext] = &[
         force_stems: &[],
         force_unstemmed: &[],
         occupants: &[],
+    },
+    ModuleContext {
+        name: "nested-outside-module-pub-refused",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "nested-outside-module-crate-refused",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "nested-outside-module-glob-refused",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "nested-needs-reimport-prelude-refused",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "nested-needs-reimport-glob-refused",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "nested-inherent-member-refused",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "nested-extern-member-refused",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "nested-carried-use-refused",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "nested-trait-no-import-refused",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "nested-reimport-healthy-stays",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "nested-pub-named-import-stays",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "nested-trait-glob-stays",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "nested-empty-impl-rides",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "nested-pubin-import-refused",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
     },
 ];
 
@@ -12995,7 +13681,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 298, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 309, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();
@@ -13954,7 +14640,7 @@ fn oracle_grants_compile_with_rustc() {
         stale.join(", ")
     );
     assert_eq!(
-        compiled, 176,
+        compiled, 184,
         "grant oracle: compiled count moved (grants added or lost?)"
     );
     assert!(

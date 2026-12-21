@@ -173,6 +173,173 @@ fn cli_verify_nested_private_to_super_is_violation() {
     );
 }
 
+/// The occupant a nested `#[path]` load walks through (probe P15):
+/// without it the nested child does not load at all.
+fn write_occupant(repo: &Scratch) {
+    repo.write("src/parent/m/occupant.rs", SPDX);
+}
+
+fn write_edge_manifest(repo: &Scratch) {
+    repo.write("src/lib.rs", &format!("{SPDX}pub mod parent;\n"));
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"edge\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+}
+
+#[test]
+fn cli_verify_nested_outside_module_refuses() {
+    // A facade in the declaration module cannot recreate a path from
+    // anywhere else: the root `pub fn helper` loses `edge::parent::helper`
+    // and must refuse, never verify MOVE-ONLY.
+    let repo = Scratch::new("verify-nested-outside");
+    write_edge_manifest(&repo);
+    write_occupant(&repo);
+    repo.write(
+        "src/parent.rs",
+        &format!("{SPDX}pub fn helper() -> u32 {{\n    1\n}}\n\npub mod m {{}}\n"),
+    );
+    repo.commit("base");
+    repo.write(
+        "src/parent.rs",
+        &format!(
+            "{SPDX}pub mod m {{\n    #[path = \"../child.rs\"]\n    mod child;\n    pub use self::child::helper;\n}}\n"
+        ),
+    );
+    repo.write(
+        "src/parent/child.rs",
+        &format!("{SPDX}//! split-from: src/parent.rs\npub fn helper() -> u32 {{\n    1\n}}\n"),
+    );
+    repo.commit("head");
+    let out = repo.run(&["--base", "HEAD~1", "--head", "HEAD"]);
+    assert_eq!(
+        out.code, 2,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stderr.contains(
+            "not provable as pure move: fn `helper` moved from outside the declaration module"
+        ),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn cli_verify_nested_needs_reimport_refuses() {
+    // Removing `String` from `m` rebinds the unchanged caller through
+    // the prelude; without a same-module re-import the move refuses.
+    let repo = Scratch::new("verify-nested-reimport");
+    write_edge_manifest(&repo);
+    write_occupant(&repo);
+    repo.write(
+        "src/parent.rs",
+        &format!(
+            "{SPDX}mod m {{\n    struct String;\n    pub fn caller() -> usize {{\n        core::mem::size_of::<String>()\n    }}\n}}\n\npub fn entry() -> usize {{\n    m::caller()\n}}\n"
+        ),
+    );
+    repo.commit("base");
+    repo.write(
+        "src/parent.rs",
+        &format!(
+            "{SPDX}mod m {{\n    #[path = \"../child.rs\"]\n    mod child;\n    pub fn caller() -> usize {{\n        core::mem::size_of::<String>()\n    }}\n}}\n\npub fn entry() -> usize {{\n    m::caller()\n}}\n"
+        ),
+    );
+    repo.write(
+        "src/parent/child.rs",
+        &format!("{SPDX}//! split-from: src/parent.rs\npub(super) struct String;\n"),
+    );
+    repo.commit("head");
+    let out = repo.run(&["--base", "HEAD~1", "--head", "HEAD"]);
+    assert_eq!(
+        out.code, 2,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stderr
+            .contains("not provable as pure move: struct `String` needs a same-module re-import"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn cli_verify_nested_reimport_stays_move_only() {
+    // The healthy control: the same move with the original-scope
+    // re-import keeps the caller's binding and stays move-only.
+    let repo = Scratch::new("verify-nested-healthy");
+    write_edge_manifest(&repo);
+    write_occupant(&repo);
+    repo.write(
+        "src/parent.rs",
+        &format!(
+            "{SPDX}mod m {{\n    struct String;\n    pub fn caller() -> usize {{\n        core::mem::size_of::<String>()\n    }}\n}}\n\npub fn entry() -> usize {{\n    m::caller()\n}}\n"
+        ),
+    );
+    repo.commit("base");
+    repo.write(
+        "src/parent.rs",
+        &format!(
+            "{SPDX}mod m {{\n    #[path = \"../child.rs\"]\n    mod child;\n    use self::child::String;\n    pub fn caller() -> usize {{\n        core::mem::size_of::<String>()\n    }}\n}}\n\npub fn entry() -> usize {{\n    m::caller()\n}}\n"
+        ),
+    );
+    repo.write(
+        "src/parent/child.rs",
+        &format!("{SPDX}//! split-from: src/parent.rs\npub(super) struct String;\n"),
+    );
+    repo.commit("head");
+    let out = repo.run(&["--base", "HEAD~1", "--head", "HEAD"]);
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(out.stdout.contains("verdict: MOVE-ONLY"), "{}", out.stdout);
+}
+
+#[test]
+fn cli_verify_nested_pubin_import_refuses() {
+    // A `pub(in …)`-visible import inside the nested declaring module
+    // is not proven visible there, so the move refuses (false red).
+    let repo = Scratch::new("verify-nested-pubin");
+    write_edge_manifest(&repo);
+    write_occupant(&repo);
+    repo.write(
+        "src/parent.rs",
+        &format!(
+            "{SPDX}mod m {{\n    pub(in crate::parent::m) fn helper() -> u32 {{\n        1\n    }}\n    pub fn caller() -> u32 {{\n        helper()\n    }}\n}}\n"
+        ),
+    );
+    repo.commit("base");
+    repo.write(
+        "src/parent.rs",
+        &format!(
+            "{SPDX}mod m {{\n    #[path = \"../child.rs\"]\n    mod child;\n    pub(in crate::parent::m) use self::child::helper;\n    pub fn caller() -> u32 {{\n        helper()\n    }}\n}}\n"
+        ),
+    );
+    repo.write(
+        "src/parent/child.rs",
+        &format!(
+            "{SPDX}//! split-from: src/parent.rs\npub(in crate::parent::m) fn helper() -> u32 {{\n    1\n}}\n"
+        ),
+    );
+    repo.commit("head");
+    let out = repo.run(&["--base", "HEAD~1", "--head", "HEAD"]);
+    assert_eq!(
+        out.code, 2,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stderr
+            .contains("helper import of helper from child child is not visible in src/parent.rs"),
+        "{}",
+        out.stderr
+    );
+}
+
 #[test]
 fn cli_verify_empty_diff_is_usage_error() {
     let repo = split_repo("verify-empty");

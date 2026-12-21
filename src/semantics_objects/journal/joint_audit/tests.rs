@@ -1,4 +1,3 @@
-
 use super::super::{JournalGap, ObjectEffects, SealFailure, SealFailureScope};
 use super::failure_rank;
 use super::{FailureApplyOutcome, fallback_close_destroys_proof};

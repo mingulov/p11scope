@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::semantics_edge::resources::SemanticResourcePool;
 

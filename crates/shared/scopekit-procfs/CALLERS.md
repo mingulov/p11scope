@@ -1064,7 +1064,7 @@ owning lane with a reason.
 | `src/discovery/engine/loader_arm.rs:1480` | `loader_arm_scan_authority` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
 | `src/discovery/engine/loader_arm.rs:2357` | `arm_loader_for_view` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
 | `src/discovery/engine/loader_arm.rs:3498` | `active_loader_hook_count` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
-| `src/discovery/engine/owned_watch.rs:851` | `owned_watch_member_image` | `call:metadata:proc_root` | product exe metadata stays (watch verdict; custom) | - | OUT |  |
+| `src/discovery/engine/owned_watch.rs:873` | `owned_watch_member_image` | `call:metadata:proc_root` | product exe metadata stays (watch verdict; custom) | - | OUT |  |
 | `src/discovery/engine/refresh.rs:241` | `waiter_proof` | `call:exists:proc_root` | product refresh-retry reachability probe stays (scheduler liveness, not identity) | - | OUT |  |
 | `src/discovery/engine/resume_arm.rs:123` | `live_exe_identity` | `call:File-open:literal` | product exe identity for deferred-arm resume validation stays (fails closed on any error) | - | OUT |  |
 | `src/discovery/engine/retire.rs:292` | `file_coverage_retire` | `call:open:unknown` | product coverage opens (non-fs) | - | OUT |  |

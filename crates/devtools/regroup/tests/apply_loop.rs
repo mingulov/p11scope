@@ -149,6 +149,43 @@ fn constructor_in_a_child_file() {
     );
 }
 
+/// A glob import of the owner file is left as it is.
+#[test]
+fn glob_owner_import_is_enough() {
+    let engine = ENGINE_BASE.replace(
+        "pub struct Engine",
+        "use self::trace::*;\npub struct Engine",
+    );
+    assert_ne!(engine, ENGINE_BASE);
+    let tree = fixture_tree(
+        "apply-glob-import",
+        &[
+            ("spec.toml", &spec("src/engine/trace.rs")),
+            ("src/engine.rs", &engine),
+            ("src/engine/trace.rs", TRACE_BASE),
+        ],
+    );
+    let cargo = fake_cargo("apply-glob-import", &[String::new()]);
+    let report = p11scope_regroup::apply::apply(
+        &tree.join("spec.toml"),
+        &tree,
+        &[],
+        &one_config(),
+        &cargo,
+        false,
+        None,
+    )
+    .expect("apply runs");
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+    let engine = std::fs::read_to_string(tree.join("src/engine.rs")).expect("engine");
+    assert!(engine.contains("use self::trace::*;\n"), "{engine}");
+    assert!(!engine.contains("use self::trace::TraceState;"), "{engine}");
+}
+
 /// A same-named struct in an excluded tree does not defeat the
 /// uniqueness proof.
 #[test]

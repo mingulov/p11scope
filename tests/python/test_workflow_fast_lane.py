@@ -335,6 +335,7 @@ class FastLaneTests(unittest.TestCase):
                           if "scripts/ci/movecheck-forward.py" in step.get("run", "")], [])
         guard, = [step for step in job["steps"]
                   if "test_movecheck_historical_debt" in step.get("run", "")]
+        self.assertIn("test_movecheck_advisory", guard["run"])
         self.assertIn("scripts/ci/forward-test-owner/Cargo.toml", guard["run"])
         self.assertIn("test_native_test_only_routing", guard["run"])
         self.assertIn("test_native_ambiguous_test_loader_is_not_authority", guard["run"])

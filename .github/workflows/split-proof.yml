@@ -207,7 +207,7 @@ jobs:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
         run: |
           set -euo pipefail
-          PYTHONPATH=tests/python python3 -B -m unittest -v test_movecheck_historical_debt test_movecheck_forward
+          PYTHONPATH=tests/python python3 -B -m unittest -v test_movecheck_historical_debt test_movecheck_forward test_movecheck_advisory
           # The staged forward prover stays live under test until its gate activates.
           cargo +"$(cat .release-rust-version)" build --locked --offline --jobs 1 \
             --manifest-path scripts/ci/forward-test-owner/Cargo.toml
@@ -228,11 +228,29 @@ jobs:
           SPLIT_HISTORICAL_SNAPSHOT_PIN: 5481a534ad188798c6f58e233b92b40f3929b8436b8899e9431e5f573a319a85
           SPLIT_HISTORICAL_AUDIT: ${{ github.event_name == 'schedule' && 'full' || 'snapshot' }}
         run: scripts/ci/split-proof.sh movecheck
-      # The post-epoch ownership gate stays HELD: its first edge (7c26b49b..ff7d0430,
-      # a test-only change the staged prover cannot yet exclude an alias load for)
-      # has no typed proof, so activating the step would keep every push red.
-      # The prover, its receipts and its tests stay staged and tested above;
-      # re-activate this step only together with the first proven edge.
+      # Advisory forward ownership (owner decision 2026-12-20: movecheck is
+      # advisory, it finds no product bugs and must not block). Every pushed
+      # edge gets a typed disposition -- move, ordinary, or unqualified with
+      # a reason -- in the step summary. The step stays green except for
+      # commits that explicitly claim to be pure moves with a trailer line
+      # `Split: pure-move`: a non-move or unqualified verdict on a claimed
+      # edge fails the job, so a claimed move gets the cheaper review only
+      # when the prover agrees. Historical receipt integrity (tampered pins,
+      # grafts, replacement objects) stays blocking in the step above.
+      # Range: the push's event.before..sha; a zero or unknown base (first
+      # push of a branch) falls back to the merge-base with dev/v0.8.2.
+      - name: Advisory forward ownership over the pushed range
+        shell: bash
+        env:
+          SPLIT_ADVISORY_BEFORE: ${{ github.event.before }}
+          SPLIT_ADVISORY_AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          owner=target/debug/p11scope-forward-test-owner
+          test -x "$owner"
+          python3 -I scripts/ci/movecheck-advisory.py \
+            --before "$SPLIT_ADVISORY_BEFORE" --after "$SPLIT_ADVISORY_AFTER" \
+            --test-owner-tool "$owner"
   # Strict lib-test ledger for default and P0. List-only until
   # v073-regtools lands scripts/dev/test-ledger.py; then this step is
   # rewired to compare against the B1 ledger through the rename map.

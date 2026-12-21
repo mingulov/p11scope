@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+"""Advisory forward ownership over one pushed range (movecheck is advisory).
+
+Every pushed edge gets a typed disposition -- move, ordinary, or
+unqualified with a reason -- written to stdout and to $GITHUB_STEP_SUMMARY.
+Forward verdicts never fail the job, except for commits that explicitly
+claim to be pure moves with a `Split: pure-move` trailer line: a non-move
+or unqualified verdict on a claimed edge fails. Historical receipt
+integrity (pins, grafts, replacement objects) stays blocking and is
+enforced by the historical gate; this step only judges the pushed range.
+
+Range: BEFORE..AFTER (the push's event.before..sha). A zero or unknown
+BEFORE (first push of a branch) falls back to the merge-base with
+dev/v0.8.2; a BEFORE that is not an ancestor (rewritten history) falls
+back to merge-base(BEFORE, AFTER).
+"""
+import argparse
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def load_sibling(name):
+    spec = importlib.util.spec_from_file_location(
+        name.replace("-", "_"), HERE / (name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+fwd = load_sibling("movecheck-forward")
+
+ADVISORY_SCHEMA = "p11scope-movecheck-advisory/1"
+TRAILER = "Split: pure-move"
+DEV_FALLBACK_REFS = ("dev/v0.8.2", "origin/dev/v0.8.2")
+ZERO = "0" * 40
+ORDINARY = {"ordinary-in-place", "ordinary-test-edit", "cargo-version-only",
+            "no-rust-or-cargo-change"}
+
+
+def git_ok(root, *args):
+    return subprocess.run(["git", "-C", str(root), *args],
+                          capture_output=True).returncode == 0
+
+
+def resolve_base(root, before, after):
+    """The advisory range base: BEFORE when usable, else a merge-base."""
+    if before and before != ZERO and git_ok(root, "cat-file", "-e", before):
+        if git_ok(root, "merge-base", "--is-ancestor", before, after):
+            return before
+        base = fwd.git(root, "merge-base", before, after).decode().strip()
+        if fwd.HEX.fullmatch(base):
+            return base
+        raise ValueError("rewritten push has no merge-base")
+    for ref in DEV_FALLBACK_REFS:
+        if git_ok(root, "rev-parse", "--verify", "--quiet", ref):
+            base = fwd.git(root, "merge-base", ref, after).decode().strip()
+            if fwd.HEX.fullmatch(base):
+                return base
+    raise ValueError("first push needs dev/v0.8.2 for its base")
+
+
+def has_pure_move_claim(root, commit):
+    body = fwd.git(root, "log", "--format=%B", "-n", "1", commit).decode()
+    return any(line.strip() == TRAILER for line in body.splitlines())
+
+
+def one_line(text):
+    return " ".join(str(text).split())
+
+
+def classify_edge(root, tool, parent, head, test_owner_mode):
+    """(disposition, detail) for one edge; never raises on verdicts."""
+    paths = fwd.candidate_paths(root, parent, head)
+    try:
+        proof = None
+        if any(path.endswith(".rs") for path in paths):
+            proof = fwd.native_proof(root, tool, parent, head)
+        status = fwd.checked_edge(root, parent, head, paths, proof,
+                                  test_owner_mode)
+    except (ValueError, KeyError, TypeError, OSError,
+            subprocess.TimeoutExpired) as exc:
+        return "unqualified", f"unqualified: {one_line(exc)}"
+    if status == "move-only":
+        return "move", "move-only"
+    if status in ORDINARY:
+        return "ordinary", status
+    raise ValueError(f"unknown forward status {status}")
+
+
+def emit(lines):
+    for line in lines:
+        print(line, flush=True)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as stream:
+            for line in lines:
+                stream.write(line + "\n")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--before", required=True, help="pushed range base")
+    parser.add_argument("--after", required=True, help="pushed range tip")
+    parser.add_argument("--tool", type=Path, help="movecheck executable")
+    parser.add_argument("--test-owner-tool", type=Path,
+                        help="native verifier with separate test-only "
+                             "owner evidence; does not change move-only")
+    args = parser.parse_args(argv)
+    root = Path.cwd()
+    if not fwd.HEX.fullmatch(args.after):
+        raise ValueError("advisory tip is not a full commit ID")
+    base = resolve_base(root, args.before, args.after)
+    test_owner_mode = args.test_owner_tool is not None
+    executable = args.test_owner_tool or args.tool
+    tool = executable.resolve(strict=True) if executable else None
+    try:
+        pairs = fwd.forward_pairs(root, base, args.after)
+    except ValueError as exc:
+        claims = [c for c in fwd.git(
+            root, "rev-list", f"{base}..{args.after}").decode().splitlines()
+            if has_pure_move_claim(root, c)]
+        verdict = "claim-red" if claims else "advisory-green"
+        emit([f"movecheck-advisory: schema={ADVISORY_SCHEMA} base={base} "
+              f"after={args.after} pairs=0 move=0 ordinary=0 unqualified=0 "
+              f"claims={len(claims)} claim_failures={len(claims)} "
+              f"verdict={verdict}",
+              f"movecheck-advisory-note: census failed: {one_line(exc)}"])
+        return 1 if claims else 0
+    rows, failed = [], []
+    for parent, head in pairs:
+        claimed = has_pure_move_claim(root, head)
+        disposition, detail = classify_edge(root, tool, parent, head,
+                                            test_owner_mode)
+        if claimed and disposition != "move":
+            failed.append(head)
+        rows.append((parent, head, disposition, claimed, detail))
+    moves = sum(d == "move" for _, _, d, _, _ in rows)
+    ordinary = sum(d == "ordinary" for _, _, d, _, _ in rows)
+    unqualified = sum(d == "unqualified" for _, _, d, _, _ in rows)
+    claims = sum(claimed for _, _, _, claimed, _ in rows)
+    verdict = "claim-red" if failed else "advisory-green"
+    lines = [f"movecheck-advisory: schema={ADVISORY_SCHEMA} base={base} "
+             f"after={args.after} pairs={len(rows)} move={moves} "
+             f"ordinary={ordinary} unqualified={unqualified} claims={claims} "
+             f"claim_failures={len(failed)} verdict={verdict}"]
+    for parent, head, disposition, claimed, detail in rows:
+        lines.append(f"movecheck-advisory-edge: parent={parent} head={head} "
+                     f"disposition={disposition} "
+                     f"claimed={'true' if claimed else 'false'} "
+                     f"detail={detail}")
+    emit(lines)
+    for head in failed:
+        print(f"movecheck-advisory: {head} claims {TRAILER} "
+              f"but its edge is not move-only", file=sys.stderr, flush=True)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, KeyError, TypeError, OSError,
+            subprocess.CalledProcessError) as exc:
+        sys.exit(f"movecheck-advisory: {exc}")

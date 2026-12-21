@@ -123,6 +123,7 @@ RUN = [
     ("test_multi_host_refusal.py", []),
     ("test_movecheck_forward.py", []),
     ("test_movecheck_historical_debt.py", []),
+    ("test_movecheck_advisory.py", []),
     ("test_browser_cells.py", []),
     ("test_cargo_wrapper.py", []),
     ("test_cell_results.py", []),

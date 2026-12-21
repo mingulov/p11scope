@@ -9000,6 +9000,62 @@ mod tests {
         assert!(coordinator.key_issued);
     }
 
+    /// A hook that wins the arm between the map insert and the
+    /// coordinator's read-back is the normal trigger of a pause cycle,
+    /// not a failure: the kernel's ARMED-to-REQUESTED exchange is the
+    /// only legitimate concurrent write in that window, and the service
+    /// pass consumes the won stop like any other. A busy host fires a
+    /// hook in that window and must not end the capture.
+    #[test]
+    fn arm_readback_requested_is_a_won_arm_not_a_failure() {
+        let mut io = successful_io(vec![record(10, 0, false)]);
+        io.now.push_front(Ok(5));
+        io.authorization_results = VecDeque::from([Ok(Some(PAUSE_REQUESTED))]);
+        io.resume_authorization = Some(None);
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.successors_left = 0;
+
+        assert_eq!(coordinator.arm(&mut io).unwrap(), ArmResult::Armed);
+
+        assert!(coordinator.is_armed());
+        assert!(coordinator.rearming_enabled());
+        assert!(coordinator.key_issued);
+        assert_eq!(io.events, ["arm", "read"]);
+        assert_eq!(io.arm_failed_notes, 0);
+        assert_eq!(io.unconfirmed_notes, 0);
+        // The modeled kernel exchange left REQUESTED in the map cell,
+        // so the service pass below consumes the won stop.
+        io.authorization = Some(PAUSE_REQUESTED);
+        coordinator.service(&mut io).unwrap();
+        assert_eq!(coordinator.counters(), PauseCounters::confirmed(1));
+    }
+
+    /// Only the won REQUESTED is a legitimate arm read-back. A vanished
+    /// key or an unknown value has no writer that produces it — the
+    /// kernel only exchanges ARMED for REQUESTED and never clears the
+    /// key — so both stay a lifecycle failure with the read-back cause.
+    #[test]
+    fn arm_readback_absent_or_unknown_stays_lifecycle_fatal() {
+        for readback in [None, Some(999)] {
+            let mut io = FakeIo::default();
+            io.now.push_front(Ok(5));
+            io.authorization_results = VecDeque::from([Ok(readback)]);
+            let mut coordinator =
+                PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+
+            let error = coordinator.arm(&mut io).unwrap_err();
+
+            assert!(error.lifecycle(), "readback {readback:?}");
+            assert!(
+                error
+                    .to_string()
+                    .contains("pause authorization did not read back ARMED"),
+                "readback {readback:?}: {error}"
+            );
+            assert!(!coordinator.is_armed(), "readback {readback:?}");
+        }
+    }
+
     #[test]
     fn auto_rearm_failure_with_clean_kernel_reads_but_owes_no_resume() {
         let mut io = FakeIo {

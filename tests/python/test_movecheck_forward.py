@@ -322,3 +322,7 @@ print(json.dumps(dict(schema="p11scope-movecheck/1", base=base, head=head,
                     [good[0],{**good[1],"head":"f"*40}]):
             with self.assertRaises(ValueError):
                 gate["complete"](pairs, bad)
+
+
+if __name__ == "__main__":
+    unittest.main()

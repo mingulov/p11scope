@@ -70,3 +70,7 @@ class HistoricalDebtTests(unittest.TestCase):
                     [(key, "accepted-debt") if key==self.resolved["commit"] else (key,state) for key,state in valid]):
             with self.assertRaises(ValueError):
                 finish(self.rows, bad)
+
+
+if __name__ == "__main__":
+    unittest.main()

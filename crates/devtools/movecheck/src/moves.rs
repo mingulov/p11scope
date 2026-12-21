@@ -435,12 +435,15 @@ struct State<'o> {
     facade_child: HashSet<String>,
     /// (root, child) facade re-exports (at most one each).
     facade_root: HashSet<(String, String)>,
-    /// (root, child) pairs with any glob-shaped line, allowed or not.
-    facade_seen: HashSet<(String, String)>,
+    /// (root, child) pairs with any glob-shaped line, allowed or not,
+    /// with the use's enclosing chain and visibility for the nested
+    /// allowlist.
+    facade_seen: HashMap<(String, String), (Vec<EnvelopeFrame>, VisDetail)>,
     /// Roots holding a `use super::{…}` helper (at most one each).
     helper_super: HashSet<String>,
-    /// (root, child, name) named helpers (at most one each).
-    helper_named: HashSet<(String, String, String)>,
+    /// (root, child, name) named helpers (at most one each), with the
+    /// use's enclosing chain and visibility for the nested allowlist.
+    helper_named: HashMap<(String, String, String), (Vec<EnvelopeFrame>, VisDetail)>,
     /// (root, child) recipe pairs.
     recipe_pairs: HashSet<(String, String)>,
     /// Nested recipe pairs with the declaration chain canons (outermost
@@ -529,9 +532,9 @@ impl<'o> State<'o> {
             scope_rels,
             facade_child: HashSet::new(),
             facade_root: HashSet::new(),
-            facade_seen: HashSet::new(),
+            facade_seen: HashMap::new(),
             helper_super: HashSet::new(),
-            helper_named: HashSet::new(),
+            helper_named: HashMap::new(),
             recipe_pairs: HashSet::new(),
             nested_chains: HashMap::new(),
             testsout_pairs: HashMap::new(),
@@ -1397,6 +1400,179 @@ impl<'o> State<'o> {
         Ok(())
     }
 
+    /// Refuse nested recipe twins outside the provable allowlist. The
+    /// visibility proof alone does not preserve the module namespace:
+    /// a wrong-module facade loses public paths, and a removed name
+    /// rebinds residual callers through the prelude or a glob import.
+    /// Direct pairs are untouched: only twins on a nested declaration
+    /// pair gate here. Runs after use classification, which records
+    /// the covering imports this consults.
+    fn check_nested_provable(&self) -> Result<(), MoveError> {
+        for (base_index, base_item) in self.base_items.iter().enumerate() {
+            let Some(head_index) = self.base_twin[base_index] else {
+                continue;
+            };
+            if self.match_kind[head_index] != MatchKind::Recipe {
+                continue;
+            }
+            let head_item = &self.head_items[head_index];
+            let pair = (base_item.file.clone(), head_item.file.clone());
+            let Some(canons) = self.nested_chains.get(&pair) else {
+                continue;
+            };
+            self.nested_twin_provable(base_item, head_item, canons)?;
+        }
+        Ok(())
+    }
+
+    /// One nested twin against the allowlist: a path-addressable item
+    /// from inside the declaration module, with its namespace restored
+    /// by a same-module covering import, or all-private with nothing
+    /// residual left behind. Every other shape refuses.
+    fn nested_twin_provable(
+        &self,
+        base: &NormItem,
+        head: &NormItem,
+        canons: &[String],
+    ) -> Result<(), MoveError> {
+        // Empty containers carry no names; their members gate alone.
+        if matches!(base.kind, ItemKind::Impl | ItemKind::Extern) {
+            return Ok(());
+        }
+        // Inherent members resolve through their type, never the
+        // module namespace, so no covering import can name them; the
+        // allowlist admits no member shape.
+        if matches!(
+            base.kind,
+            ItemKind::Method | ItemKind::AssocConst | ItemKind::AssocType | ItemKind::AssocMacro
+        ) {
+            return Err(nested_refusal(
+                head,
+                format!(
+                    "inherent member `{}` cannot be re-imported into its base module",
+                    base.name
+                ),
+            ));
+        }
+        // Extern members likewise cannot be re-imported by name.
+        if matches!(
+            base.kind,
+            ItemKind::ExternFn
+                | ItemKind::ExternStatic
+                | ItemKind::ExternType
+                | ItemKind::ExternMacro
+        ) {
+            return Err(nested_refusal(
+                head,
+                format!(
+                    "extern member `{}` cannot be re-imported into its base module",
+                    base.name
+                ),
+            ));
+        }
+        // Macros, uses, inner attributes and extern crates are outside
+        // the allowlist entirely: their meaning is scope-sensitive in
+        // ways no import restores.
+        if matches!(
+            base.kind,
+            ItemKind::Macro | ItemKind::Use | ItemKind::Inner | ItemKind::ExternCrate
+        ) {
+            return Err(nested_refusal(
+                head,
+                format!(
+                    "{} `{}` is outside the nested allowlist",
+                    base.kind.word(),
+                    base.name
+                ),
+            ));
+        }
+        // Trait members ride their trait: the import names the trait,
+        // never the member.
+        let Some((lookup, lookup_vis)) = nested_lookup(base) else {
+            return Err(nested_refusal(
+                head,
+                format!("trait member `{}` has no trait frame to ride", base.name),
+            ));
+        };
+        // The item must come from inside the declaration ancestry: a
+        // facade in the declaration module cannot recreate a path from
+        // anywhere else.
+        let base_mods = mod_canon_chain(&base.chain);
+        let want: Vec<&str> = canons.iter().map(String::as_str).collect();
+        if base_mods != want {
+            return Err(nested_refusal(
+                head,
+                format!(
+                    "{} `{}` moved from outside the declaration module",
+                    base.kind.word(),
+                    base.name
+                ),
+            ));
+        }
+        // The namespace must be restored in the base module, or the
+        // item must be unobservable anywhere else: all-private with
+        // nothing residual left behind. The import carries the base
+        // visibility, or — for free items only — the head visibility
+        // the transition proved exactly equal (a
+        // `pub(super)`-to-`pub(in …)` re-expression keeps its exact
+        // import; member twins never prove their container's
+        // visibility, so members stay base-exact).
+        let member = matches!(
+            base.kind,
+            ItemKind::TraitFn | ItemKind::TraitConst | ItemKind::TraitType | ItemKind::TraitMacro
+        );
+        let head_lookup_vis = nested_lookup(head).map(|(_, vis)| vis);
+        let stem = file_stem(&head.file);
+        let covered = nested_import_covers(
+            &self.helper_named,
+            &self.facade_seen,
+            &base.file,
+            stem,
+            &lookup,
+            &lookup_vis,
+            &base_mods,
+        ) || (!member
+            && head_lookup_vis.is_some_and(|vis| {
+                vis != lookup_vis
+                    && nested_import_covers(
+                        &self.helper_named,
+                        &self.facade_seen,
+                        &base.file,
+                        stem,
+                        &lookup,
+                        &vis,
+                        &base_mods,
+                    )
+            }));
+        if covered {
+            return Ok(());
+        }
+        let all_private = lookup_vis == VisDetail::Private
+            && base.vis == VisDetail::Private
+            && base.field_vis.iter().all(|vis| *vis == VisDetail::Private);
+        if all_private
+            && !nested_has_residuals(
+                &self.base_items,
+                &self.base_twin,
+                &self.match_kind,
+                &self.head_items,
+                &base.file,
+                &head.file,
+                canons,
+            )
+        {
+            return Ok(());
+        }
+        Err(nested_refusal(
+            head,
+            format!(
+                "{} `{}` needs a same-module re-import",
+                base.kind.word(),
+                base.name
+            ),
+        ))
+    }
+
     /// Stage 3: classify every unmatched base item into its typed
     /// violation, pairing with an unmatched head twin of the same kind
     /// and name when one exists.
@@ -1460,6 +1636,7 @@ impl<'o> State<'o> {
         self.check_child_uses(&moved_super)?;
         self.check_facades_present();
         self.check_pub_in_paths();
+        self.check_nested_provable()?;
         Ok(())
     }
 
@@ -1839,7 +2016,7 @@ impl<'o> State<'o> {
         pairs.sort();
         for (root, child) in pairs {
             let stem = file_stem(&child).to_owned();
-            if self.facade_seen.contains(&(root.clone(), stem.clone())) {
+            if self.facade_seen.contains_key(&(root.clone(), stem.clone())) {
                 continue;
             }
             let mut uncovered: Vec<String> = Vec::new();
@@ -1850,10 +2027,11 @@ impl<'o> State<'o> {
                 ) {
                     continue;
                 }
-                if !self
-                    .helper_named
-                    .contains(&(root.clone(), stem.clone(), entry.name.clone()))
-                    && !uncovered.contains(&entry.name)
+                if !self.helper_named.contains_key(&(
+                    root.clone(),
+                    stem.clone(),
+                    entry.name.clone(),
+                )) && !uncovered.contains(&entry.name)
                 {
                     uncovered.push(entry.name);
                 }
@@ -2295,6 +2473,113 @@ fn facade_use_targets_child(use_chain: &[EnvelopeFrame], decl_canons: Option<&[S
     }
 }
 
+/// The enclosing module path as envelope canons, outermost first.
+/// Non-module frames never affect module resolution, so only `Mod`
+/// frames compare (the same projection as
+/// [`facade_use_targets_child`]).
+fn mod_canon_chain(chain: &[EnvelopeFrame]) -> Vec<&str> {
+    chain
+        .iter()
+        .filter(|frame| frame.container == Container::Mod)
+        .map(|frame| frame.canon.as_str())
+        .collect()
+}
+
+/// True when a recorded covering import rebinds `lookup` in the base
+/// module: a named import of the name, or a glob over the tied child,
+/// written in the base module with exactly the moved item's own
+/// visibility (`pub(in …)` normalized). Classification already proved
+/// the import targets the tied child; only the module and the
+/// per-item visibility re-check here, so a glob accepted for the
+/// child's widest entry covers no narrower item, and a private import
+/// never covers a `pub(super)` item (whose path outlives the module).
+/// A rejected glob still records here, but every rejection also
+/// violates, so a hit on one never greens the run.
+fn nested_import_covers(
+    named: &HashMap<(String, String, String), (Vec<EnvelopeFrame>, VisDetail)>,
+    globs: &HashMap<(String, String), (Vec<EnvelopeFrame>, VisDetail)>,
+    root: &str,
+    stem: &str,
+    lookup: &str,
+    lookup_vis: &VisDetail,
+    base_mods: &[&str],
+) -> bool {
+    let named_key = (root.to_owned(), stem.to_owned(), lookup.to_owned());
+    if let Some((chain, vis)) = named.get(&named_key)
+        && mod_canon_chain(chain) == base_mods
+        && vis_equal_normalized(vis, lookup_vis)
+    {
+        return true;
+    }
+    let glob_key = (root.to_owned(), stem.to_owned());
+    if let Some((chain, vis)) = globs.get(&glob_key)
+        && mod_canon_chain(chain) == base_mods
+        && vis_equal_normalized(vis, lookup_vis)
+    {
+        return true;
+    }
+    false
+}
+
+/// True when a base item enclosed in the declaration module stays in
+/// (or under) the base scope: its bare uses of the moved name could
+/// rebind through the prelude or a glob import, so the move needs a
+/// same-module re-import. Staying twins and unmatched leftovers all
+/// count; only fellow travelers that left for the same child resolve
+/// alongside the moved item. Only the root's own items count:
+/// envelope canons name no file, so another file's same-named module
+/// must not veto the move.
+fn nested_has_residuals(
+    base_items: &[NormItem],
+    base_twin: &[Option<usize>],
+    match_kind: &[MatchKind],
+    head_items: &[NormItem],
+    root: &str,
+    child: &str,
+    canons: &[String],
+) -> bool {
+    let want: Vec<&str> = canons.iter().map(String::as_str).collect();
+    base_items.iter().enumerate().any(|(index, item)| {
+        if item.file != root {
+            return false;
+        }
+        if let Some(head_index) = base_twin[index]
+            && match_kind[head_index] == MatchKind::Recipe
+            && head_items[head_index].file == child
+        {
+            return false;
+        }
+        let mods = mod_canon_chain(&item.chain);
+        mods.len() >= want.len() && mods[..want.len()] == want[..]
+    })
+}
+
+/// The covering-import lookup for a nested twin: trait members ride
+/// their trait (the import names the trait, never the member), every
+/// other gated kind looks up its own name and visibility. `None`
+/// when a trait member has no trait frame to ride.
+fn nested_lookup(base: &NormItem) -> Option<(String, VisDetail)> {
+    match base.kind {
+        ItemKind::TraitFn | ItemKind::TraitConst | ItemKind::TraitType | ItemKind::TraitMacro => {
+            let frame = base
+                .chain
+                .iter()
+                .rfind(|frame| frame.container == Container::Trait)?;
+            Some((frame.name.clone(), frame.vis.clone()))
+        }
+        _ => Some((base.name.clone(), base.vis.clone())),
+    }
+}
+
+/// A nested-allowlist refusal at the moved item.
+fn nested_refusal(head: &NormItem, why: String) -> MoveError {
+    refusal(
+        &head.file,
+        head.line,
+        &format!("not provable as pure move: {why}"),
+    )
+}
+
 /// True when a facade glob visibility exactly matches the requirement.
 fn facade_vis_matches(actual: &VisDetail, required: &RequiredVis) -> bool {
     match (actual, required) {
@@ -2490,13 +2775,16 @@ impl State<'_> {
                                 "re-export does not resolve to the tied child".to_owned(),
                             ));
                         }
-                        self.facade_seen.insert((file.to_owned(), name.clone()));
+                        let actual = crate::collect::vis_detail(&item.vis);
+                        self.facade_seen.insert(
+                            (file.to_owned(), name.clone()),
+                            (head_item.chain.clone(), actual.clone()),
+                        );
                         if !self.facade_root.insert((file.to_owned(), name.clone())) {
                             return ok(UseClass::Other("duplicate facade re-export".to_owned()));
                         }
                         let entries = coverage_entries(&self.head_items, &child_rel);
                         let required = required_facade_vis(&child_rel, &entries)?;
-                        let actual = crate::collect::vis_detail(&item.vis);
                         if facade_vis_matches(&actual, &required) {
                             ok(UseClass::FacadeRoot { child: name })
                         } else {
@@ -2553,11 +2841,14 @@ impl State<'_> {
                                 ),
                             ));
                         }
-                        if self.helper_named.insert((
-                            file.to_owned(),
-                            name.clone(),
-                            imported.clone(),
-                        )) {
+                        if self
+                            .helper_named
+                            .insert(
+                                (file.to_owned(), name.clone(), imported.clone()),
+                                (head_item.chain.clone(), actual.clone()),
+                            )
+                            .is_none()
+                        {
                             ok(UseClass::HelperNamed {
                                 child: name,
                                 name: imported,
@@ -4185,6 +4476,265 @@ mod tests {
         assert_eq!(
             strip_canons(MatchKind::Recipe, &chains, "src/a.rs", "src/a/other.rs"),
             None
+        );
+    }
+
+    /// The nested allowlist compares enclosing module paths only:
+    /// impl/extern/trait frames never affect module resolution.
+    #[test]
+    fn mod_canon_chain_projects_mod_frames() {
+        let frame = |container: Container, canon: &str| EnvelopeFrame {
+            container,
+            name: "x".to_owned(),
+            canon: canon.to_owned(),
+            vis: VisDetail::Private,
+        };
+        assert!(mod_canon_chain(&[]).is_empty());
+        assert_eq!(
+            mod_canon_chain(&[
+                frame(Container::Mod, "m"),
+                frame(Container::Impl, "impl"),
+                frame(Container::Mod, "inner"),
+                frame(Container::Trait, "trait"),
+            ]),
+            vec!["m", "inner"]
+        );
+    }
+
+    /// A covering import must be written in the base module with
+    /// exactly the visibility the moved item requires; a wrong-module
+    /// or over-wide import covers nothing.
+    #[test]
+    fn nested_import_covers_needs_same_module_exact_vis() {
+        let frame = |canon: &str| EnvelopeFrame {
+            container: Container::Mod,
+            name: "m".to_owned(),
+            canon: canon.to_owned(),
+            vis: VisDetail::Private,
+        };
+        let m_chain = vec![frame("m")];
+        let mut named: HashMap<(String, String, String), (Vec<EnvelopeFrame>, VisDetail)> =
+            HashMap::new();
+        named.insert(
+            (
+                "src/parent.rs".to_owned(),
+                "child".to_owned(),
+                "String".to_owned(),
+            ),
+            (m_chain.clone(), VisDetail::Private),
+        );
+        let globs: HashMap<(String, String), (Vec<EnvelopeFrame>, VisDetail)> = HashMap::new();
+        // Same module, exact visibility: covered.
+        assert!(nested_import_covers(
+            &named,
+            &globs,
+            "src/parent.rs",
+            "child",
+            "String",
+            &VisDetail::Private,
+            &["m"],
+        ));
+        // The import sits at the root while the item came from `m`.
+        assert!(!nested_import_covers(
+            &named,
+            &globs,
+            "src/parent.rs",
+            "child",
+            "String",
+            &VisDetail::Private,
+            &[],
+        ));
+        // A narrower import does not cover a wider item.
+        assert!(!nested_import_covers(
+            &named,
+            &globs,
+            "src/parent.rs",
+            "child",
+            "String",
+            &VisDetail::Pub,
+            &["m"],
+        ));
+        // A private import never covers a `pub(super)` item, whose
+        // path outlives the module.
+        assert!(!nested_import_covers(
+            &named,
+            &globs,
+            "src/parent.rs",
+            "child",
+            "String",
+            &VisDetail::Super,
+            &["m"],
+        ));
+        // Unknown names and other stems never hit.
+        assert!(!nested_import_covers(
+            &named,
+            &globs,
+            "src/parent.rs",
+            "child",
+            "Other",
+            &VisDetail::Private,
+            &["m"],
+        ));
+        assert!(!nested_import_covers(
+            &named,
+            &globs,
+            "src/parent.rs",
+            "sibling",
+            "String",
+            &VisDetail::Private,
+            &["m"],
+        ));
+        // A glob accepted for the widest entry covers no narrower
+        // item, but covers its exact visibility.
+        let mut wide: HashMap<(String, String), (Vec<EnvelopeFrame>, VisDetail)> = HashMap::new();
+        wide.insert(
+            ("src/parent.rs".to_owned(), "child".to_owned()),
+            (m_chain.clone(), VisDetail::Pub),
+        );
+        let empty_named: HashMap<(String, String, String), (Vec<EnvelopeFrame>, VisDetail)> =
+            HashMap::new();
+        assert!(!nested_import_covers(
+            &empty_named,
+            &wide,
+            "src/parent.rs",
+            "child",
+            "String",
+            &VisDetail::Private,
+            &["m"],
+        ));
+        assert!(nested_import_covers(
+            &empty_named,
+            &wide,
+            "src/parent.rs",
+            "child",
+            "String",
+            &VisDetail::Pub,
+            &["m"],
+        ));
+    }
+
+    /// Residuals are base-scope items that stayed: staying twins and
+    /// unmatched leftovers count, fellow travelers to the same child
+    /// do not, and another file's same-named module never vetoes.
+    #[test]
+    fn nested_has_residuals_counts_stayers() {
+        let frame = EnvelopeFrame {
+            container: Container::Mod,
+            name: "m".to_owned(),
+            canon: "m".to_owned(),
+            vis: VisDetail::Private,
+        };
+        let canons = vec!["m".to_owned()];
+        let enclosed = |file: &str| {
+            let mut item = vis_item(file, VisDetail::Private, Vec::new());
+            item.chain = vec![frame.clone()];
+            item
+        };
+        let head_at = |file: &str| vis_item(file, VisDetail::Private, Vec::new());
+        // A staying twin is residual.
+        assert!(nested_has_residuals(
+            &[enclosed("src/parent.rs")],
+            &[Some(0)],
+            &[MatchKind::Same],
+            &[head_at("src/parent.rs")],
+            "src/parent.rs",
+            "src/parent/child.rs",
+            &canons,
+        ));
+        // An unmatched leftover is residual.
+        assert!(nested_has_residuals(
+            &[enclosed("src/parent.rs")],
+            &[None],
+            &[],
+            &[],
+            "src/parent.rs",
+            "src/parent/child.rs",
+            &canons,
+        ));
+        // A fellow traveler to the same child is not.
+        assert!(!nested_has_residuals(
+            &[enclosed("src/parent.rs")],
+            &[Some(0)],
+            &[MatchKind::Recipe],
+            &[head_at("src/parent/child.rs")],
+            "src/parent.rs",
+            "src/parent/child.rs",
+            &canons,
+        ));
+        // A traveler to another child stays residual.
+        assert!(nested_has_residuals(
+            &[enclosed("src/parent.rs")],
+            &[Some(0)],
+            &[MatchKind::Recipe],
+            &[head_at("src/parent/sibling.rs")],
+            "src/parent.rs",
+            "src/parent/child.rs",
+            &canons,
+        ));
+        // Another file's same-named module never vetoes.
+        assert!(!nested_has_residuals(
+            &[enclosed("src/other.rs")],
+            &[None],
+            &[],
+            &[],
+            "src/parent.rs",
+            "src/parent/child.rs",
+            &canons,
+        ));
+        // An empty module is quiet.
+        assert!(!nested_has_residuals(
+            &[],
+            &[],
+            &[],
+            &[],
+            "src/parent.rs",
+            "src/parent/child.rs",
+            &canons,
+        ));
+    }
+
+    /// Trait members look up their trait's name and visibility;
+    /// anything else looks up its own. A trait member without a trait
+    /// frame looks up nothing.
+    #[test]
+    fn nested_lookup_rides_trait_frame() {
+        let frame = |container: Container| EnvelopeFrame {
+            container,
+            name: "T".to_owned(),
+            canon: "trait T".to_owned(),
+            vis: VisDetail::Pub,
+        };
+        let mut member = vis_item("src/a.rs", VisDetail::Private, Vec::new());
+        member.kind = ItemKind::TraitFn;
+        member.name = "T::method".to_owned();
+        member.chain = vec![frame(Container::Trait)];
+        assert_eq!(
+            nested_lookup(&member),
+            Some(("T".to_owned(), VisDetail::Pub))
+        );
+        member.chain.clear();
+        assert_eq!(nested_lookup(&member), None);
+        let mut free = vis_item("src/a.rs", VisDetail::Crate, Vec::new());
+        free.kind = ItemKind::Fn;
+        free.name = "helper".to_owned();
+        assert_eq!(
+            nested_lookup(&free),
+            Some(("helper".to_owned(), VisDetail::Crate))
+        );
+    }
+
+    /// Nested refusals share one typed prefix with a specific reason.
+    #[test]
+    fn nested_refusal_names_site_and_reason() {
+        let head = vis_item("src/parent/child.rs", VisDetail::Super, Vec::new());
+        let error = nested_refusal(
+            &head,
+            "fn `helper` needs a same-module re-import".to_owned(),
+        );
+        assert_eq!(
+            error.to_string(),
+            "unsupported construct not provable as pure move: \
+             fn `helper` needs a same-module re-import at src/parent/child.rs:1"
         );
     }
 

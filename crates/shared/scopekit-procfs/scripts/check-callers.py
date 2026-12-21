@@ -1099,8 +1099,6 @@ UNTABLED_READERS = {
     ("crates/manifest/src/identity.rs", "inspect_file"): "delegate",
     ("crates/manifest/src/identity.rs", "inspect_file_with_reader"): "delegate",
     ("crates/manifest/src/identity.rs", "inspect_file_with_reader_exporting"): "delegate",
-    ("crates/manifest/src/identity.rs", "read_object_bytes"): "delegate",
-    ("crates/manifest/src/identity.rs", "read_object_bytes_with"): "domain",
     ("crates/manifest/src/identity.rs", "fd_mount_id"): "ported",
     ("crates/manifest/src/identity.rs", "identify"): "delegate",
     ("crates/manifest/src/identity.rs", "mapping_file_key"): "domain",
@@ -2482,8 +2480,6 @@ UNTABLED_READERS = {
     ("crates/manifest/src/identity.rs", "read_object_bytes_capped"): "domain",
     ("crates/manifest/src/identity.rs", "read_object_bytes_capped_inner"): "domain",
     ("crates/manifest/src/identity.rs", "read_object_bytes_capped_with_digest"): "domain",
-    ("crates/manifest/src/identity.rs", "read_object_bytes_with_digest"): "domain",
-    ("crates/manifest/src/identity.rs", "read_object_bytes_with_inner"): "domain",
     ("crates/manifest/src/ranged.rs", "fetch_ranged_elf"): "delegate",
     ("crates/manifest/src/ranged.rs", "fetch_ranged_elf_with_proof"): "delegate",
     ("crates/manifest/src/ranged.rs", "open"): "delegate",
@@ -5405,8 +5401,11 @@ def main():
                     if c.get("enclosing") != wname:
                         continue
                     segs = c.get("segments") or []
-                    if segs and segs[-1] == wname:
-                        continue  # self-recursion is not reading
+                    if segs == [wname]:
+                        continue  # bare self-recursion is not
+                        # reading; a qualified same-name call (a
+                        # post-swap forward to the beside-crate port)
+                        # is delegation, which reads.
                     if tag_of(c) is not None:
                         body_reads = True
                         break

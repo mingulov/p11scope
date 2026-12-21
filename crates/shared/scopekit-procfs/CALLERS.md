@@ -361,8 +361,6 @@ the switch-over lane rules on each):
 | `crates/discover/src/discover.rs:1939` | `stable_selection_maps_with_probe` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `crates/discover/src/discover.rs:1949` | `stable_selection_maps_with_probe` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
 | `crates/discover/src/maps.rs:7` | `<top>` | `exact:maps-reexport` | product (re-export re-points) | - | OUT | re-export of manifest maps |
-| `crates/manifest/src/identity.rs:1203` | `<top>` | `exact:maps-budget-types-def` | `maps_read::ProbeBudget` | - | IN | probe budget trait |
-| `crates/manifest/src/identity.rs:1219` | `<top>` | `exact:maps-budget-types-def` | `maps_read::UnboundedProbeBudget` | - | IN | maps-budget-types-def \| maps_read::* (same item) |
 | `crates/manifest/src/identity/mapping.rs:91` | `kernel_maps_key_for` | `exact:read_self_maps_key_for` | `maps_read::read_self_maps_key_for` | - | IN | key read via the ported reader |
 | `crates/manifest/src/identity/mapping.rs:117` | `read_self_maps_key_for` | `exact:read_self_maps_key_for` | `maps_read::read_self_maps_key_for` | - | IN | stop-at-match key read over own maps |
 | `crates/manifest/src/identity/mapping.rs:119` | `read_self_maps_key_for` | `exact:read_self_maps_key_for_reader` | `maps_read::read_self_maps_key_for_reader` | - | IN | delegate to the reader core (part of the port) |
@@ -383,10 +381,8 @@ the switch-over lane rules on each):
 | `crates/manifest/src/maps.rs:324` | `resolved_for` | `exact:mapped_path` | `maps::mapped_path` | `mapped_path_matches_the_oracle:oracle::mapped_path:procfs::mapped_path` | IN | mapped_path \| maps::mapped_path (part of the port) |
 | `crates/manifest/src/maps.rs:337` | `resolve` | `exact:maps-resolve` | `maps::resolve` | - | IN | maps-resolve \| maps::resolve |
 | `crates/manifest/src/maps.rs:338` | `resolve` | `exact:MapIndex::new` | `maps::MapIndex::new` | - | IN | MapIndex::new \| maps::MapIndex::new (part of the port) |
-| `crates/shared/scopekit-credit/src/probe.rs:18` | `<top>` | `exact:maps-budget-types-def` | `maps_read::ProbeBudget` | - | IN | probe budget trait (credit crate copy) |
-| `crates/shared/scopekit-credit/src/probe.rs:33` | `<top>` | `exact:maps-budget-types-def` | `maps_read::UnboundedProbeBudget` | - | IN | maps-budget-types-def \| maps_read::* (same item) |
-| `crates/shared/scopekit-heldfile/src/budget.rs:25` | `<top>` | `exact:maps-budget-types-def` | `maps_read::ProbeBudget` | - | IN | probe budget trait (heldfile crate twin copy) |
-| `crates/shared/scopekit-heldfile/src/budget.rs:39` | `<top>` | `exact:maps-budget-types-def` | `maps_read::UnboundedProbeBudget` | - | IN | unbounded probe budget (heldfile crate twin copy) |
+| `crates/shared/scopekit-credit/src/probe.rs:19` | `<top>` | `exact:maps-budget-types-def` | `maps_read::ProbeBudget` | - | IN | probe budget trait (credit crate copy) |
+| `crates/shared/scopekit-credit/src/probe.rs:34` | `<top>` | `exact:maps-budget-types-def` | `maps_read::UnboundedProbeBudget` | - | IN | maps-budget-types-def \| maps_read::* (same item) |
 | `src/attach/image_query.rs:1063` | `parse_absence_maps` | `exact:parse_maps` | `maps::parse_maps` | `parse_maps_matches_the_oracle:oracle::parse_maps:procfs::parse_maps` | IN | maps parse |
 | `src/attach/image_query.rs:1083` | `read_parsed_maps_with` | `exact:parse_maps` | `maps::parse_maps` | `parse_maps_matches_the_oracle:oracle::parse_maps:procfs::parse_maps` | IN | parse_maps \| maps::parse_maps |
 | `src/discovery/confirm_shards.rs:151` | `witness_overlay_refused` | `exact:ObjectKey::of` | `maps::ObjectKey::of` | - | IN | ObjectKey::of \| maps::ObjectKey::of |
@@ -465,7 +461,7 @@ the switch-over lane rules on each):
 |------|--------|------|---------------|------------|---------|-------|
 
 
-| `crates/manifest/src/identity.rs:200` | `fd_mount_id` | `exact:fd_mount_id` | `fdinfo::fdinfo_mnt_id_text` | `fdinfo_matches_strict_and_pins_the_trim_delta:oracle::fd_mount_id_text:fdinfofs::fdinfo_mnt_id_text` | IN | trim in-tree; strict target agrees on kernel text (delta D2) |
+| `crates/manifest/src/identity.rs:201` | `fd_mount_id` | `exact:fd_mount_id` | `fdinfo::fdinfo_mnt_id_text` | `fdinfo_matches_strict_and_pins_the_trim_delta:oracle::fd_mount_id_text:fdinfofs::fdinfo_mnt_id_text` | IN | trim in-tree; strict target agrees on kernel text (delta D2) |
 | `src/attach/prearm_witness.rs:680` | `calibration_backing_accepted_with` | `exact:upper_rooted_candidate_from_mountinfo` | `mountinfo::upper_rooted_candidate_from_mountinfo` | `pure_lookups_match_the_oracle:oracle_pure::upper_rooted_candidate_from_mountinfo:procfs::upper_rooted_candidate_from_mountinfo` | IN | upper_rooted_candidate_from_mountinfo \| mountinfo::upper_rooted_candidate_from_mountinfo |
 | `src/attach/prearm_witness.rs:691` | `calibration_backing_accepted_with` | `exact:lower_rooted_candidates_from_mountinfo` | `mountinfo::lower_rooted_candidates_from_mountinfo` | `pure_lookups_match_the_oracle:oracle_pure::lower_rooted_candidates_from_mountinfo:procfs::lower_rooted_candidates_from_mountinfo` | IN | lower_rooted_candidates_from_mountinfo \| mountinfo::lower_rooted_candidates_from_mountinfo |
 | `src/attach/prearm_witness.rs:906` | `start_with` | `exact:read_mountinfo` | `mountinfo::read_mountinfo` | - | IN | read_mountinfo \| mountinfo::read_mountinfo |
@@ -641,8 +637,8 @@ the switch-over lane rules on each):
 | Site | Symbol | Kind | Target-or-owner | Test-or-dash | IN-or-OUT | Notes |
 |------|--------|------|---------------|------------|---------|-------|
 
-| `crates/manifest/src/identity.rs:207` | `fd_mount_id` | `exact:fdinfo-mntid-strict` | `fdinfo::fdinfo_mnt_id_text` | `fdinfo_matches_strict_and_pins_the_trim_delta:oracle::fd_mount_id_text:fdinfofs::fdinfo_mnt_id_text` | IN | fdinfo-mntid-strict \| fdinfo::fdinfo_mnt_id_text |
-| `crates/manifest/src/identity.rs:225` | `mapping_file_key_in_mountinfo` | `exact:fd_mount_id` | `fdinfo::fdinfo_mnt_id_text` | `fdinfo_matches_strict_and_pins_the_trim_delta:oracle::fd_mount_id_text:fdinfofs::fdinfo_mnt_id_text` | IN | trim call; strict target agrees on kernel text (delta D2) |
+| `crates/manifest/src/identity.rs:208` | `fd_mount_id` | `exact:fdinfo-mntid-strict` | `fdinfo::fdinfo_mnt_id_text` | `fdinfo_matches_strict_and_pins_the_trim_delta:oracle::fd_mount_id_text:fdinfofs::fdinfo_mnt_id_text` | IN | fdinfo-mntid-strict \| fdinfo::fdinfo_mnt_id_text |
+| `crates/manifest/src/identity.rs:226` | `mapping_file_key_in_mountinfo` | `exact:fd_mount_id` | `fdinfo::fdinfo_mnt_id_text` | `fdinfo_matches_strict_and_pins_the_trim_delta:oracle::fd_mount_id_text:fdinfofs::fdinfo_mnt_id_text` | IN | trim call; strict target agrees on kernel text (delta D2) |
 | `crates/shared/scopekit-cgroup/oracle/src/mem_area.rs:313` | `run_retained` | `exact:cgroup-0sep` | cgroup oracle fixture synthetic cgroup text (stays in oracle harness) | - | OUT | cgroup-0sep \| oracle fixture write |
 | `src/app_hint.rs:574` | `cgroup_hint` | `exact:cgroup-0sep` | `cgroup::cgroup_v2_path` | `cgroup_bounded_shape_matches_and_agrees_unbounded_when_small:oracle::cgroup_v2_line:cgroupfs::cgroup_v2_path` | IN | first `0::` line, verbatim |
 | `src/app_hint.rs:762` | `read_cgroup_text` | `exact:read_cgroup_text` | `cgroup::read_cgroup_text` | - | IN | `take(65536)` bounded text; restructured pid-based to reader-based |
@@ -762,16 +758,14 @@ owning lane with a reason.
 | `crates/discover/src/main.rs:625` | `write_private_atomically_with` | `call:libc-renameat:unknown` | product discover-private atomic rename (mutation, never a read) | - | OUT |  |
 | `crates/discover/src/main.rs:640` | `write_private_atomically_with` | `call:libc-unlinkat:unknown` | product discover-private temp cleanup (mutation, never a read) | - | OUT |  |
 | `crates/manifest/src/elf_rawscan.rs:140` | `raw_scan_facts_from_bytes_with_names` | `call:opaque:unknown` | product ELF metadata template over parsed bytes | - | OUT | macro_rules template; `metadata` is an in-memory binding, never fs::metadata (opaque, judged by reading the template) |
-| `crates/manifest/src/identity.rs:103` | `identify` | `call:open_object:unknown` | product object open via staying wrapper | - | OUT |  |
-| `crates/manifest/src/identity.rs:169` | `open_object` | `call:open_object_errno:unknown` | product manifest object open via staying wrapper | - | OUT | inner call of staying wrapper open_object |
-| `crates/manifest/src/identity.rs:176` | `open_object_errno` | `call:open_regular_errno:unknown` | product manifest object open via staying wrapper | - | OUT | inner call of staying delegator open_object_errno |
-| `crates/manifest/src/identity.rs:189` | `mapping_file_key` | `call:read_to_string:literal` | `mountinfo::read_mountinfo` | - | IN | mountinfo text read switches to the bounded crate reader; custom mapping-key parse stays |
-| `crates/manifest/src/identity.rs:203` | `fd_mount_id` | `call:read_to_string:literal` | product fdinfo text read stays; strict parse switches (exact row) | - | OUT |  |
-| `crates/manifest/src/identity.rs:268` | `open_regular` | `call:open_regular_errno:unknown` | product manifest object open via staying wrapper | - | OUT | inner call of staying delegator open_regular |
-| `crates/manifest/src/identity.rs:278` | `open_regular_errno` | `call:open:unknown` | product plain path open inside staying wrapper open_regular_errno | - | OUT |  |
-| `crates/manifest/src/identity.rs:287` | `open_regular_errno` | `call:is_file:unknown` | heldfile regularity check inside heldfile-lane opener (pure FileType predicate, no I/O) | - | OUT |  |
-| `crates/manifest/src/identity.rs:296` | `open_regular_errno` | `call:open:literal` | heldfile pinned-fd reopen is heldfile-lane mechanism | - | OUT |  |
-| `crates/manifest/src/identity.rs:591` | `inspect_file_with_reader_bounded` | `call:is_file:unknown` | product object regularity gate (pure FileType predicate on held metadata, no I/O) | - | OUT |  |
+| `crates/manifest/src/identity.rs:101` | `identify` | `call:open_object:unknown` | product object open via staying wrapper | - | OUT |  |
+| `crates/manifest/src/identity.rs:171` | `open_object` | `call:open_object:unknown` | product manifest object open via heldfile forward | - | OUT | forward to scopekit_heldfile::open_object |
+| `crates/manifest/src/identity.rs:179` | `open_object_errno` | `call:open_object:unknown` | product manifest object open via heldfile forward | - | OUT | forward to scopekit_heldfile::open_object; errno kept |
+| `crates/manifest/src/identity.rs:190` | `mapping_file_key` | `call:read_to_string:literal` | `mountinfo::read_mountinfo` | - | IN | mountinfo text read switches to the bounded crate reader; custom mapping-key parse stays |
+| `crates/manifest/src/identity.rs:204` | `fd_mount_id` | `call:read_to_string:literal` | product fdinfo text read stays; strict parse switches (exact row) | - | OUT |  |
+| `crates/manifest/src/identity.rs:270` | `open_regular` | `call:open_regular:unknown` | product manifest object open via heldfile forward | - | OUT | forward to scopekit_heldfile::open_regular |
+| `crates/manifest/src/identity.rs:278` | `open_regular_errno` | `call:open_regular:unknown` | product manifest regular open via heldfile forward | - | OUT | forward to scopekit_heldfile::open_regular; errno kept |
+| `crates/manifest/src/identity.rs:572` | `inspect_file_with_reader_bounded` | `call:is_file:unknown` | product object regularity gate (pure FileType predicate on held metadata, no I/O) | - | OUT |  |
 | `crates/manifest/src/identity/mapping.rs:26` | `fd_fstatfs_type` | `call:libc-fstatfs:unknown` | identity overlay fstype check; identity lane | - | OUT | fail-closed overlay question via the held fd |
 | `crates/manifest/src/identity/mapping.rs:73` | `kernel_maps_key_for` | `call:libc-sysconf:unknown` | identity system configuration query, no file contact; identity lane | - | OUT |  |
 | `crates/manifest/src/identity/mapping.rs:78` | `kernel_maps_key_for` | `call:libc-mmap:unknown` | identity maps-key file mapping (MAP_PRIVATE off held fd); identity lane | - | OUT |  |
@@ -1064,7 +1058,7 @@ owning lane with a reason.
 | `src/discovery/engine/loader_arm.rs:1480` | `loader_arm_scan_authority` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
 | `src/discovery/engine/loader_arm.rs:2357` | `arm_loader_for_view` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
 | `src/discovery/engine/loader_arm.rs:3498` | `active_loader_hook_count` | `call:unresolved:unknown` | product retained-executable snapshot reads | - | OUT | glob-imported FileSnapshot::read root (unresolved, rowed fail-closed); executable bytes, never /proc |
-| `src/discovery/engine/owned_watch.rs:851` | `owned_watch_member_image` | `call:metadata:proc_root` | product exe metadata stays (watch verdict; custom) | - | OUT |  |
+| `src/discovery/engine/owned_watch.rs:873` | `owned_watch_member_image` | `call:metadata:proc_root` | product exe metadata stays (watch verdict; custom) | - | OUT |  |
 | `src/discovery/engine/refresh.rs:241` | `waiter_proof` | `call:exists:proc_root` | product refresh-retry reachability probe stays (scheduler liveness, not identity) | - | OUT |  |
 | `src/discovery/engine/resume_arm.rs:123` | `live_exe_identity` | `call:File-open:literal` | product exe identity for deferred-arm resume validation stays (fails closed on any error) | - | OUT |  |
 | `src/discovery/engine/retire.rs:292` | `file_coverage_retire` | `call:open:unknown` | product coverage opens (non-fs) | - | OUT |  |
@@ -1700,14 +1694,13 @@ owning lane with a reason.
 | `crates/manifest/src/elf_snapshot.rs:327` | `read_bounded` | `call:read_retained:wrapper` | elf bounded-retention entry over the held file; elf lane composition stays | - | OUT | ElfSnapshot retained-bytes entry, not the process read_retained wrapper |
 | `crates/manifest/src/elf_snapshot.rs:344` | `read_retained` | `call:is_file:unknown` | elf retained-read regularity gate (pure FileType predicate on held metadata, no I/O) | - | OUT |  |
 | `crates/manifest/src/elf_tables.rs:923` | `entry_file_offset` | `call:read_retained:wrapper` | elf entry-offset snapshot over the held file; elf lane composition stays | - | OUT |  |
-| `crates/manifest/src/identity.rs:968` | `read_object_bytes_capped_inner` | `call:is_file:unknown` | product object regularity gate (pure FileType predicate on held metadata, no I/O) | - | OUT |  |
-| `crates/manifest/src/identity.rs:1103` | `read_object_bytes_with_inner` | `call:is_file:unknown` | product object regularity gate (pure FileType predicate on held metadata, no I/O) | - | OUT |  |
+| `crates/manifest/src/identity.rs:938` | `read_object_bytes_capped_inner` | `call:is_file:unknown` | product object regularity gate (pure FileType predicate on held metadata, no I/O) | - | OUT |  |
 | `crates/manifest/src/ranged.rs:323` | `open` | `call:is_file:unknown` | elf ranged-open regularity gate (pure FileType predicate on held metadata, no I/O) | - | OUT |  |
 | `crates/shared/scopekit-heldfile/src/open.rs:103` | `open_regular` | `call:open:unknown` | heldfile pinned open of the caller path; heldfile lane | - | OUT | beside-port opener body (O_PATH pin) |
 | `crates/shared/scopekit-heldfile/src/open.rs:112` | `open_regular` | `call:is_file:unknown` | heldfile regularity check inside heldfile-lane opener (pure FileType predicate, no I/O) | - | OUT |  |
 | `crates/shared/scopekit-heldfile/src/open.rs:130` | `reopen_pinned` | `call:open:literal` | heldfile reopen of the pinned inode via /proc/self/fd; heldfile lane | - | OUT |  |
 | `crates/shared/scopekit-heldfile/src/open.rs:138` | `open_object` | `call:open_regular:unknown` | heldfile object open delegating to its regular open; heldfile lane | - | OUT |  |
-| `crates/shared/scopekit-heldfile/src/read.rs:174` | `read_object_bytes_with_inner` | `call:is_file:unknown` | heldfile regularity gate (pure FileType predicate on held metadata, no I/O) | - | OUT |  |
+| `crates/shared/scopekit-heldfile/src/read.rs:176` | `read_object_bytes_with_inner` | `call:is_file:unknown` | heldfile regularity gate (pure FileType predicate on held metadata, no I/O) | - | OUT |  |
 | `crates/shared/scopekit-heldfile/src/rooted.rs:324` | `pin_rooted_regular` | `call:libc-syscall-openat2:unknown` | heldfile rooted pin openat2 under the held root; heldfile lane | - | OUT |  |
 | `crates/shared/scopekit-heldfile/src/rooted.rs:351` | `pin_rooted_regular` | `call:is_file:unknown` | heldfile regularity check of the rooted pin (pure FileType predicate, no I/O) | - | OUT |  |
 | `crates/shared/scopekit-heldfile/src/rooted.rs:416` | `open_host_regular` | `call:libc-syscall-openat2:unknown` | heldfile host openat2 under the observer root; heldfile lane | - | OUT |  |
@@ -1762,8 +1755,8 @@ owning lane with a reason.
 | `crates/shared/scopekit-elf/src/owner/elf_snapshot.rs:329` | `read_bounded` | `call:read_retained:wrapper` | elf bounded-retention entry over the held file (vendored byte-equal copy of the manifest owner (scopekit-elf src/owner, VENDORED.toml); elf lane) | - | OUT | ElfSnapshot retained-bytes entry, not the process read_retained wrapper |
 | `crates/shared/scopekit-elf/src/owner/elf_snapshot.rs:346` | `read_retained` | `call:is_file:unknown` | elf retained-read regularity gate, pure FileType predicate on held metadata (vendored byte-equal copy of the manifest owner (scopekit-elf src/owner, VENDORED.toml); elf lane) | - | OUT |  |
 | `crates/shared/scopekit-elf/src/owner/elf_tables.rs:925` | `entry_file_offset` | `call:read_retained:wrapper` | elf entry-offset snapshot over the held file (vendored byte-equal copy of the manifest owner (scopekit-elf src/owner, VENDORED.toml); elf lane) | - | OUT |  |
-| `crates/shared/scopekit-elf/src/owner/identity.rs:127` | `read_object_bytes_capped_inner` | `call:is_file:unknown` | elf object regularity gate, pure FileType predicate on held metadata (vendored byte-equal copy of the manifest owner (scopekit-elf src/owner, VENDORED.toml); elf lane) | - | OUT |  |
-| `crates/shared/scopekit-elf/src/owner/identity.rs:234` | `read_object_bytes_with_inner` | `call:is_file:unknown` | elf object regularity gate, pure FileType predicate on held metadata (vendored byte-equal copy of the manifest owner (scopekit-elf src/owner, VENDORED.toml); elf lane) | - | OUT |  |
+| `crates/shared/scopekit-elf/src/owner/identity.rs:219` | `read_object_bytes_capped_inner` | `call:is_file:unknown` | elf object regularity gate, pure FileType predicate on held metadata (vendored byte-equal copy of the manifest owner (scopekit-elf src/owner, VENDORED.toml); elf lane) | - | OUT |  |
+| `crates/shared/scopekit-elf/src/owner/identity.rs:74` | `read_object_bytes_with_inner` | `call:is_file:unknown` | elf object regularity gate, pure FileType predicate on held metadata (vendored byte-equal copy of the manifest owner (scopekit-elf src/owner, VENDORED.toml); elf lane) | - | OUT |  |
 | `crates/shared/scopekit-elf/src/owner/ranged.rs:325` | `open` | `call:is_file:unknown` | elf ranged-open regularity gate, pure FileType predicate on held metadata (vendored byte-equal copy of the manifest owner (scopekit-elf src/owner, VENDORED.toml); elf lane) | - | OUT |  |
 ## 10. What the crate API covers (for the switch-over)
 

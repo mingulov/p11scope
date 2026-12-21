@@ -303,7 +303,6 @@ DISP_RE = re.compile(r"^(PORTED|SERVED|SHAPE|STAYS|OUT|NOT)\b")
 TEST_FILE_RE = re.compile(r"(^|/)(tests\.rs|[^/]*(_tests|_cells|fixture)[^/]*\.rs$)|(^|/)tests/")
 
 GLOB_ALLOWLIST = {
-    "crates/bpf-multi/src/lib.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
     "crates/devtools/movecheck/src/collect.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
     "crates/devtools/movecheck/src/fmtnorm.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),
     "crates/devtools/movecheck/src/git.rs": ("NOBARE: plain+self-glob; no bare conversion token", ("use super::*",)),

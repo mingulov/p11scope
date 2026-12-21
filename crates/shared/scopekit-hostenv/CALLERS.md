@@ -87,12 +87,6 @@ code in nine serving shapes only, each pinned by a differential test:
 <!-- generated:begin -->
 | Site | Call | Battery labels | Class | Notes |
 |------|------|---------------|-------|-------|
-| `crates/bpf-multi/src/lib.rs:297` | fn is_exhaustion_err(e: &io::Error) -> bool { | fd-is-exhaustion-multi | prod | SERVED (use site calls the crate at switch-over; helper deletes, killing the sync comment) |
-| `crates/bpf-multi/src/lib.rs:299` | .is_some_and(\|errno\| errno == libc::EMFILE \|\| errno == libc::ENFILE) | fd-emfile,fd-enfile | prod | SERVED (use site calls the crate at switch-over; helper deletes, killing the sync comment) |
-| `crates/bpf-multi/src/lib.rs:444` | Err(error) if is_exhaustion_err(&error) => { | fd-is-exhaustion-multi | prod | SERVED (use site calls the crate at switch-over; helper deletes, killing the sync comment) |
-| `crates/bpf-multi/src/lib.rs:842` | for errno in [0, libc::EINVAL, libc::EPERM, libc::EACCES, libc::EMFILE] { | fd-emfile | test |  |
-| `crates/bpf-multi/src/lib.rs:962` | Err::<Vec<(u64, u64)>, _>(os_error(libc::EMFILE)) | fd-emfile | test |  |
-| `crates/bpf-multi/src/lib.rs:1004` | return Err(os_error(libc::EMFILE)); | fd-emfile | test |  |
 | `crates/discover/src/isolation.rs:1779` | fn prlimit64_on_other_pids_evaluates_to_eacces() { | rlimit-prlimit | test |  |
 | `crates/discover/src/isolation.rs:1787` | libc::SYS_prlimit64 as u32, | rlimit-prlimit | test |  |
 | `crates/discover/src/main.rs:25` | fn active_caps() -> u64 { | cap-active | prod | STAYS (drop-verification policy: 4-set OR + fail-open differs from the observer's effective-set read) |
@@ -290,8 +284,8 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/attach/inventory/capture/privileged_tests.rs:1622` | super::super::activation::with_info_open_fault("EMFILE at ring duplicate", \|\| { | fd-emfile | test |  |
 | `src/attach/inventory/capture/tests.rs:190` | anyhow::Error::new(std::io::Error::from_raw_os_error(libc::EMFILE)) | fd-emfile | test |  |
 | `src/attach/inventory/capture/tests.rs:196` | anyhow::Error::new(std::io::Error::from_raw_os_error(libc::EMFILE)) | fd-emfile | test |  |
-| `src/attach/inventory/capture/tests.rs:344` | libc::EMFILE, | fd-emfile | test |  |
-| `src/attach/inventory/capture/tests.rs:402` | libc::EMFILE, | fd-emfile | test |  |
+| `src/attach/inventory/capture/tests.rs:344` | std::io::Error::from_raw_os_error(libc::EMFILE), | fd-emfile | test |  |
+| `src/attach/inventory/capture/tests.rs:402` | std::io::Error::from_raw_os_error(libc::EMFILE), | fd-emfile | test |  |
 | `src/attach/inventory/capture/tests.rs:1578` | assert!(receipt.fd_exhausted); | fd-exhausted-flag | test |  |
 | `src/attach/inventory/capture/tests.rs:1585` | "the window stopped at EMFILE" | fd-emfile | test |  |
 | `src/attach/inventory/capture/tests.rs:1589` | assert!(!retry.fd_exhausted && retry.failed.is_empty(), "{retry:?}"); | fd-exhausted-flag | test |  |

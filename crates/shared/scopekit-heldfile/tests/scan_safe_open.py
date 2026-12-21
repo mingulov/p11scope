@@ -633,7 +633,7 @@ def self_test():
     live_roots, live_explicit = _cargo_test_seed_sets()
     custody_rel = ("src/semantic_capture/tests/custody_chain_tests/"
                    "semantic_validation.rs")
-    want_roots = {"", "crates/bpf-multi", "crates/devtools/call-extract",
+    want_roots = {"", "crates/devtools/call-extract",
                   "crates/devtools/cutscan", "crates/devtools/movecheck",
                   "crates/devtools/regroup", "crates/devtools/split-tool",
                   "crates/discover",
@@ -670,7 +670,6 @@ def self_test():
         "crates/ebpf/src/main.rs"}
     want_live_prod_roots = {
         "src/lib.rs", "src/main.rs",
-        "crates/bpf-multi/src/lib.rs",
         "crates/devtools/call-extract/src/lib.rs",
         "crates/devtools/call-extract/src/main.rs",
         "crates/devtools/cutscan/src/lib.rs",

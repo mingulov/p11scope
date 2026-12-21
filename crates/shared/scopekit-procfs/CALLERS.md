@@ -688,17 +688,6 @@ owning lane with a reason.
 | Site | Symbol | Kind | Target-or-owner | Test-or-dash | IN-or-OUT | Notes |
 |------|--------|------|---------------|------------|---------|-------|
 
-| `crates/bpf-multi/src/lib.rs:91` | `bpf` | `call:libc-syscall-bpf:unknown` | ebpf raw bpf() wrapper over runtime command | - | OUT |  |
-| `crates/bpf-multi/src/lib.rs:567` | `own_function_offset` | `call:read_to_string:literal` | uprobe-multi own-maps scan for uprobe attach offset | - | OUT |  |
-| `crates/bpf-multi/src/lib.rs:568` | `own_function_offset` | `call:read_link:literal` | uprobe-multi own-exe link for uprobe attach | - | OUT |  |
-| `crates/bpf-multi/src/lib.rs:706` | `probe_pid_filter_with` | `call:libc-fork:unknown` | ebpf process spawn, no file contact | - | OUT |  |
-| `crates/bpf-multi/src/lib.rs:716` | `probe_pid_filter_with` | `call:libc-write:unknown` | product probe report write to held fd | - | OUT |  |
-| `crates/bpf-multi/src/lib.rs:717` | `probe_pid_filter_with` | `call:libc-_exit:unknown` | ebpf process termination, no file contact | - | OUT |  |
-| `crates/bpf-multi/src/lib.rs:725` | `probe_pid_filter_with` | `call:libc-waitpid:unknown` | ebpf child reap by pid, no file contact | - | OUT |  |
-| `crates/bpf-multi/src/lib.rs:742` | `probe_pid_filter_with` | `call:libc-WEXITSTATUS:unknown` | ebpf wait-status decode, no syscall | - | OUT |  |
-| `crates/bpf-multi/src/lib.rs:742` | `probe_pid_filter_with` | `call:libc-WIFEXITED:unknown` | ebpf wait-status decode, no syscall | - | OUT |  |
-| `crates/bpf-multi/src/lib.rs:759` | `cloexec_pipe` | `call:libc-pipe2:unknown` | ebpf pipe fd plumbing, no path operand | - | OUT |  |
-| `crates/bpf-multi/src/lib.rs:772` | `read_handshake` | `call:libc-read:unknown` | ebpf handshake-pipe byte read on held fd | - | OUT |  |
 | `crates/discover/src/discover.rs:63` | `sibling_is_usable` | `call:symlink_metadata:unknown` | product discover sandbox path handling | - | OUT |  |
 | `crates/discover/src/discover.rs:66` | `sibling_is_usable` | `call:is_file:unknown` | product discover sandbox path handling; pure Metadata predicate on the symlink_metadata above (no I/O) | - | OUT |  |
 | `crates/discover/src/discover.rs:75` | `sibling_is_usable` | `call:canonicalize:unknown` | product discover sandbox path handling | - | OUT |  |
@@ -1740,9 +1729,9 @@ owning lane with a reason.
 | `crates/shared/scopekit-identity/src/file/probe.rs:274` | `read_self_maps_key_for_reader` | `exact:parse_probed_maps_line` | `maps_read::read_self_maps_key_for_reader` | - | IN | private probe-line parse; consolidated into the reader core |
 | `crates/shared/scopekit-identity/src/file/probe.rs:364` | `fstatfs_failed` | `call:libc-fstatfs:unknown` | identity btrfs fstype check; identity lane (crate copy) | - | OUT |  |
 | `crates/shared/scopekit-identity/src/file/probe.rs:440` | `parse_probed_maps_line` | `exact:parse_probed_maps_line` | `maps_read::read_self_maps_key_for_reader` | - | IN | lenient probe line parse + addr containment |
-| `crates/shared/scopekit-uprobe-multi/src/lib.rs:91` | `bpf` | `call:libc-syscall-bpf:unknown` | uprobe-multi BPF syscall dispatch (bpf-multi mirror copy); uprobe lane | - | OUT |  |
-| `crates/shared/scopekit-uprobe-multi/src/lib.rs:567` | `own_function_offset` | `call:read_to_string:literal` | uprobe-multi own-maps probe over its literal maps path; uprobe lane (bpf-multi mirror) | - | OUT |  |
-| `crates/shared/scopekit-uprobe-multi/src/lib.rs:568` | `own_function_offset` | `call:read_link:literal` | uprobe-multi own-exe probe over its literal exe link; uprobe lane (bpf-multi mirror) | - | OUT |  |
+| `crates/shared/scopekit-uprobe-multi/src/lib.rs:91` | `bpf` | `call:libc-syscall-bpf:unknown` | uprobe-multi BPF syscall dispatch; uprobe lane | - | OUT |  |
+| `crates/shared/scopekit-uprobe-multi/src/lib.rs:567` | `own_function_offset` | `call:read_to_string:literal` | uprobe-multi own-maps probe over its literal maps path; uprobe lane | - | OUT |  |
+| `crates/shared/scopekit-uprobe-multi/src/lib.rs:568` | `own_function_offset` | `call:read_link:literal` | uprobe-multi own-exe probe over its literal exe link; uprobe lane | - | OUT |  |
 | `crates/shared/scopekit-uprobe-multi/src/lib.rs:706` | `probe_pid_filter_with` | `call:libc-fork:unknown` | uprobe-multi probe child fork; no file contact, uprobe lane | - | OUT |  |
 | `crates/shared/scopekit-uprobe-multi/src/lib.rs:716` | `probe_pid_filter_with` | `call:libc-write:unknown` | uprobe-multi probe handshake write to its pipe; uprobe lane | - | OUT |  |
 | `crates/shared/scopekit-uprobe-multi/src/lib.rs:717` | `probe_pid_filter_with` | `call:libc-_exit:unknown` | uprobe-multi probe child exit; no file contact, uprobe lane | - | OUT |  |

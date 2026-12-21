@@ -61,7 +61,11 @@ Edges: Rust execution windows (`run_ok`, `run_native_python_suite`,
 `run_group`, `Command::new` chains, plus `let`/`const` indirection
 for suite paths) to script literals; Python constant program paths
 (`subprocess` first arguments, instance `sh`/`python3` wrappers) to
-scripts; shell `sh`/`bash`/`.`/`source`/`python3` constants to
+scripts, plus same-file runner forwarding (`self.command([...])`
+list literals treated as argv, with the env keyword mapped through
+the runner's parameter) and dynamic-argv constant suffixes through
+path-building calls (`str`/`fspath`/`joinpath`/`os.path.join`/
+`Path`); shell `sh`/`bash`/`.`/`source`/`python3` constants to
 scripts. Imports (`import`, `from`-imports, `runpy.run_path`,
 `importlib` file loads) form a separate graph for the scrubbed-env
 transitive check: suites launched with a cleared environment must
@@ -244,9 +248,170 @@ class PyScope(ast.NodeVisitor):
         self._seed_env_names(self.tree, [])
         self.module_env_names = {
             name for (_, name) in self.env_candidates}
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.ImportFrom) \
+                    and node.module == "subprocess":
+                for alias in node.names:
+                    self.subprocess_names.add(alias.asname or alias.name)
+        self.runners = self._collect_runners()
 
     def scope(self):
         return ".".join(self.stack) if self.stack else "<module>"
+
+    def _is_argv_spawn_call(self, node):
+        """visit_Call's spawn predicate minus `os.system`.
+
+        `system` takes shell text, not argv, so it never makes a
+        runner (its helper row still covers the spawn itself).
+        """
+        dotted, attr = self.call_name(node)
+        base = dotted.split(".")[0] if dotted else ""
+        spawned = (
+            (base == "subprocess" and attr in PY_SPAWN_FUNCS)
+            or (dotted in self.subprocess_names)
+            or (base == "os" and attr in PY_SPAWN_FUNCS)
+            or (base in ("asyncio",) and attr in PY_ASYNC_ENV_FUNCS)
+        )
+        return spawned and attr != "system"
+
+    def _collect_runners(self):
+        """name -> runner record for same-file argv forwarders.
+
+        A runner is a function whose first data parameter flows
+        straight into a subprocess argv (positional, `*args`, or
+        the `args=` keyword). The record is (argv_param, env_kind,
+        env_detail, env_pos, had_self): env_kind `param` maps the
+        call site's keyword/positional argument, `none` inherits,
+        and a hardcoded env rides as `const` (shown, read it in the
+        runner). Name-keyed: identical shapes merge, anything else
+        with the same name drops the record (a wrong env map
+        misleads; the helper rows still cover the spawn). Runners
+        with several distinct env shapes stay unrecorded likewise.
+        """
+        runners = {}
+        for node in ast.walk(self.tree):
+            if not isinstance(node, (ast.FunctionDef,
+                                      ast.AsyncFunctionDef)):
+                continue
+            all_pos = [arg.arg for arg in
+                       list(node.args.posonlyargs) + list(node.args.args)]
+            params = list(all_pos)
+            had_self = bool(params and params[0] in ("self", "cls"))
+            if had_self:
+                params = params[1:]
+            if not params:
+                continue
+            argv_param = params[0]
+            kwonly = {arg.arg for arg in node.args.kwonlyargs}
+            specs = []
+            for sub in ast.walk(node):
+                if not isinstance(sub, ast.Call) \
+                        or not self._is_argv_spawn_call(sub):
+                    continue
+                forwarded = False
+                if sub.args:
+                    first = sub.args[0]
+                    if isinstance(first, ast.Name) \
+                            and first.id == argv_param:
+                        forwarded = True
+                    elif isinstance(first, ast.Starred) \
+                            and isinstance(first.value, ast.Name) \
+                            and first.value.id == argv_param:
+                        forwarded = True
+                if not forwarded:
+                    for word in sub.keywords:
+                        if word.arg == "args" \
+                                and isinstance(word.value, ast.Name) \
+                                and word.value.id == argv_param:
+                            forwarded = True
+                if not forwarded:
+                    continue
+                env_key = self.kwarg(sub, "env")
+                if env_key is None:
+                    specs.append(("none", None, None))
+                elif isinstance(env_key, ast.Name):
+                    if env_key.id in kwonly:
+                        pos = None
+                    elif env_key.id in all_pos:
+                        pos = all_pos.index(env_key.id)
+                    else:
+                        pos = None
+                    specs.append(("param", env_key.id, pos))
+                else:
+                    specs.append(("const", env_key, None))
+            if not specs:
+                continue
+            kinds = {spec[0] for spec in specs}
+            if len(specs) != 1 and (
+                    kinds != {"param"}
+                    or len({spec[1] for spec in specs}) != 1):
+                # Several distinct env shapes: leave the runner
+                # unrecorded (documented boundary above).
+                continue
+            if len(specs) == 1:
+                spec = specs[0]
+            else:
+                spec = ("param", specs[0][1], specs[0][2])
+            record = (argv_param,) + spec + (had_self,)
+            if node.name in runners and runners[node.name] != record:
+                # Same name, different shapes: drop both (a wrong
+                # env map misleads; the helper rows still cover).
+                del runners[node.name]
+            else:
+                runners.setdefault(node.name, record)
+        return runners
+
+    def _runner_env(self, node, name, bound):
+        """The env expression for a runner call site (None inherits)."""
+        _, kind, detail, pos, had_self = self.runners[name]
+        if kind == "const":
+            return detail
+        if kind == "none":
+            return None
+        shift = 1 if bound and had_self else 0
+        if pos is not None:
+            at = pos - shift
+            if 0 <= at < len(node.args):
+                return node.args[at]
+        return self.kwarg(node, detail)
+
+    def _const_edged(self, const):
+        """Whether a `const` piece reaches a reviewable target.
+
+        Mirrors the collect-side resolution exactly (same
+        arguments): a real file or an ambiguity pin counts, while
+        unresolving, generated and skipped pieces leave the call
+        to row.
+        """
+        target = resolve_script_edge(const, self.rel)
+        return target is not None \
+            and not target.startswith(("GENERATED:", "SKIP:"))
+
+    def _runner_call(self, node):
+        """(argv_list, env_expr) for a same-file runner call.
+
+        Matches `self.NAME`/`cls.NAME`/bare `NAME` with a list
+        first argument; anything else (dynamic argv, `Class.NAME`,
+        foreign receivers) stays silent here and stays covered by
+        the runner's own helper rows.
+        """
+        if not node.args:
+            return None
+        func = node.func
+        name = None
+        bound = False
+        if isinstance(func, ast.Attribute) \
+                and isinstance(func.value, ast.Name) \
+                and func.value.id in ("self", "cls"):
+            name, bound = func.attr, True
+        elif isinstance(func, ast.Name):
+            name = func.id
+        if name is None or name not in self.runners:
+            return None
+        first = node.args[0]
+        if not isinstance(first, (ast.List, ast.Tuple)):
+            return None
+        return first, self._runner_env(node, name, bound)
 
     def add(self, node, construct, program="-", env="-", scope=None):
         self.sites.append({
@@ -321,8 +486,12 @@ class PyScope(ast.NodeVisitor):
         elif override:
             self.add(node, "py-env-llvm", program)
 
-    def _argv_wrapper_row(self, node, argv):
-        """Rows for wrapper-headed argv (`sudo`, runners, `env`)."""
+    def _argv_wrapper_row(self, node, argv, env):
+        """Rows for wrapper-headed argv (`sudo`, runners, `env`).
+
+        `env` is the environment expression (None inherits); the
+        caller maps it through runner parameters when forwarded.
+        """
         words = []
         for elt in argv:
             word = self._argv0_word(elt)
@@ -366,7 +535,7 @@ class PyScope(ast.NodeVisitor):
                 continue
             if word == "\x00":
                 self.add(node, "run-dynamic", self.seg(argv[pos]),
-                         self.env_use(self.kwarg(node, "env")))
+                         self.env_use(env))
             return
 
     def _emit_sh_text(self, node, text, func):
@@ -387,17 +556,18 @@ class PyScope(ast.NodeVisitor):
         for target in file_edges:
             self.edges.append(("path", target))
 
-    def _sh_c_body(self, node, arg):
+    def _sh_c_body(self, node, arg, env):
         """An `sh -c` body is shell code: classify it as such.
 
         Same machinery as shell sources (sudo/env/scrub rows, script
         edges, LLVM-stripping checks), scoped `:sh-c`; body-local
         $SUDO vars only (inherited shell vars don't cross `sh -c`).
+        `env` threads through from the (possibly runner-mapped) call.
         """
         text = self.resolve_body_text(arg)
         if text is None:
             self.add(node, "run-dynamic", self.seg(arg),
-                     self.env_use(self.kwarg(node, "env")))
+                     self.env_use(env))
             return
         if text.endswith((".py", ".sh")) and not re.search(r"\s", text):
             # A bare script body (`sh -c "x.sh"`) executes that
@@ -675,6 +845,33 @@ class PyScope(ast.NodeVisitor):
         elif isinstance(node, ast.BinOp):
             yield from self.const_strs(node.left)
             yield from self.const_strs(node.right)
+        elif isinstance(node, ast.Call):
+            # Path-building calls hide constant pieces the way joins
+            # do (`str(root / "s/x.sh")` still names x.sh): see
+            # through them so dynamic-argv suffixes edge. Only the
+            # path operands count (`str(x, "utf-8")` decodes x; the
+            # encoding name is not a path piece).
+            func = node.func
+            if isinstance(func, ast.Name) and func.id == "Path" \
+                    and node.args and not node.keywords:
+                for arg in node.args:
+                    yield from self.const_strs(arg)
+            elif isinstance(func, ast.Name) \
+                    and func.id in ("str", "fspath") and node.args:
+                yield from self.const_strs(node.args[0])
+            else:
+                dotted, attr = self.call_name(node)
+                if dotted in ("os.fspath", "os.path.join",
+                              "path.join") \
+                        and node.args and not node.keywords:
+                    for arg in node.args:
+                        yield from self.const_strs(arg)
+                elif attr == "joinpath" \
+                        and isinstance(func, ast.Attribute) \
+                        and node.args and not node.keywords:
+                    yield from self.const_strs(func.value)
+                    for arg in node.args:
+                        yield from self.const_strs(arg)
 
     def first_arg_str(self, node):
         """A constant program path from the first positional argument."""
@@ -1022,6 +1219,196 @@ class PyScope(ast.NodeVisitor):
                 return word.value
         return None
 
+    def _process_argv(self, node, argv, env):
+        """Wrapper rows, script edges and dynamic rows for one argv.
+
+        Shared by direct subprocess calls and same-file runner
+        forwarding (`self.command([...])`): `node` carries the call
+        for line numbers and the `shell` flag, `env` is the
+        environment expression (the call's `env=` keyword, mapped
+        through the runner's parameter, or None to inherit).
+        """
+        positions = []
+        if argv:
+            self._argv_wrapper_row(node, argv, env)
+            if self.is_interpreter(argv[0]):
+                # The interpreter itself never needs an edge
+                # (python/sh are not instrumented); the script
+                # past flags is the program position. A `-c` body
+                # is inline code, not a path: silent when it
+                # cannot spawn, pinned otherwise. A `-m` module
+                # resolves like an import. `env` chains unwrap
+                # one level (`env FOO=1 sh -c ...`).
+                saw_c = False
+                saw_m = False
+                shell_c = False
+                env_dash_i = False
+                env_unset_llvm = False
+                env_llvm_override = False
+                env_unset_pending = False
+                env_split_pending = False
+                python = self.is_python(argv[0])
+                shell = self.is_shell(argv[0])
+                head = self._argv0_word(argv[0])
+                head_env = head is not None \
+                    and os.path.basename(head) == "env"
+                for arg in argv[1:]:
+                    const = self.const_str(arg)
+                    if env_unset_pending:
+                        # The value word of `env -u VAR` (a
+                        # dynamic name may be LLVM).
+                        env_unset_pending = False
+                        if const is None or const == LLVM:
+                            env_unset_llvm = True
+                        continue
+                    if env_split_pending:
+                        # The value of `env -S`: a shell-quoted
+                        # command line; classify it as shell.
+                        env_split_pending = False
+                        value = self._argv0_word(arg)
+                        if value is None:
+                            self.add(
+                                node, "run-dynamic", self.seg(arg),
+                                self.env_use(env))
+                        else:
+                            self._emit_sh_text(node, value,
+                                               self.scope())
+                        continue
+                    if const is not None and (
+                            const.startswith("-")
+                            or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=",
+                                        const)):
+                        if python and const == "-c":
+                            saw_c = True
+                        elif python and const == "-m":
+                            saw_m = True
+                        elif shell and const == "-c":
+                            shell_c = True
+                        elif head_env and const == "-i":
+                            env_dash_i = True
+                        elif head_env and const == "-u":
+                            env_unset_pending = True
+                        elif head_env and const.startswith("-u") \
+                                and const[2:] == LLVM:
+                            env_unset_llvm = True
+                        elif head_env and const == "-S":
+                            env_split_pending = True
+                        elif head_env and const.startswith("-S") \
+                                and len(const) > 2:
+                            self._emit_sh_text(node, const[2:],
+                                               self.scope())
+                        elif head_env and const.startswith(
+                                LLVM + "="):
+                            env_llvm_override = True
+                        continue
+                    word = self._argv0_word(arg)
+                    if head_env and word is not None \
+                            and os.path.basename(word) in (
+                                "python3", "sh", "bash", "env"):
+                        self._flush_env_scrub(
+                            node, arg, env_dash_i, env_unset_llvm,
+                            env_llvm_override)
+                        env_dash_i = False
+                        env_unset_llvm = False
+                        env_llvm_override = False
+                        # `env` chains to the real interpreter
+                        # (possibly through another `env`).
+                        python = self.is_python(arg)
+                        shell = self.is_shell(arg)
+                        head_env = os.path.basename(word) == "env"
+                        continue
+                    if head_env and (env_dash_i or env_unset_llvm
+                                     or env_llvm_override):
+                        self._flush_env_scrub(
+                            node, arg, env_dash_i, env_unset_llvm,
+                            env_llvm_override)
+                    if saw_c:
+                        body = self.resolve_body_text(arg)
+                        if body is not None and not \
+                                CODE_SPAWN_RE.search(body):
+                            break
+                        self.add(node, "run-dynamic", self.seg(arg),
+                                 self.env_use(env))
+                        break
+                    if saw_m:
+                        module = self.resolve_body_text(arg)
+                        if module is not None and re.fullmatch(
+                                r"[A-Za-z_][A-Za-z0-9_.]*", module):
+                            self.imports.append((module, node.lineno))
+                        else:
+                            self.add(node, "run-dynamic", self.seg(arg),
+                                     self.env_use(env))
+                        break
+                    if shell_c:
+                        # A `-c` body is code, not a program
+                        # position: classify it, don't edge it.
+                        self._sh_c_body(node, arg, env)
+                        break
+                    positions.append(arg)
+                    break
+            else:
+                positions.append(argv[0])
+        shell_kw = self.kwarg(node, "shell")
+        shell_string = isinstance(shell_kw, ast.Constant) \
+            and shell_kw.value is True and node.args \
+            and not isinstance(node.args[0], (ast.List, ast.Tuple))
+        for arg in positions:
+            if shell_string and isinstance(arg, ast.Constant) \
+                    and isinstance(arg.value, str):
+                # `shell=True` with a command string: the string
+                # is shell code (it may hide sudo/env -i).
+                self._emit_sh_text(node, arg.value, self.scope())
+            # Direct literals stay `const` (silent when they name
+            # no script); only names/joins resolve to `path`.
+            resolved = None if isinstance(arg, ast.Constant) \
+                else self.eval_const_path(arg)
+            if resolved is not None:
+                self.edges.append(("path", resolved))
+                continue
+            if isinstance(arg, ast.Name):
+                # Local and const edges both (superset; a shadow
+                # must not drop the live target). No binding in
+                # scope: the call needs a reviewed row.
+                key = (self.scope(), arg.id)
+                if key in self.local_paths:
+                    self.edges.append(
+                        ("path", self.local_paths[key]))
+                if arg.id in self.const_paths:
+                    self.edges.append(
+                        ("path", self.const_paths[arg.id]))
+                if key not in self.local_paths \
+                        and arg.id not in self.const_paths:
+                    self.add(node, "run-dynamic", self.seg(arg),
+                             self.env_use(env))
+                continue
+            consts = [const for const in self.const_strs(arg)
+                      if const.endswith((".py", ".sh"))]
+            edged = False
+            for const in consts:
+                if re.search(r"\s", const):
+                    # A shell command line (`shell=True`):
+                    # program position inside it.
+                    words = const.split()
+                    head = os.path.basename(words[0]) \
+                        if words else ""
+                    if head in ("python3", "sh", "bash",
+                                "env"):
+                        rest = [word for word in words[1:]
+                                if not word.startswith("-")]
+                        if rest and rest[0].endswith(
+                                (".py", ".sh")):
+                            self.edges.append(("const", rest[0]))
+                            edged = edged or self._const_edged(rest[0])
+                    continue
+                self.edges.append(("const", const))
+                edged = edged or self._const_edged(const)
+            if not edged and not isinstance(arg, ast.Constant):
+                # No piece names a reviewable target (a generated
+                # or missing script): the row pins the call like
+                # any other computed program.
+                self.add(node, "run-dynamic", self.seg(arg),
+                         self.env_use(env))
+
     def visit_Call(self, node):
         dotted, attr = self.call_name(node)
         base = dotted.split(".")[0] if dotted else ""
@@ -1046,184 +1433,7 @@ class PyScope(ast.NodeVisitor):
                 argv = list(node.args[0].elts)
             elif node.args:
                 argv = [node.args[0]]
-            positions = []
-            if argv:
-                self._argv_wrapper_row(node, argv)
-                if self.is_interpreter(argv[0]):
-                    # The interpreter itself never needs an edge
-                    # (python/sh are not instrumented); the script
-                    # past flags is the program position. A `-c` body
-                    # is inline code, not a path: silent when it
-                    # cannot spawn, pinned otherwise. A `-m` module
-                    # resolves like an import. `env` chains unwrap
-                    # one level (`env FOO=1 sh -c ...`).
-                    saw_c = False
-                    saw_m = False
-                    shell_c = False
-                    env_dash_i = False
-                    env_unset_llvm = False
-                    env_llvm_override = False
-                    env_unset_pending = False
-                    env_split_pending = False
-                    python = self.is_python(argv[0])
-                    shell = self.is_shell(argv[0])
-                    head = self._argv0_word(argv[0])
-                    head_env = head is not None \
-                        and os.path.basename(head) == "env"
-                    for arg in argv[1:]:
-                        const = self.const_str(arg)
-                        if env_unset_pending:
-                            # The value word of `env -u VAR` (a
-                            # dynamic name may be LLVM).
-                            env_unset_pending = False
-                            if const is None or const == LLVM:
-                                env_unset_llvm = True
-                            continue
-                        if env_split_pending:
-                            # The value of `env -S`: a shell-quoted
-                            # command line; classify it as shell.
-                            env_split_pending = False
-                            value = self._argv0_word(arg)
-                            if value is None:
-                                self.add(
-                                    node, "run-dynamic", self.seg(arg),
-                                    self.env_use(self.kwarg(node, "env")))
-                            else:
-                                self._emit_sh_text(node, value,
-                                                   self.scope())
-                            continue
-                        if const is not None and (
-                                const.startswith("-")
-                                or re.match(r"^[A-Za-z_][A-Za-z0-9_]*=",
-                                            const)):
-                            if python and const == "-c":
-                                saw_c = True
-                            elif python and const == "-m":
-                                saw_m = True
-                            elif shell and const == "-c":
-                                shell_c = True
-                            elif head_env and const == "-i":
-                                env_dash_i = True
-                            elif head_env and const == "-u":
-                                env_unset_pending = True
-                            elif head_env and const.startswith("-u") \
-                                    and const[2:] == LLVM:
-                                env_unset_llvm = True
-                            elif head_env and const == "-S":
-                                env_split_pending = True
-                            elif head_env and const.startswith("-S") \
-                                    and len(const) > 2:
-                                self._emit_sh_text(node, const[2:],
-                                                   self.scope())
-                            elif head_env and const.startswith(
-                                    LLVM + "="):
-                                env_llvm_override = True
-                            continue
-                        word = self._argv0_word(arg)
-                        if head_env and word is not None \
-                                and os.path.basename(word) in (
-                                    "python3", "sh", "bash", "env"):
-                            self._flush_env_scrub(
-                                node, arg, env_dash_i, env_unset_llvm,
-                                env_llvm_override)
-                            env_dash_i = False
-                            env_unset_llvm = False
-                            env_llvm_override = False
-                            # `env` chains to the real interpreter
-                            # (possibly through another `env`).
-                            python = self.is_python(arg)
-                            shell = self.is_shell(arg)
-                            head_env = os.path.basename(word) == "env"
-                            continue
-                        if head_env and (env_dash_i or env_unset_llvm
-                                         or env_llvm_override):
-                            self._flush_env_scrub(
-                                node, arg, env_dash_i, env_unset_llvm,
-                                env_llvm_override)
-                        if saw_c:
-                            body = self.resolve_body_text(arg)
-                            if body is not None and not \
-                                    CODE_SPAWN_RE.search(body):
-                                break
-                            self.add(node, "run-dynamic", self.seg(arg),
-                                     self.env_use(self.kwarg(node, "env")))
-                            break
-                        if saw_m:
-                            module = self.resolve_body_text(arg)
-                            if module is not None and re.fullmatch(
-                                    r"[A-Za-z_][A-Za-z0-9_.]*", module):
-                                self.imports.append((module, node.lineno))
-                            else:
-                                self.add(node, "run-dynamic", self.seg(arg),
-                                         self.env_use(self.kwarg(node, "env")))
-                            break
-                        if shell_c:
-                            # A `-c` body is code, not a program
-                            # position: classify it, don't edge it.
-                            self._sh_c_body(node, arg)
-                            break
-                        positions.append(arg)
-                        break
-                else:
-                    positions.append(argv[0])
-            shell_kw = self.kwarg(node, "shell")
-            shell_string = isinstance(shell_kw, ast.Constant) \
-                and shell_kw.value is True and node.args \
-                and not isinstance(node.args[0], (ast.List, ast.Tuple))
-            for arg in positions:
-                if shell_string and isinstance(arg, ast.Constant) \
-                        and isinstance(arg.value, str):
-                    # `shell=True` with a command string: the string
-                    # is shell code (it may hide sudo/env -i).
-                    self._emit_sh_text(node, arg.value, self.scope())
-                # Direct literals stay `const` (silent when they name
-                # no script); only names/joins resolve to `path`.
-                resolved = None if isinstance(arg, ast.Constant) \
-                    else self.eval_const_path(arg)
-                if resolved is not None:
-                    self.edges.append(("path", resolved))
-                    continue
-                if isinstance(arg, ast.Name):
-                    # Local and const edges both (superset; a shadow
-                    # must not drop the live target). No binding in
-                    # scope: the call needs a reviewed row.
-                    key = (self.scope(), arg.id)
-                    if key in self.local_paths:
-                        self.edges.append(
-                            ("path", self.local_paths[key]))
-                    if arg.id in self.const_paths:
-                        self.edges.append(
-                            ("path", self.const_paths[arg.id]))
-                    if key not in self.local_paths \
-                            and arg.id not in self.const_paths:
-                        self.add(node, "run-dynamic", self.seg(arg),
-                                 self.env_use(self.kwarg(node, "env")))
-                    continue
-                consts = [const for const in self.const_strs(arg)
-                          if const.endswith((".py", ".sh"))]
-                if consts:
-                    for const in consts:
-                        if re.search(r"\s", const):
-                            # A shell command line (`shell=True`):
-                            # program position inside it.
-                            words = const.split()
-                            head = os.path.basename(words[0]) \
-                                if words else ""
-                            if head in ("python3", "sh", "bash",
-                                        "env"):
-                                rest = [word for word in words[1:]
-                                        if not word.startswith("-")]
-                                if rest and rest[0].endswith(
-                                        (".py", ".sh")):
-                                    self.edges.append(("const", rest[0]))
-                            continue
-                        self.edges.append(("const", const))
-                elif not isinstance(arg, ast.Constant):
-                    # A computed program (call, subscript, f-string):
-                    # unresolvable statically; the row pins the call
-                    # and the note names the reviewed value set.
-                    self.add(node, "run-dynamic", self.seg(arg),
-                             self.env_use(self.kwarg(node, "env")))
+            self._process_argv(node, argv, self.kwarg(node, "env"))
         # subprocess-family with env=
         if (base == "subprocess" and attr in PY_SUBPROCESS_ENV_FUNCS) \
                 or (dotted in self.subprocess_names
@@ -1241,6 +1451,16 @@ class PyScope(ast.NodeVisitor):
             if preexec is not None:
                 self.preexec_exprs.append((node.lineno, self.seg(preexec)))
                 self.add(node, "preexec-fn", self.seg(preexec))
+        if not is_subprocess:
+            # Same-file runner forwarding (`self.command([...])`):
+            # the list literal is argv (edges, wrapper and dynamic
+            # rows like a direct call); the helper's own rows still
+            # cover runners fed dynamic argv.
+            forwarded = self._runner_call(node)
+            if forwarded is not None:
+                arg_node, env_expr = forwarded
+                self.spawn = True
+                self._process_argv(node, list(arg_node.elts), env_expr)
         # os.exec/system/spawn family
         if base == "os" and attr in PY_EXEC_ENV_FUNCS:
             env = node.args[2] if len(node.args) >= 3 else self.kwarg(
@@ -2324,14 +2544,64 @@ def sh_classify_segment(rel, number, func, segment, sudo_vars, sites,
         # (and any scrub behind it): a typed row, never silent.
         shown = f"{head} {' '.join(rest)}".strip()
         sites.append((number, func, "sh-dynamic-head", shown[:100], "-"))
-    if base in ("sh", "bash", "/bin/sh", "/bin/bash"):
-        for arg in rest:
-            if arg in ("-c", "-lc") or arg.startswith("-"):
+    if base in ("sh", "bash", "/bin/sh", "/bin/bash", ".", "source",
+                "python3", "/usr/bin/python3") \
+            or (var is not None and "-I" in rest):
+        # A bare `-` script word reads the program from stdin: row
+        # it unless a heredoc on the segment supplies the body
+        # (heredoc bodies scan separately; a quoted `<<` without a
+        # real opener mis-silences, a documented approximation with
+        # no in-tree case). `-c` owns its following word, never
+        # stdin.
+        pos = 0
+        while pos < len(rest):
+            arg = rest[pos]
+            if arg in ("-c", "-lc"):
+                pos += 2
                 continue
-            target = arg.strip("\"'")
-            if target.endswith((".sh", ".py")):
-                edges.append(target)
+            if arg.strip("\"'") == "-":
+                if "<<" not in segment:
+                    sites.append((number, func, "sh-dynamic-script",
+                                  "-", "-"))
+                break
+            if arg.startswith("-"):
+                pos += 1
+                continue
             break
+    if base in ("sh", "bash", "/bin/sh", "/bin/bash"):
+        # A dynamic script word runs unknown code: row it (`$0`
+        # re-executes the file itself, so it stays silent). `sh -s`
+        # reads the script from stdin (likewise unknown) whatever
+        # follows it; a `-s` past the script word is the script's
+        # own argument, never stdin.
+        seen_s = False
+        for arg in rest:
+            if arg.strip("\"'") == "-":
+                # Stdin word: the pre-check decided it (rowed unless
+                # heredoc-backed); `-s` still needs its own row.
+                if seen_s:
+                    sites.append((number, func, "sh-dynamic-script",
+                                  "-s", "-"))
+                break
+            if arg in ("-c", "-lc") or arg.startswith("-"):
+                seen_s = seen_s or arg == "-s"
+                continue
+            if seen_s:
+                sites.append((number, func, "sh-dynamic-script",
+                              "-s", "-"))
+            else:
+                target = arg.strip("\"'")
+                if target.endswith((".sh", ".py")):
+                    edges.append(target)
+                elif target != "$0" \
+                        and sh_head_var(arg) is not None:
+                    sites.append((number, func, "sh-dynamic-script",
+                                  target[:100], "-"))
+            break
+        else:
+            if seen_s:
+                sites.append((number, func, "sh-dynamic-script",
+                              "-s", "-"))
         # Constant -c bodies are shell code: scan recursively.
         # Bodies extract from the raw segment (newlines intact),
         # every one of them: stitching consumed their lines, so
@@ -2343,11 +2613,35 @@ def sh_classify_segment(rel, number, func, segment, sudo_vars, sites,
                                  _depth + 1)
     if base in (".", "source", "python3", "/usr/bin/python3"):
         for arg in rest:
+            if arg.strip("\"'") == "-":
+                break
             if arg.startswith("-"):
                 continue
             target = arg.strip("\"'")
             if target.endswith((".sh", ".py")):
                 edges.append(target)
+            elif target != "$0" and sh_head_var(arg) is not None:
+                sites.append((number, func, "sh-dynamic-script",
+                              target[:100], "-"))
+            break
+    if var is not None and "-I" in rest:
+        # A dynamic head with python's `-I` flag runs the first
+        # static `.py` argument (`"$T4_TOOL_python3" -I script.py`):
+        # edge it like a static python3 call. A non-python head
+        # with `-I` (grep, ls) would over-edge instead of hiding;
+        # the tree has none (every in-tree instance is a pinned
+        # python), and a new one fails loudly at re-pin review.
+        for arg in rest:
+            if arg.strip("\"'") == "-":
+                break
+            if arg.startswith("-"):
+                continue
+            target = arg.strip("\"'")
+            if target.endswith(".py"):
+                edges.append(target)
+            elif target != "$0" and sh_head_var(arg) is not None:
+                sites.append((number, func, "sh-dynamic-script",
+                              target[:100], "-"))
             break
     if base == "python3":
         # Backstop for `python3 -c` bodies the line mask missed
@@ -2370,7 +2664,11 @@ def sh_classify_segment(rel, number, func, segment, sudo_vars, sites,
         # `python3 -c`. `su` owns its `-c`; otherwise the word
         # before `-c` must be an interpreter, so `./tool -c file`
         # stays silent. Any other literal head (`echo sh -c ...`)
-        # prints rather than runs, so it stays silent too.
+        # prints rather than runs, so it stays silent too. A
+        # dynamic word before `-c` (`"$SH" -c '...'`) may be an
+        # interpreter: a constant body parses as shell (a data
+        # body over-reports, never hides), while a body the outer
+        # shell expands rows `sh-c-dynamic` for review.
         for body, active, prev in sh_c_bodies(segment):
             if not body:
                 continue
@@ -2389,6 +2687,14 @@ def sh_classify_segment(rel, number, func, segment, sudo_vars, sites,
                 else:
                     sh_python_c_body(rel, number, func, body,
                                      sites, edges)
+            elif sh_head_var(prev) is not None:
+                if active:
+                    sites.append((number, func, "sh-c-dynamic",
+                                  body[:100], "-"))
+                else:
+                    sh_classify_text(rel, number, func, body,
+                                     sudo_vars, sites, edges,
+                                     _depth + 1)
 
 
 def sh_c_bodies(segment):
@@ -4887,6 +5193,174 @@ def _c_sh_in():
     sites, _ = sh_sites_and_edges("t/f.sh.in", "sudo -n true\n"
                                   "printf 'sudo\\n' >> @LOG@\n")
     assert [site[2] for site in sites] == ["sh-sudo"], sites
+
+
+@canary("py-spawn-clear-window")
+def _c_py_spawn_window():
+    # A spawn between environ.clear() and os.environ.update()
+    # flips the file's spawn flag (the guard fails scrubbed
+    # roots that can spawn).
+    visitor = PyScope("c.py", "import os\n"
+                      "os.environ.clear()\n"
+                      "os.system('id')\n"
+                      "os.environ.update(saved)\n")
+    visitor.visit(visitor.tree)
+    assert visitor.spawn, "clear/system/update must set spawn"
+    assert visitor.has_environ_clear, visitor.has_environ_clear
+    quiet = PyScope("d.py", "X = 1\n")
+    quiet.visit(quiet.tree)
+    assert not quiet.spawn, "pure code stays spawn-free"
+
+
+@canary("py-runner-forward")
+def _c_py_runner():
+    visitor = PyScope("c.py", "import subprocess\n"
+                      "class F:\n"
+                      "    def command(self, argv, *, environment=None):\n"
+                      "        return subprocess.run(argv, env=environment)\n"
+                      "    def go(self, root):\n"
+                      "        self.command(['/bin/sh',\n"
+                      "                        str(root / 's/x.sh')])\n"
+                      "        self.command(['git', 'add', 'y.py'])\n")
+    visitor.visit(visitor.tree)
+    assert ("const", "s/x.sh") in visitor.edges, visitor.edges
+    # `s/x.sh` names no repo file, so the call site rows like any
+    # computed program (a generated script is not silence); the
+    # helper's own two rows still cover the spawn itself.
+    assert [(site["scope"], site["construct"])
+            for site in visitor.sites] == [
+                ("F.command", "run-dynamic"),
+                ("F.command", "run-env"),
+                ("F.go", "run-dynamic")], visitor.sites
+
+
+@canary("py-runner-real-edge")
+def _c_py_runner_real():
+    # A suffix resolving to a real repo file edges with no call-site
+    # row (the release-seal fixture shape); the path is load-bearing
+    # (renaming it fails this canary until re-pinned).
+    visitor = PyScope("c.py", "import subprocess\n"
+                      "class F:\n"
+                      "    def command(self, argv, *, environment=None):\n"
+                      "        return subprocess.run(argv, env=environment)\n"
+                      "    def go(self, root):\n"
+                      "        self.command(['/bin/sh',\n"
+                      "                        str(root / 'scripts/lib.sh')])\n")
+    visitor.visit(visitor.tree)
+    assert ("const", "scripts/lib.sh") in visitor.edges, visitor.edges
+    assert [site["construct"] for site in visitor.sites] == [
+        "run-dynamic", "run-env"], visitor.sites
+
+
+@canary("py-runner-dynamic")
+def _c_py_runner_dyn():
+    # Dynamic argv through a runner: silent at the call site (the
+    # helper's own rows cover the spawn), never a fake edge.
+    visitor = PyScope("c.py", "import subprocess\n"
+                      "class F:\n"
+                      "    def command(self, argv):\n"
+                      "        return subprocess.run(argv)\n"
+                      "    def go(self, argv):\n"
+                      "        self.command(argv)\n")
+    visitor.visit(visitor.tree)
+    assert visitor.edges == [], visitor.edges
+    assert [site["construct"] for site in visitor.sites] == [
+        "run-dynamic"], visitor.sites
+
+
+@canary("py-runner-env-map")
+def _c_py_runner_env():
+    # The call site's env keyword maps through the runner
+    # parameter into the row: the mapped expression shows (here
+    # opaque, like the helper's own env row: runner kwargs are
+    # not dataflow-tracked, so a human reviews the shape).
+    visitor = PyScope("c.py", "import os, subprocess\n"
+                      "class F:\n"
+                      "    def command(self, argv, *, environment=None):\n"
+                      "        return subprocess.run(argv, env=environment)\n"
+                      "    def go(self):\n"
+                      "        env = dict(os.environ)\n"
+                      "        self.command([tool()], environment=env)\n")
+    visitor.visit(visitor.tree)
+    dyn = [site for site in visitor.sites
+           if site["construct"] == "run-dynamic"
+           and site["line"] == 7]
+    assert len(dyn) == 1, visitor.sites
+    assert dyn[0]["env"] == "env => opaque/unknown", dyn
+
+
+@canary("py-const-calls")
+def _c_py_const_calls():
+    visitor = PyScope("c.py", "import os, subprocess\n"
+                      "from pathlib import Path\n"
+                      "subprocess.run(['/bin/sh',\n"
+                      "                  os.fspath(r / 'a/x.sh')])\n"
+                      "subprocess.run(['/bin/sh',\n"
+                      "                  os.path.join(r, 'b/y.sh')])\n"
+                      "subprocess.run(['/bin/sh', str(p, 'utf-8')])\n")
+    visitor.visit(visitor.tree)
+    assert ("const", "a/x.sh") in visitor.edges, visitor.edges
+    assert ("const", "b/y.sh") in visitor.edges, visitor.edges
+    # Unresolving pieces edge-attempt but still row (generated or
+    # missing scripts are not silence).
+    assert [site["program"] for site in visitor.sites] == [
+        "os.fspath(r / 'a/x.sh')",
+        "os.path.join(r, 'b/y.sh')",
+        "str(p, 'utf-8')"], visitor.sites
+    assert not any(edge[1] == "utf-8" for edge in visitor.edges)
+    visitor = PyScope("d.py", "import subprocess\n"
+                      "subprocess.run([p.joinpath('c/z.sh')])\n"
+                      "subprocess.run([Path('d/w.sh')])\n")
+    visitor.visit(visitor.tree)
+    assert ("const", "c/z.sh") in visitor.edges, visitor.edges
+    assert ("const", "d/w.sh") in visitor.edges, visitor.edges
+    assert len(visitor.sites) == 2, visitor.sites
+
+
+@canary("sh-dynamic-python-edge")
+def _c_sh_dyn_py():
+    _sites, edges = sh_sites_and_edges(
+        "c.sh", "\"$T4_TOOL_python3\" -I scripts/x.py --flag\n")
+    assert ("c.sh", "scripts/x.py") in edges, edges
+    _sites, edges = sh_sites_and_edges(
+        "c.sh", "\"$T4_TOOL_python3\" --version\n")
+    assert edges == [], edges
+
+
+@canary("sh-dynamic-script")
+def _c_sh_dyn_script():
+    sites, _ = sh_sites_and_edges("c.sh", "sh \"$ENTRY\" --flag\n")
+    assert [site[2] for site in sites] == ["sh-dynamic-script"], sites
+    sites, _ = sh_sites_and_edges("c.sh", ". \"$ENV_FILE\"\n")
+    assert [site[2] for site in sites] == ["sh-dynamic-script"], sites
+    sites, _ = sh_sites_and_edges("c.sh", "sh \"$0\" --flag\n")
+    assert sites == [], sites
+    sites, _ = sh_sites_and_edges("c.sh", "sh -s\n")
+    assert [site[2] for site in sites] == ["sh-dynamic-script"], sites
+    sites, _ = sh_sites_and_edges("c.sh", "sh x.sh -s\n")
+    assert sites == [], sites
+    sites, _ = sh_sites_and_edges("c.sh", "python3 - \"$1\"\n")
+    assert [site[2] for site in sites] == ["sh-dynamic-script"], sites
+    sites, _ = sh_sites_and_edges("c.sh", "python3 - <<'PY'\nprint(1)\nPY\n")
+    assert sites == [], sites
+
+
+@canary("sh-dynamic-c-body")
+def _c_sh_dyn_c():
+    # Constant body behind a dynamic `-c` word: parsed as shell.
+    sites, _ = sh_sites_and_edges(
+        "c.sh", "\"$XARGS\" \"$SH\" -c 'sudo -n true'\n")
+    assert [site[2] for site in sites] == ["sh-dynamic-head",
+                                           "sh-sudo"], sites
+    # Expanding body behind a dynamic `-c` word: a typed row.
+    sites, _ = sh_sites_and_edges(
+        "c.sh", "\"$FLAGS\" \"$IMAGE\" -c \"$inner\"\n")
+    assert [site[2] for site in sites] == ["sh-dynamic-head",
+                                           "sh-c-dynamic"], sites
+    # A literal non-interpreter before `-c` still stays silent.
+    sites, _ = sh_sites_and_edges(
+        "c.sh", "\"$X\" ./tool -c file\n")
+    assert [site[2] for site in sites] == ["sh-dynamic-head"], sites
 
 
 @canary("source-shebang-line")

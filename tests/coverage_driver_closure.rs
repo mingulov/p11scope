@@ -47,7 +47,7 @@ const DISPOSITIONS_TSV: &str = include_str!("coverage_driver_dispositions.tsv");
 const COUNTS_TSV: &str = include_str!("coverage_driver_counts.tsv");
 
 /// sha256 over the canonical inventory (sorted site/edge/import lines).
-const SITE_HASH: &str = "dd4fbb3082a13861926c4d2ebf9b4e716c869f9101c1b3b1e35752d1b2ef8788";
+const SITE_HASH: &str = "4c1606957c939a788b2feeb4b6189cec1d4bc85a1b6bf2db49b9af5cdda28429";
 
 /// sha256 over the sorted scanned-file set (one path per line).
 const SCANNED_HASH: &str = "e6f8484172bae248b3ff2346f58e28da3feb423ce5c45f6990c93dde750f3eb8";
@@ -676,6 +676,14 @@ fn driver_closure() {
     // (the child environment preserves the variable) is only sound
     // on such a path.
     let clean_reach = close_avoiding(&seeds, &adj, &pinned_scrubbed);
+    if !reached.contains("scripts/build-release.sh") {
+        failures.push(
+            "must-reach: scripts/build-release.sh is executed by the rest \
+             release-seal fixture (tests/fixtures/release-seal/fixture.py) \
+             but no edge reaches it"
+                .to_string(),
+        );
+    }
 
     // Verdicts.
     let dispositions = parse_dispositions();
@@ -797,9 +805,9 @@ fn driver_closure() {
     }
 
     let verdict_pins = [
-        ("manual", 49),
-        ("R-inherit", 192),
-        ("R-unreached", 1918),
+        ("manual", 212),
+        ("R-inherit", 185),
+        ("R-unreached", 1998),
         ("R-shebang", 78),
     ];
     for (rule, pinned) in verdict_pins {
@@ -1023,7 +1031,7 @@ mod verdict_tests {
     #[test]
     fn dispositions_parse() {
         let rows = parse_dispositions();
-        assert_eq!(rows.len(), 49, "disposition row count pin");
+        assert_eq!(rows.len(), 212, "disposition row count pin");
         assert!(rows.iter().all(|row| !row.evidence.is_empty()));
         assert!(
             rows.iter()
@@ -1071,7 +1079,7 @@ mod verdict_tests {
     #[test]
     fn counts_parse() {
         let (total, constructs, files) = parse_counts();
-        assert_eq!(total, 2237, "site total pin");
+        assert_eq!(total, 2473, "site total pin");
         assert_eq!(constructs.get("sh-sudo"), Some(&258));
         assert_eq!(constructs.values().sum::<usize>(), total);
         assert_eq!(files.values().sum::<usize>(), total);

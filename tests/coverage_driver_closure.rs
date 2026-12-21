@@ -799,7 +799,11 @@ fn dump_driver_counts() {
 
 #[cfg(test)]
 mod verdict_tests {
-    use super::*;
+    use super::{
+        Disposition, Site, close, close_avoiding, has_word, parse_counts, parse_dispositions,
+        shebang_region_clean, unescape_common, verdict,
+    };
+    use std::collections::{BTreeMap, BTreeSet};
 
     fn site(file: &str, construct: &str, env: &str) -> Site {
         Site {

@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/semantics_objects/joint_driver.rs
+
 use super::*;
 use crate::attach::capture::NativeDomainId;
 use crate::events::{EventsDomain, ScriptedRecords};

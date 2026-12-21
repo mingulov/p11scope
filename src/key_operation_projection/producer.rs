@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/key_operation_projection.rs
+
 use super::*;
 use crate::semantics_key_use::{FeedMode, JointStaging, KeyUseReducer};
 use crate::semantics_objects::{

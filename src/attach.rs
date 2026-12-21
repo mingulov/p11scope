@@ -114,23 +114,6 @@ pub(crate) use instance::InstanceHooksCause;
 pub(crate) mod member_stop;
 pub(crate) mod prearm_witness;
 #[cfg(test)]
-pub(crate) fn raise_fault_test_cell(cell: &std::sync::atomic::AtomicU64) -> Result<u64> {
-    instance::raise_fault_cell(cell)
-}
-#[cfg(test)]
-pub(crate) fn semantic_receipt_readback_test(
-    policy: CapturePolicy,
-    descriptors: Result<Vec<SlotSemantics>>,
-) -> std::result::Result<(), crate::semantic_capture::CurrentReceiptRefusal> {
-    semantic_receipt_readback(policy, descriptors)
-}
-#[cfg(test)]
-pub(crate) fn semantic_receipt_query_refusal_test(
-    error: image_query::ImageQueryRefusal,
-) -> crate::semantic_capture::CurrentReceiptRefusal {
-    semantic_receipt_query_refusal(error)
-}
-#[cfg(test)]
 pub(crate) use instance::{AbsenceBirthSource, observe_absence_birth};
 #[allow(unused_imports)]
 pub(crate) use instance::{
@@ -191,15 +174,6 @@ thread_local! {
     /// prove a halted capture is disclosed end to end. Per thread, so it
     /// cannot leak into concurrently starting sessions.
     pub(crate) static TEST_OWNER_POISON: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// Prepares identity maps for the unowned, PID-scoped ABI qualification example.
-///
-/// This grants no owned-child root-seed authority; production capture retains
-/// that authority internally.
-#[doc(hidden)]
-pub fn prepare_qualification_identity(ebpf: &mut Ebpf, pid: NonZeroU32) -> Result<()> {
-    prepare_identity(ebpf, &Scope::Pid(pid.get()), None, LOADER_GATE_BUILD)
 }
 
 /// Which processes the capture covers. Scope is always explicit.
@@ -720,145 +694,6 @@ fn detach_selected_with<T>(
         .collect()
 }
 
-/// What one [`Session::replace_targets`] call attached: the replacements
-/// that completed, whether their cleanup detach failed, and any group
-/// rebuilds that cleanup triggered.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ReplacementOutcome {
-    /// (slot, attach timestamp) for every replacement fully attached.
-    pub completed: Vec<(u32, Option<u64>)>,
-    /// A partial replacement detach failed once; the caller blocks additions.
-    pub failed_detach: bool,
-    /// Group rebuilds the replacement's cleanup detaches triggered.
-    pub rebuild: DetachOutcome,
-}
-
-/// Outcome of one [`Session::downgrade_in_place`] batch: slots now
-/// count-only through their live links, and slots that refused with
-/// their reason and must take today's detach+replace path instead.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-#[must_use]
-pub struct InPlaceDowngradeOutcome {
-    /// Slots whose switch flipped 0->1 with no detach and no new link.
-    pub downgraded: Vec<u32>,
-    /// (slot, reason) for every slot that keeps today's path.
-    pub refused: Vec<(u32, InPlaceDowngradeRefusal)>,
-}
-
-/// Why one slot refused an in-place downgrade and keeps today's
-/// detach+replace path with its named physical gap. Packet 2 matches
-/// on the variant — write vs read-back failure especially — never on
-/// message text.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum InPlaceDowngradeRefusal {
-    /// The slot names no retained static target.
-    NoRetainedTarget,
-    /// The replacement descriptor by number.
-    NewDescriptorNotCountOnly(u32),
-    /// The replacement descriptor is 0 but its semantics are not
-    /// count-only, so userspace metadata would disagree with BPF.
-    NewSemanticsNotCountOnly,
-    /// The retained descriptor is already count-only.
-    OldDescriptorAlreadyCountOnly,
-    /// The replacement names a different attach key than the live link.
-    AttachKeyChanged,
-    /// The slot has no live link.
-    NoLiveLink,
-    /// Unsafe-decoder builds take today's path.
-    UnsafeDecoderBuild,
-    /// The slot has no live entry link.
-    NoLiveEntryLink,
-    /// The live entry link names another program.
-    LiveEntryProgramMismatch {
-        /// The program the slot's links must carry.
-        expected: &'static str,
-    },
-    /// The narrowed slot resolves another entry program.
-    ResolvedEntryProgramMismatch {
-        /// The program the narrowed slot resolves.
-        resolved: &'static str,
-        /// The program the slot's links carry.
-        expected: &'static str,
-    },
-    /// The session never armed count-only narrowing at load, so its
-    /// BPF entries never read the switch: narrowing would silently
-    /// disagree with userspace metadata.
-    SwitchNotArmed,
-    /// The session embeds no `SLOT_COUNT_ONLY` map.
-    NoSwitchMap,
-    /// The switch map has an unexpected shape.
-    SwitchMapShape(String),
-    /// The switch cell cannot be read before the write.
-    SwitchRead(String),
-    /// The switch cell is already set: narrowing-only, no rewrite.
-    SwitchAlreadySet,
-    /// The narrowing write failed.
-    SwitchWrite(String),
-    /// The switch cell cannot be read back after the write.
-    SwitchReadBack(String),
-    /// The switch cell read back a value other than set.
-    SwitchReadBackMismatch(u32),
-}
-
-impl std::fmt::Display for InPlaceDowngradeRefusal {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NoRetainedTarget => write!(f, "has no retained static target"),
-            Self::NewDescriptorNotCountOnly(descriptor) => {
-                write!(f, "new descriptor {descriptor} is not count-only")
-            }
-            Self::NewSemanticsNotCountOnly => write!(f, "new semantics are not count-only"),
-            Self::OldDescriptorAlreadyCountOnly => {
-                write!(f, "old descriptor is already count-only")
-            }
-            Self::AttachKeyChanged => write!(f, "attach key changed under the live link"),
-            Self::NoLiveLink => write!(f, "has no live link"),
-            Self::UnsafeDecoderBuild => write!(f, "unsafe-decoder build takes today's path"),
-            Self::NoLiveEntryLink => write!(f, "has no live entry link"),
-            Self::LiveEntryProgramMismatch { expected } => {
-                write!(f, "live entry program is not {expected}")
-            }
-            Self::ResolvedEntryProgramMismatch { resolved, expected } => {
-                write!(f, "count-only entry program is {resolved}, not {expected}")
-            }
-            Self::SwitchNotArmed => write!(f, "session never armed count-only narrowing"),
-            Self::NoSwitchMap => write!(f, "session has no SLOT_COUNT_ONLY map"),
-            Self::SwitchMapShape(error) => {
-                write!(f, "switch map has an unexpected shape: {error}")
-            }
-            Self::SwitchRead(error) => {
-                write!(f, "cannot read its count-only switch: {error}")
-            }
-            Self::SwitchAlreadySet => write!(f, "count-only switch already set"),
-            Self::SwitchWrite(error) => {
-                write!(f, "cannot write its count-only switch: {error}")
-            }
-            Self::SwitchReadBack(error) => {
-                write!(f, "cannot read back its count-only switch: {error}")
-            }
-            Self::SwitchReadBackMismatch(read) => {
-                write!(f, "count-only switch read back {read}, not set")
-            }
-        }
-    }
-}
-
-impl InPlaceDowngradeRefusal {
-    /// Refusals that may leave a set `SLOT_COUNT_ONLY` cell under the
-    /// unchanged semantic retained entry: an observed set cell, or a
-    /// commit whose write landed but whose read-back failed or
-    /// disagreed. A disputed slot reads switched for attested
-    /// revalidation even when its retained entry is identical to the
-    /// plan slot, so the receipt refuses it instead of attesting
-    /// semantic capture the narrowed BPF slot no longer performs.
-    fn disputes_attestation(&self) -> bool {
-        matches!(
-            self,
-            Self::SwitchAlreadySet | Self::SwitchReadBack(_) | Self::SwitchReadBackMismatch(_)
-        )
-    }
-}
-
 /// What one [`Session::detach_slots`] call rebuilt, if anything: per-member
 /// evidence for multi-group survivors plus the gap count. Empty when no
 /// group needed a rebuild (singles detach, whole-bundle detach).
@@ -888,119 +723,6 @@ pub struct DetachOutcome {
 /// production authority.
 #[cfg(test)]
 static ATTACHMENT_GENERATION: AtomicU64 = AtomicU64::new(0);
-
-/// Test-only seal over fixture-built maps through the same validation:
-/// host tests seal their successful-attachment evidence here (and via
-/// `seal_test_attachment`). Fenced from production, which seals
-/// through `seal_attached_subset_native` with a native mint. The
-/// sealed receipt is the successful-attachment evidence birth
-/// observation requires.
-#[cfg(test)]
-pub(crate) fn seal_attached_subset_with(
-    subset: crate::inventory_semantics::AttestedSubset,
-    domain: crate::attach::capture::NativeDomainId,
-    policy: CapturePolicy,
-    descriptors: Result<Vec<SlotSemantics>>,
-    retained: &BTreeMap<u32, RetainedStaticTarget>,
-    owned_sides: &BTreeSet<StaticEndpoint>,
-    watched: impl Fn(PinnedObjectId) -> Option<crate::discovery::identity::RetainedInventoryTarget>,
-) -> std::result::Result<AttachedSemanticSet, crate::inventory_semantics::SemanticRefusal> {
-    let mut attached = AttachedSemanticSet {
-        domain,
-        subset,
-        generation: 0,
-        // The test seal models the linked 0.6.0 world, so the Joint
-        // suites keep exercising birth-to-grant mapping.
-        journal_linked: true,
-    };
-    // Seal time: no downgrade could have committed before the seal.
-    attached.validate_with(
-        domain,
-        policy,
-        descriptors,
-        retained,
-        owned_sides,
-        watched,
-        &BTreeSet::new(),
-    )?;
-    // Only a successful sealing mints: the generation always names a
-    // complete validated endpoint set, never a refused one. One-based
-    // like the production attach-cell mint: a first sealing minting 0
-    // would stamp a real closure's rows with the unstamped value the
-    // late-attach fallback reads as predates-closure. Exhaustion
-    // refuses like the failed native mint.
-    attached.generation = ATTACHMENT_GENERATION
-        .fetch_add(1, Ordering::SeqCst)
-        .checked_add(1)
-        .ok_or(crate::inventory_semantics::SemanticRefusal::Attachment(
-            crate::inventory_semantics::AttachmentSite::SealMint,
-        ))?;
-    Ok(attached)
-}
-
-/// Test-only sealed attachment over a fixture subset: actual attach
-/// scheduling and retention through the Session seams; only link I/O
-/// is scripted. Birth observation tests seal their
-/// successful-attachment evidence here.
-#[cfg(test)]
-pub(crate) fn seal_test_attachment(
-    subset: crate::inventory_semantics::AttestedSubset,
-    domain: crate::attach::capture::NativeDomainId,
-    pins: &crate::discovery::identity::PinnedObjects,
-) -> AttachedSemanticSet {
-    let outcome = attach_targets_with(
-        subset.plan().slots.as_slice(),
-        CapturePolicy::Allowlisted,
-        false,
-        |slot| Ok(subset.pins().abi_for(slot.object).unwrap()),
-        |_, _, _| Ok(()),
-        |_| Some(1),
-    )
-    .unwrap();
-    let targets = subset
-        .plan()
-        .slots
-        .iter()
-        .map(|slot| {
-            (
-                slot.index,
-                (
-                    subset.pins().attach_path_for(slot.object).unwrap(),
-                    subset.pins().abi_for(slot.object).unwrap(),
-                ),
-            )
-        })
-        .collect();
-    let mut retained = BTreeMap::new();
-    retain_from_successful(
-        &mut retained,
-        &subset.plan().slots,
-        &targets,
-        &outcome.successful,
-    );
-    seal_attached_subset_with(
-        subset,
-        domain,
-        CapturePolicy::Allowlisted,
-        Ok(crate::kinds::DESCRIPTORS.to_vec()),
-        &retained,
-        &outcome.successful,
-        |id| pins.retain_inventory_target(id).ok(),
-    )
-    .expect("fixture attachment seals")
-}
-
-/// Closure-change fixture: consume the SAME retained envelope, rerun the
-/// normal successful test sealing/validate_with path, then mint its next
-/// generation. No pathname reopen or bare generation setter is involved.
-#[cfg(test)]
-pub(crate) fn reseal_test_attachment(
-    attached: AttachedSemanticSet,
-    pins: &crate::discovery::identity::PinnedObjects,
-) -> AttachedSemanticSet {
-    let AttachedSemanticSet { domain, subset, .. } = attached;
-    seal_test_attachment(subset, domain, pins)
-}
 
 /// Whole-table receipt readback over an already-read descriptor list,
 /// through the same per-entry comparison the live strides use.
@@ -1159,39 +881,6 @@ fn attach_targets_observed_with(
     )
 }
 
-/// Whether the embedded Detailed object carries stubbed attribute capture.
-/// Entry capture is inlined, so the rule proves its scalar reader is called,
-/// and identifies the return adapter exactly, without confusing its closure
-/// with its body. Panics on missing, ambiguous or half-wired evidence.
-/// One copy of the rule: this delegates to the production probe.
-#[cfg(test)]
-pub(crate) fn embedded_object_is_stubbed() -> bool {
-    let parsed =
-        aya_obj::Object::parse(crate::EBPF_OBJECT).expect("embedded Detailed object parses");
-    embedded_object_capture_is_stubbed(parsed)
-}
-
-/// Test-only entry lookup: one copy of the rule, panicking where the
-/// production probe refuses.
-#[cfg(test)]
-fn embedded_object_capture_entry(parsed: aya_obj::Object) -> (aya_obj::Function, u32) {
-    probed_capture_entry(parsed).expect("embedded Detailed bytes must probe")
-}
-
-/// Test-only reachability walk: one copy of the rule, panicking where
-/// the production probe refuses.
-#[cfg(test)]
-fn embedded_entry_reaches_reader(entry: &aya_obj::Function, reader_id: u32) -> bool {
-    probed_entry_reaches_reader(entry, reader_id).expect("embedded Detailed bytes must probe")
-}
-
-/// Test-only stub rule: one copy of the rule, panicking where the
-/// production probe refuses.
-#[cfg(test)]
-fn embedded_object_capture_is_stubbed(parsed: aya_obj::Object) -> bool {
-    probed_capture_is_stubbed(parsed).expect("embedded Detailed bytes must probe")
-}
-
 #[cfg(test)]
 thread_local! {
     static TEST_FLAVOR_OVERRIDE: std::cell::RefCell<
@@ -1199,40 +888,16 @@ thread_local! {
     > = const { std::cell::RefCell::new(None) };
 }
 
-/// Test seam: hold a planted flavor (or probe error) on this thread while
-/// the guard lives. The injection is per thread (the pidns test-seam
-/// shape), so a test sees it on its own thread only and no other test is
-/// affected. The previous value restores on drop, also on a panic; nested
-/// holders compose.
-#[cfg(test)]
-pub(crate) struct FlavorOverrideGuard {
-    previous: Option<Result<EmbeddedFlavor, FlavorProbeError>>,
-}
-
-#[cfg(test)]
-impl Drop for FlavorOverrideGuard {
-    fn drop(&mut self) {
-        TEST_FLAVOR_OVERRIDE.with(|cell| *cell.borrow_mut() = self.previous.take());
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn hold_embedded_flavor_for_test(
-    flavor: Result<EmbeddedFlavor, FlavorProbeError>,
-) -> FlavorOverrideGuard {
-    let previous = TEST_FLAVOR_OVERRIDE.with(|cell| cell.borrow_mut().replace(flavor));
-    FlavorOverrideGuard { previous }
-}
-
-#[cfg(test)]
-fn test_flavor_override() -> Option<Result<EmbeddedFlavor, FlavorProbeError>> {
-    TEST_FLAVOR_OVERRIDE.with(|cell| cell.borrow().clone())
-}
-
 impl Session {}
 
 #[cfg(test)]
 pub(crate) use tests::CollectedFinishQObserverForTest;
+
+pub use self::downgrade::*;
+pub use self::test_support::*;
+
+mod downgrade;
+mod test_support;
 
 #[cfg(test)]
 mod capture_policy;

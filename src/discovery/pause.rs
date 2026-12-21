@@ -9410,7 +9410,9 @@ mod tests {
 
         assert!(error.lifecycle());
         assert!(
-            error.to_string().contains("unknown pause authorization state"),
+            error
+                .to_string()
+                .contains("unknown pause authorization state"),
             "{error}"
         );
         assert!(!io.events.contains(&"resume"));

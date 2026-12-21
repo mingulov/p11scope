@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# Retired procfs owner paths (plan r1 T15 owner swaps): each old path keeps
+# its name and signature while its body forwards to the shared crate.
+schema = "p11scope-retired-paths/1"
+
+[[path]]
+old = "src/process.rs::tgid_of"
+new = "scopekit_procfs::status::status_tgid"
+state = "forward"
+
+# Partial-body forward: only the first-Tgid-field parse chain inside the
+# prove closure forwards; acquisition (text_at), byte bound, custody and
+# error mapping stay in the old owner.
+[[path]]
+old = "src/process/view_filesystem.rs::mapped_file_metadata"
+new = "scopekit_procfs::status::status_tgid"
+state = "forward"

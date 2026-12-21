@@ -224,6 +224,65 @@ fn agreement_doubts_every_mismatch_shape() {
     ));
 }
 
+/// A string table split across two exactly contiguous loads agrees
+/// when the section starts at the bridged loader offset: the loader
+/// reads one span, so the section walk sees what the loader
+/// resolves. A section skewed off the bridged offset is still a
+/// decoy and doubts.
+#[test]
+fn agreement_bridges_a_string_table_split_across_contiguous_loads() {
+    let loads = view(&[
+        (0x1000u64, 0u64, 0x1000u64),
+        (0x2000u64, 0x1000u64, 0x1000u64),
+    ]);
+    let dynamic = dyn64(&[
+        (elf::DT_SYMTAB, 0x2100),
+        (elf::DT_STRTAB, 0x1c00),
+        (elf::DT_STRSZ, 0x800),
+        (elf::DT_HASH, 0x2200),
+        (elf::DT_SYMENT, 24),
+        (0, 0),
+    ]);
+    // SysV nchain=8 with one chain [1 -> ... -> 7]: count 8 over a
+    // proven structure; the section span holds exactly those 8.
+    let read_at = |off: u64, len: usize| {
+        let mut table = [1u32.to_le_bytes(), 8u32.to_le_bytes()].concat();
+        table.extend_from_slice(&1u32.to_le_bytes());
+        for link in [0u32, 2, 3, 4, 5, 6, 7, 0] {
+            table.extend_from_slice(&link.to_le_bytes());
+        }
+        let base = off.checked_sub(0x1200)?;
+        table
+            .get(base as usize..base as usize + len)
+            .map(<[u8]>::to_vec)
+    };
+    let spans = SymbolViewSpans {
+        dynsym: (0x1100, 192),
+        strtab: (0x0c00, 0x800),
+        hash: Some((0x1200, 44)),
+        gnu_hash: None,
+    };
+    assert!(dynamic_symbol_views_agree(
+        &loads,
+        spans,
+        &dynamic,
+        true,
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
+    ));
+    // The same span with the section off the bridged offset doubts.
+    let skewed = SymbolViewSpans {
+        strtab: (0x0c08, 0x800),
+        ..spans
+    };
+    assert!(!dynamic_symbol_views_agree(
+        &loads,
+        skewed,
+        &dynamic,
+        true,
+        &mut HashReads::probed(&read_at, &mut ProofMeter::for_test())
+    ));
+}
+
 #[test]
 fn agreement_covers_32_bit_layouts_and_gnu_hash() {
     let loads = view(&[(0x400_000u64, 0u64, 0x10_000u64)]);

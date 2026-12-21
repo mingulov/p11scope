@@ -543,7 +543,8 @@ fn elf_may_export_entry_points_with(
     if strsz == 0 || strsz as usize > MAX_STRTAB {
         return Ok(true);
     }
-    // The loader's whole `[DT_STRTAB, + DT_STRSZ)` through one load.
+    // The loader's whole `[DT_STRTAB, + DT_STRSZ)`, bridging exactly
+    // contiguous loads like every other loader extent.
     let Some(strtab_offset) = loader.file_offset(strtab, strsz) else {
         return Ok(true);
     };

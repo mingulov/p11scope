@@ -504,9 +504,10 @@ pub(crate) fn prefix_symbol_shape(data: &[u8]) -> Option<PrefixSymbolShape<'_>> 
     }
     // The loader reads the dynamic array at `p_vaddr`, mapped
     // through the loads — never at `p_offset` directly. A segment
-    // whose address does not land exactly on its file range inside
-    // one load names a different array than the bytes sliced here:
-    // doubt as a sectionless dynamic file (miss unproven).
+    // whose address does not land exactly on its file range
+    // (bridging exactly contiguous loads) names a different array
+    // than the bytes sliced here: doubt as a sectionless dynamic
+    // file (miss unproven).
     let loader = LoaderView::new(loads).dynamic_segments(dynamic_count);
     if let (Some((offset, filesz)), Some(vaddr)) = (dynamic_range, dynamic_vaddr)
         && !loader.dynamic_segment_agrees(vaddr, offset, filesz)

@@ -107,6 +107,85 @@ fn any_overlap_or_wrap_doubts_every_translation() {
     assert_eq!(touching.file_offset(0x2000, 0x100), Some(0x1000));
 }
 
+/// A dynamic string table split across two loads that continue each
+/// other exactly (the next load starts where the holding load's
+/// file-backed memory ends, at the next file offset): the loader
+/// reads one span, so the view translates it to the one file range.
+/// Real post-link layouts split `DT_STRTAB` this way (a redistributed
+/// interpreter whose first load ends mid-strings); doubting the span
+/// files a settled refused gap on an ordinary file. Each twin keeps
+/// a plain layout and still doubts: a memory gap, a skewed file
+/// offset, and a zero-mapped load parked at the seam.
+#[test]
+fn contiguous_loads_bridge_one_file_range() {
+    let split = LoaderView::new(vec![
+        load(0x1000, 0x0, 0x1000, 0x1000, false),
+        load(0x2000, 0x1000, 0x1000, 0x1000, false),
+    ]);
+    assert!(split.is_plain());
+    // Inside one load, as before.
+    assert_eq!(split.file_offset(0x1500, 0x800), Some(0x500));
+    // Ending exactly at the edge needs no bridge.
+    assert_eq!(split.file_offset(0x1c00, 0x400), Some(0xc00));
+    // Spanning the seam reads one file range.
+    assert_eq!(split.file_offset(0x1c00, 0x800), Some(0xc00));
+    // Past the second load's edge still doubts.
+    assert_eq!(split.file_offset(0x1c00, 0x1401), None);
+    // A memory gap between the loads: the span would read unmapped bytes.
+    let gap = LoaderView::new(vec![
+        load(0x1000, 0x0, 0x1000, 0x1000, false),
+        load(0x3000, 0x1000, 0x1000, 0x1000, false),
+    ]);
+    assert!(gap.is_plain());
+    assert_eq!(gap.file_offset(0x1c00, 0x800), None);
+    // A skewed file offset: the span would read another file range.
+    let skewed = LoaderView::new(vec![
+        load(0x1000, 0x0, 0x1000, 0x1000, false),
+        load(0x2000, 0x2000, 0x1000, 0x1000, false),
+    ]);
+    assert!(skewed.is_plain());
+    assert_eq!(skewed.file_offset(0x1c00, 0x800), None);
+    // Touching addresses with disjoint file ranges: the start holds
+    // in the second load (never the first, whose edge it is), and a
+    // span across still doubts.
+    let abutting = LoaderView::new(vec![
+        load(0x1000, 0x0, 0x1000, 0x1000, false),
+        load(0x2000, 0x5000, 0x1000, 0x1000, false),
+    ]);
+    assert!(abutting.is_plain());
+    assert_eq!(abutting.file_offset(0x2000, 0x10), Some(0x5000));
+    assert_eq!(abutting.file_offset(0x1c00, 0x800), None);
+    // A zero-mapped load parked at the seam maps no byte forward.
+    let parked = LoaderView::new(vec![
+        load(0x1000, 0x0, 0x1000, 0x1000, false),
+        load(0x2000, 0x1000, 0x0, 0x0, false),
+    ]);
+    assert!(parked.is_plain());
+    assert_eq!(parked.file_offset(0x1c00, 0x800), None);
+    // A load with file bytes but no memory at the seam likewise
+    // continues nothing: the bridge must advance, never stall.
+    let unmapped = LoaderView::new(vec![
+        load(0x1000, 0x0, 0x1000, 0x1000, false),
+        load(0x2000, 0x1000, 0x100, 0x0, false),
+    ]);
+    assert!(unmapped.is_plain());
+    assert_eq!(unmapped.file_offset(0x1c00, 0x800), None);
+}
+
+/// The bridge walks more than one seam: three contiguous loads carry
+/// an extent across both, while an extent past the last edge doubts.
+#[test]
+fn contiguous_loads_bridge_across_two_seams() {
+    let three = LoaderView::new(vec![
+        load(0x1000, 0x0, 0x1000, 0x1000, false),
+        load(0x2000, 0x1000, 0x1000, 0x1000, false),
+        load(0x3000, 0x2000, 0x1000, 0x1000, false),
+    ]);
+    assert!(three.is_plain());
+    assert_eq!(three.file_offset(0x1c00, 0x1500), Some(0xc00));
+    assert_eq!(three.file_offset(0x1c00, 0x2401), None);
+}
+
 /// Devin fix10 F1/F2: the loader maps whole pages, so two loads that
 /// share a page overlap even when their exact ranges only touch; a
 /// load whose address and offset disagree modulo the page maps other

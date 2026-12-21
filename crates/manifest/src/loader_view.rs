@@ -110,20 +110,57 @@ impl LoaderView {
     /// zero) in its file-backed memory, with the extent's file offset
     /// `p_offset + (addr - p_vaddr)`. `None` when the layout is not
     /// plain, no load holds the start, or the extent crosses the
-    /// holding load's file-backed edge (it would read zero fill or a
-    /// neighbour's bytes, never one file range).
+    /// holding load's file-backed edge into anything but an exactly
+    /// contiguous neighbour. A neighbour that starts where the
+    /// holding load's file-backed memory ends, at the next file
+    /// offset, continues the same bytes in the same order, so the
+    /// extent still reads one file range, exactly as the loader sees
+    /// it (post-link layouts split `DT_STRTAB` across such a seam);
+    /// a gap, an overlap, a skewed offset, or a zero-fill seam has no
+    /// continuer and doubts. Returns the load holding the start.
     pub fn segment(&self, addr: u64, len: u64) -> Option<(LoadSegment, u64)> {
         if !self.plain {
             return None;
         }
         let end = addr.checked_add(len.max(1))?;
-        self.loads.iter().find_map(|load| {
+        let first = self.loads.iter().find_map(|load| {
             let relative = addr.checked_sub(load.vaddr)?;
-            if end > load.file_backed_end()? {
+            if addr >= load.file_backed_end()? {
                 return None;
             }
             Some((*load, load.offset.checked_add(relative)?))
-        })
+        })?;
+        // Bridge the extent past the holding load's edge only over an
+        // exactly contiguous neighbour: the next load starts where
+        // this one's file-backed memory ends, at the next file
+        // offset. A plain layout cannot place anything else at the
+        // seam (a load with `memsz != filesz` there would overlap a
+        // page), so the equality below only ever meets exact
+        // continuations. Every continuer is unique by its address,
+        // so the walk takes at most one step per load; a zero-mapped
+        // load stalls its step and the bound below still ends the
+        // walk, so termination never depends on the loads' sizes.
+        let mut edge = first.0.file_backed_end()?;
+        let mut file_at_edge = first
+            .0
+            .offset
+            .checked_add(edge.checked_sub(first.0.vaddr)?)?;
+        for _ in 0..self.loads.len() {
+            if end <= edge {
+                break;
+            }
+            let next = self
+                .loads
+                .iter()
+                .find(|load| load.vaddr == edge && load.offset == file_at_edge)?;
+            let step = next.filesz.min(next.memsz);
+            edge = edge.checked_add(step)?;
+            file_at_edge = file_at_edge.checked_add(step)?;
+        }
+        if end > edge {
+            return None;
+        }
+        Some(first)
     }
 
     /// The file offset of `[addr, addr + len)` as the loader reads it
@@ -142,7 +179,8 @@ impl LoaderView {
 
     /// Whether the `PT_DYNAMIC` array the loader reads at `vaddr`
     /// (`filesz` bytes) is exactly the bytes at `offset`: the whole
-    /// extent must translate through one load to that offset.
+    /// extent must translate to that offset (bridging exactly
+    /// contiguous loads like every other extent).
     pub fn dynamic_segment_agrees(&self, vaddr: u64, offset: u64, filesz: u64) -> bool {
         self.file_offset(vaddr, filesz) == Some(offset)
     }

@@ -615,3 +615,73 @@ fn learn_prefilter_doubts_a_second_dynamic_or_a_shared_page() {
         "the same load on its own page stays a certain negative"
     );
 }
+
+/// A dynamic string table split across two exactly contiguous loads:
+/// the loader reads one span, so a file with no entry name in it is
+/// a certain negative, not a doubt (a redistributed interpreter with
+/// this layout filed a settled refused gap on every open). The twins
+/// keep plain layouts and still doubt: a memory gap and a skewed file
+/// offset at the seam. Fully synthetic bytes: no toolchain dependency.
+#[test]
+fn learn_prefilter_clears_a_string_table_split_across_contiguous_loads() {
+    // The second load's (vaddr, offset); filesz is 0x1000 throughout.
+    let image = |second: (u64, u64)| {
+        let mut bytes = vec![0u8; 0x3000];
+        bytes[0..6].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1]);
+        bytes[0x10..0x12].copy_from_slice(&3u16.to_le_bytes());
+        bytes[0x20..0x28].copy_from_slice(&0x40u64.to_le_bytes());
+        bytes[0x36..0x38].copy_from_slice(&56u16.to_le_bytes());
+        bytes[0x38..0x3a].copy_from_slice(&3u16.to_le_bytes());
+        let mut phdr = |at: usize, kind: u32, offset: u64, vaddr: u64, filesz: u64| {
+            bytes[at..at + 4].copy_from_slice(&kind.to_le_bytes());
+            bytes[at + 4..at + 8].copy_from_slice(&4u32.to_le_bytes());
+            bytes[at + 8..at + 16].copy_from_slice(&offset.to_le_bytes());
+            bytes[at + 16..at + 24].copy_from_slice(&vaddr.to_le_bytes());
+            bytes[at + 32..at + 40].copy_from_slice(&filesz.to_le_bytes());
+            bytes[at + 40..at + 48].copy_from_slice(&filesz.to_le_bytes());
+            bytes[at + 48..at + 56].copy_from_slice(&0x1000u64.to_le_bytes());
+        };
+        phdr(0x40, 1, 0x1000, 0x1000, 0x1000);
+        phdr(0x40 + 56, 1, second.1, second.0, 0x1000);
+        phdr(0x40 + 112, 2, 0x1000, 0x1000, 96);
+        let mut dyn_entry = |at: usize, tag: i64, value: u64| {
+            bytes[at..at + 8].copy_from_slice(&tag.to_le_bytes());
+            bytes[at + 8..at + 16].copy_from_slice(&value.to_le_bytes());
+        };
+        dyn_entry(0x1000, 6, 0x2100);
+        dyn_entry(0x1010, 5, 0x1c00);
+        dyn_entry(0x1020, 10, 0x800);
+        dyn_entry(0x1030, 0x6fff_fef5, 0x2200);
+        dyn_entry(0x1040, 11, 24);
+        dyn_entry(0x1050, 0, 0);
+        // The declared span across the seam: ordinary names plus a
+        // mid-word entry-name fragment no trailing delimiter
+        // completes, NUL-terminated at its end.
+        let span = b"\x00libc.so.6\x00xxC_GetFunctionListyy\x00unrelated\x00";
+        bytes[0x1c00..0x1c00 + span.len()].copy_from_slice(span);
+        bytes[0x23ff] = 0;
+        // A GNU hash with one zero bucket: no symbol is reachable.
+        bytes[0x2200..0x2204].copy_from_slice(&1u32.to_le_bytes());
+        bytes[0x2204..0x2208].copy_from_slice(&1u32.to_le_bytes());
+        bytes[0x2208..0x220c].copy_from_slice(&1u32.to_le_bytes());
+        bytes
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let verdict = |bytes: &[u8], name: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        super::elf_may_export_entry_points(&std::fs::File::open(&path).unwrap()).unwrap()
+    };
+    assert!(
+        !verdict(&image((0x2000, 0x2000)), "split.so"),
+        "contiguous loads carry the span: a certain negative"
+    );
+    assert!(
+        verdict(&image((0x3000, 0x2000)), "split-gap.so"),
+        "a memory gap at the seam doubts"
+    );
+    assert!(
+        verdict(&image((0x2000, 0x3000)), "split-skew.so"),
+        "a skewed file offset at the seam doubts"
+    );
+}

@@ -507,9 +507,9 @@ fn fetch_ranged_elf_inner(
     }
     // The loader reads the dynamic array at `p_vaddr` through the
     // loads, never at `p_offset`: a segment whose address does not
-    // land exactly on its file range inside one load names a
-    // different array than the fetched bytes. Refuse the fetch so
-    // no ranged consumer can certify the decoy view.
+    // land exactly on its file range (bridging exactly contiguous
+    // loads) names a different array than the fetched bytes. Refuse
+    // the fetch so no ranged consumer can certify the decoy view.
     if let (Some((offset, filesz)), Some(vaddr)) = (dynamic_range, dynamic_vaddr)
         && !loader_view(&loads, dynamic_count).dynamic_segment_agrees(vaddr, offset, filesz)
     {

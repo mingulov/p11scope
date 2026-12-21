@@ -1739,12 +1739,19 @@ impl RawJointQuantum {
     /// slot) of the quantum's pending call records with each source's
     /// first-call instant and exact record count, in first-seen order.
     /// Records without an image ticket prove no caller and are
-    /// skipped. Read-only: it grants no admission or custody.
+    /// skipped, as are non-call records: FORK records ride `ordinary`
+    /// with slot 0 (the field is unset) and a ticketed child image,
+    /// so without the call filter every fork on the machine would
+    /// intake as a demand source for slot 0 and starve real callers
+    /// behind it. Read-only: it grants no admission or custody.
     pub(crate) fn pending_call_sources(&self) -> Vec<PendingCallSource> {
         let mut seen: BTreeMap<(u32, u64, u64, u32), usize> = BTreeMap::new();
         let mut out = Vec::new();
         for record in &self.ordinary {
             let event = &record.base.event;
+            if event.event_type != p11scope_ebpf_common::event_type::CALL {
+                continue;
+            }
             if event.image.task_cookie == 0 {
                 continue;
             }
@@ -5535,6 +5542,41 @@ mod tests {
             collect_probe_quantum(vec![])
                 .pending_call_sources()
                 .is_empty()
+        );
+    }
+
+    /// The demand trigger reads calls only: FORK and FORK_INTO_CGROUP
+    /// records ride `ordinary` with slot 0 and ticketed images, and
+    /// without the call filter each would intake as a demand source
+    /// for slot 0. Mutation: drop the event-type check and the fork
+    /// pids appear as sources.
+    #[test]
+    fn pending_call_sources_skips_non_call_records() {
+        use p11scope_ebpf_common::event_type;
+        fn forked(pid: u32, cookie: u64, kind: u32, ts: u64) -> crate::events::DecodedEventRecord {
+            let mut record = ordinary_record(pid, cookie, 1, 0, ts);
+            record.base.event.event_type = kind;
+            record
+        }
+        let mut quantum = collect_probe_quantum(vec![]);
+        quantum.ordinary = vec![
+            forked(60, 21, event_type::FORK, 90),
+            ordinary_record(50, 11, 1, 3, 100),
+            forked(61, 22, event_type::FORK_INTO_CGROUP, 110),
+            forked(50, 11, event_type::FORK, 120),
+        ];
+        assert_eq!(
+            quantum.pending_call_sources(),
+            vec![PendingCallSource {
+                pid: 50,
+                image: ImageIdentity {
+                    task_cookie: 11,
+                    exec_id: 1
+                },
+                slot: 3,
+                first_call_ns: 100,
+                calls: 1,
+            }]
         );
     }
 

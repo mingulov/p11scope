@@ -58,9 +58,15 @@ const SETRLIMIT_ALLOWED_SITES: &[(&str, &str)] = &[
         ",&next)}!=0{returnErr(std::io::Error::last_os_error().to_string());}Ok(())",
     ),
     (
-        "src/process.rs",
-        ",&raised)}==0{Ok(limit.rlim_max.min(usize::MAXaslibc::rlim_t)asusize)}else{Ok(limit.rlim_cur.min(usize::MAXaslibc::rlim_t)asusize)}",
+        "crates/shared/scopekit-hostenv/src/fd.rs",
+        ",&next)}!=0{returnErr(io::Error::last_os_error());}Ok(())",
     ),
+    (
+        "crates/shared/scopekit-hostenv/src/fd.rs",
+        ",&raised)}==0{Ok(hard.min(usize::MAXaslibc::rlim_t)asusize)}else{Ok(soft.min(usize::MAXaslibc::rlim_t)asusize)}",
+    ),
+    // Test-only lowered-soft raise probe (the child helper in fd.rs tests).
+    ("crates/shared/scopekit-hostenv/src/fd.rs", ",&next)==0}};"),
 ];
 
 /// Every remaining specialized re-exec child gate that is not a plain
@@ -217,6 +223,7 @@ fn raw_fd_limit_guards_stay_in_the_shared_helper() {
     let sources = rust_sources("src");
     let mut sources = sources;
     sources.extend(rust_sources("tests"));
+    sources.extend(rust_sources("crates/shared"));
     assert_eq!(
         setrlimit_violations(&sources),
         Vec::<String>::new(),

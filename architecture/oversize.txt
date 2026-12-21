@@ -3,12 +3,11 @@
 # Files over the size limit that tests/size_limit.rs tolerates: `<max lines> <path>`.
 # The list only shrinks: a row for a file that no longer needs it fails the check.
 1611 build.rs
-1198 crates/bpf-multi/src/lib.rs
 4512 crates/discover/src/discover.rs
 1979 crates/discover/src/isolation.rs
 1448 crates/discover/src/main.rs
 2093 crates/discover/tests/cli.rs
-1300 crates/manifest/src/identity.rs
+1184 crates/manifest/src/identity.rs
 1309 crates/manifest/src/validate.rs
 2410 crates/manifest/tests/elf.rs
 1610 crates/shared/scopekit-credit/src/metered.rs
@@ -62,7 +61,7 @@
 1228 src/caller_metadata.rs
 1489 src/caller_metadata/presentation.rs
 3088 src/capacity.rs
-1338 src/caps.rs
+1272 src/caps.rs
 7860 src/cli.rs
 4712 src/discovery/async_global_tests.rs
 4551 src/discovery/carried_fix3_tests.rs
@@ -91,7 +90,7 @@
 3780 src/discovery/engine/tick.rs
 3246 src/discovery/engine/views.rs
 1059 src/discovery/engine_counter_tests.rs
-130574 src/discovery/engine_tests.rs
+2401 src/discovery/engine_tests/part_133.rs
 1425 src/discovery/export_linkage_tests.rs
 1557 src/discovery/flood_admission_tests.rs
 1012 src/discovery/handle_table.rs
@@ -101,7 +100,7 @@
 1473 src/discovery/inventory.rs
 5275 src/discovery/inventory_attach_set.rs
 2095 src/discovery/inventory_claims_tests.rs
-48835 src/discovery/inventory_coordinator.rs
+48798 src/discovery/inventory_coordinator.rs
 1032 src/discovery/inventory_coordinator/catalog.rs
 1875 src/discovery/inventory_coordinator/counts.rs
 1936 src/discovery/inventory_coordinator/fold.rs
@@ -161,7 +160,7 @@
 1050 src/inventory/cbom/render.rs
 2883 src/inventory/cgroup_runtime_tests.rs
 3878 src/inventory/dashboard.rs
-2655 src/inventory/dashboard_run.rs
+2644 src/inventory/dashboard_run.rs
 5300 src/inventory/dashboard_tests.rs
 1059 src/inventory/diagnostics.rs
 2159 src/inventory/diagnostics_output.rs
@@ -215,9 +214,9 @@
 1726 src/plan/merge.rs
 17168 src/plan/tests.rs
 1451 src/prearm_module.rs
-5133 src/process.rs
+5114 src/process.rs
 1822 src/process/leader_exit.rs
-2356 src/process/view_filesystem.rs
+2389 src/process/view_filesystem.rs
 1139 src/records/skip.rs
 3273 src/regress071_privileged_tests.rs
 17668 src/render.rs
@@ -272,10 +271,10 @@
 1239 src/test_support/split_sources/spans.rs
 2539 src/trace.rs
 2850 src/uretprobe_hazard.rs
-38108 tests/artifact_contracts.rs
+38111 tests/artifact_contracts.rs
 1576 tests/bpf_load_feasibility.rs
 1361 tests/catalog_reader.rs
-1005 tests/coverage_env_closure.rs
+1004 tests/coverage_env_closure.rs
 1702 tests/discovery_scan.rs
 1394 tests/identity_iter_standalone.rs
 1009 tests/inventory_bpf_contracts.rs

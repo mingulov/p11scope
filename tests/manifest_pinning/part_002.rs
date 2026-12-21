@@ -1,0 +1,826 @@
+
+static CC_LOCK: Mutex<()> = Mutex::new(());
+static DISCOVER_FIXTURE_ID: AtomicUsize = AtomicUsize::new(0);
+
+fn current_mount_namespace() -> MountNamespaceId {
+    let metadata = std::fs::metadata("/proc/self/ns/mnt").unwrap();
+    MountNamespaceId {
+        device: metadata.dev(),
+        inode: metadata.ino(),
+    }
+}
+
+fn tmpdir(name: &str) -> PathBuf {
+    let d =
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// Build a .so with a caller-chosen build-id so two builds differ.
+fn cc_so(dir: &Path, name: &str, body: &str) -> PathBuf {
+    let _guard = CC_LOCK.lock().unwrap();
+    let src = dir.join(format!("{name}.c"));
+    std::fs::write(&src, body).unwrap();
+    let so = dir.join(format!("{name}.so"));
+    assert!(
+        Command::new("gcc")
+            .args(["-shared", "-fPIC", "-Wl,--build-id=sha1", "-o"])
+            .arg(&so)
+            .arg(&src)
+            .status()
+            .unwrap()
+            .success()
+    );
+    so
+}
+
+fn discover_fixture(mode: &str) -> PathBuf {
+    let _guard = CC_LOCK.lock().unwrap();
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "manifest-discover-{mode}-{}-{}",
+        std::process::id(),
+        DISCOVER_FIXTURE_ID.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/discover/tests/fixture");
+    let helper = dir.join("helper.so");
+    let provider = dir.join("provider.so");
+    let mut helper_command = Command::new("gcc");
+    helper_command
+        .args(["-shared", "-fPIC", "-Wl,-soname,helper.so", "-o"])
+        .arg(&helper)
+        .arg(fixture.join("helper.c"));
+    if mode == "outside" {
+        let outside = dir.join("outside.c");
+        std::fs::write(
+            &outside,
+            "typedef unsigned long CK_RV; CK_RV C_GetInterface(void*a,void*b,void**c,unsigned long d){(void)a;(void)b;(void)c;(void)d;__builtin_trap();}\n",
+        )
+        .unwrap();
+        helper_command.arg(outside);
+    }
+    assert!(helper_command.status().unwrap().success());
+    let mut provider_command = Command::new("gcc");
+    provider_command
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&provider)
+        .arg(fixture.join("provider.c"))
+        .arg(&helper);
+    match mode {
+        "conflict" => {
+            provider_command.arg("-DCONFLICT_FIXTURE=1");
+        }
+        "post-failure" => {
+            provider_command.arg("-DPOST_FAILURE_FIXTURE=1");
+        }
+        "absent" | "outside" => {
+            provider_command.arg("-DNO_GET_INTERFACE=1");
+        }
+        "unknown-flags" => {
+            provider_command.arg("-DUNKNOWN_FLAGS_FIXTURE=1");
+        }
+        "short-table" => {
+            provider_command.arg("-DSHORT_TABLE_FIXTURE=1");
+        }
+        "interface-only" => {
+            provider_command.arg("-DINTERFACE_ONLY_FIXTURE=1");
+        }
+        "normal" => {}
+        other => panic!("unknown fixture mode {other}"),
+    }
+    assert!(
+        provider_command
+            .arg(format!("-Wl,-rpath,{}", dir.display()))
+            .status()
+            .unwrap()
+            .success()
+    );
+    provider
+}
+
+fn compatibility_fixture(name: &str, defines: &[String]) -> PathBuf {
+    let _guard = CC_LOCK.lock().unwrap();
+    let dir = tmpdir("manifest-compatibility");
+    let provider = dir.join(format!("{name}.so"));
+    assert!(
+        Command::new("gcc")
+            .args(["-shared", "-fPIC", "-o"])
+            .arg(&provider)
+            .arg(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("crates/discover/tests/fixture/version_matrix.c")
+            )
+            .args(defines)
+            .status()
+            .unwrap()
+            .success()
+    );
+    provider
+}
+
+#[test]
+fn provider_compatibility_prefixes_validate_and_plan_without_invented_nulls() {
+    for (major, minor, words, populated) in [
+        (2, 0, 68, 67),
+        (3, 0, 68, 67),
+        (3, 1, 68, 67),
+        (3, 2, 68, 67),
+        (4, 19, 68, 27),
+        (0, 255, 68, -1),
+        (2, 0, 67, 0),
+        (3, 2, 3, 0),
+        (3, 2, 0, -1),
+    ] {
+        let name = format!("legacy-{major}-{minor}-{words}-{populated}");
+        let provider = compatibility_fixture(
+            &name,
+            &[
+                format!("-DLEGACY_MAJOR={major}"),
+                format!("-DLEGACY_MINOR={minor}"),
+                format!("-DMAPPED_LEGACY_WORDS={words}"),
+                format!("-DSPARSE_LEGACY={populated}"),
+                "-DMATRIX_INTERFACES=0".into(),
+                "-DLEGACY_PADDING=1".into(),
+            ],
+        );
+        let manifest = discover_provider(&provider).unwrap();
+        let surface = &manifest.surfaces[0];
+        assert_eq!(surface.functions.len(), words, "{name}");
+        assert_eq!(surface.version, Some(Version { major, minor }));
+        let partial = words < 68;
+        assert_eq!(
+            matches!(surface.walk, WalkOutcome::Unreadable { .. }),
+            partial,
+            "{name}"
+        );
+        let problems = p11scope::manifest_input::validate_structure(&manifest);
+        assert!(problems.is_empty(), "{name}: {problems:?}");
+        let pins = p11scope::discovery::identity::pin_manifest_objects(&manifest).unwrap();
+        let plan = p11scope::plan::build_from_sources(&[], std::slice::from_ref(&manifest), &pins);
+        assert_eq!(plan.entries_seen, words, "{name}");
+        assert_eq!(plan.slots.len(), usize::from(populated >= 0), "{name}");
+        assert_eq!(plan.skipped.len(), words - plan.slots.len(), "{name}");
+        if let Some(slot) = plan.slots.first() {
+            assert!(
+                slot.semantic_authorized,
+                "{name}: a validated manifest keeps per-function authority"
+            );
+            assert_eq!(
+                slot.names,
+                [if populated == 67 {
+                    "C_WaitForSlotEvent"
+                } else if populated == 27 {
+                    "C_FindObjects"
+                } else {
+                    "C_Initialize"
+                }],
+                "{name}"
+            );
+        }
+        if partial {
+            assert!(plan.surfaces[0].walk.starts_with("unreadable:"), "{name}");
+            assert!(
+                manifest.selection_evidence.queries.iter().all(|query| query
+                    .inventory_matches
+                    .iter()
+                    .all(|found| found.surface != 0)),
+                "{name}: incomplete table cannot grant inventory selection"
+            );
+        }
+    }
+
+    for ((major, minor, bound), words) in [
+        (2, 40, 68),
+        (3, 0, 92),
+        (3, 1, 92),
+        (3, 2, 104),
+        (4, 19, 68),
+    ]
+    .into_iter()
+    .flat_map(|case| [68, 92, 104].map(|words| (case, words)))
+    {
+        let name = format!("interface-{major}-{minor}-with-{words}");
+        let provider = compatibility_fixture(
+            &name,
+            &[
+                format!("-DINTERFACE_MAJOR={major}"),
+                format!("-DINTERFACE_MINOR={minor}"),
+                format!("-DMAPPED_V32_WORDS={words}"),
+                "-DSINGLE_INTERFACE=1".into(),
+                "-DSPARSE_LEGACY=-1".into(),
+            ],
+        );
+        let manifest = discover_provider(&provider).unwrap();
+        let problems = p11scope::manifest_input::validate_structure(&manifest);
+        assert!(problems.is_empty(), "{name}: {problems:?}");
+        // Only this interface has targets; the complete all-NULL legacy table
+        // cannot hide loss of the interface's observed entries.
+        let pins = p11scope::discovery::identity::pin_manifest_objects(&manifest).unwrap();
+        let plan = p11scope::plan::build_from_sources(&[], &[manifest], &pins);
+        assert_eq!(plan.entries_seen, 68 + words.min(bound), "{name}");
+        assert_eq!(plan.slots.len(), words.min(bound), "{name}");
+        assert_eq!(
+            plan.surfaces[1].walk.starts_with("unreadable:"),
+            words < bound,
+            "{name}"
+        );
+        if words.min(bound) >= 92 {
+            assert!(
+                plan.slots
+                    .iter()
+                    .any(|slot| slot.names == ["C_MessageVerifyFinal"]),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unfamiliar_versions_preserve_legacy_and_interface_inventory_without_selection_claims() {
+    let provider = compatibility_fixture(
+        "unfamiliar-version",
+        &[
+            "-DLEGACY_MAJOR=4".into(),
+            "-DLEGACY_MINOR=19".into(),
+            "-DINTERFACE_MAJOR=4".into(),
+            "-DINTERFACE_MINOR=19".into(),
+            "-DMAPPED_LEGACY_WORDS=68".into(),
+            "-DMAPPED_V32_WORDS=68".into(),
+        ],
+    );
+    let manifest = discover_provider(&provider).unwrap();
+    let problems = p11scope::manifest_input::validate_structure(&manifest);
+    assert!(problems.is_empty(), "{problems:?}");
+    for surface_index in [0, 4] {
+        let surface = &manifest.surfaces[surface_index];
+        assert_eq!(
+            surface.version,
+            Some(Version {
+                major: 4,
+                minor: 19
+            })
+        );
+        assert_eq!(surface.functions.len(), 68);
+        assert!(matches!(surface.walk, WalkOutcome::KnownPrefix));
+        assert!(manifest.selection_evidence.queries.iter().all(|query| {
+            query
+                .inventory_matches
+                .iter()
+                .all(|found| found.surface != surface_index)
+        }));
+        let mut forged = manifest.clone();
+        let query = &mut forged.selection_evidence.queries[0];
+        query.rv = 0;
+        query.result = Some(SelectionResult {
+            name: SelectionNameClass::ExactStandard,
+            version: SelectionVersionClass::Other,
+            flags: 0,
+        });
+        query.inventory_matches = vec![SelectionInventoryMatch {
+            surface: surface_index,
+            name_agrees: surface_index == 4,
+            version_agrees: true,
+        }];
+        query.selection_table = None;
+        query.authority = SelectionAuthority::Inventory;
+        query.helper_failure = None;
+        assert!(
+            p11scope::manifest_input::validate_structure(&forged)
+                .iter()
+                .any(|problem| problem.contains("unavailable inventory surface")),
+            "unknown metadata cannot create stronger selection authority"
+        );
+    }
+}
+
+#[test]
+fn unreadable_manifest_prefix_requires_canonical_order_without_selection_authority() {
+    let path = Path::new("/bin/true");
+    let mut manifest = manifest_for(path);
+    manifest.surfaces[0] = SurfaceRecord {
+        source: SurfaceSource::LegacyFunctionList,
+        acquisition: Acquisition::Ok,
+        version: Some(Version { major: 3, minor: 2 }),
+        walk: WalkOutcome::Unreadable {
+            detail: "slot 3 is unavailable".into(),
+        },
+        functions: vec![
+            FunctionRecord {
+                name: "C_Initialize".into(),
+                resolution: Resolution::NullPointer,
+            },
+            FunctionRecord {
+                name: "C_Finalize".into(),
+                resolution: Resolution::NullPointer,
+            },
+            FunctionRecord {
+                name: "C_GetInfo".into(),
+                resolution: Resolution::Resolved {
+                    object: 0,
+                    file_offset: first_executable_offset(path),
+                },
+            },
+        ],
+    };
+    let problems = p11scope::manifest_input::validate_structure(&manifest);
+    assert!(
+        problems.is_empty(),
+        "canonical unreadable prefix: {problems:?}"
+    );
+    assert!(p11scope::discovery::identity::pin_manifest_objects(&manifest).is_ok());
+    for mutation in [
+        "reorder",
+        "unknown",
+        "full-prefix",
+        "empty-detail",
+        "missing-object",
+        "non-ok",
+        "selection",
+    ] {
+        let mut changed = manifest.clone();
+        match mutation {
+            "reorder" => changed.surfaces[0].functions.swap(0, 1),
+            "unknown" => changed.surfaces[0].functions[1].name = "C_Unknown".into(),
+            "full-prefix" => {
+                changed.surfaces[0].functions = pkcs11_module::FUNCTION_LIST_FIELDS
+                    .iter()
+                    .map(|field| FunctionRecord {
+                        name: field.name.into(),
+                        resolution: Resolution::NullPointer,
+                    })
+                    .collect()
+            }
+            "empty-detail" => {
+                changed.surfaces[0].walk = WalkOutcome::Unreadable {
+                    detail: String::new(),
+                }
+            }
+            "missing-object" => {
+                changed.surfaces[0].functions[2].resolution = Resolution::Resolved {
+                    object: 99,
+                    file_offset: 0,
+                }
+            }
+            "non-ok" => changed.surfaces[0].acquisition = Acquisition::Absent,
+            "selection" => {
+                changed.selection_evidence = queried_selection_matrix();
+                let query = &mut changed.selection_evidence.queries[8];
+                query.rv = 0;
+                query.result = Some(SelectionResult {
+                    name: SelectionNameClass::ExactStandard,
+                    version: SelectionVersionClass::V3_2,
+                    flags: 0,
+                });
+                query.inventory_matches = vec![SelectionInventoryMatch {
+                    surface: 0,
+                    name_agrees: false,
+                    version_agrees: true,
+                }];
+                query.authority = SelectionAuthority::Inventory;
+            }
+            _ => unreachable!(),
+        }
+        assert!(
+            !p11scope::manifest_input::validate_structure(&changed).is_empty(),
+            "{mutation} unexpectedly accepted"
+        );
+    }
+    for missing_metadata in [false, true] {
+        let mut prefix = manifest.clone();
+        if missing_metadata {
+            prefix.surfaces[0].version = None;
+        } else {
+            prefix.surfaces[0].walk = WalkOutcome::KnownPrefix;
+        }
+        assert!(p11scope::manifest_input::validate_structure(&prefix).is_empty());
+        let pins = p11scope::discovery::identity::pin_manifest_objects(&prefix).unwrap();
+        let plan = p11scope::plan::build_from_sources(&[], &[prefix], &pins);
+        assert_eq!(plan.entries_seen, 3);
+        assert_eq!(plan.slots.len(), 1);
+        assert_ne!(plan.surfaces[0].walk, "full");
+    }
+    let mut changed_hash = manifest.clone();
+    changed_hash.objects[0].identity.sha256 = Some("00".repeat(32));
+    changed_hash.provenance_objects[0].identity.sha256 = Some("00".repeat(32));
+    assert!(p11scope::discovery::identity::pin_manifest_objects(&changed_hash).is_err());
+}
+
+fn manifest_for(path: &Path) -> Manifest {
+    let provenance = provenance_for(path);
+    let id = provenance.identity.clone();
+    Manifest {
+        schema: SCHEMA.to_string(),
+        module_path: path.display().to_string(),
+        objects: vec![ObjectRecord {
+            id: 0,
+            path: path.display().to_string(),
+            identity: id,
+        }],
+        provenance_objects: vec![provenance],
+        interface_list: Acquisition::Absent,
+        surfaces: vec![SurfaceRecord {
+            source: SurfaceSource::LegacyFunctionList,
+            acquisition: Acquisition::Absent,
+            version: None,
+            walk: WalkOutcome::NotWalked,
+            functions: vec![],
+        }],
+        vendor_interfaces: vec![],
+        alias_groups: vec![],
+        selection_evidence: SelectionEvidence::default(),
+        getters: Vec::new(),
+    }
+}
+
+fn provenance_for(path: &Path) -> ProvenanceObject {
+    let file = p11scope_manifest::identity::open_object(path).unwrap();
+    let key = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
+    ProvenanceObject {
+        path: path.display().to_string(),
+        device_major: key.device_major,
+        device_minor: key.device_minor,
+        inode: key.inode,
+        identity: p11scope_manifest::identity::inspect_file(&file)
+            .unwrap()
+            .identity,
+    }
+}
+
+fn queried_selection_matrix() -> SelectionEvidence {
+    let queries = (0..5)
+        .flat_map(|selector| {
+            (0..2).map(move |flags| SelectionQuery {
+                selector,
+                request: SelectionRequest {
+                    name: match selector {
+                        0 => SelectionNameClass::Null,
+                        _ => SelectionNameClass::ExactStandard,
+                    },
+                    version: match selector {
+                        0 | 1 => SelectionVersionClass::Null,
+                        2 => SelectionVersionClass::V3_0,
+                        3 => SelectionVersionClass::V3_1,
+                        _ => SelectionVersionClass::V3_2,
+                    },
+                    flags,
+                },
+                rv: 7,
+                result: None,
+                inventory_matches: vec![],
+                selection_table: None,
+                authority: SelectionAuthority::None,
+                helper_failure: None,
+            })
+        })
+        .collect();
+    SelectionEvidence {
+        acquisition: SelectionAcquisition::Queried,
+        queries,
+        tables: vec![],
+        selection_truncated: false,
+    }
+}
+
+fn canonical_selection_table(id: u8) -> SelectionTable {
+    SelectionTable {
+        id,
+        version: Version { major: 3, minor: 0 },
+        walk: WalkOutcome::Full,
+        functions: pkcs11_module::FUNCTION_LIST_FIELDS
+            .iter()
+            .chain(pkcs11_module::FUNCTION_LIST_3_0_EXTRA_FIELDS.iter())
+            .map(|field| FunctionRecord {
+                name: field.name.into(),
+                resolution: Resolution::NullPointer,
+            })
+            .collect(),
+        semantic_authorized: false,
+    }
+}
+
+#[test]
+fn manifest_v5_selection_matrix_is_exact() {
+    let path = Path::new("/bin/true");
+    let mut manifest = manifest_for(path);
+    manifest.schema = "p11scope-manifest/5".into();
+    manifest.selection_evidence = queried_selection_matrix();
+    assert!(
+        p11scope::manifest_input::validate_structure(&manifest).is_empty(),
+        "a v5 manifest with the fixed selection matrix should validate"
+    );
+}
+
+#[test]
+fn emitted_selection_fixtures_validate_as_v5_manifests() {
+    for mode in [
+        "normal",
+        "conflict",
+        "post-failure",
+        "absent",
+        "unknown-flags",
+        "outside",
+        "short-table",
+        "interface-only",
+    ] {
+        let provider = discover_fixture(mode);
+        let manifest = discover_provider(&provider).unwrap();
+        let problems = p11scope::manifest_input::validate_structure(&manifest);
+        assert!(problems.is_empty(), "{mode} fixture: {problems:?}");
+    }
+}
+
+#[test]
+fn selection_agreement_requires_readable_fields() {
+    let path = Path::new("/bin/true");
+    let mut base = manifest_for(path);
+    base.schema = "p11scope-manifest/5".into();
+    base.interface_list = Acquisition::Ok;
+    let mut interface = base.surfaces[0].clone();
+    interface.source = SurfaceSource::Interface {
+        index: 0,
+        raw_name_hex: Some("504b4353203131".into()),
+        name_lossy: Some("PKCS 11".into()),
+        name_error: None,
+        flags: 0,
+        classification: InterfaceClassification::ExactStandard,
+    };
+    interface.acquisition = Acquisition::Ok;
+    interface.version = Some(Version { major: 3, minor: 0 });
+    interface.walk = WalkOutcome::Full;
+    interface.functions = canonical_selection_table(0).functions;
+    base.surfaces.push(interface);
+    base.selection_evidence = queried_selection_matrix();
+    let query = &mut base.selection_evidence.queries[0];
+    query.rv = 0;
+    query.result = Some(SelectionResult {
+        name: SelectionNameClass::ExactStandard,
+        version: SelectionVersionClass::V3_0,
+        flags: 0,
+    });
+    query.inventory_matches = vec![SelectionInventoryMatch {
+        surface: 1,
+        name_agrees: true,
+        version_agrees: true,
+    }];
+    query.authority = SelectionAuthority::Inventory;
+    let problems = p11scope::manifest_input::validate_structure(&base);
+    assert!(
+        problems.is_empty(),
+        "the readable agreement fixture must be structurally valid: {problems:?}"
+    );
+
+    for (name, version, field) in [
+        (
+            SelectionNameClass::Null,
+            SelectionVersionClass::V3_0,
+            "name agreement",
+        ),
+        (
+            SelectionNameClass::Unreadable,
+            SelectionVersionClass::V3_0,
+            "name agreement",
+        ),
+        (
+            SelectionNameClass::ExactStandard,
+            SelectionVersionClass::Null,
+            "version agreement",
+        ),
+        (
+            SelectionNameClass::ExactStandard,
+            SelectionVersionClass::Unreadable,
+            "version agreement",
+        ),
+    ] {
+        let mut manifest = base.clone();
+        let query = &mut manifest.selection_evidence.queries[0];
+        query.result = Some(SelectionResult {
+            name,
+            version,
+            flags: 0,
+        });
+        assert!(
+            p11scope::manifest_input::validate_structure(&manifest)
+                .iter()
+                .any(|problem| problem.contains(field)),
+            "{name:?}/{version:?} incorrectly allowed {field}"
+        );
+    }
+}
+
+#[test]
+fn selection_inventory_matches_reject_unacquired_surfaces() {
+    let path = Path::new("/bin/true");
+    let mut manifest = manifest_for(path);
+    manifest.schema = SCHEMA.into();
+    manifest.selection_evidence = queried_selection_matrix();
+    let query = &mut manifest.selection_evidence.queries[4];
+    query.rv = 0;
+    query.result = Some(SelectionResult {
+        name: SelectionNameClass::ExactStandard,
+        version: SelectionVersionClass::V3_0,
+        flags: 0,
+    });
+    query.inventory_matches = vec![SelectionInventoryMatch {
+        surface: 0,
+        name_agrees: false,
+        version_agrees: false,
+    }];
+    query.authority = SelectionAuthority::Inventory;
+
+    assert!(
+        p11scope::manifest_input::validate_structure(&manifest)
+            .iter()
+            .any(|problem| problem.contains("unavailable inventory surface")),
+        "an absent/not-walked legacy surface cannot authorize inventory evidence"
+    );
+}
+
+#[test]
+fn selection_validation_rejects_review_mutations() {
+    let path = Path::new("/bin/true");
+    let reference_table = |manifest: &mut Manifest, table_id| {
+        manifest.selection_evidence = queried_selection_matrix();
+        let query = &mut manifest.selection_evidence.queries[4];
+        query.rv = 0;
+        query.result = Some(SelectionResult {
+            name: SelectionNameClass::ExactStandard,
+            version: SelectionVersionClass::V3_0,
+            flags: 0,
+        });
+        query.selection_table = Some(table_id);
+        query.authority = SelectionAuthority::SelectionCountOnly;
+    };
+
+    let mut unknown = serde_json::to_value(manifest_for(path)).unwrap();
+    unknown["selection_evidence"]["unknown"] = serde_json::Value::Bool(true);
+    assert!(serde_json::from_value::<Manifest>(unknown).is_err());
+
+    let mut bounds = manifest_for(path);
+    bounds.selection_evidence = queried_selection_matrix();
+    bounds.selection_evidence.queries[0].inventory_matches = (0..17)
+        .map(|surface| SelectionInventoryMatch {
+            surface,
+            name_agrees: false,
+            version_agrees: false,
+        })
+        .collect();
+    assert!(
+        p11scope::manifest_input::validate_structure(&bounds)
+            .iter()
+            .any(|problem| problem.contains("more than 16"))
+    );
+
+    let mut table_id = manifest_for(path);
+    reference_table(&mut table_id, 10);
+    table_id.selection_evidence.tables = vec![canonical_selection_table(10)];
+    assert!(
+        p11scope::manifest_input::validate_structure(&table_id)
+            .iter()
+            .any(|problem| problem.contains("id 10 is out of range"))
+    );
+
+    let mut table_count = manifest_for(path);
+    table_count.selection_evidence = queried_selection_matrix();
+    table_count.selection_evidence.tables = (0..10)
+        .chain(std::iter::once(9))
+        .map(canonical_selection_table)
+        .collect();
+    assert!(
+        p11scope::manifest_input::validate_structure(&table_count)
+            .iter()
+            .any(|problem| problem.contains("11 selection tables"))
+    );
+
+    let mut table_layout = manifest_for(path);
+    reference_table(&mut table_layout, 0);
+    let mut malformed_v3 = canonical_selection_table(0);
+    malformed_v3.functions.swap(0, 1);
+    table_layout.selection_evidence.tables = vec![malformed_v3];
+    assert!(
+        p11scope::manifest_input::validate_structure(&table_layout)
+            .iter()
+            .any(|problem| problem.contains("canonical function layout"))
+    );
+
+    let mut null_fields = manifest_for(path);
+    null_fields.selection_evidence = queried_selection_matrix();
+    null_fields.selection_evidence.queries[0].rv = 0;
+    null_fields.selection_evidence.queries[0].authority = SelectionAuthority::Inventory;
+    null_fields.selection_evidence.queries[0].helper_failure = Some(SelectionFailure::NullOutput);
+    assert!(
+        p11scope::manifest_input::validate_structure(&null_fields)
+            .iter()
+            .any(|problem| problem.contains("null result cross-fields"))
+    );
+
+    let mut changed_result = manifest_for(path);
+    changed_result.selection_evidence = queried_selection_matrix();
+    changed_result.selection_evidence.queries[0].rv = 0;
+    changed_result.selection_evidence.queries[0].helper_failure =
+        Some(SelectionFailure::ProviderChanged);
+    assert!(
+        p11scope::manifest_input::validate_structure(&changed_result).is_empty(),
+        "provider-change may explain a safely unreadable result"
+    );
+
+    let mut unsorted = manifest_for(path);
+    unsorted.selection_evidence = queried_selection_matrix();
+    unsorted.selection_evidence.queries[0].inventory_matches = vec![
+        SelectionInventoryMatch {
+            surface: 1,
+            name_agrees: false,
+            version_agrees: false,
+        },
+        SelectionInventoryMatch {
+            surface: 0,
+            name_agrees: false,
+            version_agrees: false,
+        },
+    ];
+    assert!(
+        p11scope::manifest_input::validate_structure(&unsorted)
+            .iter()
+            .any(|problem| problem.contains("unsorted"))
+    );
+
+    let malformed_table = SelectionTable {
+        id: 0,
+        version: Version {
+            major: 2,
+            minor: 40,
+        },
+        walk: WalkOutcome::Refused,
+        functions: vec![FunctionRecord {
+            name: "C_Initialize".into(),
+            resolution: Resolution::Resolved {
+                object: 1,
+                file_offset: 0,
+            },
+        }],
+        semantic_authorized: true,
+    };
+    let mut table_fields = manifest_for(path);
+    table_fields.selection_evidence = queried_selection_matrix();
+    table_fields.selection_evidence.tables = vec![malformed_table];
+    let query = &mut table_fields.selection_evidence.queries[4];
+    query.rv = 0;
+    query.result = Some(SelectionResult {
+        name: SelectionNameClass::ExactStandard,
+        version: SelectionVersionClass::V3_0,
+        flags: 0,
+    });
+    query.selection_table = Some(0);
+    query.authority = SelectionAuthority::SelectionCountOnly;
+    let problems = p11scope::manifest_input::validate_structure(&table_fields);
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains("no acquired function inventory"))
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains("missing object"))
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains("semantic decoding"))
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem.contains("table version disagrees"))
+    );
+
+    let mut orphan = manifest_for(path);
+    orphan.selection_evidence = queried_selection_matrix();
+    orphan.selection_evidence.tables = vec![SelectionTable {
+        id: 0,
+        version: Version { major: 3, minor: 0 },
+        walk: WalkOutcome::Full,
+        functions: vec![],
+        semantic_authorized: false,
+    }];
+    assert!(
+        p11scope::manifest_input::validate_structure(&orphan)
+            .iter()
+            .any(|problem| problem.contains("orphaned"))
+    );
+
+    let mut unexplained = manifest_for(path);
+    unexplained.selection_evidence = queried_selection_matrix();
+    unexplained.selection_evidence.selection_truncated = true;
+    unexplained.selection_evidence.queries[4].rv = 0;
+    unexplained.selection_evidence.queries[4].result = Some(SelectionResult {
+        name: SelectionNameClass::ExactStandard,
+        version: SelectionVersionClass::V3_0,
+        flags: 0,
+    });
+    assert!(
+        p11scope::manifest_input::validate_structure(&unexplained)
+            .iter()
+            .any(|problem| problem.contains("unexplained selection truncation"))
+    );
+}

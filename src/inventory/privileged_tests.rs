@@ -10284,6 +10284,36 @@ mod joint_ledger_parse_tests {
         );
     }
 
+    /// N3 twin (J3 variant): same pid with one side equal to the
+    /// member's start time and the other known-different fails: one
+    /// known-different side is not enough, both must differ.
+    #[test]
+    fn join_check_fails_when_one_start_time_matches() {
+        use crate::discovery::caller_registry::CallerId;
+        use crate::discovery::engine::inventory_coordinator::JoinRefusalPose;
+        use crate::discovery::sweep_attribution::AttributionLoss;
+        let member = ControlledMember {
+            pid: 1001,
+            start_time: Some(7001),
+        };
+        let poses = [JoinRefusalPose {
+            caller: CallerId(5),
+            pid: 1001,
+            admitted_start_time: Some(7001),
+            collected_start_time: Some(7002),
+            incarnation: None,
+            loss: AttributionLoss::ExecChanged,
+        }];
+        assert_eq!(
+            check_join_refusals_against_members(&poses, &[member], &[]),
+            Err(QuietGateRefusal::MemberJoinRefusal {
+                pid: 1001,
+                loss: AttributionLoss::ExecChanged,
+            }),
+            "one equal side is never ambient"
+        );
+    }
+
     /// J4a (I11 unknown is not ambient): same pid with an unknown
     /// admitted start time fails, even though the collected side is
     /// known-different.

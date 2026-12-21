@@ -64297,6 +64297,47 @@ fn order_ledger_retirement_waits_for_undelivered_ring_record() {
     );
 }
 
+/// R4 twin (L1 variant): the Engine counted more takes than left the
+/// ring (`received > consumed`): an accounting fault. The proof
+/// refuses with `OverDelivered`, never `Proven`: exact delivery is
+/// `==`, not `>=`. The entry is kept and nothing retires.
+#[test]
+fn order_ledger_overdelivered_take_refuses_the_proof() {
+    let (mut engine, _proc_root) = r2_full_queue_engine(Scope::System);
+    engine.frame_work_budget_ns = u64::MAX;
+    let pid = FAKE_PID_FLOOR + 500_000;
+    engine.record_all_leader_exit(pid, 2_500_000);
+    for offset in 0..EXIT_ORDER_RETIRE_FLOOR as u32 {
+        engine.record_all_leader_exit(FAKE_PID_FLOOR + offset, 1_000 + u64::from(offset));
+    }
+    assert!(engine.all_leader_exit_events.len() > EXIT_ORDER_RETIRE_FLOOR);
+    // The Engine counted two takes but only one left the ring: the
+    // empty read poses a drained ring with an over-counted take.
+    engine.discovery_received = 2;
+    let mut session = ScriptedSession::default();
+    session.consumed = 1;
+    session.drained_at = Some(1);
+    engine
+        .apply_discovery_batch(&mut session, Vec::new(), 0)
+        .expect("the empty batch applies");
+    assert_eq!(
+        engine.exit_order_ring_proof_last,
+        ExitOrderRingProof::OverDelivered {
+            consumed: 1,
+            received: 2
+        },
+        "an over-counted take refuses the proof"
+    );
+    assert!(
+        engine.all_leader_exit_events.contains(&(pid, 2_500_000)),
+        "the entry is kept when the proof refuses",
+    );
+    assert_eq!(
+        engine.exit_order_ring_proof_tally.over_delivered, 1,
+        "the refusal tallies as OverDelivered"
+    );
+}
+
 /// Retirement runs only inside a proven frame: direct taps with no
 /// frame (hence no ring proof) can never retire, so a bound-free feed
 /// files the honest overflow exactly once, earlier proofs keep

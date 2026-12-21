@@ -8,9 +8,7 @@ The fake fixture mirrors mt_fork's barrier protocol only (open early,
 drain to EOF with the env set, self-exit without it); mt_fork itself
 is covered by MtFixtureTests. The verdict path uses a co-designed
 LEDGER/report pair (40 calls per function), so the positive run is a
-full-green control cell, not just artifact checks. Guard-deletion
-evidence for the clause table lives in scripts/dev/mt-system-guard-sweep.py
-(lane tooling, never in CI).
+full-green control cell, not just artifact checks.
 """
 
 import json

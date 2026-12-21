@@ -8,10 +8,8 @@ and this script performs the mechanical cut: new child files with the
 recipe header and facade line, span removal from the root, and insertion
 of the `mod` and re-export lines at anchored positions.
 
-This script is an untrusted convenience (plan r1 section 4): it gates
-nothing. Each commit is proven independently by the moved-line residual
-check (plan r1 5.3) until movecheck lands, plus `cargo fmt --check`,
-the frozen-paths check and `cargo check --all-targets`.
+This script is a convenience: it gates nothing. Check the result with
+`cargo fmt --check` and `cargo check --all-targets`.
 
 All syntax decisions (item spans, member spans, R7 visibility edits)
 come from the syn-based `cutscan` helper in

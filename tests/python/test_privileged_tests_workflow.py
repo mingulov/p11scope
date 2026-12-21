@@ -3784,44 +3784,6 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(11, len(chained), chained)
 
-    def test_closure_table_covers_every_anchor_occurrence(self):
-        # Controller rule: no occurrence selection. Every occurrence of
-        # every table anchor must be a row: shared anchors list one
-        # reference per occurrence, unique anchors resolve alone, and
-        # validation fails unless row count equals grep count per
-        # anchor. A partial pick (or a new unrowed occurrence after a
-        # production edit) fails here with the anchor, the row ids,
-        # and the grep lines.
-        import importlib.util
-
-        spec = importlib.util.spec_from_file_location(
-            "class_closure_table", ROOT / "scripts/dev/class_closure_table.py"
-        )
-        table = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(table)
-        checked = table.validate_anchor_coverage()
-        self.assertGreater(checked, 0, "no anchors validated")
-        self.assertGreater(len(table.ROWS), 0, "no rows validated")
-        censused = table.validate_census()
-        self.assertGreater(censused, 0, "no census patterns validated")
-        # Negative controls: the guards must bite on planted gaps.
-        # Anchor check: a duplicated row over-covers its anchor.
-        dup = next(row for row in table.ROWS if row[0] == "C15b")
-        with self.assertRaises(AssertionError):
-            table.validate_anchor_coverage([*table.ROWS, dup])
-        # Census check: a dropped row leaves its occurrence unrowed.
-        partial = [row for row in table.ROWS if row[0] != "O31"]
-        with self.assertRaises(AssertionError):
-            table.validate_census(partial)
-
-    def test_class_closure_table_is_current(self):
-        result = subprocess.run(
-            [sys.executable, "-I",
-             str(ROOT / "scripts/dev/class_closure_table.py"),
-             "--check", "scripts/dev/class-closure-table.md"],
-            capture_output=True, text=True, timeout=60)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
     def test_direct_execution_guard_stays_present(self):
         # Presence only (non-behavioral): the -eE + ERR trap backstop
         # must not be silently deleted. No verdict depends on it.

@@ -851,21 +851,6 @@ impl SessionDrainGrant {
 }
 
 impl JournalAdapter {
-    /// Verify one Session-granted birth claim: its native evidence
-    /// first, then the retained sightings/audit backstop. Shared by
-    /// production attestation (grant-bundled evidence) and the seal's
-    /// re-verification (fresh evidence), so native truth that moved
-    /// between the two still refuses. The evidence is the birth
-    /// authority; the backstop only refuses grants inconsistent with
-    /// retained truth — it never births on its own. `fenced_through`
-    /// is the key's void fence: absence requires zero UNFENCED
-    /// affecting evidence at or below the cut and a chain unbroken
-    /// since the fence. Exec-marker novelty stays strict: a fenced
-    /// past is still a past. `closure_generation` is the live closure
-    /// the birth is claimed under: the observed attach generation —
-    /// the row's `exec_attach_gen` for an exec birth, the negative
-    /// scan's attach cell for absence — must equal it (the witness
-    /// ran under this closure).
     /// ExecMarker cut backdate for scan-delayed exec detection. The
     /// quantum birth cut is minted at the consumed frontier when the
     /// birth is attempted, but a scan-detected exec is attempted a
@@ -911,6 +896,21 @@ impl JournalAdapter {
             .unwrap_or(cut)
     }
 
+    /// Verify one Session-granted birth claim: its native evidence
+    /// first, then the retained sightings/audit backstop. Shared by
+    /// production attestation (grant-bundled evidence) and the seal's
+    /// re-verification (fresh evidence), so native truth that moved
+    /// between the two still refuses. The evidence is the birth
+    /// authority; the backstop only refuses grants inconsistent with
+    /// retained truth — it never births on its own. `fenced_through`
+    /// is the key's void fence: absence requires zero UNFENCED
+    /// affecting evidence at or below the cut and a chain unbroken
+    /// since the fence. Exec-marker novelty stays strict: a fenced
+    /// past is still a past. `closure_generation` is the live closure
+    /// the birth is claimed under: the observed attach generation —
+    /// the row's `exec_attach_gen` for an exec birth, the negative
+    /// scan's attach cell for absence — must equal it (the witness
+    /// ran under this closure).
     pub(super) fn verify_birth(
         &self,
         proof: &JournalDomainProof,

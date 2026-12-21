@@ -721,6 +721,22 @@ fn driver_closure() {
                 .to_string(),
         );
     }
+    // The release-seal edge itself, not just the target: three other
+    // files reference build-release.sh (artifact_contracts.rs and two
+    // release-job suites), so target reachability alone would stay
+    // green if the one rest-executed edge silently vanished.
+    let seal_edge = edges.iter().any(|(from, to)| {
+        from == "tests/fixtures/release-seal/fixture.py" && to == "scripts/build-release.sh"
+    });
+    if !seal_edge {
+        failures.push(
+            "must-reach: release-seal edge \
+             tests/fixtures/release-seal/fixture.py -> \
+             scripts/build-release.sh missing (only the rest-executed \
+             edge covers the rest path)"
+                .to_string(),
+        );
+    }
 
     // Verdicts.
     let dispositions = parse_dispositions();

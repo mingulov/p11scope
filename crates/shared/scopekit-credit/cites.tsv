@@ -341,8 +341,8 @@ CALLERS.md	115	crates/shared/scopekit-credit/src/probe.rs:19	1	0	lo	trait ProbeB
 CALLERS.md	115	:34	1	0	lo	struct UnboundedProbeBudget
 CALLERS.md	115	crates/manifest/src/identity.rs:1120	1	0	lo	pub use scopekit_heldfile::{ProbeBudget, UnboundedProbeBudget};
 CALLERS.md	115	identity/file_proofs_identity.rs:318	1	0	lo	struct BudgetAdapter
-CALLERS.md	115	crates/manifest/src/identity/tests.rs:298	1	0	lo	struct CountingBudget
-CALLERS.md	115	crates/manifest/src/identity/tests.rs:322	2	0	lo	struct RefusingBudget
+CALLERS.md	115	crates/manifest/src/identity/tests.rs:318	1	0	lo	struct CountingBudget
+CALLERS.md	115	crates/manifest/src/identity/tests.rs:342	2	0	lo	struct RefusingBudget
 CALLERS.md	125	caller_registry.rs:278-287	1	0	lo	struct CallerRegistry
 CALLERS.md	125	caller_registry.rs:278-287	1	0	hi	edges: BTreeMap<(CallerId, ModuleId), EdgeRecord>,
 CALLERS.md	125	instance_input/instance_state.rs:161	1	0	lo	struct StagedDisposalCursor
@@ -458,8 +458,8 @@ CALLERS.md	161	run/handoff_seal.rs:891-908	1	0	lo	enum OriginalRootDrain
 CALLERS.md	161	run/handoff_seal.rs:891-908	1	0	hi	}
 CALLERS.md	162	src/plan/refusal_admission.rs:119	1	0	lo	struct GroupBudget
 CALLERS.md	163	src/discovery/identity.rs:345	1	0	lo	struct RecordingProbeBudget
-CALLERS.md	163	crates/manifest/src/identity/tests.rs:298/322	1	0	lo	struct CountingBudget
-CALLERS.md	163	crates/manifest/src/identity/tests.rs:298/322	1	1	lo	struct RefusingBudget
+CALLERS.md	163	crates/manifest/src/identity/tests.rs:318/342	1	0	lo	struct CountingBudget
+CALLERS.md	163	crates/manifest/src/identity/tests.rs:318/342	1	1	lo	struct RefusingBudget
 CALLERS.md	163	src/output.rs:3172	1	0	lo	struct WriteBudgetGuard
 CALLERS.md	163	machine.rs:1949	1	0	lo	fn park_for_test
 CALLERS.md	163	src/discovery/engine.rs:1508	1	0	lo	stamp_stride_for_test

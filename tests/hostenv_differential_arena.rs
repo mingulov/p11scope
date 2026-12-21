@@ -1,40 +1,21 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //!
-//! Differential tests: `scopekit_hostenv::allocator` against the CURRENT
-//! in-tree application implementation (`pub mod allocator`). This
-//! application integration target keeps both live implementations
-//! independent without a hostenv-to-product dev-dependency.
+//! Application pins for the allocator seam: the product constants, the
+//! presence-wins decision table and the live apply outcome, all through
+//! the public application path (which now serves the shared crate).
 
-use scopekit_hostenv::allocator as port;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStringExt;
 
-fn assert_same_tuning(
-    intree: p11scope::allocator::AllocatorTuning,
-    port: port::AllocatorTuning,
-    context: &str,
-) {
-    // Separate types with identical shapes: compare Debug renderings.
-    assert_eq!(format!("{intree:?}"), format!("{port:?}"), "{context}");
+#[test]
+fn constants_pin_product_decisions() {
+    assert_eq!(p11scope::allocator::MALLOC_ARENA_CAP, 2);
+    assert_eq!(p11scope::allocator::MALLOC_ARENA_ENV, "MALLOC_ARENA_MAX");
 }
 
 #[test]
-fn constants_match_in_tree() {
-    assert_eq!(
-        p11scope::allocator::MALLOC_ARENA_CAP,
-        port::MALLOC_ARENA_CAP
-    );
-    assert_eq!(port::MALLOC_ARENA_CAP, 2);
-    assert_eq!(
-        p11scope::allocator::MALLOC_ARENA_ENV,
-        port::MALLOC_ARENA_ENV
-    );
-    assert_eq!(port::MALLOC_ARENA_ENV, "MALLOC_ARENA_MAX");
-}
-
-#[test]
-fn decide_matches_in_tree_on_corpus_and_generated() {
+fn decide_pins_presence_rule_on_corpus_and_generated() {
     // Transcribed vectors (allocator.rs tests): any value wins, unset applies.
     let corpus: &[Option<&str>] = &[
         None,
@@ -53,13 +34,13 @@ fn decide_matches_in_tree_on_corpus_and_generated() {
     ];
     for value in corpus {
         let env = value.map(OsStr::new);
+        let expected = if value.is_none() { Some(2) } else { None };
         assert_eq!(
             p11scope::allocator::decide_arena_cap(env),
-            port::decide_arena_cap(env),
+            expected,
             "{value:?}"
         );
     }
-    assert_eq!(port::decide_arena_cap(None), Some(2));
     // Generated values, including non-UTF-8 bytes: presence alone decides.
     let mut bytes: Vec<u8> = Vec::new();
     for round in 0..500u32 {
@@ -76,29 +57,32 @@ fn decide_matches_in_tree_on_corpus_and_generated() {
         let env = Some(value.as_os_str());
         assert_eq!(
             p11scope::allocator::decide_arena_cap(env),
-            port::decide_arena_cap(env),
+            None,
             "round={round}"
         );
-        assert_eq!(port::decide_arena_cap(env), None, "any value wins");
     }
 }
 
 #[test]
-fn apply_matches_in_tree() {
-    // Env set: both skip without touching the allocator.
+fn apply_for_env_pins_skip_and_live_outcome() {
+    use p11scope::allocator::AllocatorTuning;
+    // Env set: skip without touching the allocator.
     for value in ["8", "", "0"] {
-        assert_same_tuning(
+        assert_eq!(
             p11scope::allocator::apply_allocator_tuning_for_env(Some(OsStr::new(value))),
-            port::apply_allocator_tuning_for_env(Some(OsStr::new(value))),
-            "env set",
+            AllocatorTuning::SkippedEnvVar
         );
     }
-    // Env unset: both run the same live `mallopt` (glibc) or report
-    // unsupported (elsewhere).
-    assert_same_tuning(
+    // Env unset: the live `mallopt` runs on glibc, unsupported elsewhere.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    assert_eq!(
         p11scope::allocator::apply_allocator_tuning_for_env(None),
-        port::apply_allocator_tuning_for_env(None),
-        "unset",
+        AllocatorTuning::Applied { arenas: 2 }
+    );
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    assert_eq!(
+        p11scope::allocator::apply_allocator_tuning_for_env(None),
+        AllocatorTuning::Unsupported
     );
 }
 
@@ -109,48 +93,41 @@ fn apply_matches_in_tree() {
 static ENV_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// On glibc, the unset branch really calls `mallopt` and reports the
-/// applied cap on both sides; the real-environment entry point honors
-/// a set variable and applies when it is absent, on both sides. One
-/// test, one mutex hold, so the process-global `mallopt`/environment
-/// mutations never race.
+/// applied cap; the real-environment entry point honors a set variable
+/// and applies when it is absent. One test, one mutex hold, so the
+/// process-global `mallopt`/environment mutations never race.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 #[test]
-fn live_apply_matches_on_glibc() {
+fn live_apply_pins_glibc_outcome() {
+    use p11scope::allocator::AllocatorTuning;
     let _guard = ENV_MUTEX.lock().unwrap();
-    assert_same_tuning(
+    assert_eq!(
         p11scope::allocator::apply_allocator_tuning_for_env(None),
-        port::apply_allocator_tuning_for_env(None),
-        "unset applies through mallopt",
+        AllocatorTuning::Applied { arenas: 2 }
     );
     // SAFETY: the mutex above serializes every environment mutation in
     // this test binary; no other thread touches MALLOC_ARENA_MAX.
     unsafe {
-        std::env::set_var(port::MALLOC_ARENA_ENV, "8");
+        std::env::set_var(p11scope::allocator::MALLOC_ARENA_ENV, "8");
     }
     assert_eq!(
         p11scope::allocator::apply_allocator_tuning(),
-        p11scope::allocator::AllocatorTuning::SkippedEnvVar
-    );
-    assert_eq!(
-        port::apply_allocator_tuning(),
-        port::AllocatorTuning::SkippedEnvVar
+        AllocatorTuning::SkippedEnvVar
     );
     unsafe {
-        std::env::remove_var(port::MALLOC_ARENA_ENV);
+        std::env::remove_var(p11scope::allocator::MALLOC_ARENA_ENV);
     }
-    assert_same_tuning(
+    assert_eq!(
         p11scope::allocator::apply_allocator_tuning(),
-        port::apply_allocator_tuning(),
-        "unset applies through the real env",
+        AllocatorTuning::Applied { arenas: 2 }
     );
 }
 
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
 #[test]
 fn live_apply_reports_unsupported_off_glibc() {
-    assert_same_tuning(
+    assert_eq!(
         p11scope::allocator::apply_allocator_tuning_for_env(None),
-        port::apply_allocator_tuning_for_env(None),
-        "unsupported off glibc",
+        p11scope::allocator::AllocatorTuning::Unsupported
     );
 }

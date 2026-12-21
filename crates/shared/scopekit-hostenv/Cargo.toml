@@ -15,6 +15,9 @@ publish = false
 name = "scopekit_hostenv"
 path = "src/lib.rs"
 
+[features]
+test-hook = []
+
 [dependencies]
 libc = "0.2"
 scopekit-procfs = { version = "0.0.0", path = "../scopekit-procfs" }

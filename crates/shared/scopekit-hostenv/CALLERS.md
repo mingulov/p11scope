@@ -130,43 +130,24 @@ code in nine serving shapes only, each pinned by a differential test:
 | `crates/discover/src/main.rs:1387` | let result = close_inherited_descriptors_with( | close-inherited-with | test |  |
 | `crates/discover/src/main.rs:1414` | let result = close_inherited_descriptors_with( | close-inherited-with | test |  |
 | `crates/discover/src/main.rs:1435` | let result = close_inherited_descriptors_with( | close-inherited-with | test |  |
-| `src/allocator.rs:48` | pub const MALLOC_ARENA_CAP: i32 = 2; | alloc-cap | prod | PORTED (`allocator::*`, verbatim) |
-| `src/allocator.rs:51` | pub const MALLOC_ARENA_ENV: &str = "MALLOC_ARENA_MAX"; | alloc-env,alloc-max | prod | PORTED (`allocator::*`, verbatim) |
-| `src/allocator.rs:55` | pub enum AllocatorTuning { | alloc-tuning | prod | PORTED (`allocator::AllocatorTuning`) |
-| `src/allocator.rs:73` | pub fn decide_arena_cap(env: Option<&OsStr>) -> Option<i32> { | alloc-decide | prod | PORTED (`allocator::decide_arena_cap`) |
-| `src/allocator.rs:77` | Some(MALLOC_ARENA_CAP) | alloc-cap | prod | PORTED (`allocator::decide_arena_cap`) |
-| `src/allocator.rs:84` | fn set_arena_max(arenas: i32) -> bool { | alloc-set | prod | PORTED (private helper) |
-| `src/allocator.rs:91` | unsafe { libc::mallopt(libc::M_ARENA_MAX, arenas as libc::c_int) != 0 } | alloc-m-arena,alloc-mallopt | prod | PORTED (private helper) |
-| `src/allocator.rs:101` | fn arenas_supported() -> bool { | alloc-supported | prod | PORTED (private helper) |
-| `src/allocator.rs:109` | fn map_set_result(ok: bool, arenas: i32) -> AllocatorTuning { | alloc-map,alloc-tuning | prod | PORTED (`allocator::AllocatorTuning`) |
-| `src/allocator.rs:111` | AllocatorTuning::Applied { arenas } | alloc-tuning | prod | PORTED (`allocator::AllocatorTuning`) |
-| `src/allocator.rs:113` | AllocatorTuning::Failed | alloc-tuning | prod | PORTED (`allocator::AllocatorTuning`) |
-| `src/allocator.rs:119` | pub fn apply_allocator_tuning_for_env(env: Option<&OsStr>) -> AllocatorTuning { | alloc-apply-env,alloc-tuning | prod | PORTED (`allocator::AllocatorTuning`) |
-| `src/allocator.rs:120` | let Some(arenas) = decide_arena_cap(env) else { | alloc-decide | prod | PORTED (`allocator::decide_arena_cap`) |
-| `src/allocator.rs:121` | return AllocatorTuning::SkippedEnvVar; | alloc-tuning | prod | PORTED (`allocator::AllocatorTuning`) |
-| `src/allocator.rs:123` | if !arenas_supported() { | alloc-supported | prod | PORTED (private helper) |
-| `src/allocator.rs:124` | return AllocatorTuning::Unsupported; | alloc-tuning | prod | PORTED (`allocator::AllocatorTuning`) |
-| `src/allocator.rs:126` | map_set_result(set_arena_max(arenas), arenas) | alloc-map,alloc-set | prod | PORTED (`allocator::apply_allocator_tuning_for_env`) |
-| `src/allocator.rs:133` | pub fn apply_allocator_tuning() -> AllocatorTuning { | alloc-apply,alloc-tuning | prod | PORTED (`allocator::AllocatorTuning`) |
-| `src/allocator.rs:134` | apply_allocator_tuning_for_env(std::env::var_os(MALLOC_ARENA_ENV).as_deref()) | alloc-apply-env,alloc-env | prod | PORTED (`allocator::apply_allocator_tuning`) |
-| `src/allocator.rs:143` | assert_eq!(decide_arena_cap(None), Some(MALLOC_ARENA_CAP)); | alloc-cap,alloc-decide | test |  |
-| `src/allocator.rs:144` | assert_eq!(MALLOC_ARENA_CAP, 2); | alloc-cap | test |  |
-| `src/allocator.rs:151` | decide_arena_cap(Some(OsStr::new(value))), | alloc-decide | test |  |
-| `src/allocator.rs:153` | "explicit MALLOC_ARENA_MAX={value:?} must win" | alloc-max | test |  |
-| `src/allocator.rs:161` | apply_allocator_tuning_for_env(Some(OsStr::new("8"))), | alloc-apply-env | test |  |
-| `src/allocator.rs:162` | AllocatorTuning::SkippedEnvVar | alloc-tuning | test |  |
-| `src/allocator.rs:169` | map_set_result(true, 2), | alloc-map | test |  |
-| `src/allocator.rs:170` | AllocatorTuning::Applied { arenas: 2 } | alloc-tuning | test |  |
-| `src/allocator.rs:172` | assert_eq!(map_set_result(false, 2), AllocatorTuning::Failed); | alloc-map,alloc-tuning | test |  |
-| `src/allocator.rs:189` | apply_allocator_tuning_for_env(None), | alloc-apply-env | test |  |
-| `src/allocator.rs:190` | AllocatorTuning::Applied { arenas: 2 } | alloc-tuning | test |  |
-| `src/allocator.rs:196` | std::env::set_var(MALLOC_ARENA_ENV, "8"); | alloc-env | test |  |
-| `src/allocator.rs:198` | assert_eq!(apply_allocator_tuning(), AllocatorTuning::SkippedEnvVar); | alloc-apply,alloc-tuning | test |  |
-| `src/allocator.rs:200` | std::env::remove_var(MALLOC_ARENA_ENV); | alloc-env | test |  |
-| `src/allocator.rs:203` | apply_allocator_tuning(), | alloc-apply | test |  |
-| `src/allocator.rs:204` | AllocatorTuning::Applied { arenas: 2 } | alloc-tuning | test |  |
-| `src/allocator.rs:212` | apply_allocator_tuning_for_env(None), | alloc-apply-env | test |  |
-| `src/allocator.rs:213` | AllocatorTuning::Unsupported | alloc-tuning | test |  |
+| `src/allocator.rs:56` | assert_eq!(decide_arena_cap(None), Some(MALLOC_ARENA_CAP)); | alloc-cap,alloc-decide | test |  |
+| `src/allocator.rs:57` | assert_eq!(MALLOC_ARENA_CAP, 2); | alloc-cap | test |  |
+| `src/allocator.rs:64` | decide_arena_cap(Some(OsStr::new(value))), | alloc-decide | test |  |
+| `src/allocator.rs:66` | "explicit MALLOC_ARENA_MAX={value:?} must win" | alloc-max | test |  |
+| `src/allocator.rs:74` | apply_allocator_tuning_for_env(Some(OsStr::new("8"))), | alloc-apply-env | test |  |
+| `src/allocator.rs:75` | AllocatorTuning::SkippedEnvVar | alloc-tuning | test |  |
+| `src/allocator.rs:83` | map_set_result(true, 2), | alloc-map | test |  |
+| `src/allocator.rs:84` | AllocatorTuning::Applied { arenas: 2 } | alloc-tuning | test |  |
+| `src/allocator.rs:86` | assert_eq!(map_set_result(false, 2), AllocatorTuning::Failed); | alloc-map,alloc-tuning | test |  |
+| `src/allocator.rs:103` | apply_allocator_tuning_for_env(None), | alloc-apply-env | test |  |
+| `src/allocator.rs:104` | AllocatorTuning::Applied { arenas: 2 } | alloc-tuning | test |  |
+| `src/allocator.rs:110` | std::env::set_var(MALLOC_ARENA_ENV, "8"); | alloc-env | test |  |
+| `src/allocator.rs:112` | assert_eq!(apply_allocator_tuning(), AllocatorTuning::SkippedEnvVar); | alloc-apply,alloc-tuning | test |  |
+| `src/allocator.rs:114` | std::env::remove_var(MALLOC_ARENA_ENV); | alloc-env | test |  |
+| `src/allocator.rs:117` | apply_allocator_tuning(), | alloc-apply | test |  |
+| `src/allocator.rs:118` | AllocatorTuning::Applied { arenas: 2 } | alloc-tuning | test |  |
+| `src/allocator.rs:126` | apply_allocator_tuning_for_env(None), | alloc-apply-env | test |  |
+| `src/allocator.rs:127` | AllocatorTuning::Unsupported | alloc-tuning | test |  |
 | `src/attach/cleanup_worker.rs:733` | Arc::new(crate::caps::drop_to_keep), | cap-drop,caps-path | prod | SERVED (path swap) |
 | `src/attach/counter_banks.rs:206` | let soft = match read_fd_snapshot()?.soft_limit { | fd-read-snapshot | prod | SERVED (through the reshaped reader) |
 | `src/attach/counter_banks.rs:207` | FdLimit::Finite(limit) => Some(limit), | fd-limit-type | prod | SERVED (through the reshaped reader) |
@@ -1681,64 +1662,64 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/process_access.rs:35` | pub(crate) const FIX: &str = "re-run with `--security-opt apparmor=unconfined`; for the hardened option load deploy/apparmor-p11scope with `apparmor_parser -r deploy/apparmor-p11scope` and re-run with `--security-opt apparmor=p11scope-observer` (which cannot read snap-confined apps)"; | label-fix | prod | STAYS (policy + text) |
 | `src/process_access.rs:40` | pub(crate) struct AccessSample { | label-sample-type | prod | STAYS (with their policy) |
 | `src/process_access.rs:47` | pub(crate) struct AccessBlock { | label-block-type | prod | STAYS (with their policy) |
-| `src/process_access.rs:57` | pub(crate) fn ptrace_held() -> bool { | label-fns-def | prod | STAYS (3-line glue over the shared read) |
-| `src/process_access.rs:58` | crate::caps::read_effective() | cap-read-eff,caps-path | prod | STAYS (3-line glue over the shared read) |
-| `src/process_access.rs:59` | .is_some_and(\|mask\| mask & (1u64 << crate::caps::CAP_SYS_PTRACE_BIT) != 0) | cap-bit,caps-path | prod | STAYS (3-line glue; re-points to the crate read at switch-over) |
-| `src/process_access.rs:66` | pub(crate) fn sample<M, R>(candidates: &[u32], has_maps: &M, open_mem: &R) -> AccessSample | label-fns-def,label-sample-type | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:74` | let step = (candidates.len() / SAMPLE_CANDIDATES).max(1); | label-cand-n | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:75` | for &pid in candidates.iter().step_by(step).take(SAMPLE_CANDIDATES) { | label-cand-n | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:76` | if attempted >= SAMPLE_ATTEMPTS { | label-sample-n | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:90` | AccessSample { attempted, denied } | label-sample-type | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:96` | pub(crate) fn assess( | label-fns-def | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:98` | sample: &AccessSample, | label-sample-type | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:100` | ) -> Option<AccessBlock> { | label-block-type | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:102` | if is_unconfined(label) \|\| !ptrace_held { | label-unconfined | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:105` | if sample.attempted < MIN_ATTEMPTED { | label-min | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:112` | Some(AccessBlock { | label-block-type | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:123` | fn live_has_maps(pid: u32) -> bool { | label-fns-def | prod | STAYS (sampling helper) |
-| `src/process_access.rs:136` | fn live_open_mem(pid: u32) -> std::io::Result<()> { | label-fns-def | prod | STAYS (sampling helper) |
-| `src/process_access.rs:142` | pub(crate) fn detect(candidates: &[u32]) -> Option<AccessBlock> { | label-block-type,label-fns-def | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:143` | let label = own_label(); | label-own | prod |  |
-| `src/process_access.rs:145` | Some(label) if !is_unconfined(label) => {} | label-unconfined | prod |  |
-| `src/process_access.rs:159` | pub(crate) fn warn_once(block: &AccessBlock) -> bool { | label-block-type,label-fns-def | prod | STAYS (process flag + message text) |
-| `src/process_access.rs:169` | pub(crate) fn stderr_line(block: &AccessBlock) -> String { | label-block-type,label-fns-def | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:171` | "p11scope: AppArmor label `{}` blocks reading other processes although CAP_SYS_PTRACE is held ({} of {} sampled processes unreadable); discovery will see almost nothing - {FIX}", | label-fix | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:178` | pub(crate) fn gap_reason(block: &AccessBlock, unreadable_selected: Option<usize>) -> String { | label-block-type,label-fns-def | prod | STAYS (message text) |
-| `src/process_access.rs:188` | reason.push_str(&format!("); discovery sees almost nothing - {FIX}")); | label-fix | prod | STAYS (message text) |
-| `src/process_access.rs:194` | pub(crate) fn check_row( | label-fns-def | prod | STAYS (doctor vocabulary) |
-| `src/process_access.rs:196` | sample: &AccessSample, | label-sample-type | prod | STAYS (doctor vocabulary) |
-| `src/process_access.rs:210` | "AppArmor label `{}` blocks reading other processes although CAP_SYS_PTRACE is held ({} of {} sampled processes unreadable) - {FIX}", | label-fix | prod | STAYS (doctor vocabulary) |
-| `src/process_access.rs:213` | None if is_unconfined(label) => Status::Ok(format!( | label-unconfined | prod | STAYS (doctor vocabulary) |
-| `src/process_access.rs:226` | name: CHECK_NAME.to_string(), | label-check-name | prod | STAYS (doctor vocabulary) |
-| `src/process_access.rs:232` | pub(crate) fn probe_check() -> crate::doctor::Check { | label-fns-def | prod | STAYS (doctor vocabulary) |
-| `src/process_access.rs:233` | let empty = AccessSample { | label-sample-type | prod | STAYS (doctor vocabulary) |
-| `src/process_access.rs:237` | let Some(label) = own_label() else { | label-own | prod | STAYS (doctor vocabulary) |
-| `src/process_access.rs:264` | parse_label("docker-default (enforce)\\n"), | label-parse | test |  |
-| `src/process_access.rs:268` | parse_label("p11scope-observer (enforce)"), | label-parse | test |  |
-| `src/process_access.rs:271` | assert_eq!(parse_label("unconfined\\n"), Some("unconfined".to_string())); | label-parse | test |  |
-| `src/process_access.rs:276` | assert_eq!(parse_label(""), None); | label-parse | test |  |
-| `src/process_access.rs:277` | assert_eq!(parse_label("   \\n"), None); | label-parse | test |  |
-| `src/process_access.rs:280` | parse_label("unconfined_u:unconfined_r:unconfined_t:s0"), | label-parse | test |  |
-| `src/process_access.rs:287` | assert!(is_unconfined("unconfined")); | label-unconfined | test |  |
-| `src/process_access.rs:288` | assert!(!is_unconfined("docker-default")); | label-unconfined | test |  |
-| `src/process_access.rs:289` | assert!(!is_unconfined("unconfined-docker")); | label-unconfined | test |  |
-| `src/process_access.rs:294` | let sample = AccessSample { | label-sample-type | test |  |
-| `src/process_access.rs:305` | let blocked = AccessSample { | label-sample-type | test |  |
-| `src/process_access.rs:328` | let sample = AccessSample { attempted, denied }; | label-sample-type | test |  |
-| `src/process_access.rs:352` | AccessSample { | label-sample-type | test |  |
-| `src/process_access.rs:368` | AccessSample { | label-sample-type | test |  |
-| `src/process_access.rs:384` | assert_eq!(sample.attempted, SAMPLE_ATTEMPTS); | label-sample-n | test |  |
-| `src/process_access.rs:398` | assert_eq!(sample.attempted, SAMPLE_ATTEMPTS); | label-sample-n | test |  |
-| `src/process_access.rs:399` | assert_eq!(*probed.lock().unwrap(), SAMPLE_ATTEMPTS); | label-sample-n | test |  |
-| `src/process_access.rs:404` | let sample = AccessSample { | label-sample-type | test |  |
-| `src/process_access.rs:409` | assert_eq!(check.name, CHECK_NAME); | label-check-name | test |  |
-| `src/process_access.rs:425` | let readable = AccessSample { | label-sample-type | test |  |
-| `src/process_access.rs:433` | let blocked = AccessSample { | label-sample-type | test |  |
-| `src/process_access.rs:443` | &AccessSample { | label-sample-type | test |  |
-| `src/process_access.rs:454` | let block = AccessBlock { | label-block-type | test |  |
-| `src/process_access.rs:498` | unconfined_first(FIX, "FIX"); | label-fix | test |  |
-| `src/process_access.rs:499` | let sample = AccessSample { | label-sample-type | test |  |
-| `src/process_access.rs:508` | let block = AccessBlock { | label-block-type | test |  |
+| `src/process_access.rs:59` | pub(crate) fn ptrace_held() -> bool { | label-fns-def | prod | STAYS (3-line glue; re-points to the crate read at switch-over) |
+| `src/process_access.rs:60` | crate::caps::read_effective() | cap-read-eff,caps-path | prod | STAYS (3-line glue over the shared read) |
+| `src/process_access.rs:61` | .is_some_and(\|mask\| mask & (1u64 << crate::caps::CAP_SYS_PTRACE_BIT) != 0) | cap-bit,caps-path | prod |  |
+| `src/process_access.rs:68` | pub(crate) fn sample<M, R>(candidates: &[u32], has_maps: &M, open_mem: &R) -> AccessSample | label-fns-def,label-sample-type | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:76` | let step = (candidates.len() / SAMPLE_CANDIDATES).max(1); | label-cand-n | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:77` | for &pid in candidates.iter().step_by(step).take(SAMPLE_CANDIDATES) { | label-cand-n | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:78` | if attempted >= SAMPLE_ATTEMPTS { | label-sample-n | prod |  |
+| `src/process_access.rs:92` | AccessSample { attempted, denied } | label-sample-type | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:98` | pub(crate) fn assess( | label-fns-def | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:100` | sample: &AccessSample, | label-sample-type | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:102` | ) -> Option<AccessBlock> { | label-block-type | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:104` | if is_unconfined(label) \|\| !ptrace_held { | label-unconfined | prod |  |
+| `src/process_access.rs:107` | if sample.attempted < MIN_ATTEMPTED { | label-min | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:114` | Some(AccessBlock { | label-block-type | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:125` | fn live_has_maps(pid: u32) -> bool { | label-fns-def | prod | STAYS (sampling helper) |
+| `src/process_access.rs:138` | fn live_open_mem(pid: u32) -> std::io::Result<()> { | label-fns-def | prod | STAYS (sampling helper) |
+| `src/process_access.rs:144` | pub(crate) fn detect(candidates: &[u32]) -> Option<AccessBlock> { | label-block-type,label-fns-def | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:145` | let label = own_label(); | label-own | prod |  |
+| `src/process_access.rs:147` | Some(label) if !is_unconfined(label) => {} | label-unconfined | prod |  |
+| `src/process_access.rs:161` | pub(crate) fn warn_once(block: &AccessBlock) -> bool { | label-block-type,label-fns-def | prod | STAYS (process flag + message text) |
+| `src/process_access.rs:171` | pub(crate) fn stderr_line(block: &AccessBlock) -> String { | label-block-type,label-fns-def | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:173` | "p11scope: AppArmor label `{}` blocks reading other processes although CAP_SYS_PTRACE is held ({} of {} sampled processes unreadable); discovery will see almost nothing - {FIX}", | label-fix | prod |  |
+| `src/process_access.rs:180` | pub(crate) fn gap_reason(block: &AccessBlock, unreadable_selected: Option<usize>) -> String { | label-block-type,label-fns-def | prod | STAYS (message text) |
+| `src/process_access.rs:190` | reason.push_str(&format!("); discovery sees almost nothing - {FIX}")); | label-fix | prod | STAYS (message text) |
+| `src/process_access.rs:196` | pub(crate) fn check_row( | label-fns-def | prod | STAYS (doctor vocabulary) |
+| `src/process_access.rs:198` | sample: &AccessSample, | label-sample-type | prod |  |
+| `src/process_access.rs:212` | "AppArmor label `{}` blocks reading other processes although CAP_SYS_PTRACE is held ({} of {} sampled processes unreadable) - {FIX}", | label-fix | prod | STAYS (doctor vocabulary) |
+| `src/process_access.rs:215` | None if is_unconfined(label) => Status::Ok(format!( | label-unconfined | prod | STAYS (doctor vocabulary) |
+| `src/process_access.rs:228` | name: CHECK_NAME.to_string(), | label-check-name | prod | STAYS (doctor vocabulary) |
+| `src/process_access.rs:234` | pub(crate) fn probe_check() -> crate::doctor::Check { | label-fns-def | prod | STAYS (doctor vocabulary) |
+| `src/process_access.rs:235` | let empty = AccessSample { | label-sample-type | prod | STAYS (doctor vocabulary) |
+| `src/process_access.rs:239` | let Some(label) = own_label() else { | label-own | prod | STAYS (doctor vocabulary) |
+| `src/process_access.rs:266` | parse_label("docker-default (enforce)\\n"), | label-parse | test |  |
+| `src/process_access.rs:270` | parse_label("p11scope-observer (enforce)"), | label-parse | test |  |
+| `src/process_access.rs:273` | assert_eq!(parse_label("unconfined\\n"), Some("unconfined".to_string())); | label-parse | test |  |
+| `src/process_access.rs:278` | assert_eq!(parse_label(""), None); | label-parse | test |  |
+| `src/process_access.rs:279` | assert_eq!(parse_label("   \\n"), None); | label-parse | test |  |
+| `src/process_access.rs:282` | parse_label("unconfined_u:unconfined_r:unconfined_t:s0"), | label-parse | test |  |
+| `src/process_access.rs:289` | assert!(is_unconfined("unconfined")); | label-unconfined | test |  |
+| `src/process_access.rs:290` | assert!(!is_unconfined("docker-default")); | label-unconfined | test |  |
+| `src/process_access.rs:291` | assert!(!is_unconfined("unconfined-docker")); | label-unconfined | test |  |
+| `src/process_access.rs:296` | let sample = AccessSample { | label-sample-type | test |  |
+| `src/process_access.rs:307` | let blocked = AccessSample { | label-sample-type | test |  |
+| `src/process_access.rs:330` | let sample = AccessSample { attempted, denied }; | label-sample-type | test |  |
+| `src/process_access.rs:354` | AccessSample { | label-sample-type | test |  |
+| `src/process_access.rs:370` | AccessSample { | label-sample-type | test |  |
+| `src/process_access.rs:386` | assert_eq!(sample.attempted, SAMPLE_ATTEMPTS); | label-sample-n | test |  |
+| `src/process_access.rs:400` | assert_eq!(sample.attempted, SAMPLE_ATTEMPTS); | label-sample-n | test |  |
+| `src/process_access.rs:401` | assert_eq!(*probed.lock().unwrap(), SAMPLE_ATTEMPTS); | label-sample-n | test |  |
+| `src/process_access.rs:406` | let sample = AccessSample { | label-sample-type | test |  |
+| `src/process_access.rs:411` | assert_eq!(check.name, CHECK_NAME); | label-check-name | test |  |
+| `src/process_access.rs:427` | let readable = AccessSample { | label-sample-type | test |  |
+| `src/process_access.rs:435` | let blocked = AccessSample { | label-sample-type | test |  |
+| `src/process_access.rs:445` | &AccessSample { | label-sample-type | test |  |
+| `src/process_access.rs:456` | let block = AccessBlock { | label-block-type | test |  |
+| `src/process_access.rs:500` | unconfined_first(FIX, "FIX"); | label-fix | test |  |
+| `src/process_access.rs:501` | let sample = AccessSample { | label-sample-type | test |  |
+| `src/process_access.rs:510` | let block = AccessBlock { | label-block-type | test |  |
 | `src/run/capture_profile.rs:610` | crate::inventory::reclaim_pass_heap, | alloc-reclaim | prod | STAYS (same) |
 | `src/run/child.rs:237` | if let Err(errno) = close_inherited_descriptors( | close-inherited | prod | STAYS (same path) |
 | `src/run/child.rs:250` | if let Err(errno) = harden_owned_child(&identity) { | close-harden | prod | STAYS (same path) |

@@ -41,102 +41,15 @@
 //! spawns: `mallopt` still caps future arenas when called later, but
 //! only a pre-thread call guarantees the measured flat shape.
 
-use std::ffi::OsStr;
-
-/// Arena cap applied when the operator did not set one. See the module
-/// docs for why 2.
-pub const MALLOC_ARENA_CAP: i32 = 2;
-/// Environment override: when present (any value), the product applies
-/// no cap and glibc's own parsing of this variable stands.
-pub const MALLOC_ARENA_ENV: &str = "MALLOC_ARENA_MAX";
-
-/// Outcome of [`apply_allocator_tuning`] / [`apply_allocator_tuning_for_env`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AllocatorTuning {
-    /// `mallopt(M_ARENA_MAX, arenas)` succeeded.
-    Applied {
-        /// The cap value passed to `mallopt`.
-        arenas: i32,
-    },
-    /// `MALLOC_ARENA_MAX` was present in the environment; nothing applied.
-    SkippedEnvVar,
-    /// Not a glibc target: no arenas to cap; nothing applied.
-    Unsupported,
-    /// On glibc, `mallopt` refused the cap; the capture continues.
-    Failed,
-}
-
-/// Pure decision: `Some(cap)` when no explicit environment value is set
-/// (apply the product cap), `None` when any explicit value is present
-/// (respect it, apply nothing). Separated from the `mallopt` call so
-/// unit tests cover both branches without touching the global allocator.
-pub fn decide_arena_cap(env: Option<&OsStr>) -> Option<i32> {
-    if env.is_some() {
-        None
-    } else {
-        Some(MALLOC_ARENA_CAP)
-    }
-}
-
-/// Calls `mallopt(M_ARENA_MAX, arenas)` on glibc; reports whether the
-/// call succeeded. Off glibc there are no arenas, so this always reports
-/// false and the caller maps it to [`AllocatorTuning::Unsupported`].
-fn set_arena_max(arenas: i32) -> bool {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    {
-        // SAFETY: `mallopt` with `M_ARENA_MAX` only stores the cap for
-        // future arena creation; it dereferences no pointer. The call is
-        // process-global and thread-safe, and production calls it once at
-        // startup before worker threads exist.
-        unsafe { libc::mallopt(libc::M_ARENA_MAX, arenas as libc::c_int) != 0 }
-    }
-    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-    {
-        let _ = arenas;
-        false
-    }
-}
-
-/// Whether this target can cap glibc arenas at all.
-fn arenas_supported() -> bool {
-    cfg!(all(target_os = "linux", target_env = "gnu"))
-}
-
-/// Maps the `mallopt` outcome to its tuning verdict: a refused call
-/// reports [`AllocatorTuning::Failed`] and the capture continues.
-/// Separated from the `mallopt` call so unit tests pin the fail-open
-/// mapping without forcing a real allocator failure.
-fn map_set_result(ok: bool, arenas: i32) -> AllocatorTuning {
-    if ok {
-        AllocatorTuning::Applied { arenas }
-    } else {
-        AllocatorTuning::Failed
-    }
-}
-
-/// Applies the arena cap for an injected environment value. Production
-/// calls [`apply_allocator_tuning`], which reads the real environment.
-pub fn apply_allocator_tuning_for_env(env: Option<&OsStr>) -> AllocatorTuning {
-    let Some(arenas) = decide_arena_cap(env) else {
-        return AllocatorTuning::SkippedEnvVar;
-    };
-    if !arenas_supported() {
-        return AllocatorTuning::Unsupported;
-    }
-    map_set_result(set_arena_max(arenas), arenas)
-}
-
-/// Reads `MALLOC_ARENA_MAX` and applies the product arena cap unless the
-/// operator set one. Call once, first in `main`, before any thread spawns.
-/// The return value is diagnostic only: every outcome lets the capture
-/// continue, including [`AllocatorTuning::Failed`].
-pub fn apply_allocator_tuning() -> AllocatorTuning {
-    apply_allocator_tuning_for_env(std::env::var_os(MALLOC_ARENA_ENV).as_deref())
-}
+pub use scopekit_hostenv::allocator::{
+    AllocatorTuning, MALLOC_ARENA_CAP, MALLOC_ARENA_ENV, apply_allocator_tuning,
+    apply_allocator_tuning_for_env, decide_arena_cap,
+};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsStr;
 
     #[test]
     fn decide_applies_cap_when_env_unset() {
@@ -165,6 +78,7 @@ mod tests {
 
     #[test]
     fn map_set_result_reports_failed_fail_open() {
+        use scopekit_hostenv::allocator::test_hook::map_set_result;
         assert_eq!(
             map_set_result(true, 2),
             AllocatorTuning::Applied { arenas: 2 }

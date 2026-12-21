@@ -1,0 +1,49 @@
+# Driver-environment closure dispositions (fix round 1, lane lu26-coverage-profraw).
+# One row per rest-reached non-Rust site: the coverage_driver_closure guard
+# fails unless every reached site is listed here with matching program/env
+# (drift-checked), every unreached site is rule-covered (R-inherit:
+# non-wrapper construct, env proves inherit/ok, no same-line wrapper row;
+# R-unreached: file outside the rest reachability closure), every rs-shebang
+# row passes the content check (no scrub keywords near the shebang), the
+# llvm_scrubs/preexec_clashes sets are empty, and the unresolved and
+# scrubbed-roots sets equal their pins. Verdict `manual` means a human read
+# the code cited in `evidence` and established no checkout stray is possible
+# in rest execution. Evidence opens with the review class: (a) the child
+# environment preserves or safely redirects LLVM_PROFILE_FILE, (b) the
+# child is foreign with proof (uninstrumented, or no real spawn). Class
+# (c) (outside the coverage lane with a mechanical reason) is the
+# R-unreached/R-inherit rule verdicts, not this file. Columns: file,
+# scope, occurrence, construct, program, env, verdict, evidence (no
+# tabs inside fields).
+file	scope	occurrence	construct	program	env	verdict	evidence
+crates/shared/scopekit-credit/scripts/check_anchors.py	query_items_binary	0	run-dynamic	tool	env => inherit/ok	manual	(a) child = caller binary path from split_sources_tool-* glob in target/ (check_anchors.py:103-106); a rooted path, never a wrapper name; env = dict(os.environ)+P11SCOPE_* (:122-126) carries LLVM so an instrumented child writes the LLVM path, not cwd
+crates/shared/scopekit-credit/scripts/check_anchors.py	query_items_binary	1	run-env	[tool, "print_split_tool", "--exact", "--ignored", "--nocapture"]	env => inherit/ok	manual	(a) same call as occurrence 0 (env= shape row); see that evidence
+crates/shared/scopekit-elf/scripts/check-callers.py	grep_universe	0	run-dynamic	args	-	manual	(b) args = ["grep", ...] const-headed list (:857-861); grep is a system tool (uninstrumented); no env= so the child inherits; double-clean
+crates/shared/scopekit-elf/scripts/check-callers.py	check_reexports	0	run-dynamic	args	-	manual	(b) args = ["grep", ...] const-headed list (:1407-1408); system grep, uninstrumented; inherits; double-clean
+crates/shared/scopekit-elf/scripts/check-callers.py	_check_pattern_coverage	0	run-dynamic	args	-	manual	(b) args = ["grep", ...] const-headed list (:1770-1772); system grep, uninstrumented; inherits; double-clean
+crates/shared/scopekit-procfs/scripts/check-callers.py	main.tool_binary	0	run-env	cargo	clean_cargo_env() => opaque/unknown	manual	(a) child cargo (system, uninstrumented); env = clean_cargo_env (:3419-3432) which redirects LLVM to the gitignored tool target dir (profraw-%p-%m) instead of the checkout; explicit anti-stray pattern
+crates/shared/scopekit-procfs/scripts/check-callers.py	main.run_facts	0	run-dynamic	[exe, "--calls", "*", "--methods", "*"] + files	clean_cargo_env() => opaque/unknown	manual	(a) child call-extract (Rust, instrumented under coverage); same redirected LLVM as main.tool_binary so profiles land in the gitignored tool dir; the tool's own coverage is intentionally not merged (:3425-3429)
+crates/shared/scopekit-procfs/scripts/check-callers.py	main.run_facts	1	run-env	[exe, "--calls", "*", "--methods", "*"] + files	clean_cargo_env() => opaque/unknown	manual	(a) same call as occurrence 0 (env= shape row); see that evidence
+scripts/lib/splitsources.py	_run_rust_tool	0	run-dynamic	command	env => inherit/ok	manual	(a) command = [scripts/cargo.sh, ...] const-headed list literal (:369-377); cargo.sh is shell (uninstrumented, non-wrapper); env inherit carries LLVM; rest ancestry is unscrubbed (the scrubbed path via build-release.sh is rest-unreached)
+scripts/lib/splitsources.py	_run_rust_tool	1	run-env	command	env => inherit/ok	manual	(a) same call as occurrence 0 (env= shape row); see that evidence
+src/records/deprecated_probe.py	run_check	0	run-dynamic	cmd	env => opaque/unknown	manual	(b) child = cargo check (check_command :1099-1107); env = probe_env allowlist (:1088-1096) which drops LLVM; cargo check runs no workspace binaries and build scripts are rebuilt under RUSTFLAGS=--cap-lints=warn (:1093, CLI wins, fingerprint covers flags) so no instrumented descendant exists; scrubbed env, zero instrumented descendants
+src/records/deprecated_probe.py	run_check	1	run-env	cmd	env => opaque/unknown	manual	(b) same call as occurrence 0 (env= shape row); see that evidence
+tests/fixtures/cross-command-drive.py	run	0	run-dynamic	argv	-	manual	(a) helper Popen(argv) takes no env parameter (:38-41) so it inherits by construction; callers pass the observer binary (:143-148, instrumented so it writes the LLVM path) or sys.executable -c (:292-305, python); no wrapper-headed caller
+tests/fixtures/dashboard-pty-drive.py	main	0	run-dynamic	binary	-	manual	(a) os.execv (inherits by API, no env variant) of the observer binary (:121); instrumented child writes the LLVM path
+tests/fixtures/dashboard-pty-drive.py	app_first_mode	0	run-dynamic	binary	-	manual	(a) os.execv of the observer binary (:247); same as main
+tests/fixtures/dashboard-pty-drive.py	stall_mode	0	run-dynamic	binary	-	manual	(a) os.execv of the observer binary (:462); same as main
+tests/fixtures/dashboard-pty-drive.py	stderr_mode	0	run-dynamic	binary	-	manual	(a) os.execv of the observer binary (:560); same as main
+tests/fixtures/dashboard-pty-drive.py	xoff_mode	0	run-dynamic	binary	-	manual	(a) os.execv of the observer binary (:627); same as main
+tests/fixtures/ordinary-command-drive.py	dashboards	0	run-dynamic	str(driver)	-	manual	(b) child = freshly cc-built C driver (:131-133, uninstrumented); no env= so inherits; double-clean
+tests/fixtures/release-seal/fixture.py	ReleaseSealFixture.command	0	run-dynamic	argv	environment => opaque/unknown	manual	(a) env passes the caller environment through (default None = inherit); callers run git (:98, inherit) and /bin/sh build-release.sh (:212) with environ.copy minus BUILD_INPUT_VARIABLES (LLVM survives, not listed at :21-24); children git/sh and the seal subtree (fake toolchain copies :176, shell stubs) are all uninstrumented
+tests/fixtures/release-seal/fixture.py	ReleaseSealFixture.command	1	run-env	argv	environment => opaque/unknown	manual	(a) same call as occurrence 0 (env= shape row); see that evidence
+tests/python/test_bpf_map_defs.py	MapDefsTests.test_exec_cookie_helper_boundary	0	run-dynamic	command	-	manual	(b) command = ["clang-18", ...] const-headed (:240-243); clang is a system tool (uninstrumented); inherits; double-clean
+tests/python/test_bpf_map_defs.py	MapDefsTests.test_exec_cookie_helper_boundary	1	run-dynamic	command	-	manual	(b) command mutation (:252) preserves the clang-18 head; same as occurrence 0
+tests/python/test_bpf_map_defs.py	MapDefsTests.test_runner_guards	0	run-dynamic	__file__	-	manual	(b) child = sys.executable -I self (:945-946, python self re-exec, uninstrumented); inherits
+tests/python/test_receipt_input_v1_contract.py	run_input_v1_contract	0	environ-clear	-	-	manual	(b) save/restore idiom: previous_environment = dict(os.environ) (:42); finally-block clear+update are adjacent (:9293-9294) with no spawn between (bytecode/module bookkeeping only); the environment is intact after the block
+tests/python/test_root_affiliation.py	RootAffiliationTests.test_native_production_helpers	0	run-dynamic	argv	-	manual	(b) argv = ["clang-18", ...] const-headed (:290-294); system compiler, uninstrumented; inherits
+tests/python/test_root_affiliation.py	RootAffiliationTests.test_native_production_helpers	1	run-dynamic	str(binary)	-	manual	(b) child = freshly cc-built C helper (:289, :297-298, uninstrumented); inherits
+tests/python/test_root_affiliation.py	RootAffiliationTests.test_native_birth_hook	0	run-dynamic	argv	-	manual	(b) argv = ["clang-18", ...] const-headed (:304-306); system compiler, uninstrumented; inherits
+tests/python/test_root_affiliation.py	RootAffiliationTests.test_native_birth_hook	1	run-dynamic	str(binary)	-	manual	(b) child = freshly cc-built C helper (:303, :308-309, uninstrumented); inherits
+src/records/mod.rs	inventory_probe_env_sanitised:py-c	0	environ-clear	-	-	manual	(b) embedded python -c body uses save/restore (saved = dict(os.environ), finally clear+update adjacent) and mocks subprocess (d.subprocess.run = fake) so it spawns nothing real; the python child itself is uninstrumented
+tests/receipt_build_subjects.rs	bs2b_s9_native_ptrace_lifecycle_contracts:py-c	0	run-dynamic	argv	-	manual	(b) embedded driver Popen(argv) with no env= inherits the Rust env_clear() scrub (no LLVM); argv = [binary, ...] where binary is the cc-built C trace binary (:7321-7322, uninstrumented) so no stray is possible either way

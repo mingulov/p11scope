@@ -303,6 +303,11 @@ def decode_btf_maps(elf, *, decoder_class=Btf):
     # Relocations from *any* section can overwrite native type metadata.
     # Admit only DATASEC VAR-offset destinations and the two emitted forms:
     # a zero-base section symbol or an exact OBJECT symbol plus its addend.
+    # Map and license VARs relocate NODYLD32 (kind 4); clang emits ABS32
+    # (kind 3) exactly for .rodata DATASEC entries (the bank zero key in
+    # gate objects). The kind/section coupling is pinned both ways, and
+    # the target checks below (exact section, exact addend, exact symbol
+    # form) apply to both kinds.
     destinations = {}
     for node in btf.types[1:]:
         if node[0] != 15:
@@ -340,8 +345,12 @@ def decode_btf_maps(elf, *, decoder_class=Btf):
                 raise RuntimeError("invalid/duplicate BTF relocation")
             seen.add(offset)
             symbol = elf.symbols[info >> 32]
-            if offset not in destinations or info & 0xffffffff != 4:
+            kind = info & 0xffffffff
+            if offset not in destinations or kind not in (3, 4):
                 raise RuntimeError("unsupported BTF relocation destination/kind")
+            rodata = elf.indices.get(".rodata")
+            if (kind == 3) != (rodata is not None and destinations[offset][0][3] == rodata):
+                raise RuntimeError("unsupported BTF relocation kind for section")
             actual, addend = destinations[offset]
             section_symbol = symbol[1] == 3 and symbol[2] == 0 and symbol[4:] == (0, 0)
             if (symbol[3] != actual[3] or not (section_symbol or symbol == actual)
@@ -2196,6 +2205,17 @@ def inspect(path, allowed_text_globals=frozenset(), *, variant="default"):
     # map: it breaks the exact owned-map inventory and the live map counts.
     global_data = sorted(name for name in elf.sections
                          if name.startswith((".rodata", ".data", ".bss")))
+    # Gate-1 objects carry one .rodata word: the bank allocator's shared
+    # zero key (image_identity.c control_row_key), deliberately kept off
+    # the allocator's stack. Admit exactly that shape: a 4-byte all-zero
+    # PROGBITS section, which carries no information, so the exact
+    # map/program comparison below still decides. Any other global-data
+    # section, size, or content still refuses; gate-0 objects must have
+    # none at all (pinned by the artifact test, not here).
+    if global_data == [".rodata"]:
+        row, raw = elf.sections[".rodata"]
+        if row[1] == 1 and raw == b"\x00\x00\x00\x00":
+            global_data = []
     if global_data:
         raise RuntimeError(f"object carries global-data sections {global_data}")
     image_helpers = (frozenset({"p11_link_current_identity", "p11_link_current_cookie"}) if callers else
@@ -2375,17 +2395,24 @@ UNSAFE_MAPS = _DETAILED_BASE_MAPS | {
     "ATTR_BOOL_BITS": map_def(1, 4, 4, 16, 128),
     "PAIR_CALLS": map_def(3, 4, 4, 1),
 }
-# The loader-gate Detailed object: the default maps plus the bank-B
-# identity maps, the bank-select word and the gate rows/control. Gate
-# builds add no programs and no global helpers, so the program and
-# symbol contracts stay the default ones.
-GATE_MAPS = SAFE_MAPS | {
+# The six maps every gate-1 Detailed object adds, narrow and wide
+# alike: bank-B identity, the bank-select word, and the single-word
+# gate rows/control plus the userspace-writable mmapable acknowledgement
+# map. Factored once so the narrow and wide gate freezes cannot drift
+# from each other; the count pins below prove the delta is disjoint
+# from both bases. BPF_F_MMAPABLE is 1024.
+_GATE_DELTA_MAPS = {
     "TASK_COOKIE_B": map_def(29, 4, 8, 0, 1),
     "COOKIE_CTL_B": map_def(2, 4, 40, 1),
     "IMAGE_BANK_SELECT": map_def(2, 4, 96, 1),
-    "LOADER_GATE": map_def(2, 4, 32, 256),
-    "LOADER_GATE_CTL": map_def(2, 4, 72, 1),
+    "LOADER_GATE": map_def(2, 4, 8, 256),
+    "LOADER_GATE_CTL": map_def(2, 4, 96, 1),
+    "LOADER_GATE_ACK": map_def(2, 4, 8, 256, 1024),
 }
+# The loader-gate Detailed object: the default maps plus the gate
+# delta. Gate builds add no programs and no global helpers, so the
+# program and symbol contracts stay the default ones.
+GATE_MAPS = SAFE_MAPS | _GATE_DELTA_MAPS
 WIDE_MAPS = _DETAILED_BASE_MAPS | {
     "STATS": map_def(6, 4, 296, 2_112),
     "RV_COUNTS": map_def(5, 16, 8, 8_192),
@@ -2401,6 +2428,10 @@ WIDE_MARKER_MAPS = WIDE_MAPS | {
     "JOURNAL_MARKER_CTL": map_def(2, 4, 16, 1, 0),
     "PID_START_TICK": map_def(1, 4, 8, 1_024, 128),
 }
+# The wide loader-gate Detailed object: the wide release maps plus the
+# same gate delta. This is the default CI gate-1 shape (default
+# features are wide).
+WIDE_GATE_MAPS = WIDE_MARKER_MAPS | _GATE_DELTA_MAPS
 WIDE_UNSAFE_MAPS = WIDE_MAPS | {
     "ATTR_BOOL_BITS": map_def(1, 4, 4, 16, 128),
     "PAIR_CALLS": map_def(3, 4, 4, 1),
@@ -2536,6 +2567,7 @@ FROZEN_INVENTORY = {
     "inventory-callers-small-discovery": (INVENTORY_CALLER_MAPS | {"DISCOVERY": map_def(27, 0, 0, 4096)}, INVENTORY_CALLER_PROGRAMS),
     "default": (SAFE_MAPS, SAFE_PROGRAMS),
     "default-gate": (GATE_MAPS, SAFE_PROGRAMS),
+    "wide-gate": (WIDE_GATE_MAPS, SAFE_PROGRAMS),
     "default-no-marker": (_DETAILED_BASE_MAPS, SAFE_PROGRAMS),
     "diagnostic": (UNSAFE_MAPS, UNSAFE_PROGRAMS),
     "wide-default": (WIDE_MAPS, SAFE_PROGRAMS),
@@ -2563,6 +2595,7 @@ FROZEN_SYMBOLS = {
     "inventory-callers-small-discovery": (False, False, False, 0, 0, 0),
     "default": (False, False, False, 0, 0, 0),
     "default-gate": (False, False, False, 0, 0, 0),
+    "wide-gate": (False, False, False, 0, 0, 0),
     "default-no-marker": (False, False, False, 0, 0, 0),
     "diagnostic": (True, True, True, 2, 2, 2),
     "wide-default": (False, False, False, 0, 0, 0),
@@ -2611,7 +2644,7 @@ def validate_inventory(variant, maps, programs, symbols):
             raise RuntimeError(f"journal object lacks required marker symbols: {sorted(missing)}")
     elif not inventory:
         markers = symbols & (REQUIRED_GLOBAL_MARKER_HELPERS | {"JOURNAL_MARKER_CTL"})
-        if variant in ("default", "default-gate", "wide"):
+        if variant in ("default", "default-gate", "wide", "wide-gate"):
             missing = (REQUIRED_GLOBAL_MARKER_HELPERS | {"JOURNAL_MARKER_CTL"}) - symbols
             if missing:
                 raise RuntimeError(f"{variant} object lacks required birth marker symbols: {sorted(missing)}")
@@ -3098,9 +3131,9 @@ def self_test():
 def usage():
     return (
         f"usage: {sys.argv[0]} BPF_ELF MAP=MAX_ENTRIES [...] | "
-        "--inventory VARIANT BPF_ELF (default, default-no-marker, diagnostic, "
+        "--inventory VARIANT BPF_ELF (default, default-gate, default-no-marker, diagnostic, "
         "inventory[-small-discovery], inventory-callers[-small-discovery], "
-        "wide, wide-default, wide-diagnostic, journal, journal-wide, journal-wide-p0) | "
+        "wide, wide-default, wide-diagnostic, wide-gate, journal, journal-wide, journal-wide-p0) | "
         "--policy-inventory [--safe-variant VARIANT] [--unsafe-variant VARIANT] "
         "DEFAULT_ELF DIAGNOSTIC_ELF | --json BPF_ELF | --self-test"
     )

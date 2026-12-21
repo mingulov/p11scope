@@ -591,6 +591,8 @@ fn malformed_probed_maps_lines_fail_closed() {
 /// maps s_dev (observed 00:23) — the reason retained identity resolves
 /// through mountinfo.
 fn maps_key_for_fresh_mapping(file: &std::fs::File) -> ObjectKey {
+    use std::os::fd::AsRawFd as _;
+
     let addr = unsafe {
         libc::mmap(
             std::ptr::null_mut(),
@@ -675,6 +677,8 @@ fn real_probe_refuses_an_empty_file() {
 
 #[test]
 fn real_probe_refuses_an_unmappable_fd() {
+    use std::os::unix::fs::OpenOptionsExt as _;
+
     let (dir, _) = probe_tempfile("real-opath");
     // O_PATH fds cannot back a mapping, so mmap fails and the probe is
     // inconclusive rather than wrong.
@@ -920,4 +924,22 @@ fn inspect_parse_refusals_name_the_unparseable_bytes() {
         "a real object identifies with the digest of its bytes"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The constant table for the held-file ownership swap: every bound
+/// the forwarded whole-object read shares with its old body. The
+/// names, types and values are pinned on both sides — the crate's
+/// whole-read loop on one side, this crate's capped loop (which
+/// keeps its own interrupt bound) on the other — so a drift on
+/// either side fails here, not in a far-away read test.
+#[test]
+fn swapped_read_constants_match_the_shared_owner() {
+    let retained: u64 = scopekit_heldfile::MAX_RETAINED_OBJECT_BYTES;
+    assert_eq!(retained, 1024 * 1024 * 1024, "retained backstop");
+    let chunk: usize = scopekit_heldfile::READ_CHUNK_BYTES;
+    assert_eq!(chunk, 1024 * 1024, "read chunk");
+    let held_interrupts: u32 = scopekit_heldfile::MAX_CONSECUTIVE_INTERRUPTED_READS;
+    let capped_interrupts: u32 = crate::io_capped::MAX_CONSECUTIVE_INTERRUPTED_READS;
+    assert_eq!(held_interrupts, capped_interrupts, "interrupt bound agrees");
+    assert_eq!(capped_interrupts, 100, "interrupt bound value");
 }

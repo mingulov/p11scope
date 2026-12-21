@@ -49,12 +49,14 @@ pub(crate) struct Row {
 
 impl Row {
     /// The resident's reusable mapped proof: the `reusable_mapped_file`
-    /// lender half over this row's own pin. Fstat-only, no reads.
+    /// lender half over this row's own pin. Fstat-only plus, on tmpfs,
+    /// the bounded mount-table uniqueness recheck (reads only, no
+    /// mapping): unique-inode tmpfs proofs lend like allowlisted ones.
     fn reusable_mapped(&self, live: &std::fs::File) -> Option<MappedFile> {
         self.mapped.filter(|mapped| {
             !self.overlay
                 && !self.collapsed
-                && mapped.may_retain()
+                && mapped.retainable_for(live)
                 && pin_of(live).is_ok_and(|current| current == self.pin)
         })
     }

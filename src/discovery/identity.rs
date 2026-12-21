@@ -14746,6 +14746,133 @@ mod tests {
         );
     }
 
+    /// File one real object with a scripted mapped proof, like
+    /// `a_retained_pin_reuses_calibration_but_still_checks_the_scanned_file`.
+    /// Returns the filed pins, their id and the scanned module.
+    fn file_with_scripted_proof(
+        path: &std::path::Path,
+        calibrated: MappedFile,
+    ) -> (PinnedObjects, PinnedObjectId, ScannedModule) {
+        let file = std::fs::File::open(path).unwrap();
+        let mapping = mapping_file_key(&file).unwrap();
+        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let mut module = test_fixture::module(object_key(mapping));
+        module.view = view.id();
+        module.mount_namespace = view.mount_namespace();
+        module.path = path.display().to_string();
+        module.tables.clear();
+        module.mapped_identity = Some(calibrated.identity);
+        let (pins, skipped) = pin_scanned_view_objects_with(
+            &view,
+            std::slice::from_ref(&module),
+            &mut CaptureWorkBudget::default(),
+            &|_| Ok(calibrated),
+            None,
+            Filing::Untracked,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert!(skipped.is_empty(), "{skipped:?}");
+        let id = pins.pinned().next().unwrap().id;
+        (pins, id, module)
+    }
+
+    /// A uniquely-numbered tmpfs file (/dev/shm, inode64 on any modern
+    /// kernel) with a scripted tmpfs proof. Fails loudly without /dev/shm:
+    /// the reuse under test needs a real tmpfs mount.
+    fn tmpfs_pinnable_object(name: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir_in("/dev/shm").unwrap();
+        let path = dir.path().join(name);
+        std::fs::copy("/bin/sh", &path).unwrap();
+        (dir, path)
+    }
+
+    #[test]
+    fn tmpfs_unique_inode_pin_reuses_mapped_proof_without_reprobing() {
+        let (_dir, path) = tmpfs_pinnable_object("libpinned.so");
+        let calibrated = MappedFile {
+            identity: FileIdentity { dev: 37, ino: 9 },
+            fs_magic: Some(TMPFS_SUPER_MAGIC),
+        };
+        let (pins, id, module) = file_with_scripted_proof(&path, calibrated);
+        // The entry site: a pin-unchanged unique-inode tmpfs proof reuses.
+        assert!(pins.by_id[&id].reusable_mapped_file().is_some());
+        // The lender site: the next pass borrows it without a fresh probe.
+        let target = pins.retain_inventory_target(id).unwrap();
+        let probes = std::cell::Cell::new(0);
+        let probe = |_: &std::fs::File| {
+            probes.set(probes.get() + 1);
+            Ok(calibrated)
+        };
+        let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
+        let mut budget = CaptureWorkBudget::default()
+            .with_retained_mapped_identities(RetainedMappedIdentities::from_targets([&target]));
+        let (reused, skipped) = pin_scanned_view_objects_with(
+            &view,
+            std::slice::from_ref(&module),
+            &mut budget,
+            &probe,
+            None,
+            Filing::Untracked,
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(probes.get(), 0);
+        // Sweep matching uses the same retained proof, still probeless.
+        assert_eq!(
+            reused.object_mapped_identity(reused.pinned().next().unwrap().id),
+            Ok(calibrated)
+        );
+        assert_eq!(probes.get(), 0);
+    }
+
+    #[test]
+    fn tmpfs_pin_change_forces_a_fresh_mapped_probe() {
+        let (_dir, path) = tmpfs_pinnable_object("libchanging.so");
+        let calibrated = MappedFile {
+            identity: FileIdentity { dev: 37, ino: 9 },
+            fs_magic: Some(TMPFS_SUPER_MAGIC),
+        };
+        let (pins, id, _) = file_with_scripted_proof(&path, calibrated);
+        assert!(pins.by_id[&id].reusable_mapped_file().is_some());
+        // Any content change moves size/ctime, so the pin no longer matches.
+        use std::io::Write as _;
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"x")
+            .unwrap();
+        assert!(pins.by_id[&id].reusable_mapped_file().is_none());
+    }
+
+    #[test]
+    fn tmpfs_overlay_entry_keeps_fresh_mapped_probes() {
+        let (_dir, path) = tmpfs_pinnable_object("liboverlay.so");
+        let calibrated = MappedFile {
+            identity: FileIdentity { dev: 37, ino: 9 },
+            fs_magic: Some(TMPFS_SUPER_MAGIC),
+        };
+        let (mut pins, id, _) = file_with_scripted_proof(&path, calibrated);
+        assert!(pins.by_id[&id].reusable_mapped_file().is_some());
+        pins.by_id.get_mut(&id).unwrap().overlay = true;
+        assert!(pins.by_id[&id].reusable_mapped_file().is_none());
+    }
+
+    #[test]
+    fn unknown_stored_magic_never_reuses_mapped_proof() {
+        let (_dir, path) = tmpfs_pinnable_object("lib9p.so");
+        let calibrated = MappedFile {
+            identity: FileIdentity { dev: 37, ino: 9 },
+            // 9P (V9FS_SUPER_MAGIC): retention needs the proof itself to
+            // be tmpfs, not just the fd under it.
+            fs_magic: Some(0x0102_1997),
+        };
+        let (pins, id, _) = file_with_scripted_proof(&path, calibrated);
+        assert!(pins.by_id[&id].reusable_mapped_file().is_none());
+    }
+
     #[test]
     fn the_pin_refuses_a_reopened_file_that_is_not_the_one_the_scan_read() {
         let dir = tempfile::tempdir().unwrap();

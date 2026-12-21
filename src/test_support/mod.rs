@@ -165,6 +165,7 @@ mod depcheck_twin_tests {
                 .iter()
                 .all(|pred| super::split_sources::cfg_tokens_active(pred, &closure_flag_active));
             if active {
+                pruned.extend(super::split_sources::parts_of(&manifest, &member.file));
                 pruned.insert(member.file.clone());
             }
         }
@@ -256,8 +257,8 @@ mod depcheck_twin_tests {
 
     /// Read the committed depcheck allowlist (round 8): every
     /// data-only mapping and R1/R2/R3 site in the real tree carries
-    /// one explicit row (file:line plus reason), staleness-checked
-    /// on every run.
+    /// one explicit row (site plus reason), staleness-checked on
+    /// every run; generated test parts need none.
     fn read_committed_allowlist(manifest: &std::path::Path) -> super::split_sources::Allowlist {
         let path = manifest.join("crates/devtools/cutscan/depcheck-allowlist.json");
         let text = std::fs::read_to_string(&path)

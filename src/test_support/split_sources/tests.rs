@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/test_support/split_sources.rs
+
 use super::testkit::*;
 use super::*;
 
@@ -954,4 +958,103 @@ fn blanker_keeps_char_boundaries() {
     assert!(!blanked.contains('\''));
     assert!(blanked.contains("fn f<"));
     assert!(blanked.contains("str) {}"));
+}
+
+fn part_line(target: &str) -> String {
+    format!("include!(\"{target}\");\n")
+}
+
+/// Cutting a file into parts and reading it back is the identity, for
+/// parts of the module itself and of an inline module in it.
+#[test]
+fn parts_read_back_as_the_uncut_file() {
+    let uncut = "use super::*;\n\nfn a() {\n    stop();\n    read();\n}\n\nmod inner {\n    fn b() {}\n}\nfn c() {}\n";
+    let whole = tempfile::tempdir().expect("fake root");
+    write(&whole, "src/foo.rs", uncut);
+    let cut = tempfile::tempdir().expect("fake root");
+    write(
+        &cut,
+        "src/foo.rs",
+        &format!(
+            "use super::*;\n{}\nmod inner {{\n    {}}}\n{}",
+            part_line("foo/part_001.rs"),
+            part_line("foo/part_002.rs"),
+            part_line("foo/part_003.rs"),
+        ),
+    );
+    write(
+        &cut,
+        "src/foo/part_001.rs",
+        "\nfn a() {\n    stop();\n    read();\n}\n",
+    );
+    write(&cut, "src/foo/part_002.rs", "    fn b() {}\n");
+    write(&cut, "src/foo/part_003.rs", "fn c() {}\n");
+    assert_eq!(read_at(cut.path(), "src/foo.rs"), uncut);
+    assert_eq!(
+        items_in_at(cut.path(), "src/foo.rs"),
+        items_in_at(whole.path(), "src/foo.rs")
+    );
+    assert_eq!(
+        item_body_at(cut.path(), "src/foo.rs", "fn a"),
+        item_body_at(whole.path(), "src/foo.rs", "fn a")
+    );
+}
+
+/// A test child cut into parts stays out of the production text.
+#[test]
+fn production_excludes_parts_of_a_test_child() {
+    let dir = tempfile::tempdir().expect("fake root");
+    write(
+        &dir,
+        "src/foo.rs",
+        "fn shipped() {}\n\n#[cfg(test)]\nmod tests;\n",
+    );
+    write(
+        &dir,
+        "src/foo/tests.rs",
+        &child("src/foo.rs", &part_line("tests/part_001.rs")),
+    );
+    write(&dir, "src/foo/tests/part_001.rs", "fn planted() {}\n");
+    assert!(!production_at(dir.path(), "src/foo.rs").contains("planted"));
+    assert!(read_at(dir.path(), "src/foo.rs").contains("fn planted() {}"));
+}
+
+#[test]
+#[should_panic(expected = "missing part src/foo/part_002.rs")]
+fn missing_part_panics() {
+    let dir = tempfile::tempdir().expect("fake root");
+    write(&dir, "src/foo.rs", &part_line("foo/part_002.rs"));
+    read_at(dir.path(), "src/foo.rs");
+}
+
+/// Only the generated shape is joined; other includes stay as written.
+#[test]
+fn only_generated_part_includes_are_joined() {
+    for target in ["frag.rs", "part_001.rs", "foo/part_.rs", "foo/part_1a.rs"] {
+        assert_eq!(part_include_target(part_line(target).trim()), None);
+        let dir = tempfile::tempdir().expect("fake root");
+        write(&dir, "src/foo.rs", &part_line(target));
+        assert_eq!(read_at(dir.path(), "src/foo.rs"), part_line(target));
+    }
+    assert_eq!(
+        part_include_target(part_line("foo/part_012.rs").trim()),
+        Some("foo/part_012.rs")
+    );
+}
+
+/// A split child's path visibility reads as the `pub(super)` it replaced;
+/// wider scopes and files that are no split child stay as written.
+#[test]
+fn split_child_path_visibility_reads_as_super() {
+    let dir = tempfile::tempdir().expect("fake root");
+    let body = "pub(in crate::a::b) fn moved() {}\npub(crate) fn wide() {}\n";
+    write(&dir, "src/foo.rs", &format!("mod part;\n{body}"));
+    write(&dir, "src/foo/part.rs", &child("src/foo.rs", body));
+    let chunks = read_chunks_at(dir.path(), "src/foo.rs").expect("chunks");
+    assert!(chunks[0].text.ends_with(body));
+    assert!(
+        chunks[1]
+            .text
+            .ends_with("\npub(super) fn moved() {}\npub(crate) fn wide() {}\n")
+    );
 }

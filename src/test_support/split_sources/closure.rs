@@ -110,10 +110,9 @@ pub(crate) fn module_closure_members_at(
         if !seen.insert(file.to_string()) {
             panic!("split_sources: {file}: module cycle re-enters this file");
         }
-        let text =
-            std::fs::read_to_string(root.join(file)).map_err(|_| ChildGraphError::MissingFile {
-                file: file.to_string(),
-            })?;
+        let text = load_joined(root, file).map_err(|_| ChildGraphError::MissingFile {
+            file: file.to_string(),
+        })?;
         let ast = syn::parse_file(&text)
             .unwrap_or_else(|error| panic!("split_sources: cannot parse {file}: {error}"));
         refuse_exotic_mod_forms(file, &ast);
@@ -207,7 +206,7 @@ pub(crate) fn read_enumerated_at(root: &std::path::Path, facade: &str) -> String
     let chunks: Vec<Chunk> = files
         .iter()
         .map(|file| {
-            let text = std::fs::read_to_string(root.join(file))
+            let text = load_joined(root, file)
                 .unwrap_or_else(|error| panic!("split_sources: cannot read {file}: {error}"));
             Chunk {
                 file: file.clone(),

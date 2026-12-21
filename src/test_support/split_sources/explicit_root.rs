@@ -127,6 +127,6 @@ pub(crate) fn production_ordered_at(root: &std::path::Path, path: &str) -> Strin
 /// Read one repo-relative file under an explicit root (fixture loader).
 #[cfg(test)]
 pub(crate) fn read_explicit_file(root: &std::path::Path, rel: &str) -> String {
-    std::fs::read_to_string(root.join(rel))
+    load_joined(root, rel)
         .unwrap_or_else(|error| panic!("split_sources: missing file {rel}: {error}"))
 }

@@ -2,22 +2,16 @@
   "version": 2,
   "rows": [
     {
-      "site": "src/attach/tests.rs",
+      "site": "src/attach/tests/part_015.rs",
       "kind": "include_str",
-      "detail": "../../tests/fixtures/detailed-thread-exit.c",
+      "detail": "../../../tests/fixtures/detailed-thread-exit.c",
       "reason": "test fixture data asserted by tests"
     },
     {
-      "site": "src/attach/tests.rs",
+      "site": "src/attach/tests/part_015.rs",
       "kind": "include_str",
-      "detail": "../../tests/fixtures/downgrade-tight-loop.c",
+      "detail": "../../../tests/fixtures/downgrade-tight-loop.c",
       "reason": "test fixture data asserted by tests"
-    },
-    {
-      "site": "src/attach/host_btf.rs",
-      "kind": "include_str",
-      "detail": "host_btf.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
     },
     {
       "site": "src/attach/identity_iter/loader.rs",
@@ -26,16 +20,10 @@
       "reason": "OUT_DIR eBPF artifact embedded at compile time"
     },
     {
-      "site": "src/attach/instance_tests.rs",
+      "site": "src/attach/instance_tests/part_001.rs",
       "kind": "include_str",
-      "detail": "../../tests/fixtures/instance-continuity.c",
+      "detail": "../../../tests/fixtures/instance-continuity.c",
       "reason": "test fixture data asserted by tests"
-    },
-    {
-      "site": "src/attach/inventory/capture/tests.rs",
-      "kind": "include_str",
-      "detail": "../capture.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
     },
     {
       "site": "src/attach/member_stop.rs",
@@ -50,208 +38,172 @@
       "reason": "OUT_DIR eBPF artifact embedded at compile time"
     },
     {
-      "site": "src/attach/prearm_witness.rs",
-      "kind": "include_str",
-      "detail": "prearm_witness.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/cli.rs",
+      "site": "src/cli/tests/part_006.rs",
       "kind": "include_bytes",
-      "detail": "../tests/fixtures/upgrade/v071-manifest-softhsm.json",
+      "detail": "../../../tests/fixtures/upgrade/v071-manifest-softhsm.json",
       "reason": "test fixture data asserted by tests"
     },
     {
-      "site": "src/cli.rs",
+      "site": "src/cli/tests/part_006.rs",
       "kind": "include_str",
-      "detail": "../README.md",
+      "detail": "../../../README.md",
       "reason": "documentation text asserted by tests"
     },
     {
-      "site": "src/cli.rs",
+      "site": "src/cli/tests/part_006.rs",
       "kind": "include_str",
-      "detail": "../docs/overview.md",
+      "detail": "../../../docs/overview.md",
       "reason": "documentation text asserted by tests"
     },
     {
-      "site": "src/cli.rs",
+      "site": "src/cli/tests/part_005.rs",
       "kind": "include_str",
-      "detail": "../docs/usage.md",
+      "detail": "../../../docs/usage.md",
       "reason": "documentation text asserted by tests"
     },
     {
-      "site": "src/discovery/engine_tests.rs",
+      "site": "src/cli/tests/part_006.rs",
       "kind": "include_str",
-      "detail": "../run/seal.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/discovery/engine_tests.rs",
-      "kind": "include_str",
-      "detail": "engine/module_only.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/discovery/engine_tests.rs",
-      "kind": "include_str",
-      "detail": "engine_tests.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/discovery/identity.rs",
-      "kind": "include_str",
-      "detail": "../../docs/known-limitations.md",
+      "detail": "../../../docs/usage.md",
       "reason": "documentation text asserted by tests"
     },
     {
-      "site": "src/discovery/overlay_witness.rs",
+      "site": "src/inventory/present_tests/part_004.rs",
       "kind": "include_str",
-      "detail": "overlay_witness.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/doctor/tests/report.rs",
-      "kind": "include_str",
-      "detail": "../../doctor.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/inventory/cbom/cbom_tests.rs",
-      "kind": "include_str",
-      "detail": "../../../docs/schema/observed-profile-v3.schema.json",
+      "detail": "../../../docs/usage.md",
       "reason": "documentation text asserted by tests"
     },
     {
-      "site": "src/inventory/cbom/cbom_tests.rs",
-      "kind": "include_bytes",
-      "detail": "../../../tests/fixtures/upgrade/v071-inventory-churn.json",
-      "reason": "test fixture data asserted by tests"
-    },
-    {
-      "site": "src/inventory/cbom/cbom_tests.rs",
-      "kind": "include_bytes",
-      "detail": "../../../tests/fixtures/upgrade/v071-inventory-keyops.json",
-      "reason": "test fixture data asserted by tests"
-    },
-    {
-      "site": "src/inventory/cbom/cbom_tests.rs",
-      "kind": "include_bytes",
-      "detail": "../../../tests/fixtures/upgrade/v071-inventory-native.json",
-      "reason": "test fixture data asserted by tests"
-    },
-    {
-      "site": "src/inventory/cbom/cbom_tests.rs",
-      "kind": "include_bytes",
-      "detail": "../../../tests/fixtures/upgrade/v071-inventory-scan.json",
-      "reason": "test fixture data asserted by tests"
-    },
-    {
-      "site": "src/inventory/cbom/cbom_tests.rs",
-      "kind": "include_bytes",
-      "detail": "../../../tests/fixtures/upgrade/v071-observed-metrics.json",
-      "reason": "test fixture data asserted by tests"
-    },
-    {
-      "site": "src/inventory/cbom/cbom_tests.rs",
-      "kind": "include_bytes",
-      "detail": "../../../tests/fixtures/upgrade/v071-observed-profile-signer.json",
-      "reason": "test fixture data asserted by tests"
-    },
-    {
-      "site": "src/inventory/cbom/cbom_tests.rs",
-      "kind": "include_bytes",
-      "detail": "../../../tests/fixtures/upgrade/v071-observed-profile.json",
-      "reason": "test fixture data asserted by tests"
-    },
-    {
-      "site": "src/inventory/cbom/cbom_tests.rs",
-      "kind": "include_bytes",
-      "detail": "../../../tests/fixtures/upgrade/v072-observed-profile.json",
-      "reason": "test fixture data asserted by tests"
-    },
-    {
-      "site": "src/inventory/diff/compare_tests.rs",
-      "kind": "include_bytes",
-      "detail": "../../../tests/fixtures/inventory-diff/scan-current.json",
-      "reason": "test fixture data asserted by tests"
-    },
-    {
-      "site": "src/inventory/diff/compare_tests.rs",
-      "kind": "include_bytes",
-      "detail": "../../../tests/fixtures/upgrade/v071-inventory-churn.json",
-      "reason": "test fixture data asserted by tests"
-    },
-    {
-      "site": "src/inventory/diff/compare_tests.rs",
-      "kind": "include_bytes",
-      "detail": "../../../tests/fixtures/upgrade/v071-inventory-keyops.json",
-      "reason": "test fixture data asserted by tests"
-    },
-    {
-      "site": "src/inventory/diff/compare_tests.rs",
-      "kind": "include_bytes",
-      "detail": "../../../tests/fixtures/upgrade/v071-inventory-native.json",
-      "reason": "test fixture data asserted by tests"
-    },
-    {
-      "site": "src/inventory/diff/compare_tests.rs",
-      "kind": "include_bytes",
-      "detail": "../../../tests/fixtures/upgrade/v071-inventory-scan.json",
-      "reason": "test fixture data asserted by tests"
-    },
-    {
-      "site": "src/inventory/diff/compare_tests.rs",
-      "kind": "include_bytes",
-      "detail": "../../../tests/fixtures/upgrade/v072-inventory-churn.json",
-      "reason": "test fixture data asserted by tests"
-    },
-    {
-      "site": "src/inventory/joint_stop_races_privileged_tests.rs",
+      "site": "src/discovery/identity/tests/part_016.rs",
       "kind": "include_str",
-      "detail": "../../tests/fixtures/joint-stop-verdict-qualified.json",
-      "reason": "test fixture data asserted by tests"
-    },
-    {
-      "site": "src/inventory/joint_stop_races_privileged_tests.rs",
-      "kind": "include_str",
-      "detail": "joint_stop_races_privileged_tests.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/inventory/present_key_ops_tests.rs",
-      "kind": "include_str",
-      "detail": "../../docs/schema/inventory-v1.md",
+      "detail": "../../../../docs/known-limitations.md",
       "reason": "documentation text asserted by tests"
     },
     {
-      "site": "src/inventory/present_tests.rs",
+      "site": "src/semantic_capture/tests/custody_chain_tests/joint_audit_fanout/part_029.rs",
       "kind": "include_str",
-      "detail": "../../docs/schema/inventory-events-v1.md",
+      "detail": "../../../../../docs/known-limitations.md",
       "reason": "documentation text asserted by tests"
     },
     {
-      "site": "src/inventory/present_tests.rs",
+      "site": "src/inventory/cbom/cbom_tests/part_001.rs",
       "kind": "include_str",
-      "detail": "../../docs/usage.md",
+      "detail": "../../../../docs/schema/observed-profile-v3.schema.json",
       "reason": "documentation text asserted by tests"
     },
     {
-      "site": "src/inventory/provider_info.rs",
+      "site": "src/inventory/cbom/cbom_tests/part_001.rs",
+      "kind": "include_bytes",
+      "detail": "../../../../tests/fixtures/upgrade/v071-inventory-churn.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/diff/compare_tests/part_003.rs",
+      "kind": "include_bytes",
+      "detail": "../../../../tests/fixtures/upgrade/v071-inventory-churn.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/cbom/cbom_tests/part_001.rs",
+      "kind": "include_bytes",
+      "detail": "../../../../tests/fixtures/upgrade/v071-inventory-keyops.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/diff/compare_tests/part_003.rs",
+      "kind": "include_bytes",
+      "detail": "../../../../tests/fixtures/upgrade/v071-inventory-keyops.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/cbom/cbom_tests/part_001.rs",
+      "kind": "include_bytes",
+      "detail": "../../../../tests/fixtures/upgrade/v071-inventory-native.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/diff/compare_tests/part_003.rs",
+      "kind": "include_bytes",
+      "detail": "../../../../tests/fixtures/upgrade/v071-inventory-native.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/cbom/cbom_tests/part_001.rs",
+      "kind": "include_bytes",
+      "detail": "../../../../tests/fixtures/upgrade/v071-inventory-scan.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/diff/compare_tests/part_003.rs",
+      "kind": "include_bytes",
+      "detail": "../../../../tests/fixtures/upgrade/v071-inventory-scan.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/cbom/cbom_tests/part_001.rs",
+      "kind": "include_bytes",
+      "detail": "../../../../tests/fixtures/upgrade/v071-observed-metrics.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/cbom/cbom_tests/part_001.rs",
+      "kind": "include_bytes",
+      "detail": "../../../../tests/fixtures/upgrade/v071-observed-profile-signer.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/cbom/cbom_tests/part_001.rs",
+      "kind": "include_bytes",
+      "detail": "../../../../tests/fixtures/upgrade/v071-observed-profile.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/cbom/cbom_tests/part_001.rs",
+      "kind": "include_bytes",
+      "detail": "../../../../tests/fixtures/upgrade/v072-observed-profile.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/diff/compare_tests/part_001.rs",
+      "kind": "include_bytes",
+      "detail": "../../../../tests/fixtures/inventory-diff/scan-current.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/diff/compare_tests/part_003.rs",
+      "kind": "include_bytes",
+      "detail": "../../../../tests/fixtures/upgrade/v072-inventory-churn.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/joint_stop_races_privileged_tests/part_004.rs",
       "kind": "include_str",
-      "detail": "../../docs/schema/inventory-v1-object-observations-v8.schema.json",
+      "detail": "../../../tests/fixtures/joint-stop-verdict-qualified.json",
+      "reason": "test fixture data asserted by tests"
+    },
+    {
+      "site": "src/inventory/present_key_ops_tests/part_004.rs",
+      "kind": "include_str",
+      "detail": "../../../docs/schema/inventory-v1.md",
       "reason": "documentation text asserted by tests"
     },
     {
-      "site": "src/inventory/provider_info.rs",
+      "site": "src/inventory/provider_info/tests/part_002.rs",
       "kind": "include_str",
-      "detail": "../../docs/schema/inventory-v1.md",
+      "detail": "../../../../docs/schema/inventory-v1.md",
       "reason": "documentation text asserted by tests"
     },
     {
-      "site": "src/keymeta.rs",
+      "site": "src/inventory/present_tests/part_004.rs",
       "kind": "include_str",
-      "detail": "mechanism_names.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
+      "detail": "../../../docs/schema/inventory-events-v1.md",
+      "reason": "documentation text asserted by tests"
+    },
+    {
+      "site": "src/inventory/provider_info/tests/part_002.rs",
+      "kind": "include_str",
+      "detail": "../../../../docs/schema/inventory-v1-object-observations-v8.schema.json",
+      "reason": "documentation text asserted by tests"
     },
     {
       "site": "src/lib.rs",
@@ -314,76 +266,22 @@
       "reason": "generates a progress-line expr via format! only (reviewed: no include/mod expansion)"
     },
     {
-      "site": "src/metrics.rs",
+      "site": "src/metrics/tests/part_001.rs",
       "kind": "include_str",
-      "detail": "../crates/ebpf/native/task_owner.h",
+      "detail": "../../../crates/ebpf/native/task_owner.h",
       "reason": "native eBPF support sources asserted by tests"
     },
     {
-      "site": "src/metrics.rs",
-      "kind": "include_str",
-      "detail": "metrics.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/output.rs",
-      "kind": "include_str",
-      "detail": "output.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/pidns.rs",
-      "kind": "include_str",
-      "detail": "pidns.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/s1_tests/resource_probe.rs:735",
+      "site": "src/s1_tests/resource_probe/part_002.rs:1",
       "kind": "macro-def",
       "detail": "pin",
       "reason": "generates layout pins via stringify!/size_of! only (reviewed: no include/mod expansion)"
-    },
-    {
-      "site": "src/semantic_capture/tests.rs",
-      "kind": "include_str",
-      "detail": "../semantic_capture.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/semantic_capture/tests/custody_chain_tests/joint_audit_fanout.rs",
-      "kind": "include_str",
-      "detail": "../../../../docs/known-limitations.md",
-      "reason": "documentation text asserted by tests"
     },
     {
       "site": "src/semantics_objects.rs:65",
       "kind": "macro-def",
       "detail": "redacted_debug",
       "reason": "generates a redacting Debug impl via concat!/stringify! only (reviewed: no include/mod expansion)"
-    },
-    {
-      "site": "src/semantics_objects/journal/reservations.rs",
-      "kind": "include_str",
-      "detail": "../../semantics_key_use.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/semantics_objects/journal/reservations.rs",
-      "kind": "include_str",
-      "detail": "ledger.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/semantics_objects/journal/reservations.rs",
-      "kind": "include_str",
-      "detail": "reservations.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
-    },
-    {
-      "site": "src/uretprobe_hazard.rs",
-      "kind": "include_str",
-      "detail": "uretprobe_hazard.rs",
-      "reason": "dual-visible: target module-walked; row authorizes the use"
     }
   ]
 }

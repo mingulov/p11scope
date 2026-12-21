@@ -72,10 +72,9 @@ pub(crate) fn validate_child_graph_at(
     root: &std::path::Path,
     path: &str,
 ) -> Result<Vec<String>, ChildGraphError> {
-    let root_text =
-        std::fs::read_to_string(root.join(path)).map_err(|_| ChildGraphError::MissingFile {
-            file: path.to_string(),
-        })?;
+    let root_text = load_joined(root, path).map_err(|_| ChildGraphError::MissingFile {
+        file: path.to_string(),
+    })?;
     let pairs = scan::scan_dir_at(root, scan::scan_dir_of(path));
     let (files, parent_of) = scan::descendants_of(path, &pairs);
     let mut children_of: HashMap<String, Vec<String>> = HashMap::new();
@@ -124,11 +123,9 @@ pub(crate) fn validate_child_graph_at(
                 name: cover.name.clone(),
             });
         }
-        let text = std::fs::read_to_string(root.join(file)).map_err(|_| {
-            ChildGraphError::MissingDeclaredChild {
-                parent: parent.clone(),
-                name: cover.name.clone(),
-            }
+        let text = load_joined(root, file).map_err(|_| ChildGraphError::MissingDeclaredChild {
+            parent: parent.clone(),
+            name: cover.name.clone(),
         })?;
         texts.insert(file.clone(), text);
     }

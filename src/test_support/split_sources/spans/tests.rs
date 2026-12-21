@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/test_support/split_sources/spans.rs
+
 use super::super::testkit::*;
 use super::*;
 
@@ -462,7 +466,9 @@ fn real_doctor_span() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let span = item_body_at(&root, "src/doctor.rs", "capability_tier");
     assert!(
-        span.starts_with("fn capability_tier(checks: &[Check]) -> CapabilityTierResult {"),
+        span.starts_with(
+            "pub(super) fn capability_tier(checks: &[Check]) -> CapabilityTierResult {"
+        ),
         "unexpected span start: {:?}",
         span.chars().take(80).collect::<String>()
     );

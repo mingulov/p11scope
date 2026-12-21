@@ -219,12 +219,31 @@ def descendants_of(path: str, pairs: list) -> tuple:
     return files, parent_of
 
 
+_PART_RE = re.compile(
+    r'^[ \t]*include!\("([^"\n]+/part_[0-9]+\.rs)"\);[ \t]*(?:\n|\Z)', re.M)
+_PATHED_VIS_RE = re.compile(r"pub\(in crate::[A-Za-z0-9_:]*\)")
+
+
 def _load_file(relative: str) -> str:
-    path = source_root() / relative
+    """One file as `load_joined` of the Rust reader reads it: generated
+    `include!` parts back in place, and in a split child a path
+    visibility spelled `pub(super)`."""
     try:
-        return path.read_text(encoding="utf-8")
+        text = _join_parts(relative)
     except FileNotFoundError as error:
         raise FileNotFoundError(f"splitsources: missing file {relative}: {error}") from error
+    if parse_split_parent(relative, text) is not None:
+        text = _PATHED_VIS_RE.sub("pub(super)", text)
+    return text
+
+
+def _join_parts(relative: str) -> str:
+    def body(match: re.Match) -> str:
+        part = _join_parts(os.path.join(os.path.dirname(relative), match.group(1)))
+        return part if part.endswith("\n") else part + "\n"
+
+    text = (source_root() / relative).read_text(encoding="utf-8")
+    return _PART_RE.sub(body, text)
 
 
 def _files_for(path: str) -> list:

@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 /// that names a parent, among the first ten lines. A second line naming
 /// a different parent, or an empty parent, panics (fail closed) instead
 /// of silently attaching the file to the wrong root.
-fn parse_split_parent(rel: &str, head: &str) -> Option<String> {
+pub(super) fn parse_split_parent(rel: &str, head: &str) -> Option<String> {
     let mut found = None;
     for line in head.lines().take(10) {
         let trimmed = line.trim();

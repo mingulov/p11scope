@@ -166,7 +166,7 @@ pub(crate) fn declaration_order_files_at(
     let in_graph: HashSet<String> = files.iter().cloned().collect();
     let mut ordered: HashMap<String, Vec<String>> = HashMap::new();
     for file in &files {
-        let text = std::fs::read_to_string(root.join(file))
+        let text = load_joined(root, file)
             .map_err(|_| ChildGraphError::MissingFile { file: file.clone() })?;
         for decl in modmap::declared_children_in(file, &text)? {
             for target in decl.targets {
@@ -202,7 +202,7 @@ pub(crate) fn read_chunks_at(
 ) -> Result<Vec<Chunk>, ChildGraphError> {
     let mut chunks = Vec::new();
     for file in declaration_order_files_at(root, path)? {
-        let text = std::fs::read_to_string(root.join(&file))
+        let text = load_joined(root, &file)
             .map_err(|_| ChildGraphError::MissingFile { file: file.clone() })?;
         chunks.push(Chunk { file, text });
     }
@@ -268,7 +268,7 @@ pub(crate) fn production_chunks_at(
     let (_paths, parent_of) = scan::descendants_of(path, &pairs);
     let mut texts: HashMap<String, String> = HashMap::new();
     for file in &files {
-        let text = std::fs::read_to_string(root.join(file))
+        let text = load_joined(root, file)
             .map_err(|_| ChildGraphError::MissingFile { file: file.clone() })?;
         texts.insert(file.clone(), text);
     }
@@ -335,6 +335,48 @@ pub(crate) fn item_body(path: &str, item: &str) -> &'static str {
     &file_text(&file)[from..upto]
 }
 
+/// Functions of `ty` (free ones for `""`) as one text for guards that
+/// cut a function out by its signature: each item, in the given order,
+/// under the signature lead the guard names, such as
+/// `"    pub(crate) fn attach("`. The lead's visibility and indentation
+/// are the guard's own spelling, never checked here, so moving a function
+/// to another child or widening it for a sibling changes nothing. Zero or
+/// several functions of one name panic like `item_body`.
+pub(crate) fn excerpt(path: &str, ty: &str, leads: &[&str]) -> String {
+    let mut out = String::new();
+    for lead in leads {
+        let name: String = lead
+            .rsplit_once("fn ")
+            .unwrap_or_else(|| panic!("split_sources: {lead:?} leads no fn"))
+            .1
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        let item = if ty.is_empty() {
+            format!("fn {name}")
+        } else {
+            format!("{ty}::{name}")
+        };
+        let body = item_body(path, &item);
+        let sig = item_sig(path, &item);
+        let sig_at = body.find(sig).expect("an item holds its signature");
+        let name_at = sig.find(&format!("fn {name}")).expect("a fn is named") + 3 + name.len();
+        let indent: String = lead.chars().take_while(|c| *c == ' ').collect();
+        out.push_str(&indent);
+        out.push_str(&body[..sig_at]);
+        out.push_str(
+            lead.trim_start()
+                .split_once(&name)
+                .expect("the lead names it")
+                .0,
+        );
+        out.push_str(&name);
+        out.push_str(&body[sig_at + name_at..]);
+        out.push_str("\n\n");
+    }
+    out
+}
+
 pub(super) fn join_texts(texts: &[String]) -> String {
     let mut out = String::new();
     for (index, text) in texts.iter().enumerate() {
@@ -344,4 +386,85 @@ pub(super) fn join_texts(texts: &[String]) -> String {
         out.push_str(text);
     }
     out
+}
+
+/// Every `.rs` file under `dir` as `(file, text)`, sorted, each as it
+/// reads uncut: a generated part appears inside the file that includes
+/// it and never on its own. A part nothing includes keeps its own row.
+/// Build output and vendored code stay out. For guards that sweep a tree
+/// instead of naming files.
+pub(crate) fn source_files(dir: &str) -> Vec<(String, String)> {
+    let root = source_root();
+    let mut files = Vec::new();
+    let mut stack = vec![dir.to_string()];
+    while let Some(current) = stack.pop() {
+        let entries = std::fs::read_dir(root.join(&current))
+            .unwrap_or_else(|error| panic!("split_sources: cannot scan {current}: {error}"));
+        for entry in entries {
+            let entry = entry.expect("split_sources: scan entry");
+            let kind = entry.file_type().expect("split_sources: scan file type");
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let rel = format!("{current}/{name}");
+            if kind.is_dir() && !matches!(name.as_str(), "target" | ".git" | "third-party") {
+                stack.push(rel);
+            } else if kind.is_file() && name.ends_with(".rs") {
+                files.push(rel);
+            }
+        }
+    }
+    files.sort();
+    assert!(!files.is_empty(), "split_sources: no source under {dir}");
+    let included: HashSet<String> = files
+        .iter()
+        .flat_map(|file| parts_of(&root, file))
+        .collect();
+    files
+        .into_iter()
+        .filter(|file| !included.contains(file))
+        .map(|file| {
+            let text = file_text(&file).to_string();
+            (file, text)
+        })
+        .collect()
+}
+
+/// The file a table of `named` files means by `rel`: `rel` itself when it
+/// is named, else the nearest file up its header chain that is, else
+/// `rel`. Splitting a named file further therefore moves no row, while a
+/// file split out of no named one still shows up under its own name.
+pub(crate) fn named_owner(rel: &str, named: &[&str]) -> String {
+    let pairs = scan::scan_cached("src");
+    let mut seen = HashSet::new();
+    let mut current = rel;
+    loop {
+        if named.contains(&current) {
+            return current.to_string();
+        }
+        if !seen.insert(current) {
+            panic!("split_sources: {rel}: split-from headers form a cycle");
+        }
+        match pairs.iter().find(|(file, _)| file == current) {
+            Some((_, parent)) => current = parent,
+            None => return rel.to_string(),
+        }
+    }
+}
+
+/// Every file under `src/` the shipped library or binary compiles:
+/// reached from a crate root without passing a `#[cfg(test)]`.
+pub(crate) fn shipped_files() -> &'static HashSet<String> {
+    static SHIPPED: OnceLock<HashSet<String>> = OnceLock::new();
+    SHIPPED.get_or_init(|| {
+        let root = source_root();
+        ["src/lib.rs", "src/main.rs"]
+            .into_iter()
+            .flat_map(|entry| {
+                cutscan_mods::closure_files_lenient(&root, entry, &|flag| flag != "test")
+                    .unwrap_or_else(|error| panic!("split_sources: {error}"))
+                    .files
+                    .into_keys()
+            })
+            .filter(|file| file.starts_with("src/") && file.ends_with(".rs"))
+            .collect()
+    })
 }

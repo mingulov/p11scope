@@ -14,6 +14,12 @@
 //! heads per file. `item_body` locates one item by path with `syn` and
 //! returns exactly its source span (attributes through closing delimiter).
 //!
+//! Big test files are cut into `include!("<dir>/part_NNN.rs");` parts.
+//! Every read puts a part's text back in place of its `include!` line
+//! (see `load_joined`), so a file always reads as it did uncut. In split
+//! children `pub(in crate::..)` reads as `pub(super)`, the spelling the
+//! item had before it moved one module down.
+//!
 //! Item paths: `"Name"` (free item of any supported kind), `"kind Name"`
 //! with `kind` in `fn struct enum mod const static type trait union`,
 //! `"impl Type"` (impl blocks for `Type`), `"Type::method"` (methods in
@@ -95,14 +101,54 @@ pub fn depcheck(
     out_dirs: &[PathBuf],
     allow: &cutscan_mods::Allowlist,
 ) -> Result<usize, String> {
+    let closure = cutscan_mods::closure_files_lenient(source_root, crate_rel, is_active)?;
     cutscan_mods::depcheck(
         source_root,
         crate_rel,
         depinfo_text,
         is_active,
         out_dirs,
-        allow,
+        &fit_allowlist(allow, &closure),
     )
+}
+
+/// The committed allowlist fitted to the walked closure: generated test
+/// parts authorize themselves by their exact shape (`include!` of a
+/// `part_NNN.rs`, which the walk scans as code), and a `macro-def` row
+/// follows its macro when only the line moved within the file. Every
+/// other include or macro still needs its own committed row.
+fn fit_allowlist(
+    allow: &cutscan_mods::Allowlist,
+    closure: &cutscan_mods::LenientClosure,
+) -> cutscan_mods::Allowlist {
+    let mut fitted = allow.clone();
+    for row in fitted.rows.iter_mut().filter(|row| row.kind == "macro-def") {
+        let Some((file, _)) = row.site.rsplit_once(':') else {
+            continue;
+        };
+        let hits: Vec<_> = closure
+            .macro_defs
+            .iter()
+            .filter(|(rel, hit)| rel == file && hit.name == row.detail)
+            .collect();
+        if let [(rel, hit)] = hits.as_slice() {
+            row.site = format!("{rel}:{}", hit.line);
+        }
+    }
+    for (rel, raw) in &closure.raw {
+        if let cutscan_mods::LenientArgShape::Literal(target) = &raw.shape
+            && raw.path == "include"
+            && is_part_file(target)
+        {
+            fitted.rows.push(AllowRow {
+                site: rel.clone(),
+                kind: "include".to_string(),
+                detail: target.clone(),
+                reason: "generated part of a cut test file".to_string(),
+            });
+        }
+    }
+    fitted
 }
 
 /// Prove every include-adjacent invocation in the walked closure
@@ -116,7 +162,7 @@ pub fn check_include_shapes(
     allow: &cutscan_mods::Allowlist,
 ) -> Result<(), String> {
     let closure = cutscan_mods::closure_files_lenient(source_root, crate_rel, is_active)?;
-    cutscan_mods::check_include_shapes(&closure, crate_rel, allow)
+    cutscan_mods::check_include_shapes(&closure, crate_rel, &fit_allowlist(allow, &closure))
 }
 
 /// Non-circular scanner census over the walked closure (round 10):
@@ -216,9 +262,125 @@ fn collect(
     }
 }
 
+/// Largest nesting of `include!` parts; real trees use one level.
+const MAX_PART_DEPTH: usize = 4;
+
+/// The target of a line that is exactly `include!("<path>/part_NNN.rs");`
+/// (layout whitespace aside), the shape big test files are cut into.
+/// Any other `include!` is ordinary source text.
+pub(crate) fn part_include_target(line: &str) -> Option<&str> {
+    let target = line
+        .trim()
+        .strip_prefix("include!(\"")?
+        .strip_suffix("\");")?;
+    is_part_file(target).then_some(target)
+}
+
+/// True for the path of a generated part: `<dir>/part_NNN.rs`, digits
+/// only and always inside a directory.
+pub(crate) fn is_part_file(path: &str) -> bool {
+    path.rsplit_once('/').is_some_and(|(dir, name)| {
+        !dir.is_empty()
+            && name
+                .strip_prefix("part_")
+                .and_then(|rest| rest.strip_suffix(".rs"))
+                .is_some_and(|digits| {
+                    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+                })
+    })
+}
+
+/// Read one repo file with every generated part put back in place of its
+/// `include!` line, which restores the text the parts were cut from. All
+/// readers of this module load files here, so item spans, `mod`
+/// declarations and `#[cfg(test)]` heads are those of the joined text,
+/// and line numbers count its lines. Only a missing `rel` itself is an
+/// `Err`; a missing part panics naming both files.
+pub(crate) fn load_joined(root: &Path, rel: &str) -> std::io::Result<String> {
+    let text = std::fs::read_to_string(root.join(rel))?;
+    let joined = join_parts_of(root, rel, text, 0);
+    if scan::parse_split_parent(rel, &joined).is_some() {
+        return Ok(narrow_split_visibility(&joined));
+    }
+    Ok(joined)
+}
+
+/// `pub(super)` for every `pub(in crate::..)` of a split child. Moving an
+/// item one module down turns its `pub(super)` into the same scope spelled
+/// as a path; read back, it is the text guards were written against. Both
+/// spellings stay narrower than `pub(crate)`, which is left alone.
+fn narrow_split_visibility(text: &str) -> String {
+    const PATHED: &str = "pub(in crate::";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(PATHED) {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at + PATHED.len()..];
+        let path_len = tail
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b':'))
+            .count();
+        if tail[path_len..].starts_with(')') {
+            out.push_str("pub(super)");
+            rest = &tail[path_len + 1..];
+        } else {
+            out.push_str(PATHED);
+            rest = tail;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The generated parts `rel` includes directly, as repo-relative paths.
+pub(crate) fn parts_of(root: &Path, rel: &str) -> Vec<String> {
+    let dir = cutscan_mods::parent_dir(rel);
+    read_raw(root, rel)
+        .lines()
+        .filter_map(part_include_target)
+        .map(|target| format!("{dir}/{target}"))
+        .collect()
+}
+
+/// One file exactly as it is on disk.
+fn read_raw(root: &Path, rel: &str) -> String {
+    std::fs::read_to_string(root.join(rel))
+        .unwrap_or_else(|error| panic!("split_sources: cannot read {rel}: {error}"))
+}
+
+fn join_parts_of(root: &Path, rel: &str, text: String, depth: usize) -> String {
+    if !text.lines().any(|line| part_include_target(line).is_some()) {
+        return text;
+    }
+    assert!(
+        depth < MAX_PART_DEPTH,
+        "split_sources: {rel}: include! parts nest deeper than {MAX_PART_DEPTH}"
+    );
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let Some(target) = part_include_target(line) else {
+            out.push_str(line);
+            continue;
+        };
+        let dir = cutscan_mods::parent_dir(rel);
+        let part = if dir.is_empty() {
+            target.to_string()
+        } else {
+            format!("{dir}/{target}")
+        };
+        let body = std::fs::read_to_string(root.join(&part))
+            .unwrap_or_else(|error| panic!("split_sources: {rel}: missing part {part}: {error}"));
+        out.push_str(&join_parts_of(root, &part, body, depth + 1));
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    out
+}
+
 /// Read one file or panic naming it.
 fn read_one(root: &Path, rel: &str) -> String {
-    std::fs::read_to_string(root.join(rel))
+    load_joined(root, rel)
         .unwrap_or_else(|error| panic!("split_sources: cannot read {rel}: {error}"))
 }
 
@@ -326,8 +488,9 @@ fn root_key() -> String {
     source_root().to_string_lossy().into_owned()
 }
 
-/// Read one file (no children), cached per root. Panics with its path.
-fn file_text(rel: &str) -> &'static str {
+/// Read one file with its parts but no child modules, cached per root.
+/// Panics with its path.
+pub(crate) fn file_text(rel: &str) -> &'static str {
     let root = root_key();
     {
         let cached = cache().lock().expect("split_sources cache lock");
@@ -335,8 +498,7 @@ fn file_text(rel: &str) -> &'static str {
             return text;
         }
     }
-    let path = source_root().join(rel);
-    let text = std::fs::read_to_string(&path)
+    let text = load_joined(&source_root(), rel)
         .unwrap_or_else(|error| panic!("split_sources: missing file {rel}: {error}"));
     let leaked: &'static str = Box::leak(text.into_boxed_str());
     cache()
@@ -555,7 +717,7 @@ mod testkit {
     use super::{join_texts, modmap, production_of_one, scan, spans};
 
     pub(super) fn read_file_at(root: &std::path::Path, rel: &str) -> String {
-        std::fs::read_to_string(root.join(rel))
+        super::load_joined(root, rel)
             .unwrap_or_else(|error| panic!("split_sources: missing file {rel}: {error}"))
     }
 

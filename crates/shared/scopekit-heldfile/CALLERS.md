@@ -16,13 +16,17 @@ retry bound/predicate in `src/process.rs`.
 
 This inventory is MECHANICAL, not hand-written:
 `tests/scan_safe_open.py` greps every line using the safe-open family
-in `src/`, `crates/` (except `crates/shared/`) and `tests/`, and the
-`inventory` test fails unless the block below lists exactly that set
-(strict equality both directions, stable byte sort), each row carrying
-one disposition token. Regenerate after an intentional tree change with
+in `src/`, `crates/` and `tests/`, excluding `crates/shared/` except
+this crate itself, and the `inventory` test fails unless the block
+below lists exactly that set (strict equality both directions, stable
+byte sort), each row carrying one disposition token. Regenerate after
+an intentional tree change with
 `python3 tests/scan_safe_open.py --print-block` (bare lines), then add
 tokens for new rows; the switchover legitimately adds migrated-caller
-rows, and the check fails until they are listed and classified.
+rows, and the check fails until they are listed and classified. The
+switched crate's own implementation rows carry `crate-def` (production
+rows whose enclosing item must be a crate implementation item, checked
+against `CRATE_DEF_ITEMS`) or the test tokens below.
 
 Conventions: `P` = production, `T` = test. Line numbers are base
 `66ca0b36a`. "Shape" is what the switchover needs: `same` (drop-in call
@@ -78,10 +82,16 @@ Each machine-block row carries one token:
   target-root helpers, `identify`, the `inspect_file*` composition,
   self-mapping helpers) carry their real-owner token instead.
   Production-only tokens (`port-caller`, `different-shape`, `adopt`,
-  `donor-def`, `compound-gated`) in test context and test-only tokens
-  (`test-caller`, `test-only`, `donor-test`, `test-name`) in
-  production context are likewise red: dispositions are anchored by
-  enclosing item, never by line text alone.
+  `donor-def`, `crate-def`, `compound-gated`) in test context and
+  test-only tokens (`test-caller`, `test-only`, `donor-test`,
+  `test-name`) in production context are likewise red: dispositions
+  are anchored by enclosing item, never by line text alone.
+- `crate-def` (P): this crate's own implementation (the canonical
+  post-swap home of the family). Like `donor-def`, the scanner
+  requires the row's enclosing item to be a listed implementation
+  item for its file (see `CRATE_DEF_ITEMS`); `use` lines, test items
+  and doc prose carry `import`, the test tokens or `comment`
+  instead. Production-only.
 - `donor-test`: the donors' own tests.
 - `compound-gated` (P): test-shaped code whose only gate is a
   compound cfg requiring `test` (e.g. `#[cfg(all(test, ...))]`), which
@@ -441,6 +451,155 @@ crates/manifest/tests/scattered.rs:828 [donor-test]
 crates/manifest/tests/scattered.rs:850 [donor-test]
 crates/manifest/tests/scattered.rs:861 [test-only]
 crates/manifest/tests/scattered.rs:867 [donor-test]
+crates/shared/scopekit-heldfile/src/budget.rs:17 [test-only]
+crates/shared/scopekit-heldfile/src/budget.rs:30 [test-only]
+crates/shared/scopekit-heldfile/src/budget.rs:42 [test-only]
+crates/shared/scopekit-heldfile/src/budget.rs:43 [test-only]
+crates/shared/scopekit-heldfile/src/budget.rs:45 [test-only]
+crates/shared/scopekit-heldfile/src/budget.rs:46 [test-only]
+crates/shared/scopekit-heldfile/src/budget.rs:9 [import]
+crates/shared/scopekit-heldfile/src/hash.rs:18 [test-caller]
+crates/shared/scopekit-heldfile/src/hash.rs:19 [test-caller]
+crates/shared/scopekit-heldfile/src/hash.rs:20 [test-caller]
+crates/shared/scopekit-heldfile/src/hash.rs:21 [test-caller]
+crates/shared/scopekit-heldfile/src/hash.rs:27 [test-caller]
+crates/shared/scopekit-heldfile/src/hash.rs:7 [comment]
+crates/shared/scopekit-heldfile/src/hash.rs:8 [crate-def]
+crates/shared/scopekit-heldfile/src/lib.rs:54 [import]
+crates/shared/scopekit-heldfile/src/lib.rs:56 [import]
+crates/shared/scopekit-heldfile/src/lib.rs:59 [import]
+crates/shared/scopekit-heldfile/src/lib.rs:62 [import]
+crates/shared/scopekit-heldfile/src/lib.rs:63 [import]
+crates/shared/scopekit-heldfile/src/lib.rs:64 [import]
+crates/shared/scopekit-heldfile/src/lib.rs:65 [import]
+crates/shared/scopekit-heldfile/src/open.rs:102 [crate-def]
+crates/shared/scopekit-heldfile/src/open.rs:130 [crate-def]
+crates/shared/scopekit-heldfile/src/open.rs:137 [crate-def]
+crates/shared/scopekit-heldfile/src/open.rs:138 [crate-def]
+crates/shared/scopekit-heldfile/src/open.rs:172 [test-caller]
+crates/shared/scopekit-heldfile/src/open.rs:178 [test-only]
+crates/shared/scopekit-heldfile/src/open.rs:197 [test-caller]
+crates/shared/scopekit-heldfile/src/open.rs:198 [test-caller]
+crates/shared/scopekit-heldfile/src/open.rs:219 [test-caller]
+crates/shared/scopekit-heldfile/src/open.rs:242 [test-caller]
+crates/shared/scopekit-heldfile/src/open.rs:255 [test-caller]
+crates/shared/scopekit-heldfile/src/open.rs:265 [test-caller]
+crates/shared/scopekit-heldfile/src/open.rs:289 [comment]
+crates/shared/scopekit-heldfile/src/open.rs:292 [test-caller]
+crates/shared/scopekit-heldfile/src/open.rs:350 [test-caller]
+crates/shared/scopekit-heldfile/src/open.rs:99 [crate-def]
+crates/shared/scopekit-heldfile/src/read.rs:116 [crate-def]
+crates/shared/scopekit-heldfile/src/read.rs:119 [crate-def]
+crates/shared/scopekit-heldfile/src/read.rs:142 [crate-def]
+crates/shared/scopekit-heldfile/src/read.rs:146 [crate-def]
+crates/shared/scopekit-heldfile/src/read.rs:154 [crate-def]
+crates/shared/scopekit-heldfile/src/read.rs:158 [crate-def]
+crates/shared/scopekit-heldfile/src/read.rs:169 [crate-def]
+crates/shared/scopekit-heldfile/src/read.rs:252 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:264 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:269 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:273 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:280 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:303 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:326 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:341 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:356 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:382 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:402 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:421 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:439 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:458 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:480 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:511 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:524 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:564 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:584 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:586 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:602 [test-caller]
+crates/shared/scopekit-heldfile/src/read.rs:612 [test-only]
+crates/shared/scopekit-heldfile/src/rooted.rs:158 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:169 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:187 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:202 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:209 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:212 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:221 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:226 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:243 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:250 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:284 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:311 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:315 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:322 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:325 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:346 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:388 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:389 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:407 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:411 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:417 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:434 [crate-def]
+crates/shared/scopekit-heldfile/src/rooted.rs:492 [test-only]
+crates/shared/scopekit-heldfile/src/rooted.rs:509 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:515 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:525 [test-only]
+crates/shared/scopekit-heldfile/src/rooted.rs:526 [test-only]
+crates/shared/scopekit-heldfile/src/rooted.rs:621 [comment]
+crates/shared/scopekit-heldfile/src/rooted.rs:703 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:704 [comment]
+crates/shared/scopekit-heldfile/src/rooted.rs:708 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:710 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:752 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:759 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:769 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:789 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:801 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:813 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:814 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:815 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:816 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:849 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:856 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:863 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:870 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:877 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:884 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:891 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:898 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:919 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:931 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:935 [test-only]
+crates/shared/scopekit-heldfile/src/rooted.rs:948 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:963 [test-caller]
+crates/shared/scopekit-heldfile/src/rooted.rs:969 [test-only]
+crates/shared/scopekit-heldfile/src/rooted.rs:981 [test-caller]
+crates/shared/scopekit-heldfile/tests/differential.rs:302 [test-caller]
+crates/shared/scopekit-heldfile/tests/differential.rs:327 [test-caller]
+crates/shared/scopekit-heldfile/tests/differential.rs:346 [test-caller]
+crates/shared/scopekit-heldfile/tests/differential.rs:417 [test-caller]
+crates/shared/scopekit-heldfile/tests/differential.rs:428 [import]
+crates/shared/scopekit-heldfile/tests/differential.rs:432 [test-only]
+crates/shared/scopekit-heldfile/tests/differential.rs:649 [test-caller]
+crates/shared/scopekit-heldfile/tests/differential.rs:669 [test-caller]
+crates/shared/scopekit-heldfile/tests/differential.rs:733 [test-caller]
+crates/shared/scopekit-heldfile/tests/differential.rs:736 [test-caller]
+crates/shared/scopekit-heldfile/tests/differential.rs:793 [test-caller]
+crates/shared/scopekit-heldfile/tests/differential.rs:798 [test-caller]
+crates/shared/scopekit-heldfile/tests/rooted.rs:190 [test-caller]
+crates/shared/scopekit-heldfile/tests/rooted.rs:199 [test-caller]
+crates/shared/scopekit-heldfile/tests/rooted.rs:216 [comment]
+crates/shared/scopekit-heldfile/tests/rooted.rs:239 [comment]
+crates/shared/scopekit-heldfile/tests/rooted.rs:248 [test-only]
+crates/shared/scopekit-heldfile/tests/rooted.rs:251 [test-only]
+crates/shared/scopekit-heldfile/tests/rooted.rs:285 [test-caller]
+crates/shared/scopekit-heldfile/tests/rooted.rs:292 [test-only]
+crates/shared/scopekit-heldfile/tests/rooted.rs:293 [test-caller]
+crates/shared/scopekit-heldfile/tests/rooted.rs:301 [test-only]
+crates/shared/scopekit-heldfile/tests/rooted.rs:336 [test-only]
+crates/shared/scopekit-heldfile/tests/rooted.rs:364 [test-caller]
+crates/shared/scopekit-heldfile/tests/rooted.rs:418 [test-caller]
+crates/shared/scopekit-heldfile/tests/rooted.rs:424 [test-caller]
+crates/shared/scopekit-heldfile/tests/rooted.rs:59 [test-only]
 src/attach/async_value_flags_tests.rs:183 [test-caller]
 src/attach/async_value_flags_tests.rs:23 [import]
 src/attach/counter_banks/budgets.rs:530 [hostenv]
@@ -1583,8 +1742,9 @@ policies (`read_bounded`, `read_hash_chunk_with_resume`,
 `batch_byte_allowance`, `budgeted_reader_for`, `read_elf_snapshot_with`
 at `src/discovery/scan/cache.rs:26`).
 
-Deliberately not scanned: `crates/shared/**` (sibling shared crates
-carry their own inventories), non-Rust files, orchestration types
+Deliberately not scanned: sibling shared crates under
+`crates/shared/**` other than this crate (they carry their own
+inventories), non-Rust files, orchestration types
 (`MappedOpenError`/`RootedOpenFailure`), plain `File::open`/`read`
 call sites (not safe-opens; a future clippy lane owns those), and the
 same-name process-tracker `identify`.

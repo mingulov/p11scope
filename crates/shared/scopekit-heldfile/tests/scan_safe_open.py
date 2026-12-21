@@ -3,12 +3,16 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 """Mechanical safe-open inventory check for scopekit-heldfile.
 
-Scans the pre-existing tree (src/, crates/ except crates/shared/,
-tests/) for every line using the safe-open family, and requires
-CALLERS.md's ```inventory block to list exactly that set: strict
-equality in both directions over stably sorted `path:line` rows, each
-carrying one disposition token (`path:line [token]`, validated against
-the TOKENS set below).
+Scans the pre-existing tree (src/, crates/, tests/), excluding
+crates/shared/ except the switched heldfile crate itself, for every
+line using the safe-open family, and requires CALLERS.md's
+```inventory block to list exactly that set: strict equality in both
+directions over stably sorted `path:line` rows, each carrying one
+disposition token (`path:line [token]`, validated against the TOKENS
+set below). The switched crate's own implementation rows carry
+`crate-def` (production, enclosing item must be a crate
+implementation item) or the test tokens below; sibling shared
+crates stay out of scope.
 
 Family = ported-function uses+defs (open_object/open_regular +
 _errno twins, inspect_file*, ProbeBudget, OpenObjectError,
@@ -67,8 +71,9 @@ Fail-closed rules (a green run proves each, a miss is red):
 - Unreadable files, a missing/unparseable block, duplicate rows and
   unknown disposition tokens are all red (exit 1/2, never a skip).
 
-Out of scope by design (see CALLERS.md): crates/shared/** (sibling
-shared crates carry their own inventories), non-Rust files,
+Out of scope by design (see CALLERS.md): sibling shared crates
+under crates/shared/** other than scopekit-heldfile itself (they
+carry their own inventories), non-Rust files,
 orchestration types (MappedOpenError/RootedOpenFailure),
 identity-lane proofs, per-site read_at/reader seams, plain
 File::open/read call sites (not safe-opens), and the same-name
@@ -112,6 +117,20 @@ CALLERS = CRATE_DIR / "CALLERS.md"
 
 TREES = ["src", "crates", "tests"]
 EXCLUDE_PREFIXES = ["crates/shared/"]
+# Switched crates rejoin the scan even though they live under an
+# excluded prefix: after the swap their canonical implementation is
+# this inventory's subject, not a sibling's. Later swap lanes append
+# their own crate here; every other shared crate stays out. Entries
+# carry trailing slashes so `scopekit-heldfile2/` never matches.
+SCAN_INCLUDE_PREFIXES = ["crates/shared/scopekit-heldfile/"]
+
+
+def _path_excluded(rel):
+    """True when repo-relative `rel` is outside the scan: under an
+    excluded prefix without being under an include prefix."""
+    if any(rel.startswith(p) for p in SCAN_INCLUDE_PREFIXES):
+        return False
+    return any(rel.startswith(p) for p in EXCLUDE_PREFIXES)
 
 # (name, regex, only_under_prefixes_or_None)
 PATTERNS = [
@@ -166,7 +185,7 @@ def iter_files():
         base = ROOT / tree
         for path in sorted(base.rglob("*.rs")):
             rel = path.relative_to(ROOT).as_posix()
-            if any(rel.startswith(p) for p in EXCLUDE_PREFIXES):
+            if _path_excluded(rel):
                 continue
             yield rel, path
 
@@ -319,6 +338,42 @@ def self_test():
     fake_unresolved = ["let a = 1;", "let b: &dyn ProbeBudget = x;"]
     if donor_def_violation("src/x.rs", 2, fake_unresolved) is None:
         failures.append("canary: donor-def with no enclosing item not refused")
+    # Scan scope: the switched crate rejoins the scan while every
+    # other shared crate stays out (trailing slashes pin the
+    # boundary: a `scopekit-heldfile2` sibling must not match).
+    for rel, want_out, what in [
+            ("crates/shared/scopekit-heldfile/src/open.rs", False,
+             "switched crate file"),
+            ("crates/shared/scopekit-heldfile/tests/differential.rs",
+             False, "switched crate test"),
+            ("crates/shared/scopekit-credit/src/probe.rs", True,
+             "sibling shared crate"),
+            ("crates/shared/scopekit-heldfile2/src/open.rs", True,
+             "prefix-collision sibling"),
+            ("crates/manifest/src/identity.rs", False,
+             "manifest donor")]:
+        if _path_excluded(rel) != want_out:
+            failures.append(
+                "canary: scope for %s (%s) wrong" % (rel, what))
+    if "crates/shared/scopekit-heldfile/src/lib.rs" not in \
+            {r for r, _p in iter_files()}:
+        failures.append("canary: switched crate lib.rs not iterated")
+    # crate-def teeth on the real tree: a canonical implementation
+    # item must not violate, a top-level re-export line (no enclosing
+    # item) and a use line must violate.
+    crate_rel = "crates/shared/scopekit-heldfile/src/hash.rs"
+    crate_lines = (ROOT / crate_rel).read_text(encoding="utf-8").splitlines()
+    hex_line = find_line(crate_lines, "pub fn hex(", "crate hex")
+    if hex_line is not None and crate_def_violation(
+            crate_rel, hex_line, crate_lines) is not None:
+        failures.append("canary: crate-def on hex (implementation) wrongly caught")
+    budget_rel = "crates/shared/scopekit-heldfile/src/budget.rs"
+    budget_lines = (ROOT / budget_rel).read_text(encoding="utf-8").splitlines()
+    use_line = find_line(budget_lines, "pub use scopekit_credit::probe::",
+                         "crate budget re-export")
+    if use_line is not None and crate_def_violation(
+            budget_rel, use_line, budget_lines) is None:
+        failures.append("canary: crate-def on re-export use line not caught")
     # A single-line fn body must not swallow following lines into its span.
     fake2 = ["fn outer() {", "    fn inner() {}", "    if x {",
              "        let y = 1;", "    }", "}"]
@@ -642,7 +697,8 @@ def self_test():
                   "crates/devtools/cutscan", "crates/devtools/movecheck",
                   "crates/devtools/regroup", "crates/devtools/split-tool",
                   "crates/discover",
-                  "crates/ebpf", "crates/ebpf-common", "crates/manifest"}
+                  "crates/ebpf", "crates/ebpf-common", "crates/manifest",
+                  "crates/shared/scopekit-heldfile"}
     want_explicit = {"crates/manifest/tests/elf.rs",
                      "crates/manifest/tests/flood_consumers.rs",
                      "crates/manifest/tests/hash_authority.rs",
@@ -687,7 +743,8 @@ def self_test():
         "crates/devtools/split-tool/src/main.rs",
         "crates/discover/src/lib.rs", "crates/discover/src/main.rs",
         "crates/ebpf/src/main.rs", "crates/ebpf-common/src/lib.rs",
-        "crates/manifest/src/lib.rs"}
+        "crates/manifest/src/lib.rs",
+        "crates/shared/scopekit-heldfile/src/lib.rs"}
     live_present = {r for r, _p in iter_files()}
     if _cargo_explicit_target_roots() != want_live_explicit_roots \
             or prod_fn is None \
@@ -744,7 +801,8 @@ def self_test():
                 % (text, pkg_dir, got_root, sorted(got_files),
                    want_root, sorted(want_files)))
     for pkg_dir, want_skip in [
-            ("crates/shared/scopekit-heldfile", True),
+            ("crates/shared/scopekit-heldfile", False),
+            ("crates/shared/scopekit-credit", True),
             ("crates/x/target/debug", True),
             ("crates/manifest", False), ("", False),
             ("src/targets", False)]:
@@ -1290,7 +1348,8 @@ def self_test():
     for failure in failures:
         print("SELF-TEST FAIL: %s" % failure)
     if not failures:
-        print("self-test: %d canary hits, %d canary misses, donor-def teeth ok"
+        print("self-test: %d canary hits, %d canary misses, donor-def teeth ok, "
+              "crate-def teeth ok, scope ok"
               % (len(CANARY_HITS), len(CANARY_MISSES)))
     return not failures
 
@@ -1323,9 +1382,37 @@ PORTED_DONOR_ITEMS = {
     "src/process.rs": {"is_transient_probe_error", "TRANSIENT_PROBE_RETRIES"},
 }
 
+# A [crate-def] row must sit inside one of the switched crate's own
+# implementation items for its file: the canonical post-swap home of
+# the family. `use` lines, test items and doc prose carry `import`,
+# the test tokens or `comment` instead. Adding a row demands adding
+# its item here, in review — same rule as the donor map above.
+CRATE_DEF_ITEMS = {
+    "crates/shared/scopekit-heldfile/src/open.rs": {
+        "open_object", "open_regular", "reopen_pinned",
+    },
+    "crates/shared/scopekit-heldfile/src/read.rs": {
+        "read_object_bytes", "read_object_bytes_with",
+        "read_object_bytes_with_digest", "read_object_bytes_with_inner",
+    },
+    "crates/shared/scopekit-heldfile/src/hash.rs": {"hex"},
+    # budget.rs and lib.rs surface the family only through `use`
+    # lines (token `import`): they hold no `crate-def` rows, so any
+    # such row there is refused.
+    "crates/shared/scopekit-heldfile/src/budget.rs": set(),
+    "crates/shared/scopekit-heldfile/src/rooted.rs": {
+        "path_needs_absolute_no_traversal", "is_resolution_errno",
+        "host_fallback_allowed", "fallback_allowed",
+        "TRANSIENT_PROBE_RETRIES", "is_transient_probe_error",
+        "retry_transient_open", "pin_rooted_regular",
+        "open_host_regular",
+    },
+    "crates/shared/scopekit-heldfile/src/lib.rs": set(),
+}
+
 # Disposition tokens restricted to one context (CALLERS.md legend marks):
 PROD_ONLY_TOKENS = {"port-caller", "different-shape", "adopt", "donor-def",
-                    "compound-gated"}
+                    "crate-def", "compound-gated"}
 TEST_ONLY_TOKENS = {"test-caller", "test-only", "donor-test", "test-name"}
 
 FN_RE = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")
@@ -1576,6 +1663,19 @@ def donor_def_violation(rel, lineno, lines):
     return item if item is not None else "<unresolved>"
 
 
+def crate_def_violation(rel, lineno, lines):
+    """None iff a [crate-def] row at rel:lineno names a switched-crate
+    implementation item for its file. Otherwise the offending item
+    name, or '<unresolved>' when no enclosing item could be resolved
+    (top-level `use` lines, doc prose outside items) — a refusal,
+    never acceptance."""
+    allowed = CRATE_DEF_ITEMS.get(rel, set())
+    item = enclosing_item(rel, lineno, lines)
+    if item is not None and item in allowed:
+        return None
+    return item if item is not None else "<unresolved>"
+
+
 # --- prod/test context --------------------------------------------------------
 MOD_DECL_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
 PATH_ATTR_RE = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
@@ -1796,11 +1896,11 @@ _CARGO_EXPLICIT_ROOTS = None
 
 def _manifest_dir_skipped(pkg_dir):
     """True when manifests under pkg_dir seed nothing: a target/
-    build segment anywhere in the path, or an excluded prefix."""
+    build segment anywhere in the path, or an excluded prefix
+    (switched crates rejoin through SCAN_INCLUDE_PREFIXES)."""
     if "target" in pkg_dir.split("/"):
         return True
-    return any(("%s/" % pkg_dir).startswith(p)
-               for p in EXCLUDE_PREFIXES)
+    return _path_excluded("%s/" % pkg_dir)
 
 
 def _parse_manifest(text):
@@ -2357,6 +2457,7 @@ def file_lines(rel):
 TOKENS = {
     "port-caller", "different-shape", "adopt", "no-change", "import",
     "comment", "test-name", "test-caller", "test-only", "donor-def",
+    "crate-def",
     "donor-test", "procfs", "identity", "output", "scope-cgroup",
     "fanotify", "hostenv", "attach", "attach-path", "fd-custody",
     "discovery", "orchestration-stays", "local-scan-fn",
@@ -2444,6 +2545,20 @@ def main(argv):
         code = 1
         print("DONOR-DEF rows outside ported items (%d):" % len(donor_bad))
         for row in donor_bad:
+            print("  %s" % row)
+    crate_bad = []
+    for row, tok in listed:
+        if tok != "crate-def":
+            continue
+        rel, lineno = row.rsplit(":", 1)
+        item = crate_def_violation(rel, int(lineno), file_lines(rel))
+        if item is not None:
+            crate_bad.append("%s [crate-def] enclosing item %r is not a crate implementation item"
+                             % (row, item))
+    if crate_bad:
+        code = 1
+        print("CRATE-DEF rows outside crate items (%d):" % len(crate_bad))
+        for row in crate_bad:
             print("  %s" % row)
     context_bad = []
     for row, tok in listed:

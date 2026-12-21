@@ -799,9 +799,9 @@ src/fanotify/tests/proofs.rs:426 [test-only]
 src/fanotify/tests/proofs.rs:428 [test-only]
 src/fanotify/tests/proofs.rs:435 [test-only]
 src/fanotify/tests/proofs.rs:456 [comment]
-src/fd_budget.rs:251 [hostenv]
-src/fd_budget.rs:645 [test-only]
-src/fd_budget.rs:687 [test-only]
+src/fd_budget.rs:150 [hostenv]
+src/fd_budget.rs:544 [test-only]
+src/fd_budget.rs:586 [test-only]
 src/inspect_system.rs:3243 [test-caller]
 src/inspect_system.rs:3245 [test-caller]
 src/inspect_system.rs:5712 [test-only]
@@ -978,15 +978,15 @@ src/process.rs:1590 [procfs]
 src/process.rs:1734 [comment]
 src/process.rs:1736 [procfs]
 src/process.rs:1748 [comment]
-src/process.rs:2298 [donor-def]
-src/process.rs:2303 [donor-def]
-src/process.rs:2331 [adopt]
-src/process.rs:2332 [adopt]
-src/process.rs:2358 [adopt]
-src/process.rs:2359 [adopt]
-src/process.rs:3367 [donor-test]
-src/process.rs:3379 [donor-test]
-src/process.rs:3415 [donor-test]
+src/process.rs:2280 [donor-def]
+src/process.rs:2285 [donor-def]
+src/process.rs:2313 [adopt]
+src/process.rs:2314 [adopt]
+src/process.rs:2340 [adopt]
+src/process.rs:2341 [adopt]
+src/process.rs:3349 [donor-test]
+src/process.rs:3361 [donor-test]
+src/process.rs:3397 [donor-test]
 src/process/cold_view_tests.rs:311 [no-change]
 src/process/leader_exit.rs:236 [procfs]
 src/process/leader_exit.rs:525 [procfs]
@@ -1492,7 +1492,7 @@ the later identity lane may retype it):
 | `is_resolution_errno` (`:596-601`) | `fallback_allowed` (in-crate) |
 | `host_fallback_allowed` (`:547-554`), `fallback_allowed` (`:562-576`) | `open_mapped_fallback` `:1020` (stays in app; calls this predicate at the switchover) |
 | `retry_transient_open` (`:719-736`) | Rooted pin `:1176` (in-crate) |
-| `TRANSIENT_PROBE_RETRIES`, `is_transient_probe_error` (`src/process.rs:2298-2308`) | Rooted retry (in-crate) and the process census pidfd poll (`src/process.rs:2331,2358`; adopts this owner at the switchover) |
+| `TRANSIENT_PROBE_RETRIES`, `is_transient_probe_error` (`src/process.rs:2280-2290`) | Rooted retry (in-crate) and the process census pidfd poll (`src/process.rs:2313,2340`; adopts this owner at the switchover) |
 
 ## `inspect_file*`: different shape (served via composition, not a port)
 

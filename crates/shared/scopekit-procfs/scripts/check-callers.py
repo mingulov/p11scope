@@ -1935,7 +1935,6 @@ UNTABLED_READERS = {
     ("src/fanotify.rs", "try_mark_filesystem"): "delegate",
     ("src/fanotify.rs", "try_mark_filesystem_shared"): "delegate",
     ("src/fanotify.rs", "try_mark_filesystem_with"): "delegate",
-    ("src/fd_budget.rs", "sample_in"): "delegate",
     ("src/first_use_probe/native.rs", "validate"): "domain",
     ("src/fixture_guard.rs", "cleanup_descendants"): "domain",
     ("src/fixture_guard.rs", "poll_descendants_gone"): "domain",

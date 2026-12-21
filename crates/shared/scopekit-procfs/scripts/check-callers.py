@@ -1048,6 +1048,9 @@ DEVTOOLS_READS = {
     ("crates/devtools/split-tool/src/dispatch.rs", "run", "call:read_to_string"): (
         1, "reads the input source file for the offline test ID inventory",
     ),
+    ("crates/devtools/split-tool/src/dispatch.rs", "split_child_items", "call:read_to_string"): (
+        1, "reads one declared split child of the argv-given test file (split-from header checked, path confined to the file's directory)",
+    ),
 }
 
 # #: UNTABLED_READERS: triage of every wrapper-candidate the §6b survey

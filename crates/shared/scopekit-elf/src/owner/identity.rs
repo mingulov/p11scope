@@ -10,6 +10,12 @@ use std::os::unix::fs::FileExt as _;
 
 use crate::owner::io_capped::{MAX_CONSECUTIVE_INTERRUPTED_READS, loop_read_capped_at};
 
+// Frozen at the B4 heldfile swap: these whole-object reads moved to
+// `scopekit_heldfile`, so they no longer regenerate from the manifest.
+// The ELF lane re-vendors from the crate — or retires this oracle —
+// at its swap; until then the frozen bodies keep the differential
+// oracle independent of the crate it now cross-checks.
+
 pub(crate) fn read_object_bytes(file: &std::fs::File) -> Result<Vec<u8>, String> {
     read_object_bytes_with(file, |file, bytes, offset| file.read_at(bytes, offset))
 }
@@ -25,6 +31,92 @@ pub(crate) fn read_object_bytes(file: &std::fs::File) -> Result<Vec<u8>, String>
 /// wins at or under this bound. Files past the backstop are served
 /// by the bounded and ranged proofs, never by whole retention.
 pub(crate) const MAX_RETAINED_OBJECT_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// Reads the whole object through `reader`, returning the bytes with
+/// the SHA-256 the same chunks streamed into. Callers that only need
+/// the bytes drop the digest.
+///
+/// No length comes from stat: the loop ends at end-of-file (a zero
+/// read), at a reader stop, or past [`MAX_RETAINED_OBJECT_BYTES`]
+/// retained — the byte bound is enforced at the read call itself,
+/// so a reader that never reports end-of-file, or a file growing
+/// mid-read, fails the read instead of growing the retention. Caller
+/// readers still enforce their tighter spans first with their own
+/// messages (pin, scan and discover allowances refuse past their
+/// span at the read call; the reader is consulted before any byte
+/// is retained, so its refusal wins ties). A bounding reader that
+/// refuses an empty allowance must still let the terminating
+/// zero-read through: probe [`eof_at`] before spending allowance
+/// and return `Ok(0)` at end-of-file, so an exactly-spent allowance
+/// ends the read instead of refusing it as a shortfall (and, on
+/// budgets that latch stops, instead of latching a stop for a
+/// completed read). Interrupted reads retry up to
+/// [`MAX_CONSECUTIVE_INTERRUPTED_READS`] consecutive interrupts;
+/// short nonzero reads continue at the new offset; a reader
+/// reporting more than it was offered is clamped to what it was
+/// offered.
+pub(crate) fn read_object_bytes_with(
+    file: &std::fs::File,
+    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+) -> Result<Vec<u8>, String> {
+    let (data, _) = read_object_bytes_with_inner(file, reader, false)?;
+    Ok(data)
+}
+
+fn read_object_bytes_with_inner(
+    file: &std::fs::File,
+    mut reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
+    want_digest: bool,
+) -> Result<(Vec<u8>, Option<[u8; 32]>), String> {
+    let metadata = file
+        .metadata()
+        .map_err(|error| format!("metadata failed: {error}"))?;
+    if !metadata.file_type().is_file() {
+        return Err("not a regular file".into());
+    }
+    let mut digest = want_digest.then(Sha256::new);
+    let mut data = Vec::new();
+    let mut interrupted = 0u32;
+    let cap_len = usize::try_from(MAX_RETAINED_OBJECT_BYTES).unwrap_or(usize::MAX);
+    loop {
+        let done = data.len();
+        if done > cap_len {
+            return Err(format!(
+                "read failed: object past the {MAX_RETAINED_OBJECT_BYTES}-byte retained bound: \
+                 the reader never reported end-of-file or the file grew mid-read"
+            ));
+        }
+        let want = (cap_len.saturating_add(1).saturating_sub(done)).min(1024 * 1024);
+        data.resize(done + want, 0);
+        let read = match reader(file, &mut data[done..], done as u64) {
+            Ok(read) => {
+                interrupted = 0;
+                read.min(want)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                data.truncate(done);
+                interrupted += 1;
+                if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
+                    return Err(format!("read failed: {error}"));
+                }
+                continue;
+            }
+            Err(error) => {
+                data.truncate(done);
+                return Err(format!("read failed: {error}"));
+            }
+        };
+        if read == 0 {
+            data.truncate(done);
+            break;
+        }
+        data.truncate(done + read);
+        if let Some(running) = digest.as_mut() {
+            running.update(&data[done..done + read]);
+        }
+    }
+    Ok((data, digest.map(|running| running.finalize().into())))
+}
 
 /// Outcome of a length-capped object read: either the complete
 /// bytes (EOF at or under the cap, with a pre/post pin agreeing the
@@ -190,90 +282,4 @@ fn read_object_bytes_capped_inner(
         data,
         digest: digest.map(|running| running.finalize().into()),
     })
-}
-
-/// Reads the whole object through `reader`, returning the bytes with
-/// the SHA-256 the same chunks streamed into. Callers that only need
-/// the bytes drop the digest.
-///
-/// No length comes from stat: the loop ends at end-of-file (a zero
-/// read), at a reader stop, or past [`MAX_RETAINED_OBJECT_BYTES`]
-/// retained — the byte bound is enforced at the read call itself,
-/// so a reader that never reports end-of-file, or a file growing
-/// mid-read, fails the read instead of growing the retention. Caller
-/// readers still enforce their tighter spans first with their own
-/// messages (pin, scan and discover allowances refuse past their
-/// span at the read call; the reader is consulted before any byte
-/// is retained, so its refusal wins ties). A bounding reader that
-/// refuses an empty allowance must still let the terminating
-/// zero-read through: probe [`eof_at`] before spending allowance
-/// and return `Ok(0)` at end-of-file, so an exactly-spent allowance
-/// ends the read instead of refusing it as a shortfall (and, on
-/// budgets that latch stops, instead of latching a stop for a
-/// completed read). Interrupted reads retry up to
-/// [`MAX_CONSECUTIVE_INTERRUPTED_READS`] consecutive interrupts;
-/// short nonzero reads continue at the new offset; a reader
-/// reporting more than it was offered is clamped to what it was
-/// offered.
-pub(crate) fn read_object_bytes_with(
-    file: &std::fs::File,
-    reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
-) -> Result<Vec<u8>, String> {
-    let (data, _) = read_object_bytes_with_inner(file, reader, false)?;
-    Ok(data)
-}
-
-fn read_object_bytes_with_inner(
-    file: &std::fs::File,
-    mut reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
-    want_digest: bool,
-) -> Result<(Vec<u8>, Option<[u8; 32]>), String> {
-    let metadata = file
-        .metadata()
-        .map_err(|error| format!("metadata failed: {error}"))?;
-    if !metadata.file_type().is_file() {
-        return Err("not a regular file".into());
-    }
-    let mut digest = want_digest.then(Sha256::new);
-    let mut data = Vec::new();
-    let mut interrupted = 0u32;
-    let cap_len = usize::try_from(MAX_RETAINED_OBJECT_BYTES).unwrap_or(usize::MAX);
-    loop {
-        let done = data.len();
-        if done > cap_len {
-            return Err(format!(
-                "read failed: object past the {MAX_RETAINED_OBJECT_BYTES}-byte retained bound: \
-                 the reader never reported end-of-file or the file grew mid-read"
-            ));
-        }
-        let want = (cap_len.saturating_add(1).saturating_sub(done)).min(1024 * 1024);
-        data.resize(done + want, 0);
-        let read = match reader(file, &mut data[done..], done as u64) {
-            Ok(read) => {
-                interrupted = 0;
-                read.min(want)
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
-                data.truncate(done);
-                interrupted += 1;
-                if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
-                    return Err(format!("read failed: {error}"));
-                }
-                continue;
-            }
-            Err(error) => {
-                data.truncate(done);
-                return Err(format!("read failed: {error}"));
-            }
-        };
-        if read == 0 {
-            data.truncate(done);
-            break;
-        }
-        data.truncate(done + read);
-        if let Some(running) = digest.as_mut() {
-            running.update(&data[done..done + read]);
-        }
-    }
-    Ok((data, digest.map(|running| running.finalize().into())))
 }

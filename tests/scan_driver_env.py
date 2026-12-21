@@ -7,9 +7,13 @@ Scans every Python/shell source under the workspace root (except build
 outputs, vendored inputs and version control) for subprocess spawns
 that replace the environment, plus every shell privilege/context
 wrapper, and derives the script-execution graph (Rust tests -> scripts,
-scripts -> scripts). The `coverage_driver_closure` Rust test pins the
-emitted site inventory byte for byte and re-derives reachability, so a
-new, moved or edited site fails until a human dispositions it.
+scripts -> scripts). File selection is decided by execution, not by
+suffix: besides `.py`/`.sh`/`.sh.in`/`.rs` names, every file carrying
+a `#!` interpreter line is scanned as shell or Python (anything else
+rows `unknown-interpreter` and fails flat). The
+`coverage_driver_closure` Rust test pins the emitted site inventory
+byte for byte and re-derives reachability, so a new, moved or edited
+site fails until a human dispositions it.
 
 Site constructs (Python, via AST):
 - run-env/popen-env/call-env/check-call-env/check-output-env: a
@@ -69,9 +73,12 @@ occurrence, line, col, construct, program, env), `edges`
 (per-Python-file, any child creation counts), `scrubbed_roots`
 (suites launched through an `env_clear` chain), `unresolved`
 (script-like literals in execution windows that name no file),
-`llvm_scrubs` (`LLVM_PROFILE_FILE` unsets, flat failure) and
+`llvm_scrubs` (`LLVM_PROFILE_FILE` unsets, flat failure),
 `preexec_clashes` (files pairing `preexec_fn=` with an environment
-clear, flat failure). `--self-test` runs the shape canaries below
+clear, flat failure), `files` (per-kind scanned counts) and
+`scanned` (the sorted scanned-file set the guard pins, so no
+executable file leaves the inventory silently).
+`--self-test` runs the shape canaries below
 (one positive and negative control per construct family) and exits
 nonzero on any miss.
 """
@@ -118,7 +125,11 @@ RS_INTERPRETERS = {"python3", "/usr/bin/python3", "sh", "/bin/sh", "bash",
 
 
 def iter_sources():
-    """Yield (relative path, absolute path) for .py/.sh/.rs sources."""
+    """Yield (relative path, absolute path) for scanned sources.
+
+    Suffix-selected (`.py`/`.sh`/`.sh.in`/`.rs`) plus every
+    `#!`-carrying file: executability decides, not the name.
+    """
     for dirpath, dirnames, filenames in os.walk(ROOT):
         dirnames[:] = sorted(
             d for d in dirnames
@@ -126,14 +137,71 @@ def iter_sources():
             and d != "__pycache__"
         )
         for name in sorted(filenames):
-            if is_source_name(name):
-                full = Path(dirpath) / name
+            full = Path(dirpath) / name
+            if source_kind(name, full) is not None:
                 yield str(full.relative_to(ROOT)), full
 
 
 def is_source_name(name):
     """Scanned suffixes (shell templates are shell)."""
     return name.endswith((".py", ".sh", ".sh.in", ".rs"))
+
+
+def shebang_kind_of_line(first):
+    """`sh`/`py`/`unknown` for a file's first line, else None.
+
+    `first` is raw bytes: only an ASCII `#!` line classifies.
+    `env` dispatch resolves through flags to the program name; a
+    shebang that names no mappable interpreter is `unknown`
+    (fail-closed), and a non-shebang file is None (not a source).
+    """
+    if not first.startswith(b"#!"):
+        return None
+    try:
+        text = first[2:].decode("ascii").strip()
+    except UnicodeDecodeError:
+        return "unknown"
+    words = text.split()
+    if not words:
+        return "unknown"
+    prog = os.path.basename(words[0])
+    if prog == "env":
+        rest = [word for word in words[1:]
+                if not word.startswith("-")]
+        if not rest:
+            return "unknown"
+        prog = os.path.basename(rest[0]).strip("\"'")
+        if not prog:
+            return "unknown"
+    if prog in ("sh", "bash", "dash", "ash"):
+        return "sh"
+    if prog in ("python3", "python"):
+        return "py"
+    return "unknown"
+
+
+def source_kind(name, full):
+    """`py`/`sh`/`rs`/`unknown` for a scanned file, else None.
+
+    Suffixes decide first (templates are shell); anything else is
+    scanned only for a `#!` line, probed from a regular file (a
+    dangling symlink or fifo cannot execute, so it is not a
+    source; suffixed names keep their fail-closed unreadable row).
+    """
+    if name.endswith(".py"):
+        return "py"
+    if name.endswith((".sh", ".sh.in")):
+        return "sh"
+    if name.endswith(".rs"):
+        return "rs"
+    try:
+        if not full.is_file():
+            return None
+        with open(full, "rb") as handle:
+            first = handle.readline(200)
+    except OSError:
+        return None
+    return shebang_kind_of_line(first)
 
 
 def norm_expr(segment, limit=120):
@@ -3809,8 +3877,23 @@ def collect():
     llvm_scrubs = []
     preexec_clashes = []
     files = {"py": 0, "sh": 0, "rs": 0}
+    scanned = []
     for rel, full in iter_sources():
-        if rel.endswith(".py"):
+        kind = source_kind(full.name, full)
+        assert kind is not None, f"unscanned source: {rel}"
+        scanned.append(rel)
+        if kind == "unknown":
+            # A `#!` line naming no mappable interpreter: the file
+            # executes (the kernel dispatches it) but no classifier
+            # reads it — a typed row, never silence.
+            sites.append({
+                "file": rel, "scope": "<top>", "line": 1,
+                "col": 0, "construct": "unknown-interpreter",
+                "program": "-", "env": "-",
+            })
+            spawn_free[rel] = False
+            continue
+        if kind == "py":
             files["py"] += 1
             facts = py_facts(rel, full)
             if facts is None or isinstance(facts, dict):
@@ -3849,7 +3932,7 @@ def collect():
                     imports.add((rel, target))
             if facts.has_environ_clear and facts.preexec_exprs:
                 preexec_clashes.append(rel)
-        elif rel.endswith((".sh", ".sh.in")):
+        elif kind == "sh":
             files["sh"] += 1
             try:
                 text = full.read_text(encoding="utf-8")
@@ -3882,7 +3965,7 @@ def collect():
                     continue
                 else:
                     edges.add((rel, resolved))
-        elif rel.endswith(".rs"):
+        elif kind == "rs":
             files["rs"] += 1
             try:
                 full.read_text(encoding="utf-8")
@@ -3922,6 +4005,7 @@ def collect():
         "llvm_scrubs": llvm_scrubs,
         "preexec_clashes": sorted(preexec_clashes),
         "files": files,
+        "scanned": sorted(scanned),
     }
 
 
@@ -4803,6 +4887,48 @@ def _c_sh_in():
     sites, _ = sh_sites_and_edges("t/f.sh.in", "sudo -n true\n"
                                   "printf 'sudo\\n' >> @LOG@\n")
     assert [site[2] for site in sites] == ["sh-sudo"], sites
+
+
+@canary("source-shebang-line")
+def _c_shebang_line():
+    cases = {
+        b"#!/bin/sh\n": "sh",
+        b"#!/bin/sh -eu\n": "sh",
+        b"#!/bin/bash\n": "sh",
+        b"#!/usr/bin/env bash\n": "sh",
+        b"#!/usr/bin/env -S bash\n": "sh",
+        b"#!/usr/bin/env python3\n": "py",
+        b"#!/usr/bin/python3 -I\n": "py",
+        b"#!/usr/bin/env -S python3 -I\n": "py",
+        b"#!/usr/bin/perl\n": "unknown",
+        b"#!\n": "unknown",
+        b"#!/usr/bin/env\n": "unknown",
+        b"#!\xff\xfe\n": "unknown",
+        b"\xef\xbb\xbf#!/bin/sh\n": None,
+        b"echo hi\n": None,
+        b"\x7fELFabcdef": None,
+        b"": None,
+    }
+    for first, want in cases.items():
+        got = shebang_kind_of_line(first)
+        assert got == want, (first, got, want)
+
+
+@canary("source-kind-files")
+def _c_source_kind():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        (tmp / "tool").write_text("#!/bin/sh\nenv -u LLVM_PROFILE_FILE true\n")
+        (tmp / "plain").write_text("echo hi\n")
+        (tmp / "run.py").write_text("print(1)\n")
+        (tmp / "dangling").symlink_to(tmp / "missing")
+        assert source_kind("tool", tmp / "tool") == "sh"
+        assert source_kind("plain", tmp / "plain") is None
+        assert source_kind("run.py", tmp / "run.py") == "py"
+        assert source_kind("dangling", tmp / "dangling") is None
+        sites, _ = sh_sites_and_edges(
+            "tool", (tmp / "tool").read_text())
+        assert [site[2] for site in sites] == ["sh-env-u-llvm"], sites
 
 
 @canary("sh-exec-env-i")

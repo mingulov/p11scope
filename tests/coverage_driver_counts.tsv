@@ -1,7 +1,7 @@
 # Mechanical count pins for the driver-environment closure (see coverage_driver_closure.rs).
 # Regenerate with the ignored dump_counts test; review the diff before accepting.
 # Sections: total, construct, file. Columns: section, key, count.
-total	all	2231
+total	all	2237
 construct	check-output-env	1
 construct	env-del-dynamic	6
 construct	environ-clear	7
@@ -15,7 +15,7 @@ construct	py-sudo	17
 construct	rs-shebang	78
 construct	run-dynamic	795
 construct	run-env	371
-construct	sh-dynamic-head	546
+construct	sh-dynamic-head	552
 construct	sh-env-i	3
 construct	sh-eval-dynamic	22
 construct	sh-py-dynamic	12
@@ -248,6 +248,7 @@ file	tests/fixtures/operator-output/prepare-diagnostics-wrap.py	4
 file	tests/fixtures/operator-output/qualify_reporter_probe.py	1
 file	tests/fixtures/operator-output/reporter_probe.py	2
 file	tests/fixtures/oracle-lifecycle/poll-log.py	1
+file	tests/fixtures/oracle-lifecycle/sudo	1
 file	tests/fixtures/ordinary-build-callers/dispatch.py	1
 file	tests/fixtures/ordinary-command-drive.py	1
 file	tests/fixtures/owned-process-group/setup_failure.py	1
@@ -263,6 +264,8 @@ file	tests/fixtures/release-seal/fixture.py	2
 file	tests/fixtures/root-recorded-launcher/driver.sh	1
 file	tests/fixtures/root-recorded-launcher/owned-exec.py	2
 file	tests/fixtures/root-recorded-launcher/prepublication-parent.sh	2
+file	tests/fixtures/root-recorded-launcher/python3	4
+file	tests/fixtures/root-recorded-launcher/sudo	1
 file	tests/fixtures/u6-installed-drive.py	1
 file	tests/fixtures/upgrade/tools/capture-cgkeyops.sh	5
 file	tests/fixtures/upgrade/tools/capture-churn.sh	6

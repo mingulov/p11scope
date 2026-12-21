@@ -47,7 +47,33 @@ const DISPOSITIONS_TSV: &str = include_str!("coverage_driver_dispositions.tsv");
 const COUNTS_TSV: &str = include_str!("coverage_driver_counts.tsv");
 
 /// sha256 over the canonical inventory (sorted site/edge/import lines).
-const SITE_HASH: &str = "bb88485530e5089d323e0e7be6e9b8306c548d058b8d9d3cd9361ad27edb033e";
+const SITE_HASH: &str = "dd4fbb3082a13861926c4d2ebf9b4e716c869f9101c1b3b1e35752d1b2ef8788";
+
+/// sha256 over the sorted scanned-file set (one path per line).
+const SCANNED_HASH: &str = "e6f8484172bae248b3ff2346f58e28da3feb423ce5c45f6990c93dde750f3eb8";
+
+/// Pinned scanned-file count (catches add/remove without hashing).
+const SCANNED_COUNT: usize = 2404;
+
+/// Rest-executed files the edge graph cannot see (evidence below):
+/// basename/PATH-executed fixtures, seeded into reachability so a
+/// site appearing in one fails undispositioned instead of taking
+/// `R-unreached`. `driver_closure` asserts every entry is scanned.
+const EXECUTED: &[&str] = &[
+    // tests/bpf_build_tools.rs: linked (`:27`), selected (`:51`,
+    // `:172`, `:274`, `:288`, `:364`), PATH-decoy/fallback
+    // (`:61`, `:196`, `:236`), negative selection (`:351-355`).
+    "tests/fixtures/bpf-build-tools/fallback/cargo",
+    "tests/fixtures/bpf-build-tools/path-decoy/cargo",
+    "tests/fixtures/bpf-build-tools/query-empty-rustc",
+    "tests/fixtures/bpf-build-tools/query-failure-rustc",
+    "tests/fixtures/bpf-build-tools/query-missing-lib-rustc",
+    "tests/fixtures/bpf-build-tools/query-multiline-rustc",
+    "tests/fixtures/bpf-build-tools/query-relative-rustc",
+    "tests/fixtures/bpf-build-tools/recording-rustc",
+    "tests/fixtures/bpf-build-tools/selected-cargo",
+    "tests/fixtures/bpf-build-tools/selected-rustc",
+];
 
 /// Constructs that scrub (or override) the child's environment.
 const WRAPPER_CONSTRUCTS: &[&str] = &[
@@ -88,6 +114,7 @@ const FAILURE_CONSTRUCTS: &[&str] = &[
     "sh-unreadable",
     "sh-py-unparseable",
     "sh-unbalanced",
+    "unknown-interpreter",
 ];
 
 /// Pinned `(file, line, raw)` triples the scanner could not resolve.
@@ -511,6 +538,38 @@ fn driver_closure() {
              (run dump_driver_counts, review the diff, re-pin)"
         ));
     }
+    let mut scanned: Vec<String> = inventory["scanned"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|path| path.as_str().expect("scanned path").to_string())
+        .collect();
+    scanned.sort();
+    let scanned_hash = sha256_hex(&(scanned.join("\n") + "\n"));
+    if scanned_hash != SCANNED_HASH {
+        failures.push(format!(
+            "scanned-set drift: got {scanned_hash} ({} files), pinned \
+             {SCANNED_HASH} ({SCANNED_COUNT} files) (run \
+             dump_driver_counts, review the diff, re-pin)",
+            scanned.len()
+        ));
+    }
+    if scanned.len() != SCANNED_COUNT {
+        failures.push(format!(
+            "scanned count drift: got {}, pinned {SCANNED_COUNT}",
+            scanned.len()
+        ));
+    }
+    let scanned_set: BTreeSet<&str> = scanned.iter().map(String::as_str).collect();
+    for executed in EXECUTED {
+        if !scanned_set.contains(executed) {
+            failures.push(format!(
+                "executed but unscanned: {executed} (the partition runs \
+                 it; the inventory must cover it)"
+            ));
+        }
+    }
     let (total, construct_counts, file_counts) = parse_counts();
     if sites.len() != total {
         failures.push(format!(
@@ -609,12 +668,14 @@ fn driver_closure() {
     for (from, to) in edges.iter().chain(imports.iter()) {
         adj.entry(from.clone()).or_default().push(to.clone());
     }
-    let reached = close(&rust_roots(&root), &adj);
+    let mut seeds = rust_roots(&root);
+    seeds.extend(EXECUTED.iter().map(|path| path.to_string()));
+    let reached = close(&seeds, &adj);
     let scrubbed_reachable = close(&pinned_scrubbed, &adj);
     // Rest paths that never enter a scrubbed file: an (a) verdict
     // (the child environment preserves the variable) is only sound
     // on such a path.
-    let clean_reach = close_avoiding(&rust_roots(&root), &adj, &pinned_scrubbed);
+    let clean_reach = close_avoiding(&seeds, &adj, &pinned_scrubbed);
 
     // Verdicts.
     let dispositions = parse_dispositions();
@@ -738,7 +799,7 @@ fn driver_closure() {
     let verdict_pins = [
         ("manual", 49),
         ("R-inherit", 192),
-        ("R-unreached", 1912),
+        ("R-unreached", 1918),
         ("R-shebang", 78),
     ];
     for (rule, pinned) in verdict_pins {
@@ -780,6 +841,14 @@ fn dump_driver_counts() {
     let mut canonical = canonical_lines(&sites, &edges, &imports);
     canonical.sort();
     println!("SITE_HASH: {}", sha256_hex(&(canonical.join("\n") + "\n")));
+    let scanned_values = inventory["scanned"].as_array().cloned().unwrap_or_default();
+    let mut scanned: Vec<&str> = scanned_values
+        .iter()
+        .map(|path| path.as_str().expect("scanned path"))
+        .collect();
+    scanned.sort();
+    println!("SCANNED_HASH: {}", sha256_hex(&(scanned.join("\n") + "\n")));
+    println!("SCANNED_COUNT: {}", scanned.len());
     println!("total\tall\t{}", sites.len());
     let mut constructs: BTreeMap<&str, usize> = BTreeMap::new();
     let mut files: BTreeMap<&str, usize> = BTreeMap::new();
@@ -1002,9 +1071,17 @@ mod verdict_tests {
     #[test]
     fn counts_parse() {
         let (total, constructs, files) = parse_counts();
-        assert_eq!(total, 2231, "site total pin");
+        assert_eq!(total, 2237, "site total pin");
         assert_eq!(constructs.get("sh-sudo"), Some(&258));
         assert_eq!(constructs.values().sum::<usize>(), total);
         assert_eq!(files.values().sum::<usize>(), total);
+    }
+
+    #[test]
+    fn executed_sorted_unique() {
+        let mut sorted = super::EXECUTED.to_vec();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted, super::EXECUTED, "EXECUTED stays sorted/unique");
     }
 }

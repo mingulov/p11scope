@@ -119,10 +119,12 @@ use p11scope_ebpf_common::object_wire::{
     OBJECT_ACTION_DECAPSULATE, OBJECT_ACTION_DERIVE, OBJECT_ACTION_ENCAPSULATE, OBJECT_ACTION_FIND,
     OBJECT_ACTION_IMPORT, OBJECT_ACTION_MAX, OBJECT_ACTION_NONE, OBJECT_GUARD_NONE,
     OBJECT_GUARD_SCALAR_DERIVE, OBJECT_LAYOUT_ILP32, OBJECT_LAYOUT_LP64, ObjectCallWire,
-    ObjectDescriptorWire, ObjectEventRecord, ObjectStart, object_result_arg7_address,
+    ObjectDescriptorWire, ObjectEventRecord, ObjectStart,
 };
 // Per-architecture result readers: the SysV stack-cell address helper
 // is x86-only, the arg-7 predicate gates only the aarch64 register arm.
+#[cfg(all(not(feature = "inventory-only"), not(bpf_target_arch = "aarch64")))]
+use p11scope_ebpf_common::object_wire::object_result_arg7_address;
 #[cfg(all(not(feature = "inventory-only"), bpf_target_arch = "aarch64"))]
 use p11scope_ebpf_common::object_wire::descriptor_takes_arg7_result;
 #[cfg_attr(feature = "inventory-only", allow(unused_imports))]
@@ -4137,6 +4139,55 @@ fn object_entry_derive(
 // with injected readers.
 #[cfg(not(feature = "inventory-only"))]
 #[inline(never)]
+#[cfg(bpf_target_arch = "aarch64")]
+fn object_entry_kem(
+    ctx: &ProbeContext,
+    side: Option<&mut ObjectStart>,
+    layout: LinuxLayout,
+    entry_capture: u32,
+    null_cancel: bool,
+) -> bool {
+    let descriptor = side.as_ref().map_or(0, |s| s.descriptor_index);
+    let row = OBJECT_DESCRIPTORS.get(descriptor);
+    // Negative query gate from the owned call's validated S1
+    // output-pointer state: only a positively non-null entry
+    // ciphertext pointer authorizes the result. The bit alone is
+    // never object authority.
+    let output_non_null = entry_capture & capture::OUTPUT_MASK == capture::OUTPUT_NON_NULL;
+    let mut fetch_arg = |index: u8| arg_u64(ctx, index, layout).ok();
+    // The arg-7 source closure: constructed here, evaluated only
+    // when the adapter calls it past its FULL, shape and query
+    // guards. Re-gated on the descriptor so X7 is never touched
+    // for another row (controller ruling 2026-12-20: no eager
+    // evaluation as a helper argument).
+    let mut fetch_arg7 = || {
+        row.filter(|r| descriptor_takes_arg7_result(r))
+            .and_then(|_| arg7_register_value(ctx))
+            .map(Some)
+    };
+    adapter_kem_entry(
+        side,
+        descriptor,
+        row,
+        layout,
+        &mut fetch_arg7,
+        KEM_CAPTURE_WIRED,
+        output_non_null,
+        null_cancel,
+        &mut fetch_arg,
+    )
+}
+
+// H7 adapters tail: T0 KEM entry acquisition (key input arg 2 plus
+// scalar result arg 7) for exactly the two KEM actions. The generic
+// input and result paths skip KEM, so this wrapper is the only KEM
+// fetch site. BPF-local bindings only: probe registers/stack, the
+// owned call's validated S1 output verdict, the build FULL gate. All
+// sequencing lives in the shared adapter, executed by host tests
+// with injected readers.
+#[cfg(not(feature = "inventory-only"))]
+#[inline(never)]
+#[cfg(not(bpf_target_arch = "aarch64"))]
 fn object_entry_kem(
     ctx: &ProbeContext,
     side: Option<&mut ObjectStart>,

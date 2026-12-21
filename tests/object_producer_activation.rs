@@ -1246,6 +1246,33 @@ fn object_kem_policy_and_flavor_zero_new_reads() {
                 (7, None),
                 (0, None),
             ];
+            #[cfg(target_arch = "aarch64")]
+            let ok = adapter_kem_entry(
+                Some(&mut side),
+                descriptor,
+                Some(&row),
+                LinuxLayout::Lp64,
+                &mut || {
+                    use p11scope_ebpf_common::object_wire::object_result_arg7_address;
+                    object_result_arg7_address(&row, 0x1000, LinuxLayout::Lp64).map(|address| {
+                        reads.push(address);
+                        Some(0x7000)
+                    })
+                },
+                gate,
+                output_non_null,
+                false,
+                &mut |index| {
+                    fetches.push(index);
+                    if index == 7 {
+                        return None;
+                    }
+                    table
+                        .iter()
+                        .find_map(|slot| (slot.0 == index).then_some(slot.1).flatten())
+                },
+            );
+            #[cfg(not(target_arch = "aarch64"))]
             let ok = adapter_kem_entry(
                 Some(&mut side),
                 descriptor,
@@ -3259,6 +3286,12 @@ fn login_user_type_capture_uses_full_width_finite_policy() {
 /// the previous pin matches its parent.
 /// The same lexer measures 165,743 B after adding the nesting tracker,
 /// tail return handling and length relay alongside the INFO_START scrub.
+/// It measures 170,659 B after adding the AArch64 register twins
+/// (per-arch layouts, sp/pc helpers, x0-x7 subprograms, guarded X7
+/// retention) behind `bpf_target_arch`, and 171,662 B after twinning
+/// the KEM adapter and entry per arch (lazy X7 closure on ARM, SysV
+/// stack cell on x86): x86 machine code unchanged (fresh-target A/B,
+/// normalized disassembly identical), only ARM arms are new code.
 #[test]
 fn strip_rust_prose_real_bpf_source_dump_stable() {
     use sha2::{Digest as _, Sha256};
@@ -3268,8 +3301,8 @@ fn strip_rust_prose_real_bpf_source_dump_stable() {
     assert_eq!(
         (stripped.len(), hex.as_str()),
         (
-            165743,
-            "52de4eb1e7a1f9fe673d5da23eb293962b997d6ac6b5f42146cdab4c4d726f3e"
+            171293,
+            "9331a1091a16401e7519a87e8a4f94ecdf88abb236b60334ab84de7e00c86456"
         ),
         "stripped BPF dump must stay byte-identical"
     );

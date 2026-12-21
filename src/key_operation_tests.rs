@@ -14241,6 +14241,47 @@ fn key_operation_kem_adapter_reads_reach_original_wire_and_commit() {
         // One explicit parameter per adapter input: side, descriptor,
         // row, layout, sp, gate, output flag.
         #[allow(clippy::too_many_arguments)]
+        #[cfg(target_arch = "aarch64")]
+        fn entry(
+            &mut self,
+            side: Option<&mut ObjectStart>,
+            descriptor: u32,
+            row: Option<&ObjectDescriptorWire>,
+            layout: LinuxLayout,
+            sp: u64,
+            kem_wired: bool,
+            output_non_null: bool,
+        ) -> bool {
+            adapter_kem_entry(
+                side,
+                descriptor,
+                row,
+                layout,
+                &mut || {
+                    use p11scope_ebpf_common::object_wire::object_result_arg7_address;
+                    row.and_then(|r| object_result_arg7_address(r, sp, layout))
+                        .map(|address| {
+                            self.reads.push(address);
+                            self.cell.ok()
+                        })
+                },
+                kem_wired,
+                output_non_null,
+                false,
+                &mut |index| {
+                    self.fetches.push(index);
+                    if index == 7 {
+                        return None;
+                    }
+                    self.table
+                        .iter()
+                        .find_map(|slot| (slot.0 == index).then_some(slot.1).flatten())
+                },
+            )
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        #[cfg(not(target_arch = "aarch64"))]
         fn entry(
             &mut self,
             side: Option<&mut ObjectStart>,

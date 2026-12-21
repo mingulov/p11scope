@@ -4425,6 +4425,16 @@ mod tests {
         for pin in pins {
             assert!(main.contains(&squash(pin)), "BPF main.rs lost: {pin}");
         }
+        // The nesting word (4 for ILP32, 8 for LP64) lives in both
+        // per-arch `entry_ret_sp` arms: exactly two copies.
+        assert_eq!(
+            main.matches(&squash(
+                "let word = if matches!(layout, LinuxLayout::Ilp32) { 4 } else { 8 };"
+            ))
+            .count(),
+            2,
+            "both entry_ret_sp arms carry the word"
+        );
         // Ordering: the TailGap return precedes the aggregate start
         // and every START constructor in the entry root.
         let gap = main.find("if tail_gap {").unwrap();
@@ -4524,7 +4534,9 @@ mod tests {
             ("slot, return_sp(&ctx))", "slot, 0)"),
             ("state, slot, ret_sp);", "state, slot, 0);"),
         ] {
-            let mutated = main.replacen(from, to, 1);
+            // Replace every occurrence: per-arch twins share text,
+            // and a mutant must redden all of its copies at once.
+            let mutated = main.replace(from, to);
             assert_ne!(mutated, main, "the control {from} applies");
             assert!(
                 pins.iter().any(|pin| !mutated.contains(&squash(pin))),

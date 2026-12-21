@@ -32,12 +32,16 @@ use crate::object_capture::{
 };
 use crate::object_policy::ScalarDeriveMechanism;
 use crate::object_wire::{
-    object_result_arg7_address, ObjectAttributeListWire, ObjectCallWire, ObjectDescriptorWire,
-    ObjectStart, OBJECT_ACTION_DECAPSULATE, OBJECT_ACTION_DERIVE, OBJECT_ACTION_ENCAPSULATE,
-    OBJECT_ACTION_FIND, OBJECT_ACTION_GET, OBJECT_ACTION_MAX, OBJECT_ACTION_NONE,
-    OBJECT_ATTR_LIST_UNINSPECTED, OBJECT_DERIVE_UNAVAILABLE, OBJECT_FLAGS_MASK, OBJECT_GUARD_NONE,
-    OBJECT_GUARD_SCALAR_DERIVE, OBJECT_LAYOUT_ILP32, OBJECT_LAYOUT_LP64,
+    ObjectAttributeListWire, ObjectCallWire, ObjectDescriptorWire, ObjectStart,
+    OBJECT_ACTION_DECAPSULATE, OBJECT_ACTION_DERIVE, OBJECT_ACTION_ENCAPSULATE, OBJECT_ACTION_FIND,
+    OBJECT_ACTION_GET, OBJECT_ACTION_MAX, OBJECT_ACTION_NONE, OBJECT_ATTR_LIST_UNINSPECTED,
+    OBJECT_DERIVE_UNAVAILABLE, OBJECT_FLAGS_MASK, OBJECT_GUARD_NONE, OBJECT_GUARD_SCALAR_DERIVE,
+    OBJECT_LAYOUT_ILP32, OBJECT_LAYOUT_LP64,
 };
+// The SysV stack-cell address helper serves only the x86 KEM
+// adapter arm; AArch64 resolves arg 7 from a register.
+#[cfg(not(bpf_target_arch = "aarch64"))]
+use crate::object_wire::object_result_arg7_address;
 use crate::{
     target_word_end, CallStart, Event, ImageIdentity, InstanceContinuity, LinuxLayout, ARG_NONE,
     MAX_DESCRIPTORS,
@@ -554,12 +558,213 @@ pub const KEM_CAPTURE_WIRED: bool = !cfg!(feature = "stub-object-attributes");
 /// entry output-pointer verdict (encapsulation query shapes retain
 /// no result); `null_cancel` mirrors the entry core's suppression.
 /// `fetch_arg` supplies entry argument scalars (registers/stack);
+/// `fetch_arg7` resolves the arg-7 source lazily inside the final
+/// allowed branch (AAPCS64 X7 register value), never eagerly read.
+/// Template headers/values, ciphertext and length values are never
+/// read; args 3/4/5/6 scalars only bound span guards. Performs no
+/// read for slot 1 (always absent).
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+#[cfg(bpf_target_arch = "aarch64")]
+pub fn adapter_kem_entry(
+    side: Option<&mut ObjectStart>,
+    descriptor: u32,
+    row: Option<&ObjectDescriptorWire>,
+    layout: LinuxLayout,
+    fetch_arg7: &mut impl FnMut() -> Option<Option<u64>>,
+    kem_wired: bool,
+    output_non_null: bool,
+    null_cancel: bool,
+    fetch_arg: &mut impl FnMut(u8) -> Option<u64>,
+) -> bool {
+    let Some(side) = side else {
+        return false;
+    };
+    let Some(row) = row else {
+        return false;
+    };
+    if row.function != descriptor.wrapping_sub(1)
+        || row.action == OBJECT_ACTION_NONE
+        || row.action > OBJECT_ACTION_MAX
+        || row.guard == OBJECT_GUARD_NONE
+        || row.guard > OBJECT_GUARD_SCALAR_DERIVE
+    {
+        return false;
+    }
+    let encapsulate = row.action == OBJECT_ACTION_ENCAPSULATE;
+    if !encapsulate && row.action != OBJECT_ACTION_DECAPSULATE {
+        return true;
+    }
+    // The ordinals below duplicate the KEM rows; refuse loudly if
+    // the frozen row disagrees rather than reading the wrong args.
+    if row.input_args != [2, ARG_NONE]
+        || row.result_args != [7, ARG_NONE]
+        || row.template_args != [ARG_NONE, ARG_NONE, ARG_NONE, ARG_NONE]
+        || row.find_capacity_arg != ARG_NONE
+        || row.find_count_arg != ARG_NONE
+    {
+        return false;
+    }
+    // FULL-only reads: P0 refuses before either the input or the
+    // result-pointer acquisition, fetching nothing.
+    if !kem_wired {
+        side.inputs = [0, 0];
+        side.input_statuses = [handle_status::PROTOCOL_UNAVAILABLE, handle_status::ABSENT];
+        side.result_ptrs = [0, 0];
+        side.phase = 2;
+        return true;
+    }
+    // Slot-0 input rules mirror the entry core exactly.
+    let mut flags = 0u32;
+    let (status, word) = match fetch_arg(2) {
+        None => {
+            flags |= object_flag::ARG_READ_FAILURE;
+            (handle_status::UNREADABLE, 0)
+        }
+        Some(0) => (handle_status::INVALID_ZERO, 0),
+        Some(candidate) => {
+            if layout == LinuxLayout::Ilp32 && candidate > u64::from(u32::MAX) {
+                (handle_status::INVALID_SPAN, 0)
+            } else {
+                (handle_status::VALUE, candidate)
+            }
+        }
+    };
+    let (status, word) = if null_cancel && status == handle_status::VALUE {
+        flags |= object_flag::NULL_MECHANISM_CANCEL;
+        (handle_status::SUPPRESSED, 0)
+    } else {
+        (status, word)
+    };
+    side.inputs = [word, 0];
+    side.input_statuses = [status, handle_status::ABSENT];
+    side.flags = flags as u16;
+    // Encapsulation query shapes retain no result pointer: only a
+    // positively non-null entry ciphertext pointer authorizes the
+    // output. The input scalar above stays acquired.
+    if encapsulate && !output_non_null {
+        side.result_ptrs = [0, 0];
+        side.phase = 2;
+        return true;
+    }
+    // The arg-7 source resolves lazily here, inside the final
+    // allowed branch: callers pass a closure (SysV stack cell,
+    // AAPCS64 X7 register), never an eagerly read value. A refused
+    // source abandons loudly like pair/unwrap; a failed read
+    // retains zeros for the return span check.
+    let Some(cell) = fetch_arg7() else {
+        return false;
+    };
+    let Some(cell) = cell else {
+        side.result_ptrs = [0, 0];
+        side.phase = 2;
+        return true;
+    };
+    // An invalid result-cell span retains the pointer: return marks
+    // INVALID_SPAN (never reads). Overlap guards need a valid cell.
+    let word_len = layout.word_bytes() as u64;
+    if target_word_end(cell, layout).is_none() {
+        side.result_ptrs = [cell, 0];
+        side.phase = 2;
+        return true;
+    }
+    // Template-header guard from pointer/count scalars alone: no
+    // template memory is read. Unavailable bounds withhold output.
+    let (Some(template_ptr), Some(template_count)) = (fetch_arg(3), fetch_arg(4)) else {
+        side.result_ptrs = [0, 0];
+        side.phase = 2;
+        return true;
+    };
+    let template_len = attribute_table_span(template_count, layout).unwrap_or(0);
+    if template_count != 0 {
+        if template_len == 0 || validate_target_span(template_ptr, template_len, layout).is_none() {
+            side.result_ptrs = [0, 0];
+            side.phase = 2;
+            return true;
+        }
+        if spans_overlap(cell, word_len, template_ptr, template_len) {
+            side.result_ptrs = [0, 0];
+            side.phase = 2;
+            return true;
+        }
+    }
+    // Encapsulation length-cell guard: the arg-6 address bounds one
+    // word; its value is never read. A null cell has no span.
+    // Decapsulation arg 6 is a scalar length, never consulted.
+    if encapsulate {
+        let Some(length_cell) = fetch_arg(6) else {
+            side.result_ptrs = [0, 0];
+            side.phase = 2;
+            return true;
+        };
+        if length_cell != 0
+            && (target_word_end(length_cell, layout).is_none()
+                || spans_overlap(cell, word_len, length_cell, word_len))
+        {
+            side.result_ptrs = [0, 0];
+            side.phase = 2;
+            return true;
+        }
+    }
+    // Ciphertext guard from the arg-5 register word alone: no
+    // ciphertext byte is read, and no length is consulted (D1: the
+    // encapsulation length value is unreadable by policy, and the
+    // decapsulation scalar length is not an authorized bound). With
+    // no authorized extent, only a result cell wholly below the
+    // known buffer base is provably disjoint. Unavailable bounds
+    // withhold output; the qualified input above is preserved.
+    let Some(ciphertext) = fetch_arg(5) else {
+        side.result_ptrs = [0, 0];
+        side.phase = 2;
+        return true;
+    };
+    if ciphertext == 0 {
+        if encapsulate {
+            // Contradicts the non-null S1 verdict that authorized
+            // this path: the required bound is unavailable.
+            side.result_ptrs = [0, 0];
+            side.phase = 2;
+            return true;
+        }
+    } else if cell
+        .checked_add(word_len)
+        .is_none_or(|end| end > ciphertext)
+    {
+        // Equality, interior overlap from below, at-or-above the
+        // base with unknown extent, or an overflowing exclusive
+        // end (saturation would hide the top-edge overlap):
+        // disjointness unprovable.
+        side.result_ptrs = [0, 0];
+        side.phase = 2;
+        return true;
+    }
+    side.result_ptrs = [cell, 0];
+    side.phase = 2;
+    true
+}
+
+/// Production KEM entry adapter body (T0): acquire the key input
+/// (arg 2) and retain the scalar result pointer (arg 7) for exactly
+/// the two KEM actions. Any other action returns true untouched.
+/// False only on custody/row failure or a wrapping arg-7 stack
+/// address (loud abandon, mirroring pair/unwrap); every other
+/// refusal retains zero, which the return core maps to unreadable
+/// with zero reads. Every KEM true return stores READY (phase 2):
+/// the generic fill skips KEM, so this adapter advances the native
+/// ENTRY binding itself; loud false returns keep ENTRY for cleanup.
+///
+/// `kem_wired` is the build FULL gate (P0 refuses before any
+/// fetch); `output_non_null` is the owned call's validated S1
+/// entry output-pointer verdict (encapsulation query shapes retain
+/// no result); `null_cancel` mirrors the entry core's suppression.
+/// `fetch_arg` supplies entry argument scalars (registers/stack);
 /// `reader` reads exactly one target word: the arg-7 stack slot.
 /// Template headers/values, ciphertext and length values are never
 /// read; args 3/4/5/6 scalars only bound span guards. Performs no
 /// read for slot 1 (always absent).
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
+#[cfg(not(bpf_target_arch = "aarch64"))]
 pub fn adapter_kem_entry(
     side: Option<&mut ObjectStart>,
     descriptor: u32,
@@ -2205,6 +2410,56 @@ mod tests {
 
         /// Run the entry adapter with fetch/read closures over
         /// disjoint spy fields, so the two `FnMut` borrows coexist.
+        /// AArch64 arm: SysV-shaped source (stack address plus
+        /// recorded read) through the closure the ARM adapter takes.
+        #[cfg(bpf_target_arch = "aarch64")]
+        #[allow(clippy::too_many_arguments)]
+        fn run(
+            &mut self,
+            side: Option<&mut ObjectStart>,
+            descriptor: u32,
+            row: Option<&ObjectDescriptorWire>,
+            layout: LinuxLayout,
+            stack_pointer: u64,
+            kem_wired: bool,
+            output_non_null: bool,
+            null_cancel: bool,
+        ) -> bool {
+            let args = &self.args;
+            let cell = self.cell;
+            let fetches = &mut self.fetches;
+            let reads = &mut self.reads;
+            let mut fetch = |index: u8| {
+                fetches.push(index);
+                args.iter()
+                    .find(|(slot, _)| *slot == index)
+                    .and_then(|(_, value)| *value)
+            };
+            let mut fetch_arg7 = || {
+                row.and_then(|r| {
+                    crate::object_wire::object_result_arg7_address(r, stack_pointer, layout)
+                })
+                .map(|address| {
+                    reads.push(address);
+                    cell.ok()
+                })
+            };
+            adapter_kem_entry(
+                side,
+                descriptor,
+                row,
+                layout,
+                &mut fetch_arg7,
+                kem_wired,
+                output_non_null,
+                null_cancel,
+                &mut fetch,
+            )
+        }
+
+        /// Run the entry adapter with fetch/read closures over
+        /// disjoint spy fields, so the two `FnMut` borrows coexist.
+        #[cfg(not(bpf_target_arch = "aarch64"))]
         #[allow(clippy::too_many_arguments)]
         fn run(
             &mut self,
@@ -2244,6 +2499,48 @@ mod tests {
                 read,
             )
         }
+
+        /// ARM-source variant: the arg-7 value arrives canned (an X7
+        /// register value), recording each source call; no stack
+        /// address computes and no word read lands in `reads`.
+        #[cfg(bpf_target_arch = "aarch64")]
+        #[allow(clippy::too_many_arguments)]
+        fn run_canned(
+            &mut self,
+            side: Option<&mut ObjectStart>,
+            descriptor: u32,
+            row: Option<&ObjectDescriptorWire>,
+            layout: LinuxLayout,
+            canned: Option<Option<u64>>,
+            calls: &mut u32,
+            kem_wired: bool,
+            output_non_null: bool,
+            null_cancel: bool,
+        ) -> bool {
+            let args = &self.args;
+            let fetches = &mut self.fetches;
+            let mut fetch = |index: u8| {
+                fetches.push(index);
+                args.iter()
+                    .find(|(slot, _)| *slot == index)
+                    .and_then(|(_, value)| *value)
+            };
+            let mut fetch_arg7 = || {
+                *calls += 1;
+                canned
+            };
+            adapter_kem_entry(
+                side,
+                descriptor,
+                row,
+                layout,
+                &mut fetch_arg7,
+                kem_wired,
+                output_non_null,
+                null_cancel,
+                &mut fetch,
+            )
+        }
     }
 
     fn kem_row(encapsulate: bool) -> ObjectDescriptorWire {
@@ -2255,6 +2552,182 @@ mod tests {
             93
         } else {
             94
+        }
+    }
+
+    // Design "Named result access" matrix, ARM source: argument-7
+    // source-fetch counts per action and build, with the value
+    // arriving canned (an X7 register value) instead of from the
+    // stack. Zero-count cells also prove laziness: the source is
+    // never touched before the adapter's guards pass, and no word
+    // read lands in `reads` on any ARM path. Native-ARM only: it
+    // drives the ARM adapter arm through `run_canned`.
+    #[cfg(bpf_target_arch = "aarch64")]
+    #[test]
+    fn kem_entry_arm_source_fetch_counts_match_the_matrix() {
+        struct Case {
+            encapsulate: bool,
+            kem_wired: bool,
+            output_non_null: bool,
+            want_calls: u32,
+            want_ok: bool,
+        }
+        let cases = [
+            // EncapsulateKey, positively non-null output: one fetch.
+            Case {
+                encapsulate: true,
+                kem_wired: true,
+                output_non_null: true,
+                want_calls: 1,
+                want_ok: true,
+            },
+            // EncapsulateKey query (null output): zero; the input
+            // acquisition stays.
+            Case {
+                encapsulate: true,
+                kem_wired: true,
+                output_non_null: false,
+                want_calls: 0,
+                want_ok: true,
+            },
+            // DecapsulateKey: one fetch either way.
+            Case {
+                encapsulate: false,
+                kem_wired: true,
+                output_non_null: true,
+                want_calls: 1,
+                want_ok: true,
+            },
+            Case {
+                encapsulate: false,
+                kem_wired: true,
+                output_non_null: false,
+                want_calls: 1,
+                want_ok: true,
+            },
+            // P0: zero KEM input and result acquisitions.
+            Case {
+                encapsulate: true,
+                kem_wired: false,
+                output_non_null: true,
+                want_calls: 0,
+                want_ok: true,
+            },
+            Case {
+                encapsulate: false,
+                kem_wired: false,
+                output_non_null: true,
+                want_calls: 0,
+                want_ok: true,
+            },
+        ];
+        for case in cases {
+            let mut spy = KemSpy::new(
+                [
+                    (2, Some(0x1111)),
+                    (3, Some(0x5000)),
+                    (4, Some(2)),
+                    (5, Some(0x8000)),
+                    (6, Some(0x6000)),
+                    (7, None),
+                    (0, None),
+                ],
+                Ok(0x7000),
+            );
+            let mut side = ObjectStart::default();
+            let row = kem_row(case.encapsulate);
+            let mut calls = 0u32;
+            let ok = spy.run_canned(
+                Some(&mut side),
+                kem_descriptor(case.encapsulate),
+                Some(&row),
+                LinuxLayout::Lp64,
+                Some(Some(0x7000)),
+                &mut calls,
+                case.kem_wired,
+                case.output_non_null,
+                false,
+            );
+            assert_eq!(
+                ok, case.want_ok,
+                "encap={} wired={} nonnull={}",
+                case.encapsulate, case.kem_wired, case.output_non_null
+            );
+            assert_eq!(
+                calls, case.want_calls,
+                "encap={} wired={} nonnull={}",
+                case.encapsulate, case.kem_wired, case.output_non_null
+            );
+            assert!(spy.reads.is_empty(), "ARM source reads no stack words");
+            if case.want_calls == 1 {
+                assert_eq!(side.result_ptrs, [0x7000, 0]);
+            }
+        }
+        // A refused source abandons loudly; a failed read retains
+        // zeros for the return span check.
+        for (canned, want_ok, want_ptrs) in [(None, false, [0, 0]), (Some(None), true, [0, 0])] {
+            let mut spy = KemSpy::new(
+                [
+                    (2, Some(0x1111)),
+                    (3, Some(0x5000)),
+                    (4, Some(2)),
+                    (5, Some(0x8000)),
+                    (6, Some(0x6000)),
+                    (7, None),
+                    (0, None),
+                ],
+                Ok(0x7000),
+            );
+            let mut side = ObjectStart::default();
+            let row = kem_row(true);
+            let mut calls = 0u32;
+            let ok = spy.run_canned(
+                Some(&mut side),
+                kem_descriptor(true),
+                Some(&row),
+                LinuxLayout::Lp64,
+                canned,
+                &mut calls,
+                true,
+                true,
+                false,
+            );
+            assert_eq!(ok, want_ok);
+            assert_eq!(calls, 1);
+            assert_eq!(side.result_ptrs, want_ptrs);
+        }
+        // Malformed rows and non-KEM actions never reach the source.
+        let mut bad = kem_row(true);
+        bad.result_args = [6, crate::ARG_NONE];
+        for row in [bad, crate::object_wire::canonical_object_wire(20)] {
+            let mut spy = KemSpy::new(
+                [
+                    (2, Some(0x1111)),
+                    (3, Some(0x5000)),
+                    (4, Some(2)),
+                    (5, Some(0x8000)),
+                    (6, Some(0x6000)),
+                    (7, None),
+                    (0, None),
+                ],
+                Ok(0x7000),
+            );
+            let mut side = ObjectStart::default();
+            let descriptor = row.function + 1;
+            let mut calls = 0u32;
+            spy.run_canned(
+                Some(&mut side),
+                descriptor,
+                Some(&row),
+                LinuxLayout::Lp64,
+                Some(Some(0x7000)),
+                &mut calls,
+                true,
+                true,
+                false,
+            );
+            assert_eq!(calls, 0);
+            assert!(spy.reads.is_empty());
         }
     }
 

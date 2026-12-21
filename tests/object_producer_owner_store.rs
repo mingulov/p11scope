@@ -1512,6 +1512,29 @@ fn object_kem_native_entry_to_emission_connected() {
                 (0, None),
             ];
             let mut entry_reads = Vec::new();
+            #[cfg(target_arch = "aarch64")]
+            let entry_ok = adapter_kem_entry(
+                unsafe { Some(&mut *(side as *mut ObjectStart)) },
+                descriptor,
+                Some(&row),
+                leg.layout,
+                &mut || {
+                    use p11scope_ebpf_common::object_wire::object_result_arg7_address;
+                    object_result_arg7_address(&row, leg.stack_pointer, leg.layout).map(|address| {
+                        entry_reads.push(address);
+                        leg.stack_cell.ok()
+                    })
+                },
+                leg.kem_wired,
+                leg.output_non_null,
+                false,
+                &mut |index| {
+                    table
+                        .iter()
+                        .find_map(|slot| (slot.0 == index).then_some(slot.1).flatten())
+                },
+            );
+            #[cfg(not(target_arch = "aarch64"))]
             let entry_ok = adapter_kem_entry(
                 unsafe { Some(&mut *(side as *mut ObjectStart)) },
                 descriptor,

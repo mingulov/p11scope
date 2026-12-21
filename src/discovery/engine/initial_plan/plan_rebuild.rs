@@ -1,0 +1,639 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/engine/initial_plan.rs
+
+use super::*;
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::discovery::engine) fn build_current_plan(
+    modules: &[ReconciledModule],
+    manifests: &[Manifest],
+    prearm: &[plan::PrearmPlanPiece],
+    pinned: &PinnedObjects,
+    counters: &mut DiscoveryCounters,
+    tombstones: &mut BTreeSet<(String, String)>,
+    corroborated: &BTreeSet<PinnedObjectId>,
+    identity_mismatches: usize,
+    manifest_fallbacks: usize,
+    broad_admit: bool,
+    admission_scope: plan::AdmissionScope,
+    counter_hint: bool,
+    detailed_slots: u32,
+) -> Result<plan::AttachPlan> {
+    // Every plan reference is a capture-local pinned ID. Raw mapping keys remain
+    // evidence only and cannot select an attach fd.
+    let mut plan = plan::build_from_sources_for_policy_scoped_with_prearm_and_flags(
+        modules,
+        manifests,
+        prearm,
+        pinned,
+        broad_admit,
+        plan::AdmissionPolicy::detailed_sized(detailed_slots),
+        admission_scope,
+        counter_hint,
+    );
+    record_object_skips(&mut plan, &counters.object_skips, tombstones);
+    for object in corroborated {
+        if let Some(summary) = plan
+            .modules
+            .iter_mut()
+            .find(|module| module.object == *object)
+        {
+            summary.corroborated = true;
+            if summary.source == "scan" {
+                summary.source = "scan+manifest";
+            }
+        }
+    }
+    counters.uncorroborated = uncorroborated_count(&plan, identity_mismatches, manifest_fallbacks);
+    // Never-stop: an empty plan with stale inputs is a PARTIAL report with
+    // gaps (uncorroborated above, plus object_skips), not an abort. The
+    // capture still runs and reports what the scan proved (possibly nothing).
+    // A named capture that a capacity refusal left with nothing to attach
+    // has nothing to observe (an unpublished closure alone is not one, see
+    // `refusal_error`). A shared-scope capture still starts: its refusals are published and
+    // printed, and a provider that loads, or is corroborated, later in the
+    // capture can still be admitted into the reserve.
+    if plan.admission_scope() == plan::AdmissionScope::Named
+        && let Some(error) = refusal_error(&plan)
+    {
+        bail!(error);
+    }
+    plan::ensure_capacity(&plan).map_err(|error| anyhow!(error))?;
+    Ok(plan)
+}
+
+pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) -> Result<()> {
+    discovered.loader_plan_cache = None;
+    let aggregate_start = crate::attach::monotonic_ns();
+    let mut counters = discovered.base_counters.clone();
+    let mut scan_modules = Vec::new();
+    for input in discovered.scan_inputs.values() {
+        counters.scan_unavailable = counters
+            .scan_unavailable
+            .or(input.counters.scan_unavailable);
+        counters.scan_ms = counters.scan_ms.saturating_add(input.counters.scan_ms);
+        counters
+            .object_skips
+            .extend(input.counters.object_skips.clone());
+        counters.noise.merge(&input.counters.noise);
+        scan_modules.extend(input.modules.clone());
+    }
+    let (mut pinned, aggregation_skips) =
+        PinnedObjects::aggregate_views(discovered.scan_inputs.values().map(|input| &input.pins));
+    attribution::note_all(&aggregation_skips);
+    counters.object_skips.extend(aggregation_skips);
+    let (collapsed, overlay_skips) = canonicalize_scanned_overlays(&mut pinned);
+    if collapsed > 0 {
+        eprintln!(
+            "p11scope: discovery: {collapsed} matching overlay mapping(s) were collapsed \
+             onto one attach target; physical identity is not provable, so published \
+             uncertainty makes this capture PARTIAL"
+        );
+    }
+    attribution::note_all(&overlay_skips);
+    counters.object_skips.extend(overlay_skips);
+    let mut accepted = Vec::new();
+    let mut accepted_ordinals = Vec::new();
+    let mut pending_fallbacks = Vec::new();
+    let mut pending_outcomes = Vec::new();
+    let mut identity_mismatches = 0usize;
+    for (manifest_index, input) in discovered.manifest_inputs.iter().enumerate() {
+        let mut manifest = input.manifest.clone();
+        let manifest_pins = &input.pins;
+        let mut stale_ids = BTreeSet::new();
+        let mut stale_replacements = BTreeSet::new();
+        let mut stale_candidates = Vec::new();
+        let manifest_number = u32::try_from(manifest_index)
+            .map_err(|_| anyhow!("too many --manifest inputs to identify fallback evidence"))?;
+        let mut manifest_skipped_without_replacement = false;
+        for stale in &input.stale {
+            let Some(candidate) =
+                scanned_replacement(&manifest, stale, &scan_modules, &pinned, manifest_pins)
+            else {
+                // Never-stop: a stale object with no scanned replacement
+                // becomes a gap, not an abort. Siblings continue.
+                let skip = Skipped {
+                    subject: stale.path.clone(),
+                    reason: format!(
+                        "manifest object unavailable: stale manifest object {} ({}) has no scanned replacement",
+                        stale.object,
+                        stale.reason.label(),
+                    ),
+                };
+                eprintln!(
+                    "p11scope: discovery skipped {} - {}",
+                    crate::render::escape_controls(&skip.subject),
+                    crate::render::escape_controls(&skip.reason)
+                );
+                attribution::note(&skip);
+                counters.object_skips.push(skip);
+                stale_ids.insert(stale.object);
+                manifest_skipped_without_replacement = true;
+                continue;
+            };
+            if pending_fallbacks.len() >= crate::manifest_input::MAX_OBJECTS {
+                bail!(
+                    "more than {} stale manifest objects require fallback",
+                    crate::manifest_input::MAX_OBJECTS
+                );
+            }
+            stale_ids.insert(stale.object);
+            if !stale_replacements.insert(candidate.replacement) {
+                bail!(
+                    "manifest {} maps more than one stale object to the same scanned replacement",
+                    input.path.display()
+                );
+            }
+            stale_candidates.push(candidate.clone());
+            pending_fallbacks.push(PendingManifestFallback {
+                manifest: manifest_number,
+                object: stale.object,
+                reason: stale.reason,
+                candidate,
+            });
+            counters.notes.push(format!(
+                "ignoring stale object {} from manifest {} ({}) because the memory scan pinned an exact replacement and covered every dropped function claim",
+                stale.object,
+                input.path.display(),
+                stale.reason.label(),
+            ));
+        }
+        let stale_module = manifest
+            .objects
+            .iter()
+            .find(|object| object.path == manifest.module_path)
+            .is_some_and(|object| stale_ids.contains(&object.id));
+        if stale_module {
+            let matched: Vec<_> = scan_modules
+                .iter()
+                .filter(|module| {
+                    stale_candidates.iter().any(|candidate| {
+                        module.view == candidate.module_view
+                            && module.key == candidate.module_key
+                            && module.path == candidate.module_path
+                    })
+                })
+                .collect();
+            let owners: Vec<_> = matched
+                .iter()
+                .map(|module| OutcomeOwner::Scan(ScanOutcomeLocator::module(module)))
+                .collect();
+            if owners.is_empty() {
+                // Never-stop: a stale module with no bindable replacement
+                // becomes a gap (already recorded when the replacement was
+                // missing, or recorded here when reconciliation lost it).
+                if !manifest_skipped_without_replacement {
+                    let skip = Skipped {
+                        subject: input.path.display().to_string(),
+                        reason: "manifest object unavailable: stale manifest module has no bindable scanned replacement"
+                            .into(),
+                    };
+                    eprintln!(
+                        "p11scope: discovery skipped {} - {}",
+                        crate::render::escape_controls(&skip.subject),
+                        crate::render::escape_controls(&skip.reason)
+                    );
+                    attribution::note(&skip);
+                    counters.object_skips.push(skip);
+                }
+                continue;
+            }
+            pending_outcomes.push(PendingCorroboration {
+                owners,
+                label: "object_fallback",
+            });
+            continue;
+        }
+        if !stale_ids.is_empty()
+            && let Err(error) = filter_manifest_fallbacks(&mut manifest, &stale_ids)
+        {
+            // Never-stop: filtering that would invalidate the manifest
+            // (e.g. every object stale without a replacement) skips this
+            // manifest with a gap instead of aborting siblings.
+            let skip = Skipped {
+                subject: input.path.display().to_string(),
+                reason: format!("manifest object unavailable: {error}"),
+            };
+            eprintln!(
+                "p11scope: discovery skipped {} - {}",
+                crate::render::escape_controls(&skip.subject),
+                crate::render::escape_controls(&skip.reason)
+            );
+            attribution::note(&skip);
+            counters.object_skips.push(skip);
+            continue;
+        }
+        let view = scan_view(&manifest, &scan_modules, &pinned, manifest_pins);
+        let scan_targets = view
+            .as_ref()
+            .and_then(|view| scanned_targets_without(&view.modules, &pinned, &stale_replacements));
+        let own_targets = manifest_targets(&manifest, manifest_pins);
+        let scan_empty = view.as_ref().is_some_and(|view| {
+            view.modules
+                .iter()
+                .flat_map(|module| &module.tables)
+                .all(|table| table.entries.is_empty())
+        });
+        let outcome = corroborate_manifest(
+            crate::manifest_input::is_getter_only(&manifest),
+            counters.scan_unavailable.is_some(),
+            view.as_ref().map(|view| view.agrees),
+            |getter_only| {
+                scan_targets
+                    .as_ref()
+                    .zip(own_targets.as_ref())
+                    .is_some_and(|(scan, own)| {
+                        if getter_only {
+                            pinned.shares_targets(scan, manifest_pins, own)
+                        } else {
+                            pinned.exactly_same_targets(scan, manifest_pins, own)
+                        }
+                    })
+            },
+            scan_empty,
+        );
+        if outcome != Corroboration::IdentityMismatch {
+            pending_outcomes.push(pending_corroboration(
+                view.as_ref(),
+                &manifest,
+                manifest_pins,
+                corroboration_label(outcome),
+            )?);
+        }
+        match outcome {
+            Corroboration::Agreed => {
+                retarget_to_pins(
+                    &mut manifest,
+                    view.as_ref().map_or(&[], |view| view.modules.as_slice()),
+                    &pinned,
+                    manifest_pins,
+                );
+                accepted.push(manifest);
+                accepted_ordinals.push(manifest_number);
+                let absorbed = pinned.absorb(manifest_pins.clone());
+                attribution::note_all(&absorbed);
+                counters.object_skips.extend(absorbed);
+            }
+            Corroboration::ScanEmpty => {
+                counters.notes.push(format!(
+                    "the memory scan decoded no function table in {}; attaching the \
+                     offsets manifest {} records, uncorroborated",
+                    manifest.module_path,
+                    input.path.display(),
+                ));
+                retarget_to_pins(
+                    &mut manifest,
+                    view.as_ref().map_or(&[], |view| view.modules.as_slice()),
+                    &pinned,
+                    manifest_pins,
+                );
+                accepted.push(manifest);
+                accepted_ordinals.push(manifest_number);
+                let absorbed = pinned.absorb(manifest_pins.clone());
+                attribution::note_all(&absorbed);
+                counters.object_skips.extend(absorbed);
+            }
+            Corroboration::Conflict => {
+                counters.conflicts += 1;
+                counters.notes.push(format!(
+                    "manifest {} and the memory scan decoded different targets in {}; \
+                     attaching the union of both",
+                    input.path.display(),
+                    manifest.module_path
+                ));
+                retarget_to_pins(
+                    &mut manifest,
+                    view.as_ref().map_or(&[], |view| view.modules.as_slice()),
+                    &pinned,
+                    manifest_pins,
+                );
+                accepted.push(manifest);
+                accepted_ordinals.push(manifest_number);
+                let absorbed = pinned.absorb(manifest_pins.clone());
+                attribution::note_all(&absorbed);
+                counters.object_skips.extend(absorbed);
+            }
+            Corroboration::Uncorroborated => {
+                retarget_to_pins(&mut manifest, &[], &pinned, manifest_pins);
+                accepted.push(manifest);
+                accepted_ordinals.push(manifest_number);
+                let absorbed = pinned.absorb(manifest_pins.clone());
+                attribution::note_all(&absorbed);
+                counters.object_skips.extend(absorbed);
+            }
+            Corroboration::IdentityMismatch => {
+                identity_mismatches += 1;
+                counters.notes.push(format!(
+                    "ignoring manifest {}: the {} mapped in the target does not hash to \
+                     the sha256 it records",
+                    input.path.display(),
+                    manifest.module_path
+                ));
+            }
+        }
+    }
+
+    // Pre-arm pins join the capture set like manifest pins: one pinned
+    // object however many of pre-arm/manifest/scan name it, sources
+    // gaining the `"prearm"` label on merge.
+    if let Some(prearm) = discovered.prearm_input.as_ref() {
+        let absorbed = pinned.absorb(prearm.pins.clone());
+        attribution::note_all(&absorbed);
+        counters.object_skips.extend(absorbed);
+    }
+
+    // Pre-6.8 overlayfs splits the pre-arm join the same way it splits
+    // the manifest join: the scan files the maps/backing key while the
+    // pre-arm pin files the opened fd's overlay key, so the absorb keeps two
+    // objects for one file and the candidate bails on the same exact
+    // provider twice. Re-file every split alias onto its scan pin — proved
+    // by the pin-time self-mapping proof the pre-arm pin carries — so plan
+    // lowering and every later exact join resolve one provider. Pre-arm
+    // first: a manifest alias may share the fd-keyed entry, and moving the
+    // pre-arm alias first leaves the manifest alias owning alone for its own
+    // re-filing below. Exact captures never move an alias.
+    if let Some(prearm) = discovered.prearm_input.as_ref() {
+        for input in &prearm.inputs {
+            pinned.refile_split_prearm_alias(&input.path);
+        }
+    }
+    // Pre-6.8 overlayfs splits the manifest join: the helper recorded the
+    // maps/backing key while each manifest pin files the opened fd's overlay
+    // key. Re-file every split alias onto its scan pin — proved by the shared
+    // self-mapping probe — so plan lowering and every later exact join
+    // resolve one provider. Exact captures never consult the probe.
+    for manifest in &accepted {
+        for object in &manifest.objects {
+            let Some((key, path)) = capture_manifest_object_key(manifest, object.id) else {
+                continue;
+            };
+            pinned.refile_split_manifest_alias(
+                key,
+                path,
+                &mut discovered.budget,
+                &KernelSelfMappingProbe,
+            );
+        }
+    }
+
+    discovered.stage_timings.span(
+        crate::timing::StageKind::Merge,
+        "rebuild_aggregate",
+        aggregate_start,
+        crate::attach::monotonic_ns(),
+    );
+    let bind_start = crate::attach::monotonic_ns();
+    // Every scope binds strictly: an uncorroborated decode of a
+    // table-mimicking provider must prove every entry is a function
+    // entry (see `bind_scanned_modules_strict`) instead of planting
+    // uprobes at garbage offsets. Target safety is absolute — owned
+    // run, pid, system, inventory and frame scopes alike.
+    let (mut modules, differed) = bind_scanned_modules_strict(&scan_modules, &mut pinned);
+    discovered.stage_timings.span(
+        crate::timing::StageKind::Bind,
+        "bind_rebuild",
+        bind_start,
+        crate::attach::monotonic_ns(),
+    );
+    attribution::note_all(&differed);
+    counters.object_skips.extend(differed);
+    let proofs_start = crate::attach::monotonic_ns();
+    let mut corroborated =
+        bind_pending_corroboration(pending_outcomes, &modules, &pinned, &mut counters)?;
+    // Pre-arm/scan agreement (R2-D1-1): a pre-armed object the scan also
+    // bound is corroborated — two independent sources describing one
+    // object — with no manifest needed. Recorded only when no manifest
+    // named the object, so outcome labels stay one-per-manifest plus at
+    // most one pre-arm agreement (two operator inputs never manufacture
+    // independent scan corroboration on their own).
+    if let Some(prearm) = discovered.prearm_input.as_ref() {
+        let manifest_objects: BTreeSet<PinnedObjectId> = accepted
+            .iter()
+            .filter_map(|manifest| manifest_module_object(manifest, &pinned))
+            .collect();
+        let scan_objects: BTreeSet<PinnedObjectId> =
+            modules.iter().map(|module| module.object).collect();
+        for input in &prearm.inputs {
+            let Some(id) = pinned.id_for_prearm(input.key, &input.path) else {
+                continue;
+            };
+            if scan_objects.contains(&id) && !manifest_objects.contains(&id) {
+                corroborated.insert(id);
+                counters
+                    .corroboration
+                    .push((BTreeSet::from([id]), "agreed"));
+            }
+        }
+    }
+
+    let mut replacements = BTreeSet::new();
+    for pending in pending_fallbacks {
+        let Some((replacement, proof)) = bind_fallback_proof(&pending.candidate, &modules) else {
+            bail!(
+                "manifest {} object {} lost its exact scanned fallback proof during identity reconciliation",
+                pending.manifest,
+                pending.object
+            );
+        };
+        // The manifest structurally agreed with these scan tables — the proof
+        // verified version, name claims, and exact targets — so they inherit
+        // the manifest's name authority ("or-manifest" authorization). Without
+        // this, the mislabel guard would present the replacement's ordinal
+        // labels as `unknown` and the proof could never complete in the plan.
+        for module in modules.iter_mut().filter(|module| {
+            module.scanned.view == pending.candidate.module_view
+                && module.scanned.key == pending.candidate.module_key
+                && module.scanned.path == pending.candidate.module_path
+        }) {
+            for table in module.scanned.tables.iter_mut() {
+                if proof
+                    .tables
+                    .iter()
+                    .any(|bound| bound.address == table.address)
+                {
+                    table.manifest_supported = true;
+                }
+            }
+        }
+        if !replacements.insert(replacement) {
+            bail!(
+                "more than one stale manifest object maps to the same canonical scanned replacement"
+            );
+        }
+        counters.manifest_fallbacks.push(ManifestFallback {
+            manifest: pending.manifest,
+            object: pending.object,
+            reason: pending.reason,
+            replacement,
+            proof,
+        });
+    }
+    discovered.stage_timings.span(
+        crate::timing::StageKind::Merge,
+        "rebuild_bind_proofs",
+        proofs_start,
+        crate::attach::monotonic_ns(),
+    );
+    let plan_start = crate::attach::monotonic_ns();
+    let manifest_fallbacks = counters.manifest_fallbacks.len();
+    let broad_admit = discovered.broad_admit;
+    let counter_hint = discovered.counter_hint;
+    let admission_scope = discovered.admission_scope();
+    // Host-sized Detailed ceiling, once per capture: the first rebuild
+    // computes it and later rebuilds reuse it, so the plan, the loaded
+    // STATS map and the disclosure cannot disagree mid-capture.
+    if discovered.slot_sizing.is_none() {
+        discovered.slot_sizing =
+            Some(crate::capacity::sizing_for_host().map_err(|error| anyhow!("{error}"))?);
+    }
+    let detailed_slots = discovered
+        .slot_sizing
+        .map(|sizing| sizing.effective_slots)
+        .expect("sized above");
+    let prearm_pieces = resolve_prearm_pieces(discovered.prearm_input.as_ref(), &pinned);
+    let mut plan = build_current_plan(
+        &modules,
+        &accepted,
+        &prearm_pieces,
+        &pinned,
+        &mut counters,
+        &mut discovered
+            .capture_facts
+            .visible_history_mut()
+            .scan_gap_tombstones,
+        &corroborated,
+        identity_mismatches,
+        manifest_fallbacks,
+        broad_admit,
+        admission_scope,
+        counter_hint,
+        detailed_slots,
+    )
+    .inspect_err(|_| counters.report_notes())?;
+    if !discovered.module_only.is_empty() {
+        // The module-only carve, at the rebuild site that owns the
+        // mode: pure-prearm modules do not count as uncorroborated
+        // because no scan ran to corroborate them; terminal proof
+        // filing restores the share of every module that ends
+        // unproven. Every other counted term still counts.
+        counters.uncorroborated = super::module_only::uncorroborated_count_module_only(
+            &plan,
+            identity_mismatches,
+            manifest_fallbacks,
+        );
+    }
+    let binding_losses = discovered
+        .capture_facts
+        .bind_plan_module_ids(&mut plan, &modules, &accepted, &pinned)?;
+    for loss in &binding_losses {
+        let skip = slot_binding_loss_skip(loss);
+        attribution::note(&skip);
+        if !counters.object_skips.contains(&skip) {
+            counters.object_skips.push(skip);
+        }
+    }
+    let allocated = plan.clone();
+    let (_, selection_refusals) = lower_manifest_selection_tables(
+        &mut plan,
+        &allocated,
+        &accepted,
+        &accepted_ordinals,
+        &pinned,
+    );
+    for reason in selection_refusals {
+        counters.object_skips.push(Skipped {
+            subject: "offline interface selection".into(),
+            reason,
+        });
+    }
+    record_object_skips(
+        &mut plan,
+        &counters.object_skips,
+        &mut discovered
+            .capture_facts
+            .visible_history_mut()
+            .scan_gap_tombstones,
+    );
+    if let Some(fallback) = counters
+        .manifest_fallbacks
+        .iter()
+        .find(|fallback| !fallback_proof_in_plan(&fallback.proof, &plan))
+    {
+        bail!(
+            "manifest {} object {} has no complete scanned fallback proof in the final attach plan",
+            fallback.manifest,
+            fallback.object
+        );
+    }
+    if pinned.has_overlay_uncertainty() {
+        discovered.invalidate_causal_timing();
+    }
+    // Freeze each pre-arm watch's declared endpoint set from the
+    // operator-declared keys. Existing watches are never reset.
+    let declared = plan::operator_target_keys(&accepted, &prearm_pieces, &pinned);
+    discovered
+        .prearm
+        .create_watches(&plan.modules, &declared, &pinned);
+    discovered.stage_timings.span(
+        crate::timing::StageKind::Plan,
+        "build_initial_plan",
+        plan_start,
+        crate::attach::monotonic_ns(),
+    );
+    let evidence_start = crate::attach::monotonic_ns();
+    // The initial build predates any learning: no module carries a note.
+    let (discovery, pin_gaps) = discovery_evidence(
+        &plan,
+        &pinned,
+        &counters,
+        &discovered.prearm,
+        &BTreeMap::new(),
+    );
+    for gap in pin_gaps {
+        if let Some(provenance) = gap.provenance {
+            discovered.capture_facts.record_pin_omission(
+                &plan,
+                provenance,
+                &gap.skip,
+                gap.slot_baseline,
+                gap.dropped_slot,
+            );
+        }
+        discovered
+            .capture_facts
+            .visible_history_mut()
+            .losses
+            .entry((gap.skip.subject.clone(), gap.skip.reason.clone()))
+            .or_insert(gap.skip);
+    }
+    discovered.stage_timings.span(
+        crate::timing::StageKind::Projection,
+        "build_initial_evidence",
+        evidence_start,
+        crate::attach::monotonic_ns(),
+    );
+    discovered.plan = plan;
+    discovered.pinned = pinned;
+    discovered.discovery = discovery;
+    discovered.modules = modules;
+    discovered.manifests = accepted;
+    discovered.manifest_ordinals = accepted_ordinals;
+    discovered.counters = counters;
+    discovered.identity_mismatches = identity_mismatches;
+    // Initial discovery bypasses the rebuild: the first tick's full build
+    // re-establishes stability when it commits.
+    discovered.plan_rebuild_stable = false;
+    Ok(())
+}
+
+pub(in crate::discovery::engine) fn manifest_acquisition_label(
+    acquisition: &Acquisition,
+) -> String {
+    match acquisition {
+        Acquisition::Ok => "ok".into(),
+        Acquisition::Absent => "absent".into(),
+        Acquisition::Empty => "empty".into(),
+        Acquisition::Error { detail } => format!("error: {detail}"),
+    }
+}

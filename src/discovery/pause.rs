@@ -9291,6 +9291,152 @@ mod tests {
         }
     }
 
+    /// A failed arm read-back (map read error, not a value) stays a
+    /// lifecycle failure carrying the I/O error, and the terminal removal
+    /// still cannot prove no hook won, so it protectively resumes.
+    #[test]
+    fn arm_readback_error_stays_lifecycle_fatal_with_cleanup_resume() {
+        let mut io = FakeIo::default();
+        io.now.push_front(Ok(5));
+        io.authorization_results = VecDeque::from([Err("readback".into())]);
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+
+        let error = coordinator.arm(&mut io).unwrap_err();
+
+        assert!(error.lifecycle());
+        assert_eq!(error.messages[0], "readback");
+        assert_eq!(
+            io.events.iter().filter(|event| **event == "resume").count(),
+            1
+        );
+    }
+
+    /// An orphan REQUESTED with no active epoch is impossible (no arm issued
+    /// the key it sits under), so servicing it stays a lifecycle failure
+    /// naming the orphan; the terminal cleanup still resumes the doubt.
+    #[test]
+    fn orphan_requested_without_epoch_is_lifecycle_fatal() {
+        let mut io = successful_io(vec![record(10, 0, false)]);
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+
+        let error = coordinator.service(&mut io).unwrap_err();
+
+        assert!(error.lifecycle());
+        assert_eq!(
+            error.messages[0],
+            "REQUESTED authorization existed without an active epoch"
+        );
+        assert_eq!(
+            io.events.iter().filter(|event| **event == "resume").count(),
+            1
+        );
+    }
+
+    /// An unarmed service that reads anything but REQUESTED clears the stop
+    /// belief and refutes the record: with no epoch, no stop can be ours.
+    #[test]
+    fn orphan_non_requested_read_clears_stop_belief() {
+        let mut io = successful_io(vec![record(10, 0, false)]);
+        io.authorization = Some(PAUSE_ARMED);
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+
+        coordinator.service(&mut io).unwrap();
+
+        assert!(!coordinator.may_be_stopped);
+        assert_eq!(coordinator.counters(), PauseCounters::default());
+        assert!(!io.events.contains(&"resume"));
+    }
+
+    /// An unarmed service whose orphan read fails stays a lifecycle failure
+    /// carrying the I/O error.
+    #[test]
+    fn orphan_read_error_is_lifecycle_fatal() {
+        let mut io = successful_io(vec![record(10, 0, false)]);
+        io.authorization_results = VecDeque::from([Err("orphan read".into())]);
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+
+        let error = coordinator.service(&mut io).unwrap_err();
+
+        assert!(error.lifecycle());
+        assert_eq!(error.messages[0], "orphan read");
+    }
+
+    /// Failure observation that finds the key already gone reports the
+    /// absent authorization and resumes nothing: with no key at the
+    /// observation, nothing could hide inside the later removal either.
+    #[test]
+    fn fail_cleanup_observation_absent_reports_without_resume() {
+        let mut io = FakeIo {
+            authorization_results: VecDeque::from([Ok(None)]),
+            ring_losses: VecDeque::from([Ok(1)]),
+            ..FakeIo::default()
+        };
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.arm_for_test();
+
+        let error = coordinator.service(&mut io).unwrap_err();
+
+        assert!(error.lifecycle());
+        assert!(
+            error
+                .to_string()
+                .contains("active pause authorization was absent"),
+            "{error}"
+        );
+        assert!(!io.events.contains(&"resume"));
+        // The failure observation's error routes straight to terminal
+        // cleanup: only the terminal removal runs, never the failed one.
+        assert_eq!(
+            io.events.iter().filter(|event| **event == "remove").count(),
+            1
+        );
+    }
+
+    /// Failure removal that reports an unknown value has no writer that
+    /// produces it, so the cleanup fails naming the unknown state instead
+    /// of recording doubt for it.
+    #[test]
+    fn fail_cleanup_removal_unknown_is_lifecycle_fatal() {
+        let mut io = FakeIo {
+            authorization: Some(999),
+            authorization_results: VecDeque::from([Ok(Some(PAUSE_ARMED))]),
+            ring_losses: VecDeque::from([Ok(1)]),
+            ..FakeIo::default()
+        };
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.arm_for_test();
+
+        let error = coordinator.service(&mut io).unwrap_err();
+
+        assert!(error.lifecycle());
+        assert!(
+            error.to_string().contains("unknown pause authorization state"),
+            "{error}"
+        );
+        assert!(!io.events.contains(&"resume"));
+    }
+
+    /// Failure removal whose delete fails reports the removal error through
+    /// terminal cleanup and resumes nothing: the ARMED observation refuted
+    /// past wins, and the failed delete left nothing unaccounted.
+    #[test]
+    fn fail_cleanup_removal_error_is_lifecycle_fatal_without_resume() {
+        let mut io = FakeIo {
+            authorization: Some(PAUSE_ARMED),
+            ring_losses: VecDeque::from([Ok(1)]),
+            fail_remove: true,
+            ..FakeIo::default()
+        };
+        let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+        coordinator.arm_for_test();
+
+        let error = coordinator.service(&mut io).unwrap_err();
+
+        assert!(error.lifecycle());
+        assert!(error.to_string().contains("remove"), "{error}");
+        assert!(!io.events.contains(&"resume"));
+    }
+
     /// Terminal-twin interleaving: the same hidden win, but the cleanup is
     /// terminal (here via a fatal arm read-back). The terminal removal also
     /// cannot prove no hook won, so it protectively resumes before reporting

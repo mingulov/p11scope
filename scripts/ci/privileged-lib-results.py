@@ -62,9 +62,12 @@ def rust_token_index():
         files, scan_problems = scanner.scan_tree_files(
             base, lambda name: name.endswith(".rs"), scanner.EXCLUDED_SEGMENTS)
         problems.extend(scan_problems)
+        included = set(scanner.included_parts(files))
         for path in files:
+            if path in included:
+                continue  # read inside the file that includes it
             try:
-                stripped = scanner.strip_code(path.read_text(encoding="utf-8"))
+                stripped = scanner.strip_code(scanner.join_parts(path)[0])
             except (OSError, UnicodeDecodeError) as exc:
                 problems.append(f"cannot read Rust source {path.relative_to(ROOT).as_posix()}: {exc}")
                 continue

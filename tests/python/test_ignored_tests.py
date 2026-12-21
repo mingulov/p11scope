@@ -787,6 +787,43 @@ class IgnoredTestsTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("a::t_new has no inventory entry", result.stdout)
 
+    def cut_into_parts(self, lose=(), extra=None):
+        """The checker's result for src/a.rs cut into parts."""
+        sources = dict(SOURCES)
+        lines = sources["src/a.rs"].splitlines(keepends=True)
+        middle = lines.index("#[test]\n")
+        sources["src/a.rs"] = (
+            "".join(lines[:middle]) + 'include!("a/part_001.rs");\n')
+        sources["src/a/part_001.rs"] = "".join(lines[middle:])
+        for rel in lose:
+            del sources[rel]
+        sources.update(extra or {})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_fixture(root, sources, ENTRIES, REGISTERED, ["m::t_wide"])
+            return run_checker(root)
+
+    def test_a_file_cut_into_parts_keeps_its_entries(self):
+        result = self.cut_into_parts()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_missing_part_fails(self):
+        result = self.cut_into_parts(lose=["src/a/part_001.rs"])
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("missing include! part", result.stdout)
+
+    def test_a_part_nothing_includes_is_still_scanned(self):
+        result = self.cut_into_parts(extra={
+            "src/a/part_002.rs": '#[test]\n#[ignore = "x"]\nfn t_stray() {}\n'})
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("t_stray has no inventory entry", result.stdout)
+
+    def test_a_part_included_from_two_files_fails(self):
+        result = self.cut_into_parts(extra={
+            "src/other.rs": 'include!("a/part_001.rs");\n'})
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("included by both", result.stdout)
+
     def test_a_removed_inventory_entry_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2076,7 +2113,7 @@ class IgnoredTestsTests(unittest.TestCase):
                          result.stdout + result.stderr)
         # The fake models a default build: exactly one load-gate
         # alternative, so the default section shows 311 + 1.
-        self.assertIn("default (312)", result.stdout)
+        self.assertIn("default (313)", result.stdout)
         self.assertIn("btrfs (18, --include-btrfs only)", result.stdout)
         self.assertIn("overlay (14, --include-overlay only)", result.stdout)
         self.assertIn("expected-failures (3, --include-expected-failures "
@@ -2084,7 +2121,7 @@ class IgnoredTestsTests(unittest.TestCase):
         self.assertIn(BTRFS_EXPECTED[0], result.stdout)
         self.assertIn(OVERLAY_EXPECTED[0], result.stdout)
         self.assertIn(XFAIL_EXPECTED[0] + " :: ", result.stdout)
-        self.assertIn("verify: curation matches the binary (386 tests)",
+        self.assertIn("verify: curation matches the binary (387 tests)",
                       result.stdout)
 
     def test_real_tree_skip_entries_carry_until(self):
@@ -2405,7 +2442,7 @@ class IgnoredTestsTests(unittest.TestCase):
         result = run_checker(ROOT)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for pin in (
-            "DEFAULT_TESTS=311",
+            "DEFAULT_TESTS=312",
             "ALTERNATIVE_TESTS=2",
             "LONG_TESTS=18",
             "BTRFS_TESTS=18",
@@ -2816,10 +2853,12 @@ class Full512CurationTests(unittest.TestCase):
         # src file with a wide cfg must keep ignored tests away from
         # it, so a new wide-gated test outside the scan fails here.
         offenders = []
-        for path in sorted((ROOT / "src").rglob("*.rs")):
-            if path == PRIVILEGED_TESTS_RS:
+        files = sorted((ROOT / "src").rglob("*.rs"))
+        included = CHECKER_MOD["included_parts"](files)
+        for path in files:
+            if path == PRIVILEGED_TESTS_RS or path in included:
                 continue
-            lines = path.read_text(encoding="utf-8").splitlines()
+            lines = CHECKER_MOD["join_parts"](path)[0].splitlines()
             for number, line in enumerate(lines):
                 if "wide-detailed-2112" not in line or "cfg" not in line:
                     continue
@@ -2848,7 +2887,7 @@ class Full512CurationTests(unittest.TestCase):
         # DEFAULT 311 minus the 17 wide members, plus the one load-gate
         # alternative a real binary carries; LONG 18 minus the 4 wide
         # members.
-        self.assertIn("default (295)", result.stdout)
+        self.assertIn("default (296)", result.stdout)
         self.assertIn("long (14, --include-long only)", result.stdout)
         for name in WIDE_ONLY_EXPECTED:
             self.assertNotIn(name, result.stdout)

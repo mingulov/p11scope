@@ -48,6 +48,12 @@ compares them both ways against tests/ignored-tests.json:
   test); its curation is the typed known-failing row, so the
   lane-marker rules do not apply to it.
 
+A test file cut into `include!("<dir>/part_NNN.rs");` parts is scanned as
+the uncut file: a part's text stands in place of its `include!` line, and
+its sites belong to the including file, so cutting a file again moves no
+inventory entry. A missing part fails, and so does a part included from
+two places; a part nothing includes is scanned as a file of its own.
+
 Every run prints the exact size of each curation list, so the relation
 between the privileged selection and the inventory stays explicit.
 
@@ -152,6 +158,8 @@ MOD_RE = re.compile(
 IGNORE_RE = re.compile(r"#\s*\[\s*ignore\b")
 FN_RE = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*|\$name)\b")
 MACRO_DEF_RE = re.compile(r"macro_rules!\s*([A-Za-z_][A-Za-z0-9_]*)\s*\{")
+PART_RE = re.compile(
+    r'^[ \t]*include!\("([^"\n]+/part_[0-9]+\.rs)"\);[ \t]*(?:\n|\Z)', re.M)
 PATH_ATTR_RE = re.compile(r'path\s*=\s*"([^"]+)"')
 
 
@@ -247,6 +255,40 @@ def decode_rust_str(raw):
             out.append(raw[i])
             i += 1
     return "".join(out)
+
+
+def join_parts(path):
+    """(text, parts): the file with its generated parts put back in place.
+
+    Raises like `read_text` for an unreadable file or part.
+    """
+    text = path.read_text(encoding="utf-8")
+    parts = []
+
+    def body(match):
+        part = path.parent / match.group(1)
+        try:
+            joined, nested = join_parts(part)
+        except FileNotFoundError as exc:
+            raise OSError(f"missing include! part {part}") from exc
+        parts.append(part)
+        parts.extend(nested)
+        return joined if joined.endswith("\n") else joined + "\n"
+
+    return PART_RE.sub(body, text), parts
+
+
+def included_parts(files):
+    """{part: [files including it]} over `files`; unreadable files add none."""
+    included = {}
+    for path in files:
+        try:
+            parts = join_parts(path)[1]
+        except (OSError, UnicodeDecodeError):
+            continue  # whoever scans the file reports it
+        for part in parts:
+            included.setdefault(part, []).append(path)
+    return included
 
 
 def scan_dir_files(directory, predicate):
@@ -374,7 +416,7 @@ def build_filemap(root):
         if path in filemap:
             return
         try:
-            text = path.read_text(encoding="utf-8")
+            text, _ = join_parts(path)
         except FileNotFoundError:
             return
         except (OSError, UnicodeDecodeError) as exc:
@@ -521,7 +563,7 @@ def scan_file(path, filemap):
     errors, never silent skips.
     """
     try:
-        text = path.read_text(encoding="utf-8")
+        text, _ = join_parts(path)
     except (OSError, UnicodeDecodeError) as exc:
         return [], [f"cannot read source: {exc}"]
     stripped = strip_code(text)
@@ -558,7 +600,14 @@ def scan_sources(root):
     found, errors = {}, list(map_problems)
     files, list_problems = rust_files(root)
     errors.extend(list_problems)
+    included = included_parts(files)
+    for part, owners in sorted(included.items()):
+        if len(owners) > 1:
+            errors.append(f"{part.relative_to(root)}: included by both "
+                          + " and ".join(str(owner.relative_to(root)) for owner in owners))
     for path in files:
+        if path in included:
+            continue
         sites, file_errors = scan_file(path, filemap)
         for message in file_errors:
             errors.append(f"{path.relative_to(root)}: {message}")
@@ -726,7 +775,7 @@ def macro_expansions(path, macro):
     expansion list.
     """
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        text, _ = join_parts(Path(path))
     except (OSError, UnicodeDecodeError) as exc:
         return [], f"cannot read macro source {path}: {exc}"
     stripped = strip_code(text)

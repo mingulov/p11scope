@@ -759,31 +759,31 @@
       "cell": "privileged"
     },
     {
-      "file": "src/attach/object_stop.rs",
+      "file": "src/attach/object_stop/tests.rs",
       "path": "attach::object_stop::tests::object_stop_refuses_real_unproven_q_without_mutation",
       "reason": "privileged: actual STOP_GATE no-Q and admitted-body refusal controls",
       "cell": "privileged"
     },
     {
-      "file": "src/attach/object_stop.rs",
+      "file": "src/attach/object_stop/tests.rs",
       "path": "attach::object_stop::tests::object_stop_reports_real_scrub_failure",
       "reason": "privileged: frozen real OBJECT_START must not produce false scrub success",
       "cell": "privileged"
     },
     {
-      "file": "src/attach/object_stop.rs",
+      "file": "src/attach/object_stop/tests.rs",
       "path": "attach::object_stop::tests::object_stop_scrubs_real_retained_map_after_q",
       "reason": "privileged: creates actual native BPF map definitions and retains map FDs",
       "cell": "privileged"
     },
     {
-      "file": "src/attach/object_stop.rs",
+      "file": "src/attach/object_stop/tests.rs",
       "path": "attach::object_stop::tests::evidence_stop_scrubs_real_stash_after_q",
       "reason": "privileged: creates an actual EVIDENCE_START map and retains map FDs",
       "cell": "privileged"
     },
     {
-      "file": "src/caps.rs",
+      "file": "src/caps/tests.rs",
       "path": "caps::tests::privileged_cap_read_and_drop_match_host_truth",
       "reason": "privileged: cap read/drop pinned to host truth as root (needs starting capabilities)",
       "cell": "privileged"
@@ -983,7 +983,7 @@
       "cell": "privileged"
     },
     {
-      "file": "src/discovery/identity.rs",
+      "file": "src/discovery/identity/tests.rs",
       "path": "discovery::identity::tests::map_files_name_timing_per_thousand",
       "reason": "manual: indicative map_files-name timing loop, no pass/fail bar; run by hand single-threaded",
       "cell": "performance",
@@ -993,7 +993,7 @@
       }
     },
     {
-      "file": "src/discovery/identity.rs",
+      "file": "src/discovery/identity/tests.rs",
       "path": "discovery::identity::tests::count_manifest_actual_full_copy_and_tail_fit_the_cached_read_allowance",
       "reason": "private count-manifest cache helper; invoked by count_manifest_full_and_tail_share_the_scan_inspection_cache",
       "cell": "helper",
@@ -1021,49 +1021,49 @@
       "cell": "privileged"
     },
     {
-      "file": "src/discovery/pause.rs",
+      "file": "src/discovery/pause/tests.rs",
       "path": "discovery::pause::tests::privileged_pause_auto_env_wrapper_matches_direct_count_lp64",
       "reason": "privileged: run --pause auto through env with a SoftHSM workload (root, BPF, SoftHSM, pkcs11-tool)",
       "cell": "privileged"
     },
     {
-      "file": "src/discovery/pause.rs",
+      "file": "src/discovery/pause/tests.rs",
       "path": "discovery::pause::tests::privileged_pause_auto_shexec_wrapper_matches_direct_count_lp64",
       "reason": "privileged: run --pause auto through sh -c exec with a SoftHSM workload (root, BPF, SoftHSM, pkcs11-tool)",
       "cell": "privileged"
     },
     {
-      "file": "src/discovery/pause.rs",
+      "file": "src/discovery/pause/tests.rs",
       "path": "discovery::pause::tests::privileged_pause_auto_shfork_wrapper_reports_honest_gap_lp64",
       "reason": "privileged: run --pause auto through a forking sh wrapper with a SoftHSM workload (root, BPF, SoftHSM, pkcs11-tool)",
       "cell": "privileged"
     },
     {
-      "file": "src/discovery/pause.rs",
+      "file": "src/discovery/pause/tests.rs",
       "path": "discovery::pause::tests::privileged_pause_never_env_wrapper_publishes_neutral_lattice_lp64",
       "reason": "privileged: run --pause never through env with a SoftHSM workload (root, BPF, SoftHSM, pkcs11-tool)",
       "cell": "privileged"
     },
     {
-      "file": "src/discovery/pause.rs",
+      "file": "src/discovery/pause/tests.rs",
       "path": "discovery::pause::tests::privileged_pause_default_flags_count_fast_child_exact_lp64",
       "reason": "privileged: run with default flags counts a fast SoftHSM child exactly (root, BPF, SoftHSM, pkcs11-tool)",
       "cell": "privileged"
     },
     {
-      "file": "src/discovery/pause.rs",
+      "file": "src/discovery/pause/tests.rs",
       "path": "discovery::pause::tests::privileged_pause_sigint_during_hold_still_writes_report_lp64",
       "reason": "privileged: SIGINT during a held auto pause still writes the run report (root, BPF, SoftHSM)",
       "cell": "privileged"
     },
     {
-      "file": "src/discovery/pause.rs",
+      "file": "src/discovery/pause/tests.rs",
       "path": "discovery::pause::tests::privileged_pause_auto_preloaded_exec_matches_direct_count_lp64",
       "reason": "privileged: run --pause auto through a preload-then-exec wrapper with a SoftHSM workload (root, BPF, SoftHSM, pkcs11-tool)",
       "cell": "privileged"
     },
     {
-      "file": "src/discovery/unbound_exe.rs",
+      "file": "src/discovery/unbound_exe/tests.rs",
       "path": "discovery::unbound_exe::tests::privileged_shortlived_tool_run_names_its_executable",
       "reason": "privileged: one pkcs11-tool run under inventory --system names its executable (root, BPF, SoftHSM, pkcs11-tool)",
       "cell": "privileged"
@@ -1123,7 +1123,7 @@
       "cell": "privileged"
     },
     {
-      "file": "src/discovery/unbound_exe.rs",
+      "file": "src/discovery/unbound_exe/tests.rs",
       "path": "discovery::unbound_exe::tests::privileged_btrfs_subvolume_collision_resolves_ambiguous",
       "reason": "privileged: btrfs subvolume twins resolve ambiguous (root, btrfs TMPDIR)",
       "cell": "privileged"
@@ -1199,13 +1199,13 @@
       "cell": "privileged"
     },
     {
-      "file": "src/discovery/identity.rs",
+      "file": "src/discovery/identity/tests.rs",
       "path": "discovery::identity::tests::privileged_jailed_view_pins_through_map_files_without_poisoning_its_group",
       "reason": "root: self-chrooting pin child in a fresh mount namespace",
       "cell": "privileged"
     },
     {
-      "file": "src/discovery/identity.rs",
+      "file": "src/discovery/identity/tests.rs",
       "path": "discovery::identity::tests::privileged_clone_mount_tmpfs_file_keeps_unique_inodes",
       "reason": "privileged: clone-mount tmpfs uniqueness resolves through the same superblock (root, mount, unshare)",
       "cell": "privileged"
@@ -1392,7 +1392,7 @@
       "cell": "privileged"
     },
     {
-      "file": "src/uretprobe_hazard.rs",
+      "file": "src/uretprobe_hazard/tests.rs",
       "path": "uretprobe_hazard::tests::privileged_post_setup_shed_rekeys_the_retained_approval_as_root",
       "reason": "privileged: post-setup shed re-keys the retained approval as root (needs a real shed)",
       "cell": "privileged"
@@ -1405,19 +1405,19 @@
       "until": "0.9.0"
     },
     {
-      "file": "src/inspect_system.rs",
+      "file": "src/inspect_system/privileged_tests.rs",
       "path": "inspect_system::privileged_tests::privileged_identity_515_denial_is_disclosed",
       "reason": "privileged: real kernel BTF identity-denial disclosure; lane-classified",
       "cell": "privileged"
     },
     {
-      "file": "src/inspect_system.rs",
+      "file": "src/inspect_system/tests.rs",
       "path": "inspect_system::tests::probe_dir_created_dir_exec_maps",
       "reason": "privileged: created probe dir exec-maps",
       "cell": "privileged"
     },
     {
-      "file": "src/inspect_system.rs",
+      "file": "src/inspect_system/tests.rs",
       "path": "inspect_system::tests::probe_dir_falls_back_when_temp_is_noexec",
       "reason": "privileged: probe dir falls back when temp is noexec",
       "cell": "privileged"
@@ -1651,25 +1651,25 @@
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_bank_session_boundary_511_512_counts_growth_lp64",
       "reason": "requires prebuilt LP64 growth fixtures, selected format2 object, and authorized 513-endpoint native attachment",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_bank_session_boundary_511_512_counts_growth_multi_lp64",
       "reason": "requires prebuilt LP64 growth fixtures, selected format2 object, proven kernel Multi PID filtering, and authorized 513-endpoint native Multi attachment",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_bank_session_old_return_survives_append_lp64",
       "reason": "requires explicitly prebuilt LP64 counter-banks fixtures and authorized native attach",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_bank_session_useful_8192_counts_growth_lp64",
       "reason": "requires prebuilt LP64 growth fixtures and separate FD/memory/native admission for 8192 distinct endpoints after the boundary pilot",
       "cell": "privileged"
@@ -1687,43 +1687,43 @@
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_engine_stages_first_512_counts_multi_lp64",
       "reason": "requires prebuilt LP64 growth fixtures, proven kernel Multi PID filtering, and authorized Engine-driven first-512 native Multi staging",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_engine_growth_over_ceiling_refuses_atomically_lp64",
       "reason": "requires prebuilt LP64 growth fixtures and authorized Engine-driven growth to 8192 plus an atomic over-ceiling refusal",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_start_raises_nofile_from_soft_1024_lp64",
       "reason": "requires prebuilt LP64 growth fixtures, a high hard RLIMIT_NOFILE, and authorized Engine-driven Multi staging from a soft-1024 start",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_start_without_raise_refuses_fd_exhausted_from_soft_1024_lp64",
       "reason": "requires prebuilt LP64 growth fixtures, a high hard RLIMIT_NOFILE, and authorized native BPF for the bypassed-preparation FD-exhaustion twin",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_collection_reads_live_and_terminal_lp64",
       "reason": "requires prebuilt LP64 growth fixtures and authorized Engine-driven Multi staging for live and terminal collection",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_reader_native_maps_match_all_modes",
       "reason": "requires an explicitly granted native map-only BPF lane; no attach/program load",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_reader_requires_exact_maps_and_health",
       "reason": "requires an explicitly granted native map-only BPF lane; no attach/program load",
       "cell": "privileged"
@@ -1735,122 +1735,122 @@
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_bank_session_timing_old_return_survives_append_lp64",
       "reason": "requires explicitly prebuilt LP64 counter-banks fixtures, validated timestamps and latency format2 objects, and authorized native attach; runs a counts-null twin first",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_bank_session_boundary_511_512_timestamps_growth_lp64",
       "reason": "requires prebuilt LP64 growth fixtures, validated timestamps format2 object, functional kernel Multi attachment, and authorized native Multi staging",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_bank_session_boundary_511_512_latency_growth_lp64",
       "reason": "requires prebuilt LP64 growth fixtures, validated latency format2 object, functional kernel Multi attachment, and authorized native Multi staging",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_bank_session_useful_8192_timestamps_growth_multi_lp64",
       "reason": "requires prebuilt LP64 growth fixtures, validated timestamps format2 object, proven kernel Multi PID filtering, and separate FD/memory/native admission for 8192 distinct endpoints after the boundary pilot",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_bank_session_useful_8192_latency_growth_multi_lp64",
       "reason": "requires prebuilt LP64 growth fixtures, validated latency format2 object, proven kernel Multi PID filtering, and separate FD/memory/native admission for 8192 distinct endpoints after the boundary pilot",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_bank_session_verifier_complexity_refuses_clean_lp64",
       "reason": "historical/private opt-in control outside current live-positive qualification: 6.1 E2BIG lane; proves the verifier-budget refusal maps before lifecycle without activating; re-deferred to 0.9.0: 6.1 verifier-budget lane in CI",
       "cell": "privileged",
       "until": "0.9.0"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_bank_session_useful_8192_counts_growth_multi_lp64",
       "reason": "requires prebuilt LP64 growth fixtures, selected format2 object, and separate FD/memory/native admission for 8192 distinct endpoints after the qualified Multi513 pilot",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_engine_growth_cgroup_counts_multi_lp64",
       "reason": "requires LP64 counter-bank-growth fixtures, a cgroup v2 hierarchy, and authorized native Multi staging as root: Engine-driven cgroup growth to 8192, then an atomic over-ceiling refusal",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_engine_growth_system_counts_multi_lp64",
       "reason": "requires LP64 counter-bank-growth fixtures and authorized native Multi staging as root: Engine-driven system growth to 8192, then an atomic over-ceiling refusal",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_singles_stop_prints_detach_estimate_lp64",
       "reason": "requires LP64 counter-bank-growth fixtures and authorized native Singles staging as root: Engine-driven Singles growth to 8192, then a stop that prints the one-at-a-time detach estimate",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_multi_stop_prints_no_detach_estimate_lp64",
       "reason": "requires LP64 counter-bank-growth fixtures and authorized native Multi staging as root: Engine-driven Multi stop prints no one-at-a-time detach estimate",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_singles_stop_second_signal_abandons_lp64",
       "reason": "requires LP64 counter-bank-growth fixtures and authorized native Singles staging as root: a second stop signal abandons a Singles counter detach promptly with the typed interruption",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_engine_growth_timestamps_multi_lp64",
       "reason": "requires LP64 counter-bank-growth fixtures and authorized native Multi staging as root: Engine-driven timestamps growth to 8192, then an atomic over-ceiling refusal",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_engine_growth_latency_multi_lp64",
       "reason": "requires LP64 counter-bank-growth fixtures and authorized native Multi staging as root: Engine-driven latency growth to 8192, then an atomic over-ceiling refusal",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_cli_profile_counts_matches_workload_ledger_lp64",
       "reason": "requires cc-built owned LP64 growth fixtures and authorized native Multi staging as root: profile --counter-mode counts to -o JSON with exact workload-ledger numbers",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_cli_profile_timestamps_matches_workload_ledger_lp64",
       "reason": "requires prebuilt LP64 growth fixtures and authorized native Multi staging as root: profile --counter-mode timestamps to -o JSON with exact workload-ledger numbers",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_cli_profile_latency_matches_workload_ledger_lp64",
       "reason": "requires prebuilt LP64 growth fixtures and authorized native Multi staging as root: profile --counter-mode latency to -o JSON with exact workload-ledger numbers",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::counter_cli_run_counts_with_owned_child_lp64",
       "reason": "requires authorized native Multi staging as root: run --counter-mode counts with an owned child to -o JSON",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::selected_detail_cli_profile_counts_resolves_live_plan_and_conserves_aggregate_lp64",
       "reason": "requires cc-built owned LP64 growth fixtures and authorized native Multi staging as root: K0 profile --select-endpoint counts to -o JSON with live-plan resolution, exact workload-ledger aggregate and explicit zero-call detail",
       "cell": "privileged"
     },
     {
-      "file": "src/metrics/counter_reader.rs",
+      "file": "src/metrics/counter_reader/tests.rs",
       "path": "metrics::counter_reader::tests::selected_detail_system_scope_refuses_live_plan_lp64",
       "reason": "requires prebuilt LP64 growth fixtures as root: 6.15 selection stage against the live plan refuses system scope by name",
       "cell": "privileged"
@@ -1892,7 +1892,7 @@
       "cell": "privileged"
     },
     {
-      "file": "src/process.rs",
+      "file": "src/process/tests.rs",
       "path": "process::tests::pidfd_denial::pidfd_denial_helper",
       "reason": "private seccomp helper; invoked by real_pidfd_denial_preserves_proc_identity_without_signal_authority",
       "cell": "helper",
@@ -2011,98 +2011,98 @@
     },
     {
       "cell": "privileged",
-      "file": "src/attach/image_bank_proof.rs",
+      "file": "src/attach/image_bank_proof/tests.rs",
       "path": "attach::image_bank_proof::tests::privileged_image_bank_verifier_stats",
       "reason": "image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) and root BPF lane; N1-N4 verifier/object cells; re-deferred to 0.9.0: image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) hand-run on a root BPF lane; not a campaign cell",
       "until": "0.9.0"
     },
     {
       "cell": "privileged",
-      "file": "src/attach/image_bank_proof.rs",
+      "file": "src/attach/image_bank_proof/tests.rs",
       "path": "attach::image_bank_proof::tests::privileged_image_bank_exhaustion_262144_then_quota",
       "reason": "image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) and root BPF lane; N6 exhaustion and N16 saturation cells; re-deferred to 0.9.0: image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) hand-run on a root BPF lane; not a campaign cell",
       "until": "0.9.0"
     },
     {
       "cell": "privileged",
-      "file": "src/attach/image_bank_proof.rs",
+      "file": "src/attach/image_bank_proof/tests.rs",
       "path": "attach::image_bank_proof::tests::privileged_image_bank_cut_262145th_leader_in_b",
       "reason": "image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) and root BPF lane; N7 cut cell with 262,145 leaders; re-deferred to 0.9.0: image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) hand-run on a root BPF lane; not a campaign cell",
       "until": "0.9.0"
     },
     {
       "cell": "privileged",
-      "file": "src/attach/image_bank_proof.rs",
+      "file": "src/attach/image_bank_proof/tests.rs",
       "path": "attach::image_bank_proof::tests::privileged_image_bank_concurrent_cut_counts_once",
       "reason": "image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) and root BPF lane; N8 concurrent cut counting cell; re-deferred to 0.9.0: image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) hand-run on a root BPF lane; not a campaign cell",
       "until": "0.9.0"
     },
     {
       "cell": "privileged",
-      "file": "src/attach/image_bank_proof.rs",
+      "file": "src/attach/image_bank_proof/tests.rs",
       "path": "attach::image_bank_proof::tests::privileged_image_bank_held_return_across_cut",
       "reason": "image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) and root BPF lane; N9 held-return-across-cut cell; re-deferred to 0.9.0: image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) hand-run on a root BPF lane; not a campaign cell",
       "until": "0.9.0"
     },
     {
       "cell": "privileged",
-      "file": "src/attach/image_bank_proof.rs",
+      "file": "src/attach/image_bank_proof/tests.rs",
       "path": "attach::image_bank_proof::tests::privileged_image_bank_late_incarnation_refused",
       "reason": "image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) and root BPF lane; N10 late-incarnation refusal cell; re-deferred to 0.9.0: image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) hand-run on a root BPF lane; not a campaign cell",
       "until": "0.9.0"
     },
     {
       "cell": "privileged",
-      "file": "src/attach/image_bank_proof.rs",
+      "file": "src/attach/image_bank_proof/tests.rs",
       "path": "attach::image_bank_proof::tests::privileged_image_bank_failure_modes_refuse_and_balance",
       "reason": "image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) and root BPF lane; N11 failure-modes cell; re-deferred to 0.9.0: image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) hand-run on a root BPF lane; not a campaign cell",
       "until": "0.9.0"
     },
     {
       "cell": "privileged",
-      "file": "src/attach/image_bank_proof.rs",
+      "file": "src/attach/image_bank_proof/tests.rs",
       "path": "attach::image_bank_proof::tests::privileged_image_bank_fork_burn_sentinel",
       "reason": "image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) and root BPF lane; N12 fork-burn and N4 memlock cells; re-deferred to 0.9.0: image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) hand-run on a root BPF lane; not a campaign cell",
       "until": "0.9.0"
     },
     {
       "cell": "privileged",
-      "file": "src/attach/image_bank_proof.rs",
+      "file": "src/attach/image_bank_proof/tests.rs",
       "path": "attach::image_bank_proof::tests::privileged_image_bank_second_rollover",
       "reason": "image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) and root BPF lane; N11 second-rollover cell; re-deferred to 0.9.0: image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) hand-run on a root BPF lane; not a campaign cell",
       "until": "0.9.0"
     },
     {
       "cell": "privileged",
-      "file": "src/attach/image_bank_proof.rs",
+      "file": "src/attach/image_bank_proof/tests.rs",
       "path": "attach::image_bank_proof::tests::privileged_image_bank_omitted_route_refuses",
       "reason": "image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) and root BPF lane; N13 omitted-route cell; re-deferred to 0.9.0: image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) hand-run on a root BPF lane; not a campaign cell",
       "until": "0.9.0"
     },
     {
       "cell": "privileged",
-      "file": "src/attach/image_bank_proof.rs",
+      "file": "src/attach/image_bank_proof/tests.rs",
       "path": "attach::image_bank_proof::tests::privileged_image_bank_exec_query_span_cut",
       "reason": "image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) and root BPF lane; N14 exec/query-span cell; re-deferred to 0.9.0: image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) hand-run on a root BPF lane; not a campaign cell",
       "until": "0.9.0"
     },
     {
       "cell": "privileged",
-      "file": "src/attach/image_bank_proof.rs",
+      "file": "src/attach/image_bank_proof/tests.rs",
       "path": "attach::image_bank_proof::tests::privileged_image_bank_attach_cookie_through_dispatcher",
       "reason": "image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) and root BPF lane; N15 attach-cookie cell; re-deferred to 0.9.0: image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) hand-run on a root BPF lane; not a campaign cell",
       "until": "0.9.0"
     },
     {
       "cell": "privileged",
-      "file": "src/attach/image_bank_proof.rs",
+      "file": "src/attach/image_bank_proof/tests.rs",
       "path": "attach::image_bank_proof::tests::privileged_image_bank_inflight_cut_counts_once",
       "reason": "image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) and root BPF lane; N8 in-flight cut counting cell (flip while calling); re-deferred to 0.9.0: image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) hand-run on a root BPF lane; not a campaign cell",
       "until": "0.9.0"
     },
     {
       "cell": "performance",
-      "file": "src/attach/image_bank_proof.rs",
+      "file": "src/attach/image_bank_proof/tests.rs",
       "path": "attach::image_bank_proof::tests::privileged_image_bank_per_call_overhead",
       "reason": "image-bank-proof build (P11SCOPE_IMAGE_BANK_PROOF=1) and root BPF lane on a quiet host (E4); N5 per-call overhead cell; re-deferred to 0.9.0: needs E3 acceptance with matched P11_BANK_N5_PRODUCTION_NS_* inputs (UNQUALIFIED without)",
       "until": "0.9.0"
@@ -2258,31 +2258,31 @@
       "cell": "privileged"
     },
     {
-      "file": "src/attach/prearm_witness.rs",
+      "file": "src/attach/prearm_witness/tests.rs",
       "path": "attach::prearm_witness::tests::privileged_prearm_witness_loads_and_attaches",
       "reason": "privileged: loads the witness object on the host kernel",
       "cell": "privileged"
     },
     {
-      "file": "src/attach/prearm_witness.rs",
+      "file": "src/attach/prearm_witness/tests.rs",
       "path": "attach::prearm_witness::tests::privileged_cgroup_id_matches_kernfs_id",
       "reason": "privileged: cgroup id matches kernfs id via witness walk",
       "cell": "privileged"
     },
     {
-      "file": "src/attach/prearm_witness.rs",
+      "file": "src/attach/prearm_witness/tests.rs",
       "path": "attach::prearm_witness::tests::privileged_start_activates_on_host",
       "reason": "privileged: live witness start on the host",
       "cell": "privileged"
     },
     {
-      "file": "src/attach/prearm_witness.rs",
+      "file": "src/attach/prearm_witness/tests.rs",
       "path": "attach::prearm_witness::tests::privileged_finalize_clears_clean_start",
       "reason": "privileged: live witness finalize on the host",
       "cell": "privileged"
     },
     {
-      "file": "src/attach/prearm_witness.rs",
+      "file": "src/attach/prearm_witness/tests.rs",
       "path": "attach::prearm_witness::tests::privileged_finalize_settles_under_churn",
       "reason": "privileged: witness quiesce under maps churn",
       "cell": "privileged"
@@ -2376,7 +2376,7 @@
       "cell": "privileged"
     },
     {
-      "file": "src/output.rs",
+      "file": "src/output/tests.rs",
       "path": "output::tests::privileged_sudo_output_reports_are_owned_by_the_invoker",
       "reason": "privileged: sudo -o ownership cell (root via sudo; invoker-owned reports in an invoker-owned dir, root-owned elsewhere)",
       "cell": "privileged"
@@ -2425,13 +2425,13 @@
       "cell": "privileged"
     },
     {
-      "file": "src/scope.rs",
+      "file": "src/scope/tests.rs",
       "path": "scope::tests::privileged_run_cgroup_place_moves_a_real_child",
       "reason": "privileged: moves a real child into a real run cgroup; run as root with --ignored --test-threads=1",
       "cell": "privileged"
     },
     {
-      "file": "src/scope.rs",
+      "file": "src/scope/tests.rs",
       "path": "scope::tests::privileged_run_cgroup_create_under_observer_stays_nested",
       "reason": "privileged: creates a run cgroup under the observer cgroup; run as root with --ignored --test-threads=1",
       "cell": "privileged"
@@ -2563,7 +2563,7 @@
       "cell": "privileged"
     },
     {
-      "file": "src/discovery/identity.rs",
+      "file": "src/discovery/identity/tests.rs",
       "path": "discovery::identity::tests::btrfs_live_two_subvolumes_merge_per_file",
       "reason": "privileged: btrfs two-subvolume merge lock, staged by the btrfs campaign (root, loop-mounted btrfs)",
       "cell": "privileged"

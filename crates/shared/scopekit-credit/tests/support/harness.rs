@@ -633,7 +633,7 @@ pub fn rows_admit_t(budget: &mut usize, total: u64) -> (bool, u64, u64) {
     (true, examined, admitted)
 }
 
-// --- D17: UnboundedProbeBudget (manifest `crates/manifest/src/identity.rs:1219-1236`) ------------------
+// --- D17: UnboundedProbeBudget (`crates/shared/scopekit-credit/src/probe.rs:34-50`) ------------------
 /// Transcribed verdicts: never expires, always spends.
 pub struct UnboundedT;
 

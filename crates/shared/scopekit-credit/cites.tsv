@@ -337,13 +337,12 @@ CALLERS.md	112	:1393-1401	5	0	lo	fn metered_pid_generation
 CALLERS.md	112	:1393-1401	5	0	hi	Err(_) => match metered_io::pid_absent(pid, admit)? {
 CALLERS.md	112	:2087	6	0	lo	poll_ready_once
 CALLERS.md	113	src/discovery/scan_pass.rs:1351	1	0	lo	fn admit_resume_syscall
-CALLERS.md	115	crates/manifest/src/identity.rs:1203	1	0	lo	trait ProbeBudget
-CALLERS.md	115	:1219	1	0	lo	struct UnboundedProbeBudget
+CALLERS.md	115	crates/shared/scopekit-credit/src/probe.rs:19	1	0	lo	trait ProbeBudget
+CALLERS.md	115	:34	1	0	lo	struct UnboundedProbeBudget
+CALLERS.md	115	crates/manifest/src/identity.rs:1120	1	0	lo	pub use scopekit_heldfile::{ProbeBudget, UnboundedProbeBudget};
 CALLERS.md	115	identity/file_proofs_identity.rs:318	1	0	lo	struct BudgetAdapter
 CALLERS.md	115	crates/manifest/src/identity/tests.rs:298	1	0	lo	struct CountingBudget
 CALLERS.md	115	crates/manifest/src/identity/tests.rs:322	2	0	lo	struct RefusingBudget
-CALLERS.md	115	crates/manifest/src/identity.rs:1203-1236	2	0	lo	trait ProbeBudget
-CALLERS.md	115	crates/manifest/src/identity.rs:1203-1236	2	0	hi	}
 CALLERS.md	125	caller_registry.rs:278-287	1	0	lo	struct CallerRegistry
 CALLERS.md	125	caller_registry.rs:278-287	1	0	hi	edges: BTreeMap<(CallerId, ModuleId), EdgeRecord>,
 CALLERS.md	125	instance_input/instance_state.rs:161	1	0	lo	struct StagedDisposalCursor
@@ -577,8 +576,8 @@ tests/support/harness.rs	584	metered_io.rs:307-362	1	0	lo	fn find_line
 tests/support/harness.rs	584	metered_io.rs:307-362	1	0	hi	}
 tests/support/harness.rs	590	:350-353	1	0	lo	rows += 1
 tests/support/harness.rs	590	:350-353	1	0	hi	}
-tests/support/harness.rs	636	crates/manifest/src/identity.rs:1219-1236	1	0	lo	pub struct UnboundedProbeBudget
-tests/support/harness.rs	636	crates/manifest/src/identity.rs:1219-1236	1	0	hi	}
+tests/support/harness.rs	636	crates/shared/scopekit-credit/src/probe.rs:34-50	1	0	lo	pub struct UnboundedProbeBudget
+tests/support/harness.rs	636	crates/shared/scopekit-credit/src/probe.rs:34-50	1	0	hi	}
 tests/support/harness.rs	650	diff/input.rs:628-634	1	0	lo	fn node
 tests/support/harness.rs	650	diff/input.rs:628-634	1	0	hi	}
 tests/support/harness.rs	652	src/inventory/diff/input.rs:628-634	1	0	lo	fn node

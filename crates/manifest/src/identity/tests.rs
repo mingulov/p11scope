@@ -943,3 +943,17 @@ fn swapped_read_constants_match_the_shared_owner() {
     assert_eq!(held_interrupts, capped_interrupts, "interrupt bound agrees");
     assert_eq!(capped_interrupts, 100, "interrupt bound value");
 }
+
+/// The probe-budget re-export is the shared type, not a twin: this
+/// compiles only when both names resolve to `scopekit_heldfile`
+/// (which re-exports `scopekit_credit::probe`).
+#[test]
+fn probe_budget_names_resolve_to_the_shared_crate_types() {
+    fn same_type<T>(_: T, _: T) {}
+    same_type(
+        UnboundedProbeBudget,
+        scopekit_heldfile::UnboundedProbeBudget,
+    );
+    fn same_trait<T: scopekit_heldfile::ProbeBudget + ?Sized>() {}
+    same_trait::<dyn ProbeBudget>();
+}

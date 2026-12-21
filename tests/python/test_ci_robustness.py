@@ -41,13 +41,13 @@ MUSL_SITES = {"ci.yml": 1, "package-preview.yml": 1, "upgrade-cells.yml": 1}
 # workflow -> number of apt-get update sites (each needs the disabler).
 EXPECTED_APT_SITES = {
     "bpf-kernels.yml": 6,
-    "ci.yml": 10,
+    "ci.yml": 9,
     "container-publish.yml": 1,
     "docker-runtime.yml": 1,
     "kubernetes-runtime.yml": 1,
     "package-preview.yml": 4,
     "privileged-tests.yml": 22,
-    "split-proof.yml": 6,
+    "split-proof.yml": 1,
     "upgrade-cells.yml": 3,
 }
 

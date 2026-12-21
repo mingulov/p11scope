@@ -447,45 +447,33 @@ The file universe rows every production file-identity line: 43 ported definition
 | `crates/ebpf-common/src/lib.rs:1433` | `<top>` | `exact:bpf-member-key` | - | OUT BPF ABI; host proof type is file::keys::KernelFileId | boundary: see File boundary |
 | `crates/ebpf-common/src/lib.rs:2072` | `<top>` | `exact:bpf-instance-key` | - | OUT BPF ABI; host proof type is file::keys::KernelFileId | boundary: see File boundary |
 | `crates/ebpf-common/src/lib.rs:2117` | `<top>` | `exact:bpf-instance-key` | - | OUT BPF ABI; host proof type is file::keys::KernelFileId | boundary: see File boundary |
-| `crates/manifest/src/identity.rs:58` | `<top>` | `exact:mapping-key` | - | OUT X3 mount resolution; file-key half is file::keys::MapsFileKey | boundary: see File boundary |
-| `crates/manifest/src/identity.rs:188` | `mapping_file_key` | `exact:mapping-key` | - | OUT X3 mount resolution; file-key half is file::keys::MapsFileKey | boundary: see File boundary |
-| `crates/manifest/src/identity.rs:219` | `<top>` | `exact:mapping-key` | - | OUT X3 mount resolution; file-key half is file::keys::MapsFileKey | boundary: see File boundary |
-| `crates/manifest/src/identity.rs:241` | `mapping_file_key_in_mountinfo` | `exact:mapping-key` | - | OUT X3 mount resolution; file-key half is file::keys::MapsFileKey | boundary: see File boundary |
-| `crates/manifest/src/identity.rs:1203` | `<top>` | `exact:probe-budget` | `file::probe::ProbeBudget` | SERVED | definition; switch: use the crate shape |
-| `crates/manifest/src/identity.rs:1205` | `probe_expired` | `exact:probe_expired` | `file::probe::ProbeBudget` | SERVED seam | thin seam; pinned by differential tests (no whole-item mirror) |
-| `crates/manifest/src/identity.rs:1207` | `probe_allowed_io` | `exact:probe_allowed_io` | `file::probe::ProbeBudget` | SERVED seam | thin seam; pinned by differential tests (no whole-item mirror) |
-| `crates/manifest/src/identity.rs:1209` | `probe_spend` | `exact:probe_spend` | `file::probe::ProbeBudget` | SERVED seam | thin seam; pinned by differential tests (no whole-item mirror) |
-| `crates/manifest/src/identity.rs:1211` | `probe_record_io` | `exact:probe_record_io` | `file::probe::ProbeBudget` | SERVED seam | thin seam; pinned by differential tests (no whole-item mirror) |
-| `crates/manifest/src/identity.rs:1219` | `<top>` | `exact:unbounded-budget` | `file::probe::UnboundedProbeBudget` | SERVED | definition; switch: use the crate shape |
-| `crates/manifest/src/identity.rs:1222` | `<top>` | `exact:probe-budget` | `file::probe::ProbeBudget` | SERVED | impl block; switch: use the crate item |
-| `crates/manifest/src/identity.rs:1222` | `<top>` | `exact:unbounded-budget` | `file::probe::UnboundedProbeBudget` | SERVED | impl block; switch: use the crate item |
-| `crates/manifest/src/identity.rs:1223` | `probe_expired` | `exact:probe_expired` | `file::probe::ProbeBudget` | SERVED seam | thin seam; pinned by differential tests (no whole-item mirror) |
-| `crates/manifest/src/identity.rs:1227` | `probe_allowed_io` | `exact:probe_allowed_io` | `file::probe::ProbeBudget` | SERVED seam | thin seam; pinned by differential tests (no whole-item mirror) |
-| `crates/manifest/src/identity.rs:1231` | `probe_spend` | `exact:probe_spend` | `file::probe::ProbeBudget` | SERVED seam | thin seam; pinned by differential tests (no whole-item mirror) |
-| `crates/manifest/src/identity.rs:1235` | `probe_record_io` | `exact:probe_record_io` | `file::probe::ProbeBudget` | SERVED seam | thin seam; pinned by differential tests (no whole-item mirror) |
-| `crates/manifest/src/identity.rs:1239` | `<top>` | `exact:probe-trait` | `file::probe::SelfMappingProbe` | SERVED | definition; switch: use the crate shape |
-| `crates/manifest/src/identity.rs:1241` | `fd_is_on_overlayfs` | `exact:fd_is_on_overlayfs` | - | OUT trait method declaration, not ported logic | the crate carries its own probe trait; the free fn below is PORTED |
-| `crates/manifest/src/identity.rs:1246` | `fd_is_on_btrfs` | `exact:fd_is_on_btrfs` | - | OUT trait method declaration, not ported logic | the crate carries its own probe trait; the free fn below is PORTED |
-| `crates/manifest/src/identity.rs:1251` | `fd_is_on_overlayfs_checked` | `exact:fd_is_on_overlayfs_checked` | `file::probe::SelfMappingProbe` | SERVED | trait default method (checked answer); crate trait carries it, row `trait SelfMappingProbe` in MIRRORS.toml |
-| `crates/manifest/src/identity.rs:1255` | `fd_is_on_btrfs_checked` | `exact:fd_is_on_btrfs_checked` | `file::probe::SelfMappingProbe` | SERVED | trait default method (checked answer); crate trait carries it, row `trait SelfMappingProbe` in MIRRORS.toml |
-| `crates/manifest/src/identity.rs:1252` | `fd_is_on_overlayfs_checked` | `exact:fd_is_on_overlayfs` | `file::probe::fd_is_on_overlayfs` | SERVED | checked-method body consults the ported predicate; switch: call the crate item |
-| `crates/manifest/src/identity.rs:1256` | `fd_is_on_btrfs_checked` | `exact:fd_is_on_btrfs` | `file::probe::fd_is_on_btrfs` | SERVED | checked-method body consults the ported predicate; switch: call the crate item |
-| `crates/manifest/src/identity.rs:1262` | `kernel_maps_key` | `exact:kernel_maps_key` | `file::probe::SelfMappingProbe` | SERVED seam | thin seam; pinned by differential tests (no whole-item mirror) |
-| `crates/manifest/src/identity.rs:1265` | `hex` | `exact:probe-budget` | `file::probe::ProbeBudget` | SERVED | switch: use the crate item |
-| `crates/manifest/src/identity.rs:1271` | `<top>` | `exact:kernel-probe` | `file::probe::KernelSelfMappingProbe` | SERVED | definition; switch: use the crate shape |
-| `crates/manifest/src/identity.rs:1274` | `<top>` | `exact:kernel-probe` | `file::probe::KernelSelfMappingProbe` | SERVED | impl block; switch: use the crate item |
-| `crates/manifest/src/identity.rs:1274` | `<top>` | `exact:probe-trait` | `file::probe::SelfMappingProbe` | SERVED | impl block; switch: use the crate item |
-| `crates/manifest/src/identity.rs:1275` | `fd_is_on_overlayfs` | `exact:fd_is_on_overlayfs` | `file::probe::fd_is_on_overlayfs` | SERVED | one-line impl forward; switch: call the crate free fn |
-| `crates/manifest/src/identity.rs:1276` | `fd_is_on_overlayfs` | `exact:fd_is_on_overlayfs` | `file::probe::fd_is_on_overlayfs` | SERVED | switch: call the crate item |
-| `crates/manifest/src/identity.rs:1279` | `fd_is_on_btrfs` | `exact:fd_is_on_btrfs` | `file::probe::fd_is_on_btrfs` | SERVED | one-line impl forward; switch: call the crate free fn |
-| `crates/manifest/src/identity.rs:1280` | `fd_is_on_btrfs` | `exact:fd_is_on_btrfs` | `file::probe::fd_is_on_btrfs` | SERVED | switch: call the crate item |
-| `crates/manifest/src/identity.rs:1283` | `fd_is_on_overlayfs_checked` | `exact:fd_is_on_overlayfs_checked` | `file::probe::SelfMappingProbe` | SERVED | kernel override (fstatfs magic, `Err` kept); crate kernel probe carries it, row `impl SelfMappingProbe for KernelSelfMappingProbe` |
-| `crates/manifest/src/identity.rs:1287` | `fd_is_on_btrfs_checked` | `exact:fd_is_on_btrfs_checked` | `file::probe::SelfMappingProbe` | SERVED | kernel override (fstatfs magic, `Err` kept); crate kernel probe carries it, row `impl SelfMappingProbe for KernelSelfMappingProbe` |
-| `crates/manifest/src/identity.rs:1284` | `fd_is_on_overlayfs_checked` | `exact:fd_fstatfs_type` | `file::probe::fd_fstatfs_type` | SERVED | switch: call the crate item |
-| `crates/manifest/src/identity.rs:1288` | `fd_is_on_btrfs_checked` | `exact:fd_fstatfs_type` | `file::probe::fd_fstatfs_type` | SERVED | switch: call the crate item |
-| `crates/manifest/src/identity.rs:1291` | `kernel_maps_key` | `exact:kernel_maps_key` | `file::probe::SelfMappingProbe` | SERVED seam | thin seam; pinned by differential tests (no whole-item mirror) |
-| `crates/manifest/src/identity.rs:1294` | `hex` | `exact:probe-budget` | `file::probe::ProbeBudget` | SERVED | switch: use the crate item |
-| `crates/manifest/src/identity.rs:1296` | `kernel_maps_key` | `exact:kernel_maps_key_for` | `file::probe::kernel_maps_key_for` | SERVED | switch: call the crate item |
+| `crates/manifest/src/identity.rs:56` | `<top>` | `exact:mapping-key` | - | OUT X3 mount resolution; file-key half is file::keys::MapsFileKey | boundary: see File boundary |
+| `crates/manifest/src/identity.rs:189` | `mapping_file_key` | `exact:mapping-key` | - | OUT X3 mount resolution; file-key half is file::keys::MapsFileKey | boundary: see File boundary |
+| `crates/manifest/src/identity.rs:220` | `<top>` | `exact:mapping-key` | - | OUT X3 mount resolution; file-key half is file::keys::MapsFileKey | boundary: see File boundary |
+| `crates/manifest/src/identity.rs:242` | `mapping_file_key_in_mountinfo` | `exact:mapping-key` | - | OUT X3 mount resolution; file-key half is file::keys::MapsFileKey | boundary: see File boundary |
+| `crates/manifest/src/identity.rs:1123` | `<top>` | `exact:probe-trait` | `file::probe::SelfMappingProbe` | SERVED | definition; switch: use the crate shape |
+| `crates/manifest/src/identity.rs:1125` | `fd_is_on_overlayfs` | `exact:fd_is_on_overlayfs` | - | OUT trait method declaration, not ported logic | the crate carries its own probe trait; the free fn below is PORTED |
+| `crates/manifest/src/identity.rs:1130` | `fd_is_on_btrfs` | `exact:fd_is_on_btrfs` | - | OUT trait method declaration, not ported logic | the crate carries its own probe trait; the free fn below is PORTED |
+| `crates/manifest/src/identity.rs:1135` | `fd_is_on_overlayfs_checked` | `exact:fd_is_on_overlayfs_checked` | `file::probe::SelfMappingProbe` | SERVED | trait default method (checked answer); crate trait carries it, row `trait SelfMappingProbe` in MIRRORS.toml |
+| `crates/manifest/src/identity.rs:1139` | `fd_is_on_btrfs_checked` | `exact:fd_is_on_btrfs_checked` | `file::probe::SelfMappingProbe` | SERVED | trait default method (checked answer); crate trait carries it, row `trait SelfMappingProbe` in MIRRORS.toml |
+| `crates/manifest/src/identity.rs:1136` | `fd_is_on_overlayfs_checked` | `exact:fd_is_on_overlayfs` | `file::probe::fd_is_on_overlayfs` | SERVED | checked-method body consults the ported predicate; switch: call the crate item |
+| `crates/manifest/src/identity.rs:1140` | `fd_is_on_btrfs_checked` | `exact:fd_is_on_btrfs` | `file::probe::fd_is_on_btrfs` | SERVED | checked-method body consults the ported predicate; switch: call the crate item |
+| `crates/manifest/src/identity.rs:1146` | `kernel_maps_key` | `exact:kernel_maps_key` | `file::probe::SelfMappingProbe` | SERVED seam | thin seam; pinned by differential tests (no whole-item mirror) |
+| `crates/manifest/src/identity.rs:1149` | `hex` | `exact:probe-budget` | `file::probe::ProbeBudget` | SERVED | switch: use the crate item |
+| `crates/manifest/src/identity.rs:1155` | `<top>` | `exact:kernel-probe` | `file::probe::KernelSelfMappingProbe` | SERVED | definition; switch: use the crate shape |
+| `crates/manifest/src/identity.rs:1158` | `<top>` | `exact:kernel-probe` | `file::probe::KernelSelfMappingProbe` | SERVED | impl block; switch: use the crate item |
+| `crates/manifest/src/identity.rs:1158` | `<top>` | `exact:probe-trait` | `file::probe::SelfMappingProbe` | SERVED | impl block; switch: use the crate item |
+| `crates/manifest/src/identity.rs:1159` | `fd_is_on_overlayfs` | `exact:fd_is_on_overlayfs` | `file::probe::fd_is_on_overlayfs` | SERVED | one-line impl forward; switch: call the crate free fn |
+| `crates/manifest/src/identity.rs:1160` | `fd_is_on_overlayfs` | `exact:fd_is_on_overlayfs` | `file::probe::fd_is_on_overlayfs` | SERVED | switch: call the crate item |
+| `crates/manifest/src/identity.rs:1163` | `fd_is_on_btrfs` | `exact:fd_is_on_btrfs` | `file::probe::fd_is_on_btrfs` | SERVED | one-line impl forward; switch: call the crate free fn |
+| `crates/manifest/src/identity.rs:1164` | `fd_is_on_btrfs` | `exact:fd_is_on_btrfs` | `file::probe::fd_is_on_btrfs` | SERVED | switch: call the crate item |
+| `crates/manifest/src/identity.rs:1167` | `fd_is_on_overlayfs_checked` | `exact:fd_is_on_overlayfs_checked` | `file::probe::SelfMappingProbe` | SERVED | kernel override (fstatfs magic, `Err` kept); crate kernel probe carries it, row `impl SelfMappingProbe for KernelSelfMappingProbe` |
+| `crates/manifest/src/identity.rs:1171` | `fd_is_on_btrfs_checked` | `exact:fd_is_on_btrfs_checked` | `file::probe::SelfMappingProbe` | SERVED | kernel override (fstatfs magic, `Err` kept); crate kernel probe carries it, row `impl SelfMappingProbe for KernelSelfMappingProbe` |
+| `crates/manifest/src/identity.rs:1168` | `fd_is_on_overlayfs_checked` | `exact:fd_fstatfs_type` | `file::probe::fd_fstatfs_type` | SERVED | switch: call the crate item |
+| `crates/manifest/src/identity.rs:1172` | `fd_is_on_btrfs_checked` | `exact:fd_fstatfs_type` | `file::probe::fd_fstatfs_type` | SERVED | switch: call the crate item |
+| `crates/manifest/src/identity.rs:1175` | `kernel_maps_key` | `exact:kernel_maps_key` | `file::probe::SelfMappingProbe` | SERVED seam | thin seam; pinned by differential tests (no whole-item mirror) |
+| `crates/manifest/src/identity.rs:1178` | `hex` | `exact:probe-budget` | `file::probe::ProbeBudget` | SERVED | switch: use the crate item |
+| `crates/manifest/src/identity.rs:1180` | `kernel_maps_key` | `exact:kernel_maps_key_for` | `file::probe::kernel_maps_key_for` | SERVED | switch: call the crate item |
 | `crates/manifest/src/identity/mapping.rs:23` | `fd_fstatfs_type` | `exact:fd_fstatfs_type` | `file::probe::fd_fstatfs_type` | PORTED definition | definition; frozen copy in tests/differential_file_probe.rs |
 | `crates/manifest/src/identity/mapping.rs:44` | `fd_is_on_overlayfs` | `exact:fd_is_on_overlayfs` | `file::probe::fd_is_on_overlayfs` | PORTED definition | definition; frozen copy in tests/differential_file_*.rs |
 | `crates/manifest/src/identity/mapping.rs:45` | `fd_is_on_overlayfs` | `exact:fd_fstatfs_type` | `file::probe::fd_fstatfs_type` | SERVED | switch: call the crate item |
@@ -558,30 +546,18 @@ The file universe rows every production file-identity line: 43 ported definition
 | `crates/shared/scopekit-cgroup/src/walk/stream.rs:35` | `from_metadata` | `exact:from_metadata` | - | OUT cgroup content stamp, not the file-identity constructor | boundary |
 | `crates/shared/scopekit-cgroup/src/walk/stream.rs:120` | `peek` | `exact:from_metadata` | - | OUT cgroup content stamp, not the file-identity constructor | boundary |
 | `crates/shared/scopekit-cgroup/src/walk/stream.rs:312` | `open_members` | `exact:from_metadata` | - | OUT cgroup content stamp, not the file-identity constructor | boundary |
-| `crates/shared/scopekit-credit/src/probe.rs:18` | `<top>` | `exact:probe-budget` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
-| `crates/shared/scopekit-credit/src/probe.rs:20` | `probe_expired` | `exact:probe_expired` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
-| `crates/shared/scopekit-credit/src/probe.rs:22` | `probe_allowed_io` | `exact:probe_allowed_io` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
-| `crates/shared/scopekit-credit/src/probe.rs:24` | `probe_spend` | `exact:probe_spend` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
-| `crates/shared/scopekit-credit/src/probe.rs:26` | `probe_record_io` | `exact:probe_record_io` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
-| `crates/shared/scopekit-credit/src/probe.rs:33` | `<top>` | `exact:unbounded-budget` | `file::probe::UnboundedProbeBudget` | SERVED | switch: use the crate item |
-| `crates/shared/scopekit-credit/src/probe.rs:35` | `<top>` | `exact:probe-budget` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
-| `crates/shared/scopekit-credit/src/probe.rs:35` | `<top>` | `exact:unbounded-budget` | `file::probe::UnboundedProbeBudget` | SERVED | switch: use the crate item |
-| `crates/shared/scopekit-credit/src/probe.rs:36` | `probe_expired` | `exact:probe_expired` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
-| `crates/shared/scopekit-credit/src/probe.rs:40` | `probe_allowed_io` | `exact:probe_allowed_io` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
-| `crates/shared/scopekit-credit/src/probe.rs:44` | `probe_spend` | `exact:probe_spend` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
-| `crates/shared/scopekit-credit/src/probe.rs:48` | `probe_record_io` | `exact:probe_record_io` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
-| `crates/shared/scopekit-heldfile/src/budget.rs:25` | `<top>` | `exact:probe-budget` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
-| `crates/shared/scopekit-heldfile/src/budget.rs:27` | `probe_expired` | `exact:probe_expired` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
-| `crates/shared/scopekit-heldfile/src/budget.rs:29` | `probe_allowed_io` | `exact:probe_allowed_io` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
-| `crates/shared/scopekit-heldfile/src/budget.rs:31` | `probe_spend` | `exact:probe_spend` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
-| `crates/shared/scopekit-heldfile/src/budget.rs:33` | `probe_record_io` | `exact:probe_record_io` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
-| `crates/shared/scopekit-heldfile/src/budget.rs:39` | `<top>` | `exact:unbounded-budget` | `file::probe::UnboundedProbeBudget` | SERVED | switch: use the crate item |
-| `crates/shared/scopekit-heldfile/src/budget.rs:41` | `<top>` | `exact:probe-budget` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
-| `crates/shared/scopekit-heldfile/src/budget.rs:41` | `<top>` | `exact:unbounded-budget` | `file::probe::UnboundedProbeBudget` | SERVED | switch: use the crate item |
-| `crates/shared/scopekit-heldfile/src/budget.rs:42` | `probe_expired` | `exact:probe_expired` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
-| `crates/shared/scopekit-heldfile/src/budget.rs:46` | `probe_allowed_io` | `exact:probe_allowed_io` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
-| `crates/shared/scopekit-heldfile/src/budget.rs:50` | `probe_spend` | `exact:probe_spend` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
-| `crates/shared/scopekit-heldfile/src/budget.rs:54` | `probe_record_io` | `exact:probe_record_io` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
+| `crates/shared/scopekit-credit/src/probe.rs:19` | `<top>` | `exact:probe-budget` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
+| `crates/shared/scopekit-credit/src/probe.rs:21` | `probe_expired` | `exact:probe_expired` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
+| `crates/shared/scopekit-credit/src/probe.rs:23` | `probe_allowed_io` | `exact:probe_allowed_io` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
+| `crates/shared/scopekit-credit/src/probe.rs:25` | `probe_spend` | `exact:probe_spend` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
+| `crates/shared/scopekit-credit/src/probe.rs:27` | `probe_record_io` | `exact:probe_record_io` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
+| `crates/shared/scopekit-credit/src/probe.rs:34` | `<top>` | `exact:unbounded-budget` | `file::probe::UnboundedProbeBudget` | SERVED | switch: use the crate item |
+| `crates/shared/scopekit-credit/src/probe.rs:36` | `<top>` | `exact:probe-budget` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
+| `crates/shared/scopekit-credit/src/probe.rs:36` | `<top>` | `exact:unbounded-budget` | `file::probe::UnboundedProbeBudget` | SERVED | switch: use the crate item |
+| `crates/shared/scopekit-credit/src/probe.rs:37` | `probe_expired` | `exact:probe_expired` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
+| `crates/shared/scopekit-credit/src/probe.rs:41` | `probe_allowed_io` | `exact:probe_allowed_io` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
+| `crates/shared/scopekit-credit/src/probe.rs:45` | `probe_spend` | `exact:probe_spend` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
+| `crates/shared/scopekit-credit/src/probe.rs:49` | `probe_record_io` | `exact:probe_record_io` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
 | `crates/shared/scopekit-procfs/src/maps.rs:63` | `of` | `exact:file-of-def` | - | OUT procfs Device constructor, not a ported file-identity of | boundary |
 | `crates/shared/scopekit-procfs/src/maps_read.rs:366` | `<top>` | `exact:probe-budget` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |
 | `crates/shared/scopekit-procfs/src/maps_read.rs:368` | `probe_expired` | `exact:probe_expired` | `file::probe::ProbeBudget` | SERVED | budget seam; switch: use the crate item |

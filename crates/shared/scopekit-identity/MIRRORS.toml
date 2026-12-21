@@ -371,42 +371,42 @@ state = "mirrored"
 # constant value reds the checker.
 
 [[mirrors]]
-old_file = "crates/manifest/src/identity.rs"
+old_file = "crates/shared/scopekit-credit/src/probe.rs"
 item = "trait ProbeBudget"
 copy_file = "src/file/probe.rs"
 copy_item = "trait ProbeBudget"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/identity.rs"
+old_file = "crates/shared/scopekit-credit/src/probe.rs"
 item = "trait ProbeBudget"
 copy_file = "tests/probe_fixtures/mod.rs"
 copy_item = "trait ProbeBudget"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/identity.rs"
+old_file = "crates/shared/scopekit-credit/src/probe.rs"
 item = "struct UnboundedProbeBudget"
 copy_file = "src/file/probe.rs"
 copy_item = "struct UnboundedProbeBudget"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/identity.rs"
+old_file = "crates/shared/scopekit-credit/src/probe.rs"
 item = "struct UnboundedProbeBudget"
 copy_file = "tests/probe_fixtures/mod.rs"
 copy_item = "struct UnboundedProbeBudget"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/identity.rs"
+old_file = "crates/shared/scopekit-credit/src/probe.rs"
 item = "impl ProbeBudget for UnboundedProbeBudget"
 copy_file = "src/file/probe.rs"
 copy_item = "impl ProbeBudget for UnboundedProbeBudget"
 state = "mirrored"
 
 [[mirrors]]
-old_file = "crates/manifest/src/identity.rs"
+old_file = "crates/shared/scopekit-credit/src/probe.rs"
 item = "impl ProbeBudget for UnboundedProbeBudget"
 copy_file = "tests/probe_fixtures/mod.rs"
 copy_item = "impl ProbeBudget for UnboundedProbeBudget"

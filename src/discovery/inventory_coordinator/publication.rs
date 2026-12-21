@@ -4,269 +4,42 @@
 
 use super::*;
 
+/// What one batch commit published: both revisions, which the ordering
+/// test pins as advanced synchronously with the commit return.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BatchReceipt {
+    pub engine_facts: u64,
+    pub engine_published: u64,
+    pub registry_facts: u64,
+    pub registry_published: u64,
+    pub registry_applied: usize,
+}
+
+/// Move the existing commit locals intact. Cgroup membership pins, work
+/// charges, event allocation and completion counters survive every Pending
+/// slice; collection.finish runs only at the actual publication boundary.
+pub(super) struct PublicationCompletion {
+    pub(super) cgroup: Option<(CgroupCollection, u64)>,
+    pub(super) events: Vec<CallerEvent>,
+    pub(super) admitted: usize,
+    pub(super) scan_callers: usize,
+}
+
+/// Which extend produced a receipt: the activating extend (before pass
+/// one runs) or a scan-pass extend (inter-pass tick flushes ride along
+/// as pass receipts; they never carry deferred endpoints). Only
+/// scan-pass receipts count toward the deferral-fold pass span and
+/// per-pass peak; the activation receipt stages rows and folds ids
+/// like any receipt but is not a scan pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReceiptKind {
+    Activation,
+    Pass,
+}
+
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
-    /// Refuse the final receiver only after its actual disposal is retained.
-    #[cfg(test)]
-    pub(crate) fn reference_refuse_joint_finish_publication_once(&mut self) {
-        self.refuse_joint_finish_publication_once = true;
-    }
-
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn take_cgroup_completion(&mut self) -> Option<CgroupCompletion> {
-        self.completed_cgroup.take()
-    }
-
-    /// A physical success only transfers the original H0 Arc. A new
-    /// semantic binding still requires this destination's accepted owner
-    /// scan, provider receipt, and current scope guard.
-    pub(super) fn publish_semantic_successor(
-        &mut self,
-        destination: CallerId,
-        custody: Option<semantics::SemanticHandoffCustody>,
-    ) {
-        let Some(custody) = custody else {
-            return;
-        };
-        let Some(record) = self.adapter.record(destination) else {
-            self.semantic_admission_refused(destination, "no_live_caller");
-            return;
-        };
-        let (pid, incarnation, generation) = (
-            record.pid,
-            record.incarnation,
-            crate::inspect_system::MemberGeneration {
-                start_time: record.start_time,
-                exe: record.exe.clone(),
-            },
-        );
-        let pending_exact = self
-            .pending_successors
-            .values()
-            .filter(|pending| {
-                pending
-                    .semantic
-                    .as_ref()
-                    .is_some_and(|semantic| semantic.is_exact())
-            })
-            .count();
-        if let Some(reason) = self.semantic_bindings.publish_successor(
-            custody,
-            destination,
-            pid,
-            incarnation,
-            generation,
-            pending_exact,
-        ) {
-            self.semantic_admission_refused(destination, &reason.to_string());
-        }
-    }
-
     pub(crate) fn publication_pending(&self) -> bool {
         self.joint_publication.is_some() || self.registry.publication_pending()
-    }
-
-    /// The standing Joint publication as one value: whether the
-    /// coordinator holds its publication context, and the registry
-    /// half's phase.
-    pub(crate) fn joint_publication_phase(&self) -> JointPublicationPhase {
-        JointPublicationPhase {
-            context: self.joint_publication.is_some(),
-            registry: self.registry.joint_phase(),
-        }
-    }
-
-    /// Abandon an unfinished Joint publication the driver can no
-    /// longer resume (its machine latched after preparing, or a
-    /// terminal path holds its lane), so the exit-hold abandon
-    /// commit and every later plain commit proceed past it.
-    /// Stranded semantic batches resolve first (a Prepared batch
-    /// drains S1-direct and mints its H3; a Collected batch drops
-    /// through the audited path). Total over every phase (see
-    /// [`Self::abandon_joint_publication_inner`]): afterwards nothing
-    /// is pending. The abandon stages its named loss gap; nothing
-    /// pending is a quiet no-op.
-    pub(crate) fn abandon_unfinished_joint_publication(
-        &mut self,
-        lane: &mut AttestedSemanticLane,
-        frame: Option<crate::semantics_objects::journal::joint_audit::IngestedJointQuantum>,
-        reason: String,
-    ) -> JointAbandonRecord {
-        self.abandon_joint_publication_inner(Some(lane), frame, reason)
-    }
-
-    /// The same total abandon for a standing publication no lane owns
-    /// any more (the terminal owner's last arm): no lane can resolve
-    /// stranded semantic batches, so they stay for the plain
-    /// finalizer, and the record says so.
-    pub(crate) fn abandon_ownerless_joint_publication(
-        &mut self,
-        reason: String,
-    ) -> JointAbandonRecord {
-        self.abandon_joint_publication_inner(None, None, reason)
-    }
-
-    /// The one abandon over every phase combination, with no
-    /// wildcard arm:
-    /// - nothing pending: a quiet no-op;
-    /// - the publication context alone: released with nothing applied;
-    /// - an unapplied registry phase (either target flag): cancelled;
-    /// - an applied phase whose targets bound, with its own original
-    ///   frame: finished through that frame's abandon disposal;
-    /// - any other applied phase (targets never bound because the
-    ///   binding allocation refused, or no frame, or a foreign one):
-    ///   finished from the registry's own record
-    ///   ([`CallerRegistry::finish_abandoned_joint_publication`]).
-    ///   Rolling the apply back is not possible without losing or
-    ///   misattributing what it applied, and binding targets at
-    ///   teardown would retry the very allocation that refused.
-    ///
-    /// Every arm that resolves something stages the named gap; the
-    /// reason gains a clause for the shapes the old abandon left
-    /// standing, so the loss names its state.
-    fn abandon_joint_publication_inner(
-        &mut self,
-        lane: Option<&mut AttestedSemanticLane>,
-        frame: Option<crate::semantics_objects::journal::joint_audit::IngestedJointQuantum>,
-        reason: String,
-    ) -> JointAbandonRecord {
-        let lane_owned = lane.is_some();
-        // Stranded batches resolve first: the phase and the frame
-        // evidence are read after the drain, so the match below acts
-        // on the state the drain left.
-        if self.publication_pending()
-            && let Some(lane) = lane
-        {
-            self.abandon_stranded_semantic_batches(lane);
-        }
-        let phase = self.joint_publication_phase();
-        let source = match frame {
-            None => JointFrameSource::Missing,
-            Some(frame) => match self.registry.joint_frame_matches(&frame) {
-                true => JointFrameSource::Matching(frame),
-                false => JointFrameSource::Foreign(frame),
-            },
-        };
-        let evidence = source.evidence();
-        let (outcome, applied, clause) = match phase.registry {
-            RegistryJointPhase::Absent => {
-                drop(source);
-                match phase.context {
-                    false => {
-                        return JointAbandonRecord {
-                            phase,
-                            evidence,
-                            lane_owned,
-                            outcome: JointAbandonOutcome::NothingPending,
-                        };
-                    }
-                    true => (JointAbandonOutcome::ContextReleased, 0, None),
-                }
-            }
-            RegistryJointPhase::UnappliedUnbound | RegistryJointPhase::UnappliedBound => {
-                drop(source);
-                self.registry.cancel_unapplied_joint_publication();
-                (JointAbandonOutcome::CancelledUnapplied, 0, None)
-            }
-            RegistryJointPhase::AppliedBound => match source {
-                JointFrameSource::Matching(frame) => {
-                    let disposed = frame.abandon_unfinished();
-                    match self
-                        .registry
-                        .finish_joint_publication(&mut self.joint_capture, &disposed)
-                    {
-                        Ok(applied) => (JointAbandonOutcome::FinishedThroughFrame, applied, None),
-                        Err(refusal) => {
-                            drop(refusal);
-                            (
-                                JointAbandonOutcome::FinishedFromRecord,
-                                self.registry
-                                    .finish_abandoned_joint_publication(&mut self.joint_capture),
-                                Some("its frame finish refused"),
-                            )
-                        }
-                    }
-                }
-                JointFrameSource::Foreign(frame) => {
-                    drop(frame);
-                    (
-                        JointAbandonOutcome::FinishedFromRecord,
-                        self.registry
-                            .finish_abandoned_joint_publication(&mut self.joint_capture),
-                        Some("its frame did not match"),
-                    )
-                }
-                JointFrameSource::Missing => (
-                    JointAbandonOutcome::FinishedFromRecord,
-                    self.registry
-                        .finish_abandoned_joint_publication(&mut self.joint_capture),
-                    Some("its frame was not retained"),
-                ),
-            },
-            RegistryJointPhase::AppliedUnbound => {
-                drop(source);
-                (
-                    JointAbandonOutcome::FinishedFromRecord,
-                    self.registry
-                        .finish_abandoned_joint_publication(&mut self.joint_capture),
-                    Some("it applied before its seal targets bound"),
-                )
-            }
-        };
-        if let Some(pending) = self.joint_publication.take() {
-            let _ = self.finish_publication_context(pending.completion, applied);
-            drop(pending._storage);
-        }
-        let reason = match clause {
-            Some(clause) => format!("{reason}; {clause}"),
-            None => reason,
-        };
-        self.note_scope_gap("unfinished joint publication abandoned".to_string(), reason);
-        debug_assert!(
-            !self.publication_pending(),
-            "the total abandon leaves nothing pending"
-        );
-        JointAbandonRecord {
-            phase,
-            evidence,
-            lane_owned,
-            outcome,
-        }
-    }
-
-    /// Complete a posed coordinator-half publication the way a
-    /// finish completes its context (a scripted publishing finish
-    /// poll's stand-in). Returns whether one stood.
-    #[cfg(test)]
-    pub(crate) fn complete_posed_joint_publication_for_test(&mut self) -> bool {
-        match self.joint_publication.take() {
-            Some(pending) => {
-                let _ = self.finish_publication_context(pending.completion, 0);
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// Pose a coordinator-half pending Joint publication (no registry
-    /// phase): the hold twin's wedge stand-in. Real registry-pending
-    /// shapes are driven by the joint fixtures instead.
-    #[cfg(test)]
-    pub(crate) fn pose_pending_joint_publication_for_test(&mut self) {
-        let storage = self
-            .registry
-            .reserve_semantic_storage(std::mem::size_of::<PendingJointPublication>())
-            .expect("the test publication lease fits its budget");
-        self.joint_publication = Some(PendingJointPublication {
-            completion: PublicationCompletion {
-                cgroup: None,
-                events: Vec::new(),
-                admitted: 0,
-                scan_callers: 0,
-            },
-            cut_barrier: None,
-            finish: None,
-            _storage: storage,
-        });
     }
 
     pub(super) fn prepare_physical_publication(
@@ -1029,5 +802,75 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             registry_published: self.registry.published_revision(),
             registry_applied,
         }
+    }
+
+    /// The physical tail and registry share the actual publication boundary.
+    pub(crate) fn commit_batch(&mut self, engine_changed: bool) -> Result<BatchReceipt> {
+        match self.commit_batch_inner(engine_changed, None, None, None)? {
+            JointCommitProgress::Published(receipt) => Ok(receipt),
+            JointCommitProgress::Pending => unreachable!("plain commit cannot start Joint work"),
+        }
+    }
+
+    pub(crate) fn commit_batch_with_semantics(
+        &mut self,
+        engine_changed: bool,
+        lane: Option<&mut AttestedSemanticLane>,
+    ) -> Result<BatchReceipt> {
+        match self.commit_batch_inner(engine_changed, lane, None, None)? {
+            JointCommitProgress::Published(receipt) => Ok(receipt),
+            JointCommitProgress::Pending => unreachable!("plain commit cannot start Joint work"),
+        }
+    }
+
+    /// Commit with the pass's native image-acquisition handle
+    /// threaded from the active capture lane: scoped owner
+    /// preparation acquires fresh observations through it before
+    /// the final membership sample, and the coordinator retains
+    /// nothing once the call returns. `None` (no active capture
+    /// lane at this commit) keeps scan-pinned fallback with the
+    /// standing unavailable disclosure.
+    pub(crate) fn commit_batch_with_acquisition(
+        &mut self,
+        engine_changed: bool,
+        lane: Option<&mut AttestedSemanticLane>,
+        acquisition: Option<&mut dyn ImageAcquisition>,
+    ) -> Result<BatchReceipt> {
+        match self.commit_batch_inner(engine_changed, lane, None, acquisition)? {
+            JointCommitProgress::Published(receipt) => Ok(receipt),
+            JointCommitProgress::Pending => unreachable!("plain commit cannot start Joint work"),
+        }
+    }
+
+    /// The single publication entrypoint dispatches retries before engine,
+    /// cgroup, semantic finalizer or observer preparation can repeat.
+    pub(super) fn commit_batch_inner(
+        &mut self,
+        engine_changed: bool,
+        mut lane: Option<&mut AttestedSemanticLane>,
+        joint: Option<semantics::JointCommitInput<'_>>,
+        acquisition: Option<&mut dyn ImageAcquisition>,
+    ) -> Result<JointCommitProgress> {
+        if let Some(joint) = joint {
+            return self.commit_joint_publication_inner(joint);
+        }
+        if self.publication_pending() {
+            bail!("an unfinished Joint publication must resume its original frame");
+        }
+        let completion =
+            self.prepare_physical_publication(engine_changed, lane.as_deref_mut(), acquisition)?;
+        // Poll the EVENTS ring-loss counter on every plain commit, so a
+        // rise discloses in the same publication instead of staying
+        // silent. A failed read only delays disclosure: the counter is
+        // cumulative and the last good value stands.
+        if let Some(lane) = lane.as_deref_mut() {
+            self.poll_and_disclose_events_ring_loss(lane);
+            self.poll_and_disclose_length_stash_loss(lane);
+        }
+        self.finalize_semantic_batches(lane);
+        let applied = self.publish_registry(None)?;
+        Ok(JointCommitProgress::Published(
+            self.finish_publication_context(completion, applied),
+        ))
     }
 }

@@ -1,0 +1,473 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/inventory_coordinator.rs
+
+use super::*;
+
+/// Bound on distinct never-admitted EXEC pids awaiting reconcile against
+/// scan enumerations. A quiet host holds tens across two passes and a
+/// tight fork loop hundreds; 4096 (one per retainable caller) absorbs
+/// floods without unbounded growth. Arrivals past the bound count as
+/// untracked instead, disclosed beside the confirmed short-lived count.
+pub(crate) const MAX_PENDING_EXEC_NEWCOMERS: usize = 4096;
+
+/// Terminal gap subject for short-lived programs no scan pass ever
+/// enumerated. Pinned verbatim by the coordinator tests below.
+pub(crate) const SHORT_LIVED_NEVER_SCANNED_SUBJECT: &str = "short-lived processes never scanned";
+
+/// Terminal wording for the short-lived never-scanned count: `confirmed`
+/// programs were never enumerated twice in a row or were listed only as
+/// exited before their scan, so no scan ever examined them; `untracked`
+/// further arrivals could not be reconciled while the pending map was
+/// full. Pinned verbatim below.
+pub(crate) fn short_lived_never_scanned_reason(confirmed: u64, untracked: u64) -> String {
+    let mut reason = format!(
+        "{confirmed} short-lived process(es) started and exited before any scan could examine \
+         them; their provider mappings are unknown; any calls to an already-watched provider \
+         are counted only as module-level unidentified use"
+    );
+    if untracked > 0 {
+        reason.push_str(&format!(
+            "; {untracked} further exec arrival(s) could not be tracked while the newcomer set \
+             was full; their scan coverage is unknown"
+        ));
+    }
+    reason
+}
+
+/// A recorded start-time still names the live task: equal proven
+/// generations match, while an unknown generation on either side
+/// matches conservatively (without positive start-time mismatch
+/// evidence nothing is dropped).
+fn same_task_generation(recorded: Option<u64>, live: Option<u64>) -> bool {
+    match (recorded, live) {
+        (Some(was), Some(is)) => was == is,
+        _ => true,
+    }
+}
+
+/// Prune enumeration memory to the latest enumeration: drop entries
+/// for departed pids and for pid reuse (same number, new start time),
+/// keep tasks still present with an unchanged generation. Unknown
+/// generations stay conservative: without positive start-time mismatch
+/// evidence nothing is dropped.
+fn retain_current_tasks(
+    tasks: &mut BTreeSet<(u32, Option<u64>)>,
+    current: &BTreeMap<u32, Option<u64>>,
+) {
+    tasks.retain(|(pid, start)| match current.get(pid) {
+        None => false,
+        Some(now) => same_task_generation(*start, *now),
+    });
+}
+
+/// Enumeration memory holds this many distinct tasks at most; past it
+/// departed tasks evict first (one bounded sweep per pass), so a fork
+/// storm cannot grow the observer without bound.
+pub(super) const EVER_ENUMERATED_CAP: usize = 65_536;
+
+/// Liveness checks per overflow sweep: enough to drain churn (departed
+/// tasks are plentiful past the cap) without stalling a pass.
+pub(super) const EVER_ENUMERATED_SWEEP: usize = 4_096;
+
+impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    #[cfg(test)]
+    pub(crate) fn ever_enumerated_for_test(&self) -> BTreeSet<(u32, Option<u64>)> {
+        self.ever_enumerated.clone()
+    }
+
+    /// Post-pass newcomers: EXEC hooks for never-admitted pids that
+    /// drained after the last completed scan pass, plus the stop-diff
+    /// over tasks live at the stop that the latest completed pass did
+    /// not enumerate (starters that never exec leave no hook, so only
+    /// the diff sees them). Each population gets its own scope gap
+    /// naming the unknown
+    /// provider mappings; a pid the exec gap names never double-reports
+    /// in the diff. Silent when nothing is owed or no scan completed
+    /// (the zero-pass diagnostic owns that run). Cgroup scope stays
+    /// unjudged (transaction coverage, not scan passes). Drains the exec
+    /// set and latches the diff (loss mark included), so a repeated
+    /// terminal call stays silent. `stop_lost` counts stop-time
+    /// enumeration members that could not be listed at all: late
+    /// starters among them are invisible, so a nonzero count marks the
+    /// diff incomplete. True when anything staged, so a tail that
+    /// discloses outside the lane stop can publish it.
+    pub(crate) fn note_post_pass_newcomers(
+        &mut self,
+        live_at_stop: &[u32],
+        stop_lost: usize,
+    ) -> bool {
+        let mut staged = false;
+        let pending = std::mem::take(&mut self.post_pass_exec_newcomers);
+        if self.completed_scan_pass && !pending.is_empty() {
+            // Name the unscanned processes, not just their count; the
+            // list is bounded so a fork storm cannot flood the report.
+            let mut unique: Vec<u32> = pending.iter().map(|(pid, _)| *pid).collect();
+            unique.sort();
+            unique.dedup();
+            let pids = Self::bounded_pid_list(pending.len(), &unique);
+            self.note_scope_gap(
+                "discovery coverage ended before stop".into(),
+                format!(
+                    "{} process(es) started after the last completed pass and were not scanned; their provider mappings are unknown ({pids})",
+                    pending.len()
+                ),
+            );
+            staged = true;
+        }
+        if !self.completed_scan_pass
+            || matches!(self.engine.scope, Scope::Cgroup { .. })
+            || self.stop_diff_done
+        {
+            return staged;
+        }
+        self.stop_diff_done = true;
+        if stop_lost > 0 {
+            self.note_scope_gap(
+                "stop-time enumeration incomplete".into(),
+                format!(
+                    "{stop_lost} /proc member(s) could not be listed at stop; late starters among them are invisible to the stop diff"
+                ),
+            );
+            staged = true;
+        }
+        let newcomers = self.stop_diff_newcomers(live_at_stop, &pending);
+        if newcomers.is_empty() {
+            return staged;
+        }
+        let pids = Self::bounded_pid_list(newcomers.len(), &newcomers);
+        self.note_scope_gap(
+            "processes missed by the latest scan".into(),
+            format!(
+                "{} process(es) live at stop were not enumerated by the latest completed pass; their provider mappings are unknown ({pids})",
+                newcomers.len()
+            ),
+        );
+        true
+    }
+
+    /// Track one EXEC hook for a never-admitted pid: pending until a
+    /// scan examination covers it or two consecutive examinations miss
+    /// it. Bounded: repeat hooks for a tracked pid change nothing, and
+    /// arrivals past [`MAX_PENDING_EXEC_NEWCOMERS`] distinct pids count
+    /// as untracked instead of growing the map.
+    pub(super) fn track_exec_newcomer(&mut self, pid: u32) {
+        if self.pending_exec_newcomers.contains_key(&pid) {
+            return;
+        }
+        if self.pending_exec_newcomers.len() >= MAX_PENDING_EXEC_NEWCOMERS {
+            self.short_lived_untracked = self.short_lived_untracked.saturating_add(1);
+            return;
+        }
+        self.pending_exec_newcomers.insert(pid, 0);
+    }
+
+    /// Reconcile pending never-admitted EXEC hooks against one completed
+    /// pass: admitted pids are covered, and so are pids the pass examined
+    /// far enough to disclose elsewhere (deep-scanned, maps-matched,
+    /// unreadable with its skip gap, or past the cap with the unexamined
+    /// record). A pid missing from the examination — absent from the
+    /// listing, or listed only as exited before its scan — earns a miss;
+    /// two consecutive misses count one short-lived never-scanned
+    /// program. An empty pending map costs nothing.
+    pub(super) fn reconcile_exec_newcomers(&mut self, catalog: &crate::inspect_system::Catalog) {
+        if self.pending_exec_newcomers.is_empty() {
+            return;
+        }
+        let examined: BTreeSet<u32> = catalog
+            .processes
+            .iter()
+            .filter(|process| {
+                !matches!(process.status, crate::inspect_system::MemberStatus::Exited)
+            })
+            .map(|process| process.pid)
+            .collect();
+        let adapter = &self.adapter;
+        let mut counted = 0u64;
+        self.pending_exec_newcomers.retain(|pid, misses| {
+            if adapter.live_id(*pid).is_some() || examined.contains(pid) {
+                return false;
+            }
+            *misses = misses.saturating_add(1);
+            if *misses >= 2 {
+                counted += 1;
+                return false;
+            }
+            true
+        });
+        self.short_lived_never_scanned = self.short_lived_never_scanned.saturating_add(counted);
+    }
+
+    /// Record an applied pass's tasks: examined members (deep-scanned
+    /// and maps-matched) join next-pass freshness after pruning to the
+    /// pass enumeration, while every enumerated member joins cross-pass
+    /// enumeration memory for the terminal stop diff. Memory-unavailable,
+    /// unreadable, exited and not-selected members stay fresh so the
+    /// next pass retries them. The pass's sweep digests replace the
+    /// deep-scan skip priors wholesale, and its watch-feeding mappers
+    /// group by object for next-pass representatives. Discarded passes
+    /// record nothing.
+    pub(super) fn note_applied_scan_tasks(&mut self, catalog: &crate::inspect_system::Catalog) {
+        self.maps_prior = catalog.sweep_digests.clone();
+        // Group watch-feeding mappers by prior object: next pass one
+        // live stable member per group re-decodes as its representative
+        // and the stable peers skip into maps matches. Members mapping
+        // solely refused/unresolved objects join no group and skip
+        // safely (their modules carry no watch, so no edge can flap).
+        // A re-admission a skip would miss waits for the backstop at
+        // most. Dangling indices cannot occur (both lists are built
+        // together); if they ever do, each dangling mapper files as a
+        // per-pid singleton, failing toward never-skip rather than
+        // risking a flap or a false grouping.
+        let mut groups: BTreeMap<usize, BTreeSet<u32>> = BTreeMap::new();
+        for process in &catalog.processes {
+            for index in &process.objects {
+                match catalog.objects.get(*index) {
+                    Some(object) if object.admission.feeds_watch() => {
+                        groups.entry(*index).or_default().insert(process.pid);
+                    }
+                    Some(_) => {}
+                    None => {
+                        groups
+                            .entry(catalog.objects.len() + process.pid as usize)
+                            .or_default()
+                            .insert(process.pid);
+                    }
+                }
+            }
+        }
+        groups.retain(|_, members| !members.is_empty());
+        self.mapper_groups_prior = groups;
+        let current: BTreeMap<u32, Option<u64>> = catalog
+            .processes
+            .iter()
+            .map(|process| {
+                (
+                    process.pid,
+                    process
+                        .generation
+                        .as_ref()
+                        .and_then(|member| member.start_time),
+                )
+            })
+            .collect();
+        // Enumeration memory keeps the latest pass only: tasks this
+        // pass no longer enumerates leave before the inserts, so
+        // departed churn children never accumulate across passes. A
+        // live task this pass missed over-reports as unknown at the
+        // stop — the safe direction, like the overflow sweep below.
+        retain_current_tasks(&mut self.ever_enumerated, &current);
+        // Feed the pass cursor one typed outcome plus own spend per
+        // enumerated member. A deep scan a truncating gap cut short
+        // examined nothing to completion: budget stops on proven
+        // own-exhaustion accrue toward demotion, other truncations stay
+        // fresh for retry, and unattempted members stay never-attempted
+        // ahead of retries; only a completed scan or a maps match clears
+        // the streak. Own spend accumulates for fair-share ordering.
+        let cut_short = Self::truncated_member_pids(catalog);
+        let hog_threshold = self
+            .engine
+            .budget
+            .pass_owner_ref()
+            .work_allowance_for_scheduling();
+        let mut outcomes = Vec::with_capacity(catalog.processes.len());
+        for process in &catalog.processes {
+            let task = (
+                process.pid,
+                process
+                    .generation
+                    .as_ref()
+                    .and_then(|member| member.start_time),
+            );
+            self.ever_enumerated.insert(task);
+            outcomes.push((
+                task,
+                Self::member_outcome(process, &cut_short, hog_threshold),
+                process.own_work,
+            ));
+        }
+        let live_pids: BTreeSet<u32> = catalog
+            .processes
+            .iter()
+            .map(|process| process.pid)
+            .collect();
+        // Demoted tasks whose scan completes this pass: their
+        // scheduling note clears (the demotion ended).
+        let completed_demoted: Vec<u32> = {
+            let cursor = self.engine.budget.pass_owner().cursor_mut();
+            outcomes
+                .iter()
+                .filter(|(task, outcome, _)| outcome.clears_demotion() && cursor.is_demoted(task))
+                .map(|(task, _, _)| task.0)
+                .collect()
+        };
+        let newly_demoted = self
+            .engine
+            .budget
+            .pass_owner()
+            .cursor_mut()
+            .note_member_outcomes(&outcomes);
+        self.engine
+            .budget
+            .pass_owner()
+            .cursor_mut()
+            .prune_to_live(&live_pids);
+        // The demotion row is scheduling, never a loss: the budget
+        // stops that caused it keep their own rows. A typed note while
+        // the member stays demoted; it clears once a scan completes.
+        for pid in completed_demoted {
+            self.registry.classify_gap(
+                member_demotion_row(pid),
+                crate::discovery::caller_registry::GapClass::Cleared,
+            );
+        }
+        for (pid, _) in newly_demoted {
+            self.registry.record_note(
+                member_demotion_row(pid),
+                crate::discovery::caller_registry::NoteKind::MemberDemoted,
+            );
+        }
+        self.evict_enumerated_overflow();
+    }
+
+    /// Terminal EXEC-newcomer disclosure: hooks still pending after the
+    /// last completed scan pass started too late to be scanned, so one
+    /// scope gap names their unknown provider mappings; the accumulated
+    /// short-lived count names the programs that started and exited
+    /// between passes. Silent when nothing is pending or counted, or no
+    /// scan completed (the zero-pass diagnostic owns that run). Cgroup
+    /// scope stays unjudged (transaction coverage, not scan passes).
+    /// Drains every count, so a repeated terminal call stays silent.
+    ///
+    /// Test-only: production terminal paths disclose the counted gap
+    /// through `note_short_lived_never_scanned` beside the stop-diff
+    /// disclosure (which already names the pending pids), so staging
+    /// this count-only pending gap there would double-report.
+    #[cfg(test)]
+    pub(crate) fn note_post_pass_exec_newcomers(&mut self) {
+        let pending = std::mem::take(&mut self.pending_exec_newcomers);
+        if !self.completed_scan_pass {
+            // Drain the counts silently; the zero-pass diagnostic owns this run.
+            self.note_short_lived_never_scanned();
+            return;
+        }
+        if !pending.is_empty() {
+            self.note_scope_gap(
+                "discovery coverage ended before stop".into(),
+                format!(
+                    "{} process(es) started after the last completed pass and were not scanned; their provider mappings are unknown",
+                    pending.len()
+                ),
+            );
+        }
+        self.note_short_lived_never_scanned();
+    }
+
+    /// Terminal short-lived disclosure: stage the accumulated
+    /// never-scanned count (plus untracked arrivals) as its named gap.
+    /// The pending population itself is NOT named here: the stop-diff
+    /// disclosure (`note_post_pass_newcomers`) already names those
+    /// pids, so naming them again would double-report. Silent when
+    /// nothing was counted or no scan completed (drains either way, so
+    /// a repeated terminal call stays silent). True when anything
+    /// staged, so the tail can publish it.
+    pub(crate) fn note_short_lived_never_scanned(&mut self) -> bool {
+        let confirmed = std::mem::take(&mut self.short_lived_never_scanned);
+        let untracked = std::mem::take(&mut self.short_lived_untracked);
+        if !self.completed_scan_pass || (confirmed == 0 && untracked == 0) {
+            return false;
+        }
+        self.note_scope_gap(
+            SHORT_LIVED_NEVER_SCANNED_SUBJECT.into(),
+            short_lived_never_scanned_reason(confirmed, untracked),
+        );
+        true
+    }
+
+    /// A bounded `pids a, b, ...` list for coverage gaps: names the
+    /// first ten of the sorted unique `pids` and counts the rest
+    /// against the exact entry `count`, so a fork storm cannot flood
+    /// the report while the count stays exact. The count may exceed the
+    /// listed pids when one pid number carried several tasks.
+    pub(super) fn bounded_pid_list(count: usize, pids: &[u32]) -> String {
+        const PIDS_SHOWN: usize = 10;
+        let shown = pids.len().min(PIDS_SHOWN);
+        let listed: Vec<String> = pids[..shown].iter().map(|pid| pid.to_string()).collect();
+        let mut rendered = format!("pids {}", listed.join(", "));
+        if count > shown {
+            rendered.push_str(&format!(", and {} more", count - shown));
+        }
+        rendered
+    }
+
+    /// Keep enumeration memory capped: one bounded sweep evicts departed
+    /// tasks first; if the set still overflows (more live tasks than the
+    /// cap holds), the lowest identities evict, and a live evicted task
+    /// over-reports as unknown at the stop — the safe direction, and the
+    /// gap list stays bounded.
+    fn evict_enumerated_overflow(&mut self) {
+        if self.ever_enumerated.len() <= EVER_ENUMERATED_CAP {
+            return;
+        }
+        let source = self.adapter.source();
+        let mut checked = 0;
+        self.ever_enumerated.retain(|(pid, _)| {
+            if checked >= EVER_ENUMERATED_SWEEP {
+                return true;
+            }
+            checked += 1;
+            !source.gone(*pid)
+        });
+        while self.ever_enumerated.len() > EVER_ENUMERATED_CAP {
+            self.ever_enumerated.pop_first();
+        }
+    }
+
+    /// In-scope tasks live at the stop that the latest completed
+    /// pass did not enumerate: never-seen pids, and pids whose live
+    /// generation matches no recorded one (pid reuse reads as its own
+    /// newcomer, never as its predecessor). Enumeration memory keeps
+    /// the latest pass only, so a task an older pass saw but the
+    /// latest missed still reports here. Unknown generations match
+    /// conservatively, and pids the exec set already names stay out
+    /// (the exec gap reports them instead). Sorted ascending; cgroup
+    /// scope reports nothing (transaction coverage, not scan passes).
+    pub(super) fn stop_diff_newcomers(
+        &self,
+        live_at_stop: &[u32],
+        exec_newcomers: &BTreeSet<(u32, Option<u64>)>,
+    ) -> Vec<u32> {
+        if matches!(self.engine.scope, Scope::Cgroup { .. }) {
+            return Vec::new();
+        }
+        let exec_pids: BTreeSet<u32> = exec_newcomers.iter().map(|(pid, _)| *pid).collect();
+        let mut newcomers = Vec::new();
+        for pid in live_at_stop {
+            if exec_pids.contains(pid) {
+                continue;
+            }
+            if matches!(self.engine.scope, Scope::Pid(target) if *pid != target) {
+                continue;
+            }
+            let recorded: Vec<Option<u64>> = self
+                .ever_enumerated
+                .range((*pid, None)..=(*pid, Some(u64::MAX)))
+                .map(|(_, start)| *start)
+                .collect();
+            if recorded.is_empty() {
+                newcomers.push(*pid);
+                continue;
+            }
+            let live = self.adapter.source().start_time(*pid);
+            if !recorded
+                .iter()
+                .any(|start| same_task_generation(*start, live))
+            {
+                newcomers.push(*pid);
+            }
+        }
+        newcomers.sort_unstable();
+        newcomers.dedup();
+        newcomers
+    }
+}

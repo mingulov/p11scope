@@ -4,6 +4,57 @@
 
 use super::*;
 
+/// LIM-1: the EXEC exe-identity stash never holds more entries
+/// than this. It mirrors the per-domain ticket budget (1..=16384):
+/// distinct joinable EXECs per domain cannot exceed minted tickets,
+/// and the stash sheds (counting, latching loss) past it. Measured
+/// (release, std map): 16,384 inserts and 16,384 lookups each
+/// complete in milliseconds at ~64 B per entry (~1 MiB at the cap).
+/// Never lowered.
+pub(super) const DEFAULT_MAX_EXEC_EXE_STASH: usize = 16_384;
+
+/// How long a gone process's EXEC evidence stays retained: a row read
+/// shortly after its exit still resolves. Older rows cannot bind a live
+/// caller, but a retained incarnation's late row can still be decided
+/// through the post-exit fallback, so its exec instants and image
+/// sequences are kept as vetoes for as long as the caller record is
+/// retained; only evidence no retained caller can consult prunes here.
+pub(super) const EXEC_STATE_GRACE_NS: u64 = 180 * 1_000_000_000;
+
+/// Pruned EXEC stashes remembered per cookie. Past it the domain latches
+/// EXEC loss and `exec_pruned_overflow` counts the discarded tombstones;
+/// a missing record then reads `exec_record_lost`, never
+/// `no_exec_record`.
+pub(super) const MAX_PRUNED_EXEC_TOMBSTONES: usize = 65_536;
+
+/// Scan-learned exe-probe cache: one entry per distinct caller path
+/// at most, so the retained set cannot outnumber admitted callers
+/// under the default caller bound (4,096). A full cache stops
+/// retaining (the overflow tail probes per build, still correct);
+/// the cap is never lowered.
+pub(super) const DEFAULT_MAX_EXE_PROBE_CACHE_ENTRIES: usize = 4_096;
+
+/// One stashed EXEC exe identity: the `(dev, ino)` pair with the
+/// hook instant and pid that resolution (a) verifies against.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct StashedExec {
+    pub(super) dev: u64,
+    pub(super) ino: u64,
+    pub(super) hook_ts_ns: u64,
+    pub(super) pid_host: u32,
+    /// When the pid was first observed gone: the departed-stash grace
+    /// starts at the exit observation, not at this (possibly old) EXEC.
+    pub(super) gone_since: Option<u64>,
+}
+
+/// Scan-learned exe identities per build: the primary
+/// maps-domain `(dev, ino)` to path map plus every teacher
+/// spelling per pair (sorted, deduped).
+pub(super) type LearnedExeMaps = (
+    HashMap<(u64, u64), String>,
+    HashMap<(u64, u64), Vec<String>>,
+);
+
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Test-only system-index root override for executable
     /// resolution (production always indexes the fixed system list).
@@ -201,138 +252,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             bucket.dedup();
         }
         (learned, all)
-    }
-
-    /// Drop the carried decode cursors and resume-history pairs of
-    /// member generations this accepted pass proves gone, so dead pairs
-    /// never fill the bounded history — and name each generation whose
-    /// unfinished scan the prune drops, so a member that exited
-    /// mid-decode never reads as converged. A complete membership walk
-    /// proves every generation it did not see gone (start times are in
-    /// the keys, so a gone generation never returns). A walk that did
-    /// not complete proves nothing by absence: only unfinished cursors'
-    /// generations it did not see are probed, each through the metered
-    /// generation proof, and only a proven change drops. Charged from
-    /// the collection's own work without latching any stop: one unit
-    /// per 64 entries the prune visits plus one, before any of them is
-    /// visited, and one per probe unit; a refused charge leaves
-    /// everything for the next pass and the collection's outcome
-    /// untouched. The prune makes one pass over the cursors (finding
-    /// what to drop, probing in that same pass, and counting each
-    /// generation's objects) and one over the history it forgets; the
-    /// walk's member record is read by point lookups, never re-walked.
-    /// A pid whose start time the walk could not read keeps all its
-    /// generations. Sibling: a death proven inside the member's own
-    /// scan drops its cursors before the view names its gaps, so the
-    /// raw stops stay verbatim (the pid-wide retirement in `scan.rs`).
-    pub(super) fn drop_departed_decode_generations(
-        &mut self,
-        collection: &CgroupCollection,
-        work: &crate::inspect_system::inventory_cgroup::SharedCollectionWork,
-    ) {
-        use crate::discovery::scan_pass::HistoryPrune;
-        let extent = self.cgroup_file_facts.decode_prune_extent();
-        if extent == 0 {
-            return;
-        }
-        let departed_from_walk = |pid: u32, start_time: u64| {
-            walk_generation_departed(collection.member_start_time(pid), start_time)
-        };
-        let outcome = match collection.outcome() {
-            ScopedCollectionOutcome::Complete => {
-                if !work.try_charge(extent.div_ceil(64).saturating_add(1)) {
-                    return;
-                }
-                self.cgroup_file_facts.drop_departed_decode_generations(
-                    &mut |pid, start_time| departed_from_walk(pid, start_time),
-                    HistoryPrune::Departed,
-                )
-            }
-            ScopedCollectionOutcome::Cancelled(_) => return,
-            ScopedCollectionOutcome::Incomplete(_) => {
-                // Absence proves nothing here: without an unfinished
-                // cursor there is nothing to probe or drop (`O(1)`).
-                if self.cgroup_file_facts.scan_progress_totals().is_none()
-                    || !work.try_charge(extent.div_ceil(64).saturating_add(1))
-                {
-                    return;
-                }
-                // Each unseen generation is probed once, inside the
-                // prune's own cursor pass; a refused probe unit ends
-                // probing for this pass (the rest wait for the next).
-                let mut proofs: BTreeMap<(u32, u64), bool> = BTreeMap::new();
-                let mut probing = true;
-                self.cgroup_file_facts.drop_departed_decode_generations(
-                    &mut |pid, start_time| {
-                        if !departed_from_walk(pid, start_time) {
-                            return false;
-                        }
-                        if let Some(gone) = proofs.get(&(pid, start_time)) {
-                            return *gone;
-                        }
-                        if !probing {
-                            return false;
-                        }
-                        let gone = match crate::process::metered_pid_generation(
-                            pid,
-                            start_time,
-                            &mut || work.try_charge(1),
-                        ) {
-                            Some(crate::process::GenerationProof::Changed) => true,
-                            Some(_) => false,
-                            None => {
-                                probing = false;
-                                return false;
-                            }
-                        };
-                        proofs.insert((pid, start_time), gone);
-                        gone
-                    },
-                    HistoryPrune::Dropped,
-                )
-            }
-        };
-        debug_assert_eq!(
-            outcome.walked, extent,
-            "the prune visits exactly the entries it charged for"
-        );
-        self.name_pruned_unfinished_scans(outcome.unfinished_generations);
-    }
-
-    /// Whether a tombstone-owning pid is gone: pid 0 (the record was
-    /// already gone when the pair dropped) reads like gone without a
-    /// source read. A live pid names the owner only while its start
-    /// time still matches the owner's admission start: a mismatch is
-    /// pid reuse, so the owner is gone even though the pid lives.
-    /// Unknown starts keep the pid verdict (fail-closed: a live owner
-    /// is never evicted). The liveness half memoizes through the pass
-    /// memo and the current start through the pass start memo; the
-    /// reuse verdict stays out of both (a successor's own tombstone
-    /// for the same pid must still read live), so callers read the
-    /// return value, never a memo. Rows without an expected start read
-    /// nothing. The single rule for the age drain, the gone-first
-    /// eviction sweep, and folded-memory eviction alike.
-    pub(super) fn tombstone_owner_gone(
-        memo: &mut HashMap<u32, bool>,
-        start_memo: &mut HashMap<u32, Option<u64>>,
-        source: &Source,
-        pid: u32,
-        owner_start: Option<u64>,
-    ) -> bool {
-        if pid == 0 {
-            memo.insert(0, true);
-            return true;
-        }
-        if *memo.entry(pid).or_insert_with(|| source.gone(pid)) {
-            return true;
-        }
-        let Some(expected) = owner_start else {
-            return false;
-        };
-        let current = *start_memo
-            .entry(pid)
-            .or_insert_with(|| source.start_time(pid));
-        current.is_some_and(|current| current != expected)
     }
 
     /// Pruned EXEC stashes discarded past the tombstone bound (each
@@ -762,84 +681,35 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.commit_pending_successor(caller, authority, now_ns, detected)
     }
 
-    /// Release held exec handoffs whose original custody died (H6 slice
-    /// 2): a dead pin can never commit, so the handoff drops now instead
-    /// of holding its FD for a re-entry that cannot come. Live-but-absent
-    /// handoffs stay held: the member may re-enter.
-    pub(super) fn release_dead_handoffs(&mut self) {
-        self.semantic_bindings.release_dead_successors();
-        let dead: Vec<CallerId> = self
-            .pending_successors
-            .iter()
-            .filter(|(_, pending)| !self.adapter.source().still_the_same(&pending.custody))
-            .map(|(old, _)| *old)
-            .collect();
-        for old in dead {
-            if let Some(pending) = self.pending_successors.remove(&old) {
-                self.registry.record_gap(RegistryGap {
-                    caller: Some(old),
-                    module: None,
-                    pid: Some(pending.pid),
-                    subject: "held exec handoff released".into(),
-                    reason: "original process custody died while the handoff was held; \
-                         no successor commits and the pin is released"
-                        .into(),
-                    budget: None,
-                    units: None,
-                });
-            }
+    /// Latch EXEC evidence loss for `domain` from the binder (exec
+    /// shed, incomplete drains, ring loss, malformed records) and
+    /// flip the domain's still-unjoined images. Idempotent per
+    /// domain: the flip only touches `no_exec_record` verdicts, so
+    /// repeat calls change nothing.
+    pub(super) fn note_exec_loss_from_binder(&mut self, domain: NativeDomainId) {
+        if self.exec_loss_domains.contains(&domain) {
+            return;
+        }
+        if self.binder.lifecycle_loss_noted(domain) {
+            self.exec_loss_domains.insert(domain);
+            self.registry.flip_unbound_exec_loss(domain);
         }
     }
 
-    /// Track one EXEC hook for a never-admitted pid: pending until a
-    /// scan examination covers it or two consecutive examinations miss
-    /// it. Bounded: repeat hooks for a tracked pid change nothing, and
-    /// arrivals past [`MAX_PENDING_EXEC_NEWCOMERS`] distinct pids count
-    /// as untracked instead of growing the map.
-    pub(super) fn track_exec_newcomer(&mut self, pid: u32) {
-        if self.pending_exec_newcomers.contains_key(&pid) {
+    /// Remember that one departed image's EXEC stash was pruned: a late
+    /// row for it must read `exec_record_lost`, never `no_exec_record`.
+    /// The bounded tombstone set keeps the distinction exact; past the
+    /// bound the domain latches EXEC loss (conservative for every
+    /// unjoined image there) and the overflow is counted.
+    pub(super) fn note_exec_pruned(&mut self, cookie: DomainCookie, now_ns: u64) {
+        if self.exec_pruned.len() < self.exec_pruned_cap {
+            self.exec_pruned.insert(cookie, now_ns);
             return;
         }
-        if self.pending_exec_newcomers.len() >= MAX_PENDING_EXEC_NEWCOMERS {
-            self.short_lived_untracked = self.short_lived_untracked.saturating_add(1);
-            return;
+        self.exec_pruned_overflow = self.exec_pruned_overflow.saturating_add(1);
+        let domain = cookie.domain();
+        if self.exec_loss_domains.insert(domain) {
+            self.registry.flip_unbound_exec_loss(domain);
         }
-        self.pending_exec_newcomers.insert(pid, 0);
-    }
-
-    /// Reconcile pending never-admitted EXEC hooks against one completed
-    /// pass: admitted pids are covered, and so are pids the pass examined
-    /// far enough to disclose elsewhere (deep-scanned, maps-matched,
-    /// unreadable with its skip gap, or past the cap with the unexamined
-    /// record). A pid missing from the examination — absent from the
-    /// listing, or listed only as exited before its scan — earns a miss;
-    /// two consecutive misses count one short-lived never-scanned
-    /// program. An empty pending map costs nothing.
-    pub(super) fn reconcile_exec_newcomers(&mut self, catalog: &crate::inspect_system::Catalog) {
-        if self.pending_exec_newcomers.is_empty() {
-            return;
-        }
-        let examined: BTreeSet<u32> = catalog
-            .processes
-            .iter()
-            .filter(|process| {
-                !matches!(process.status, crate::inspect_system::MemberStatus::Exited)
-            })
-            .map(|process| process.pid)
-            .collect();
-        let adapter = &self.adapter;
-        let mut counted = 0u64;
-        self.pending_exec_newcomers.retain(|pid, misses| {
-            if adapter.live_id(*pid).is_some() || examined.contains(pid) {
-                return false;
-            }
-            *misses = misses.saturating_add(1);
-            if *misses >= 2 {
-                counted += 1;
-                return false;
-            }
-            true
-        });
-        self.short_lived_never_scanned = self.short_lived_never_scanned.saturating_add(counted);
     }
 }

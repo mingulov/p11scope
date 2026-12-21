@@ -7,15 +7,93 @@ use crate::discovery::caller_registry::SharedCallerPin;
 use crate::process::leader_exit::{LeaderExitObservation, LeaderExitReadBudget};
 use crate::semantics_edge::resources::{OWNED_ALLOCATION_PADDING, ResourceLease};
 
-pub(super) struct PendingLeaderExit<Pin> {
-    pid: u32,
-    hook_ns: u64,
-    domain: NativeDomainId,
-    pin: SharedCallerPin<Pin>,
-    _storage: ResourceLease,
+#[path = "leader_exit/holder_scan.rs"]
+mod holder_scan;
+
+pub(in crate::discovery::engine::inventory_coordinator) use self::holder_scan::*;
+
+/// Whether BPF `hook_ts_ns` (kernel ktime, never time-namespace
+/// offset) and the observer's admission stamps (`CLOCK_MONOTONIC`,
+/// offset under a time namespace) share a clock (F7). The observer
+/// can run under a time namespace in practice: the privileged
+/// operator can launch it via `unshare --time`, and a container can
+/// opt into one — in both cases a nonzero offset breaks direct
+/// comparison, and a positive offset would suppress genuine exits.
+/// The exact condition is a zero monotonic offset in this process's
+/// ACTIVE time namespace, whatever namespace that is (comparing
+/// against PID 1 would miss a container-wide offset and fails under
+/// restricted `/proc` views). `/proc/self/timens_offsets` exposes
+/// `time_ns_for_children` (see `proc_timens_show_offsets` in
+/// kernel/time/namespace.c), while the observer's clock uses its
+/// active namespace; when `/proc/self/ns/time` and
+/// `/proc/self/ns/time_for_children` differ, the offsets do not
+/// describe the active namespace and the clocks are incomparable
+/// (man time_namespaces). Anything unreadable or unparseable is an
+/// unknown offset, never comparable: the stale-exit guard then stays
+/// off and exits record unfiltered, so genuine exits are never
+/// silently suppressed. Fully absent files are the exception: a kernel
+/// without time namespaces (`CONFIG_TIME_NS=n`) exposes none of them,
+/// so every clock shares the init origin and compares.
+pub(super) fn exit_clocks_comparable() -> bool {
+    crate::attach::clock_origins_comparable()
+}
+
+#[cfg(test)]
+pub(super) fn exit_clocks_comparable_with(
+    active: crate::attach::TimeNsRead<&std::path::PathBuf>,
+    children: crate::attach::TimeNsRead<&std::path::PathBuf>,
+    offsets: crate::attach::TimeNsRead<&str>,
+) -> bool {
+    crate::attach::clock_origins_comparable_with(active, children, offsets)
 }
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// Files the named exhaustion aggregate when this staging spent
+    /// past the holder-scan pool: the owed rows, held decisions and
+    /// unstamped exits retry on a later batch. Per-staging attempted
+    /// totals vary, so the filing aggregates lane-wide (one row with
+    /// the deferred-scan count and the largest attempted total)
+    /// instead of one gap row per total. Rows held only by their
+    /// pid's queued hooks file the separate unbudgeted waiting gap
+    /// instead: a queue-only hold is waiting evidence, never a failed
+    /// charge.
+    pub(super) fn record_holder_pool_exhaustion(&mut self) {
+        if self.holder_pool.deferrals() > 0 {
+            self.registry.record_aggregated_exhaustion(
+                self.holder_pool.deferrals(),
+                self.holder_pool.over_limit_attempted(),
+                HolderScanBudget::limit(),
+            );
+        }
+        if self.holder_pool.reserved_holds() > 0 {
+            self.registry.record_gap(RegistryGap {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: "holder scans held for the front's reservation".into(),
+                reason: "a per-PID holder scan waited on capacity reserved for the held \
+                     front's decide-time revalidation; the owed rows and held decisions \
+                     retry on a later batch"
+                    .into(),
+                budget: None,
+                units: None,
+            });
+        }
+        if self.holder_pool.queued_holds() > 0 {
+            self.registry.record_gap(RegistryGap {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: "exit resolution waiting on queued hooks".into(),
+                reason: "a per-PID holder scan held for its pid's queued leader-exit hooks; \
+                     the owed rows and held decisions retry after the queued hooks drain"
+                    .into(),
+                budget: None,
+                units: None,
+            });
+        }
+    }
+
     pub(super) fn defer_leader_exit(
         &mut self,
         caller: CallerId,
@@ -195,360 +273,227 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         self.pending_leader_exits.clear();
     }
+
+    /// The exit clocks went incomparable (a detection clock failed): BPF
+    /// hook stamps and admission stamps may not share a clock. Updates
+    /// both the coordinator's guard and the binder's retained-identity
+    /// gate immediately, so a revalidation or exec-coverage decision that
+    /// runs before the next staged batch still sees the current value.
+    /// Takes the two fields (not `&mut self`) because the call sites hold
+    /// disjoint borrows of the engine or attach set.
+    pub(super) fn note_exit_clocks_incomparable(flag: &mut bool, binder: &mut NativeBinder) {
+        *flag = false;
+        binder.set_exit_clocks_comparable(false);
+    }
+
+    /// Stamps the kernel leader exit `hook_ts_ns` on every proven
+    /// incarnation of `pid` whose leader was proven alive at or before
+    /// it, keeping the earliest: that incarnation's own leader exit is
+    /// the first leader exit of the tgid after its proven-alive instant
+    /// (no other process can hold the tgid before it), so a later hook
+    /// (a reused pid's) never replaces it. A missing own exit is ring
+    /// loss, which vetoes the retained decision. System scope only: a
+    /// cgroup filter can drop the own exit without any loss count.
+    /// Without comparable clocks nothing is stamped. The scan
+    /// pre-charges the pid's whole proven list against the staging's
+    /// holder pool and defers the hook past it — never a partial
+    /// stamp, so a deferred hook gates its pid's resolutions until
+    /// the drain stamps it.
+    fn note_leader_exit_witness(&mut self, pid: u32, hook_ts_ns: u64) {
+        if !self.exit_clocks_comparable || !matches!(self.engine.scope, Scope::System) {
+            return;
+        }
+        if self.deferred_hooks.hook_state(pid) == ExitHookState::Blinded {
+            // Hooks for a blinded pid change nothing: its rows
+            // already fail closed under the named loss gap.
+            return;
+        }
+        if !self.holder_pool.try_charge(self.adapter.proven_count(pid)) {
+            self.push_deferred_hook(pid, hook_ts_ns);
+            return;
+        }
+        self.stamp_leader_exit_hook(pid, hook_ts_ns);
+    }
+
+    pub(super) fn note_leader_exits(&mut self, batch: &DiscoveryBatch) {
+        if !crate::pidns::numbering().agrees() {
+            return;
+        }
+        self.drain_deferred_hooks();
+        // All records drained after stop share one finite allowance.
+        // Unproved final records are disposed, never queued for retry.
+        let mut final_work = crate::process::leader_exit::LeaderExitReadBudget::for_commit();
+        for record in &batch.records {
+            // 6.14 Option A: kind 7 is a leader exit plus the mapping
+            // summary (inventory objects never emit it; defensive).
+            if !matches!(
+                record.kind,
+                DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
+            ) {
+                continue;
+            }
+            let pid = (record.pid_tgid >> 32) as u32;
+            self.note_leader_exit_witness(pid, record.hook_ts_ns);
+            let Some(caller) = self.adapter.live_id(pid) else {
+                continue;
+            };
+            // A hook that predates the live incarnation's admission
+            // detection is the old image's delayed record (or a reused
+            // pid's): PID equality alone cannot select the live
+            // caller. The boundary is the actual detection time, never
+            // the pass-start clock. Under an unknown clock offset the
+            // guard stays off and the exit records: never silently
+            // suppress a genuine exit.
+            if !self.exit_clocks_comparable {
+                if !self.exit_clock_gap_noted {
+                    self.exit_clock_gap_noted = true;
+                    self.registry.record_gap(RegistryGap {
+                        caller: Some(caller),
+                        module: None,
+                        pid: Some(pid),
+                        subject: "leader-exit clocks unvalidated".into(),
+                        reason: "the observer's time-namespace offset is unknown, so BPF hook \
+                             timestamps and admission stamps may not share a clock; the \
+                             stale-exit guard is disabled and exits record unfiltered"
+                            .into(),
+                        budget: None,
+                        units: None,
+                    });
+                }
+            } else if self
+                .adapter
+                .record(caller)
+                .is_some_and(|incarnation| record.hook_ts_ns < incarnation.admitted_ns)
+            {
+                continue;
+            }
+            if self.stopped {
+                self.adjudicate_stopped_leader_exit(
+                    caller,
+                    pid,
+                    record.hook_ts_ns,
+                    batch.domain,
+                    &mut final_work,
+                );
+            } else {
+                self.defer_leader_exit(caller, pid, record.hook_ts_ns, batch.domain);
+            }
+        }
+    }
+
+    /// The stamping scan itself, after [`Self::note_leader_exit_witness`]
+    /// charged it: earliest-hook-wins per holder. Hook order is
+    /// irrelevant (a minimum over arrived hooks), so a fresh hook may
+    /// stamp while older hooks for its pid still queue.
+    fn stamp_leader_exit_hook(&mut self, pid: u32, hook_ts_ns: u64) {
+        for (id, alive_ns) in self.adapter.leader_proven(pid) {
+            if alive_ns <= hook_ts_ns {
+                let exit_ns = self.leader_exit_witness.entry(id).or_insert(hook_ts_ns);
+                *exit_ns = (*exit_ns).min(hook_ts_ns);
+            }
+        }
+    }
+
+    /// Queues a hook the holder pool could not stamp, filing the
+    /// named loss gap when the queue overflows into a blinded pid or
+    /// the capture-wide latch.
+    fn push_deferred_hook(&mut self, pid: u32, hook_ts_ns: u64) {
+        match self.deferred_hooks.push_deferred(pid, hook_ts_ns) {
+            DeferredPush::Queued | DeferredPush::AlreadyBlind => {}
+            DeferredPush::BlindTransition => {
+                self.registry.record_gap(RegistryGap {
+                    caller: None,
+                    module: None,
+                    pid: Some(pid),
+                    subject: "deferred leader-exit hook dropped".into(),
+                    reason: "a leader-exit hook arrived while 1,024 hooks were already \
+                         deferred past the holder pool; the pid's exit evidence is \
+                         incomplete, so its rows keep their live-miss gaps"
+                        .into(),
+                    budget: Some(BudgetRefusal {
+                        resource: "deferred_exit_hooks",
+                        limit: MAX_DEFERRED_EXIT_HOOKS,
+                        requested: MAX_DEFERRED_EXIT_HOOKS + 1,
+                    }),
+                    units: None,
+                });
+            }
+            DeferredPush::LatchTransition => {
+                self.registry.record_gap(RegistryGap {
+                    caller: None,
+                    module: None,
+                    pid: None,
+                    subject: "exit evidence loss latched".into(),
+                    reason: "deferred leader-exit hooks overflowed past 4,096 blinded pids; \
+                         exit evidence is incomplete capture-wide, so exit rows keep \
+                         their live-miss gaps"
+                        .into(),
+                    budget: Some(BudgetRefusal {
+                        resource: "exit_blinded_pids",
+                        limit: DEFAULT_MAX_CALLERS,
+                        requested: DEFAULT_MAX_CALLERS + 1,
+                    }),
+                    units: None,
+                });
+            }
+        }
+    }
+
+    /// `LEADER_EXIT` records (H6 slice 2): a leader exit whose generation
+    /// pin still holds is link loss, not death — record it once, keep the
+    /// original custody, and make no permanent dead tombstone. A later EXEC
+    /// still renews recovery, in the same or a later batch. Whole-group
+    /// death (a dead pin or no live caller) is reconcile's business, never
+    /// this record's. Under a mismatched PID numbering the record cannot
+    /// select a caller — the kernel tgid is looked up as an
+    /// observer-/proc pid — so every exit is dropped silently: no gap, no
+    /// fence.
+    /// Deferred hooks stamp first on the fresh pool, in arrival
+    /// order; the first hook past the pool stops the drain with the
+    /// queue intact for the next staging. Every visit charges: one
+    /// unit for the queue/index work plus the scan, so blind drops
+    /// and zero-holder scans (whose holders folded) still pay for
+    /// their visits. Hooks for a pid blinded after they queued are
+    /// dropped past a charged visit: their stamps could never
+    /// complete a resolution. Both lifecycle and witness stagings
+    /// drain (witness-only terminal refreshes would otherwise strand
+    /// queued hooks with no lifecycle staging left to stamp them;
+    /// witness stagings drain only once stopped (see the witness arm).
+    pub(super) fn drain_deferred_hooks(&mut self) {
+        // Kernel tgids cannot select observer pids under a mismatched
+        // numbering: nothing stamps and the queue stays intact, like
+        // the fresh-record path's silent drop.
+        if !crate::pidns::numbering().agrees() {
+            return;
+        }
+        while let Some((pid, hook)) = self.deferred_hooks.peek_for_drain() {
+            if self.deferred_hooks.hook_state(pid) == ExitHookState::Blinded {
+                if !self.holder_pool.try_charge(1) {
+                    break;
+                }
+                self.deferred_hooks.pop_drained();
+                continue;
+            }
+            if !self
+                .holder_pool
+                .try_charge(self.adapter.proven_count(pid).saturating_add(1))
+            {
+                break;
+            }
+            self.deferred_hooks.pop_drained();
+            self.stamp_leader_exit_hook(pid, hook);
+        }
+    }
+}
+
+pub(super) struct PendingLeaderExit<Pin> {
+    pid: u32,
+    hook_ns: u64,
+    domain: NativeDomainId,
+    pin: SharedCallerPin<Pin>,
+    _storage: ResourceLease,
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::tests::NativeScene;
-    use super::*;
-
-    #[test]
-    fn pending_exit_keeps_custody_then_accepts_a_later_worker_witness() {
-        let (mut native, caller) = NativeScene::boxed();
-        native
-            .scene
-            .source
-            .set_leader_exit_observation(7, LeaderExitObservation::Unresolved);
-        let before = native
-            .scene
-            .coordinator
-            .registry
-            .semantic_resource_snapshot()
-            .charged_bytes;
-        native
-            .scene
-            .coordinator
-            .defer_leader_exit(caller, 7, 1_500, native.domain);
-        native
-            .scene
-            .coordinator
-            .retry_pending_leader_exits_with(&mut LeaderExitReadBudget::for_test(128));
-        assert!(native.scene.coordinator.adapter.leader_exit_pending(caller));
-        assert_eq!(native.scene.coordinator.pending_leader_exits.len(), 1);
-        assert_eq!(
-            native.scene.coordinator.adapter.live_pin(7).unwrap().1,
-            &(7, 500)
-        );
-        assert!(
-            !native
-                .scene
-                .coordinator
-                .adapter
-                .record(caller)
-                .unwrap()
-                .retired
-        );
-        assert!(
-            native
-                .scene
-                .coordinator
-                .registry
-                .semantic_resource_snapshot()
-                .charged_bytes
-                > before
-        );
-        native
-            .scene
-            .source
-            .set_leader_exit_observation(7, LeaderExitObservation::LiveNonleader);
-        native
-            .scene
-            .coordinator
-            .retry_pending_leader_exits_with(&mut LeaderExitReadBudget::for_test(128));
-        native.scene.coordinator.commit_batch(false).unwrap();
-        assert!(!native.scene.coordinator.adapter.leader_exit_pending(caller));
-        assert!(native.scene.coordinator.pending_leader_exits.is_empty());
-        assert_eq!(
-            native
-                .scene
-                .coordinator
-                .registry
-                .semantic_resource_snapshot()
-                .charged_bytes,
-            before
-        );
-        assert_eq!(
-            native
-                .scene
-                .coordinator
-                .registry
-                .gaps()
-                .iter()
-                .filter(|gap| gap.subject == "leader task link loss")
-                .count(),
-            1
-        );
-    }
-
-    #[test]
-    fn pending_exit_scheduler_rotates_with_one_fixed_budget() {
-        let (mut native, first) = NativeScene::boxed();
-        native
-            .scene
-            .source
-            .set_leader_exit_observation(7, LeaderExitObservation::Unresolved);
-        native
-            .scene
-            .coordinator
-            .defer_leader_exit(first, 7, 1_500, native.domain);
-        for pid in 8..17 {
-            native.scene.source.spawn(pid, 500 + u64::from(pid));
-            let caller = native
-                .scene
-                .coordinator
-                .adapter
-                .admit(pid, ImageAuthority::ScanPinned, 50)
-                .unwrap();
-            native
-                .scene
-                .coordinator
-                .defer_leader_exit(caller, pid, 1_500, native.domain);
-        }
-        native
-            .scene
-            .coordinator
-            .retry_pending_leader_exits_with(&mut LeaderExitReadBudget::for_test(0));
-        assert_eq!(native.scene.source.leader_exit_queries(), 0);
-        assert_eq!(native.scene.coordinator.pending_leader_exits.len(), 10);
-        native
-            .scene
-            .coordinator
-            .retry_pending_leader_exits_with(&mut LeaderExitReadBudget::for_test(128));
-        assert_eq!(
-            native.scene.source.leader_exit_queries(),
-            8,
-            "at most eight callers in one commit"
-        );
-        for pid in [15, 16] {
-            native
-                .scene
-                .source
-                .set_leader_exit_observation(pid, LeaderExitObservation::LiveNonleader);
-        }
-        native
-            .scene
-            .coordinator
-            .retry_pending_leader_exits_with(&mut LeaderExitReadBudget::for_test(128));
-        assert_eq!(native.scene.source.leader_exit_queries(), 16);
-        assert_eq!(
-            native.scene.coordinator.pending_leader_exits.len(),
-            8,
-            "later callers are served despite unresolved early callers"
-        );
-    }
-
-    #[test]
-    fn pending_exit_storage_refusal_and_stop_keep_semantic_fence() {
-        let (mut native, caller) = NativeScene::boxed();
-        let charged = native
-            .scene
-            .coordinator
-            .registry
-            .semantic_resource_snapshot()
-            .charged_bytes;
-        native
-            .scene
-            .coordinator
-            .registry
-            .reference_semantic_resource_limit(charged);
-        native
-            .scene
-            .coordinator
-            .defer_leader_exit(caller, 7, 1_500, native.domain);
-        assert!(native.scene.coordinator.pending_leader_exits.is_empty());
-        assert!(native.scene.coordinator.adapter.leader_exit_pending(caller));
-        native.scene.coordinator.stop();
-        assert!(native.scene.coordinator.adapter.leader_exit_pending(caller));
-        assert_eq!(
-            native.scene.coordinator.adapter.live_pin(7).unwrap().1,
-            &(7, 500)
-        );
-    }
-
-    #[test]
-    fn validated_exec_resolves_pending_before_custody_renewal() {
-        let (mut native, caller) = NativeScene::boxed();
-        native.answer(7, 500, 41);
-        native.witness(vec![native.row(41, 1, 7, 100, 0)]);
-        native
-            .scene
-            .source
-            .set_leader_exit_observation(7, LeaderExitObservation::Unresolved);
-        native
-            .scene
-            .coordinator
-            .defer_leader_exit(caller, 7, 1_500, native.domain);
-        native.scene.source.exec(7, 200, "/bin/other");
-        native.scene.source.poison_reopen();
-        let opens = native.scene.source.reopen_attempts();
-        let events = native.witness(vec![native.row(41, 2, 7, 1_600, 1)]);
-        let [CallerEvent::ExecRetired { old, new }] = events.as_slice() else {
-            panic!("{events:?}");
-        };
-        assert_eq!(*old, caller);
-        assert!(!native.scene.coordinator.adapter.leader_exit_pending(caller));
-        assert!(!native.scene.coordinator.adapter.leader_exit_pending(*new));
-        assert!(native.scene.coordinator.pending_leader_exits.is_empty());
-        assert_eq!(
-            native.scene.coordinator.adapter.live_pin(7).unwrap().1,
-            &(7, 500)
-        );
-        assert_eq!(native.scene.source.reopen_attempts(), opens);
-        assert!(
-            !native
-                .scene
-                .coordinator
-                .registry
-                .gaps()
-                .iter()
-                .any(|gap| gap.subject == "leader task link loss")
-        );
-    }
-
-    #[test]
-    fn stopped_exit_dispositions_share_one_budget_and_retain_no_retry_rows() {
-        let (mut native, first) = NativeScene::boxed();
-        native.scene.source.spawn(8, 600);
-        native
-            .scene
-            .source
-            .set_leader_exit_observation(8, LeaderExitObservation::LiveNonleader);
-        let second = native
-            .scene
-            .coordinator
-            .adapter
-            .admit(8, ImageAuthority::ScanPinned, 50)
-            .unwrap();
-        native.scene.coordinator.stop();
-        let mut shared_final_work = LeaderExitReadBudget::for_test(1);
-        native.scene.coordinator.adjudicate_stopped_leader_exit(
-            first,
-            7,
-            1_500,
-            native.domain,
-            &mut shared_final_work,
-        );
-        native.scene.coordinator.adjudicate_stopped_leader_exit(
-            second,
-            8,
-            1_500,
-            native.domain,
-            &mut shared_final_work,
-        );
-        native.scene.coordinator.commit_batch(false).unwrap();
-        assert_eq!(
-            native.scene.source.leader_exit_queries(),
-            1,
-            "the second record gets no fresh allowance"
-        );
-        assert!(native.scene.coordinator.pending_leader_exits.is_empty());
-        assert!(!native.scene.coordinator.adapter.leader_exit_pending(first));
-        assert!(native.scene.coordinator.adapter.leader_exit_pending(second));
-        let gaps = native.scene.coordinator.registry.gaps();
-        assert_eq!(
-            gaps.iter()
-                .filter(|gap| gap.caller == Some(first) && gap.subject == "leader task link loss")
-                .count(),
-            1
-        );
-        assert_eq!(
-            gaps.iter()
-                .filter(|gap| gap.caller == Some(second)
-                    && gap.subject == "leader exit status unresolved at stop")
-                .count(),
-            1
-        );
-        assert_eq!(
-            native.scene.coordinator.adapter.live_pin(8).unwrap().1,
-            &(8, 600)
-        );
-    }
-
-    #[test]
-    fn stopped_unknown_exit_is_disposed_once_without_later_retry() {
-        let (mut native, caller) = NativeScene::boxed();
-        native
-            .scene
-            .source
-            .set_leader_exit_observation(7, LeaderExitObservation::Unresolved);
-        native.scene.coordinator.stop();
-        native.scene.coordinator.adjudicate_stopped_leader_exit(
-            caller,
-            7,
-            1_500,
-            native.domain,
-            &mut LeaderExitReadBudget::for_test(128),
-        );
-        native
-            .scene
-            .source
-            .set_leader_exit_observation(7, LeaderExitObservation::LiveNonleader);
-        native.scene.coordinator.adjudicate_stopped_leader_exit(
-            caller,
-            7,
-            1_500,
-            native.domain,
-            &mut LeaderExitReadBudget::for_test(128),
-        );
-        native.scene.coordinator.commit_batch(false).unwrap();
-        assert_eq!(native.scene.source.leader_exit_queries(), 1);
-        assert!(native.scene.coordinator.pending_leader_exits.is_empty());
-        assert!(native.scene.coordinator.adapter.leader_exit_pending(caller));
-        assert!(
-            !native
-                .scene
-                .coordinator
-                .registry
-                .gaps()
-                .iter()
-                .any(|gap| gap.subject == "leader task link loss")
-        );
-    }
-
-    #[test]
-    fn production_stop_gate_adjudicates_pending_leader_exits() {
-        use crate::inventory_capture::LaneHost;
-        // The classic loop stops its host exactly once per run
-        // through `LaneHost::stop_coordinator` (in-loop latches plus
-        // the post-loop gate); that gate must adjudicate pending
-        // leader exits and disclose them before the final commit.
-        let (mut native, caller) = NativeScene::boxed();
-        native
-            .scene
-            .source
-            .set_leader_exit_observation(7, LeaderExitObservation::Unresolved);
-        native
-            .scene
-            .coordinator
-            .defer_leader_exit(caller, 7, 1_500, native.domain);
-        assert!(!native.scene.coordinator.pending_leader_exits.is_empty());
-        LaneHost::stop_coordinator(&mut native.scene.coordinator);
-        assert!(native.scene.coordinator.pending_leader_exits.is_empty());
-        // The fence stays: unproved inputs remain refused, disclosed.
-        assert!(native.scene.coordinator.adapter.leader_exit_pending(caller));
-        // The final commit publishes the staged stop disclosure.
-        native.scene.coordinator.commit_batch(false).unwrap();
-        let gaps = native.scene.coordinator.registry.gaps();
-        assert_eq!(
-            gaps.iter()
-                .filter(|gap| gap.caller == Some(caller)
-                    && gap.subject == "leader exit status unresolved at stop")
-                .count(),
-            1
-        );
-        // Idempotent: a second gate records nothing further.
-        LaneHost::stop_coordinator(&mut native.scene.coordinator);
-        native.scene.coordinator.commit_batch(false).unwrap();
-        assert_eq!(
-            native
-                .scene
-                .coordinator
-                .registry
-                .gaps()
-                .iter()
-                .filter(|gap| gap.subject == "leader exit status unresolved at stop")
-                .count(),
-            1
-        );
-    }
-}
+#[path = "leader_exit/tests.rs"]
+mod tests;

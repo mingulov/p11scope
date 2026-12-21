@@ -7,62 +7,105 @@ use super::*;
 #[path = "counts_reasons.rs"]
 pub(super) mod reasons;
 
-impl<Source: ProcessSource> InventoryCoordinator<Source> {
-    /// Test-only: recovery-order entries examined by order removals.
-    #[cfg(test)]
-    pub(crate) fn recovery_order_search_visits_for_test(&self) -> u64 {
-        self.recovery_order_search_visits
-    }
+#[path = "counts/eligibility.rs"]
+mod eligibility;
+#[path = "counts/folded_pairs.rs"]
+mod folded_pairs;
+#[path = "counts/pair.rs"]
+mod pair;
+#[path = "counts/pair_recovery.rs"]
+mod pair_recovery;
+#[path = "counts/placement.rs"]
+mod placement;
+#[path = "counts/pruned_pairs.rs"]
+mod pruned_pairs;
+#[path = "counts/recovery.rs"]
+mod recovery;
 
-    /// The attach set absorbs one pass's Inventory lowering: its delta
-    /// joins the pending targets, its gaps stage in the registry, and its
-    /// verdicts return for the catalog projection. The lowering — the
-    /// aggregate pins and their fds included — drops on return; the set
-    /// keeps only the objects it retained.
-    pub(super) fn absorb_lowering(
+pub(in crate::discovery::engine::inventory_coordinator) use self::folded_pairs::*;
+pub(in crate::discovery::engine::inventory_coordinator) use self::pair::*;
+pub(in crate::discovery::engine::inventory_coordinator) use self::pair_recovery::*;
+pub(in crate::discovery::engine::inventory_coordinator) use self::placement::*;
+
+/// Dropped pair bases kept as exact revival tombstones. Never lowered:
+/// each entry is ~56 B, so the full bound is a few MiB. Past it a due
+/// row is folded into the exact class aggregate and
+/// `pair_prune_overflow` counts it once; no base is ever forgotten and
+/// `pair_targets` stays bounded.
+pub(super) const MAX_PRUNED_PAIR_TOMBSTONES: usize = 65_536;
+
+/// How long a pruned dropped-pair tombstone stays available to a late
+/// revival: two prune graces past the prune that created it. Older
+/// tombstones drain every pass only for gone tasks whose base is
+/// past the window too (their bases already joined the exact class
+/// aggregate at prune time) and `pair_prune_overflow` counts each
+/// age fold once, like a bound fold — so the map stays flat under
+/// churn instead of living until domain stop, while a live task's
+/// tombstone stays for its late revival. A later revival past a
+/// drained (gone-task) tombstone starts from zero, exactly like
+/// past a bound-folded row.
+pub(super) const PAIR_TOMBSTONE_KEEP_NS: u64 = 2 * EXEC_STATE_GRACE_NS;
+
+impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// Records one bound row's pair target (P3): the pair always
+    /// (re-)binds pending — placement resolves at publication, together
+    /// with the witness, against the mappings the publication commits
+    /// (including this same window's). Nothing here reads the
+    /// pre-publish committed snapshot: a single committed edge proves
+    /// nothing while a second mapping stages, and caching `Bound` from
+    /// it would attribute the count where the witness reads ambiguous.
+    /// A rebind carries the pair's attributed history: rebinding over a
+    /// live or dropped target keeps its base (and staged absolute), so
+    /// only a genuine advance past what is staged stages — and demoted
+    /// past what the base holds (round 4, rebind). The publication's
+    /// decisions finalize the target as `Bound` or `Dropped`.
+    /// Records the setup-class endpoints one absorbed plan matched: an
+    /// endpoint whose every matching active plan slot name is a
+    /// function-table hook of the run's [`HookRegistry`]. Every plan
+    /// absorb (pre-arm, live lowerings and prepared cgroup commits
+    /// alike) calls this with its plan and outcome before the plan
+    /// drops. Matching reuses the absorb's own identity resolution
+    /// (freshly minted or reused endpoints alike), never fresh
+    /// provider reads — including on the no-read cgroup commit. A
+    /// matched endpoint's membership follows its latest evidence: a
+    /// later ordinary alias removes a stale setup mark, preserving
+    /// counted entries; unmatched endpoints keep theirs.
+    pub(crate) fn note_setup_endpoints(
         &mut self,
-        lowering: Option<crate::inspect_system::CatalogLowering>,
-    ) -> BTreeMap<AttachModuleKey, AttachVerdict> {
-        let Some(lowering) = lowering else {
-            return BTreeMap::new();
-        };
-        let absorbed = self.attach_set.absorb(&lowering.plan, &lowering.pins);
-        self.note_setup_endpoints(&lowering.plan, &absorbed);
-        // DEMO-4: retain this pass's reconciled scan modules and
-        // their aggregate pins for one no-manifest scan-seal
-        // attempt after the pass (consumed there; never more than
-        // one pass's lowering is held). Only when the run will
-        // actually attempt that seal: the stash's pins would
-        // otherwise outlive broad admission for providers it
-        // never took.
-        let crate::inspect_system::CatalogLowering {
-            plan,
-            pins,
-            modules,
-        } = lowering;
-        if self.scan_mint_requested && !modules.is_empty() {
-            self.stash_scan_mint_sources((modules, pins));
-        } else {
-            if self.scan_mint_requested {
-                // A scan that reconciled no provider (complete or
-                // partial) replaces the stash too: a stale stash would
-                // let a provider that left count as present on the next
-                // settle peek. The empty stash mints no subset, so the
-                // settle takes it as a failed peek (streaks restart).
-                self.stash_scan_mint_sources((
-                    Vec::new(),
-                    crate::discovery::identity::PinnedObjects::empty(),
-                ));
+        plan: &crate::plan::AttachPlan,
+        absorbed: &AbsorbOutcome,
+    ) {
+        use std::collections::HashSet;
+        let hooks: HashSet<String> = self
+            .engine
+            .hooks
+            .names()
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        for (endpoint, positions) in &absorbed.slot_matches {
+            // Setup-class only when every name on every matching slot
+            // is a function-table hook: unknown, unauthorized, empty
+            // and hook-plus-ordinary aliased slots carry no setup
+            // evidence, and counted entries are preserved. Only active
+            // slots speak (the attach set matched those); a retired
+            // slot's names are stale evidence about its key.
+            let mut setup = !positions.is_empty();
+            for position in positions {
+                let setup_pure = plan.slots.get(*position).is_some_and(|slot| {
+                    !slot.names.is_empty() && slot.names.iter().all(|name| hooks.contains(name))
+                });
+                if !setup_pure {
+                    setup = false;
+                    break;
+                }
             }
-            // The lowering is the pass's largest transient and was built
-            // on the collector thread; free it on the reclaim worker so
-            // its arena pages return to the kernel instead of staying
-            // resident on the main thread's heap. Its pinned module fds
-            // close there too, so a close blocked on a wedged FUSE
-            // daemon never stops the main loop (D3).
-            self.pass_reclaim.hand_off((plan, pins, modules));
+            if setup {
+                self.setup_endpoints.insert(*endpoint);
+            } else {
+                self.setup_endpoints.remove(endpoint);
+            }
         }
-        self.record_absorbed(absorbed)
     }
 
     /// Merges one witness read's counts (C7 C4): each row's first-sight
@@ -715,1121 +758,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
-    /// Stages one pending pair's held count for publication-time
-    /// placement (P3): the (base-rebased, growth-only past demotion —
-    /// absolute for an unbased pair) count, only for counts ≥ 1 —
-    /// anything else leaves the witness standing, and a later advance
-    /// re-stages. `base` is the accounted absolute the count rebases
-    /// past (0 for a first-sight pair): a nonzero base marks a
-    /// re-resolved pair, whose rejection the publication discloses
-    /// (F3-02) and whose placement accumulates by segment. `since_ns`
-    /// is the PRE bound for the `base` read: a placement windows its
-    /// coverage from there (round 4, window anchor). The minted handle
-    /// maps the publication's decision back to the pair.
-    pub(super) fn stage_pending_count(
-        &mut self,
-        key: PairKey,
-        caller: CallerId,
-        modules: &[ModuleKey],
-        observation: PairCount,
-        since_ns: u64,
-        base: u64,
-    ) -> bool {
-        // A revival past a counted fold cannot rebase past the folded
-        // base (it lives only in the class aggregate): disclose the
-        // window past the folded base and rebase the live target past
-        // the current absolute so only post-revival growth stages. A
-        // revival-shaped staging with no fold memory for the exact
-        // evicted key (the memory evicted that pair's live fold past
-        // the bound) discloses the outer-bound window instead of
-        // re-crediting, then consumes the latch so later growth
-        // stages. Zero observations leave the memory for the first
-        // nonzero staging. Exact memory first; the latch covers
-        // forgotten folds.
-        let fold_window_base = (observation.count > 0).then(|| {
-            match self.pair_folded.remove(&key) {
-                Some(folded) => Some(folded.base),
-                None => {
-                    // Revival-shaped only: a target with staged
-                    // progress is a mid-life advance, not a revival —
-                    // firing here would gap healthy counts and burn
-                    // the evicted key's own gap. Fresh-bind (staged ==
-                    // base) and absent targets stage the gap once.
-                    let advanced = matches!(
-                        self.pair_targets.get(&key),
-                        Some(
-                            PairTarget::Pending { staged, base, .. }
-                            | PairTarget::Bound { staged, base, .. }
-                        ) if staged > base
-                    );
-                    if advanced {
-                        return None;
-                    }
-                    // Exact evicted key only, both tiers: a neighbor
-                    // generation shares the image but never this
-                    // latch. Past both tiers the class poison gaps
-                    // without consuming, so one key can never burn
-                    // another's protection.
-                    if self.pair_fold_lost.remove(&key) {
-                        return Some(0);
-                    }
-                    if self.pair_fold_lost_overflow.remove(&key) {
-                        return Some(0);
-                    }
-                    let class = PairKeyClass {
-                        domain: key.image.domain(),
-                        object: key.object,
-                    };
-                    if self.pair_fold_lost_poisoned.contains(&class) {
-                        return Some(0);
-                    }
-                    None
-                }
-            }
-        });
-        if let Some(Some(window_base)) = fold_window_base {
-            self.registry
-                .note_fold_revival_count_gap(caller, window_base, observation.count);
-            if let Some(
-                PairTarget::Pending {
-                    base: target_base,
-                    base_since: target_since,
-                    ..
-                }
-                | PairTarget::Bound {
-                    base: target_base,
-                    base_since: target_since,
-                    ..
-                },
-            ) = self.pair_targets.get_mut(&key)
-            {
-                *target_base = observation.count;
-                *target_since = observation.anchor_ns;
-            }
-            if let Some(recovery) = self.recoveries.get_mut(&key) {
-                recovery.watermark = recovery.watermark.max(observation.count);
-            }
-            return false;
-        }
-        let count = rebased_count(observation, base);
-        if count.count == 0 {
-            return false;
-        }
-        let generation = *self.placement_generations.entry(key).or_insert(Some(0));
-        let Some(next) = self.next_pending_id.checked_add(1) else {
-            self.diagnostic_pending_refusal(
-                key,
-                caller,
-                observation,
-                base,
-                since_ns,
-                DiagnosticReason::BudgetRefused,
-            );
-            self.registry
-                .note_retirement_count_gap(caller, base, observation.count);
-            if let Some(recovery) = self.recoveries.get_mut(&key) {
-                recovery.watermark = recovery.watermark.max(observation.count);
-            }
-            self.placement_generations.insert(key, None);
-            return false;
-        };
-        if generation.is_none() || self.pending_ids.len() >= self.registry.limits().max_edges {
-            self.diagnostic_pending_refusal(
-                key,
-                caller,
-                observation,
-                base,
-                since_ns,
-                DiagnosticReason::BudgetRefused,
-            );
-            self.registry
-                .note_retirement_count_gap(caller, base, observation.count);
-            if let Some(recovery) = self.recoveries.get_mut(&key) {
-                recovery.watermark = recovery.watermark.max(observation.count);
-            }
-            return false;
-        }
-        let endpoint = match self.pair_targets.get(&key) {
-            Some(
-                PairTarget::Pending {
-                    caller: bound,
-                    endpoint,
-                    ..
-                }
-                | PairTarget::Bound {
-                    caller: bound,
-                    endpoint,
-                    ..
-                }
-                | PairTarget::Suspended {
-                    caller: bound,
-                    endpoint,
-                    ..
-                },
-            ) if *bound == caller => *endpoint,
-            _ => {
-                self.diagnostic_pending_refusal(
-                    key,
-                    caller,
-                    observation,
-                    base,
-                    since_ns,
-                    DiagnosticReason::BindingUnproven,
-                );
-                return false;
-            }
-        };
-        let mut work = ReceiptWork::new();
-        let origin = if let Some(recovery) = self.recoveries.get(&key) {
-            work.visit();
-            match recovery.epoch.filter(|_| recovery.blocked) {
-                Some(epoch) => PendingCountOrigin::Recovered(epoch),
-                None => PendingCountOrigin::Ordinary(recovery.ordinary_checkpoint),
-            }
-        } else {
-            // Registration moves before the original immutable handle. Its
-            // cell/tombstone remains charged even if placement later rejects.
-            work.spend(7); // bounded registration/caller barrier and three origin lookups
-            if self.count_ownership.register_pair(caller, key.object) {
-                let ownership = self.count_ownership.ordinary_view(caller, key.object);
-                if ownership.initial_metadata_refused {
-                    // Optional index storage failed before any accepted source
-                    // or completed result. Preserve generic physical admission;
-                    // this exception cannot erase established failure history.
-                    PendingCountOrigin::Untracked
-                } else {
-                    PendingCountOrigin::Ordinary(ownership.checkpoint(observation.anchor_ns))
-                }
-            } else {
-                PendingCountOrigin::Untracked
-            }
-        };
-        let pending_id = self.next_pending_id;
-        self.next_pending_id = next;
-        let diagnostic = if self.diagnostics.is_some() {
-            // This is the exact rebased value queued below, not the prior
-            // absolute watermark retained by PairTarget.
-            let staged = count.count;
-            let mut record = self
-                .diagnostic_count_record(key, caller, observation, base, staged, since_ns)
-                .with_private_ids(
-                    None,
-                    match origin {
-                        PendingCountOrigin::Recovered(epoch) => Some(epoch.0),
-                        _ => None,
-                    },
-                    Some(pending_id),
-                );
-            record.decision = Some(DiagnosticDecision::Staged);
-            record.reason = Some(DiagnosticReason::PendingPublication);
-            record.module = (modules.len() == 1)
-                .then(|| {
-                    self.registry
-                        .module_id_for(&modules[0])
-                        .map(|module| module.0)
-                })
-                .flatten();
-            let diagnostic = PendingDiagnostics {
-                base,
-                staged,
-                since: since_ns,
-                baseline_post: record.baseline_post.unwrap_or(0),
-                fence: record.fence.unwrap_or(0),
-                transition_ref: record.transition_ref.unwrap_or(0),
-            };
-            if let Some(recorder) = &mut self.diagnostics {
-                recorder.record(record);
-            }
-            Some(diagnostic)
-        } else {
-            None
-        };
-        self.pending_ids.insert(
-            pending_id,
-            PendingCountObservation {
-                key,
-                caller,
-                endpoint,
-                observation,
-                generation,
-                origin,
-                diagnostic,
-            },
-        );
-        self.registry.note_pending_count(
-            pending_id,
-            caller,
-            modules.to_vec(),
-            count.count,
-            count.first_ns,
-            count.last_ns,
-            since_ns,
-            base,
-        );
-        true
-    }
-
-    pub(super) fn bump_placement_generation(&mut self, key: PairKey) {
-        let generation = self.placement_generations.entry(key).or_insert(Some(0));
-        *generation = generation.and_then(|generation| generation.checked_add(1));
-    }
-
-    /// Finalization consumes only the immutable observation that produced the decision.
-    /// Stale decisions may preserve registry history but never authorize newer growth.
-    pub(super) fn finalize_pending_counts(&mut self) {
-        for decision in self.registry.take_pending_count_decisions() {
-            let Some(pending) = self.pending_ids.remove(&decision.pending_id) else {
-                continue;
-            };
-            let key = pending.key;
-            self.diagnostic_pending_result(decision.pending_id, &pending, Some(&decision.outcome));
-            if pending.generation.is_none()
-                || self.placement_generations.get(&key).copied().flatten() != pending.generation
-            {
-                self.diagnostic_pending_result(decision.pending_id, &pending, None);
-                continue;
-            }
-            if let PendingCountOrigin::Recovered(epoch) = pending.origin {
-                let valid = self.recovery_is_current(key, epoch);
-                if !valid {
-                    self.diagnostic_pending_result(decision.pending_id, &pending, None);
-                    continue;
-                }
-            }
-            let accounted = match self.pair_targets.get(&key) {
-                Some(
-                    PairTarget::Bound { base, .. }
-                    | PairTarget::Suspended { base, .. }
-                    | PairTarget::Pending { base, .. },
-                ) => *base,
-                _ => {
-                    self.diagnostic_pending_result(decision.pending_id, &pending, None);
-                    continue;
-                }
-            };
-            if pending.observation.count < accounted {
-                self.diagnostic_pending_result(decision.pending_id, &pending, None);
-                continue;
-            }
-            match decision.outcome {
-                PendingCountOutcome::Placed { module } => {
-                    if !self.recoveries.contains_key(&key) {
-                        if self.recoveries.len() < self.registry.limits().max_edges
-                            && matches!(pending.origin, PendingCountOrigin::Ordinary(_))
-                        {
-                            self.recoveries.insert(
-                                key,
-                                PairRecovery {
-                                    caller: pending.caller,
-                                    endpoint: pending.endpoint,
-                                    carrier: self
-                                        .registry
-                                        .module_id_for(&module)
-                                        .expect("placed module is registered"),
-                                    ordinary_checkpoint: match pending.origin {
-                                        PendingCountOrigin::Ordinary(checkpoint) => checkpoint,
-                                        PendingCountOrigin::Untracked
-                                        | PendingCountOrigin::Recovered(_) => {
-                                            unreachable!("checked original token")
-                                        }
-                                    },
-                                    epoch: None,
-                                    scan: None,
-                                    sighting: None,
-                                    fence: None,
-                                    pending_reads: [None, None, None],
-                                    withheld_through: pending.observation.count,
-                                    discarded_through: pending.observation.count,
-                                    watermark: pending.observation.count,
-                                    blocked: false,
-                                    recovered: false,
-                                    deferred_count: false,
-                                    receipt_refused: false,
-                                    epoch_pending: false,
-                                    diagnostic: RecoveryDiagnostics::default(),
-                                },
-                            );
-                            self.recovery_order.push(key);
-                        } else {
-                            // Retirement metadata is optional for this ordinary
-                            // successful placement, not a physical-pair admission cap.
-                            self.note_retirement_metadata_refusal(pending.caller);
-                        }
-                    }
-                    if let Some(recovery) = self.recoveries.get_mut(&key) {
-                        recovery.carrier = self
-                            .registry
-                            .module_id_for(&module)
-                            .expect("placed module is registered");
-                        recovery.watermark = recovery.watermark.max(pending.observation.count);
-                        recovery.recovered |=
-                            matches!(pending.origin, PendingCountOrigin::Recovered(_));
-                        recovery.blocked =
-                            matches!(pending.origin, PendingCountOrigin::Recovered(_));
-                    }
-                    self.pair_targets.insert(
-                        key,
-                        PairTarget::Bound {
-                            caller: pending.caller,
-                            module,
-                            endpoint: pending.endpoint,
-                            base: pending.observation.count,
-                            staged: pending.observation.count,
-                            staged_ns: pending.observation.anchor_ns,
-                            base_since: pending.observation.anchor_ns,
-                        },
-                    );
-                }
-                PendingCountOutcome::Rejected { .. } => {
-                    if let Some(recovery) = self.recoveries.get_mut(&key) {
-                        recovery.blocked = true;
-                        recovery.recovered = false;
-                        recovery.watermark = recovery.watermark.max(pending.observation.count);
-                        self.pair_targets.insert(
-                            key,
-                            PairTarget::Suspended {
-                                caller: pending.caller,
-                                endpoint: pending.endpoint,
-                                base: pending.observation.count,
-                                base_since: pending.observation.anchor_ns,
-                            },
-                        );
-                    } else {
-                        let (pid, owner_start) =
-                            self.record_pid_and_start_or_unknown(pending.caller);
-                        self.pair_targets.insert(
-                            key,
-                            PairTarget::Dropped {
-                                base: pending.observation.count,
-                                base_since: pending.observation.anchor_ns,
-                                pid,
-                                owner_start,
-                            },
-                        );
-                        self.pair_counts.remove(&key);
-                    }
-                }
-                PendingCountOutcome::Unadmitted { .. } => {}
-            }
-        }
-    }
-
-    pub(super) fn recovery_is_current(&self, key: PairKey, epoch: OwnershipEpoch) -> bool {
-        let Some(recovery) = self.recoveries.get(&key) else {
-            return false;
-        };
-        if recovery.epoch != Some(epoch) || recovery.epoch_pending || recovery.receipt_refused {
-            return false;
-        }
-        let Some(record) = self.adapter.record(recovery.caller) else {
-            return false;
-        };
-        if record.retired
-            || self.adapter.live_id(record.pid) != Some(recovery.caller)
-            || self
-                .adapter
-                .live_pin(record.pid)
-                .is_none_or(|(_, pin)| !self.adapter.source().still_the_same(pin))
-            || !self.binder.domain_active(key.image.domain())
-        {
-            return false;
-        }
-        let Some(scan) = recovery.scan.as_ref() else {
-            return false;
-        };
-        if record.start_time != scan.generation().start_time
-            || record.exe != scan.generation().exe
-            || record.first_seen_ns > scan.started_ns()
-        {
-            return false;
-        }
-        if self.capture.as_ref().is_some_and(|capture| {
-            capture.stopped
-                || capture.unproven.is_some()
-                || self
-                    .attach_set
-                    .endpoint(recovery.endpoint)
-                    .is_none_or(|endpoint| {
-                        endpoint.object.index() != key.object
-                            || capture.changed_objects.contains(&endpoint.object)
-                    })
-        }) {
-            return false;
-        }
-        matches!(self.count_ownership.candidates(recovery.caller, key.object), CurrentCandidates::Sole { epoch: current, module, .. }
-            if current == epoch && self.registry.module_id_for(&module)
-                .and_then(|id| self.registry.module(id).zip(self.registry.edge(recovery.caller, id)))
-                .is_some_and(|(module, edge)| module.admission == AdmissionState::Admitted
-                    && edge.mapping == MappingState::Mapped && !edge.double_loaded))
-            && recovery.sighting.as_ref().is_some_and(|sighting| {
-                matches!(
-                    self.binder.check_current_binding(sighting),
-                    CurrentBindingCheck::Proven
-                )
-            })
-    }
-
-    /// A bounded comparison resolved to the carrier that already placed this
-    /// pair. Resume its full ordinary growth, with its original staged base.
-    pub(super) fn resume_deferred_count(
-        &mut self,
-        key: PairKey,
-        recovery: &mut PairRecovery,
-        module: &ModuleKey,
-        held: Option<PairCount>,
-    ) {
-        recovery.deferred_count = false;
-        recovery.clear_reads();
-        recovery.epoch_pending = false;
-        recovery.epoch = None;
-        recovery.scan = None;
-        recovery.sighting = None;
-        recovery.fence = None;
-        let Some(PairTarget::Bound {
-            staged, staged_ns, ..
-        }) = self.pair_targets.get(&key)
-        else {
-            return;
-        };
-        let (staged, staged_ns) = (*staged, *staged_ns);
-        let Some(count) = held.filter(|count| count.count > staged) else {
-            return;
-        };
-        self.stage_pair_count(
-            recovery.caller,
-            module,
-            rebased_count(count, staged),
-            staged_ns,
-            staged,
-            Some((key, count.count)),
-        );
-        recovery.watermark = recovery.watermark.max(count.count);
-        if let Some(PairTarget::Bound {
-            base,
-            staged,
-            staged_ns,
-            base_since,
-            ..
-        }) = self.pair_targets.get_mut(&key)
-        {
-            *base = count.count;
-            *staged = count.count;
-            *staged_ns = count.anchor_ns;
-            *base_since = count.anchor_ns;
-        }
-    }
-
     pub(super) fn generic_predecessor(&self, key: PairKey, recovery: &PairRecovery) -> bool {
         (recovery.epoch.is_none() || recovery.epoch_pending)
             && matches!(self.pair_targets.get(&key), Some(PairTarget::Pending { base, staged, .. }) if staged > base)
-    }
-
-    /// One top-level call shares a single visit/query allowance. Reserved proof
-    /// work prevents a large observation/index rebuild from starving later pairs.
-    pub(super) fn reconcile_count_eligibility(
-        &mut self,
-        identity: &mut dyn NativeIdentity<Source::Pin>,
-        budget: &mut RecoveryWorkBudget,
-    ) {
-        budget.limit_visits(64);
-        self.count_ownership
-            .advance(&self.attach_set, &self.registry, budget);
-        budget.limit_visits(128);
-        let mut serviced = 0;
-        while budget.remaining() >= 48 && serviced < self.recovery_order.len() {
-            let key = self.recovery_order[self.recovery_cursor];
-            self.recovery_cursor = (self.recovery_cursor + 1) % self.recovery_order.len();
-            serviced += 1;
-            // 16 existing exact target/count/caller/pin/domain guards plus 32
-            // fixed receipt resolution operations, including refused branches.
-            // The allowance is reserved once, never refilled for another pair.
-            budget.spend(48);
-            let Some(recovery) = self.recoveries.remove(&key) else {
-                continue;
-            };
-            let held = self.pair_counts.get(&key).map(|held| held.read);
-            // A recovery that can never suspend settles here instead of
-            // cancelling into a live target: a Dropped or pruned pair
-            // (never publishes), or any pair whose caller record is gone
-            // (folded or otherwise forgotten). Suspending either would
-            // rewrite the staged base to a watermark, strand a live
-            // target naming a dead caller that never prunes, block a
-            // fresh recovery, and clobber any revived pair every pass.
-            let live = matches!(
-                self.pair_targets.get(&key),
-                Some(
-                    PairTarget::Bound { .. }
-                        | PairTarget::Pending { .. }
-                        | PairTarget::Suspended { .. }
-                )
-            );
-            if !live || self.adapter.record(recovery.caller).is_none() {
-                self.settle_pair_recovery(key, recovery, held, None);
-                continue;
-            }
-            let mut recovery = recovery;
-            let ownership = self
-                .count_ownership
-                .ordinary_view(recovery.caller, key.object);
-            let candidate = ownership
-                .candidate
-                .cloned()
-                .unwrap_or(CurrentCandidates::Unknown);
-            let continuing = matches!(&candidate, CurrentCandidates::Sole { epoch, .. } if recovery.epoch == Some(*epoch));
-            let ordinary = matches!(&candidate, CurrentCandidates::Sole { module, .. }
-                if !recovery.blocked && self.registry.module_id_for(module) == Some(recovery.carrier)
-                    && !recovery.recovered
-                    && (recovery.epoch.is_none() || recovery.epoch_pending && continuing)
-                    && recovery.ordinary_checkpoint != 0
-                    && recovery.ordinary_checkpoint == ownership.sequence);
-            // Copied before the mutable diagnostic call below: the
-            // same-carrier resume arm re-baselines to it.
-            let current_sequence = ownership.sequence;
-            self.diagnostic_ownership(
-                key,
-                &mut recovery,
-                &candidate,
-                ownership.revocation_cause,
-                ownership.last_cause,
-                ownership.raw_sequence,
-            );
-            let mut work = ReceiptWork::new();
-            work.spend(3); // ordinary source/checkpoint guards within the fixed reservation
-            let was_refused = recovery.receipt_refused;
-            recovery.normalize_reads(
-                &self.count_ownership.receipt_view(recovery.caller),
-                continuing || ordinary,
-                &mut work,
-            );
-            if !was_refused && recovery.receipt_refused {
-                if let Some(recorder) = &mut self.diagnostics {
-                    record_recovery_refusal(
-                        recorder,
-                        &self.adapter,
-                        key,
-                        &mut recovery,
-                        DiagnosticReason::CountInvalid,
-                    );
-                }
-                self.registry.record_gap(RegistryGap {
-                    caller: Some(recovery.caller), module: None, pid: None,
-                    subject: "count retirement earlier read invariant refused".into(),
-                    reason: "a late earlier equivalent read contradicts a finalized boundary; history remains immutable and future retirement attribution is refused".into(), budget: None,
-                    units: None,
-                });
-            }
-            let live = self
-                .adapter
-                .record(recovery.caller)
-                .filter(|record| {
-                    !record.retired
-                        && self.adapter.live_id(record.pid) == Some(recovery.caller)
-                        && self
-                            .adapter
-                            .live_pin(record.pid)
-                            .is_some_and(|(_, pin)| self.adapter.source().still_the_same(pin))
-                })
-                .cloned();
-            // A clean exit excuses only the liveness leg: the caller's death
-            // ends observation, it does not unprove the sole owner. Refusals,
-            // domain loss and capture loss still cancel.
-            let exit_clean = self.retirement_exit_clean(key, &recovery);
-            // Native service ticks run between catalog reconciliations. A
-            // dead original pin can therefore precede the adapter's Exited
-            // classification. Keep an unarmed ordinary pair pending until
-            // that classification, rather than permanently treating this
-            // scheduling race as an ownership change. This stages no count
-            // and grants no current-image proof. Stop and every independent
-            // refusal below still cancel, even before another catalog pass.
-            let classification_pending = live.is_none()
-                && !self.stopped
-                && recovery.ordinary_checkpoint != 0
-                && !recovery.blocked
-                && !Self::retirement_armed(&recovery)
-                && self.adapter.record(recovery.caller).is_some_and(|record| {
-                    !record.retired
-                        && self.adapter.live_id(record.pid) == Some(recovery.caller)
-                        && self.adapter.live_pin(record.pid).is_some()
-                });
-            let original_exit_history = (exit_clean || classification_pending)
-                && self.original_pid_exit_matches(key, &recovery);
-            let canceled = recovery.receipt_refused
-                || (live.is_none() && !exit_clean && !classification_pending)
-                || !self.binder.domain_active(key.image.domain())
-                || self.capture.as_ref().is_some_and(|capture| {
-                    capture.stopped
-                        || (capture.unproven.is_some() && !original_exit_history)
-                        || self
-                            .attach_set
-                            .endpoint(recovery.endpoint)
-                            .is_none_or(|endpoint| {
-                                endpoint.object.index() != key.object
-                                    || capture.changed_objects.contains(&endpoint.object)
-                            })
-                });
-            if canceled {
-                let reason = if recovery.receipt_refused {
-                    DiagnosticReason::CountInvalid
-                } else if self.capture.as_ref().is_some_and(|capture| capture.stopped) {
-                    DiagnosticReason::CaptureStopped
-                } else if self
-                    .capture
-                    .as_ref()
-                    .is_some_and(|capture| capture.unproven.is_some())
-                {
-                    DiagnosticReason::CaptureLoss
-                } else {
-                    DiagnosticReason::IdentityChanged
-                };
-                self.cancel_retirement_candidate(key, &mut recovery, held, reason);
-                self.recoveries.insert(key, recovery);
-                continue;
-            }
-            if classification_pending {
-                self.diagnostic_recovery_wait(
-                    key,
-                    &mut recovery,
-                    DiagnosticReason::IdentityChanged,
-                    held,
-                );
-                self.recoveries.insert(key, recovery);
-                continue;
-            }
-            let predecessor = self.generic_predecessor(key, &recovery);
-            let CurrentCandidates::Sole {
-                module,
-                epoch,
-                scan,
-            } = candidate
-            else {
-                let deferred = self.count_ownership.deferred(recovery.caller, key.object);
-                let reason = if deferred {
-                    DiagnosticReason::ScanIncomplete
-                } else if matches!(candidate, CurrentCandidates::Shared) {
-                    DiagnosticReason::SharedOwner
-                } else {
-                    DiagnosticReason::OwnershipUnknown
-                };
-                // A clean exit excuses this cancel too: the caller's death
-                // ends observation, it does not unprove the sole owner,
-                // and the pair stays Bound so the terminal read can still
-                // place through the ordinary confirmed-arm proof. Any
-                // genuine recovery (epoch, block, refusal) still cancels
-                // above; an unprovable terminal read simply does not place.
-                if !exit_clean
-                    && !self.count_ownership.deferred(recovery.caller, key.object)
-                    && (recovery.blocked || recovery.deferred_count || recovery.epoch.is_some())
-                {
-                    self.cancel_retirement_candidate(key, &mut recovery, held, reason);
-                } else {
-                    self.diagnostic_recovery_wait(key, &mut recovery, reason, held);
-                }
-                self.recoveries.insert(key, recovery);
-                continue;
-            };
-            if ordinary {
-                if predecessor {
-                    self.recoveries.insert(key, recovery);
-                    continue;
-                }
-                if recovery.deferred_count || recovery.epoch_pending {
-                    self.resume_deferred_count(key, &mut recovery, &module, held);
-                } else {
-                    recovery.clear_reads();
-                }
-                self.recoveries.insert(key, recovery);
-                continue;
-            }
-            if recovery.epoch != Some(epoch) {
-                let selected = recovery.take_read(&scan, &mut work);
-                if let Some(read) = recovery.fence.take() {
-                    recovery.withheld_through = recovery.withheld_through.max(read.count);
-                }
-                recovery.epoch = Some(epoch);
-                recovery.scan = Some(
-                    selected
-                        .as_ref()
-                        .map_or_else(|| scan.clone(), |tag| tag.scan.clone()),
-                );
-                recovery.fence = selected.map(|tag| tag.read);
-                recovery.sighting = None;
-                recovery.deferred_count = true;
-                recovery.epoch_pending = true;
-            } else if recovery.fence.is_none()
-                && let Some(selected) = recovery.take_read(&scan, &mut work)
-            {
-                // The bounded current summary established this continuing
-                // logical epoch, including any unrelated global revision.
-                recovery.fence = Some(selected.read);
-                if recovery
-                    .scan
-                    .as_ref()
-                    .is_none_or(|old| selected.scan.started_ns() < old.started_ns())
-                {
-                    recovery.scan = Some(selected.scan);
-                }
-            }
-            // Ownership selection above may coexist with old generic handles.
-            // It changes neither their generation/target nor any H/D disposition.
-            if predecessor {
-                self.diagnostic_recovery_wait(
-                    key,
-                    &mut recovery,
-                    DiagnosticReason::PendingPublication,
-                    held,
-                );
-                self.diagnostic_recovery_selection(key, &mut recovery, false);
-                self.recoveries.insert(key, recovery);
-                continue;
-            }
-            // Same-carrier resolution with withheld growth no fence can
-            // select: transient revisions churned the epoch scan (stale
-            // checkpoint) but the carrier never changed and the caller
-            // is live. Historical reads split by anchor order (post-scan
-            // stages, predating discloses); the held cumulative read
-            // stages on mapping-stability alone. Either way the window
-            // resumes instead of gap-flushing whole, then the recovery
-            // re-baselines so ordinary growth continues. Selectable
-            // tags keep the fenced migration path (it owns reads it can
-            // prove); genuine changes (other carriers, dead callers,
-            // refused reads) keep the stock path below. A live fence
-            // keeps it too, and so does a settled binder proof:
-            // Proven stages this pass and Rejected cancels. Only a
-            // pending proof resumes here.
-            // Fail-closed incarnation proof (unreadable sides veto);
-            // liveness, reuse (held pin), exec successors and capture
-            // loss are already guarded by live/canceled.
-            let live_generation = live.as_ref().is_some_and(|record| {
-                scan_generation_proves_caller(
-                    record.start_time,
-                    record.exe.as_ref(),
-                    scan.generation(),
-                )
-            });
-            let fence_idle = recovery
-                .fence
-                .is_none_or(|fence| fence.count <= recovery.watermark);
-            // Mirror take_read exactly: when it could select a tag for
-            // this scan, the fenced migration owns the reads.
-            let fenceable = recovery
-                .pending_reads
-                .iter()
-                .flatten()
-                .any(|tag| tag.scan.equivalent(&scan));
-            // The binder proof is pending (or no sighting exists yet):
-            // Proven means the stock path stages this pass and
-            // Rejected means it cancels; only a pending proof wedges
-            // while the carrier and incarnation stay live.
-            let proof_pending = recovery.sighting.as_ref().is_none_or(|sighting| {
-                matches!(
-                    self.binder.check_current_binding(sighting),
-                    CurrentBindingCheck::Pending
-                )
-            });
-            let resumable = live_generation
-                && !recovery.receipt_refused
-                && fence_idle
-                && !fenceable
-                && proof_pending
-                && self.registry.module_id_for(&module) == Some(recovery.carrier);
-            if resumable {
-                let base_since = match self.pair_targets.get(&key) {
-                    Some(
-                        PairTarget::Bound { base_since, .. }
-                        | PairTarget::Pending { base_since, .. }
-                        | PairTarget::Suspended { base_since, .. },
-                    ) => *base_since,
-                    // Live targets only reach here; settled pairs
-                    // continue above.
-                    _ => 0,
-                };
-                let tags: Vec<PairCount> = recovery
-                    .pending_reads
-                    .iter()
-                    .flatten()
-                    .map(|tag| tag.read)
-                    .collect();
-                let (split_base, split_since, split_top) = split_withheld_growth(
-                    recovery.watermark,
-                    base_since,
-                    &tags,
-                    held,
-                    scan.finished_ns(),
-                );
-                if split_top.is_some_and(|top| top.count > split_base) && budget.spend(12) {
-                    let top = split_top.expect("eligible growth");
-                    let caller = recovery.caller;
-                    let watermark = recovery.watermark;
-                    self.diagnostic_withheld(
-                        key,
-                        &recovery,
-                        watermark,
-                        split_base,
-                        DiagnosticReason::SoleOwner,
-                        None,
-                    );
-                    self.registry
-                        .note_retirement_count_gap(caller, watermark, split_base);
-                    // Re-baseline to ordinary-pending BEFORE staging so
-                    // the resumed window stages under an Ordinary origin:
-                    // no binding proof is needed for same-carrier,
-                    // live-caller, anchor-ordered growth.
-                    recovery.ordinary_checkpoint = current_sequence;
-                    recovery.deferred_count = false;
-                    recovery.blocked = false;
-                    recovery.epoch = None;
-                    recovery.epoch_pending = false;
-                    recovery.sighting = None;
-                    // The fence (if any) stays: a consumed fence is
-                    // inert evidence of the disclosed prefix, and a
-                    // live one belongs to the migration that set it
-                    // (live fences never reach here). Either way the
-                    // staged window re-roots past it via the
-                    // watermark, never by rewriting it. Consumed
-                    // tags clear (their counts are staged or disclosed);
-                    // the fence and the discarded bound stay untouched.
-                    for slot in &mut recovery.pending_reads {
-                        *slot = None;
-                    }
-                    recovery.watermark = split_base;
-                    recovery.withheld_through = split_base;
-                    self.bump_placement_generation(key);
-                    // Only rebind when staging actually queued; on refusal
-                    // the held read retries next pass. Either way the
-                    // staged absolute advances past the resumed window so
-                    // the ordinary arms cannot re-stage it whole (that
-                    // would borrow the disclosed predating prefix); a
-                    // refused rebind that skipped this would silently
-                    // lose growth the staged absolute claims as covered.
-                    // Suspended targets carry no staged absolute and have
-                    // no restage path; the arm retries them via held.
-                    if self.stage_pending_count(
-                        key,
-                        caller,
-                        std::slice::from_ref(&module),
-                        top,
-                        split_since,
-                        split_base,
-                    ) {
-                        self.pair_targets.insert(
-                            key,
-                            PairTarget::Pending {
-                                caller,
-                                modules: vec![module.clone()],
-                                staged: top.count,
-                                staged_ns: top.anchor_ns,
-                                endpoint: recovery.endpoint,
-                                base: split_base,
-                                base_since: split_since,
-                            },
-                        );
-                    } else if let Some(
-                        PairTarget::Bound {
-                            staged, staged_ns, ..
-                        }
-                        | PairTarget::Pending {
-                            staged, staged_ns, ..
-                        },
-                    ) = self.pair_targets.get_mut(&key)
-                    {
-                        *staged = (*staged).max(top.count);
-                        *staged_ns = top.anchor_ns;
-                    }
-                    self.recoveries.insert(key, recovery);
-                    continue;
-                }
-            }
-            if recovery.epoch_pending {
-                self.bump_placement_generation(key);
-                self.suspend_recovery(key, &mut recovery);
-                recovery.epoch_pending = false;
-                recovery.deferred_count = false;
-            }
-            // Classify surviving full current candidates BEFORE D conversion.
-            // A later detached11 cannot consume valid new-epoch10 at rollover.
-            if let Some(read) = recovery.fence {
-                if recovery.discarded_through <= read.count {
-                    // This actually saved obsolete prefix precedes the full
-                    // source-validated boundary. H is independent old history.
-                    recovery.withheld_through =
-                        recovery.withheld_through.max(recovery.discarded_through);
-                }
-                // A qualifying full tag/selected epoch independently proves
-                // current sampled continuation. D above it supplies no loss.
-                recovery.discarded_through = recovery.watermark;
-                if recovery.withheld_through > read.count
-                    && recovery.withheld_through > recovery.watermark
-                {
-                    // Independently unknown H contradicts this candidate. All
-                    // affected future claims are revoked before true loss.
-                    recovery.fence = None;
-                    recovery.withhold_reads();
-                    recovery.withheld_through =
-                        recovery.withheld_through.max(recovery.discarded_through);
-                    recovery.discarded_through = recovery.watermark;
-                    self.registry.record_gap(RegistryGap {
-                        caller: Some(recovery.caller), module: None, pid: None,
-                        subject: "count retirement candidate revoked".into(),
-                        reason: "independently unknown historical coverage crosses the retained candidate after genuine revocation; future recovery needs a new actual advancing read".into(),
-                        budget: None,
-                        units: None,
-                    });
-                }
-            } else {
-                // All conditional tags are detached from this new current
-                // authority and no full surviving candidate claims their range.
-                recovery.withheld_through =
-                    recovery.withheld_through.max(recovery.discarded_through);
-                recovery.discarded_through = recovery.watermark;
-            }
-            self.flush_withheld_prefix(key, &mut recovery, DiagnosticReason::SoleOwner);
-            let scan = recovery
-                .scan
-                .as_ref()
-                .expect("epoch owns its original scan")
-                .clone();
-            let record = live.expect("checked live caller");
-            if record.start_time != scan.generation().start_time
-                || record.exe != scan.generation().exe
-                || record.first_seen_ns > scan.started_ns()
-            {
-                self.cancel_retirement_candidate(
-                    key,
-                    &mut recovery,
-                    held,
-                    DiagnosticReason::IdentityChanged,
-                );
-                self.recoveries.insert(key, recovery);
-                continue;
-            }
-            if recovery.sighting.is_none() {
-                if !budget.query() {
-                    self.recoveries.insert(key, recovery);
-                    continue;
-                }
-                let request = CurrentBindingRequest {
-                    caller: recovery.caller,
-                    pid: record.pid,
-                    image: key.image,
-                    exec_id: key.exec,
-                };
-                match self
-                    .binder
-                    .sight_current_binding(request, &self.adapter, identity)
-                {
-                    Ok(sighting) => {
-                        if sighting.sighted_ns() > scan.finished_ns() {
-                            recovery.sighting = Some(sighting);
-                        }
-                    }
-                    Err(reason) => match classify_recovery_sighting_refusal(reason) {
-                        RecoverySightingRefusal::Wait => {
-                            self.diagnostic_recovery_wait(
-                                key,
-                                &mut recovery,
-                                DiagnosticReason::BindingUnproven,
-                                held,
-                            );
-                        }
-                        RecoverySightingRefusal::Cancel => {
-                            // A failed completion clock also supplies no authority.
-                            // Preserve history, but never retry a rejected read as
-                            // though its original identity proof merely waited.
-                            self.cancel_retirement_candidate(
-                                key,
-                                &mut recovery,
-                                held,
-                                diagnostic_binding_reason(reason),
-                            );
-                            self.recoveries.insert(key, recovery);
-                            continue;
-                        }
-                    },
-                }
-            }
-            // Selection above retained an unproven candidate only. A genuine
-            // post-scan sighting now permits classifying the saved prefix and
-            // first-read uncertainty. Allocation still waits for Proven horizons.
-            if recovery.sighting.is_some()
-                && let Some(read) = recovery.fence.filter(|read| {
-                    read.count > recovery.watermark
-                        && read.retirement_usable
-                        && read.anchor_ns > scan.finished_ns()
-                })
-            {
-                self.flush_withheld_prefix(key, &mut recovery, DiagnosticReason::SoleOwner);
-                self.diagnostic_withheld(
-                    key,
-                    &recovery,
-                    recovery.watermark,
-                    read.count,
-                    DiagnosticReason::AwaitingFence,
-                    Some(read),
-                );
-                self.registry.note_retirement_count_gap(
-                    recovery.caller,
-                    recovery.watermark,
-                    read.count,
-                );
-                recovery.watermark = read.count;
-                recovery.withheld_through = recovery.watermark;
-                self.suspend_recovery(key, &mut recovery);
-            }
-            let proof = recovery
-                .sighting
-                .as_ref()
-                .map(|sighting| self.binder.check_current_binding(sighting));
-            self.diagnostic_recovery_selection(
-                key,
-                &mut recovery,
-                matches!(proof, Some(CurrentBindingCheck::Proven)),
-            );
-            if let Some(CurrentBindingCheck::Rejected(reason)) = proof {
-                self.cancel_retirement_candidate(
-                    key,
-                    &mut recovery,
-                    held,
-                    diagnostic_binding_reason(reason),
-                );
-            }
-            let stage = matches!(proof, Some(CurrentBindingCheck::Proven))
-                && recovery.fence.is_some()
-                && held
-                    .is_some_and(|held| held.count > recovery.watermark && held.retirement_usable);
-            if !stage && !matches!(proof, Some(CurrentBindingCheck::Rejected(_))) {
-                let reason = if recovery.fence.is_none() {
-                    DiagnosticReason::AwaitingFence
-                } else if !matches!(proof, Some(CurrentBindingCheck::Proven)) {
-                    DiagnosticReason::BindingUnproven
-                } else if held.is_some_and(|held| !held.retirement_usable) {
-                    DiagnosticReason::CountInvalid
-                } else {
-                    DiagnosticReason::AwaitingFence
-                };
-                self.diagnostic_recovery_wait(key, &mut recovery, reason, held);
-            }
-            self.recoveries.insert(key, recovery);
-            if stage && self.recovery_is_current(key, epoch) {
-                let held = held.expect("stage has held observation");
-                let recovery = self.recoveries.get(&key).expect("retained recovery");
-                let caller = recovery.caller;
-                let base = recovery.watermark;
-                let since = recovery.fence.expect("stage has fence").anchor_ns;
-                if self.stage_pending_count(
-                    key,
-                    caller,
-                    std::slice::from_ref(&module),
-                    held,
-                    since,
-                    base,
-                ) {
-                    self.recoveries
-                        .get_mut(&key)
-                        .expect("retained recovery")
-                        .watermark = held.count;
-                }
-            }
-        }
     }
 
     pub(super) fn downgrade(&mut self, caller: CallerId, module: Option<ModuleKey>, loss: bool) {
@@ -1841,35 +772,38 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
-    /// Whether R-C51-1 downgrades `caller`'s edge on `key`: `Some(loss)`.
-    /// An entry stashed under another process's start time does not apply
-    /// (R-C51-5); liveness is not consulted here — a caller that exits
-    /// right after its maps were read still owes its downgrade.
-    pub(super) fn preadmission_holds(
-        &self,
-        caller: CallerId,
-        pid: u32,
-        key: &ModuleKey,
-    ) -> Option<bool> {
-        let stash = &self.capture.as_ref()?.preadmission;
-        if stash.overflowed {
-            return Some(false);
+    /// Whether an on-time row's first sight is the caller's setup seed
+    /// (fetch the function table): the row's witness endpoint — the
+    /// endpoint the pair's first recorded entry passed through — is a
+    /// plan-proven setup hook, the caller provably spawned after the
+    /// initial attach, and that endpoint was already live then, so the
+    /// seed was observed (a seed missed before its endpoint attached
+    /// keeps base 0). Ticks alone never exclude: an ordinary first
+    /// entry at the same timing keeps base 0. All three stamps share
+    /// the boot-time tick basis (suspend-proof). Same-tick births,
+    /// unknown start times, a missing cutover, unattached endpoints
+    /// and unproven endpoints all keep base 0: the seed base applies
+    /// only when every proof holds.
+    fn seeded_first_sight(&self, row: &WitnessRow, caller: CallerId) -> bool {
+        if !self.setup_endpoints.contains(&row.endpoint) {
+            return false;
         }
-        let entry = stash.entries.get(&pid)?;
-        let caller_start = self
+        let Some(attach) = self.attach_ticks else {
+            return false;
+        };
+        let Some(started) = self
             .adapter
             .record(caller)
-            .and_then(|record| record.start_time);
-        if matches!(
-            (entry.start_time, caller_start),
-            (Some(stashed), Some(own)) if stashed != own
-        ) {
-            return None;
+            .and_then(|record| record.start_time)
+        else {
+            return false;
+        };
+        if started <= attach {
+            return false;
         }
-        entry
-            .modules
-            .get(&None)
-            .or_else(|| entry.modules.get(&Some(key.clone())))
-            .copied()
+        self.capture
+            .as_ref()
+            .and_then(|capture| capture.attached_ticks.get(&row.endpoint))
+            .is_some_and(|live| *live < started)
     }
 }

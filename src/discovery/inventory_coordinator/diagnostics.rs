@@ -4,27 +4,70 @@
 
 use super::*;
 
+/// Audit-subject telemetry (diagnostics): staging marks committed,
+/// ingested-quantum audits run, and audit refusals split by whether
+/// a running re-arm had happened yet. Counts only; no identities.
+/// Disclosed on stderr when verbose text is requested and as the
+/// additive `joint_audit_subjects` JSON key, never a contract.
+/// Instrumentation only: it changes no Joint decision.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct JointAuditSubjectDiagnosis {
+    /// Staging marks that committed.
+    pub(crate) marks: u64,
+    /// Ingested-quantum audits run.
+    pub(crate) audits: u64,
+    /// Audit refusals before the first running re-arm.
+    pub(crate) refusals_before_first_rearm: u64,
+    /// Audit refusals after the first running re-arm.
+    pub(crate) refusals_after_first_rearm: u64,
+}
+
+impl JointAuditSubjectDiagnosis {
+    /// No mark, audit or refusal observed yet.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.marks == 0
+            && self.audits == 0
+            && self.refusals_before_first_rearm == 0
+            && self.refusals_after_first_rearm == 0
+    }
+}
+
+fn diagnostic_revocation_reason(cause: RevocationCause) -> Option<DiagnosticReason> {
+    Some(match cause {
+        RevocationCause::None => return None,
+        RevocationCause::ProvenShared => DiagnosticReason::SharedOwner,
+        RevocationCause::ProvenAbsence => DiagnosticReason::ProvenAbsence,
+        RevocationCause::DifferentSole => DiagnosticReason::DifferentSoleOwner,
+        RevocationCause::MembersFilter => DiagnosticReason::MembersFilter,
+        RevocationCause::InvalidSlot => DiagnosticReason::InvalidSlot,
+        RevocationCause::InvalidEdge => DiagnosticReason::InvalidEdge,
+        RevocationCause::AuthorityFailure => DiagnosticReason::AuthorityFailure,
+    })
+}
+
+pub(super) fn diagnostic_binding_reason(reason: UnboundReason) -> DiagnosticReason {
+    match reason {
+        UnboundReason::CookieUnavailable
+        | UnboundReason::ExecCoverageGap
+        | UnboundReason::ClocksIncomparable
+        | UnboundReason::EvidenceIncomplete => DiagnosticReason::BindingUnproven,
+        UnboundReason::LifecycleLoss => DiagnosticReason::CaptureLoss,
+        UnboundReason::Capacity => DiagnosticReason::BudgetRefused,
+        UnboundReason::NoLiveCaller
+        | UnboundReason::CallerExited
+        | UnboundReason::CookieMismatch
+        | UnboundReason::BeforeAdmission
+        | UnboundReason::ExecAfterAdmission
+        | UnboundReason::ExecAmbiguous
+        | UnboundReason::ExecTransition => DiagnosticReason::IdentityChanged,
+    }
+}
+
+pub(super) fn nonzero_ref(seq: u64) -> Option<u64> {
+    (seq != 0).then_some(seq)
+}
+
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
-    /// The capture-owned handle table, shared: per-pass diagnostics
-    /// render [`HandleTable::diagnostic_line`] through here.
-    pub(crate) fn handle_table(&self) -> &crate::discovery::handle_table::HandleTable {
-        self.engine.handle_table()
-    }
-
-    pub(crate) fn enable_diagnostics(&mut self, config: DiagnosticConfig) -> Result<(), InitError> {
-        self.diagnostics = Some(Recorder::try_new(config)?);
-        Ok(())
-    }
-
-    pub(crate) fn take_diagnostics(
-        &mut self,
-        outcome: DiagnosticOutcome,
-    ) -> Option<FinishedDiagnostics> {
-        self.diagnostics
-            .take()
-            .map(|recorder| recorder.finish(outcome))
-    }
-
     pub(crate) fn note_diagnostics_native_unavailable(&mut self) {
         if let Some(recorder) = &mut self.diagnostics
             && !self.diagnostic_native_unavailable
@@ -515,22 +558,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .record(record);
     }
 
-    /// COOKIE_CTL identity refusals latched from witness health.
-    pub(crate) fn identity_unavailable_refused(&self) -> u64 {
-        self.identity_unavailable_refused
-    }
-
-    /// Whether the identity ticket budget spent itself.
-    pub(crate) fn identity_budget_exhausted(&self) -> bool {
-        self.identity_budget_exhausted
-    }
-
-    /// Records discarded by the promotion route (diagnostics).
-    #[allow(dead_code)] // Consumed by T12c.
-    pub(crate) fn promotion_records_discarded(&self) -> u64 {
-        self.promotion_records_discarded
-    }
-
     /// Joint-seal outcomes by progress kind (diagnostics).
     pub(crate) fn seal_diagnosis(&self) -> semantics::SealDiagnosis {
         self.seal_diagnosis
@@ -613,195 +640,5 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         &self,
     ) -> Option<crate::discovery::caller_registry::instance_input::BirthCapacityLatch> {
         self.registry().first_birth_capacity()
-    }
-
-    /// Applied Joint-mode feeds (diagnostics).
-    pub(crate) fn joint_feeds(&self) -> usize {
-        self.registry.joint_feeds()
-    }
-
-    /// Enable or disable the diagnostic settlement-latency
-    /// histogram on the registry. Default off; the run path enables
-    /// it from the diagnostic env toggle.
-    pub(crate) fn set_diagnostic_settlement_latency(&mut self, on: bool) {
-        self.registry.set_diagnostic_settlement_latency(on);
-    }
-
-    /// The cumulative settlement-latency summary, when enabled.
-    pub(crate) fn settlement_latency_summary(
-        &self,
-    ) -> Option<crate::discovery::caller_registry::SettlementLatencySummary> {
-        self.registry.settlement_latency_summary()
-    }
-
-    /// Admission failures, one gap per pass and kind rather than one per
-    /// pid per pass (C1b ruling 4): at system scale a full caller budget
-    /// refuses every new caller every pass. A single failure keeps its
-    /// exact per-pid record; several aggregate with a count — budget
-    /// refusals carry the budget (the highest occupancy requested), pin
-    /// failures name the first.
-    pub(super) fn record_admission_failures(
-        &mut self,
-        failed: &[(u32, &str, Option<BudgetRefusal>)],
-    ) {
-        let (refused, unpinned): (Vec<_>, Vec<_>) =
-            failed.iter().partition(|(_, _, budget)| budget.is_some());
-        for group in [refused, unpinned] {
-            match group.as_slice() {
-                [] => {}
-                [(pid, reason, budget)] => self.registry.record_gap(RegistryGap {
-                    caller: None,
-                    module: None,
-                    pid: Some(*pid),
-                    subject: "caller admission failed".into(),
-                    reason: (*reason).to_string(),
-                    budget: *budget,
-                    units: None,
-                }),
-                [(first_pid, first_reason, _), ..] => {
-                    let budget = group
-                        .iter()
-                        .filter_map(|(_, _, budget)| *budget)
-                        .max_by_key(|budget| budget.requested);
-                    let reason = match budget {
-                        Some(budget) => format!(
-                            "{} admissions refused this pass: caller budget exhausted: the \
-                             registry retains at most {} callers; the admissions were refused",
-                            group.len(),
-                            budget.limit
-                        ),
-                        None => format!(
-                            "{} pids could not be admitted this pass; first: pid {first_pid}: \
-                             {first_reason}",
-                            group.len()
-                        ),
-                    };
-                    self.registry.record_gap(RegistryGap {
-                        caller: None,
-                        module: None,
-                        pid: None,
-                        subject: "caller admission failed".into(),
-                        reason,
-                        budget,
-                        units: None,
-                    });
-                }
-            }
-        }
-    }
-
-    /// Authority gaps: per-caller where a native open was attempted and
-    /// failed (a real signal), once per run where no native identity
-    /// exists at all (the scan lane).
-    pub(super) fn record_authority_gaps(
-        &mut self,
-        native_failures: Vec<(u32, String)>,
-        scan_pinned: usize,
-    ) {
-        for (pid, reason) in native_failures {
-            self.registry.record_gap(RegistryGap {
-                caller: self.adapter.live_id(pid),
-                module: None,
-                pid: Some(pid),
-                subject: "native inventory owner unavailable".into(),
-                reason: format!("{reason}; scan-lane incarnation by pidfd/start-time"),
-                budget: None,
-                units: None,
-            });
-        }
-        if scan_pinned > 0 && !self.authority_gap_recorded {
-            self.authority_gap_recorded = true;
-            self.registry.record_gap(RegistryGap {
-                caller: None,
-                module: None,
-                pid: None,
-                subject: "exact image authority unavailable".into(),
-                reason: "no BPF image identity; scan-lane incarnations by pidfd/start-time with exe-identity exec detection"
-                    .into(),
-                budget: None,
-                units: None,
-            });
-        }
-    }
-
-    /// Files the named exhaustion aggregate when this staging spent
-    /// past the holder-scan pool: the owed rows, held decisions and
-    /// unstamped exits retry on a later batch. Per-staging attempted
-    /// totals vary, so the filing aggregates lane-wide (one row with
-    /// the deferred-scan count and the largest attempted total)
-    /// instead of one gap row per total. Rows held only by their
-    /// pid's queued hooks file the separate unbudgeted waiting gap
-    /// instead: a queue-only hold is waiting evidence, never a failed
-    /// charge.
-    pub(super) fn record_holder_pool_exhaustion(&mut self) {
-        if self.holder_pool.deferrals() > 0 {
-            self.registry.record_aggregated_exhaustion(
-                self.holder_pool.deferrals(),
-                self.holder_pool.over_limit_attempted(),
-                HolderScanBudget::limit(),
-            );
-        }
-        if self.holder_pool.reserved_holds() > 0 {
-            self.registry.record_gap(RegistryGap {
-                caller: None,
-                module: None,
-                pid: None,
-                subject: "holder scans held for the front's reservation".into(),
-                reason: "a per-PID holder scan waited on capacity reserved for the held \
-                     front's decide-time revalidation; the owed rows and held decisions \
-                     retry on a later batch"
-                    .into(),
-                budget: None,
-                units: None,
-            });
-        }
-        if self.holder_pool.queued_holds() > 0 {
-            self.registry.record_gap(RegistryGap {
-                caller: None,
-                module: None,
-                pid: None,
-                subject: "exit resolution waiting on queued hooks".into(),
-                reason: "a per-PID holder scan held for its pid's queued leader-exit hooks; \
-                     the owed rows and held decisions retry after the queued hooks drain"
-                    .into(),
-                budget: None,
-                units: None,
-            });
-        }
-    }
-
-    /// One witness read's integrity rows: never bound, never dropped
-    /// silently — one gap per read that had any.
-    pub(super) fn record_witness_integrity(&mut self, batch: &WitnessBatch) {
-        let Some(first) = batch.integrity.first() else {
-            return;
-        };
-        self.registry.record_gap(RegistryGap {
-            caller: None,
-            module: None,
-            pid: None,
-            subject: "native witness rows failed validation".into(),
-            reason: format!(
-                "{} CALLER_USE row(s) failed validation in this read (first: {}); {} so far \
-                 this capture; they are integrity evidence and never bind",
-                batch.integrity.len(),
-                first.reason,
-                batch.integrity_total
-            ),
-            budget: None,
-            units: None,
-        });
-    }
-
-    /// The owning pid and generation for a freshly dropped base: the
-    /// named caller's record pid and admission start time, or unknown
-    /// (0, `None`) when its record is already gone. A folded record
-    /// names a departed task, so the age drain treats unknown like
-    /// gone; every live drop resolves a real pid.
-    pub(super) fn record_pid_and_start_or_unknown(&self, caller: CallerId) -> (u32, Option<u64>) {
-        self.adapter
-            .record(caller)
-            .map(|record| (record.pid, record.start_time))
-            .unwrap_or((0, None))
     }
 }

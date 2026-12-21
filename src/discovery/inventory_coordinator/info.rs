@@ -4,6 +4,30 @@
 
 use super::*;
 
+/// Shared-headroom rows held back from INFO detail for other
+/// stop-time diagnostics (spec §17.4): stop-time per-quantum
+/// evidence rows yield past this many shared slots, so a failure
+/// diagnostic staged beside them still retains. The terminal INFO
+/// aggregates themselves (cut, run totals, deferred fold) ride the
+/// dedicated aggregate headroom above the shared reserve.
+const INFO_TERMINAL_DETAIL_HOLDBACK: usize = 5;
+
+/// One INFO quantum's terminal-cut outcome, carried independently
+/// of terminal eligibility so an unsettled stop still discloses
+/// its cut and totals at Finish. Run-wide: the INFO ring has a
+/// single producer per run.
+#[derive(Debug, Clone)]
+pub(super) struct InfoCutOutcome {
+    pub(super) observed: bool,
+    pub(super) retired: bool,
+    pub(super) complete: bool,
+    produced_fresh: bool,
+    pub(super) failure: Option<String>,
+    produced_error: Option<String>,
+    loss: u64,
+    consumed: u64,
+}
+
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// Record the run's `--key-operations` request for snapshot text.
     pub(crate) fn set_key_operations_requested(&mut self, requested: bool) {
@@ -51,46 +75,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// `key_sizes_unavailable`, never the needs-flag reason.
     pub(crate) fn note_key_sizes_unavailable(&mut self) {
         self.registry.set_joint_key_sizes_unavailable();
-    }
-
-    pub(super) fn record_absorbed(
-        &mut self,
-        absorbed: AbsorbOutcome,
-    ) -> BTreeMap<AttachModuleKey, AttachVerdict> {
-        // Keymeta Task 7 (spec §17.4): the attach-side counted
-        // `info_aliased_endpoint` gap rides the absorb outcome into
-        // the join.
-        for _ in 0..absorbed.info_aliased {
-            self.info_join.note_aliased_endpoint();
-        }
-        // Revoked endpoints: their rows reject at ingest from now
-        // on, and the capture clears their cells on the next extend.
-        for id in &absorbed.info_revoked {
-            self.info_revoked.insert(id.0);
-        }
-        self.pending_targets
-            .info_revoked
-            .extend(absorbed.info_revoked);
-        self.pending_targets.append(absorbed.delta);
-        self.last_pass_decisions = absorbed.decisions;
-        for gap in absorbed.gaps {
-            self.registry.record_gap(RegistryGap {
-                caller: None,
-                module: None,
-                pid: None,
-                subject: gap.subject,
-                reason: gap.reason,
-                budget: gap
-                    .budget
-                    .map(|(resource, limit, requested)| BudgetRefusal {
-                        resource,
-                        limit,
-                        requested,
-                    }),
-                units: None,
-            });
-        }
-        absorbed.verdicts
     }
 
     /// Keymeta Task 7 evidence cell name (spec §17.4): the stable
@@ -462,5 +446,29 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         crate::inventory_provider_info::ProviderObservations,
     ) {
         self.info_join.snapshot()
+    }
+
+    /// THE shared finish function for settled-aggregate disclosure:
+    /// every terminal path (capture, scan-only, scan-fallback,
+    /// failed-startup tails) calls exactly this to publish the shed,
+    /// unrouted, exhaustion, demoted-placement, unproven-seed and
+    /// INFO-lane accumulators as one immutable row per entry. Returns
+    /// whether anything staged (callers commit only then); a repeat finds
+    /// drained accumulators and stages nothing, so calling twice
+    /// (or from overlapping tails) can never duplicate a row.
+    pub(crate) fn disclose_settled_aggregates_for_final(&mut self) -> bool {
+        let staged = self.registry.stage_settled_aggregates();
+        // A trailing loss-window outage rows with the other settled
+        // aggregates instead of dropping with the run.
+        staged | self.flush_joint_loss_window_for_final()
+    }
+
+    /// Enter the terminal/stop-time gap phase: gaps staged from now on
+    /// carry the terminal flag and may use the headroom above the bound.
+    /// The lane enters it when stopping (stop request, plus the lane stop
+    /// for bare stops), before staging any terminal disclosure.
+    pub(crate) fn enter_terminal_phase(&mut self) {
+        self.terminal_phase_entered = true;
+        self.registry.enter_terminal_phase();
     }
 }

@@ -1,0 +1,547 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/inventory_coordinator.rs
+
+use super::*;
+
+/// Delivered after the actual publication boundary. Cg4 must service its
+/// newly available target delta and emit these delayed admission events.
+#[cfg_attr(not(test), allow(dead_code))] // Cg4 consumes completion after commit.
+pub(crate) struct CgroupCompletion {
+    pub(crate) state: CgroupWalkState,
+    pub(crate) outcome: ScopedCollectionOutcome,
+    pub(crate) events: Vec<CallerEvent>,
+    pub(crate) admitted: usize,
+    /// Validated callers in this pass, including already-published same images.
+    pub(crate) scan_callers: usize,
+    /// Structured resume progress (done, total, tables) when this pass
+    /// holds unfinished decode cursors: the driver warning and the
+    /// terminal projection translate a work stop with genuine progress
+    /// into a continuation instead of a terminal exhaustion verdict.
+    /// `None` once converged (or when no scan ever ran).
+    pub(crate) progress: Option<(usize, usize, usize)>,
+    /// The accepted pass's resume summary beside
+    /// [`progress`](Self::progress), read in `O(1)` from the cursor
+    /// store's history (kept where each cursor was recorded): unfinished
+    /// work, whether progress rose past covered ground, and capacity
+    /// refusals.
+    pub(crate) resume: crate::discovery::scan_pass::ResumeObservation,
+}
+
+impl CgroupCompletion {
+    /// The driver's stderr line for this completion: a work stop with
+    /// genuine resumable progress warns as a continuation (done/total),
+    /// while completed passes stay silent and every other incomplete
+    /// outcome keeps its raw reason.
+    pub(crate) fn driver_warning(&self) -> Option<String> {
+        if self.outcome == ScopedCollectionOutcome::Complete {
+            return None;
+        }
+        match (self.outcome, self.progress) {
+            (
+                ScopedCollectionOutcome::Incomplete(
+                    crate::inspect_system::inventory_cgroup::ScopedCollectionGap::Membership(
+                        crate::scope::inventory_cgroup::CgroupIncomplete::WorkLimit,
+                    ),
+                ),
+                Some((done, total, tables)),
+            ) => Some(format!(
+                "p11scope: cgroup collection in progress: {}",
+                crate::discovery::scan_pass::scan_in_progress_reason(done, total, tables)
+            )),
+            _ => Some(format!(
+                "p11scope: cgroup collection incomplete: {}",
+                self.outcome.reason()
+            )),
+        }
+    }
+}
+
+/// The typed scheduling note for one member demoted behind newcomers
+/// after repeated budget stops (exact identity: recorded once per
+/// episode, cleared when a scan completes).
+pub(super) fn member_demotion_row(pid: u32) -> RegistryGap {
+    RegistryGap {
+        caller: None,
+        module: None,
+        pid: Some(pid),
+        subject: crate::discovery::scan_pass::demotion_gap_subject(),
+        reason: format!(
+            "pid {pid} had its scan stopped by a capture budget stop on {} passes \
+             without an intervening completed scan or maps match; it now scans after \
+             never-scanned members until one of its scans completes, so it cannot stall \
+             later newcomers",
+            crate::discovery::scan_pass::BUDGET_STOP_DEMOTE_AFTER
+        ),
+        budget: None,
+        units: None,
+    }
+}
+
+/// Whether a walk whose record of the pid is `seen` (`None`: not seen;
+/// else its recorded start time) proves the `(pid, start_time)`
+/// generation departed: the pid was not seen, or was seen at another
+/// start time. An unreadable start time proves nothing. Only meaningful
+/// for a complete walk.
+pub(super) fn walk_generation_departed(seen: Option<Option<u64>>, start_time: u64) -> bool {
+    match seen {
+        Some(Some(seen_start)) => seen_start != start_time,
+        Some(None) => false,
+        None => true,
+    }
+}
+
+/// Terminal row subject for membership walks cut short by the shared
+/// work limit with no complete walk after them.
+pub(crate) const CGROUP_WALK_INCOMPLETE_SUBJECT: &str = "cgroup membership walk incomplete";
+
+pub(crate) fn cgroup_walk_incomplete_reason(passes: u64) -> String {
+    format!(
+        "the membership walk stopped on the shared work limit on {passes} pass(es) with no \
+         complete walk since; a member only an unwalked part of the scope holds may be missing"
+    )
+}
+
+/// Terminal row subject for a member generation that exited before its
+/// scan finished: the prune dropped its unfinished cursors, so the run
+/// names the unfinished scan instead of reading converged.
+pub(crate) const MEMBER_EXITED_MID_SCAN_SUBJECT: &str = "member exited before its scan finished";
+
+/// The row counts the departed generation's *held* decode cursors
+/// (`decoded` complete of `total` held when the prune ran): a completed
+/// cursor the cache evicted under pressure, or never retained, is in
+/// neither count, so the text says so instead of claiming exact object
+/// counts. Exact counts across eviction are on the later list.
+pub(crate) fn member_exited_mid_scan_reason(pid: u32, decoded: usize, total: usize) -> String {
+    format!(
+        "pid {pid} exited with {decoded} of its {total} held decode cursors complete; objects \
+         whose cursors were not held are not counted; a provider only its undecoded objects \
+         reach may be missing"
+    )
+}
+
+impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// Install a carried scan bundle directly (presentation twins of the
+    /// terminal in-progress row).
+    #[cfg(test)]
+    pub(crate) fn set_cgroup_file_facts_for_test(
+        &mut self,
+        facts: crate::discovery::scan::RetainedFileFacts,
+    ) {
+        self.cgroup_file_facts = facts;
+    }
+
+    /// Pose one cgroup completion for a driver `finish_pass` twin: the
+    /// transaction outcome posed, nothing admitted or scanned.
+    #[cfg(test)]
+    pub(crate) fn pose_cgroup_completion_for_test(&mut self, outcome: ScopedCollectionOutcome) {
+        self.completed_cgroup = Some(CgroupCompletion {
+            state: CgroupWalkState::default(),
+            outcome,
+            events: Vec::new(),
+            admitted: 0,
+            scan_callers: 0,
+            progress: None,
+            resume: crate::discovery::scan_pass::ResumeObservation::default(),
+        });
+    }
+
+    /// Drop the carried decode cursors and resume-history pairs of
+    /// member generations this accepted pass proves gone, so dead pairs
+    /// never fill the bounded history — and name each generation whose
+    /// unfinished scan the prune drops, so a member that exited
+    /// mid-decode never reads as converged. A complete membership walk
+    /// proves every generation it did not see gone (start times are in
+    /// the keys, so a gone generation never returns). A walk that did
+    /// not complete proves nothing by absence: only unfinished cursors'
+    /// generations it did not see are probed, each through the metered
+    /// generation proof, and only a proven change drops. Charged from
+    /// the collection's own work without latching any stop: one unit
+    /// per 64 entries the prune visits plus one, before any of them is
+    /// visited, and one per probe unit; a refused charge leaves
+    /// everything for the next pass and the collection's outcome
+    /// untouched. The prune makes one pass over the cursors (finding
+    /// what to drop, probing in that same pass, and counting each
+    /// generation's objects) and one over the history it forgets; the
+    /// walk's member record is read by point lookups, never re-walked.
+    /// A pid whose start time the walk could not read keeps all its
+    /// generations. Sibling: a death proven inside the member's own
+    /// scan drops its cursors before the view names its gaps, so the
+    /// raw stops stay verbatim (the pid-wide retirement in `scan.rs`).
+    pub(super) fn drop_departed_decode_generations(
+        &mut self,
+        collection: &CgroupCollection,
+        work: &crate::inspect_system::inventory_cgroup::SharedCollectionWork,
+    ) {
+        use crate::discovery::scan_pass::HistoryPrune;
+        let extent = self.cgroup_file_facts.decode_prune_extent();
+        if extent == 0 {
+            return;
+        }
+        let departed_from_walk = |pid: u32, start_time: u64| {
+            walk_generation_departed(collection.member_start_time(pid), start_time)
+        };
+        let outcome = match collection.outcome() {
+            ScopedCollectionOutcome::Complete => {
+                if !work.try_charge(extent.div_ceil(64).saturating_add(1)) {
+                    return;
+                }
+                self.cgroup_file_facts.drop_departed_decode_generations(
+                    &mut |pid, start_time| departed_from_walk(pid, start_time),
+                    HistoryPrune::Departed,
+                )
+            }
+            ScopedCollectionOutcome::Cancelled(_) => return,
+            ScopedCollectionOutcome::Incomplete(_) => {
+                // Absence proves nothing here: without an unfinished
+                // cursor there is nothing to probe or drop (`O(1)`).
+                if self.cgroup_file_facts.scan_progress_totals().is_none()
+                    || !work.try_charge(extent.div_ceil(64).saturating_add(1))
+                {
+                    return;
+                }
+                // Each unseen generation is probed once, inside the
+                // prune's own cursor pass; a refused probe unit ends
+                // probing for this pass (the rest wait for the next).
+                let mut proofs: BTreeMap<(u32, u64), bool> = BTreeMap::new();
+                let mut probing = true;
+                self.cgroup_file_facts.drop_departed_decode_generations(
+                    &mut |pid, start_time| {
+                        if !departed_from_walk(pid, start_time) {
+                            return false;
+                        }
+                        if let Some(gone) = proofs.get(&(pid, start_time)) {
+                            return *gone;
+                        }
+                        if !probing {
+                            return false;
+                        }
+                        let gone = match crate::process::metered_pid_generation(
+                            pid,
+                            start_time,
+                            &mut || work.try_charge(1),
+                        ) {
+                            Some(crate::process::GenerationProof::Changed) => true,
+                            Some(_) => false,
+                            None => {
+                                probing = false;
+                                return false;
+                            }
+                        };
+                        proofs.insert((pid, start_time), gone);
+                        gone
+                    },
+                    HistoryPrune::Dropped,
+                )
+            }
+        };
+        debug_assert_eq!(
+            outcome.walked, extent,
+            "the prune visits exactly the entries it charged for"
+        );
+        self.name_pruned_unfinished_scans(outcome.unfinished_generations);
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn take_cgroup_completion(&mut self) -> Option<CgroupCompletion> {
+        self.completed_cgroup.take()
+    }
+
+    /// Prepare one bounded cgroup job over exactly the root retained by the
+    /// engine. A legacy System/PID job can never stand in for this request.
+    #[cfg_attr(not(test), allow(dead_code))] // Cg4 supplies the runtime owner.
+    pub(crate) fn cgroup_collector(
+        &mut self,
+        state: CgroupWalkState,
+        limits: CgroupWalkLimits,
+        control: CollectionControl,
+        max_scan_pids: Option<usize>,
+        progress: crate::scope::inventory_cgroup::CollectionProgress,
+    ) -> Result<impl FnOnce() -> CgroupCollection + Send + 'static> {
+        self.cgroup_collector_observed(state, limits, control, max_scan_pids, None, progress)
+    }
+
+    /// Stash the last valid progress summary before the bundle leaves
+    /// for a worker. Only non-empty bundles update the stash (an empty
+    /// take is a first pass or a post-discard restart, never new
+    /// information); a converged bundle clears it. The stash stays
+    /// meaningful only while the worker owns the bundle or a return
+    /// was discarded; an accepted return replaces it outright (see
+    /// [`Self::replace_scan_progress_stash`]).
+    fn stash_scan_progress(&mut self) {
+        if self.cgroup_file_facts.has_decode_cursors() {
+            self.last_scan_progress = self.cgroup_file_facts.scan_progress_totals();
+        }
+        self.stash_history_refusals();
+    }
+
+    /// Keep the run's counted resume-history refusals on the
+    /// coordinator: the bundle's total only rises while the bundle lives
+    /// (refusals never uncount), so the stash takes the larger of the
+    /// two — a carried total is never added twice, and a worker's
+    /// unreturned refusals never count. The stash outlives worker
+    /// custody and a discarded return.
+    fn stash_history_refusals(&mut self) {
+        self.history_refusals = self
+            .history_refusals
+            .max(self.cgroup_file_facts.resume_observation().history_refused);
+    }
+
+    /// Replace the stashed progress summary with the returned bundle's
+    /// current progress, unconditionally: an accepted worker return
+    /// brings the bundle home, so its progress — or its converged or
+    /// empty absence — is current. A sole hinted object that unmapped
+    /// before the next pass returns an empty bundle; the stash must
+    /// clear instead of projecting the old live progress as a pending
+    /// resume.
+    fn replace_scan_progress_stash(&mut self) {
+        self.last_scan_progress = self.cgroup_file_facts.scan_progress_totals();
+        self.stash_history_refusals();
+    }
+
+    /// The live in-progress gap for the terminal view: when decode
+    /// cursors are unfinished (a run stopped before converging), the
+    /// terminal names it with global done/total instead of leaving the
+    /// incompleteness silent. `None` once converged (or when no scan
+    /// ever ran): per-pass in-progress gaps never accumulate, so the
+    /// converged terminal shows no stale gap. Reads the carried bundle
+    /// first, the stashed summary while the worker owns the bundle.
+    pub(crate) fn live_scan_progress_gap(&self) -> Option<crate::inventory_present::GapView> {
+        self.cgroup_file_facts
+            .scan_progress_totals()
+            .or(self.last_scan_progress)
+            .map(|(done, total, tables)| crate::inventory_present::GapView {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: crate::discovery::scan_pass::SCAN_IN_PROGRESS_SUBJECT.to_string(),
+                reason: crate::discovery::scan_pass::scan_in_progress_reason(done, total, tables),
+                budget: None,
+                repeats: 1,
+            })
+    }
+
+    /// The named resume-history capacity refusal for the terminal view:
+    /// unfinished work the snapshot resume history could not admit is
+    /// counted and named, never dropped silently. Reads the home bundle
+    /// and the coordinator's stash, so the count survives worker custody
+    /// and a discarded return. `None` when nothing was refused.
+    pub(crate) fn live_scan_history_gap(&self) -> Option<crate::inventory_present::GapView> {
+        let refused = self
+            .history_refusals
+            .max(self.cgroup_file_facts.resume_observation().history_refused);
+        (refused > 0).then(|| crate::inventory_present::GapView {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: crate::discovery::scan_pass::SCAN_RESUME_HISTORY_FULL_SUBJECT.to_string(),
+            reason: crate::discovery::scan_pass::scan_resume_history_full_reason(refused),
+            budget: None,
+            repeats: 1,
+        })
+    }
+
+    /// The counted membership-walk row for the terminal view: passes
+    /// whose walk stopped on the shared work limit while decode cursors
+    /// were unfinished record no per-pass transaction row, so the run
+    /// names them here until a complete walk follows. `None` when the
+    /// latest walks were complete.
+    pub(crate) fn live_walk_incomplete_gap(&self) -> Option<crate::inventory_present::GapView> {
+        let passes = self.walk_incomplete_passes;
+        (passes > 0).then(|| crate::inventory_present::GapView {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: CGROUP_WALK_INCOMPLETE_SUBJECT.to_string(),
+            reason: cgroup_walk_incomplete_reason(passes),
+            budget: None,
+            repeats: 1,
+        })
+    }
+
+    pub(crate) fn cgroup_collector_observed(
+        &mut self,
+        state: CgroupWalkState,
+        limits: CgroupWalkLimits,
+        control: CollectionControl,
+        max_scan_pids: Option<usize>,
+        observer: Option<crate::cgroup_stop_acceptance::Observer>,
+        progress: crate::scope::inventory_cgroup::CollectionProgress,
+    ) -> Result<impl FnOnce() -> CgroupCollection + Send + 'static> {
+        let Scope::Cgroup { dir, .. } = &self.engine.scope else {
+            bail!("scoped cgroup collection requires a retained cgroup root");
+        };
+        let crate::discovery::scan::DiscoveryPolicy::Inventory(work) = self.engine.budget.policy()
+        else {
+            bail!("cgroup inventory collection requires the immutable Inventory work policy");
+        };
+        // Hand the previous pass's file-derived facts to this pass's fresh
+        // budget. The take happens only after the request is known valid:
+        // a refused collector keeps the facts for the next attempt.
+        // The root Arc clones first so the scope borrow ends before the
+        // stash and take borrow mutably.
+        let root = Arc::clone(dir);
+        self.stash_scan_progress();
+        let carried = std::mem::take(&mut self.cgroup_file_facts);
+        let request = CgroupCollectRequest {
+            root,
+            fence: self.cgroup_fence.issue(),
+            state,
+            limits,
+            control,
+            max_scan_pids,
+            scan_budget: self.collector_budget(
+                crate::discovery::scan::CaptureWorkBudget::for_inventory(work)
+                    .with_retained_file_facts(carried),
+                false,
+            ),
+            observer,
+            count_manifests: self.count_manifests.clone(),
+            prearm_prior: self.prearm_prior,
+            progress,
+            #[cfg(test)]
+            scripted_member_gaps: Vec::new(),
+            #[cfg(test)]
+            scripted_member_gaps_only: None,
+        };
+        let hints = self.engine.module_hints.clone();
+        let hooks = self.engine.hooks.clone();
+        let policy = crate::plan::AdmissionPolicy::Inventory(self.attach_set.budget());
+        Ok(move || {
+            crate::inspect_system::inventory_cgroup::collect(request, &hints, &hooks, policy)
+        })
+    }
+
+    /// Store custody until commit, reconcile old lifecycle only, and withhold
+    /// all new facts. The final grouped sample runs inside commit_batch.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn apply_cgroup_collection(
+        &mut self,
+        mut collection: CgroupCollection,
+        now_ns: u64,
+    ) -> Result<PassReport> {
+        if self.publication_pending() {
+            bail!("the previous Joint publication retains its cgroup continuation");
+        }
+        if self.stopped {
+            bail!(
+                "the coordinator stopped; the collection starts no new scan, attach, \
+                 successor admission, or retry"
+            );
+        }
+        let Scope::Cgroup { dir, .. } = &self.engine.scope else {
+            bail!("scoped cgroup collection cannot apply to a PID/System coordinator");
+        };
+        if !collection.issued_by(&self.cgroup_fence) {
+            bail!("cgroup collection was not issued by this coordinator");
+        }
+        if !Arc::ptr_eq(dir, collection.root()) {
+            bail!("cgroup collection retained a different root from the coordinator");
+        }
+        if self.pending_cgroup.is_some() || self.completed_cgroup.is_some() {
+            bail!(
+                "previous cgroup transaction must be committed and its continuation consumed first"
+            );
+        }
+        // Keep this pass's file-derived facts for the next pass. They are
+        // keyed and pin-validated per opened file, so reuse never outlives
+        // a file change. The bundle left the coordinator when the
+        // collector took it; a collection discarded between that take and
+        // this point (worker failure, stop, or a refusal above) leaves the
+        // coordinator without facts, so the next pass re-reads instead of
+        // reusing anything stale. This accepted return replaces the stash
+        // outright (an empty bundle clears it); only worker custody or a
+        // discarded return keeps the older summary.
+        self.cgroup_file_facts = collection.take_retained_file_facts();
+        let work = collection.work();
+        self.drop_departed_decode_generations(&collection, &work);
+        self.replace_scan_progress_stash();
+        let events = self
+            .adapter
+            .reconcile_scoped(now_ns, &mut || work.charge(5));
+        self.apply_reconcile_events(&events, now_ns);
+        // Any history absent from this bounded pass stays live and uncertain;
+        // a partial census is never an exit or physical-unmap proof. The
+        // marker is provisional, not an early placeholder: the commit tail
+        // proves continued authority or stages the genuine uncertainty,
+        // never before the catalog is known. The loop charges nothing:
+        // records are admission-bounded (one marker per live caller), and
+        // failed walks exhaust the collection work that a charge would
+        // draw on — those passes need their markers most.
+        for record in self.adapter.records() {
+            if !record.retired {
+                self.pending_adjudication.insert(record.id, record.pid);
+            }
+        }
+        let scanned = collection.member_pids().count();
+        self.pending_cgroup = Some((collection, now_ns));
+        let pass = self.passes;
+        self.passes += 1;
+        Ok(PassReport {
+            pass,
+            scanned,
+            maps_matched: 0,
+            native_callers: 0,
+            scan_callers: 0,
+            engine_changed: false,
+            pending_refresh: Vec::new(),
+            events,
+            timings: crate::timing::StageTimings::new(),
+        })
+    }
+
+    /// Members whose own deep scan a truncating gap cut short: every gap
+    /// naming a pid except witness-unavailable refusals (a member whose
+    /// witness never answered was never attempted, not cut short).
+    pub(super) fn truncated_member_pids(catalog: &crate::inspect_system::Catalog) -> BTreeSet<u32> {
+        catalog
+            .skipped
+            .iter()
+            .filter(|gap| {
+                gap.pid.is_some()
+                    && !crate::discovery::overlay_witness::witness_unavailable_refusal(&gap.reason)
+            })
+            .filter_map(|gap| gap.pid)
+            .collect()
+    }
+
+    /// Maps one cataloged member to its cursor outcome. A budget stop
+    /// on a proven generation accrues whatever the result variant when
+    /// the member's own work proves exhaustion: a head turn begun with
+    /// the standard allowance, or a mid-queue turn whose own spend
+    /// reached the pass allowance (the hog that actually spent the
+    /// window). Otherwise a maps match or a gap-free scan examines, any
+    /// other truncation stays fresh without accruing, and anything else
+    /// was never attempted.
+    pub(super) fn member_outcome(
+        process: &crate::inspect_system::ProcessRecord,
+        cut_short: &BTreeSet<u32>,
+        hog_threshold: u64,
+    ) -> crate::discovery::scan_pass::MemberOutcome {
+        use crate::discovery::scan_pass::MemberOutcome;
+        use crate::inspect_system::{MemberStatus, MemberWorkDisposition};
+        let proven_generation = process
+            .generation
+            .as_ref()
+            .is_some_and(|member| member.start_time.is_some());
+        let own_exhaustion = match process.work_disposition {
+            MemberWorkDisposition::StoppedDuringScan { full_allowance } => {
+                full_allowance || process.own_work >= hog_threshold
+            }
+            _ => false,
+        };
+        if proven_generation && cut_short.contains(&process.pid) && own_exhaustion {
+            return MemberOutcome::CutShortBudgetStop;
+        }
+        if matches!(process.status, MemberStatus::MapsMatched) {
+            return MemberOutcome::Examined;
+        }
+        if !matches!(process.status, MemberStatus::Scanned) {
+            return MemberOutcome::Unattempted;
+        }
+        if !cut_short.contains(&process.pid) {
+            return MemberOutcome::Decoded;
+        }
+        MemberOutcome::CutShortOther
+    }
+}

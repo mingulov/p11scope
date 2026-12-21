@@ -6,298 +6,151 @@ use super::*;
 #[path = "prearm_identity.rs"]
 mod prearm_identity;
 
-impl<Source: ProcessSource> InventoryCoordinator<Source> {
-    /// Current declared-link facts per pre-armed object from the lane's own
-    /// attach stamps: how the terminal close re-evaluates arming and link
-    /// liveness. A missing stamp reads unlinked (partial attachment stays
-    /// unarmed; a lost link truncates).
-    pub(super) fn prearm_links_by_object(
-        &self,
-    ) -> BTreeMap<crate::discovery::identity::PinnedObjectId, Vec<crate::prearm_module::DeclaredLink>>
-    {
-        let mut links_by_object: BTreeMap<
-            crate::discovery::identity::PinnedObjectId,
-            Vec<crate::prearm_module::DeclaredLink>,
-        > = BTreeMap::new();
-        let Some(capture) = self.capture.as_ref() else {
-            return links_by_object;
-        };
-        for (key, id) in &self.prearm_endpoints {
-            let stamped = capture.attached_at.get(id).copied();
-            links_by_object.entry(key.object).or_default().push(
-                crate::prearm_module::DeclaredLink {
-                    key: *key,
-                    linked: stamped.is_some(),
-                    stamped_at: stamped,
-                },
-            );
-        }
-        links_by_object
-    }
+/// Per-pid authority resolution with a native open attempt: the open is
+/// the check, so the native path is attempted honestly on every pass
+/// and the scan lane is a recorded fallback, not a compile-time fork.
+pub(super) struct AuthorityResolver<'a, Pin> {
+    pub(super) engine: &'a mut Engine,
+    pub(super) pending: &'a mut BTreeMap<u32, ProcessViewId>,
+    pub(super) guard: &'a mut dyn ImageGuard,
+    pub(super) identity: &'a mut dyn NativeIdentity<Pin>,
+    pub(super) native_failures: Vec<(u32, String)>,
+    pub(super) scan_pinned: usize,
+}
 
-    /// Assembled pre-arm report rows: one row per retained input
-    /// in flag order, merging the watch interval with the lane's real attach
-    /// stamps (R2-D1-5 inventory assembly). Pure over coordinator state; the
-    /// presentation builder reads it for pass and final views.
-    ///
-    /// * `attached_at_ns` is the declared set's maximum over the lane's
-    ///   per-endpoint stamps, only when every member carries one (any
-    ///   missing stamp leaves the instant unknown); `None` renders null.
-    /// * The base `[scope_start_ns, attached_at_ns]` window emits for every
-    ///   attached mapped module without an R2-D1-6 proof (no producer in
-    ///   this packet, so attached modules always disclose); never-mapped
-    ///   pre-arm carries no window (its watch speaks). The reason reads
-    ///   `pre_attach`: a conservative outer bound whatever the mapping
-    ///   instant was (late-discovery precision is deferred to a later
-    ///   packet with initial-membership tracking).
-    /// * Attached endpoints of the object outside the declared set disclose
-    ///   one `mapped_unattached` window to their max attach instant.
-    /// * Anything unboundable (no stamps, no scope start) stays undisclosed:
-    ///   absence claims nothing.
-    pub(crate) fn prearm_rows(&self) -> Vec<PrearmReportRow> {
-        let Some(prearm) = self.prearm.as_ref() else {
-            return Vec::new();
-        };
-        let undeclared_max = self.prearm_undeclared_max_all();
-        let mut rows = Vec::with_capacity(prearm.inputs.len());
-        for input in &prearm.inputs {
-            let object = prearm.pins.id_for_prearm(input.key, &input.path);
-            let watch = object
-                .and_then(|id| self.prearm_state.get(id))
-                .map(|watch| watch.render());
-            let attached_at = object.and_then(|id| self.prearm_attached_at(id));
-            let mapped = object.is_some_and(|id| self.prearm_object_mapped(&prearm.pins, id));
-            let mut windows = Vec::new();
-            if mapped && let (Some(start), Some(end)) = (self.prearm_scope_start_ns, attached_at) {
-                windows.push(crate::render::UnobservedWindow {
-                    start_ns: start,
-                    end_ns: end,
-                    reason: crate::render::UnobservedReason::PreAttach,
-                });
-                if let Some(end) = object.and_then(|id| undeclared_max.get(&id).copied()) {
-                    windows.push(crate::render::UnobservedWindow {
-                        start_ns: start,
-                        end_ns: end,
-                        reason: crate::render::UnobservedReason::MappedUnattached,
-                    });
+impl<Pin> AuthorityResolver<'_, Pin> {
+    pub(super) fn resolve(&mut self, pid: u32) -> ImageAuthority {
+        // An invalid expected image cannot be manufactured, so no numeric
+        // filter remains: `Some` is a genuine open attempt.
+        match self.identity.owner_image(pid) {
+            Some(image) => match self
+                .engine
+                .open_inventory_owner(pid, image, &mut *self.guard)
+            {
+                Ok(owner) => {
+                    self.pending.insert(pid, owner);
+                    ImageAuthority::NativeExact { image }
                 }
-            }
-            let summary = object.and_then(|id| {
-                prearm
-                    .pins
-                    .summary(id)
-                    .map(|pin| (pin.key, pin.sha256.to_string()))
-            });
-            let (dev, ino, sha256) = match summary {
-                Some((key, sha)) => (
-                    (key.device.major, key.device.minor),
-                    key.inode,
-                    (!sha.is_empty()).then_some(sha),
-                ),
-                None => (
-                    (input.key.device.major, input.key.device.minor),
-                    input.key.inode,
-                    None,
-                ),
-            };
-            rows.push(PrearmReportRow {
-                path: input.path.clone(),
-                dev,
-                ino,
-                sha256,
-                mapped,
-                watch,
-                attached_at_ns: attached_at,
-                unobserved_windows: (!windows.is_empty()).then_some(windows),
-            });
-        }
-        rows
-    }
-
-    /// The declared set's attach instant: the max over its members' real
-    /// stamps — only when every member carries one. A subset maximum is not
-    /// declared-set readiness.
-    pub(super) fn prearm_attached_at(
-        &self,
-        object: crate::discovery::identity::PinnedObjectId,
-    ) -> Option<u64> {
-        let watch = self.prearm_state.get(object)?;
-        let capture = self.capture.as_ref()?;
-        let mut latest: Option<u64> = None;
-        for key in watch.declared().iter() {
-            let stamped = self
-                .prearm_endpoints
-                .get(key)
-                .and_then(|id| capture.attached_at.get(id).copied())?;
-            latest = Some(latest.map_or(stamped, |known| known.max(stamped)));
-        }
-        latest
-    }
-
-    /// Max attach stamp per pre-armed object over its attached endpoints
-    /// outside its declared set (scan-corroborated unproved offsets):
-    /// same-object endpoints matched by retained identity, skipping keys the
-    /// declared set already owns. One pass over the dense id range for all
-    /// inputs (not one scan per input per view).
-    pub(super) fn prearm_undeclared_max_all(
-        &self,
-    ) -> BTreeMap<crate::discovery::identity::PinnedObjectId, u64> {
-        let mut max_by_object: BTreeMap<crate::discovery::identity::PinnedObjectId, u64> =
-            BTreeMap::new();
-        let (Some(capture), Some(prearm)) = (self.capture.as_ref(), self.prearm.as_ref()) else {
-            return max_by_object;
-        };
-        let pins = &prearm.pins;
-        // Attach-object → pinned-object index from the declared endpoints
-        // (one target per pre-armed file; undeclared same-object endpoints
-        // share it), so each endpoint resolves without scanning all inputs.
-        let mut attach_to_pin: BTreeMap<
-            AttachObjectId,
-            crate::discovery::identity::PinnedObjectId,
-        > = BTreeMap::new();
-        for (key, endpoint_id) in &self.prearm_endpoints {
-            if let Some(endpoint) = self.attach_set.endpoint(*endpoint_id) {
-                attach_to_pin.insert(endpoint.object, key.object);
-            }
-        }
-        // Endpoints whose target predates the declared index (absorbed
-        // without a declared endpoint, e.g. scan-only same-object offsets)
-        // still resolve by retained identity, one lookup per endpoint.
-        for raw in 0..self.attach_set.len() {
-            let id = EndpointId(raw as u32);
-            let Some(endpoint) = self.attach_set.endpoint(id) else {
-                continue;
-            };
-            let pin = match attach_to_pin.get(&endpoint.object).copied() {
-                Some(pin) => pin,
-                None => {
-                    let Some(target) = self.attach_set.target(endpoint.object) else {
-                        continue;
-                    };
-                    let Some(pin) = self
-                        .prearm_state
-                        .watches()
-                        .keys()
-                        .copied()
-                        .find(|pin| target.same_object_as(pins, *pin))
-                    else {
-                        continue;
-                    };
-                    pin
+                Err(error) => {
+                    self.native_failures.push((pid, format!("{error:#}")));
+                    ImageAuthority::ScanPinned
                 }
-            };
-            let Some(watch) = self.prearm_state.get(pin) else {
-                continue;
-            };
-            let key = crate::plan::AttachKey {
-                object: pin,
-                file_offset: endpoint.file_offset,
-            };
-            if watch.declared().contains(&key) || self.prearm_endpoints.contains_key(&key) {
-                continue;
-            }
-            if let Some(stamped) = capture.attached_at.get(&id).copied() {
-                max_by_object
-                    .entry(pin)
-                    .and_modify(|max| *max = (*max).max(stamped))
-                    .or_insert(stamped);
+            },
+            None => {
+                self.scan_pinned += 1;
+                ImageAuthority::ScanPinned
             }
         }
-        max_by_object
     }
 
-    /// Whether any registry module record names this retained object: the
-    /// physical-key join through the single `object_matches_key` predicate
-    /// (including the entry-carried maps rendering on a pre-6.8 overlay
-    /// split), plus the retained whole-file digest when the record carries
-    /// one.
-    pub(super) fn prearm_object_mapped(
-        &self,
-        pins: &crate::discovery::identity::PinnedObjects,
-        object: crate::discovery::identity::PinnedObjectId,
-    ) -> bool {
-        let pin_sha = pins
-            .summary(object)
-            .map(|pin| pin.sha256.to_string())
-            .unwrap_or_default();
-        self.registry.modules().any(|module| {
-            let crate::discovery::caller_registry::ModuleKey::Physical {
-                dev_major,
-                dev_minor,
-                ino,
-                sha256,
-            } = &module.key
-            else {
-                return false;
-            };
-            if !pins.object_matches_key(object, *dev_major, *dev_minor, *ino) {
-                return false;
-            }
-            sha256
-                .as_deref()
-                .is_none_or(|digest| !pin_sha.is_empty() && digest == pin_sha)
-        })
+    pub(super) fn finish(self) -> (Vec<(u32, String)>, usize) {
+        (self.native_failures, self.scan_pinned)
     }
+}
 
-    /// Changed-identity gap reason for a pre-armed object, mirroring the
-    /// attach set's own vocabulary: same subject, same sentence. The facade
-    /// refuses to (re-)extend a changed object through its per-entry
-    /// unchanged checks, so the sentence holds here too.
-    pub(super) fn changed_prearm_gap_reason(
-        pins: &crate::discovery::identity::PinnedObjects,
-        id: crate::discovery::identity::PinnedObjectId,
-    ) -> String {
-        let summary = pins.summary(id);
-        let (path, major, minor, ino) =
-            summary.map_or(("<unresolved pre-arm object>", 0, 0, 0), |pin| {
-                (
-                    pin.path,
-                    pin.key.device.major,
-                    pin.key.device.minor,
-                    pin.key.inode,
-                )
-            });
-        format!(
-            "{path} (device {major}:{minor}, inode {ino}) changed identity since its endpoints were \
-             retained: its digest or (inode, size, ctime) pin differs, and the attach \
-             set never extends a changed object"
+/// Incarnation agreement between a live caller record and a scan's
+/// generation, fail-closed on unreadable sides: unknown (`None`)
+/// proves nothing, so only two readable sides that agree resume
+/// (L3-1). A transiently unreadable start time or exe keeps the
+/// recovery wedged (gap-flushed) rather than staging growth for a
+/// caller the scan never proved.
+pub(super) fn scan_generation_proves_caller(
+    record_start: Option<u64>,
+    record_exe: Option<&ExeIdentity>,
+    scan: &crate::inspect_system::MemberGeneration,
+) -> bool {
+    record_start.is_some()
+        && record_start == scan.start_time
+        && record_exe.is_some()
+        && record_exe == scan.exe.as_ref()
+}
+
+const UNJUDGED_REASON: &str = "the inventory attach set did not judge this object (no comparable \
+     pin or digest in this pass's lowering); it is not instrumented";
+
+/// One natively committed module's registry record. Admission comes only
+/// from the attach set's verdict for the same physical module; the
+/// engine's own plan is never an admission source (it is lowered for the
+/// native owner lane, not for what this run instruments). Unjudged reads
+/// unresolved.
+pub(super) fn native_module_info(
+    engine: &Engine,
+    module: &ReconciledModule,
+    key: ModuleKey,
+    verdict: Option<&AttachVerdict>,
+) -> ModuleInfo {
+    let (admission, endpoints, reasons) = attach_admission(verdict).unwrap_or_else(|| {
+        (
+            AdmissionState::Unresolved,
+            None,
+            vec![UNJUDGED_REASON.to_string()],
         )
+    });
+    let summary = engine.pinned.summary(module.object);
+    ModuleInfo {
+        path: module.scanned.path.clone(),
+        key,
+        double_loaded: module.scanned.double_loaded,
+        build_id: summary.and_then(|summary| summary.build_id.map(str::to_string)),
+        identity_source: summary.map(|summary| summary.identity_source.to_string()),
+        admission,
+        admission_class: None,
+        admission_endpoints: endpoints,
+        admission_reasons: reasons,
     }
+}
 
-    #[cfg(test)]
-    pub(crate) fn prearm_declared_endpoints(
-        &self,
-        object: crate::discovery::identity::PinnedObjectId,
-    ) -> Option<BTreeSet<crate::plan::AttachKey>> {
-        self.prearm_state
-            .get(object)
-            .map(|watch| watch.declared().clone())
+fn catalog_module_key(object: &crate::inspect_system::CatalogObject) -> ModuleKey {
+    ModuleKey::physical(
+        object.key.device.major,
+        object.key.device.minor,
+        object.key.inode,
+        object.sha256.clone(),
+        &object.path,
+    )
+}
+
+/// One catalog object's registry record. `verdict` is the attach set's
+/// Inventory verdict and is the admission source. An object the attach set
+/// did not judge keeps the catalog's refusal or unresolved verdict (true:
+/// nothing attaches), but never its `admitted` — that object is not
+/// instrumented, so it reads unresolved.
+pub(super) fn catalog_module_info(
+    object: &crate::inspect_system::CatalogObject,
+    verdict: Option<&AttachVerdict>,
+) -> ModuleInfo {
+    let (admission, endpoints, reasons) =
+        attach_admission(verdict).unwrap_or_else(|| match object.admission.state() {
+            "refused" => (AdmissionState::Refused, None, object.admission.reasons()),
+            "admitted" => (
+                AdmissionState::Unresolved,
+                None,
+                vec![UNJUDGED_REASON.to_string()],
+            ),
+            _ => {
+                let mut reasons = object.admission.reasons();
+                reasons.push(UNJUDGED_REASON.to_string());
+                (AdmissionState::Unresolved, None, reasons)
+            }
+        });
+    ModuleInfo {
+        path: object.path.clone(),
+        key: catalog_module_key(object),
+        // Per-observation evidence: the projection loop below
+        // overwrites this with the observing member's verdict.
+        double_loaded: false,
+        build_id: object.build_id.clone(),
+        identity_source: object.identity_source.map(str::to_string),
+        admission,
+        // The catalog class describes its own lowering; without an attach-set
+        // verdict it would contradict the `unresolved` admission above.
+        admission_class: verdict.and(object.admission.class()).map(str::to_string),
+        admission_endpoints: endpoints,
+        admission_reasons: reasons,
     }
+}
 
-    #[cfg(test)]
-    pub(crate) fn prearm_prior(&self) -> (usize, u64) {
-        self.prearm_prior
-    }
-
-    #[cfg(test)]
-    pub(crate) fn semantic_prearm_prior(&self) -> (usize, u64) {
-        self.semantic_inputs.prearm_prior()
-    }
-
-    /// Fold an inventory-native pass's `--exclude-module` records into
-    /// the engine budget, where `excluded_snapshot` reports them. The
-    /// collector budgets that record these are per-pass copies; the
-    /// engine budget is the run's report sink. Aggregation dedupes
-    /// repeats, so multi-pass accumulation is idempotent.
-    pub(super) fn absorb_catalog_excluded(
-        &mut self,
-        excluded: Vec<crate::discovery::scan::ExcludedRecord>,
-    ) {
-        for record in excluded {
-            self.engine.budget.push_excluded(record);
-        }
-    }
-
+impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// The pass after collection: absorb the lowering into the attach set,
     /// reconcile caller incarnations over every attributable member
     /// (deep-scanned or maps-matched), scan native owners, and project the
@@ -944,89 +797,157 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
-    /// Whether this pass re-proved a member's mappings byte-identical to
-    /// the prior applied pass: the sweep digest and its beside-read
-    /// generation both match. Both sides must be present — the same proof
-    /// the deep-scan skip set trusts — so a first pass retains nothing.
-    pub(super) fn maps_identity_unchanged(
-        &self,
-        pid: u32,
-        catalog: &crate::inspect_system::Catalog,
-    ) -> bool {
-        match (self.maps_prior.get(&pid), catalog.sweep_digests.get(&pid)) {
-            (Some(prior), Some(current)) => prior == current,
-            _ => false,
+    /// Admission failures, one gap per pass and kind rather than one per
+    /// pid per pass (C1b ruling 4): at system scale a full caller budget
+    /// refuses every new caller every pass. A single failure keeps its
+    /// exact per-pid record; several aggregate with a count — budget
+    /// refusals carry the budget (the highest occupancy requested), pin
+    /// failures name the first.
+    fn record_admission_failures(&mut self, failed: &[(u32, &str, Option<BudgetRefusal>)]) {
+        let (refused, unpinned): (Vec<_>, Vec<_>) =
+            failed.iter().partition(|(_, _, budget)| budget.is_some());
+        for group in [refused, unpinned] {
+            match group.as_slice() {
+                [] => {}
+                [(pid, reason, budget)] => self.registry.record_gap(RegistryGap {
+                    caller: None,
+                    module: None,
+                    pid: Some(*pid),
+                    subject: "caller admission failed".into(),
+                    reason: (*reason).to_string(),
+                    budget: *budget,
+                    units: None,
+                }),
+                [(first_pid, first_reason, _), ..] => {
+                    let budget = group
+                        .iter()
+                        .filter_map(|(_, _, budget)| *budget)
+                        .max_by_key(|budget| budget.requested);
+                    let reason = match budget {
+                        Some(budget) => format!(
+                            "{} admissions refused this pass: caller budget exhausted: the \
+                             registry retains at most {} callers; the admissions were refused",
+                            group.len(),
+                            budget.limit
+                        ),
+                        None => format!(
+                            "{} pids could not be admitted this pass; first: pid {first_pid}: \
+                             {first_reason}",
+                            group.len()
+                        ),
+                    };
+                    self.registry.record_gap(RegistryGap {
+                        caller: None,
+                        module: None,
+                        pid: None,
+                        subject: "caller admission failed".into(),
+                        reason,
+                        budget,
+                        units: None,
+                    });
+                }
+            }
         }
     }
 
-    /// The admitted modules a count update's endpoint resolves to (F7):
-    /// the update-side twin of [`Self::witness_modules`] — the
-    /// endpoint must be in the attach set and name the update's
-    /// object. `Err` fails closed (the pair re-resolves pending with
-    /// no modules and finalizes dropped).
-    pub(super) fn update_modules_for_endpoint(
-        &self,
-        endpoint: EndpointId,
-        object: AttachObjectId,
-    ) -> Result<Vec<ModuleKey>, ()> {
-        let entry = self.attach_set.endpoint(endpoint).ok_or(())?;
-        if entry.object != object {
-            return Err(());
+    /// Authority gaps: per-caller where a native open was attempted and
+    /// failed (a real signal), once per run where no native identity
+    /// exists at all (the scan lane).
+    pub(super) fn record_authority_gaps(
+        &mut self,
+        native_failures: Vec<(u32, String)>,
+        scan_pinned: usize,
+    ) {
+        for (pid, reason) in native_failures {
+            self.registry.record_gap(RegistryGap {
+                caller: self.adapter.live_id(pid),
+                module: None,
+                pid: Some(pid),
+                subject: "native inventory owner unavailable".into(),
+                reason: format!("{reason}; scan-lane incarnation by pidfd/start-time"),
+                budget: None,
+                units: None,
+            });
         }
-        self.admitted_modules_for_endpoint(endpoint).map_err(|_| ())
+        if scan_pinned > 0 && !self.authority_gap_recorded {
+            self.authority_gap_recorded = true;
+            self.registry.record_gap(RegistryGap {
+                caller: None,
+                module: None,
+                pid: None,
+                subject: "exact image authority unavailable".into(),
+                reason: "no BPF image identity; scan-lane incarnations by pidfd/start-time with exe-identity exec detection"
+                    .into(),
+                budget: None,
+                units: None,
+            });
+        }
     }
 
-    /// The registry modules a row witnesses: every admitted module whose
-    /// recorded membership holds the row's endpoint (the same endpoint set
-    /// a watch negates). The endpoint must be the attach set's, in the
-    /// row's object. No key equality is joined here: endpoints and their
-    /// memberships come from the attach set's retained pins.
-    pub(super) fn witness_modules(&self, row: &WitnessRow) -> Result<Vec<ModuleKey>, String> {
-        let endpoint = self
-            .attach_set
-            .endpoint(row.endpoint)
-            .ok_or_else(|| format!("endpoint {} is not in the attach set", row.endpoint.0))?;
-        if endpoint.object != row.object {
-            return Err(format!(
-                "endpoint {} belongs to another attach object than the row names",
-                row.endpoint.0
-            ));
+    /// Stage retirements for reconciled events, bind freshly opened
+    /// native owners to their callers, and gap admission failures. The
+    /// workload harness reuses this after scripted reconciles so staged
+    /// facts follow the same path as scanned ones.
+    pub(crate) fn apply_reconcile_events(&mut self, events: &[CallerEvent], now_ns: u64) {
+        // Forward recorded PID reuses first: every reconcile (scan,
+        // scoped, or empty pass) funnels through here, so the binder
+        // learns each turnover whether or not a successor admitted. PID
+        // scope only: only the PID retained fallback consults the reuse
+        // veto there, so other scopes never grow the reuse table. The
+        // system-scope exit path relies on proven-interval containment
+        // instead and never sees these turnovers.
+        let reuses = self.adapter.take_pid_reuses();
+        if matches!(self.engine.scope, Scope::Pid(_)) {
+            for (pid, at_ns) in reuses {
+                self.binder.note_pid_reuse(pid, at_ns);
+            }
         }
-        self.admitted_modules_for_endpoint(row.endpoint)
-    }
-
-    /// The admitted modules recording `endpoint` as a member: distinct
-    /// registry keys — one module never counts as two sharers. Shared
-    /// by witness rows ([`Self::witness_modules`]) and count updates
-    /// ([`Self::update_modules_for_endpoint`]).
-    pub(super) fn admitted_modules_for_endpoint(
-        &self,
-        endpoint: EndpointId,
-    ) -> Result<Vec<ModuleKey>, String> {
-        let modules: BTreeSet<ModuleKey> = self
-            .attach_set
-            .modules_with_member(endpoint)
-            .filter(|key| {
-                key.object.device.major != 0
-                    || key.object.device.minor != 0
-                    || key.object.inode != 0
-            })
-            .map(|key| {
-                ModuleKey::physical(
-                    key.object.device.major,
-                    key.object.device.minor,
-                    key.object.inode,
-                    Some(key.sha256.clone()),
-                    "",
-                )
-            })
-            .collect();
-        if modules.is_empty() {
-            return Err(format!(
-                "no admitted module records endpoint {} as a member",
-                endpoint.0
-            ));
+        let mut failed: Vec<(u32, &str, Option<BudgetRefusal>)> = Vec::new();
+        for event in events {
+            let id = match event {
+                CallerEvent::Admitted { id }
+                | CallerEvent::ExecRetired { new: id, .. }
+                | CallerEvent::Reused { new: id, .. } => *id,
+                CallerEvent::Exited { id, .. } | CallerEvent::Retired { id, .. } => {
+                    self.retire_caller_in_registry(*id, now_ns);
+                    continue;
+                }
+                CallerEvent::AdmitFailed {
+                    pid,
+                    reason,
+                    budget,
+                } => {
+                    if self.pending_owners.remove(pid).is_some() {
+                        // The native owner opened but the caller pin
+                        // failed (an exit raced admission): no removal
+                        // API exists, so the owner stays retained under
+                        // the owner cap and the gap says so.
+                        self.registry.record_gap(RegistryGap {
+                            caller: None,
+                            module: None,
+                            pid: Some(*pid),
+                            subject: "native owner without caller".into(),
+                            reason: format!(
+                                "the native owner opened but caller admission failed ({reason}); the owner stays retained"
+                            ),
+                            budget: None,
+                            units: None,
+                        });
+                    }
+                    failed.push((*pid, reason.as_str(), *budget));
+                    continue;
+                }
+            };
+            if let CallerEvent::ExecRetired { old, .. } | CallerEvent::Reused { old, .. } = event {
+                self.retire_caller_in_registry(*old, now_ns);
+            }
+            let pid = self.adapter.record(id).map(|record| record.pid);
+            if let Some(pid) = pid
+                && let Some(owner) = self.pending_owners.remove(&pid)
+            {
+                self.owners.insert(id, owner);
+            }
         }
-        Ok(modules.into_iter().collect())
+        self.record_admission_failures(&failed);
     }
 }

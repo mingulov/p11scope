@@ -135,26 +135,27 @@ impl LoaderView {
         // Bridge the extent past the holding load's edge only over an
         // exactly contiguous neighbour: the next load starts where
         // this one's file-backed memory ends, at the next file
-        // offset. A plain layout cannot place anything else at the
-        // seam (a load with `memsz != filesz` there would overlap a
-        // page), so the equality below only ever meets exact
-        // continuations. Every continuer is unique by its address,
-        // so the walk takes at most one step per load; a zero-mapped
-        // load stalls its step and the bound below still ends the
-        // walk, so termination never depends on the loads' sizes.
+        // offset. The continuer may carry `memsz != filesz` in either
+        // direction (a memory-short or zero-fill tail is still plain),
+        // so the step spends `min(filesz, memsz)`: only file-backed
+        // memory continues the extent. A zero-length load matches the
+        // seam equality but carries no bytes, so the find skips it and
+        // the carrier never depends on table order. Each step then
+        // advances past a distinct load past the holder, so `len - 1`
+        // steps always suffice; the tail check refuses an extent still
+        // past the last edge.
         let mut edge = first.0.file_backed_end()?;
         let mut file_at_edge = first
             .0
             .offset
             .checked_add(edge.checked_sub(first.0.vaddr)?)?;
-        for _ in 0..self.loads.len() {
+        for _ in 0..self.loads.len().saturating_sub(1) {
             if end <= edge {
                 break;
             }
-            let next = self
-                .loads
-                .iter()
-                .find(|load| load.vaddr == edge && load.offset == file_at_edge)?;
+            let next = self.loads.iter().find(|load| {
+                load.vaddr == edge && load.offset == file_at_edge && load.filesz.min(load.memsz) > 0
+            })?;
             let step = next.filesz.min(next.memsz);
             edge = edge.checked_add(step)?;
             file_at_edge = file_at_edge.checked_add(step)?;

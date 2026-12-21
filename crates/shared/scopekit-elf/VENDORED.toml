@@ -11,7 +11,7 @@
 # generator); `--check` refuses any file, directory or link under
 # src/owner/ that this file does not declare.
 
-base = "ea1f78ab9"
+base = "6262964e4"
 
 # Owner module paths re-rooted under crate::owner.
 [[rewrite]]

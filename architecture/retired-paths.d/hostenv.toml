@@ -2,9 +2,10 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 # Retired (swapped) host-environment paths: every item whose body moved from
 # the application into scopekit-hostenv and is now served from the crate
-# (re-export, thin call wrapper, or newtype-forwarded method). App-side
-# composers that kept their logic (userns classify/observer, fd nofile line)
-# and staying policy/text are not rows. Schema p11scope-retired-paths/1.
+# (re-export, thin call wrapper, newtype-forwarded method, or moved private
+# implementation item). App-side composers that kept their logic (userns
+# classify/observer, fd nofile line) and staying policy/text are not rows.
+# Schema p11scope-retired-paths/1.
 schema = "p11scope-retired-paths/1"
 
 [[path]]
@@ -193,6 +194,16 @@ new = "scopekit_hostenv::caps::drop_to_keep"
 state = "forward"
 
 [[path]]
+old = "src/caps.rs::CapHeader"
+new = "scopekit_hostenv::caps::CapHeader"
+state = "forward"
+
+[[path]]
+old = "src/caps.rs::CapData"
+new = "scopekit_hostenv::caps::CapData"
+state = "forward"
+
+[[path]]
 old = "src/userns.rs::INIT_USER_NS_INODE"
 new = "scopekit_hostenv::userns::INIT_USER_NS_INODE"
 state = "forward"
@@ -265,6 +276,21 @@ state = "forward"
 [[path]]
 old = "src/allocator.rs::apply_allocator_tuning"
 new = "scopekit_hostenv::allocator::apply_allocator_tuning"
+state = "forward"
+
+[[path]]
+old = "src/allocator.rs::set_arena_max"
+new = "scopekit_hostenv::allocator::set_arena_max"
+state = "forward"
+
+[[path]]
+old = "src/allocator.rs::arenas_supported"
+new = "scopekit_hostenv::allocator::arenas_supported"
+state = "forward"
+
+[[path]]
+old = "src/allocator.rs::map_set_result"
+new = "scopekit_hostenv::allocator::map_set_result"
 state = "forward"
 
 [[path]]

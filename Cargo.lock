@@ -602,7 +602,6 @@ dependencies = [
  "jsonschema",
  "libc",
  "object",
- "p11scope-bpf-multi",
  "p11scope-discover",
  "p11scope-ebpf-common",
  "p11scope-manifest",
@@ -613,6 +612,7 @@ dependencies = [
  "scopekit-credit",
  "scopekit-hostenv",
  "scopekit-procfs",
+ "scopekit-uprobe-multi",
  "serde",
  "serde_json",
  "sha2",
@@ -621,13 +621,6 @@ dependencies = [
  "tempfile",
  "toml",
  "unicode-width",
-]
-
-[[package]]
-name = "p11scope-bpf-multi"
-version = "0.0.0"
-dependencies = [
- "libc",
 ]
 
 [[package]]

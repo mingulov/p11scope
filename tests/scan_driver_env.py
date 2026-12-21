@@ -37,11 +37,17 @@ Site constructs (Python, via AST):
 - preexec-fn: `preexec_fn=` on any spawn (the callee must not touch
   the environment; same-file and directly imported callees are
   checked, deeper calls are review-bounded).
-Site constructs (shell, line-based): sh-env-i, sh-sudo (including
-`$VAR` uses where `VAR` holds a sudo argv), sh-su, sh-runuser,
-sh-chroot, sh-setpriv, constant `sh -c` bodies (scanned recursively).
-`unset`/`env -u`/unexport forms are silent unless they name
-`LLVM_PROFILE_FILE`, which fails flat (see `llvm_scrubs`). A leading
+Site constructs (shell, quote-aware): sh-env-i, sh-sudo
+(including `$VAR` uses where `VAR` holds a sudo argv), sh-su,
+sh-runuser, sh-chroot, sh-setpriv, constant `sh -c` bodies
+(scanned recursively), `$(...)`/backtick/`<(...)`/`>(...)`/`(...)`
+spans (scanned recursively), sh-dynamic-head (an unresolved
+command head), sh-eval-dynamic (an `eval` of runtime-determined
+code; a constant argument recurses as shell) and sh-unbalanced
+(text ending inside a quote or span, or past the recursion
+cap: unscanned content, fails flat). `unset`/`env -u`/unexport
+forms are silent unless they name `LLVM_PROFILE_FILE`, which
+fails flat (see `llvm_scrubs`). A leading
 `LLVM_PROFILE_FILE=x` assignment prefix is an override row
 (`sh-env-llvm`), like `env LLVM_PROFILE_FILE=x`.
 Rust-secreted scripts: rs-shebang rows pin every `#!/bin/sh` (or env)
@@ -298,16 +304,16 @@ class PyScope(ast.NodeVisitor):
     def _emit_sh_text(self, node, text, func):
         """Classify shell text through the shell classifier."""
         body_vars = {}
-        for raw in text.splitlines():
+        numbered = list(enumerate(text.splitlines(),
+                                  start=node.lineno))
+        for _, raw in numbered:
             sh_sudo_assign(strip_sh_comment(raw), body_vars)
         rows = []
         file_edges = []
-        for raw in text.splitlines():
-            stripped = strip_sh_comment(raw)
-            sh_llvm_stripped_checks(stripped, node.lineno, func, rows)
-            for segment in sh_command_words(stripped):
-                sh_classify_segment(node.lineno, func, segment,
-                                    body_vars, rows, file_edges)
+        for entry, _, original in sh_stitch_lines(numbered, set()):
+            sh_classify_text(self.rel, entry, func,
+                             strip_sh_comment_joint(original),
+                             body_vars, rows, file_edges)
         for _, _, construct, program, env in rows:
             self.add(node, construct, program, env, scope=func)
         for target in file_edges:
@@ -1294,7 +1300,14 @@ SH_WORD_SPLIT = re.compile(r"\s+")
 
 
 def strip_sh_comment(line):
-    """Cut an unquoted `#` comment (single/double quote aware)."""
+    """Cut a `#` comment (shell-exact).
+
+    A `#` starts a comment only unquoted at a word start: the
+    line start or after whitespace or `;`, `&`, `|`, `(`, `)`,
+    `<` or `>` (verified against bash and dash, including the
+    `case (`, `[[ ==` and `$((` corners). Anywhere else
+    (`foo#bar`, `FOO=#bar`) it is literal text.
+    """
     out = []
     quote = None
     idx = 0
@@ -1303,7 +1316,8 @@ def strip_sh_comment(line):
         if quote is None:
             if char in ("'", '"'):
                 quote = char
-            elif char == "#":
+            elif char == "#" and (
+                    idx == 0 or line[idx - 1] in " \t;|&()<>"):
                 break
             elif char == "\\" and idx + 1 < len(line):
                 out.append(char)
@@ -1315,6 +1329,37 @@ def strip_sh_comment(line):
         out.append(char)
         idx += 1
     return "".join(out)
+
+
+def strip_sh_comment_joint(joint):
+    """`strip_sh_comment` per line with quotes tracked across lines.
+
+    A stitched line joins physical lines open inside a quote or
+    span; a `#` on a later physical line is literal text when a
+    quote opened earlier is still open (comment semantics are
+    otherwise per physical line, exactly like the shell).
+    """
+    out_lines = []
+    quote = None
+    for pline in joint.split("\n"):
+        if quote is None:
+            stripped = strip_sh_comment(pline)
+        else:
+            stripped = pline
+        out_lines.append(stripped)
+        cursor = 0
+        while cursor < len(stripped):
+            char = stripped[cursor]
+            if char == "\\" and quote != "'":
+                cursor += 2
+                continue
+            if quote is None:
+                if char in ("'", '"'):
+                    quote = char
+            elif char == quote:
+                quote = None
+            cursor += 1
+    return "\n".join(out_lines)
 
 
 def join_continuations(lines):
@@ -1339,15 +1384,591 @@ def join_continuations(lines):
     return joined
 
 
+def _sh_array_ranges(text):
+    """(start, end) ranges of `VAR=(...)` spans in `text`."""
+    ranges = []
+    consumed_until = 0
+    for match in re.finditer(r"[A-Za-z_][A-Za-z0-9_]*\+?=\(", text):
+        if match.start() < consumed_until:
+            continue
+        depth = 0
+        quote = None
+        idx = match.end() - 1
+        while idx < len(text):
+            char = text[idx]
+            if quote is not None:
+                if char == quote:
+                    quote = None
+            elif char in ("'", '"'):
+                quote = char
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            idx += 1
+        if depth == 0:
+            ranges.append((match.start(), idx + 1))
+            consumed_until = idx + 1
+    return ranges
+
+
+# Span frames that run commands (their inner text classifies
+# recursively) versus word frames (their text is word context,
+# never commands, but still nests quotes and substitutions).
+_SH_RECORD_SPANS = ("tick", "doll", "proc", "sub")
+
+
+def sh_split_top(text):
+    """(segments, substitutions, unbalanced, first_cut).
+
+    Quote-aware split of shell text at `;`, `|`, `&` and
+    newlines that sit at the top level (outside every quote and
+    expansion; verified against bash: `;`/`|` inside `${...}`
+    are literal text). `first_cut` is the separator character
+    that ended the first segment (`;`, `|`, `&`, `)` or
+    newline), or `None` when the text never split.
+    Quotes, `$(...)`, backticks, `${...}`, `$((...))`,
+    `<(...)`, `>(...)` and `(...)` nests track exactly, so
+    separators inside them never split the outer text, and a
+    `|` inside `"..."` never reads as a pipeline.
+    `substitutions` holds the inner text of every outermost
+    command span (backtick, `$(...)`, `<(...)`, `>(...)`,
+    `(...)`) for recursive classification; nested spans
+    resolve through that recursion. A `)` with no open span
+    splits (a `case` pattern terminator). Array assignments
+    are opaque ranges (their parens never open spans), and
+    redirections stay inside their segment, so redirect
+    targets never read as commands.
+
+    `unbalanced` is true when the text ends inside a quote or
+    span (a syntax error in a runnable script): the segments
+    then fall back to the naive split and the substitutions
+    to shallow span matches, a superset that never hides
+    content; the caller reports the line as `sh-unbalanced`.
+    """
+    segments = []
+    substitutions = []
+    first_cut = None
+    buf = []
+    # Each frame is [kind, content_start, depth, record_open]:
+    # `depth` counts parens inside `arith` only, `record_open`
+    # is the record-span nesting when the frame opened (only
+    # outermost record spans report; nested ones resolve
+    # through recursion).
+    stack = []
+    record_depth = 0
+
+    def flush(cut):
+        nonlocal first_cut
+        piece = "".join(buf).strip()
+        if piece:
+            if not segments:
+                first_cut = cut
+            segments.append(piece)
+        del buf[:]
+
+    def close_frame(idx):
+        nonlocal record_depth
+        frame = stack.pop()
+        if frame[0] in _SH_RECORD_SPANS:
+            record_depth -= 1
+            inner = text[frame[1]:idx]
+            if frame[3] == 0 and inner.strip():
+                substitutions.append(inner)
+
+    idx = 0
+    while idx < len(text):
+        char = text[idx]
+        top = stack[-1][0] if stack else None
+        if top in ("'", '"'):
+            if char == "\\" and top == '"':
+                buf.append(text[idx:idx + 2])
+                idx += 2
+                continue
+            if char == top:
+                stack.pop()
+            elif top == '"' and char == "$" and \
+                    text[idx + 1:idx + 2] == "(":
+                if text[idx + 1:idx + 3] == "((":
+                    # Only the `$(` is consumed; the second `(`
+                    # re-enters below and bumps the depth to 2, so
+                    # `$((a))` balances exactly.
+                    stack.append(["arith", idx + 2, 1, record_depth])
+                    idx += 2
+                    buf.append(text[idx - 2:idx])
+                    continue
+                stack.append(["doll", idx + 2, 0, record_depth])
+                record_depth += 1
+                idx += 2
+                buf.append(text[idx - 2:idx])
+                continue
+            elif top == '"' and char == "$" and \
+                    text[idx + 1:idx + 2] == "{":
+                stack.append(["brace", idx + 2, 0, record_depth])
+                idx += 2
+                buf.append(text[idx - 2:idx])
+                continue
+            elif top == '"' and char == "`":
+                stack.append(["tick", idx + 1, 0, record_depth])
+                record_depth += 1
+            buf.append(char)
+            idx += 1
+            continue
+        if top == "tick" and char == "`":
+            # The backslash rule below already consumes every
+            # escaped backtick as a pair, so one reaching here
+            # always closes (backticks never nest).
+            buf.append(char)
+            close_frame(idx)
+            idx += 1
+            continue
+        if char == "\\" and top != "'":
+            buf.append(text[idx:idx + 2])
+            idx += 2
+            continue
+        if char in ("'", '"'):
+            stack.append([char, idx + 1, 0, record_depth])
+            buf.append(char)
+            idx += 1
+            continue
+        if char == "`" and top != "'":
+            stack.append(["tick", idx + 1, 0, record_depth])
+            record_depth += 1
+            buf.append(char)
+            idx += 1
+            continue
+        if char == "$" and top != "'" and \
+                text[idx + 1:idx + 2] == "(":
+            if text[idx + 1:idx + 3] == "((":
+                # Only the `$(` is consumed; the second `(`
+                # re-enters below and bumps the depth to 2, so
+                # `$((a))` balances exactly.
+                stack.append(["arith", idx + 2, 1, record_depth])
+                buf.append(text[idx:idx + 2])
+                idx += 2
+                continue
+            stack.append(["doll", idx + 2, 0, record_depth])
+            record_depth += 1
+            buf.append(text[idx:idx + 2])
+            idx += 2
+            continue
+        if char == "$" and top != "'" and \
+                text[idx + 1:idx + 2] == "{":
+            stack.append(["brace", idx + 2, 0, record_depth])
+            buf.append(text[idx:idx + 2])
+            idx += 2
+            continue
+        if char == "(" and top not in ("'", '"', "brace",
+                                         "arith", "array"):
+            if top is None and re.search(
+                    r"[A-Za-z_][A-Za-z0-9_]*\+?=$",
+                    text[max(0, idx - 65):idx]):
+                # An array assignment's parens group words, never
+                # commands: spans and quotes inside still expand
+                # (so they track), but separators and plain
+                # parens stay literal.
+                stack.append(["array", idx + 1, 0, record_depth])
+            else:
+                stack.append(["sub", idx + 1, 0, record_depth])
+                record_depth += 1
+            buf.append(char)
+            idx += 1
+            continue
+        if char == "(" and top == "arith":
+            stack[-1][2] += 1
+            buf.append(char)
+            idx += 1
+            continue
+        if char == ")" and top in ("doll", "proc", "sub"):
+            buf.append(char)
+            close_frame(idx)
+            idx += 1
+            continue
+        if char == ")" and top == "array":
+            stack.pop()
+            buf.append(char)
+            idx += 1
+            continue
+        if char == ")" and top == "arith":
+            stack[-1][2] -= 1
+            buf.append(char)
+            if stack[-1][2] <= 0:
+                stack.pop()
+            idx += 1
+            continue
+        if char == ")" and top is None:
+            # A `case` pattern terminator (or a stray): split.
+            flush(")")
+            idx += 1
+            continue
+        if char == "}" and top == "brace":
+            stack.pop()
+            buf.append(char)
+            idx += 1
+            continue
+        if char in ("<", ">") and top not in ("'", '"') and \
+                text[idx + 1:idx + 2] == "(":
+            stack.append(["proc", idx + 2, 0, record_depth])
+            record_depth += 1
+            buf.append(text[idx:idx + 2])
+            idx += 2
+            continue
+        if char in ";|&" and top is None:
+            flush(char)
+            idx += 1
+            continue
+        if char == "\n" and top is None:
+            flush("\n")
+            idx += 1
+            continue
+        buf.append(char)
+        idx += 1
+    if stack:
+        naive = [seg.strip()
+                 for seg in re.split(r"[;|&\n()]+", text)
+                 if seg.strip()]
+        shallow = (re.findall(r"\$\(([^()]*)\)", text)
+                   + re.findall(r"`([^`]*)`", text)
+                   + re.findall(r"<\(([^()]*)\)", text)
+                   + re.findall(r">\(([^()]*)\)", text))
+        return (naive, shallow, True, None)
+    flush(None)
+    return (segments, substitutions, False, first_cut)
+
+
 def sh_command_words(text):
-    """Split a command line into segments at shell separators."""
-    segments = re.split(r"[;|&()<>]+", text)
-    return [seg.strip() for seg in segments if seg.strip()]
+    """Split a command line into segments at shell separators.
+
+    Quote- and expansion-aware (see `sh_split_top`):
+    separators inside quotes and spans never split, so
+    redirect targets, array elements and quoted text never
+    read as commands. Every segment is a substring of the
+    input (whitespace-trimmed), so callers can map segments
+    back to line offsets.
+    """
+    segments, _, _, _ = sh_split_top(text)
+    return segments
+
+
+# A stitch joining more than this many physical lines is a
+# pathology (an unclosed construct swallowing the file): emit
+# it as-is (it then reports `sh-unbalanced`) and continue
+# past it instead of swallowing further. Sized past the
+# largest legitimate span in-tree (a ~690-line test array).
+SH_STITCH_CAP = 2000
+
+# Substitution nesting past this depth reports as
+# `sh-unbalanced` instead of recursing (never a crash, never
+# silence); runnable scripts nest an order of magnitude less.
+SH_CLASSIFY_DEPTH_CAP = 50
+
+# Words the shell consumes before the command (`if sudo ...`,
+# `while read ...`, `{ grouped; }`, `! check`, `time -p run`):
+# stripped so classification sees the real head. `case` is
+# deliberately absent (its rest is a subject, not a command).
+SH_STRIP_KEYWORDS = frozenset({
+    "if", "then", "elif", "else", "while", "until", "for", "in",
+    "do", "done", "fi", "esac", "function", "select", "coproc",
+    "{", "}", "!", "time",
+})
+
+
+def sh_stitch_lines(joined, skip):
+    """[(start, stripped, original)]: join lines open in spans.
+
+    `joined` is `join_continuations` output; entries whose
+    start is in `skip` (heredoc bodies) are dropped. Balance
+    probes comment-free text (a backtick in a `#` comment must
+    never stitch); a line ending inside a quote or span (a
+    multi-line `$(...)`, a quoted `python3 -c` body, a heredoc
+    inside a substitution) joins its following lines until the
+    construct balances. `stripped` is the joint comment-free
+    text, `original` the joint raw text (for quote-aware
+    comment stripping at classification); rows on the joint
+    text pin the opener's line number.
+    """
+    stitched = []
+    entries = [(number, strip_sh_comment(raw), raw)
+               for number, raw in joined if number not in skip]
+    idx = 0
+    while idx < len(entries):
+        number, bare, raw = entries[idx]
+        bare_buf = [bare]
+        raw_buf = [raw]
+        idx += 1
+        while idx < len(entries):
+            _, _, unbalanced, _ = sh_split_top("\n".join(bare_buf))
+            if not unbalanced or len(bare_buf) >= SH_STITCH_CAP:
+                break
+            bare_buf.append(entries[idx][1])
+            raw_buf.append(entries[idx][2])
+            idx += 1
+        stitched.append((number, "\n".join(bare_buf),
+                         "\n".join(raw_buf)))
+    return stitched
+
+
+def sh_strip_keywords(words):
+    """Words past shell keyword prefixes (`if`, `!`, `time -p`, ...)."""
+    pos = 0
+    while pos < len(words) and words[pos] in SH_STRIP_KEYWORDS:
+        keyword = words[pos]
+        pos += 1
+        if keyword == "time":
+            # `time`'s only flag (POSIX); anything else is the
+            # command, even dash-led.
+            while pos < len(words) and words[pos] == "-p":
+                pos += 1
+    return words[pos:]
+
+
+def sh_classify_text(rel, number, func, text, sudo_vars, sites,
+                     edges, _depth=0):
+    """Classify shell text: segments plus substitution spans.
+
+    Single-line `python3 -c` bodies mask first (their
+    separators are Python, not shell); every `$(...)`,
+    backtick, `<(...)`, `>(...)` and `(...)` span then
+    classifies recursively with the opener's line number, so
+    a `sudo` inside `$(...)` rows exactly like a top-level
+    one. Edges append as raw targets (the top-level caller
+    pairs them with `rel`), matching `sh_classify_segment`.
+    Past the depth cap the text reports as `sh-unbalanced`
+    instead of recursing.
+    """
+    if _depth > SH_CLASSIFY_DEPTH_CAP:
+        sites.append((number, func, "sh-unbalanced",
+                      text.strip()[:100].replace("\n", " "), "-"))
+        return
+    masked, line_bodies = sh_mask_py_c_line(text)
+    segments, substitutions, unbalanced, first_cut = \
+        sh_split_top(masked)
+    if unbalanced:
+        sites.append((number, func, "sh-unbalanced",
+                      text.strip()[:100].replace("\n", " "), "-"))
+    # A first segment cut by `)` is a `case` pattern, never a
+    # command (no other valid shape puts a top-level `)` there):
+    # skip it. A `|` cut may be a real pipeline, so `$V|...`
+    # still rows (fail-closed).
+    label = first_cut == ")"
+    for pos, segment in enumerate(segments):
+        if pos == 0 and label:
+            continue
+        # LLVM-stripping checks run per segment (not per line),
+        # so `unset` inside a substitution span rows too: a
+        # subshell that unsets the variable starves its own
+        # instrumented children of the profile path.
+        sh_llvm_stripped_checks(segment, number, func, sites)
+        sh_classify_segment(rel, number, func, segment, sudo_vars,
+                            sites, edges, _depth + 1)
+    for body, active, word_start in line_bodies:
+        # The body's first line can sit past the joint start (a
+        # `-c` inside a stitched span); rows pin file lines.
+        body_first = number + text.count("\n", 0, word_start)
+        if active:
+            sites.append((body_first + _sh_leading_newlines(body),
+                          func, "sh-py-dynamic", body[:100], "-"))
+            continue
+        sh_python_c_body(rel, body_first, func, body, sites, edges)
+    for inner in substitutions:
+        if inner.strip():
+            sh_classify_text(rel, number, func, inner, sudo_vars,
+                             sites, edges, _depth + 1)
+
+
+def sh_classify_eval(rel, number, func, arg_words, sudo_vars, sites,
+                     edges, _depth=0):
+    """`eval` runs its arguments as shell code: classify them.
+
+    A constant argument recurses as shell; any `$` or backtick
+    makes the code runtime-determined: a reviewable
+    `sh-eval-dynamic` row, never silence.
+    """
+    arg = " ".join(arg_words)
+    if "$" in arg or "`" in arg:
+        sites.append((number, func, "sh-eval-dynamic",
+                      arg.strip()[:100], "-"))
+        return
+    sh_classify_text(rel, number, func, sh_unquote(arg), sudo_vars,
+                     sites, edges, _depth + 1)
+
+
+def sh_words(segment):
+    """Whitespace-split a segment, then split off `<`/`>` pieces."""
+    words = []
+    for word in SH_WORD_SPLIT.split(segment):
+        words.extend(piece for piece in re.split(r"([<>])", word)
+                     if piece)
+    return words
+
+
+def sh_cut_redirect(words):
+    """Drop a trailing redirection (`> out`, `2>err`) from words."""
+    for pos, word in enumerate(words):
+        if word in (">", "<"):
+            end = pos
+            if end > 0 and re.match(r"^\\d+$", words[end - 1]):
+                end -= 1
+            return words[:end]
+    return list(words)
+
+
+def sh_unquote(word):
+    """Shell quote-removal for a `-c` tail.
+
+    Quotes pair off (an unclosed opener simply consumes itself,
+    matching plain-word stripping); an escaped `$`/backtick
+    becomes inert so `\\$X` never reads as dynamic.
+    """
+    out = []
+    quote = None
+    idx = 0
+    text = word
+    while idx < len(text):
+        char = text[idx]
+        if quote is None:
+            if char in ("'", '"'):
+                quote = char
+            elif char == "\\" and idx + 1 < len(text):
+                nxt = text[idx + 1]
+                out.append("\x00" if nxt in ("$", "`") else nxt)
+                idx += 1
+            else:
+                out.append(char)
+        elif char == quote:
+            quote = None
+        elif quote == '"' and char == "\\" and idx + 1 < len(text):
+            nxt = text[idx + 1]
+            if nxt in ("$", "`"):
+                out.append("\x00")
+            elif nxt in ('"', "\\"):
+                out.append(nxt)
+            else:
+                out.append(char)
+                out.append(nxt)
+            idx += 1
+        else:
+            out.append(char)
+        idx += 1
+    return "".join(out)
+
+
+def sh_dollar_active(text, idx):
+    """True when the `$` at `idx` expands.
+
+    Only a name char, digit, `{`, `(` or one of `@*#?$!-`
+    follows an expanding `$`; `$"`, `$'`, a bare `$` and every
+    other follower are literal.
+    """
+    if idx + 1 >= len(text):
+        return False
+    nxt = text[idx + 1]
+    return nxt == "_" or nxt.isalnum() or nxt in "{(@*#?$!-}"
+
+
+def sh_text_active(text, in_double):
+    """True when the shell expands something in `text`.
+
+    Starts unquoted (or inside `"..."` for `in_double`); a `$`
+    that expands or a live backtick means the text Python would
+    see depends on runtime values. Single-quoted regions are
+    literal; backslash escapes are inert.
+    """
+    quote = '"' if in_double else None
+    idx = 0
+    while idx < len(text):
+        char = text[idx]
+        if quote == "'":
+            if char == "'":
+                quote = None
+        elif quote == '"':
+            if char == "\\":
+                idx += 2
+                continue
+            if char == "`":
+                return True
+            if char == "$" and sh_dollar_active(text, idx):
+                return True
+            if char == '"':
+                quote = None
+        elif char in ("'", '"'):
+            quote = char
+        elif char == "\\":
+            idx += 2
+            continue
+        elif char == "`":
+            return True
+        elif char == "$" and sh_dollar_active(text, idx):
+            return True
+        idx += 1
+    return False
+
+
+def sh_c_word(line, pos):
+    """One shell word from `pos`: `(word, end, closed, active)`.
+
+    Skips leading whitespace; the word ends at unquoted
+    whitespace, an unquoted operator, or end of line.
+    `closed` is false when a quote is still open there; `active`
+    is true when the shell would expand a `$`/backtick in it, so
+    a `-c` body word with `active` is runtime-determined text.
+    """
+    idx = pos
+    while idx < len(line) and line[idx] in (" ", "\t"):
+        idx += 1
+    start = idx
+    quote = None
+    depth = 0
+    in_tick = False
+    active = False
+    while idx < len(line):
+        char = line[idx]
+        if quote == "'":
+            if char == "'":
+                quote = None
+        elif quote == '"':
+            if char == "\\":
+                idx += 2
+                continue
+            if char == "`" and depth == 0:
+                in_tick = not in_tick
+            elif not in_tick:
+                if char == "$" and line[idx:idx + 2] == "$(":
+                    depth += 1
+                    idx += 1
+                elif char == ")" and depth > 0:
+                    depth -= 1
+                elif char == '"' and depth == 0:
+                    quote = None
+            if char == "`":
+                active = True
+            elif char == "$" and sh_dollar_active(line, idx):
+                active = True
+        elif char in ("'", '"'):
+            quote = char
+        elif char == "\\" and idx + 1 < len(line):
+            idx += 2
+            continue
+        elif char in (" ", "\t", ";", "|", "&", "(", ")",
+                      ">", "<"):
+            break
+        else:
+            if char == "`":
+                active = True
+            elif char == "$" and sh_dollar_active(line, idx):
+                active = True
+        idx += 1
+    return (line[start:idx], idx, quote is None, active)
 
 
 RUNNER_PREFIXES = {"timeout", "setsid", "unshare", "strace", "flock",
                    "nice", "ionice", "taskset", "numactl", "chrt", "stdbuf",
-                   "script", "watch"}
+                   "script", "watch", "nohup", "nsenter"}
+# Interpreter heads behind `xargs`/`find -exec`: the target script is an
+# execution edge even though no wrapper is involved.
+SH_SCRIPT_TARGETS = {"sh", "bash", ".", "source", "python3"}
 XARGS_VALUE_OPTS = {"-n", "-P", "-s", "-E", "-I", "-a", "-d", "--max-args",
                     "--max-procs", "--max-chars", "--eof", "--replace",
                     "--arg-file", "--delimiter"}
@@ -1361,6 +1982,82 @@ def sh_var_name(word):
     return re.split(r"[:\-+=?]", inner, maxsplit=1)[0] or None
 
 
+# A plausible variable command head after one layer of surrounding
+# quotes is stripped: `$T`, `"$T"`, `${A[@]}`, `$@`, `$1`,
+# `"$WORK/hammer"`. Splitter debris (`$`, `$(`), locale/ANSI-C
+# strings (`$".."`, `$'..'`) and `$`-led syntax fragments (`$0,`
+# from an awk program) must stay silent.
+SH_DYNAMIC_HEAD_RE = re.compile(r"^\$(?:\{|\w|[@*#?$!-])[^,;|&()<>'\"`]*$")
+
+
+def sh_head_var(head):
+    """Variable name for a variable command head, else None."""
+    text = head.strip("\"'")
+    if not SH_DYNAMIC_HEAD_RE.match(text):
+        return None
+    return sh_var_name(text)
+
+
+def sh_strip_exec(words):
+    """Strip one shell `exec`, returning (status, words, clears).
+
+    `exec` replaces the shell with its command, so wrapper/env
+    classification must see through it. `("cmd", rest, clears)`
+    continues with the command; `("stop", [], clears)` is the
+    redirection-only or bare form, which launches nothing;
+    `("opaque", words, clears)` is an unknown option, which the
+    caller reports as a dynamic row. `clears` is true when `-c`
+    asked for an empty environment.
+    """
+    if not words or words[0] != "exec":
+        return ("cmd", list(words), False)
+    rest = list(words[1:])
+    clears = False
+    while rest and rest[0].startswith("-") and rest[0] != "-":
+        opt = rest.pop(0)
+        if opt == "-c":
+            clears = True
+        elif opt == "-a":
+            if rest:
+                rest.pop(0)
+        elif opt == "-l":
+            pass
+        elif opt == "--":
+            break
+        else:
+            return ("opaque", list(words), clears)
+    if not rest or re.match(r"^\\d+$", rest[0]):
+        return ("stop", [], clears)
+    return ("cmd", rest, clears)
+
+
+def sh_strip_command_builtin(words):
+    """Strip `command`/`builtin` layers: (words, query, silent).
+
+    `query` is true for a `command -v/-V` existence check, which
+    runs nothing. `silent` is true when the innermost layer
+    dispatches as a builtin (`command builtin sudo` can only
+    fail); `exec` still passes through because it is itself a
+    builtin.
+    """
+    rest = list(words)
+    last_builtin = False
+    while rest and rest[0] in ("command", "builtin"):
+        layer = rest.pop(0)
+        last_builtin = (layer == "builtin")
+        while rest and rest[0].startswith("-") and rest[0] != "-":
+            flag = rest.pop(0)
+            if flag == "--":
+                break
+            if layer == "command" and flag in ("-v", "-V"):
+                return ([], True, True)
+    if not rest:
+        return ([], False, True)
+    if last_builtin and rest[0] != "exec":
+        return ([], False, True)
+    return (rest, False, False)
+
+
 def sh_effective_command(words, sudo_vars):
     """(head, rest) with VAR= prefixes and runner chains resolved.
 
@@ -1370,9 +2067,35 @@ def sh_effective_command(words, sudo_vars):
     raw head when no wrapper follows a runner.
     """
     idx = 0
-    while idx < len(words) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=",
-                                        words[idx]):
-        idx += 1
+    while idx < len(words):
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[idx]):
+            if re.match(r"^[A-Za-z_][A-Za-z0-9_]*\+?=\(", words[idx]):
+                # Array assignment: skip to the balancing `)`
+                # (bash runs a command after one; dash refuses
+                # arrays outright, so silence is exact there).
+                depth = 0
+                while idx < len(words):
+                    depth += words[idx].count("(") \
+                        - words[idx].count(")")
+                    idx += 1
+                    if depth <= 0:
+                        break
+                continue
+            idx += 1
+            continue
+        break
+    if idx > 0:
+        # Words split on whitespace, so an assignment value with
+        # spaces (`tag=$(probe "$a" "$b")`) fragments across
+        # words: keep consuming while the skipped prefix is still
+        # open inside a span or quote, so span interiors never
+        # read as command heads.
+        while idx < len(words):
+            _, _, unbalanced, _ = sh_split_top(
+                " ".join(words[:idx]))
+            if not unbalanced:
+                break
+            idx += 1
     if idx >= len(words):
         return None, []
     head = words[idx]
@@ -1383,7 +2106,8 @@ def sh_effective_command(words, sudo_vars):
             if word.startswith("-"):
                 continue
             if os.path.basename(word) in SH_WRAPPERS \
-                    or os.path.basename(word) == "env":
+                    or os.path.basename(word) == "env" \
+                    or os.path.basename(word) in SH_SCRIPT_TARGETS:
                 return word, rest[pos + 1:]
         return head, rest
     if base == "xargs":
@@ -1399,7 +2123,8 @@ def sh_effective_command(words, sudo_vars):
             break
         if pos < len(rest) and (
                 os.path.basename(rest[pos]) in SH_WRAPPERS
-                or os.path.basename(rest[pos]) == "env"):
+                or os.path.basename(rest[pos]) == "env"
+                or os.path.basename(rest[pos]) in SH_SCRIPT_TARGETS):
             return rest[pos], rest[pos + 1:]
         return head, rest
     if base == "find":
@@ -1407,15 +2132,43 @@ def sh_effective_command(words, sudo_vars):
             if word in ("-exec", "-execdir", "-ok") and pos + 1 < len(rest):
                 target = rest[pos + 1]
                 if os.path.basename(target) in SH_WRAPPERS \
-                        or os.path.basename(target) == "env":
+                        or os.path.basename(target) == "env" \
+                        or os.path.basename(target) in SH_SCRIPT_TARGETS:
                     return target, rest[pos + 2:]
         return head, rest
     return head, rest
 
 
-def sh_classify_segment(number, func, segment, sudo_vars, sites, edges):
+def sh_python_c_body(rel, origin, func, body, sites, edges):
+    """Classify an inline `python3 -c` body as Python, never shell.
+
+    `origin` is the body's first line number; an unparseable body
+    refuses loudly rather than falling back to shell scanning
+    (at the body's first content line, past leading newlines).
+    """
+    try:
+        visitor = PyScope(rel, body)
+    except SyntaxError:
+        sites.append((origin + _sh_leading_newlines(body), func,
+                      "sh-py-unparseable",
+                      body[:80].replace("\n", " "), "-"))
+        return
+    visitor.visit(visitor.tree)
+    for row in visitor.sites:
+        sites.append((row["line"] + origin - 1, func,
+                      row["construct"], row["program"], row["env"]))
+    for _, value in visitor.edges:
+        edges.append(value)
+    for module, _ in visitor.imports:
+        target = resolve_import(rel, module)
+        if target is not None and not target.startswith("AMBIGUOUS:"):
+            edges.append(target)
+
+
+def sh_classify_segment(rel, number, func, segment, sudo_vars, sites,
+                        edges, _depth=0):
     """Classify one shell command segment into sites/edges."""
-    words = SH_WORD_SPLIT.split(segment)
+    words = sh_strip_keywords(sh_words(segment))
     if not words:
         return
     for word in words:
@@ -1427,11 +2180,46 @@ def sh_classify_segment(number, func, segment, sudo_vars, sites, edges):
             sites.append((number, func, "sh-env-llvm",
                           segment.strip()[:100], "-"))
             break
+    # Shell-only transparent layers: `exec`, `command`, `builtin`.
+    # Each loop pass consumes at least one head word, so this
+    # terminates; Python argv never passes through here (`exec` and
+    # friends are shell builtins, not binaries).
+    clears = False
+    while True:
+        status, words, layer_clears = sh_strip_exec(words)
+        clears = clears or layer_clears
+        if status == "stop":
+            if clears:
+                sites.append((number, func, "sh-exec-c",
+                              segment.strip()[:100], "-"))
+            return
+        if status == "opaque":
+            if clears:
+                sites.append((number, func, "sh-exec-c",
+                              segment.strip()[:100], "-"))
+            sites.append((number, func, "sh-dynamic-head",
+                          segment.strip()[:100], "-"))
+            return
+        words, query, silent = sh_strip_command_builtin(words)
+        if query or silent:
+            return
+        if not words or words[0] != "exec":
+            break
+    if words and words[0] == "eval":
+        sh_classify_eval(rel, number, func, words[1:], sudo_vars,
+                         sites, edges, _depth)
+        return
     head, rest = sh_effective_command(words, sudo_vars)
     if head is None:
         return
+    if clears:
+        sites.append((number, func, "sh-exec-c",
+                      segment.strip()[:100], "-"))
+    # A trailing redirection is shell plumbing, not an argument:
+    # cut it (with an attached fd) so programs pin without it.
+    rest = sh_cut_redirect(rest)
     base = os.path.basename(head)
-    var = sh_var_name(head)
+    var = sh_head_var(head)
     if base == "env" and "-i" in rest:
         program = []
         skip_next = False
@@ -1463,6 +2251,11 @@ def sh_classify_segment(number, func, segment, sudo_vars, sites, edges):
                       "-"))
     if var is not None and var in sudo_vars:
         sites.append((number, func, "sh-sudo-var", sudo_vars[var], "-"))
+    elif var is not None:
+        # An unresolved command head hides the real executable
+        # (and any scrub behind it): a typed row, never silent.
+        shown = f"{head} {' '.join(rest)}".strip()
+        sites.append((number, func, "sh-dynamic-head", shown[:100], "-"))
     if base in ("sh", "bash", "/bin/sh", "/bin/bash"):
         for arg in rest:
             if arg in ("-c", "-lc") or arg.startswith("-"):
@@ -1471,15 +2264,15 @@ def sh_classify_segment(number, func, segment, sudo_vars, sites, edges):
             if target.endswith((".sh", ".py")):
                 edges.append(target)
             break
-        # Constant -c bodies are shell code: scan recursively (the body
-        # is one shell word, so rejoin what whitespace-splitting cut).
-        for pos, arg in enumerate(rest):
-            if arg in ("-c", "-lc") and pos + 1 < len(rest):
-                body = " ".join(rest[pos + 1:]).strip().strip("\"'")
-                if "\n" not in body:
-                    for sub in sh_command_words(body):
-                        sh_classify_segment(number, func, sub, sudo_vars,
-                                            sites, [])
+        # Constant -c bodies are shell code: scan recursively.
+        # Bodies extract from the raw segment (newlines intact),
+        # every one of them: stitching consumed their lines, so
+        # nothing else scans them.
+        for body, _, _ in sh_c_bodies(segment):
+            if body:
+                sh_classify_text(rel, number, func, body,
+                                 sudo_vars, sites, edges,
+                                 _depth + 1)
     if base in (".", "source", "python3", "/usr/bin/python3"):
         for arg in rest:
             if arg.startswith("-"):
@@ -1488,6 +2281,263 @@ def sh_classify_segment(number, func, segment, sudo_vars, sites, edges):
             if target.endswith((".sh", ".py")):
                 edges.append(target)
             break
+    if base == "python3":
+        # Backstop for `python3 -c` bodies the line mask missed
+        # (it handles the common shapes first, newlines intact):
+        # a body of exactly `pass` is its marker (or an inert
+        # literal body), skipped, never parsed twice.
+        for body, active, _ in sh_c_bodies(segment):
+            if not body or body == "pass":
+                continue
+            if active:
+                sites.append((number, func, "sh-py-dynamic",
+                              body[:100], "-"))
+            else:
+                sh_python_c_body(rel, number, func, body,
+                                 sites, edges)
+    if base in SH_WRAPPERS or base == "env" or var is not None:
+        # A `-c` body behind a wrapper, `env` or a dynamic head
+        # (`sudo sh -c '...'`, `su -c '...'`, `"$X" sh -c '...'`)
+        # still runs: parse it as shell, or as Python behind
+        # `python3 -c`. `su` owns its `-c`; otherwise the word
+        # before `-c` must be an interpreter, so `./tool -c file`
+        # stays silent. Any other literal head (`echo sh -c ...`)
+        # prints rather than runs, so it stays silent too.
+        for body, active, prev in sh_c_bodies(segment):
+            if not body:
+                continue
+            prev_base = os.path.basename(prev)
+            if base == "su" or prev_base in (
+                    "sh", "bash", "/bin/sh", "/bin/bash"):
+                sh_classify_text(rel, number, func, body,
+                                 sudo_vars, sites, edges,
+                                 _depth + 1)
+            elif prev_base == "python3":
+                if body == "pass":
+                    continue
+                if active:
+                    sites.append((number, func, "sh-py-dynamic",
+                                  body[:100], "-"))
+                else:
+                    sh_python_c_body(rel, number, func, body,
+                                     sites, edges)
+
+
+def sh_c_bodies(segment):
+    """[(body, active, prev)] for each top-level `-c` body.
+
+    Bodies extract from the raw segment (newlines intact); a
+    `-c` nested inside an earlier body never starts a new one
+    (the scan continues past the body's end). `prev` is the
+    word before `-c` (gating). Several bodies per segment are
+    all code when routed to interpreters (`sudo sh -c '...'
+    ... setpriv ... sh -c '...'`); when one is data instead,
+    parsing it over-reports (never hides).
+    """
+    found = []
+    cursor = 0
+    while True:
+        dash = re.search(r"(^|\s)-(c|lc)\s", segment[cursor:])
+        if dash is None:
+            break
+        abs_start = cursor + dash.start()
+        abs_end = cursor + dash.end()
+        before = segment[:abs_start].split()
+        prev = before[-1] if before else ""
+        word, end, closed, _ = sh_c_word(segment, abs_end)
+        if not word:
+            cursor = abs_end
+            continue
+        body, active = sh_c_body_text(segment[abs_end:])
+        found.append((body, active, prev))
+        if not closed:
+            break
+        cursor = end
+    return found
+
+
+def sh_seg_py_c(segment):
+    """End offset of the first `-c` word in a `python3 -c` segment.
+
+    The effective head must be `python3` (runner-transparent) or a
+    wrapper/`env`/dynamic head with a `python3` word before `-c`;
+    anything else runs no Python body. None when absent.
+    """
+    words = sh_strip_keywords(sh_words(segment))
+    head, rest = sh_effective_command(words, {})
+    if head is None:
+        return None
+    base = os.path.basename(head)
+    gated = base == "python3"
+    if not gated and (base in SH_WRAPPERS or base == "env"
+                      or sh_head_var(head) is not None):
+        for pos, arg in enumerate(rest):
+            if arg in ("-c", "-lc"):
+                prev = rest[pos - 1] if pos > 0 else ""
+                gated = os.path.basename(prev) == "python3"
+                break
+    if not gated:
+        return None
+    cursor = 0
+    for word in words:
+        at = segment.find(word, cursor)
+        if at < 0:
+            continue
+        if word in ("-c", "-lc"):
+            return at + len(word)
+        cursor = at + len(word)
+    return None
+
+
+def sh_c_body_text(tail):
+    """`(body, active)` for a `-c` tail.
+
+    A quoted tail is one shell word (quote-removed); an unquoted
+    tail keeps every word, matching plain splitting. `active`
+    means the shell expands a `$`/backtick in it, so the body
+    Python sees is runtime-determined.
+    """
+    if tail.lstrip(" \t")[:1] in ("'", '"'):
+        word, _, _, active = sh_c_word(tail, 0)
+        return (sh_unquote(word), active)
+    return (sh_unquote(tail), sh_text_active(tail, False))
+
+
+def _sh_leading_newlines(body):
+    """Newlines before the body's first content line (often 0)."""
+    return len(body) - len(body.lstrip("\n"))
+
+
+def sh_mask_py_c_line(line):
+    """`(masked, bodies)`: mask single-line `python3 -c` body words.
+
+    Each masked span becomes `'pass'` so body-internal separators
+    never split the line; the bodies return `(quote-removed text,
+    active, word offset)` for Python parsing. An unclosed body
+    word is multi-line (handled by collection), never masked.
+    """
+    segments = sh_command_words(line)
+    spans = []
+    bodies = []
+    cursor = 0
+    for seg in segments:
+        start = line.index(seg, cursor)
+        cursor = start + len(seg)
+        dash_end = sh_seg_py_c(seg)
+        if dash_end is None:
+            continue
+        # The body word can span segments (it holds separators);
+        # scan it on the line from the segment-relative -c end.
+        word, end, closed, active = sh_c_word(line, start + dash_end)
+        if not word or not closed:
+            continue
+        word_start = line.index(word, start + dash_end)
+        spans.append((word_start, end))
+        bodies.append((sh_unquote(word), active, word_start))
+    masked = line
+    for span_start, span_end in reversed(spans):
+        masked = masked[:span_start] + "'pass'" + masked[span_end:]
+    return (masked, bodies)
+
+
+def sh_py_c_opener(stripped):
+    """`(quote, tail)` if the line opens a multi-line `python3 -c` body.
+
+    The first body word after `-c` must be unclosed on the line; a
+    closed first word is single-line (masked and parsed inline),
+    even when later words dangle.
+    """
+    cursor = 0
+    for segment in sh_command_words(stripped):
+        start = stripped.index(segment, cursor)
+        cursor = start + len(segment)
+        dash_end = sh_seg_py_c(segment)
+        if dash_end is None:
+            continue
+        # Like the mask, scan on the line: the word can span
+        # segments, and only an unclosed-at-EOL word opens.
+        word, _, closed, _ = sh_c_word(stripped, start + dash_end)
+        if not word or closed:
+            continue
+        for pos, char in enumerate(word):
+            if char in ("'", '"') and not (
+                    char == '"' and pos > 0
+                    and word[pos - 1] == "\\"):
+                return (char, word[:pos] + word[pos + 1:])
+    return None
+
+
+def sh_py_c_closer(line, quote, depth=0, in_tick=False):
+    """`(index, depth, in_tick)` for the closing quote, else `(None, ...)`.
+
+    Shell-exact: inside `'...'` every quote closes (nothing
+    escapes); inside `"..."` backslash escapes and `$(...)`,
+    `${...}` and backtick sub-contexts do not count. The
+    sub-context state carries across body lines.
+    """
+    if quote == "'":
+        idx = line.find("'")
+        return (idx if idx >= 0 else None, 0, False)
+    idx = 0
+    while idx < len(line):
+        char = line[idx]
+        if char == "\\":
+            idx += 2
+            continue
+        if char == "`" and depth == 0:
+            in_tick = not in_tick
+        elif not in_tick:
+            if line[idx:idx + 2] in ("$(", "${"):
+                depth += 1
+                idx += 1
+            elif char in (")", "}") and depth > 0:
+                depth -= 1
+            elif char == '"' and depth == 0:
+                return (idx, depth, in_tick)
+        idx += 1
+    return (None, depth, in_tick)
+
+
+def sh_collect_py_c_bodies(joined_all, skip):
+    """`[(opener, quote, body, origin)]` multi-line `python3 -c` bodies.
+
+    Lines already claimed by heredocs (`skip`) never open a body,
+    and an unclosed body runs to end of file (the fragment then
+    refuses loudly as unparseable).
+    """
+    found = []
+    claimed = set(skip)
+    numbered = list(joined_all)
+    for pos, (number, raw) in enumerate(numbered):
+        if number in claimed:
+            continue
+        opened = sh_py_c_opener(strip_sh_comment(raw))
+        if opened is None:
+            continue
+        quote, tail = opened
+        parts = [tail] if tail else []
+        origin = number if tail else number + 1
+        cursor = pos + 1
+        depth = 0
+        in_tick = False
+        while cursor < len(numbered):
+            _, line_raw = numbered[cursor]
+            at, depth, in_tick = sh_py_c_closer(line_raw, quote,
+                                               depth, in_tick)
+            if at is not None:
+                parts.append(line_raw[:at])
+                for claim_no, _ in numbered[pos + 1:cursor]:
+                    claimed.add(claim_no)
+                break
+            parts.append(line_raw)
+            cursor += 1
+        else:
+            for claim_no, rest_raw in numbered[pos + 1:]:
+                parts.append(rest_raw)
+                claimed.add(claim_no)
+        body = "\n".join(parts)
+        found.append((number, quote, body, origin))
+    return found, claimed
 
 
 def sh_sudo_assign(stripped, sudo_vars):
@@ -1519,34 +2569,33 @@ def sh_sites_and_edges(rel, text):
     joined_all = join_continuations(raw_lines)
     bodies = sh_heredoc_bodies(joined_all)
     body_lines = set()
-    for start, end, _, _ in bodies:
+    for start, end, _, _, _ in bodies:
         body_lines.update(range(start + 1, end + 1))
-    for number, raw in joined_all:
-        if number in body_lines:
-            # Heredoc data, not shell: scanned per consumer below.
+    # Lines open inside a quote or span join their continuations
+    # (a multi-line `$(...)` classifies whole); heredoc bodies
+    # stay out (scanned per consumer below).
+    stitched = sh_stitch_lines(joined_all, body_lines)
+    stitched_pairs = [(number, bare) for number, bare, _ in
+                      stitched]
+    py_c_bodies, claimed = sh_collect_py_c_bodies(stitched_pairs,
+                                                  body_lines)
+    for number, bare, original in stitched:
+        if number in claimed:
+            # A collected multi-line `python3 -c` body, not
+            # shell: parsed as Python below.
             continue
-        stripped = strip_sh_comment(raw)
-        header = SH_FUNC_RE.match(stripped)
-        if header:
-            func = header.group(1)
-        sh_sudo_assign(stripped, sudo_vars)
-        for variant in (stripped, raw):
-            # A `pattern)` case label is not a command: skip the first
-            # segment of a label-shaped line.
-            label = re.match(r"^\s*[A-Za-z0-9_*?|\[\]\"'%-]+\s*\)",
-                             variant) is not None
-            for pos, segment in enumerate(sh_command_words(variant)):
-                if pos == 0 and label:
-                    continue
-                file_edges = []
-                sh_classify_segment(number, func, segment, sudo_vars,
-                                    sites, file_edges)
-                edges.extend((rel, target) for target in file_edges)
-        sh_llvm_stripped_checks(stripped, number, func, sites)
+        for pline in bare.split("\n"):
+            header = SH_FUNC_RE.match(pline)
+            if header:
+                func = header.group(1)
+            sh_sudo_assign(pline, sudo_vars)
+        file_edges = []
+        sh_classify_text(rel, number, func,
+                         strip_sh_comment_joint(original),
+                         sudo_vars, sites, file_edges)
+        edges.extend((rel, target) for target in file_edges)
     # Heredoc bodies by consumer (function scope at the redirect line).
-    for start, end, consumer, body in bodies:
-        if consumer == "data":
-            continue
+    for start, end, consumer, body, quoted in bodies:
         body_func = "<top>"
         for number, raw in joined_all:
             if number >= start:
@@ -1554,6 +2603,27 @@ def sh_sites_and_edges(rel, text):
             header = SH_FUNC_RE.match(strip_sh_comment(raw))
             if header:
                 body_func = header.group(1)
+        if consumer == "data":
+            if not quoted:
+                # An unquoted body expands: `$(...)` and backtick
+                # spans in it execute (quotes and parens outside
+                # them are literal data). Scan spans only; the
+                # body itself is data, not shell statements.
+                spans, spanning = sh_heredoc_substitutions(body)
+                if spanning:
+                    sites.append((start + 1, body_func,
+                                  "sh-unbalanced",
+                                  body[:100].replace("\n", " "),
+                                  "-"))
+                for offset, inner in spans:
+                    file_edges = []
+                    sh_classify_text(
+                        rel, start + 1 + body.count("\n", 0, offset),
+                        body_func, inner, sudo_vars, sites,
+                        file_edges)
+                    edges.extend((rel, target)
+                                 for target in file_edges)
+            continue
         if consumer == "python":
             try:
                 visitor = PyScope(rel, body)
@@ -1573,14 +2643,37 @@ def sh_sites_and_edges(rel, text):
                         "AMBIGUOUS:"):
                     edges.append((rel, target))
         elif consumer == "shell":
-            for offset, line in enumerate(body.split("\n"),
-                                          start=start + 1):
-                for segment in sh_command_words(strip_sh_comment(line)):
-                    file_edges = []
-                    sh_classify_segment(offset, body_func, segment,
-                                        sudo_vars, sites, file_edges)
-                    edges.extend((rel, target) for target in file_edges)
-    # Deduplicate (stripped/raw variants double-report).
+            numbered = list(enumerate(body.split("\n"),
+                                      start=start + 1))
+            for entry, _, original in sh_stitch_lines(numbered,
+                                                      set()):
+                file_edges = []
+                sh_classify_text(rel, entry, body_func,
+                                 strip_sh_comment_joint(original),
+                                 sudo_vars, sites, file_edges)
+                edges.extend((rel, target) for target in file_edges)
+    # Collected multi-line `python3 -c` bodies, parsed as Python.
+    # A `"`-body with a live `$`/backtick is runtime-determined
+    # text (the shell expands before Python sees it): a reviewable
+    # dynamic row, never a parse.
+    for opener, quote, body, origin in py_c_bodies:
+        body_func = "<top>"
+        for number, raw in joined_all:
+            if number >= opener:
+                break
+            header = SH_FUNC_RE.match(strip_sh_comment(raw))
+            if header:
+                body_func = header.group(1)
+        if quote == '"' and sh_text_active(body, True):
+            sites.append((origin, body_func, "sh-py-dynamic",
+                          body[:100].replace("\n", " "), "-"))
+            continue
+        file_edges = []
+        sh_python_c_body(rel, origin, body_func, body, sites,
+                         file_edges)
+        edges.extend((rel, target) for target in file_edges)
+    # Deduplicate (a `-c` body can report through both the inline
+    # recursion and the split top-level segments).
     seen = set()
     unique = []
     for site in sites:
@@ -2263,25 +3356,39 @@ def rs_facts(rel, full):
                 unresolved.append((rel, line, f"class:{cls}"))
             for target in found:
                 edges.append((rel, target))
-        # A `-c` body is shell code: scan for edges, not prose.
+        # A `-c` body is shell code: scan for edges, not prose
+        # (substitution spans too: `sh x.sh` inside `$(...)`
+        # still executes the script).
         if re.search(r"(^|\s)-(c|lc)\s", " " + value) or value.lstrip(
                 ).startswith(("sh -c", "bash -c")):
-            for sub in sh_command_words(value):
-                words = SH_WORD_SPLIT.split(sub)
-                head, rest = sh_effective_command(words, {})
-                if head is None:
+            pending = [value]
+            seen_values = set()
+            while pending:
+                scan_value = pending.pop()
+                if scan_value in seen_values:
                     continue
-                if os.path.basename(head) in (
-                        "sh", "bash", ".", "source", "python3",
-                        "/bin/sh", "/bin/bash", "/usr/bin/python3"):
-                    for arg in rest:
-                        if arg in ("-c", "-lc") or arg.startswith("-"):
-                            continue
-                        target = resolve(arg.strip("\"'"))
-                        if target is not None and not target.startswith(
-                                "AMBIGUOUS:"):
-                            edges.append((rel, target))
-                        break
+                seen_values.add(scan_value)
+                for sub in sh_command_words(scan_value):
+                    words = sh_words(sub)
+                    head, rest = sh_effective_command(words, {})
+                    if head is None:
+                        continue
+                    if os.path.basename(head) in (
+                            "sh", "bash", ".", "source", "python3",
+                            "/bin/sh", "/bin/bash",
+                            "/usr/bin/python3"):
+                        for arg in rest:
+                            if arg in ("-c", "-lc") or \
+                                    arg.startswith("-"):
+                                continue
+                            target = resolve(arg.strip("\"'"))
+                            if target is not None and \
+                                    not target.startswith("AMBIGUOUS:"):
+                                edges.append((rel, target))
+                            break
+                _, inner_spans, _, _ = sh_split_top(scan_value)
+                pending.extend(inner for inner in inner_spans
+                               if inner.strip())
             continue
         if not SCRIPT_LITERAL_RE.search(value):
             continue
@@ -2395,29 +3502,197 @@ def sh_temp_vars(text):
     return found
 
 
-def sh_heredoc_bodies(joined):
-    """(start, end, consumer, text) heredoc bodies over joined lines.
+def _sh_heredoc_delimiter(text, pos):
+    """(delimiter, quoted) after a `<<` at `pos - 2`, else None.
 
-    `joined` is join_continuations output; start/end are 1-based file
-    lines (redirect .. delimiter, both inclusive) and text the body.
-    Consumer is `python` when the redirect runs `python3 -`, `shell`
-    when it runs `sh`/`bash` without a script target, else `data`
-    (written files, patterns: skipped).
+    Accepts `<<-`, blanks, and `'...'`, `"..."`, `\\ ` quoting;
+    any quoting makes the body inert (no expansion). Anything
+    else is not a heredoc delimiter (an arithmetic shift, a
+    `sed` program): the line then scans as plain shell, which
+    over-reports (never hides) on a true exotic delimiter.
+    """
+    cursor = pos
+    if text[cursor:cursor + 1] == "-":
+        cursor += 1
+    while text[cursor:cursor + 1] in (" ", "\t"):
+        cursor += 1
+    first = text[cursor:cursor + 1]
+    if first in ("'", '"'):
+        end = text.find(first, cursor + 1)
+        if end < 0:
+            return None
+        name = text[cursor + 1:end]
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            return None
+        return (name, True)
+    if first == "\\":
+        cursor += 1
+        first = text[cursor:cursor + 1]
+        if not first or not re.match(r"[A-Za-z_]", first):
+            return None
+        end = cursor + 1
+        while re.match(r"[A-Za-z0-9_]", text[end:end + 1]):
+            end += 1
+        return (text[cursor:end], True)
+    match = re.match(r"[A-Za-z_][A-Za-z0-9_]*", text[cursor:])
+    if not match:
+        return None
+    return (match.group(0), False)
+
+
+def sh_heredoc_opener(stripped):
+    """(delimiter, quoted) for a real heredoc redirect, else None.
+
+    The `<<` must sit in command context: outside quotes and
+    outside `${...}`/`$((...))` words (a quoted `<<` in a `sed`
+    program, or an arithmetic shift, never opens a heredoc).
+    `<<<` is a herestring, never a heredoc. Array ranges are
+    opaque, as in the splitter.
+    """
+    skip_to = {}
+    for start, end in _sh_array_ranges(stripped):
+        skip_to[start] = end
+    # Quote/word frames; plain parens need no tracking (a `<<`
+    # inside `(...)` is still a redirect).
+    stack = []
+    idx = 0
+    while idx < len(stripped):
+        if idx in skip_to:
+            idx = skip_to[idx]
+            continue
+        char = stripped[idx]
+        if stack and stack[-1] in ("'", '"'):
+            quote = stack[-1]
+            if char == "\\" and quote == '"':
+                idx += 2
+                continue
+            if char == quote:
+                stack.pop()
+            elif quote == '"' and char == "$" and \
+                    stripped[idx + 1:idx + 2] == "(":
+                if stripped[idx + 1:idx + 3] == "((":
+                    stack.append("arith")
+                    idx += 3
+                    continue
+                stack.append("$(")
+                idx += 2
+                continue
+            elif quote == '"' and char == "$" and \
+                    stripped[idx + 1:idx + 2] == "{":
+                stack.append("${")
+                idx += 2
+                continue
+            elif quote == '"' and char == "`":
+                stack.append("`")
+            idx += 1
+            continue
+        if char in ("'", '"'):
+            stack.append(char)
+        elif char == "`":
+            if stack and stack[-1] == "`":
+                stack.pop()
+            else:
+                stack.append("`")
+        elif char == "\\":
+            idx += 2
+            continue
+        elif char == "$" and stripped[idx + 1:idx + 2] == "(":
+            if stripped[idx + 1:idx + 3] == "((":
+                stack.append("arith")
+                idx += 3
+                continue
+            stack.append("$(")
+            idx += 2
+            continue
+        elif char == "$" and stripped[idx + 1:idx + 2] == "{":
+            stack.append("${")
+            idx += 2
+            continue
+        elif char == ")" and stack and stack[-1] in ("$(", "arith"):
+            stack.pop()
+        elif char == "}" and stack and stack[-1] == "${":
+            stack.pop()
+        elif char == "<" and stripped[idx + 1:idx + 2] == "<" and \
+                stripped[idx + 2:idx + 3] not in ("", "<"):
+            if not stack or stack[-1] in ("$(", "`"):
+                found = _sh_heredoc_delimiter(stripped, idx + 2)
+                if found is not None:
+                    return found
+            idx += 2
+            continue
+        idx += 1
+    return None
+
+
+def sh_heredoc_substitutions(body):
+    """([(offset, inner)], unbalanced) spans in an unquoted body.
+
+    An unquoted heredoc body is data that expands: quotes and
+    parens in it are literal text (verified: `<(...)` also
+    stays literal in a body), but `$(...)` and backticks
+    execute. Walk quote-blind for span opens; each span then
+    parses with full shell tracking (quotes work inside
+    `$(...)`). Backslash escapes `$`, backtick and backslash.
+    `unbalanced` when a span never closes (fail-closed: the
+    caller rows it).
+    """
+    spans = []
+    unbalanced = False
+    idx = 0
+    while idx < len(body):
+        char = body[idx]
+        if char == "\\" and idx + 1 < len(body) and \
+                body[idx + 1] in ("$", "`", "\\"):
+            idx += 2
+            continue
+        opens_doll = char == "$" and \
+            body[idx + 1:idx + 2] == "(" and \
+            body[idx + 1:idx + 3] != "(("
+        opens_tick = char == "`"
+        if not opens_doll and not opens_tick:
+            idx += 1
+            continue
+        _, inners, _, _ = sh_split_top(body[idx:])
+        if not inners:
+            unbalanced = True
+            break
+        inner = inners[0]
+        width = 2 if opens_doll else 1
+        close_at = idx + width + len(inner)
+        expect = ")" if opens_doll else "`"
+        if body[close_at:close_at + 1] != expect:
+            unbalanced = True
+            break
+        if inner.strip():
+            spans.append((idx, inner))
+        idx = close_at + 1
+    return (spans, unbalanced)
+
+
+def sh_heredoc_bodies(joined):
+    """(start, end, consumer, text, quoted) heredoc bodies.
+
+    `joined` is join_continuations output; start/end are 1-based
+    file lines (redirect .. delimiter, both inclusive) and text
+    the body. Consumer is `python` when the redirect runs
+    `python3 -`, `shell` when it runs `sh`/`bash` without a
+    script target, else `data` (written files, patterns: an
+    unquoted body still scans its substitution spans, a quoted
+    one is inert and skipped).
     """
     bodies = []
     idx = 0
     while idx < len(joined):
         start, text = joined[idx]
         stripped = strip_sh_comment(text)
-        redirect = re.search(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)",
-                             stripped)
-        if not redirect:
+        opened = sh_heredoc_opener(stripped)
+        if opened is None:
             idx += 1
             continue
-        delimiter = redirect.group(1)
+        delimiter, quoted = opened
         consumer = "data"
         for segment in sh_command_words(stripped):
-            words = SH_WORD_SPLIT.split(segment)
+            words = sh_words(segment)
             head, rest = sh_effective_command(words, {})
             if head is None:
                 continue
@@ -2436,7 +3711,7 @@ def sh_heredoc_bodies(joined):
         else:
             end_line = joined[-1][0]
         body = "\n".join(entry[1] for entry in joined[idx + 1:end])
-        bodies.append((start, end_line, consumer, body))
+        bodies.append((start, end_line, consumer, body, quoted))
         idx = end + 1
     return bodies
 
@@ -3528,6 +4803,678 @@ def _c_sh_in():
     sites, _ = sh_sites_and_edges("t/f.sh.in", "sudo -n true\n"
                                   "printf 'sudo\\n' >> @LOG@\n")
     assert [site[2] for site in sites] == ["sh-sudo"], sites
+
+
+@canary("sh-exec-env-i")
+def _c_sh_exec_envi():
+    sites, _ = sh_sites_and_edges("c.sh", "exec env -i A=b sh x.sh\n")
+    assert [site[2] for site in sites] == ["sh-env-i"], sites
+    assert "sh x.sh" in sites[0][3], sites
+
+
+@canary("sh-exec-sudo")
+def _c_sh_exec_sudo():
+    sites, _ = sh_sites_and_edges("c.sh", "exec sudo -n true\n")
+    assert [site[2] for site in sites] == ["sh-sudo"], sites
+
+
+@canary("sh-exec-var")
+def _c_sh_exec_var():
+    sites, _ = sh_sites_and_edges("c.sh", 'exec "$T" -i A=b sh x.sh\n')
+    assert [site[2] for site in sites] == ["sh-dynamic-head"], sites
+
+
+@canary("sh-exec-fd-silent")
+def _c_sh_exec_fd():
+    sites, _ = sh_sites_and_edges("c.sh", "exec 9>lock\n"
+                                  "exec 3>&-\n"
+                                  "exec\n")
+    assert sites == [], sites
+
+
+@canary("sh-exec-c")
+def _c_sh_exec_c():
+    sites, _ = sh_sites_and_edges("c.sh", "exec -c sudo x\n")
+    assert [site[2] for site in sites] == ["sh-exec-c", "sh-sudo"], sites
+    # Bare `exec -c` clears nothing in bash and errors in dash, but the
+    # spelling varies by shell, so it stays a flagged row, never silent.
+    sites, _ = sh_sites_and_edges("c.sh", "exec -c\n")
+    assert [site[2] for site in sites] == ["sh-exec-c"], sites
+
+
+@canary("sh-exec-unknown-opt")
+def _c_sh_exec_unknown():
+    sites, _ = sh_sites_and_edges("c.sh", "exec -Z foo\n")
+    assert [site[2] for site in sites] == ["sh-dynamic-head"], sites
+
+
+@canary("sh-dynamic-heads")
+def _c_sh_dynamic():
+    sites, _ = sh_sites_and_edges(
+        "c.sh", '"$T" -n true\n'
+        "$T x\n"
+        'exec "$@"\n'
+        '"${A[@]}" x\n'
+        '"$WORK/hammer" x\n'
+        "LC_ALL=C \"$TSORT\" -z f\n")
+    assert [site[2] for site in sites] == ["sh-dynamic-head"] * 6, sites
+    assert sites[0][3].startswith('"$T"'), sites
+
+
+@canary("sh-dynamic-negatives")
+def _c_sh_dynamic_neg():
+    sites, _ = sh_sites_and_edges(
+        "c.sh", "starttime=$(awk '{ sub(/^[0-9]+ \\(.*\\) /, \"\");"
+        ' split($0, tail, " "); print tail[20]; exit }\' /proc/$$/stat)\n'
+        "$\n"
+        '$"locale-string" x\n'
+        "$'ansi' x\n")
+    assert sites == [], sites
+
+
+@canary("sh-quoted-sudo-var")
+def _c_sh_qsudovar():
+    sites, _ = sh_sites_and_edges("c.sh", "SUDO=\"sudo -n\"\n"
+                                  "\"$SUDO\" true\n")
+    assert [site[2] for site in sites] == ["sh-sudo-var"], sites
+
+
+@canary("sh-backtick-env-i")
+def _c_sh_backtick():
+    sites, _ = sh_sites_and_edges("c.sh", "`env -i A=b sh x.sh`\n")
+    assert [site[2] for site in sites] == ["sh-env-i"], sites
+
+
+@canary("sh-command-layer")
+def _c_sh_command():
+    sites, _ = sh_sites_and_edges("c.sh", "command -v sudo\n")
+    assert sites == [], sites
+    sites, _ = sh_sites_and_edges("c.sh", "command sudo x\n"
+                                  "command -p sudo y\n")
+    assert [site[2] for site in sites] == ["sh-sudo"] * 2, sites
+
+
+@canary("sh-builtin-layer")
+def _c_sh_builtin():
+    sites, _ = sh_sites_and_edges("c.sh", "builtin sudo\n"
+                                  "command builtin sudo\n")
+    assert sites == [], sites
+    sites, _ = sh_sites_and_edges(
+        "c.sh", "builtin exec env -i A=b sh x.sh\n")
+    assert [site[2] for site in sites] == ["sh-env-i"], sites
+
+
+@canary("sh-nohup-nsenter")
+def _c_sh_nohup():
+    sites, _ = sh_sites_and_edges("c.sh", "nohup sudo x\n"
+                                  "nsenter -t 1 -m sudo y\n")
+    assert [site[2] for site in sites] == ["sh-sudo"] * 2, sites
+    sites, _ = sh_sites_and_edges("c.sh", "nohup --help\n")
+    assert sites == [], sites
+
+
+@canary("sh-find-exec-script")
+def _c_sh_find_sh():
+    sites, edges = sh_sites_and_edges(
+        "c.sh", "find . -exec sh gen.sh {} \\;\n")
+    assert sites == [], sites
+    assert [target for _, target in edges] == ["gen.sh"], edges
+
+
+@canary("sh-xargs-script")
+def _c_sh_xargs_sh():
+    sites, edges = sh_sites_and_edges(
+        "c.sh", "printf 'x\\0' | xargs -0 sh run.sh\n")
+    assert sites == [], sites
+    assert [target for _, target in edges] == ["run.sh"], edges
+
+
+@canary("sh-c-body-edge")
+def _c_sh_c_edge():
+    sites, edges = sh_sites_and_edges("c.sh", "sh -c 'sh sub.sh'\n")
+    assert sites == [], sites
+    assert [target for _, target in edges] == ["sub.sh"], edges
+
+
+@canary("sh-multiline-c-exec-row")
+def _c_sh_multiline_c():
+    sites, _ = sh_sites_and_edges("c.sh", "exec 3>&-\n"
+                                  "kill -STOP \"$$\"\n"
+                                  'exec "$1" "$2"\n')
+    assert [(site[0], site[2]) for site in sites] == [
+        (3, "sh-dynamic-head")], sites
+
+
+@canary("sh-subshell-env-i")
+def _c_sh_subshell_envi():
+    sites, _ = sh_sites_and_edges("c.sh", "x=$(env -i A=b foo)\n")
+    assert [site[2] for site in sites] == ["sh-env-i"], sites
+
+
+@canary("sh-python-c-single")
+def _c_sh_pyc():
+    sites, edges = sh_sites_and_edges(
+        "c.sh", "python3 -I -c 'import subprocess; "
+        "subprocess.run([\"sudo\", \"x\"])'\n"
+        "python3 -c 'x = 1' > out\n")
+    assert [site[2] for site in sites] == ["py-sudo"], sites
+    assert edges == [], edges
+
+
+@canary("sh-python-c-unparseable")
+def _c_sh_pyc_bad():
+    sites, _ = sh_sites_and_edges("c.sh", "python3 -c 'def broken(:'\n")
+    assert [site[2] for site in sites] == ["sh-py-unparseable"], sites
+
+
+@canary("sh-python-c-multi")
+def _c_sh_pyc_multi():
+    sites, _ = sh_sites_and_edges("c.sh", "python3 -I -c '\n"
+                                  "import subprocess\n"
+                                  "subprocess.run([\"sudo\", \"x\"])\n"
+                                  "'\n")
+    assert [(site[0], site[2]) for site in sites] == [
+        (3, "py-sudo")], sites
+    # A quote-led line inside the body ends naive collection early;
+    # the cut fragment must refuse loudly, never parse as shell.
+    sites, _ = sh_sites_and_edges("c.sh", "python3 -I -c '\n"
+                                  "def f(:\n"
+                                  "'stray'\n"
+                                  "import subprocess\n"
+                                  "'\n")
+    assert [(site[0], site[2]) for site in sites] == [
+        (2, "sh-py-unparseable")], sites
+
+
+@canary("sh-python-c-body-not-shell")
+def _c_sh_pyc_noshell():
+    sites, _ = sh_sites_and_edges("c.sh", "python3 -I -c '\n"
+                                  "sudo = 1\n"
+                                  "print(sudo)\n"
+                                  "'\n")
+    assert sites == [], sites
+
+
+@canary("sh-python-c-opener-tail")
+def _c_sh_pyc_tail():
+    sites, _ = sh_sites_and_edges("c.sh", "python3 -c 'import subprocess\n"
+                                  "subprocess.run([\"sudo\", \"x\"])\n"
+                                  "'\n")
+    assert [(site[0], site[2]) for site in sites] == [
+        (2, "py-sudo")], sites
+
+
+@canary("sh-wrapper-c-body")
+def _c_sh_wrapperc():
+    sites, _ = sh_sites_and_edges("c.sh", "sudo -n sh -c 'sudo -n id'\n")
+    assert [site[2] for site in sites] == ["sh-sudo", "sh-sudo"], sites
+    sites, _ = sh_sites_and_edges("c.sh", "su nobody -c 'sudo -n id'\n")
+    assert [site[2] for site in sites] == ["sh-su", "sh-sudo"], sites
+    sites, _ = sh_sites_and_edges(
+        "c.sh", "\"$X\" sh -c 'sudo -n id'\n")
+    assert [site[2] for site in sites] == [
+        "sh-dynamic-head", "sh-sudo"], sites
+
+
+@canary("sh-wrapper-c-negative")
+def _c_sh_wrapperc_neg():
+    sites, _ = sh_sites_and_edges("c.sh", "sudo ./tool -c file\n"
+                                  "echo sh -c 'sudo -n id'\n")
+    assert [site[2] for site in sites] == ["sh-sudo"], sites
+
+
+@canary("sh-wrapper-python-c")
+def _c_sh_wrapper_pyc():
+    sites, _ = sh_sites_and_edges(
+        "c.sh", "sudo -n python3 -c 'import subprocess; "
+        "subprocess.run([\"sudo\", \"x\"])'\n")
+    assert [site[2] for site in sites] == ["sh-sudo", "py-sudo"], \
+        sites
+
+
+@canary("sh-mask-spliced-dynamic")
+def _c_sh_mask_splice():
+    # A `$D` splice means the shell rewrites the body before
+    # Python sees it: a reviewable dynamic row, never a parse.
+    sites, _ = sh_sites_and_edges(
+        "c.sh", "x=$(python3 -c 'import subprocess; "
+        "subprocess.run(['$D'])' )\n")
+    assert [site[2] for site in sites] == ["sh-py-dynamic"], sites
+
+
+@canary("sh-mask-two-per-line")
+def _c_sh_mask_two():
+    sites, _ = sh_sites_and_edges(
+        "c.sh", "python3 -c 'a = 1'; python3 -c 'import subprocess; "
+        "subprocess.run([\"sudo\"])'\n")
+    assert [site[2] for site in sites] == ["py-sudo"], sites
+
+
+@canary("sh-unquote-pairs")
+def _c_sh_unquote():
+    sites, _ = sh_sites_and_edges("c.sh", "sh -c 'sudo' + 'x'\n")
+    assert [site[2] for site in sites] == ["sh-sudo"], sites
+    sites, _ = sh_sites_and_edges("c.sh", "sh -c '\\$X args'\n"
+                                  "sh -c \"\\$Y args\"\n")
+    assert sites == [], sites
+
+
+@canary("sh-redirect-cut-program")
+def _c_sh_redir_cut():
+    sites, _ = sh_sites_and_edges(
+        "c.sh", "sudo -n true > /dev/null 2>&1\n")
+    assert [(site[2], site[3]) for site in sites] == [
+        ("sh-sudo", "-n true")], sites
+    sites, _ = sh_sites_and_edges("c.sh", "\"$X\" a > o\n")
+    assert [(site[2], site[3]) for site in sites] == [
+        ("sh-dynamic-head", "\"$X\" a")], sites
+
+
+@canary("sh-closer-carry")
+def _c_sh_carry():
+    # The `$(` spans lines, so the closer must carry its depth:
+    # without carry the body ends early and `sudo = 1` below
+    # leaks into shell scanning as a bogus sudo row.
+    sites, _ = sh_sites_and_edges("c.sh", "python3 -c \"\n"
+                                  "x = $(echo\n"
+                                  "\"done\")\n"
+                                  "print(1)\n"
+                                  "sudo = 1\n"
+                                  "\"\n")
+    assert [(site[0], site[2]) for site in sites] == [
+        (2, "sh-py-dynamic")], sites
+
+
+@canary("sh-opener-closed-first")
+def _c_sh_opener_first():
+    # A closed first word is single-line even when a later word
+    # dangles across lines: the dangling `'b\nsudo x\n'` is one
+    # quoted shell word (argv data, never a command), so `sudo x`
+    # inside it rows nothing.
+    sites, _ = sh_sites_and_edges("c.sh", "python3 -c 'a = 1' + 'b\n"
+                                  "sudo x\n"
+                                  "'\n")
+    assert sites == [], sites
+
+
+@canary("sh-comment-exact")
+def _c_sh_comment():
+    assert strip_sh_comment("echo foo#bar") == "echo foo#bar"
+    assert strip_sh_comment("FOO=#bar") == "FOO=#bar"
+    assert strip_sh_comment("echo foo #bar") == "echo foo "
+    assert strip_sh_comment("echo foo;#bar") == "echo foo;"
+    assert strip_sh_comment("(echo; #bar") == "(echo; "
+    assert strip_sh_comment("echo $#") == "echo $#"
+    assert strip_sh_comment("echo ${x#y}") == "echo ${x#y}"
+    assert strip_sh_comment("echo \\#notcomment") == \
+        "echo \\#notcomment"
+    sites, _ = sh_sites_and_edges("c.sh", "# `sudo -n kill` here\n"
+                                  "# lead; sudo x\n"
+                                  "sudo y # trailing\n")
+    assert [(site[2], site[3]) for site in sites] == [
+        ("sh-sudo", "y")], sites
+
+
+@canary("sh-py-dynamic-var")
+def _c_sh_pydyn():
+    sites, _ = sh_sites_and_edges("c.sh", "python3 -I -c \"$ORACLE\"\n"
+                                  "python3 -c \"print($(gen))\"\n"
+                                  "python3 -c \"print(`gen`)\"\n")
+    assert [site[2] for site in sites] == ["sh-py-dynamic"] * 3, \
+        sites
+    assert sites[0][3] == "$ORACLE", sites
+    # A `$`/backtick inside a single-quoted body is literal text
+    # for the shell: parsed as Python (loudly unparseable here).
+    sites, _ = sh_sites_and_edges("c.sh", "python3 -c 'print($X)'\n"
+                                  "python3 -c 'print(`gen`)'\n")
+    assert [site[2] for site in sites] == [
+        "sh-py-unparseable"] * 2, sites
+
+
+@canary("sh-py-dynamic-inline")
+def _c_sh_pydyn_inline():
+    visitor = PyScope("c.py", "import subprocess\n"
+                      "subprocess.run('python3 -c \"$X\"', "
+                      "shell=True)\n")
+    visitor.visit(visitor.tree)
+    constructs = [row["construct"] for row in visitor.sites]
+    assert constructs == ["sh-py-dynamic"], constructs
+
+
+@canary("sh-array-assign")
+def _c_sh_array():
+    sites, _ = sh_sites_and_edges("c.sh", "GLOBALS=()\n"
+                                  "REST=(\"${REST[@]}\" \"$1\")\n"
+                                  "A=(\"a)b\" 'c(d' e)\n"
+                                  "B=(x (y) z)\n"
+                                  "C+=(w)\n")
+    assert sites == [], sites
+    sites, _ = sh_sites_and_edges("c.sh", "A=(a b); sudo x\n"
+                                  "A=(a b) sudo y\n")
+    assert [(site[2], site[3]) for site in sites] == [
+        ("sh-sudo", "x"), ("sh-sudo", "y")], sites
+
+
+@canary("sh-quote-pipe")
+def _c_sh_quote_pipe():
+    # A `|` inside quotes is literal text, never a pipeline
+    # (the callers.sh `'$old|$item'` false-positive class); a
+    # naive splitter would read `$X` below as a command head.
+    sites, _ = sh_sites_and_edges(
+        "c.sh", "echo \"malformed pair '$old_file|$item'\" >&2\n"
+        "echo \"a|b\" | grep x\n"
+        "echo \"a|$X b\" | grep y\n")
+    assert sites == [], sites
+
+
+@canary("sh-dollparen")
+def _c_sh_dollparen():
+    sites, _ = sh_sites_and_edges(
+        "c.sh", "out=$(sudo -n bpftool prog show)\n")
+    assert [(site[0], site[2]) for site in sites] == [
+        (1, "sh-sudo")], sites
+    sites, _ = sh_sites_and_edges(
+        "c.sh", "u=$(printf '%s' \"$u\" | tr a b)\n"
+        "x=$(echo $(date))\n")
+    assert sites == [], sites
+    # A `;` inside the span separates there, not outside:
+    # exactly one row (splitting outside would double it with
+    # a corrupted `b)` program).
+    sites, _ = sh_sites_and_edges("c.sh", "x=$(echo a; sudo b)\n")
+    assert [(site[0], site[2], site[3]) for site in sites] == [
+        (1, "sh-sudo", "b")], sites
+
+
+@canary("sh-backtick")
+def _c_sh_backtick():
+    sites, _ = sh_sites_and_edges("c.sh", "x=`sudo foo`\n")
+    assert [site[2] for site in sites] == ["sh-sudo"], sites
+    # A `;` inside backticks separates there, not outside.
+    sites, _ = sh_sites_and_edges("c.sh", "`echo a; sudo b`\n")
+    assert [site[2] for site in sites] == ["sh-sudo"], sites
+
+
+@canary("sh-proc-subst")
+def _c_sh_proc():
+    sites, _ = sh_sites_and_edges("c.sh", "read x < <(sudo foo)\n")
+    assert [site[2] for site in sites] == ["sh-sudo"], sites
+    # Process substitution is inert inside double quotes
+    # (verified against bash), like any quoted text.
+    sites, _ = sh_sites_and_edges("c.sh", "echo \"<(sudo foo)\"\n")
+    assert sites == [], sites
+
+
+@canary("sh-subshell")
+def _c_sh_subshell():
+    sites, _ = sh_sites_and_edges("c.sh", "(sudo foo)\n")
+    assert [site[2] for site in sites] == ["sh-sudo"], sites
+
+
+@canary("sh-keywords")
+def _c_sh_keywords():
+    sites, _ = sh_sites_and_edges("c.sh", "if sudo -n true; then\n"
+                                  "fi\n"
+                                  "while ! sudo x; do\n"
+                                  "done\n"
+                                  "time -p sudo y\n")
+    assert [(site[0], site[2]) for site in sites] == [
+        (1, "sh-sudo"), (3, "sh-sudo"), (5, "sh-sudo")], sites
+    sites, _ = sh_sites_and_edges("c.sh", "{ sudo foo; }\n")
+    assert [site[2] for site in sites] == ["sh-sudo"], sites
+    # `case` keeps its subject: no head is stripped there.
+    sites, _ = sh_sites_and_edges("c.sh", "case $x in\n"
+                                  "a) sudo y;;\n"
+                                  "esac\n")
+    assert [(site[0], site[2]) for site in sites] == [
+        (2, "sh-sudo")], sites
+
+
+@canary("sh-eval")
+def _c_sh_eval():
+    sites, _ = sh_sites_and_edges(
+        "c.sh", "eval \"t4_value=\\${$t4_var-}\"\n")
+    assert [site[2] for site in sites] == ["sh-eval-dynamic"], \
+        sites
+    sites, _ = sh_sites_and_edges("c.sh", "eval \"echo hi\"\n")
+    assert sites == [], sites
+    sites, _ = sh_sites_and_edges("c.sh", "eval \"sudo foo\"\n")
+    assert [site[2] for site in sites] == ["sh-sudo"], sites
+
+
+@canary("sh-unbalanced")
+def _c_sh_unbalanced():
+    sites, _ = sh_sites_and_edges("c.sh", "echo \"unterminated\n")
+    assert [site[2] for site in sites] == ["sh-unbalanced"], \
+        sites
+
+
+@canary("sh-heredoc-subst")
+def _c_sh_heredoc_subst():
+    sites, _ = sh_sites_and_edges("c.sh", "cat <<EOF\n"
+                                  "$(sudo foo)\n"
+                                  "EOF\n")
+    assert [(site[0], site[2]) for site in sites] == [
+        (2, "sh-sudo")], sites
+    # A quoted body is inert: no expansion, no rows.
+    sites, _ = sh_sites_and_edges("c.sh", "cat <<'EOF'\n"
+                                  "$(sudo foo)\n"
+                                  "EOF\n")
+    assert sites == [], sites
+
+
+@canary("sh-heredoc-in-subst")
+def _c_sh_heredoc_subst2():
+    # A heredoc redirect inside `$(...)` still opens (its body
+    # is data, not shell): `$VAR` below rows nothing.
+    sites, _ = sh_sites_and_edges("c.sh", "x=$(cat <<EOF\n"
+                                  "$VAR\n"
+                                  "EOF\n"
+                                  ")\n")
+    assert sites == [], sites
+
+
+@canary("sh-heredoc-backslash-delim")
+def _c_sh_heredoc_bs():
+    sites, _ = sh_sites_and_edges("c.sh", "cat <<\\EOF\n"
+                                  "$VAR\n"
+                                  "EOF\n")
+    assert sites == [], sites
+
+
+@canary("sh-heredoc-quoted-opener")
+def _c_sh_heredoc_quoted():
+    # A `<<` inside quotes is text, not a redirect (the
+    # knative-e2e.sh `sed` pattern that swallowed 1250 lines):
+    # the `sudo` past it still rows.
+    sites, _ = sh_sites_and_edges(
+        "c.sh", "[ \"$(sed -n \"/<<'SHEOF'\\$/{n;p;q}\" f)\" = x ]\n"
+        "sudo y\n")
+    assert [(site[0], site[2]) for site in sites] == [
+        (2, "sh-sudo")], sites
+
+
+@canary("sh-case-pattern-dynamic")
+def _c_sh_case_dyn():
+    # A `$VAR`-led case pattern line splits as a command head:
+    # a fail-closed dynamic row (safe direction), pinned here.
+    sites, _ = sh_sites_and_edges("c.sh", "case $x in\n"
+                                  "$V|o) cmd;;\n"
+                                  "esac\n")
+    assert [(site[0], site[2]) for site in sites] == [
+        (2, "sh-dynamic-head")], sites
+    # A first segment cut by `)` is a pattern of any shape
+    # (quoted words with spaces included), never a command.
+    sites, _ = sh_sites_and_edges("c.sh", "case $x in\n"
+                                  "\"$ident\" \"$text\") cmd;;\n"
+                                  "esac\n")
+    assert sites == [], sites
+
+
+@canary("sh-stitch")
+def _c_sh_stitch():
+    sites, _ = sh_sites_and_edges("c.sh", "x=$(sudo a\n"
+                                  "b)\n")
+    assert [(site[0], site[2]) for site in sites] == [
+        (1, "sh-sudo")], sites
+
+
+@canary("sh-depth-cap")
+def _c_sh_depth():
+    # 60-deep nesting (past the 50 cap) reports instead of
+    # crashing; runnable scripts nest far less.
+    sites, _ = sh_sites_and_edges("c.sh", "x=" + "$(" * 60 + "y"
+                                  + ")" * 60 + "\n")
+    assert [site[2] for site in sites] == ["sh-unbalanced"], \
+        sites
+
+
+@canary("sh-comment-joint")
+def _c_sh_comment_joint():
+    # A `#` line-start inside a multi-line quote is literal
+    # text, not a comment: no unbalanced row, and the `sudo`
+    # past the string still rows at its own line.
+    sites, _ = sh_sites_and_edges("c.sh", "msg=\"a\n"
+                                  "# not a comment\n"
+                                  "b\"\n"
+                                  "sudo x\n")
+    assert [(site[0], site[2]) for site in sites] == [
+        (4, "sh-sudo")], sites
+
+
+@canary("sh-arith-literal")
+def _c_sh_arith():
+    sites, _ = sh_sites_and_edges("c.sh", "echo $((1 | 2))\n"
+                                  "echo ${x:-a|b}\n"
+                                  "echo $((a) + (b))\n")
+    assert sites == [], sites
+    # `$((a))` balances exactly: one segment, never split (a
+    # stray `)` cut would mislabel the line as a case label).
+    segments, _, unbalanced, first_cut = sh_split_top(
+        "echo $((a)) | grep x")
+    assert not unbalanced, segments
+    assert segments == ["echo $((a))", "grep x"], segments
+    assert first_cut == "|", first_cut
+
+
+@canary("sh-py-c-keyword-head")
+def _c_sh_py_c_kw():
+    # A keyword-headed multi-line `python3 -c` masks like a
+    # direct one: one row at the body's own line.
+    sites, _ = sh_sites_and_edges(
+        "c.sh", "if python3 -c 'import subprocess\n"
+        "subprocess.run([\"sudo\"])\n"
+        "'; then\n"
+        "fi\n")
+    assert [(site[0], site[2]) for site in sites] == [
+        (2, "py-sudo")], sites
+
+
+@canary("sh-unset-in-span")
+def _c_sh_unset_span():
+    # An `unset` inside a substitution starves the subshell's
+    # own children: it rows like a top-level one.
+    sites, _ = sh_sites_and_edges(
+        "c.sh", "x=$(unset LLVM_PROFILE_FILE; probe)\n")
+    assert [site[2] for site in sites] == ["sh-unset-llvm"], \
+        sites
+
+
+@canary("sh-assign-span-words")
+def _c_sh_assign_span():
+    # An assignment value with spaces fragments across words;
+    # the skipped prefix extends past the span close, so span
+    # interiors never read as command heads (the callers.sh
+    # `tag=$(probe "$ident" "$text")` class).
+    sites, _ = sh_sites_and_edges(
+        "c.sh", "tag=$(tag_declared_or_used \"$ident\" \"$text\")\n")
+    assert sites == [], sites
+    sites, _ = sh_sites_and_edges("c.sh", "X=\"a b\" sudo y\n")
+    assert [site[2] for site in sites] == ["sh-sudo"], sites
+    sites, _ = sh_sites_and_edges("c.sh", "X=$(foo) sudo y\n")
+    assert [site[2] for site in sites] == ["sh-sudo"], sites
+
+
+@canary("sh-array-span")
+def _c_sh_array_span():
+    # Array parens group words, but spans inside still execute:
+    # `$(sudo ...)` elements row like top-level ones.
+    sites, _ = sh_sites_and_edges("c.sh", "A=(\"$(sudo foo)\")\n")
+    assert [site[2] for site in sites] == ["sh-sudo"], sites
+    sites, _ = sh_sites_and_edges("c.sh", "A=(a b) sudo y\n")
+    assert [site[2] for site in sites] == ["sh-sudo"], sites
+
+
+@canary("sh-comment-no-stitch")
+def _c_sh_comment_stitch():
+    # Comment text never stitches: backticks and parens in a
+    # `#` line are prose, even unbalanced-looking.
+    sites, _ = sh_sites_and_edges("c.sh", "# match their `.name(`\n"
+                                  "# calls `x` and `y(` z\n"
+                                  "sudo t\n")
+    assert [(site[0], site[2]) for site in sites] == [
+        (3, "sh-sudo")], sites
+
+
+@canary("sh-c-multiline")
+def _c_sh_c_multi():
+    # A multi-line `sh -c` body recurses whole (rows pin the
+    # `-c` line): stitching consumed its lines, so nothing
+    # else scans them.
+    sites, _ = sh_sites_and_edges("c.sh", "sh -c 'sudo a\n"
+                                  "sudo b\n"
+                                  "'\n")
+    assert [(site[0], site[2]) for site in sites] == [
+        (1, "sh-sudo"), (1, "sh-sudo")], sites
+
+
+@canary("sh-c-second-body")
+def _c_sh_c_second():
+    # Every interpreter-routed `-c` body parses, not just the
+    # first (the sealed `sudo sh -c '...' ... setpriv ... sh -c
+    # '...'` shape); a `-c` nested inside a body never starts
+    # a new one.
+    sites, _ = sh_sites_and_edges(
+        "c.sh", "\"$X\" sh -c 'true' sh -c 'sudo z'\n")
+    assert [site[2] for site in sites] == [
+        "sh-dynamic-head", "sh-sudo"], sites
+    sites, _ = sh_sites_and_edges("c.sh", "sh -c 'grep -c x'\n")
+    assert sites == [], sites
+
+
+@canary("sh-c-no-double-parse")
+def _c_sh_c_nodup():
+    # A multi-line `python3 -c` body parses once, newlines
+    # intact: exactly one row at the body's own line (a
+    # lossy space-joined reparse would add a second row or an
+    # unparseable one).
+    sites, _ = sh_sites_and_edges("c.sh", "python3 -c 'import subprocess\n"
+                                  "subprocess.run([\"sudo\", \"x\"])\n"
+                                  "'\n")
+    assert [(site[0], site[2]) for site in sites] == [
+        (2, "py-sudo")], sites
+
+
+@canary("sh-big-array")
+def _c_sh_big_array():
+    # A 300-line array stitches whole: no unbalanced row (the
+    # cap covers the ~690-line legitimate array in-tree).
+    body = "ABLE=(\n" + "".join(f"# c{i}\nitem{i}\n" for i in range(150))
+    sites, _ = sh_sites_and_edges("c.sh", body + ")\n")
+    assert sites == [], sites
+
+
+@canary("sh-heredoc-body-data")
+def _c_sh_heredoc_data():
+    # In an unquoted body, quotes, parens and `<(...)` are
+    # literal data; only `$(...)`/backticks execute, and
+    # backslash escapes them.
+    sites, _ = sh_sites_and_edges("c.sh", "cat <<EOF\n"
+                                  "it's (a test) <(lit)\n"
+                                  "\\$(sudo nope)\n"
+                                  "$(sudo yep)\n"
+                                  "EOF\n")
+    assert [(site[0], site[2]) for site in sites] == [
+        (4, "sh-sudo")], sites
 
 
 def self_test():

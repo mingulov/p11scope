@@ -243,19 +243,7 @@ impl UseCoverage {
     }
 }
 
-/// One coverage note a producer stages for an edge.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // Task 6 C3/C5/C6 producers construct it.
-pub(crate) enum CoverageNote {
-    /// A counting feed covers the edge from `since_ns`.
-    Counted { since_ns: u64 },
-    /// Every endpoint of the module is attached for this caller from
-    /// `since_ns`, with clean health.
-    Watched { since_ns: u64 },
-    /// The edge's usage is unknown for this reason (an attach failure, a
-    /// capacity refusal, …). Never overrides positive history.
-    Unknown(UnknownReason),
-}
+pub(crate) use p11scope_model::CoverageNote;
 
 /// The watch half of an edge's coverage (negative evidence).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

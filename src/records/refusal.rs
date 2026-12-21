@@ -11,53 +11,7 @@
 
 use crate::plan::AdmissionPolicy;
 
-/// The typed kind of one refused-module record, set at merge time beside
-/// its display reason. Mirror of [`crate::plan::RefusalKind`]: same
-/// variants, same meaning, same order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RefusalKind {
-    /// A Detailed closure limited to its published tables, with none
-    /// published yet: no demand, no capacity failure. A capture whose only
-    /// gaps are these still starts, PARTIAL.
-    AwaitingPublication,
-    /// A whole-module capacity refusal, closure or provider, with a stated
-    /// demand (`module needs N more; ...`).
-    CapacityWhole,
-    /// A closure partial (`N of M template tables attached ...`): a Part
-    /// 0 leading-templates prefix (`(closure_prefix)`) or an
-    /// already-loaded unnamed layer's published-only spill
-    /// (`(closure_published_only)`).
-    ClosurePrefix,
-    /// A JK-22a provider leading-tables prefix partial (`A of N endpoints
-    /// attached ... (provider_prefix)`).
-    ProviderPrefix,
-    /// A function-level provider partial (`A of N endpoints attached ...
-    /// (provider_partial)`): the most important endpoints attached when
-    /// the provider does not fit whole.
-    ProviderPartial,
-    /// A G-03 growth omission (`admitted module needs N more; ...`).
-    GrowthOmission,
-    /// An at-capacity semantic lowering (`N semantic endpoints attached
-    /// count-only for capacity; ...`): the module attached on reoccupied
-    /// count-only cells because no room for fresh semantic cells remained.
-    /// Partial coverage, never a whole refusal.
-    CapacityLowering,
-}
-
-impl RefusalKind {
-    /// The beside kind for an old kind. Total: every old variant maps.
-    pub(crate) fn from_old(kind: crate::plan::RefusalKind) -> Self {
-        match kind {
-            crate::plan::RefusalKind::AwaitingPublication => Self::AwaitingPublication,
-            crate::plan::RefusalKind::CapacityWhole => Self::CapacityWhole,
-            crate::plan::RefusalKind::ClosurePrefix => Self::ClosurePrefix,
-            crate::plan::RefusalKind::ProviderPrefix => Self::ProviderPrefix,
-            crate::plan::RefusalKind::ProviderPartial => Self::ProviderPartial,
-            crate::plan::RefusalKind::GrowthOmission => Self::GrowthOmission,
-            crate::plan::RefusalKind::CapacityLowering => Self::CapacityLowering,
-        }
-    }
-}
+pub(crate) use p11scope_model::RefusalKind;
 
 /// Opens every `modules_skipped` reason for a module that was already
 /// attached when its growth did not fit (G-03). Port of the private
@@ -476,24 +430,6 @@ mod tests {
 
     fn counters(limit: u64) -> AdmissionPolicy {
         AdmissionPolicy::counters(CounterBudget::new(limit).unwrap())
-    }
-
-    /// Every old kind maps to its beside twin. The match is exhaustive on
-    /// both sides, so a new old variant fails to compile here.
-    #[test]
-    fn from_old_covers_every_old_variant() {
-        use crate::plan::RefusalKind as Old;
-        for (old, new) in [
-            (Old::AwaitingPublication, RefusalKind::AwaitingPublication),
-            (Old::CapacityWhole, RefusalKind::CapacityWhole),
-            (Old::ClosurePrefix, RefusalKind::ClosurePrefix),
-            (Old::ProviderPrefix, RefusalKind::ProviderPrefix),
-            (Old::ProviderPartial, RefusalKind::ProviderPartial),
-            (Old::GrowthOmission, RefusalKind::GrowthOmission),
-            (Old::CapacityLowering, RefusalKind::CapacityLowering),
-        ] {
-            assert_eq!(RefusalKind::from_old(old), new);
-        }
     }
 
     /// Restated templates equal the old consts byte for byte.

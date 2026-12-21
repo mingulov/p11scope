@@ -19,15 +19,8 @@ pub(super) struct Refusal {
     pub(super) budget: Option<(&'static str, usize, usize)>,
 }
 
-/// The refusal class gap dedup keys on. Cause text carries live counts, so
-/// it would never repeat exactly; the class does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum RefusalKind {
-    Unresolvable,
-    ModuleRecords,
-    Endpoints,
-    Retention,
-}
+/// The refusal class gap dedup keys on (defined in the model crate).
+pub(super) use p11scope_model::AttachRefusalClass as RefusalKind;
 
 /// How one plan object maps onto the retained objects this pass.
 #[derive(Debug, Clone)]

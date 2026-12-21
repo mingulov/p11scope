@@ -2,16 +2,16 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Typed coverage kinds, beside the caller registry and the renderer.
 //!
-//! Old owners: `src/discovery/caller_registry.rs` (`UnknownReason` with
-//! its `code`/`detail`/`text`, `UseCoverage` with its `state`, and
-//! `CoverageNote`) and `src/render.rs` (`Evidence::gap_classes` with its
+//! Old owners: `p11scope_model` (`UnknownReason` with its
+//! `code`/`detail`/`text`), `src/discovery/caller_registry.rs`
+//! (`UseCoverage` with its `state`) and `src/render.rs` (`Evidence::gap_classes` with its
 //! status/cause/verdict vocabulary, the `VERDICT_*` consts). Base
 //! "810cadbdb". Ports are byte-identical; the differential tests call the
 //! old items directly. No PKCS#11 name appears here.
 //!
 //! Residual (documented, not silent): `UseCoverage::Counted/Witnessed/`
-//! `WatchedNoUse` and `CoverageNote::Counted/Watched` are struct variants
-//! with private fields, so only the owner can build those old values.
+//! `WatchedNoUse` are struct variants with private fields, so only the
+//! owner can build those old values.
 //! Their `from_old` arms are compile-pinned (exhaustive matches) and the
 //! `Unknown` arms plus every `UnknownReason` value are differentially
 //! tested; the switch lane, which moves the producers, extends the
@@ -170,31 +170,6 @@ impl UseCoverageKind {
     /// Port of `UseCoverage::is_witnessed`.
     pub(crate) const fn is_witnessed(&self) -> bool {
         matches!(self, Self::Witnessed { .. })
-    }
-}
-
-/// One coverage note a producer stages for an edge. Mirror of
-/// `caller_registry::CoverageNote`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum CoverageNoteKind {
-    Counted { since_ns: u64 },
-    Watched { since_ns: u64 },
-    Unknown(CoverageKind),
-}
-
-impl CoverageNoteKind {
-    /// The beside kind for an old kind. Exhaustive both ways.
-    pub(crate) fn from_old(note: &crate::discovery::caller_registry::CoverageNote) -> Self {
-        use crate::discovery::caller_registry::CoverageNote as Old;
-        match note {
-            Old::Counted { since_ns } => Self::Counted {
-                since_ns: *since_ns,
-            },
-            Old::Watched { since_ns } => Self::Watched {
-                since_ns: *since_ns,
-            },
-            Old::Unknown(reason) => Self::Unknown(CoverageKind::from_old(reason)),
-        }
     }
 }
 
@@ -547,19 +522,6 @@ mod tests {
             .state(),
             "watched_no_use"
         );
-    }
-
-    /// `CoverageNote::Unknown` maps through; the Counted/Watched arms
-    /// are compile-pinned (see the module docs).
-    #[test]
-    fn coverage_note_unknown_maps_through() {
-        for old in [OldReason::ScanOnly, OldReason::Loss(Arc::from("x"))] {
-            let note = crate::discovery::caller_registry::CoverageNote::Unknown(old.clone());
-            assert_eq!(
-                CoverageNoteKind::from_old(&note),
-                CoverageNoteKind::Unknown(CoverageKind::from_old(&old))
-            );
-        }
     }
 
     /// Restated verdict consts equal the old consts.

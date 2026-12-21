@@ -4,10 +4,7 @@
 
 use super::*;
 
-/// Capture-local process-generation identity. It is deliberately unrelated to the
-/// numeric PID and is never serialized.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ProcessViewId(pub u32);
+pub use p11scope_model::ProcessViewId;
 
 /// Identity of the mount namespace in which one process view was scanned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

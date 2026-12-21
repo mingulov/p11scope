@@ -103,7 +103,7 @@ fn catalogue_rows_are_well_formed() {
 /// grounds in a variant. Not covered (documented): `DeferredReason`
 /// (a wait-site class with no text of its own), `PrearmStage`
 /// (operator-channel labels pinned by the stage tests),
-/// `CoverageNoteKind` (staged data with no render), the verdict
+/// `CoverageNote` (staged data with no render), the verdict
 /// statuses and the cause tags (golden schema and the all-hit test).
 #[test]
 fn catalogue_matches_the_enums() {

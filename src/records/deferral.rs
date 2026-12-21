@@ -4,7 +4,6 @@
 //!
 //! Old owners: `src/discovery/inventory_coordinator.rs` (the deferred-attach
 //! subject, the receipt and folded classifiers and their templates),
-//! `src/discovery/handle_table.rs` (`DeferredReason`),
 //! `src/discovery/identity.rs` (the prearm refusal family and its stage
 //! classifier) and `src/discovery/engine.rs` (the work-interval sentence).
 //! Base "810cadbdb". Ports are byte-identical; the differential tests call
@@ -25,36 +24,6 @@ pub(crate) const WORK_INTERVAL_GAP_SUBJECT: &str = "live discovery work budget";
 /// The renewing work-ceiling gap's finite public reason. Port of
 /// `engine::WORK_INTERVAL_GAP_REASON`.
 pub(crate) const WORK_INTERVAL_GAP_REASON: &str = "capture discovery work ceiling reached; the interval's remaining work was deferred to the next interval";
-
-/// Why a refusal waits where it does: the site class whose gap vocabulary
-/// the caller files. Mirror of `handle_table::DeferredReason`: same
-/// variants, same order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DeferredReason {
-    Initial,
-    Live,
-    Trusted,
-    Learned,
-    CountManifest,
-    Inspect,
-    CountManifestOneShot,
-}
-
-impl DeferredReason {
-    /// The beside kind for an old kind. Exhaustive both ways.
-    pub(crate) fn from_old(reason: crate::discovery::handle_table::DeferredReason) -> Self {
-        use crate::discovery::handle_table::DeferredReason as Old;
-        match reason {
-            Old::Initial => Self::Initial,
-            Old::Live => Self::Live,
-            Old::Trusted => Self::Trusted,
-            Old::Learned => Self::Learned,
-            Old::CountManifest => Self::CountManifest,
-            Old::Inspect => Self::Inspect,
-            Old::CountManifestOneShot => Self::CountManifestOneShot,
-        }
-    }
-}
 
 /// True for a per-receipt deferral gap reason. Port of
 /// `inventory_coordinator::is_deferral_receipt_reason`.
@@ -334,7 +303,6 @@ impl DeferralKind {
 mod tests {
     use super::*;
     use crate::discovery::engine::inventory_coordinator as old_coord;
-    use crate::discovery::handle_table::DeferredReason as OldDeferred;
     use crate::discovery::identity as old_identity;
 
     /// Restated consts equal the old consts byte for byte.
@@ -353,24 +321,6 @@ mod tests {
             WORK_INTERVAL_GAP_REASON,
             crate::discovery::engine::WORK_INTERVAL_GAP_REASON
         );
-    }
-
-    #[test]
-    fn deferred_reason_from_old_covers_every_variant() {
-        for (old, new) in [
-            (OldDeferred::Initial, DeferredReason::Initial),
-            (OldDeferred::Live, DeferredReason::Live),
-            (OldDeferred::Trusted, DeferredReason::Trusted),
-            (OldDeferred::Learned, DeferredReason::Learned),
-            (OldDeferred::CountManifest, DeferredReason::CountManifest),
-            (OldDeferred::Inspect, DeferredReason::Inspect),
-            (
-                OldDeferred::CountManifestOneShot,
-                DeferredReason::CountManifestOneShot,
-            ),
-        ] {
-            assert_eq!(DeferredReason::from_old(old), new);
-        }
     }
 
     /// The differential corpus: rendered receipts and folds plus old

@@ -605,6 +605,7 @@ dependencies = [
  "p11scope-discover",
  "p11scope-ebpf-common",
  "p11scope-manifest",
+ "p11scope-model",
  "pkcs11-module",
  "pkcs11-types",
  "proc-macro2",
@@ -657,6 +658,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "p11scope-model"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
 ]
 
 [[package]]

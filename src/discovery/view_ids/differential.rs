@@ -101,10 +101,10 @@ fn snap_engine(engine: &Engine) -> Snap {
 
 fn snap_alloc(alloc: &ViewIdAllocator) -> Snap {
     Snap {
-        next: alloc.next,
-        retired: alloc.retired.clone(),
-        held: alloc.held.clone(),
-        named: alloc.named.clone(),
+        next: alloc.next(),
+        retired: alloc.retired().to_vec(),
+        held: alloc.held().clone(),
+        named: alloc.named().clone(),
     }
 }
 
@@ -132,7 +132,7 @@ fn release_composed(alloc: &mut ViewIdAllocator, modules: &[ReconciledModule], i
         alloc.retire_rowless(id);
         return;
     }
-    if alloc.named.is_empty() {
+    if alloc.named().is_empty() {
         alloc.refresh(modules.iter().map(|module| module.scanned.view.0).collect());
     }
     let _ = alloc.retire_checked(id);
@@ -191,7 +191,7 @@ fn run_trace(events: &[Ev]) {
             }
             Ev::SetNext(next) => {
                 engine.next_view_id = *next;
-                alloc.next = *next;
+                alloc.set_next(*next);
             }
             Ev::SetCeiling(ceiling) => {
                 engine.max_scan_pids = *ceiling;

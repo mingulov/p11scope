@@ -8,5 +8,5 @@
 schema = "p11scope-size-exception/2"
 path = "crates/shared/scopekit-uprobe-multi/src/lib.rs"
 max_lines = 1198
-reason = "Verbatim beside port of the 1,198-line crates/bpf-multi lib; the B1 owner swap keeps this copy and deletes the old file, so splitting the copy now would churn the swap."
-planned_fix = "None: this is the crate's owned lib file after the B1 swap deletes crates/bpf-multi."
+reason = "One owner for multi-uprobe attachment and bounded bisection; this cut preserves the existing 1,198-line implementation and cap."
+planned_fix = "Split internal implementation only if a later change warrants it."

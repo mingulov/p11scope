@@ -28,7 +28,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SCOPE = ("src", "tests", "crates/discover", "crates/manifest", "crates/bpf-multi")
+SCOPE = ("src", "tests", "crates/discover", "crates/manifest", "crates/shared/scopekit-uprobe-multi")
 PATTERNS = (
     "**/tests.rs",
     "**/tests/**",

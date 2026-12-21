@@ -910,7 +910,7 @@ pub(super) fn program_array_id(name: &str, map: &Map, key: u32) -> Result<Option
 
 /// Whether the running kernel's uprobe_multi pid filter covers every
 /// thread of the named process, proven once per run by a functional probe
-/// (`p11scope_bpf_multi::probe_pid_filter_hits`: a counting link with
+/// (`scopekit_uprobe_multi::probe_pid_filter_hits`: a counting link with
 /// `pid` = self, called from this thread and a fresh sibling, which must
 /// both fire, and from a forked child process, which must not). A version
 /// check would be wrong both ways: 6.6-6.9 shipped a thread-exact filter
@@ -924,7 +924,7 @@ pub(crate) fn kernel_multi_pid_filter() -> std::result::Result<(), String> {
     static VERDICT: std::sync::OnceLock<std::result::Result<(), String>> =
         std::sync::OnceLock::new();
     VERDICT
-        .get_or_init(|| match p11scope_bpf_multi::probe_pid_filter_hits() {
+        .get_or_init(|| match scopekit_uprobe_multi::probe_pid_filter_hits() {
             Ok(hits) if hits.proves_pid_scope() => Ok(()),
             Ok(hits) if hits.other_process > 0 => Err(format!(
                 "the kernel uprobe-multi pid filter also fired for another process \

@@ -71,7 +71,7 @@ fn twin_scope_manifest_covered() {
 fn twin_scope_bpf_multi_covered() {
     let tmp = fixture_root();
     let root = tmp.path();
-    write_rust_lines(root, "crates/bpf-multi/x.rs", 1500);
+    write_rust_lines(root, "crates/shared/scopekit-uprobe-multi/x.rs", 1500);
     write_b0_toml(root, &[]);
     std::fs::create_dir_all(root.join("architecture/size-exceptions.d")).expect("exceptions dir");
     commit_base(root);
@@ -80,7 +80,7 @@ fn twin_scope_bpf_multi_covered() {
         (
             1,
             vec![SizeViolation::Unlisted {
-                path: "crates/bpf-multi/x.rs".to_owned(),
+                path: "crates/shared/scopekit-uprobe-multi/x.rs".to_owned(),
                 lines: 1500
             }]
         )

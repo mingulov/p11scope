@@ -9,12 +9,11 @@ use std::path::Path;
 /// In-scope roots for the size policy (plan r1 section 1, plus
 /// `crates/shared` for the beside-built crates when they land; a missing
 /// directory contributes no files).
-const SCOPE_DIRS: [&str; 6] = [
+const SCOPE_DIRS: [&str; 5] = [
     "src",
     "tests",
     "crates/discover",
     "crates/manifest",
-    "crates/bpf-multi",
     "crates/shared",
 ];
 /// In-scope files outside the listed directories.

@@ -302,7 +302,7 @@ impl InventoryLinkIo for FakeIo {
         request: InventoryGroupRequest<'_>,
     ) -> std::result::Result<
         super::super::activation::InventoryGroupAttach<Self::Link>,
-        p11scope_bpf_multi::BisectHalt,
+        scopekit_uprobe_multi::BisectHalt,
     > {
         let ids: Vec<u32> = request
             .sites
@@ -330,8 +330,8 @@ impl InventoryLinkIo for FakeIo {
         };
         if self.unsupported {
             let closed_leaves = halt_leaves(self);
-            return Err(p11scope_bpf_multi::BisectHalt {
-                halt: p11scope_bpf_multi::GroupHalt::Unsupported(
+            return Err(scopekit_uprobe_multi::BisectHalt {
+                halt: scopekit_uprobe_multi::GroupHalt::Unsupported(
                     std::io::Error::from_raw_os_error(libc::EOPNOTSUPP),
                 ),
                 closed_leaves,
@@ -339,10 +339,10 @@ impl InventoryLinkIo for FakeIo {
         }
         if ids.iter().any(|id| self.emfile.contains(id)) {
             let closed_leaves = halt_leaves(self);
-            return Err(p11scope_bpf_multi::BisectHalt {
-                halt: p11scope_bpf_multi::GroupHalt::Exhausted(std::io::Error::from_raw_os_error(
-                    libc::EMFILE,
-                )),
+            return Err(scopekit_uprobe_multi::BisectHalt {
+                halt: scopekit_uprobe_multi::GroupHalt::Exhausted(
+                    std::io::Error::from_raw_os_error(libc::EMFILE),
+                ),
                 closed_leaves,
             });
         }
@@ -381,7 +381,7 @@ impl InventoryLinkIo for FakeIo {
         request: InventoryGroupRequest<'_>,
     ) -> std::result::Result<
         super::super::activation::InventoryGroupAttach<Self::Link>,
-        p11scope_bpf_multi::BisectHalt,
+        scopekit_uprobe_multi::BisectHalt,
     > {
         let ids: Vec<u32> = request
             .sites
@@ -389,18 +389,18 @@ impl InventoryLinkIo for FakeIo {
             .map(|(_, cookie)| entry_id(*cookie))
             .collect();
         if self.unsupported {
-            return Err(p11scope_bpf_multi::BisectHalt {
-                halt: p11scope_bpf_multi::GroupHalt::Unsupported(
+            return Err(scopekit_uprobe_multi::BisectHalt {
+                halt: scopekit_uprobe_multi::GroupHalt::Unsupported(
                     std::io::Error::from_raw_os_error(libc::EOPNOTSUPP),
                 ),
                 closed_leaves: 0,
             });
         }
         if ids.iter().any(|id| self.emfile_returns.contains(id)) {
-            return Err(p11scope_bpf_multi::BisectHalt {
-                halt: p11scope_bpf_multi::GroupHalt::Exhausted(std::io::Error::from_raw_os_error(
-                    libc::EMFILE,
-                )),
+            return Err(scopekit_uprobe_multi::BisectHalt {
+                halt: scopekit_uprobe_multi::GroupHalt::Exhausted(
+                    std::io::Error::from_raw_os_error(libc::EMFILE),
+                ),
                 closed_leaves: 0,
             });
         }

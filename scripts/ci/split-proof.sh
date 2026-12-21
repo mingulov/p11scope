@@ -31,7 +31,7 @@ cmd_source_set() { # tracked in-scope .rs files are all compiled; the lib set is
     git ls-files -z -- '*.rs' >"$WORK/nul"
     tr '\0' '\n' <"$WORK/nul" >"$WORK/rs"
     git ls-files -- build.rs >>"$WORK/rs"
-    grep -E '^(src/|tests/|crates/discover/|crates/manifest/|crates/bpf-multi/|build\.rs$)' "$WORK/rs" | grep -v '^tests/fixtures/' >"$WORK/univ" || true
+    grep -E '^(src/|tests/|crates/discover/|crates/manifest/|crates/shared/scopekit-uprobe-multi/|build\.rs$)' "$WORK/rs" | grep -v '^tests/fixtures/' >"$WORK/univ" || true
     # Proof-gated exceptions, compiled only under P11SCOPE_JOURNAL_PROOF=1 /
     # P11SCOPE_IMAGE_BANK_PROOF=1 (privileged campaign), never in this build.
     printf '%s\n' 'src/semantics_objects/journal/root_proof_tests.rs' 'src/attach/image_bank_proof.rs' >"$WORK/exc"
@@ -42,7 +42,7 @@ cmd_source_set() { # tracked in-scope .rs files are all compiled; the lib set is
     fi
     sort -u -o "$WORK/univ" "$WORK/univ"
     [ -s "$WORK/univ" ] || { echo "split-proof source-set: empty universe" >&2; exit 1; }
-    run_cargo "clean --locked -p p11scope -p p11scope-discover -p p11scope-manifest -p p11scope-bpf-multi"
+    run_cargo "clean --locked -p p11scope -p p11scope-discover -p p11scope-manifest -p scopekit-uprobe-multi"
     run_cargo "test --locked --offline --workspace --no-run --message-format=json" >"$WORK/artifacts.json"
     for d in "$CARGO_TARGET_DIR"/debug/deps/*.d "$CARGO_TARGET_DIR"/debug/build/*/*.d; do
         [ -e "$d" ] || continue

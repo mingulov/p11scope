@@ -1718,7 +1718,7 @@ impl BankProofDriver {
                 // fail AlreadyLoaded.
                 probe.fd()?.as_fd().as_raw_fd()
             };
-            let link = p11scope_bpf_multi::attach_group(
+            let link = scopekit_uprobe_multi::attach_group(
                 prog_fd,
                 pid,
                 &fixture,
@@ -1739,7 +1739,7 @@ impl BankProofDriver {
                 ret.fd()?.as_fd().as_raw_fd()
             };
             let link =
-                p11scope_bpf_multi::attach_group(prog_fd, pid, &fixture, &[offset], &[0], true)
+                scopekit_uprobe_multi::attach_group(prog_fd, pid, &fixture, &[offset], &[0], true)
                     .map_err(|error| anyhow::anyhow!("multi link direct return: {error}"))?;
             self.multi_links.push(link);
             return Ok(());
@@ -1783,8 +1783,8 @@ impl BankProofDriver {
     /// Multi loads 48-typed and links through real multi links (the
     /// product's twins do the same: 48 load at `src/attach.rs:5572`,
     /// raw fd at `:3645`, pid at `:3664`, group links at `:6619` over
-    /// `p11scope_bpf_multi` with attach_type 48 at
-    /// `crates/bpf-multi/src/lib.rs:248`); aya attach would take the
+    /// `scopekit_uprobe_multi` with attach_type 48 at
+    /// `crates/shared/scopekit-uprobe-multi/src/lib.rs:248`); aya attach would take the
     /// singles perf-event path for these plain sections and fail.
     pub fn attach_entry(&mut self, backend: Backend) -> anyhow::Result<()> {
         anyhow::ensure!(
@@ -1807,7 +1807,7 @@ impl BankProofDriver {
                 probe.load_multi()?;
                 probe.fd()?.as_fd().as_raw_fd()
             };
-            let link = p11scope_bpf_multi::attach_group(
+            let link = scopekit_uprobe_multi::attach_group(
                 prog_fd,
                 pid,
                 &fixture,
@@ -1828,7 +1828,7 @@ impl BankProofDriver {
                 ret.fd()?.as_fd().as_raw_fd()
             };
             let link =
-                p11scope_bpf_multi::attach_group(prog_fd, pid, &fixture, &[offset], &[0], true)
+                scopekit_uprobe_multi::attach_group(prog_fd, pid, &fixture, &[offset], &[0], true)
                     .map_err(|error| anyhow::anyhow!("multi link return: {error}"))?;
             self.multi_links.push(link);
             return Ok(());
@@ -1891,7 +1891,7 @@ impl BankProofDriver {
                 probe.load_multi()?;
                 probe.fd()?.as_fd().as_raw_fd()
             };
-            let link = p11scope_bpf_multi::attach_group(
+            let link = scopekit_uprobe_multi::attach_group(
                 prog_fd,
                 pid,
                 &fixture,

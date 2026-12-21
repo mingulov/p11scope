@@ -2353,8 +2353,8 @@ fn retry_info_returns<I: InventoryLinkIo>(
                     sites: &staged_points,
                 });
                 match attached {
-                    Err(p11scope_bpf_multi::BisectHalt {
-                        halt: p11scope_bpf_multi::GroupHalt::Exhausted(_),
+                    Err(scopekit_uprobe_multi::BisectHalt {
+                        halt: scopekit_uprobe_multi::GroupHalt::Exhausted(_),
                         closed_leaves,
                     }) => {
                         receipt.halt_closed_links += closed_leaves;
@@ -2372,8 +2372,8 @@ fn retry_info_returns<I: InventoryLinkIo>(
                         book.info_return_pending = queue;
                         return budget.spent();
                     }
-                    Err(p11scope_bpf_multi::BisectHalt {
-                        halt: p11scope_bpf_multi::GroupHalt::Unsupported(error),
+                    Err(scopekit_uprobe_multi::BisectHalt {
+                        halt: scopekit_uprobe_multi::GroupHalt::Unsupported(error),
                         closed_leaves,
                     }) => {
                         receipt.halt_closed_links += closed_leaves;
@@ -3004,8 +3004,8 @@ fn attach_info_return_group<I: InventoryLinkIo>(
     receipt.attach_ns_max = receipt.attach_ns_max.max(spent);
     let attach = match attached {
         Ok(attach) => attach,
-        Err(p11scope_bpf_multi::BisectHalt {
-            halt: p11scope_bpf_multi::GroupHalt::Exhausted(_),
+        Err(scopekit_uprobe_multi::BisectHalt {
+            halt: scopekit_uprobe_multi::GroupHalt::Exhausted(_),
             closed_leaves,
         }) => {
             // No return link reached custody; the members stay
@@ -3028,8 +3028,8 @@ fn attach_info_return_group<I: InventoryLinkIo>(
                 });
             return members;
         }
-        Err(p11scope_bpf_multi::BisectHalt {
-            halt: p11scope_bpf_multi::GroupHalt::Unsupported(error),
+        Err(scopekit_uprobe_multi::BisectHalt {
+            halt: scopekit_uprobe_multi::GroupHalt::Unsupported(error),
             closed_leaves,
         }) => {
             receipt.halt_closed_links += closed_leaves;
@@ -3253,8 +3253,8 @@ fn extend_groups_with<I: InventoryLinkIo>(
         }
         let attach = match attached {
             Ok(attach) => attach,
-            Err(p11scope_bpf_multi::BisectHalt {
-                halt: p11scope_bpf_multi::GroupHalt::Exhausted(_),
+            Err(scopekit_uprobe_multi::BisectHalt {
+                halt: scopekit_uprobe_multi::GroupHalt::Exhausted(_),
                 closed_leaves,
             }) => {
                 // No link reached custody: leaves a bisect had already
@@ -3266,8 +3266,8 @@ fn extend_groups_with<I: InventoryLinkIo>(
                 defer_members(receipt, &members, &pending);
                 return;
             }
-            Err(p11scope_bpf_multi::BisectHalt {
-                halt: p11scope_bpf_multi::GroupHalt::Unsupported(error),
+            Err(scopekit_uprobe_multi::BisectHalt {
+                halt: scopekit_uprobe_multi::GroupHalt::Unsupported(error),
                 closed_leaves,
             }) => {
                 receipt.halt_closed_links += closed_leaves;

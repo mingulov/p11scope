@@ -881,7 +881,7 @@ fn probe_parent(
     if child == 0 {
         return Err(anyhow!("the self-probe child pid must be non-zero"));
     }
-    let link = p11scope_bpf_multi::attach_group(
+    let link = scopekit_uprobe_multi::attach_group(
         prog_fd,
         child,
         std::path::Path::new("/proc/self/exe"),

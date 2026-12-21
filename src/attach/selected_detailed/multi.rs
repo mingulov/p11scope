@@ -11,7 +11,7 @@ pub(in crate::attach) fn retain_success<T, E>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use p11scope_bpf_multi::{GroupHalt, bisect_attach};
+    use scopekit_uprobe_multi::{GroupHalt, bisect_attach};
     use std::os::fd::{AsRawFd as _, OwnedFd};
 
     #[test]

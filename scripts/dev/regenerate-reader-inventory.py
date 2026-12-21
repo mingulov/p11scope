@@ -61,7 +61,7 @@ STALE = re.compile(r"waves? 1|lane 1\.1|1\.1[b-f]")
 FROZEN = ("crates/ebpf", "build_support/")
 EXCEPTIONS = {
     "build.rs",
-    "crates/bpf-multi/src/lib.rs",
+    "crates/shared/scopekit-uprobe-multi/src/lib.rs",
     "src/discovery/elf_needed.rs",
 }
 

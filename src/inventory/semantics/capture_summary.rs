@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/inventory/semantics.rs
 
 /// A live lane's capture status from its loss signals: stopped
 /// once finished, else partial with any refused endpoint, declared

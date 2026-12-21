@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/inventory/semantics.rs
 //! Drained batches reach `on_batch` before H0 stops: a legitimately
 //! drained last return still completes under ordinary adjudication,
 //! never behind Stopped.

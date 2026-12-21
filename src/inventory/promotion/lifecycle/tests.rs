@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/inventory/promotion/lifecycle.rs
 use super::*;
 use std::sync::Arc;
 use std::time::{Duration, Instant};

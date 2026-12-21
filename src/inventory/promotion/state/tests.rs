@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/inventory/promotion/state.rs
 use super::*;
 
 fn pair(caller: u32, provider: u32) -> PromotionPair {

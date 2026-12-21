@@ -16,7 +16,8 @@ retry bound/predicate in `src/process.rs`.
 
 This inventory is MECHANICAL, not hand-written:
 `tests/scan_safe_open.py` greps every line using the safe-open family
-in `src/`, `crates/` (except `crates/shared/`) and `tests/`, and the
+in `src/`, `crates/` (except `crates/shared/` apart from the switched
+crates in the scanner's `SWITCHED_SHARED_CRATES`) and `tests/`, and the
 `inventory` test fails unless the block below lists exactly that set
 (strict equality both directions, stable byte sort), each row carrying
 one disposition token. Regenerate after an intentional tree change with
@@ -1583,7 +1584,8 @@ policies (`read_bounded`, `read_hash_chunk_with_resume`,
 `batch_byte_allowance`, `budgeted_reader_for`, `read_elf_snapshot_with`
 at `src/discovery/scan/cache.rs:26`).
 
-Deliberately not scanned: `crates/shared/**` (sibling shared crates
+Deliberately not scanned: `crates/shared/**` apart from the switched
+crates in the scanner's `SWITCHED_SHARED_CRATES` (sibling shared crates
 carry their own inventories), non-Rust files, orchestration types
 (`MappedOpenError`/`RootedOpenFailure`), plain `File::open`/`read`
 call sites (not safe-opens; a future clippy lane owns those), and the

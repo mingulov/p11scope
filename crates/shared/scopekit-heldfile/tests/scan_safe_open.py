@@ -3,7 +3,8 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 """Mechanical safe-open inventory check for scopekit-heldfile.
 
-Scans the pre-existing tree (src/, crates/ except crates/shared/,
+Scans the pre-existing tree (src/, crates/ except crates/shared/
+apart from the switched crates in SWITCHED_SHARED_CRATES below,
 tests/) for every line using the safe-open family, and requires
 CALLERS.md's ```inventory block to list exactly that set: strict
 equality in both directions over stably sorted `path:line` rows, each
@@ -67,8 +68,9 @@ Fail-closed rules (a green run proves each, a miss is red):
 - Unreadable files, a missing/unparseable block, duplicate rows and
   unknown disposition tokens are all red (exit 1/2, never a skip).
 
-Out of scope by design (see CALLERS.md): crates/shared/** (sibling
-shared crates carry their own inventories), non-Rust files,
+Out of scope by design (see CALLERS.md): crates/shared/** apart from
+the switched crates below (sibling shared crates carry their own
+inventories), non-Rust files,
 orchestration types (MappedOpenError/RootedOpenFailure),
 identity-lane proofs, per-site read_at/reader seams, plain
 File::open/read call sites (not safe-opens), and the same-name
@@ -112,6 +114,19 @@ CALLERS = CRATE_DIR / "CALLERS.md"
 
 TREES = ["src", "crates", "tests"]
 EXCLUDE_PREFIXES = ["crates/shared/"]
+# Shared crates whose owner swap deleted the old copy: their surviving
+# implementation is scanned and its manifest seeds the root proofs
+# (directory prefixes with a trailing slash; every other
+# crates/shared/ path stays out). Each later owner swap extends this
+# list, never the exclusion.
+SWITCHED_SHARED_CRATES = ["crates/shared/scopekit-uprobe-multi/"]
+
+
+def _scope_excluded(path):
+    """True when a scanned-tree path stays out of scope: under an
+    excluded prefix and not under a switched shared crate."""
+    return any(path.startswith(p) for p in EXCLUDE_PREFIXES) and not any(
+        path.startswith(s) for s in SWITCHED_SHARED_CRATES)
 
 # (name, regex, only_under_prefixes_or_None)
 PATTERNS = [
@@ -166,7 +181,7 @@ def iter_files():
         base = ROOT / tree
         for path in sorted(base.rglob("*.rs")):
             rel = path.relative_to(ROOT).as_posix()
-            if any(rel.startswith(p) for p in EXCLUDE_PREFIXES):
+            if _scope_excluded(rel):
                 continue
             yield rel, path
 
@@ -637,7 +652,8 @@ def self_test():
                   "crates/devtools/cutscan", "crates/devtools/movecheck",
                   "crates/devtools/regroup", "crates/devtools/split-tool",
                   "crates/discover",
-                  "crates/ebpf", "crates/ebpf-common", "crates/manifest"}
+                  "crates/ebpf", "crates/ebpf-common", "crates/manifest",
+                  "crates/shared/scopekit-uprobe-multi"}
     want_explicit = {"crates/manifest/tests/elf.rs",
                      "crates/manifest/tests/flood_consumers.rs",
                      "crates/manifest/tests/hash_authority.rs",
@@ -667,9 +683,11 @@ def self_test():
         "crates/devtools/movecheck/src/main.rs",
         "crates/devtools/regroup/src/main.rs",
         "crates/devtools/split-tool/src/main.rs",
-        "crates/ebpf/src/main.rs"}
+        "crates/ebpf/src/main.rs",
+        "crates/shared/scopekit-uprobe-multi/src/lib.rs"}
     want_live_prod_roots = {
         "src/lib.rs", "src/main.rs",
+        "crates/shared/scopekit-uprobe-multi/src/lib.rs",
         "crates/devtools/call-extract/src/lib.rs",
         "crates/devtools/call-extract/src/main.rs",
         "crates/devtools/cutscan/src/lib.rs",
@@ -739,6 +757,7 @@ def self_test():
                    want_root, sorted(want_files)))
     for pkg_dir, want_skip in [
             ("crates/shared/scopekit-heldfile", True),
+            ("crates/shared/scopekit-uprobe-multi", False),
             ("crates/x/target/debug", True),
             ("crates/manifest", False), ("", False),
             ("src/targets", False)]:
@@ -1790,11 +1809,11 @@ _CARGO_EXPLICIT_ROOTS = None
 
 def _manifest_dir_skipped(pkg_dir):
     """True when manifests under pkg_dir seed nothing: a target/
-    build segment anywhere in the path, or an excluded prefix."""
+    build segment anywhere in the path, or an excluded prefix
+    outside the switched shared crates."""
     if "target" in pkg_dir.split("/"):
         return True
-    return any(("%s/" % pkg_dir).startswith(p)
-               for p in EXCLUDE_PREFIXES)
+    return _scope_excluded("%s/" % pkg_dir)
 
 
 def _parse_manifest(text):

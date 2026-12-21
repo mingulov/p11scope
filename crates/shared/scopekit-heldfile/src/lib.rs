@@ -20,7 +20,8 @@
 //! differences are the ones the modularization design requires of
 //! every shared crate:
 //! typed errors instead of `Result<_, String>`, no PKCS#11 or manifest
-//! vocabulary, and no dependency beyond `std`, `libc` and `sha2`.
+//! vocabulary, and no dependency beyond `std`, `libc`, `sha2` and the
+//! `scopekit-credit` probe-accounting edge (`budget` re-exports it).
 //!
 //! Deliberate collapses, all decided by the design's crate map:
 //!

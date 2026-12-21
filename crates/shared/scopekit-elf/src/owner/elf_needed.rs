@@ -178,8 +178,8 @@ pub(crate) fn needed_libraries_loader_view(
                 );
             };
             // The loader's whole string range `[DT_STRTAB, + DT_STRSZ)`
-            // translates through one load, so every name byte read
-            // below is a byte the loader reads.
+            // translates (bridging exactly contiguous loads), so
+            // every name byte read below is a byte the loader reads.
             let Some(strtab_off) = loader.file_offset(tags.strtab, tags.strsz) else {
                 return Err("invalid DT_NEEDED string".to_string());
             };

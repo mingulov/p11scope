@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/attach/prearm_witness.rs
 
 use std::collections::BTreeSet;
 include!("tests/part_001.rs");

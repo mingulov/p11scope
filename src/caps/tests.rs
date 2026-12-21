@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/caps.rs
+
 use super::*;
 
 /// The stub bodies above must fail these until implemented (RED).

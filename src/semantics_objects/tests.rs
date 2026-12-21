@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/semantics_objects.rs
+
 use super::AsyncValue;
 
 // Async ids are private correlation keys: Debug names the type

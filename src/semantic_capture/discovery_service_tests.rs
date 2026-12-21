@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/semantic_capture.rs
+
 use super::*;
 use crate::events::{BoundedRecordSource, DiscoveryDrain, EventDrain, ScriptedRecords};
 use p11scope_ebpf_common::{DISCOVERY_KIND_EXEC, DiscoveryRecord, Event};

@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/attach/instance.rs
 
 use super::raise_fault_cell;
 use std::sync::atomic::{AtomicU64, Ordering};

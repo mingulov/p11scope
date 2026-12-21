@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/semantics_key_use.rs
 
 /// Explicit key-use evidence: association outcomes, never silent.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

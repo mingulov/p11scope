@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/attach/selected_detailed.rs
 
 use super::*;
 use std::os::fd::FromRawFd as _;

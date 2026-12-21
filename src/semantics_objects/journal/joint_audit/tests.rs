@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/semantics_objects/journal/joint_audit.rs
+
 use super::super::{JournalGap, ObjectEffects, SealFailure, SealFailureScope};
 use super::failure_rank;
 use super::{FailureApplyOutcome, fallback_close_destroys_proof};

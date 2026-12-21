@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/scope/inventory_cgroup.rs
+
 use super::*;
 use std::fs;
 use std::os::unix::fs::symlink;

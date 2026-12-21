@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/caller_metadata/presentation.rs
+
 use super::*;
 use crate::caller_metadata::parse_cgroup_membership;
 use scopekit_cgroup::acquire::{

@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/attach/journal.rs
 
 use super::{
     JournalSpec, PROGRAMS, check_journal_build, checked_journal_flavor,

@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/semantics.rs
+
 use super::*;
 use crate::plan::{AttachPlan, Slot};
 include!("corrective_tests/part_001.rs");

@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/caller_metadata.rs
+
 use super::*;
 
 fn membership(path: &str) -> Vec<u8> {

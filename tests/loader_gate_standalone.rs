@@ -2431,3 +2431,19 @@ fn loader_gate_explore_schedules_exhaustively() {
     }
     let _ = std::fs::remove_dir_all(&work);
 }
+
+/// 4.5 stress-lifecycle smoke: 200 phase-locked generations over 4
+/// slots with 4 hitters looping over all slots, exact
+/// per-generation counters. The full 1e6-generation cell runs
+/// directly (see the lane report), not in the suite.
+#[test]
+fn loader_gate_stress_lifecycle_quick() {
+    drive_gate(
+        "stress-lifecycle-quick",
+        &[
+            "ASSERT stress_no_refusals",
+            "ASSERT stress_admitted_all_issued",
+            "ASSERT stress_lifecycle_complete",
+        ],
+    );
+}

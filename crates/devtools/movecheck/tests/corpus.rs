@@ -125,6 +125,7 @@ edit_kinds! {
     VisSuperToPubInNested,
     VisMethodToSuper,
     VisSuperToPubInInlineMod,
+    VisSuperToPubInNestedDecl,
     AbsoluteIncludeMoves,
     MacroOrderDifferentNames,
     DoubleInlineSameName,
@@ -193,6 +194,7 @@ edit_kinds! {
     VisPathNestedStripTopLevelNarrows,
     VisPathNestedStripImplMemberOutside,
     VisPathNestedStripExternOutside,
+    VisPathNestedStripFieldOutside,
     VisToPubInPath,
     VisChangedSameFile,
     VisTwoPubInPaths,
@@ -430,6 +432,7 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::VisSuperToPubInNested => "VisSuperToPubInNested",
         EditKind::VisMethodToSuper => "VisMethodToSuper",
         EditKind::VisSuperToPubInInlineMod => "VisSuperToPubInInlineMod",
+        EditKind::VisSuperToPubInNestedDecl => "VisSuperToPubInNestedDecl",
         EditKind::AbsoluteIncludeMoves => "AbsoluteIncludeMoves",
         EditKind::MacroOrderDifferentNames => "MacroOrderDifferentNames",
         EditKind::DoubleInlineSameName => "DoubleInlineSameName",
@@ -497,6 +500,7 @@ fn edit_kind_name(kind: EditKind) -> &'static str {
         EditKind::VisPathNestedStripTopLevelNarrows => "VisPathNestedStripTopLevelNarrows",
         EditKind::VisPathNestedStripImplMemberOutside => "VisPathNestedStripImplMemberOutside",
         EditKind::VisPathNestedStripExternOutside => "VisPathNestedStripExternOutside",
+        EditKind::VisPathNestedStripFieldOutside => "VisPathNestedStripFieldOutside",
         EditKind::VisToPubInPath => "VisToPubInPath",
         EditKind::VisChangedSameFile => "VisChangedSameFile",
         EditKind::VisTwoPubInPaths => "VisTwoPubInPaths",
@@ -1558,6 +1562,47 @@ unsafe extern "C" {
         allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
         must_mention: Some("foreign"),
     },
+    // Struct-field twin: the field pair shares the item's failed
+    // validation, so a private-to-`pub(super)` field step outside the
+    // declaration ancestry refuses like the item step does.
+    Case {
+        kind: EditKind::VisPathNestedStripFieldOutside, name: "vis-path-nested-strip-field-outside",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+struct Point {
+    x: u32,
+}
+
+mod m {
+    fn occupant() -> u32 {
+        0
+    }
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+
+    fn occupant() -> u32 {
+        0
+    }
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+struct Point {
+    pub(super) x: u32,
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::Violations(&[ViolationKind::VisibilityWidened]),
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader],
+        must_mention: Some("field 0"),
+    },
     Case {
         kind: EditKind::VisTestsOutMemberPrivateToSuper, name: "vis-tests-out-member-private-to-pub-super-is-widening",
         base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
@@ -1704,6 +1749,51 @@ mod inner {
         ],
         path_loaded: &[], expect: Expect::MoveOnly,
         allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Visibility],
+        must_mention: None,
+    },
+    // The `pub(super)`-to-`pub(in …)` arm proves the parent from the
+    // base chain, so a nested declaration does not change it: the
+    // base parent is still the file module, and the head path names
+    // it exactly. The re-export sits inside the declaring module,
+    // where the nested child resolves.
+    Case {
+        kind: EditKind::VisSuperToPubInNestedDecl, name: "vis-pub-super-to-exact-nested-decl-path",
+        base: &[("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    pub(super) fn secret() -> u32 {
+        7
+    }
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#)],
+        head: &[
+            ("src/parent.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+mod m {
+    #[path = "../child.rs"]
+    mod child;
+
+    pub(in crate::parent) use self::child::*;
+}
+
+pub fn top() -> u32 {
+    2
+}
+"#),
+            ("src/parent/child.rs", r#"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/parent.rs
+pub(in crate::parent) fn secret() -> u32 {
+    7
+}
+"#),
+        ],
+        path_loaded: &[], expect: Expect::MoveOnly,
+        allowed: &[AllowedKind::RecipeModule, AllowedKind::NewFileHeader, AllowedKind::Visibility, AllowedKind::Facade],
         must_mention: None,
     },
     Case {
@@ -12317,6 +12407,22 @@ const MODULE_CONTEXTS: &[ModuleContext] = &[
         occupants: &["src/parent/m/occupant.rs"],
     },
     ModuleContext {
+        name: "vis-path-nested-strip-field-outside",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
+        name: "vis-pub-super-to-exact-nested-decl-path",
+        roots: &[],
+        test_roots: &[],
+        force_stems: &[],
+        force_unstemmed: &[],
+        occupants: &["src/parent/m/occupant.rs"],
+    },
+    ModuleContext {
         name: "path-nested-in-mod-rs",
         roots: &[],
         test_roots: &[],
@@ -12889,7 +12995,7 @@ fn kind_words<T: std::fmt::Debug>(kinds: &[T]) -> Vec<String> {
 fn corpus_covers_every_edit_kind() {
     // The macro keeps the enum and the list in lockstep; the length pin
     // documents the size and the per-kind loop below requires a case.
-    assert_eq!(ALL_KINDS.len(), 296, "update ALL_KINDS with the enum");
+    assert_eq!(ALL_KINDS.len(), 298, "update ALL_KINDS with the enum");
     let kinds: HashSet<EditKind> = ALL_KINDS.iter().copied().collect();
     assert_eq!(kinds.len(), ALL_KINDS.len(), "duplicate kind in ALL_KINDS");
     let names: HashSet<&str> = ALL_KINDS.iter().map(|kind| edit_kind_name(*kind)).collect();
@@ -13848,7 +13954,7 @@ fn oracle_grants_compile_with_rustc() {
         stale.join(", ")
     );
     assert_eq!(
-        compiled, 174,
+        compiled, 176,
         "grant oracle: compiled count moved (grants added or lost?)"
     );
     assert!(

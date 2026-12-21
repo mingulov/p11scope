@@ -2092,7 +2092,10 @@ fn strip_canons<'a>(
 /// the head chain past the declaration chain, the
 /// private-to-`pub(super)` check runs on the residual chain: the
 /// stripped frames name the child's own ancestry, so only a surviving
-/// inline module widens.
+/// inline module widens. When a nested entry exists but the strip
+/// fails, the pair proves nothing about a nested child: the check
+/// fails closed instead of evaluating the raw chain as if the child
+/// were direct.
 fn vis_transition(
     base: &NormItem,
     head: &NormItem,
@@ -2101,9 +2104,10 @@ fn vis_transition(
     nested: Option<&[String]>,
 ) -> VisVerdict {
     let root = base.file.as_str();
-    let strip = match nested {
-        Some(canons) if chain_strips_to(&base.chain, canons, &head.chain) => canons.len(),
-        _ => 0,
+    let (strip, nested_unstripped) = match nested {
+        Some(canons) if chain_strips_to(&base.chain, canons, &head.chain) => (canons.len(), false),
+        Some(_) => (0, true),
+        None => (0, false),
     };
     let mut paths = Vec::new();
     let mut unprovable: Option<String> = None;
@@ -2116,6 +2120,7 @@ fn vis_transition(
             root,
             &base.chain,
             strip,
+            nested_unstripped,
             base_graph,
             base_loaded,
         ) {
@@ -2145,14 +2150,17 @@ fn vis_transition(
 /// `strip` counts leading declaration-chain frames of a nested recipe
 /// correspondence to skip in the private-to-`pub(super)` arm only
 /// (the `pub(super)`-to-`pub(in …)` arm proves the parent from the raw
-/// chain). A strip past the chain end falls back to the raw chain:
-/// fail-closed, never silently exact.
+/// chain). `nested_unstripped` marks a nested entry whose strip
+/// failed: the arm refuses outright, since the raw chain proves
+/// nothing about a nested child. A strip past the chain end likewise
+/// refuses: both are validation failures, never fallbacks.
 fn vis_pair(
     before: &VisDetail,
     after: &VisDetail,
     root: &str,
     chain: &[EnvelopeFrame],
     strip: usize,
+    nested_unstripped: bool,
     graph: &ModuleGraph,
     loaded: &HashSet<String>,
 ) -> VisVerdict {
@@ -2170,8 +2178,18 @@ fn vis_pair(
             // transparent-only. Any surviving inline `mod` — same-file
             // nesting, a residual module under a nested declaration,
             // or an extracted tests module — scopes the item narrower
-            // than the `pub(super)` it would gain: a widening.
-            let residual = chain.get(strip..).unwrap_or(chain);
+            // than the `pub(super)` it would gain: a widening. A
+            // nested entry whose chain fails to strip proves nothing
+            // about the residual (the item never sat inside the
+            // declaration ancestry), and neither does a strip longer
+            // than the chain: both refuse instead of evaluating the
+            // raw chain as if the child were direct.
+            if nested_unstripped {
+                return VisVerdict::No;
+            }
+            let Some(residual) = chain.get(strip..) else {
+                return VisVerdict::No;
+            };
             if residual
                 .iter()
                 .any(|frame| frame.container == Container::Mod)
@@ -3802,7 +3820,7 @@ mod tests {
         loaded: &HashSet<String>,
     ) -> VisVerdict {
         let graph = proof_graph(&[]);
-        vis_pair(&before, &after, root, &[], 0, &graph, loaded)
+        vis_pair(&before, &after, root, &[], 0, false, &graph, loaded)
     }
 
     /// [`pair`] against a real loader tree (`src/lib.rs` loads
@@ -3823,7 +3841,7 @@ mod tests {
                 ("src/engine/parent.rs", ""),
             ],
         );
-        vis_pair(&before, &after, root, &[], 0, &graph, loaded)
+        vis_pair(&before, &after, root, &[], 0, false, &graph, loaded)
     }
 
     #[test]
@@ -3910,6 +3928,7 @@ mod tests {
                 "src/lib.rs",
                 &[],
                 0,
+                false,
                 &rooted,
                 &empty
             ),
@@ -3987,6 +4006,7 @@ mod tests {
                     "src/a.rs",
                     chain,
                     0,
+                    false,
                     &graph,
                     &empty
                 ),
@@ -4003,6 +4023,7 @@ mod tests {
                     "src/a.rs",
                     chain,
                     0,
+                    false,
                     &graph,
                     &empty
                 ),
@@ -4014,8 +4035,9 @@ mod tests {
 
     /// Declaration-chain stripping: leading nested-recipe frames name
     /// the child's own ancestry, so only a surviving inline module
-    /// past the strip widens. A strip past the chain end falls back
-    /// to the raw chain (fail-closed).
+    /// past the strip widens. A failed strip validation, or a strip
+    /// past the chain end, refuses outright: fail-closed, never a
+    /// raw-chain fallback.
     #[test]
     fn vis_pair_strip_covers_declaration_chain() {
         let empty: HashSet<String> = HashSet::new();
@@ -4033,6 +4055,7 @@ mod tests {
                 "src/a.rs",
                 chain,
                 strip,
+                false,
                 &graph,
                 &empty,
             )
@@ -4051,9 +4074,28 @@ mod tests {
         assert_eq!(check(&depth2, 1), VisVerdict::No);
         // No strip is the raw-chain rule.
         assert_eq!(check(&depth1, 0), VisVerdict::No);
-        // A strip past the chain end falls back to the raw chain.
+        // A strip past the chain end refuses: a validation failure,
+        // never a raw-chain fallback.
         assert_eq!(check(&depth1, 5), VisVerdict::No);
-        assert_eq!(check(&[], 1), VisVerdict::Ok(Vec::new()));
+        assert_eq!(check(&[], 1), VisVerdict::No);
+        // A failed nested-strip validation refuses whatever the raw
+        // residual holds: empty, transparent or modular.
+        let refused = |chain: &[EnvelopeFrame]| {
+            vis_pair(
+                &VisDetail::Private,
+                &VisDetail::Super,
+                "src/a.rs",
+                chain,
+                0,
+                true,
+                &graph,
+                &empty,
+            )
+        };
+        assert_eq!(refused(&[]), VisVerdict::No);
+        assert_eq!(refused(&[frame(Container::Impl, "Engine")]), VisVerdict::No);
+        assert_eq!(refused(&[frame(Container::Extern, "C")]), VisVerdict::No);
+        assert_eq!(refused(&depth1), VisVerdict::No);
     }
 
     /// The strip gate passes nested canons for recipe matches only:
@@ -4151,6 +4193,32 @@ mod tests {
         assert_eq!(
             run(&field_base, &field_head, canons.as_deref()),
             VisVerdict::Ok(Vec::new())
+        );
+        // A nested entry whose strip fails refuses even with an empty
+        // or transparent residual: the item never sat inside the
+        // declaration ancestry.
+        let top_base = item(vec![]);
+        let top_head = head(vec![]);
+        assert_eq!(run(&top_base, &top_head, canons.as_deref()), VisVerdict::No);
+        let impl_base = item(vec![frame(Container::Impl, "Engine")]);
+        let impl_head = head(vec![frame(Container::Impl, "Engine")]);
+        assert_eq!(
+            run(&impl_base, &impl_head, canons.as_deref()),
+            VisVerdict::No
+        );
+        let extern_base = item(vec![frame(Container::Extern, "C")]);
+        let extern_head = head(vec![frame(Container::Extern, "C")]);
+        assert_eq!(
+            run(&extern_base, &extern_head, canons.as_deref()),
+            VisVerdict::No
+        );
+        // Fields share the item's failed validation.
+        let bare_field_base = vis_item("src/a.rs", VisDetail::Private, vec![VisDetail::Private]);
+        let bare_field_head =
+            vis_item("src/a/child.rs", VisDetail::Private, vec![VisDetail::Super]);
+        assert_eq!(
+            run(&bare_field_base, &bare_field_head, canons.as_deref()),
+            VisVerdict::No
         );
     }
 

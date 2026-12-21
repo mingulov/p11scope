@@ -301,64 +301,14 @@ class FastLaneTests(unittest.TestCase):
     def test_split_proof_covers_split_and_task(self):
         self.assertEqual(check_branches("split-proof.yml", SPLIT_PUSH_BRANCHES), [])
 
-    def test_split_movecheck_uses_full_history_without_a_branch_fetch(self):
-        steps = load("split-proof.yml")["jobs"]["movecheck"]["steps"]
-        checkouts = [step for step in steps
-                     if step.get("uses", "").startswith("actions/checkout@")]
-        self.assertEqual(len(checkouts), 1)
-        self.assertEqual(checkouts[0]["with"].get("fetch-depth"), 0)
-        proof = [step for step in steps
-                 if step.get("run") == "scripts/ci/split-proof.sh movecheck"]
-        self.assertEqual(len(proof), 1)
-        self.assertNotIn("if", proof[0])
-        self.assertRegex(proof[0]["env"]["SPLIT_RANGE_PIN"], r"^[0-9a-f]{64}$")
-        for step in steps:
-            self.assertNotRegex(step.get("run", ""), r"\bgit\s+fetch\b")
-
-    def test_split_scheduled_audit_checks_history_cold_and_advises_forward(self):
+    def test_split_scheduled_audit_runs_the_config_matrix(self):
         workflow = load("split-proof.yml")
         self.assertEqual(len(workflow[True]["schedule"]), 1)
         self.assertEqual(workflow["concurrency"], {
             "group": "split-proof-${{ github.event_name }}-${{ github.ref }}",
             "cancel-in-progress": "${{ github.event_name == 'push' }}",
         })
-        job = workflow["jobs"]["movecheck"]
-        self.assertNotIn("if", job)
-        historical, = [step for step in job["steps"] if step.get("run") == "scripts/ci/split-proof.sh movecheck"]
-        self.assertNotIn("if", historical)
-        self.assertEqual(historical["env"]["SPLIT_HISTORICAL_AUDIT"],
-                         "${{ github.event_name == 'schedule' && 'full' || 'snapshot' }}")
-        # Advisory forward policy (owner decision 2026-12-20): every pushed
-        # edge is typed into the step summary, and only a false `Split:
-        # pure-move` claim fails. The forward prover never runs as its own
-        # blocking gate; it runs through the advisory wrapper after history.
-        self.assertEqual([step for step in job["steps"]
-                          if "scripts/ci/movecheck-forward.py" in step.get("run", "")], [])
-        advisory, = [step for step in job["steps"]
-                     if step.get("name") == "Advisory forward ownership over the pushed range"]
-        self.assertNotIn("if", advisory)
-        self.assertGreater(job["steps"].index(advisory),
-                           job["steps"].index(historical))
-        self.assertEqual(advisory["env"]["SPLIT_ADVISORY_BEFORE"],
-                         "${{ github.event.before }}")
-        self.assertEqual(advisory["env"]["SPLIT_ADVISORY_AFTER"],
-                         "${{ github.sha }}")
-        self.assertIn("scripts/ci/movecheck-advisory.py", advisory["run"])
-        self.assertIn("--test-owner-tool", advisory["run"])
-        self.assertIn('test -x "$owner"', advisory["run"])
-        block = (WORKFLOWS / "split-proof.yml").read_text(encoding="utf-8")
-        block = block.split("  movecheck:")[1].split("\n  ledger:")[0]
-        self.assertIn("Split: pure-move", block)
-        self.assertIn("advisory", block)
-        self.assertIn("dev/v0.8.2", block)
-        guard, = [step for step in job["steps"]
-                  if "test_movecheck_historical_debt" in step.get("run", "")]
-        self.assertIn("test_movecheck_advisory", guard["run"])
-        self.assertIn("test_movecheck_git_hygiene", guard["run"])
-        self.assertIn("scripts/ci/forward-test-owner/Cargo.toml", guard["run"])
-        self.assertIn("test_native_test_only_routing", guard["run"])
-        self.assertIn("test_native_ambiguous_test_loader_is_not_authority", guard["run"])
-        self.assertEqual(guard["env"]["CARGO_TARGET_DIR"], "${{ github.workspace }}/target")
+        self.assertEqual(list(workflow["jobs"]), ["configs"])
 
     def test_package_preview_has_no_push_trigger(self):
         self.assertEqual(check_no_push("package-preview.yml"), [])

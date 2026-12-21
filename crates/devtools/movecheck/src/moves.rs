@@ -2154,6 +2154,7 @@ fn vis_transition(
 /// failed: the arm refuses outright, since the raw chain proves
 /// nothing about a nested child. A strip past the chain end likewise
 /// refuses: both are validation failures, never fallbacks.
+#[allow(clippy::too_many_arguments)] // One visibility transition: the pair, its scope proof inputs, and the loader graph facts, forwarded exactly.
 fn vis_pair(
     before: &VisDetail,
     after: &VisDetail,

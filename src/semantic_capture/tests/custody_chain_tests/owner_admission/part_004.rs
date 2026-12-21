@@ -1,0 +1,387 @@
+
+#[test]
+fn owner_admission_bound_scope_after_expiry_separates_loss_episodes() {
+    let mut scene = AdmissionScene::new(Selection::Cgroup);
+    scene.prepare_without_cookie();
+    scene.observe_entry();
+    let pid = scene.child.id();
+    let membership = scene.dir.path().join("cgroup.procs");
+    for _ in 0..3 {
+        scene.pass();
+    }
+    scene.assert_admitted();
+    let original = scene
+        .coordinator
+        .semantic_bindings()
+        .get(scene.caller())
+        .unwrap()
+        .pin();
+    // Already-bound providers are re-proved on later passes. Count the
+    // receipts caused by this loss episode, independently of setup refreshes.
+    let accepted_before_loss = scene.h0.0.borrow().accepted;
+    assert!(accepted_before_loss > 0);
+    let collected = scene.collect();
+    std::fs::write(&membership, "").unwrap();
+    scene.apply(collected);
+    assert_eq!(scene.h0.0.borrow().accepted, accepted_before_loss + 1);
+    let accepted_after_loss = scene.h0.0.borrow().accepted;
+    assert_eq!(scene.h0.0.borrow().capture.continuity_cuts(), 1);
+    assert!(
+        !scene
+            .coordinator
+            .semantic_bindings()
+            .get(scene.caller())
+            .unwrap()
+            .scope_current()
+    );
+    for _ in 0..2 {
+        scene.pass();
+    }
+    assert_eq!(scene.h0.0.borrow().capture.continuity_cuts(), 1);
+    assert_eq!(scene.h0.0.borrow().accepted, accepted_after_loss);
+
+    std::fs::write(&membership, format!("{pid}\n")).unwrap();
+    scene.h0.0.borrow_mut().after_refresh = Some(Box::new(|owned| {
+        // Time advances only forward. Expiry refuses this receipt without
+        // ending H0; a later actual refresh has its own newly minted deadline.
+        owned.io.held.script.now += Duration::from_secs(3);
+    }));
+    for _ in 0..3 {
+        scene.pass();
+        if scene.h0.0.borrow().accepted > accepted_after_loss {
+            break;
+        }
+    }
+    assert_eq!(scene.h0.0.borrow().accepted, accepted_after_loss + 1);
+    let accepted_after_expiry = scene.h0.0.borrow().accepted;
+    assert_eq!(
+        scene.h0.0.borrow().last_validation_refusal,
+        Some(CurrentReceiptRefusal::Deadline)
+    );
+    assert_eq!(scene.coordinator.semantic_bindings().len(), 1);
+    assert!(
+        !scene
+            .coordinator
+            .semantic_bindings()
+            .get(scene.caller())
+            .unwrap()
+            .scope_current(),
+        "a fresh scope proof alone cannot restore positive provider permission"
+    );
+    assert!(
+        scene
+            .coordinator
+            .registry()
+            .instances()
+            .all(|instance| instance.state
+                != crate::discovery::caller_registry::instance_input::InstanceLifecycle::Observed)
+    );
+    assert!(
+        scene.coordinator.registry().gaps().iter().any(|gap| {
+            gap.subject == "semantic admission refused"
+                && gap.reason == "provider_instance_unproven:admission_validation"
+        }),
+        "owner refusal is reached only after the exact scope/custody guard passed"
+    );
+    assert_eq!(scene.h0.0.borrow().capture.continuity_cuts(), 1);
+    assert!(Arc::ptr_eq(
+        &original,
+        scene.h0.0.borrow().last_effective.as_ref().unwrap()
+    ));
+
+    let unread = Rc::new(RefCell::new(None));
+    let delayed = unread.clone();
+    let leave = membership.clone();
+    scene.h0.0.borrow_mut().after_refresh = Some(Box::new(move |owned| {
+        assert_eq!(owned.io.held.script.last_health.fault, 1);
+        owned.io.held.enqueue(pid, 0, "C_SignInit", 0x000d, 0);
+        owned.io.held.enqueue(pid, 0, "C_Sign", 0, 0);
+        *delayed.borrow_mut() = Some(std::mem::take(&mut owned.io.held.script.records));
+        std::fs::write(leave, "").unwrap();
+    }));
+    scene.pass();
+    assert_eq!(scene.h0.0.borrow().accepted, accepted_after_expiry + 1);
+    assert_eq!(scene.coordinator.semantic_bindings().len(), 1);
+    assert_eq!(unread.borrow().as_ref().unwrap().len(), 2);
+    let after_second_loss = scene.h0.0.borrow().capture.continuity_cuts();
+    for _ in 0..2 {
+        scene.pass();
+    }
+    assert_eq!(
+        scene.h0.0.borrow().capture.continuity_cuts(),
+        after_second_loss,
+        "repeated absence must not invent another loss episode"
+    );
+
+    std::fs::write(&membership, format!("{pid}\n")).unwrap();
+    scene.h0.0.borrow_mut().after_refresh = Some(Box::new(move |owned| {
+        owned.io.held.script.records = unread.borrow_mut().take().unwrap();
+    }));
+    for _ in 0..3 {
+        scene.pass();
+    }
+    assert!(
+        scene
+            .coordinator
+            .semantic_bindings()
+            .get(scene.caller())
+            .unwrap()
+            .scope_current()
+    );
+    assert_eq!(
+        scene
+            .coordinator
+            .registry()
+            .instance_semantic_edges()
+            .filter_map(|row| row.semantics.as_ref())
+            .map(|reducer| reducer.completed())
+            .sum::<u64>(),
+        0,
+        "the second genuine scope loss must fence unchanged unread fault-1 calls"
+    );
+    assert_eq!(scene.h0.0.borrow().capture.continuity_cuts(), 2);
+
+    assert_eq!(scene.refresh_direct().0, vec![image(7)]);
+    {
+        let mut owned = scene.h0.0.borrow_mut();
+        assert_eq!(owned.io.held.script.last_health.fault, 2);
+        owned.io.held.enqueue(pid, 0, "C_SignInit", 0x000d, 0);
+        owned.io.held.enqueue(pid, 0, "C_Sign", 0, 0);
+    }
+    scene.pass();
+    assert_eq!(
+        scene
+            .coordinator
+            .registry()
+            .instance_semantic_edges()
+            .filter_map(|row| row.semantics.as_ref())
+            .map(|reducer| reducer.completed())
+            .sum::<u64>(),
+        1,
+        "a fresh real fault-2 receipt recovers useful work"
+    );
+    assert!(Arc::ptr_eq(
+        &original,
+        &scene
+            .coordinator
+            .semantic_bindings()
+            .get(scene.caller())
+            .unwrap()
+            .pin()
+    ));
+    assert_eq!(scene.h0.0.borrow().capture.continuity_cuts(), 2);
+}
+
+#[test]
+fn owner_terminal_real_worker_control_waits_for_the_original_close() {
+    let file = Arc::new(tempfile::tempfile().unwrap());
+    let (mut terminal, mut control) = TerminalCloseFixture::new(file);
+    terminal.begin();
+    control
+        .entered
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap();
+    let progress = terminal.worker.as_ref().unwrap().progress();
+    assert_eq!(
+        (progress.attempted, progress.released, progress.remaining),
+        (1, 0, 0)
+    );
+    terminal.settle(&mut control);
+}
+
+#[test]
+fn owner_terminal_driver_begins_detailed_closes_before_native_retirement() {
+    let mut scene = AdmissionScene::new(Selection::Pid);
+    scene.prepare_without_cookie();
+    scene.observe_entry();
+    let pid = scene.child.id();
+    scene.h0.0.borrow_mut().after_refresh = Some(Box::new(move |owned| {
+        owned.io.held.enqueue(pid, 0, "C_SignInit", 0x000d, 0);
+    }));
+    for _ in 0..3 {
+        scene.pass();
+    }
+    scene.assert_admitted();
+    assert!(
+        scene
+            .coordinator
+            .registry()
+            .instance_semantic_edges()
+            .any(|row| {
+                row.semantics
+                    .as_ref()
+                    .is_some_and(|semantics| semantics.has_live_operations())
+            })
+    );
+    let original = scene
+        .h0
+        .0
+        .borrow()
+        .io
+        .retained_attachment(0)
+        .unwrap()
+        .retirement_lease();
+    let (terminal, mut control) = TerminalCloseFixture::new(original);
+    scene.h0.0.borrow_mut().terminal = Some(terminal);
+    assert_eq!(scene.refresh_direct().0, vec![image(7)]);
+    scene
+        .h0
+        .0
+        .borrow_mut()
+        .io
+        .held
+        .enqueue(pid, 0, "C_Sign", 0, 0);
+    scene.lane = Some(crate::inventory::classic_semantic_stop_for_test(
+        &mut scene.coordinator,
+        scene.lane.take().unwrap(),
+    ));
+    assert!(scene.h0.0.borrow().capture.stopped);
+    assert_eq!(scene.coordinator.registry().instances().count(), 1);
+    assert_eq!(
+        scene
+            .coordinator
+            .registry()
+            .instance_semantic_edges()
+            .filter_map(|row| row.semantics.as_ref())
+            .map(|reducer| reducer.completed())
+            .sum::<u64>(),
+        1,
+        "the real terminal drain publishes the queued last return before H0 Finish"
+    );
+    assert!(
+        scene
+            .coordinator
+            .registry()
+            .instance_semantic_edges()
+            .all(|row| row.reasons.contains(&InstanceReason::CaptureStopped))
+    );
+    assert!(
+        scene
+            .coordinator
+            .registry()
+            .instance_semantic_edges()
+            .all(|row| {
+                row.semantics
+                    .as_ref()
+                    .is_none_or(|semantics| !semantics.has_live_operations())
+            })
+    );
+    assert!(scene.lane.as_ref().unwrap().staged_semantic_age().is_none());
+
+    // This hook returns before the real caller starts NativeLane::stop. The
+    // Detailed kernel close must already be running, with its owner retained.
+    let entered_before_native = control
+        .entered
+        .recv_timeout(Duration::from_millis(500))
+        .is_ok();
+    let mut owned = scene.h0.0.borrow_mut();
+    let terminal = owned.terminal.as_mut().unwrap();
+    let begins_before_native = terminal.begins;
+    if !entered_before_native {
+        // Release/join even on a regression; the assertion never strands a
+        // real gated worker merely because production failed to start it.
+        terminal.begin();
+        control
+            .entered
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        terminal.settle(&mut control);
+    }
+    drop(owned);
+    if entered_before_native {
+        control.release.take().unwrap().send(()).unwrap();
+        scene
+            .lane
+            .take()
+            .unwrap()
+            .finish_owned_terminal_cleanup(&|| false, &mut Vec::new())
+            .unwrap();
+        assert!(
+            scene
+                .h0
+                .0
+                .borrow()
+                .terminal
+                .as_ref()
+                .unwrap()
+                .worker
+                .is_none()
+        );
+    }
+    assert!(
+        entered_before_native,
+        "Detailed close must begin after real H0 Finish publication, before Inventory retirement"
+    );
+    assert_eq!(
+        begins_before_native, 1,
+        "the post-retirement safety hook must not resubmit"
+    );
+}
+
+#[test]
+fn owner_terminal_failed_publication_does_not_start_or_claim_early_retirement() {
+    let mut scene = AdmissionScene::new(Selection::Pid);
+    scene.prepare_without_cookie();
+    scene.observe_entry();
+    let pid = scene.child.id();
+    scene.h0.0.borrow_mut().after_refresh = Some(Box::new(move |owned| {
+        owned.io.held.enqueue(pid, 0, "C_SignInit", 0x000d, 0);
+    }));
+    for _ in 0..3 {
+        scene.pass();
+    }
+    scene.assert_admitted();
+    let original = scene
+        .h0
+        .0
+        .borrow()
+        .io
+        .retained_attachment(0)
+        .unwrap()
+        .retirement_lease();
+    let (terminal, mut control) = TerminalCloseFixture::new(original);
+    scene.h0.0.borrow_mut().terminal = Some(terminal);
+    scene.lane = Some(
+        crate::inventory::classic_semantic_stop_refusing_publication_for_test(
+            &mut scene.coordinator,
+            scene.lane.take().unwrap(),
+        ),
+    );
+    assert!(
+        scene.h0.0.borrow().capture.stopped,
+        "real H0 stopped before the injected publication refusal"
+    );
+    assert!(scene.lane.as_ref().unwrap().staged_semantic_age().is_some());
+    assert!(!scene.h0.0.borrow().terminal_published);
+    assert_eq!(scene.h0.0.borrow().terminal.as_ref().unwrap().begins, 0);
+    assert!(control.entered.try_recv().is_err());
+    assert!(
+        scene
+            .coordinator
+            .registry()
+            .instance_semantic_edges()
+            .all(|row| !row.reasons.contains(&InstanceReason::CaptureStopped))
+    );
+    // The command still owns this complete envelope after a refused Finish.
+    // Explicit negative cleanup after outputs may start and settle it, without
+    // retroactively publishing the missing Finish or granting any semantics.
+    control.release.take().unwrap().send(()).unwrap();
+    scene
+        .lane
+        .take()
+        .unwrap()
+        .finish_owned_terminal_cleanup(&|| false, &mut Vec::new())
+        .unwrap();
+    assert!(
+        scene
+            .h0
+            .0
+            .borrow()
+            .terminal
+            .as_ref()
+            .unwrap()
+            .worker
+            .is_none()
+    );
+    assert!(!scene.h0.0.borrow().terminal_published);
+}

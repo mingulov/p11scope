@@ -1,5 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/scan/witness.rs
+//!
 //! Overlay lower layer candidates and their proof.
 
 use super::*;

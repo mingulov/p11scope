@@ -1,5 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/inventory_workload.rs
+//!
 //! The scale specification and its ledger assertions.
 
 use super::*;

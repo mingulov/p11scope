@@ -1,5 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/scan.rs
+//!
 //! Scan limits, discovery policy and window receipts.
 
 use super::*;

@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/scan_pass.rs
+
 /// Cache-victim liveness reclaims only on proof: a proved change
 /// (a different start time, or no process holding the pid); an
 /// unknown verdict sorts live.

@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/refresh_queue.rs
+
 use super::*;
 
 /// Owner 3b table: the retirement prover maps live state to

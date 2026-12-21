@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/confirm_shards.rs
+
 use super::{AcceptedKind, SegmentProof, attribute_unselected_with_segment_proof};
 use crate::discovery::caller_registry::ExeIdentity;
 use crate::discovery::identity::{ExaminedObject, FileIdentity, MappedFile, PinnedObjectId};

@@ -1,5 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/scan/budget.rs
+//!
 //! Capture budget: table and interface admission and file fact caches.
 
 use super::*;

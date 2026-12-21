@@ -1,5 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/confirm_shards.rs
+//!
 //! Proof finishing, preview counters and budget actions.
 
 use super::*;

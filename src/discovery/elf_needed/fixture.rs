@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/elf_needed.rs
+
 //! Hand-built minimal ELF fixtures with exact `DT_NEEDED`/`DT_SONAME`
 //! control. No toolchain dependency; every byte is asserted.
 //!

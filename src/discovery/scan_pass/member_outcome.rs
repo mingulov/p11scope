@@ -1,5 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/scan_pass.rs
+//!
 //! Member scan outcomes and demotion after repeated budget stops.
 
 /// A scan member for cursor purposes: pid plus the proven generation

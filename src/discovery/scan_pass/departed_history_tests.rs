@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/scan_pass.rs
+
 use super::{
     CommittedCursorProgress, DecodeCursorKey, MAX_DECODE_CURSORS, ResumeHistory, SweepFrontier,
 };

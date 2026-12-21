@@ -1,5 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/scan/bracket.rs
+//!
 //! Module path quoting, provider checks and exclusion decisions.
 
 use super::*;

@@ -1,5 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/kernel_identity.rs
+//!
 //! Anchor exclusions, custody caps and the examined anchor custody.
 
 use super::*;

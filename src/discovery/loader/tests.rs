@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/loader.rs
+
 use super::*;
 use crate::discovery::loader_lifetime::{LifetimeDomain, LifetimeRegistry};
 use p11scope_manifest::maps::Device;

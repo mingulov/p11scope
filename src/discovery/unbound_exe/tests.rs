@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/unbound_exe.rs
+
 use super::*;
 use std::cell::Cell;
 include!("tests/part_001.rs");

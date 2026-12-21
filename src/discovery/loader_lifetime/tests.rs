@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/loader_lifetime.rs
+
 use super::*;
 
 fn fresh_registry() -> (LifetimeDomain, LifetimeRegistry) {

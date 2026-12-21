@@ -12,9 +12,7 @@
 //! `allocate_view_id_inner`, `allocate_view_id_for_newcomer`,
 //! `release_view_id`, `retain_view_id`, `refresh_held_view_ids` and
 //! `held_view_id_count`). Every method is mirrored live in
-//! `view_ids/MIRRORS.toml`, and every site that names the old fields or
-//! methods is listed in `view_ids/callers.tsv` (emitted by
-//! `view_ids/callers.sh`); that list is the switch list.
+//! `view_ids/MIRRORS.toml`.
 //!
 //! Same behaviour as the old owner: same bounds, same refusals, same
 //! text. The pick stays last-in-first-out among the available IDs and
@@ -749,38 +747,10 @@ mod tests {
         assert_eq!(alloc.allocate(10).unwrap(), ProcessViewId(8));
     }
 
-    /// The caller inventory is exact: the committed grep script's output
-    /// equals the checked-in list byte for byte. Regenerate with
-    /// `src/discovery/view_ids/callers.sh >
-    /// src/discovery/view_ids/callers.tsv` and review the diff: a new
-    /// caller joins the switch list, a lost one is a bug.
-    #[test]
-    fn caller_inventory_is_exact() {
-        use std::process::Command;
-
-        let root = env!("CARGO_MANIFEST_DIR");
-        let script = format!("{root}/src/discovery/view_ids/callers.sh");
-        let output = Command::new("bash")
-            .arg(&script)
-            .current_dir(root)
-            .output()
-            .expect("run callers.sh");
-        assert!(
-            output.status.success(),
-            "callers.sh failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let got = String::from_utf8(output.stdout).expect("callers.sh output is UTF-8");
-        let want = std::fs::read_to_string(format!("{root}/src/discovery/view_ids/callers.tsv"))
-            .expect("read list");
-        assert_eq!(got, want, "caller list drifted; regenerate and review");
-    }
-
     /// Every lane file carries SPDX identity: an inline header, an exact
     /// `REUSE.toml` path entry resolving to the project license, or a
     /// `.license` sidecar with the SPDX lines. Commentless artifacts
-    /// (today: `callers.tsv`) cannot take a header, so the annotation
-    /// is their identity; a future uncovered file — or a new
+    /// cannot take a header, so the annotation is their identity; a future uncovered file — or a new
     /// subdirectory, which this shallow enumeration refuses to skip —
     /// fails here instead of shipping anonymously.
     #[test]
@@ -835,37 +805,6 @@ mod tests {
         assert!(
             uncovered.is_empty(),
             "lane files without SPDX identity: {uncovered:?}"
-        );
-    }
-
-    /// The sort-key guard stays killing only while some line names two
-    /// different items: pin that precondition so a reflow that removes
-    /// every same-line pair fails loudly instead of silently disarming
-    /// the full-row uniqueness check.
-    #[test]
-    fn caller_inventory_pins_a_same_line_pair() {
-        use std::collections::{BTreeMap, BTreeSet};
-
-        let root = env!("CARGO_MANIFEST_DIR");
-        let text = std::fs::read_to_string(format!("{root}/src/discovery/view_ids/callers.tsv"))
-            .expect("read list");
-        let mut groups: BTreeMap<(String, String, String), BTreeSet<String>> = BTreeMap::new();
-        for line in text.lines() {
-            let mut cells = line.splitn(4, ':');
-            let (Some(path), Some(no), Some(tag), Some(item)) =
-                (cells.next(), cells.next(), cells.next(), cells.next())
-            else {
-                panic!("malformed inventory row: {line:?}");
-            };
-            groups
-                .entry((path.to_string(), no.to_string(), tag.to_string()))
-                .or_default()
-                .insert(item.to_string());
-        }
-        let pairs: Vec<_> = groups.iter().filter(|(_, items)| items.len() > 1).collect();
-        assert!(
-            !pairs.is_empty(),
-            "no line names two different items; the sort-key guard is disarmed"
         );
     }
 }

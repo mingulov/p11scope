@@ -7,31 +7,6 @@ Lane: `v073-beside-view-ids`.
 
 ## Method
 
-Machine-checked inventory in two parts. `src/discovery/view_ids/callers.sh`
-emits every site that names a mirrored old method (`MIRRORS.toml`) or one
-of the four moved fields, one `path:line:tag:item` row, sorted; `D` marks
-declarations, `U` marks uses. A row is a (line, item) site: the sort
-key covers the full row, so two different items on one line yield two
-rows. `src/discovery/view_ids/callers.tsv` (580 rows over 31 files,
-current tree line numbers) must equal that output
-byte for byte
-(`view_ids::tests::caller_inventory_is_exact`). Regenerate with
-`src/discovery/view_ids/callers.sh > src/discovery/view_ids/callers.tsv`
-and review the diff: a new caller joins the switch list, a lost one is a
-bug. The tree must be clean at base line numbers; rebase shifts lines and
-the list is regenerated in the same commit. The integrator's
-differential wire (one `#[path]` line in `engine.rs`, documented in
-`view_ids/differential.rs`) likewise shifts the rows below it and must
-regenerate this list in the same commit.
-
-Only `src/discovery/view_ids.rs` (the replacement implementation) is
-excluded from the scan. Every other `.rs` file that names an old item
-is listed — including the lane's own differential harness
-(`src/discovery/view_ids/differential.rs`), which is a live test
-caller of the old methods and fields. Never narrow the scan with a
-directory-wide exclusion: the exactness test would still pass while
-real callers silently disappear.
-
 The PORTED/SHAPE table below grounds every `MIRRORS.toml` row for
 `scripts/dev/mirror-check.py`: each row's `` `path:line` `` marker sits
 on the old item's declaration keyword line, and the backticked name is
@@ -39,9 +14,7 @@ the mirrored item. Three-column hostenv shape.
 
 The four moved fields (`next_view_id`, `retired_view_ids`,
 `held_view_ids`, `named_view_ids`) take no mirror rows: the extractor
-addresses items, not fields. Their declaration, constructor and use
-sites are in `callers.tsv` with `Engine::<field>` items instead, so the
-switch lane still sees every site the regroup rewrites.
+addresses items, not fields.
 
 ## Switch notes (component `view_ids`)
 

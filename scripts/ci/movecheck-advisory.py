@@ -70,9 +70,13 @@ def resolve_base(root, before, after):
 
 
 def has_pure_move_claim(root, commit):
-    trailers = fwd.git(root, "log", "--format=%(trailers:key=Split,valueonly)",
+    trailers = fwd.git(root, "log",
+                       "--format=%(trailers:key=Split,valueonly,unfold)",
                        "-n", "1", commit).decode()
-    return any(line == TRAILER_VALUE for line in trailers.splitlines())
+    # Unfolded logical values, one per \n record: a continued value whose
+    # first physical line is pure-move is not a claim, and splitlines()
+    # would wrongly split values holding other line separators.
+    return any(line == TRAILER_VALUE for line in trailers.split("\n"))
 
 
 def one_line(text):

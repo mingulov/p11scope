@@ -497,6 +497,10 @@ class AdvisoryTests(unittest.TestCase):
             ("indented example", "x\n\nExample:\n\n    Split: pure-move\n", False),
             ("different value", "x\n\nSplit: not-pure-move\n", False),
             ("prose on one line", "x\n\ndo not add Split: pure-move lightly\n", False),
+            ("multiline value starting with pure-move",
+             "x\n\nSplit: pure-move\n continuation that makes the value longer\n",
+             False),
+            ("vertical tab inside value", "x\n\nSplit: pure-move\x0bmore\n", False),
         )
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -514,7 +518,7 @@ class AdvisoryTests(unittest.TestCase):
                     parsed = subprocess.run(
                         ["git", "interpret-trailers", "--parse"], input=body,
                         capture_output=True, text=True).stdout
-                    self.assertEqual("Split: pure-move" in parsed.splitlines(), claimed)
+                    self.assertEqual("Split: pure-move" in parsed.split("\n"), claimed)
 
     def test_prose_line_is_not_a_claim_end_to_end(self):
         with tempfile.TemporaryDirectory() as temp:

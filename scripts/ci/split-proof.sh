@@ -290,6 +290,11 @@ cmd_movecheck() { # one-time proof over the frozen ledger range; post-end commit
     # order. Thus a pin update can record a removal, but can never replace
     # or add a row. A commit listed in both files is RED: it is either a
     # refused split or a non-move, never both.
+    # Both historical modes treat Git objects as immutable evidence, so the
+    # shared hygiene guard runs before the first object read: replacement
+    # objects, grafts, refs/replace/* and shallow history are all RED.
+    export GIT_NO_REPLACE_OBJECTS=1
+    python3 -I scripts/ci/movecheck-git-hygiene.py || exit 1
     TAB=$(printf '\t')
     rangefile=architecture/movecheck-range.tsv
     rangepin=${SPLIT_RANGE_PIN:-}

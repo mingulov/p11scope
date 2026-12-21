@@ -4,6 +4,7 @@
 """Check each post-epoch Git edge without treating changed behavior as a pure move."""
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -11,6 +12,19 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def load_sibling(name):
+    spec = importlib.util.spec_from_file_location(
+        name.replace("-", "_"), HERE / (name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+hygiene = load_sibling("movecheck-git-hygiene")
 
 
 HEX = re.compile(r"[0-9a-f]{40}")
@@ -280,9 +294,10 @@ def main():
     # objects rather than a local replacement, graft or shallow history.
     os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
     root = Path.cwd()
-    graft = git(root, "rev-parse", "--path-format=absolute", "--git-path", "info/grafts")
-    if "GIT_GRAFT_FILE" in os.environ or os.path.lexists(os.fsdecode(graft.removesuffix(b"\n"))):
-        raise ValueError("forward census refuses grafted Git history")
+    try:
+        hygiene.check(root)
+    except ValueError as exc:
+        raise ValueError(f"forward census refuses rewritten Git history: {exc}") from exc
     tip = git(root, "rev-parse", "HEAD").decode().strip()
     pairs = forward_pairs(root, args.end, tip)
     test_owner_mode = args.test_owner_tool is not None

@@ -207,7 +207,7 @@ jobs:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
         run: |
           set -euo pipefail
-          PYTHONPATH=tests/python python3 -B -m unittest -v test_movecheck_historical_debt test_movecheck_forward test_movecheck_advisory
+          PYTHONPATH=tests/python python3 -B -m unittest -v test_movecheck_historical_debt test_movecheck_forward test_movecheck_advisory test_movecheck_git_hygiene
           # The staged forward prover stays live under test until its gate activates.
           cargo +"$(cat .release-rust-version)" build --locked --offline --jobs 1 \
             --manifest-path scripts/ci/forward-test-owner/Cargo.toml

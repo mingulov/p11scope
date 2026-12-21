@@ -36,6 +36,7 @@ def load_sibling(name):
 
 
 fwd = load_sibling("movecheck-forward")
+hygiene = load_sibling("movecheck-git-hygiene")
 
 ADVISORY_SCHEMA = "p11scope-movecheck-advisory/1"
 TRAILER = "Split: pure-move"
@@ -114,7 +115,12 @@ def main(argv=None):
                         help="native verifier with separate test-only "
                              "owner evidence; does not change move-only")
     args = parser.parse_args(argv)
+    os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
     root = Path.cwd()
+    try:
+        hygiene.check(root)
+    except ValueError as exc:
+        raise ValueError(f"advisory census refuses rewritten Git history: {exc}") from exc
     if not fwd.HEX.fullmatch(args.after):
         raise ValueError("advisory tip is not a full commit ID")
     base = resolve_base(root, args.before, args.after)

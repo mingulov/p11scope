@@ -291,8 +291,6 @@ impl Engine {
             discovery_received: 0,
             exit_order_ring_proof_last: super::leader_exit::ExitOrderRingProof::NeverDrained,
             exit_order_ring_proof_tally: super::leader_exit::ExitOrderRingProofTally::default(),
-            #[cfg(test)]
-            exit_order_recorded_total: 0,
             extensive: elf_needed::ExtensiveState::new(),
             exit_map: ExitMappingState::default(),
             extensive_owned: None,

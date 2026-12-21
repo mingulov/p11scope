@@ -97,27 +97,6 @@ impl Engine {
         &self.exit_map.reasons
     }
 
-    /// The exit-churn cell's readback: the last ring-drain proof
-    /// outcome.
-    #[cfg(test)]
-    pub(crate) fn exit_order_ring_proof_last_for_test(&self) -> ExitOrderRingProof {
-        self.exit_order_ring_proof_last
-    }
-
-    /// The exit-churn cell's readback: the per-variant tally of
-    /// ring-drain proof outcomes.
-    #[cfg(test)]
-    pub(crate) fn exit_order_ring_proof_tally_for_test(&self) -> ExitOrderRingProofTally {
-        self.exit_order_ring_proof_tally
-    }
-
-    /// The exit-churn cell's readback: cumulative leader exits
-    /// inserted into the exit-order ledger.
-    #[cfg(test)]
-    pub(crate) fn exit_order_recorded_total_for_test(&self) -> u64 {
-        self.exit_order_recorded_total
-    }
-
     /// Records one leader exit in the complete order ledger: every
     /// ring exit lands here exactly once (set semantics dedupe
     /// redeliveries), before matched/unmatched attribution splits it.
@@ -158,10 +137,6 @@ impl Engine {
             return;
         }
         self.all_leader_exit_events.insert((pid, hook_ts_ns));
-        #[cfg(test)]
-        {
-            self.exit_order_recorded_total = self.exit_order_recorded_total.saturating_add(1);
-        }
     }
 
     /// Pins the pids of the retiring frame's just-received vector

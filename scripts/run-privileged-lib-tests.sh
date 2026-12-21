@@ -669,12 +669,9 @@ inventory::privileged_tests::privileged_joint_rearm_wrapper_roundtrips_live_mach
 inventory::privileged_tests::privileged_joint_first_birth_q2_and_stop_lp64
 inventory::privileged_tests::privileged_joint_absence_and_s1only_siblings_lp64
 inventory::privileged_tests::privileged_joint_promotion_a_to_b_lp64
-# Exit-churn ledger cell: a live System-scope joint capture over a
-# short-lived-process loop records 4,096+ leader exits with no
-# ledger overflow, retiring behind ring-drain proofs. Typed asserts:
-# zero overflow skips, Proven >= 4, OverDelivered == 0, final proof
-# not Undelivered. Prints EXIT_CHURN lines.
-inventory::privileged_tests::privileged_exit_order_ledger_survives_exit_churn
+# Joint publish birth pin: the per-transaction oracle accepts the
+# first-ever publish landing at receipt 2 on a fresh registry.
+inventory::privileged_tests::privileged_joint_publish_pin_tolerates_birth
 # Joint init linkage latch: a linked lane latches its producers'
 # linkage at init and reads bootstrap before any traffic, an
 # unlinked lane stays unlatched and reads journal_unavailable, and

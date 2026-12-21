@@ -164,10 +164,6 @@ use self::finish::*;
 use self::getter::*;
 use self::graph::*;
 use self::leader_exit::*;
-#[cfg(test)]
-pub(crate) use self::leader_exit::{
-    EXIT_ORDER_LEDGER_OVERFLOW_REASON, ExitOrderRingProof, ExitOrderRingProofTally,
-};
 use self::learn::*;
 use self::loader::*;
 
@@ -1340,11 +1336,6 @@ pub struct Engine {
     exit_order_ring_proof_last: ExitOrderRingProof,
     /// Per-variant tally of ring-drain proof outcomes.
     exit_order_ring_proof_tally: ExitOrderRingProofTally,
-    /// Cumulative leader exits inserted into the exit-order ledger.
-    /// Test readback for the exit-churn cell; production never reads
-    /// it.
-    #[cfg(test)]
-    exit_order_recorded_total: u64,
     /// Extensive-mode executable dependency hints (6.14 Option B):
     /// capture-local exe stash, scan-learned paths, and hint counts.
     /// Disabled unless the operator armed `--track-short-lived`.

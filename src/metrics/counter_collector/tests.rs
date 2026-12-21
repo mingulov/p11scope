@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/metrics/counter_collector.rs
 
 use super::*;
 use crate::discovery::identity::PinnedObjectId;

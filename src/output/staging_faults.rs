@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/output.rs
 
 // Test-only shared write budget (bytes) for the primary temp and the
 // recovery staging on this thread. When `Some`, both sinks consume

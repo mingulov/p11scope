@@ -1850,22 +1850,21 @@ fn brace_matched_body(text: &str) -> String {
 /// code-size blowups in CI without a kernel. Verifier budgets for the
 /// gate-1 roots are the `detailed-gate1/<root>` rows in
 /// `tests/bpf-verifier-budgets.json`, measured from real kernel loads.
-/// Baseline: touched total 9039 LLVM insns, measured on the tree that
-/// fixed the gate-1 `p11_return` stack overflow (link frame 112 down to
-/// 64 or below with the select and cut leaves inlined, so the return
-/// path fits 512 with the link as its deepest frame); bound 9491 =
-/// ceil(9039 x 1.05), the >=5% headroom rule. The ticket helper carries
-/// the inlined cut step once per unrolled attempt, which is why the
-/// baseline sits above the pre-fix sum. Do not raise this bound to
-/// quiet the test: a breach means a touched function grew; shrink the
-/// growth or re-baseline with a stated reason.
-/// The v2 row protocol deleted `p11_loader_gate_row_generation`, so
-/// the touched set drops it here; the total falls with it. The
-/// downward re-baseline to the measured v2 total lands with the
-/// verifier-budget commit.
+/// Baseline: touched total 4923 LLVM insns, measured on the v2
+/// single-word protocol tree; bound 5170 = ceil(4923 x 1.05), the
+/// five-percent-or-more headroom rule. History: v1 pinned 9039/9491
+/// on the tree that
+/// fixed the gate-1 `p11_return` stack overflow; v2 roughly halved
+/// the touched set (deleted row-generation helper, simpler
+/// admit/hit/ack paths), so the verifier-budget commit re-baselined
+/// down to the measured v2 total. The ticket helper carries the
+/// inlined cut step once per unrolled attempt and still dominates
+/// the total. Do not raise this bound to quiet the test: a breach
+/// means a touched function grew; shrink the growth or re-baseline
+/// with a stated reason. Never re-baseline up.
 fn assert_loader_producer_size_tripwire(bitcode_dir: &Path) {
-    const BASELINE_TOTAL: u64 = 9039;
-    const BOUND: u64 = 9491; // ceil(9039 x 1.05): the >=5% headroom rule
+    const BASELINE_TOTAL: u64 = 4923;
+    const BOUND: u64 = 5170; // ceil(4923 x 1.05): the >=5% headroom rule
     // Compile-time pin: the bound keeps >=5% headroom over the baseline.
     // A breach fails the build, never the test run.
     const {

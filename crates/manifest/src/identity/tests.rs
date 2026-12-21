@@ -23,6 +23,26 @@ fn open_object_errno_preserves_errno_with_identical_reasons() {
     assert!(open_object_errno(Path::new("/bin/sh")).is_ok());
 }
 
+/// `open_regular_errno` preserves the open errno without changing the
+/// reason `open_regular` reports for the same failure: a missing path
+/// carries its `ENOENT`, a directory carries no errno (a type
+/// refusal, never exhaustion), and a real object opens. The swap
+/// retired this forward's last in-tree callers, so the test pins the
+/// public entry directly.
+#[test]
+fn open_regular_errno_preserves_errno_with_identical_reasons() {
+    let missing = Path::new("/private/definitely-missing-p11scope-lib.so");
+    let plain = open_regular(missing).unwrap_err();
+    let typed = open_regular_errno(missing).unwrap_err();
+    assert_eq!(typed.reason, plain);
+    assert!(typed.reason.contains("open failed"), "{}", typed.reason);
+    assert_eq!(typed.errno, Some(libc::ENOENT));
+    let directory = open_regular_errno(&std::env::temp_dir()).unwrap_err();
+    assert_eq!(directory.reason, "not a regular file");
+    assert_eq!(directory.errno, None);
+    assert!(open_regular_errno(Path::new("/bin/sh")).is_ok());
+}
+
 #[test]
 fn retained_process_view_mount_table_controls_the_mapping_device() {
     let file = open_object(Path::new("/bin/sh")).unwrap();

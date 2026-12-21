@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/events.rs
 
+#[cfg(test)]
 use super::*;
 
 /// A ring standing in for the live one: it hands out the scripted records

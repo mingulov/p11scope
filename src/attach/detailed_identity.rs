@@ -803,6 +803,7 @@ use sample_sources::{OsSample, SampleSource};
 
 pub(crate) use self::cgroup::*;
 pub(crate) use self::ledger::*;
+#[cfg(test)]
 use self::sampling::*;
 pub(crate) use self::trace_io::*;
 

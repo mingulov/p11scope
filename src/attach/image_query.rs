@@ -14,6 +14,7 @@ pub(super) use self::absence_maps::*;
 pub(crate) use self::coverage_control::*;
 pub(crate) use self::live_query::*;
 pub(crate) use self::scan_proofs::*;
+#[cfg(test)]
 use self::session_queries::*;
 
 mod absence_maps;

@@ -36,6 +36,7 @@ pub use self::event_drain::*;
 pub(crate) use self::polling::*;
 pub use self::record_sources::*;
 pub(crate) use self::root_tail::*;
+#[cfg(test)]
 pub(crate) use self::scripted::*;
 pub use self::staged::*;
 

@@ -927,10 +927,7 @@ impl<'a> ViewFilesystem<'a> {
             |directory: BorrowedFd<'_>, work: &mut CaptureWorkBudget| -> Result<(), String> {
                 let stat = task_at(directory, c"stat", work, cold.deadline)?;
                 let status = text_at(directory, c"status", STATUS_LIMIT, work, cold.deadline)?;
-                let tgid = status
-                    .lines()
-                    .find_map(|line| line.strip_prefix("Tgid:"))
-                    .and_then(|value| value.trim().parse::<u32>().ok());
+                let tgid = scopekit_procfs::status::status_tgid(&status).ok();
                 if stat.birth != member.birth || !stat.live() || tgid != Some(self.pin.pid()) {
                     return Err(
                         "TID proc directory does not prove the retained live group member".into(),
@@ -2006,6 +2003,34 @@ mod tests {
             let expected = group.program.metadata().unwrap();
             assert_eq!(
                 (actual.dev(), actual.ino()),
+                (expected.dev(), expected.ino())
+            );
+            // The retained mapped-file proof re-checks the member's Tgid
+            // through the shared parser: metadata of a mapped range of
+            // the child's own program must match the program file.
+            let member_tid = proof.cold.as_ref().unwrap().members[0].tid;
+            let maps = std::fs::read_to_string(format!("/proc/{member_tid}/maps")).unwrap();
+            let program = group.program.to_string_lossy();
+            let (start, end) = maps
+                .lines()
+                .find_map(|line| {
+                    let (range, path) = line.rsplit_once(' ')?;
+                    if path != program {
+                        return None;
+                    }
+                    let (start, end) = range.split_once('-')?;
+                    Some((
+                        u64::from_str_radix(start, 16).ok()?,
+                        u64::from_str_radix(end, 16).ok()?,
+                    ))
+                })
+                .expect("the member maps its program");
+            let mut probe_work = CaptureWorkBudget::default();
+            let mapped = proof
+                .mapped_file_metadata(start, end, &mut probe_work)
+                .expect("the mapped range proves the retained member");
+            assert_eq!(
+                (mapped.dev(), mapped.ino()),
                 (expected.dev(), expected.ino())
             );
             proof.validate(&mut work).unwrap();

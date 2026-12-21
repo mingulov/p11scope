@@ -50,33 +50,7 @@ pub(crate) struct AccessBlock {
     pub attempted: usize,
 }
 
-/// The profile name in one attr file's text, if it names an AppArmor label:
-/// the first token (`docker-default (enforce)` reads `docker-default`).
-/// `None` for empty text and for non-AppArmor LSM text (an SELinux context
-/// carries `:`; AppArmor profile names never do).
-pub(crate) fn parse_label(text: &str) -> Option<String> {
-    let token = text.split_whitespace().next()?;
-    // An SELinux context (`unconfined_u:...`) is not an AppArmor label:
-    // AppArmor profile names never carry `:`.
-    if token.contains(':') {
-        return None;
-    }
-    Some(token.to_string())
-}
-
-/// Whether `label` is the unconfined label.
-pub(crate) fn is_unconfined(label: &str) -> bool {
-    label == "unconfined"
-}
-
-/// The observer's own AppArmor label, if it has one: the AppArmor attr file
-/// first, the generic LSM attr file behind it.
-pub(crate) fn own_label() -> Option<String> {
-    let text = std::fs::read_to_string("/proc/self/attr/apparmor/current")
-        .or_else(|_| std::fs::read_to_string("/proc/self/attr/current"))
-        .ok()?;
-    parse_label(&text)
-}
+pub(crate) use scopekit_hostenv::label::{is_unconfined, own_label, parse_label};
 
 /// Whether `CAP_SYS_PTRACE` is in the observer's current effective set (the
 /// post-shed truth: every live command keeps it when it was granted).

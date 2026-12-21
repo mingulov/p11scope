@@ -120,9 +120,14 @@ def iter_sources():
             and d != "__pycache__"
         )
         for name in sorted(filenames):
-            if name.endswith((".py", ".sh", ".rs")):
+            if is_source_name(name):
                 full = Path(dirpath) / name
                 yield str(full.relative_to(ROOT)), full
+
+
+def is_source_name(name):
+    """Scanned suffixes (shell templates are shell)."""
+    return name.endswith((".py", ".sh", ".sh.in", ".rs"))
 
 
 def norm_expr(segment, limit=120):
@@ -2569,7 +2574,7 @@ def collect():
                     imports.add((rel, target))
             if facts.has_environ_clear and facts.preexec_exprs:
                 preexec_clashes.append(rel)
-        elif rel.endswith(".sh"):
+        elif rel.endswith((".sh", ".sh.in")):
             files["sh"] += 1
             try:
                 text = full.read_text(encoding="utf-8")
@@ -3513,6 +3518,16 @@ def _c_py_sh_c_resolve():
     visitor.visit(visitor.tree)
     assert visitor.sites == [], visitor.sites
     assert ("path", "./scripts/r.sh") in visitor.edges, visitor.edges
+
+
+@canary("sh-in-template")
+def _c_sh_in():
+    assert is_source_name("a.sh.in")
+    assert is_source_name("a.sh")
+    assert not is_source_name("a.module.in")
+    sites, _ = sh_sites_and_edges("t/f.sh.in", "sudo -n true\n"
+                                  "printf 'sudo\\n' >> @LOG@\n")
+    assert [site[2] for site in sites] == ["sh-sudo"], sites
 
 
 def self_test():

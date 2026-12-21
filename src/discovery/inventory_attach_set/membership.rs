@@ -1,0 +1,310 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/inventory_attach_set.rs
+
+use super::*;
+
+/// Checked identity of the attachment membership view; exhaustion is terminal.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AttachRevision(pub(super) Option<u64>);
+
+impl AttachRevision {
+    pub(crate) fn sequence(self) -> Option<u64> {
+        self.0
+    }
+}
+
+pub(crate) struct CountMembershipCursor {
+    revision: AttachRevision,
+    pub(super) endpoint: usize,
+    after: Option<AttachModuleKey>,
+    modules_after: Option<AttachModuleKey>,
+    modules_done: bool,
+    header_seen: bool,
+}
+
+impl CountMembershipCursor {
+    /// Retained cursor keys for the ownership memory row and its
+    /// test census.
+    pub(crate) fn retained_keys(&self) -> usize {
+        usize::from(self.after.is_some()) + usize::from(self.modules_after.is_some())
+    }
+    /// Independent per-option reads for the memory-row twin: the
+    /// twin recomputes the key count from these instead of trusting
+    /// `retained_keys` on both sides.
+    #[cfg(test)]
+    pub(crate) fn option_presence(&self) -> (bool, bool) {
+        (self.after.is_some(), self.modules_after.is_some())
+    }
+}
+
+pub(crate) enum CountMembershipItem {
+    Endpoint {
+        object: AttachObjectId,
+        unknown: bool,
+    },
+    Module {
+        object: AttachObjectId,
+        module: AttachModuleKey,
+    },
+    Unknown,
+    Skipped,
+}
+
+pub(crate) struct CountMembershipPage {
+    pub items: Vec<CountMembershipItem>,
+    pub cursor: Option<CountMembershipCursor>,
+    pub visited: usize,
+}
+
+pub(crate) enum CountMembershipRefusal {
+    Stale,
+    Exhausted,
+    Refused,
+}
+
+/// What the set knows about the endpoints one admitted module needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ModuleMembers<'a> {
+    /// The module's admitted endpoints, in ID order. Coverage may claim
+    /// the module is watched only when every one is attached.
+    Known(&'a [EndpointId]),
+    /// Admitted, but the membership table was full when it was recorded:
+    /// completeness cannot be shown (`inventory_attach_memberships`).
+    Unrecorded,
+}
+
+/// The membership table's resource name, when its bound is reached.
+pub(crate) const MEMBERSHIP_RESOURCE: &str = "inventory_attach_memberships";
+
+/// Membership entries per endpoint of budget. A target two modules claim
+/// is one endpoint but two memberships; real providers share few targets.
+const MEMBERSHIP_FACTOR: usize = 4;
+
+#[derive(Debug, Clone)]
+pub(super) struct ModuleRecord {
+    pub(super) endpoints: usize,
+    members: Option<Vec<EndpointId>>,
+}
+
+/// The read side the capture facade (Task 6 C3) attaches through. Until it
+/// lands, only tests read it.
+#[cfg_attr(not(test), allow(dead_code))]
+impl InventoryAttachSet {
+    pub(crate) fn count_revision(&self) -> AttachRevision {
+        self.count_revision
+    }
+
+    pub(crate) fn count_membership_page(
+        &self,
+        cursor: Option<CountMembershipCursor>,
+        revision: AttachRevision,
+        item_limit: usize,
+    ) -> Result<CountMembershipPage, CountMembershipRefusal> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        if self.count_revision.0.is_none() {
+            return Err(CountMembershipRefusal::Exhausted);
+        }
+        if revision != self.count_revision
+            || cursor
+                .as_ref()
+                .is_some_and(|cursor| cursor.revision != revision)
+        {
+            return Err(CountMembershipRefusal::Stale);
+        }
+        let limit = item_limit.min(128);
+        if limit == 0 {
+            return Err(CountMembershipRefusal::Refused);
+        }
+        let mut cursor = cursor.unwrap_or(CountMembershipCursor {
+            revision,
+            endpoint: 0,
+            after: None,
+            modules_after: None,
+            modules_done: false,
+            header_seen: false,
+        });
+        let mut items = Vec::with_capacity(limit);
+        while items.len() < limit {
+            if !cursor.modules_done {
+                let next = match &cursor.modules_after {
+                    Some(after) => self.modules.range((Excluded(after), Unbounded)).next(),
+                    None => self.modules.first_key_value(),
+                };
+                if let Some((key, record)) = next {
+                    cursor.modules_after = Some(key.clone());
+                    items.push(if record.members.is_none() {
+                        CountMembershipItem::Unknown
+                    } else {
+                        CountMembershipItem::Skipped
+                    });
+                    continue;
+                }
+                cursor.modules_done = true;
+            }
+            let Some(endpoint) = self.endpoints.get(cursor.endpoint) else {
+                break;
+            };
+            if !cursor.header_seen {
+                items.push(CountMembershipItem::Endpoint {
+                    object: endpoint.object,
+                    unknown: self
+                        .objects
+                        .get(endpoint.object.0 as usize)
+                        .is_none_or(|object| object.changed.is_some()),
+                });
+                cursor.header_seen = true;
+                continue;
+            }
+            let next = self
+                .by_member
+                .get(&endpoint.id)
+                .and_then(|members| match &cursor.after {
+                    Some(after) => members.range((Excluded(after), Unbounded)).next(),
+                    None => members.first(),
+                });
+            if let Some(module) = next {
+                cursor.after = Some(module.clone());
+                items.push(CountMembershipItem::Module {
+                    object: endpoint.object,
+                    module: module.clone(),
+                });
+            } else {
+                cursor.endpoint += 1;
+                cursor.after = None;
+                cursor.header_seen = false;
+            }
+        }
+        let visited = items.len();
+        let cursor =
+            (cursor.endpoint < self.endpoints.len() || !cursor.modules_done).then_some(cursor);
+        Ok(CountMembershipPage {
+            items,
+            cursor,
+            visited,
+        })
+    }
+
+    pub(super) fn invalidate_count_memberships(&mut self) {
+        self.count_revision.0 = self
+            .count_revision
+            .0
+            .and_then(|revision| revision.checked_add(1));
+    }
+
+    /// Module records the set holds (bounded by the endpoint budget).
+    pub(crate) fn module_records(&self) -> usize {
+        self.modules.len()
+    }
+
+    /// Per-pass module refusals on the module-record cap
+    /// (`inventory_attach_modules` loss counter).
+    pub(crate) fn module_record_refusals(&self) -> u64 {
+        self.module_record_refusals
+    }
+
+    /// Endpoints the module was last admitted with, or `None` when it never
+    /// was.
+    pub(crate) fn module_endpoints(&self, module: &AttachModuleKey) -> Option<usize> {
+        self.modules.get(module).map(|record| record.endpoints)
+    }
+
+    /// The admitted modules whose recorded membership holds `endpoint`
+    /// (Task 6 C4): what a native witness of that endpoint is use of. A
+    /// module whose membership is unrecorded is never listed.
+    pub(crate) fn modules_with_member(
+        &self,
+        endpoint: EndpointId,
+    ) -> impl Iterator<Item = &AttachModuleKey> {
+        self.by_member.get(&endpoint).into_iter().flatten()
+    }
+
+    /// The endpoints one admitted module holds, or `None` when the set
+    /// never admitted it. The capture coverage producer (Task 6 C3) reads
+    /// this to tell a completely attached module from a partial one.
+    pub(crate) fn module_members(&self, module: &AttachModuleKey) -> Option<ModuleMembers<'_>> {
+        self.modules
+            .get(module)
+            .map(|record| match &record.members {
+                Some(members) => ModuleMembers::Known(members),
+                None => ModuleMembers::Unrecorded,
+            })
+    }
+}
+
+impl InventoryAttachSet {
+    /// The endpoint IDs a module's demand maps to right now, in ID order:
+    /// its retained targets (kept and just added), never its refused ones.
+    pub(super) fn members_of(
+        &self,
+        wanted: &BTreeSet<(PinnedObjectId, u64)>,
+        resolved: &BTreeMap<PinnedObjectId, Resolution>,
+    ) -> Vec<EndpointId> {
+        let mut members: Vec<EndpointId> = wanted
+            .iter()
+            .filter_map(|(object, offset)| match resolved.get(object) {
+                Some(Resolution::Known(retained)) => {
+                    self.by_endpoint.get(&(*retained, *offset)).copied()
+                }
+                _ => None,
+            })
+            .collect();
+        members.sort_unstable();
+        members.dedup();
+        members
+    }
+
+    /// Replaces one module's record. Past the membership bound the module
+    /// stays admitted with its count, but its membership is unrecorded.
+    /// The drain hint still learns this admission's size, so an unrecorded
+    /// small module keeps its SJF priority.
+    pub(super) fn record_module(
+        &mut self,
+        key: &AttachModuleKey,
+        endpoints: usize,
+        members: Vec<EndpointId>,
+    ) {
+        for member in &members {
+            let hint = &mut self.drain_hint[member.0 as usize];
+            *hint = (*hint).min(endpoints);
+        }
+        let previous = self
+            .modules
+            .get(key)
+            .and_then(|record| record.members.as_ref())
+            .map_or(0, Vec::len);
+        let bound = self.limit().saturating_mul(MEMBERSHIP_FACTOR);
+        let others = self.memberships - previous;
+        let members = (others + members.len() <= bound).then_some(members);
+        if self
+            .modules
+            .get(key)
+            .is_none_or(|previous| previous.endpoints != endpoints || previous.members != members)
+        {
+            self.invalidate_count_memberships();
+        }
+        self.memberships = others + members.as_ref().map_or(0, Vec::len);
+        if let Some(previous) = self
+            .modules
+            .get(key)
+            .and_then(|record| record.members.as_ref())
+        {
+            for member in previous {
+                if let Some(modules) = self.by_member.get_mut(member) {
+                    modules.remove(key);
+                    if modules.is_empty() {
+                        self.by_member.remove(member);
+                    }
+                }
+            }
+        }
+        for member in members.iter().flatten() {
+            self.by_member
+                .entry(*member)
+                .or_default()
+                .insert(key.clone());
+        }
+        self.modules
+            .insert(key.clone(), ModuleRecord { endpoints, members });
+    }
+}

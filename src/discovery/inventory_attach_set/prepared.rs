@@ -1,0 +1,230 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/inventory_attach_set.rs
+
+use super::*;
+
+// Private preparation ceilings. Existing state remains bounded by InventoryBudget.
+const PREPARED_INPUT_LIMIT: usize = 512;
+
+const PREPARED_COMPARISON_LIMIT: usize = 8192;
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct ProviderRelation {
+    pub(super) same_object: bool,
+    pub(super) same_kernel_file: bool,
+}
+
+pub(super) struct PreparedProviderFacts {
+    pub(super) inputs: BTreeMap<PinnedObjectId, RetainedInventoryTarget>,
+    existing: BTreeMap<(AttachObjectId, PinnedObjectId), ProviderRelation>,
+    pub(super) incoming: BTreeMap<(PinnedObjectId, PinnedObjectId), ProviderRelation>,
+    pub(super) origins: BTreeMap<AttachObjectId, PinnedObjectId>,
+    base_objects: usize,
+}
+
+impl PreparedProviderFacts {
+    pub(super) fn relation(
+        &self,
+        object: AttachObjectId,
+        input: PinnedObjectId,
+    ) -> ProviderRelation {
+        if (object.0 as usize) < self.base_objects {
+            return self
+                .existing
+                .get(&(object, input))
+                .copied()
+                .unwrap_or_default();
+        }
+        let Some(origin) = self.origins.get(&object) else {
+            return ProviderRelation::default();
+        };
+        if *origin == input {
+            return ProviderRelation {
+                same_object: true,
+                same_kernel_file: true,
+            };
+        }
+        self.incoming
+            .get(&(*origin, input))
+            .copied()
+            .unwrap_or_default()
+    }
+    fn contains_exact(&self, pins: &PinnedObjects, input: PinnedObjectId) -> bool {
+        let Some(target) = self.inputs.get(&input) else {
+            return false;
+        };
+        let held = target.retirement_lease();
+        pins.file_for(input)
+            .is_some_and(|file| std::ptr::eq(file, held.as_ref()))
+            && pins
+                .summary(input)
+                .is_some_and(|summary| summary.key == target.object_key())
+            && pins
+                .content_key(input)
+                .is_some_and(|key| key == target.content_key())
+    }
+}
+
+/// Exclusive attach-set custody prevents its resolution state changing between
+/// read preparation and consumption. Every input retains the exact opened File.
+/// The final allowed-PID lowering may consume a subset; it never reruns stat.
+pub(crate) struct PreparedAbsorption<'a> {
+    pub(super) set: &'a mut InventoryAttachSet,
+    facts: PreparedProviderFacts,
+}
+
+impl PreparedAbsorption<'_> {
+    pub(crate) fn absorb(
+        mut self,
+        plan: &AttachPlan,
+        pins: &PinnedObjects,
+        mut work: impl FnMut(usize) -> bool,
+    ) -> Result<AbsorbOutcome, String> {
+        if !work(
+            plan.slots
+                .len()
+                .saturating_mul(8)
+                .saturating_add(plan.modules.len().saturating_mul(8))
+                .saturating_add(1),
+        ) {
+            return Err("cgroup provider commit allowance exhausted".into());
+        }
+        for input in plan
+            .slots
+            .iter()
+            .filter(|slot| plan.is_active(slot.index))
+            .map(|slot| slot.object)
+            .chain(plan.modules.iter().map(|module| module.object))
+        {
+            if !work(2) || !self.facts.contains_exact(pins, input) {
+                return Err(
+                    "cgroup provider preparation no longer names the exact aggregate input".into(),
+                );
+            }
+        }
+        Ok(self.set.absorb_with(plan, pins, Some(&mut self.facts)))
+    }
+}
+
+impl InventoryAttachSet {
+    pub(crate) fn prepare_absorption(
+        &mut self,
+        pins: &PinnedObjects,
+        mut work: impl FnMut(usize) -> bool,
+    ) -> Result<PreparedAbsorption<'_>, String> {
+        let mut facts = PreparedProviderFacts {
+            inputs: BTreeMap::new(),
+            existing: BTreeMap::new(),
+            incoming: BTreeMap::new(),
+            origins: BTreeMap::new(),
+            base_objects: self.objects.len(),
+        };
+        for summary in pins.pinned() {
+            if facts.inputs.len() >= PREPARED_INPUT_LIMIT {
+                return Err("cgroup provider preparation input ceiling reached".into());
+            }
+            let bytes = summary
+                .path
+                .len()
+                .saturating_mul(2)
+                .saturating_add(summary.sha256.len())
+                .saturating_add(summary.build_id.map_or(0, str::len));
+            if !work(bytes.div_ceil(16).saturating_add(8)) {
+                return Err(
+                    "cgroup provider preparation interrupted or allowance exhausted".into(),
+                );
+            }
+            let target = pins.retain_inventory_target(summary.id);
+            #[cfg(test)]
+            provider_read_test::retention_returned();
+            let target = target?;
+            if !work(1) {
+                return Err("cgroup provider preparation interrupted after retention".into());
+            }
+            facts.inputs.insert(summary.id, target);
+        }
+        for (&input, target) in &facts.inputs {
+            if !work(2) {
+                return Err("cgroup provider resolution interrupted".into());
+            }
+            let mut candidates = BTreeSet::new();
+            if let Some(objects) = self.by_raw.get(&target.object_key()) {
+                for object in objects {
+                    if !work(1) {
+                        return Err("cgroup provider resolution interrupted".into());
+                    }
+                    candidates.insert(*object);
+                }
+            }
+            if let Some(objects) = self.by_content.get(&target.content_key()) {
+                for &object in objects {
+                    if !work(1) {
+                        return Err("cgroup provider resolution interrupted".into());
+                    }
+                    candidates.insert(object);
+                }
+            }
+            for object in candidates {
+                if facts.existing.len() + facts.incoming.len() >= PREPARED_COMPARISON_LIMIT {
+                    return Err("cgroup provider preparation comparison ceiling reached".into());
+                }
+                if !work(6) {
+                    return Err("cgroup provider identity comparison interrupted".into());
+                }
+                let retained = &self.objects[object.0 as usize].target;
+                let same_object = retained.same_object_as(pins, input);
+                if !work(4) {
+                    return Err("cgroup provider identity comparison interrupted".into());
+                }
+                let same_kernel_file = retained.same_kernel_file_as(pins, input);
+                #[cfg(test)]
+                provider_read_test::comparison_returned();
+                facts.existing.insert(
+                    (object, input),
+                    ProviderRelation {
+                        same_object,
+                        same_kernel_file,
+                    },
+                );
+            }
+        }
+        for (&origin, target) in &facts.inputs {
+            for (&input, other) in &facts.inputs {
+                if !work(1) {
+                    return Err("cgroup provider input comparison interrupted".into());
+                }
+                if origin == input
+                    || (target.object_key() != other.object_key()
+                        && target.content_key() != other.content_key())
+                {
+                    continue;
+                }
+                if facts.existing.len() + facts.incoming.len() >= PREPARED_COMPARISON_LIMIT {
+                    return Err("cgroup provider preparation comparison ceiling reached".into());
+                }
+                if !work(6) {
+                    return Err("cgroup provider input comparison interrupted".into());
+                }
+                let same_object = target.same_object_as(pins, input);
+                if !work(4) {
+                    return Err("cgroup provider input comparison interrupted".into());
+                }
+                let same_kernel_file = target.same_kernel_file_as(pins, input);
+                #[cfg(test)]
+                provider_read_test::comparison_returned();
+                facts.incoming.insert(
+                    (origin, input),
+                    ProviderRelation {
+                        same_object,
+                        same_kernel_file,
+                    },
+                );
+            }
+        }
+        if !work(1) {
+            return Err("cgroup provider preparation interrupted before completion".into());
+        }
+        Ok(PreparedAbsorption { set: self, facts })
+    }
+}

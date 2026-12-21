@@ -1,0 +1,232 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/discovery/engine/loader_arm.rs
+
+use super::*;
+
+impl Engine {
+    /// 7.10b: arm extensive mode from `--track-short-lived` before
+    /// the session starts (run flow only; inventory never calls this,
+    /// so its surface is unchanged). Arming splits by scope: the gap
+    /// consumer on generation-admitting scopes, the PID target-exec
+    /// consumer on exact-PID scope (profile `--pid`) or for the owned
+    /// direct child (`run`, via `owned`). A counter policy arms
+    /// neither consumer, even if asked. Arming snapshots the pinned
+    /// watched providers; the kernel bit publishes with the session.
+    pub(crate) fn arm_extensive(
+        &mut self,
+        track_short_lived: bool,
+        policy: CapturePolicy,
+        owned: Option<u32>,
+    ) {
+        self.extensive_owned = owned;
+        let detailed = track_short_lived && policy.allows_track_short_lived();
+        // An owned run never arms the gap consumer, even under the
+        // run-tree cgroup scope; it arms the PID consumer for its
+        // direct child instead.
+        let gap = detailed && self.admits_generations() && owned.is_none();
+        let pid = detailed && (matches!(self.scope, Scope::Pid(_)) || owned.is_some());
+        self.extensive.set_enabled(gap || pid);
+        self.extensive.set_pid_target(pid);
+        // 7.10b: aggregate policy stamps no EXEC ticket, so the gap
+        // stash seeds ticketless there. Detailed keeps the ticket
+        // rule; PID scope never seeds the gap stash.
+        self.extensive
+            .set_seed_without_ticket(gap && matches!(policy, CapturePolicy::AggregateOnly));
+        // 6.14 Option A: the exit-mapping split arms with the gap
+        // consumer only, and only where instance hooks can attach;
+        // under metrics the key stays absent instead of reading an
+        // all-`unknown` split. `gap_exit_mappings` reads `None`
+        // unless armed.
+        self.exit_map
+            .set_enabled(gap && policy.wants_instance_hooks());
+        if gap || pid {
+            self.extensive.snapshot_watched(&self.pinned);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    /// Loader catch-up service (fix2): per-process step failures degrade
+    /// to the counted catch-up gap; only observer-wide/internal failures
+    /// return typed `Err(ObserverFatal)` (no `?` on the loader transaction:
+    /// `LoaderStepError` has no `From` impl, so bypassing the match below
+    /// fails to compile).
+    pub(in crate::discovery::engine) fn service_loader_arm_scans(
+        &mut self,
+        due: BTreeSet<PendingLoaderScanKey>,
+        session: &mut dyn EngineSession,
+        additions_allowed: &mut bool,
+        pending_views: &mut PendingViewRetirements,
+        records_pending: bool,
+    ) -> Result<DiscoveryRecordOutcome, ObserverFatal> {
+        let mut changed = false;
+        let mut complete = true;
+        for key in due {
+            if !self.pending_loader_arm_scans.contains(&key) {
+                continue;
+            }
+            if !*additions_allowed
+                || self.cancellation_requested()
+                || session.mutation_stopped()
+                || self.frame_work_exhausted()
+                || self.budget.stopped_now().is_some()
+                || records_pending
+                || self.discovery_backlog_pending(session.staged_discovery_len())
+                || self.pressure_service_active
+                || self.pressure_rotation_pending
+                || self.pressure_episode.is_some()
+                || self.pressure_protection.block_all
+                || !self.pressure_protection.pids.is_empty()
+                || self.terminal_journal.is_some()
+                || self.terminal_batch.is_some()
+                || !pending_views.is_empty()
+                || !self.pending_retirements.is_empty()
+            {
+                complete = false;
+                break;
+            }
+            let position = self.views.iter().position(|view| view.id() == key.view);
+            let Some(position) = position else {
+                // The view retired: the retirement path owns the evidence.
+                self.pending_loader_arm_scans.remove(&key);
+                continue;
+            };
+            let pid = self.views[position].pid();
+            if self.refresh_queue.contains_key(&pid) {
+                // Superseded: the owed refresh rescans this view whole.
+                self.pending_loader_arm_scans.remove(&key);
+                continue;
+            }
+            if !self.views[position].still_the_same() {
+                // A provable exit is the ordinary end of a process and stays
+                // silent; an unreadable live view is loss with a named gap.
+                if !self.exit_proven(key.view) {
+                    self.mark_partial(
+                        "post-arm provider discovery",
+                        "the one-shot loader-arm catch-up scan was skipped: the retained view was unreadable",
+                    );
+                }
+                self.pending_loader_arm_scans.remove(&key);
+                continue;
+            }
+            // The proof settles before any deferral check: a failed proof is
+            // decided here (never dropped by a later break), and a fatal
+            // proof ends the capture even when the frame is spent.
+            let authority = match self.loader_arm_scan_authority(position, key) {
+                AuthorityOutcome::Proven(authority) => authority,
+                // Named mismatch (absent, tombstoned, changed, unproven
+                // binding): nothing to scan, silent as before; the proof
+                // rides on diagnostics for triage.
+                AuthorityOutcome::Mismatch(proof) => {
+                    if crate::run::capture_diagnostics_on() {
+                        eprintln!(
+                            "p11scope: loader catch-up authority mismatch ({proof:?}); scan skipped"
+                        );
+                    }
+                    self.pending_loader_arm_scans.remove(&key);
+                    continue;
+                }
+                // Re-proof failed (notably a transient interpreter open that
+                // exhausted its bounded retries): exit proof wins (silent
+                // ordinary end); otherwise per-process failures file the
+                // named gap and only observer-wide failures end the
+                // capture.
+                AuthorityOutcome::Failed(LoaderStepError::PerProcess(gap)) => {
+                    if self.exit_proven(key.view) {
+                        if crate::run::capture_diagnostics_on() {
+                            eprintln!(
+                                "p11scope: loader catch-up authority failed after proven exit; scan skipped"
+                            );
+                        }
+                        self.pending_loader_arm_scans.remove(&key);
+                        continue;
+                    }
+                    self.mark_partial(
+                        "post-arm provider discovery",
+                        &format!(
+                            "the one-shot loader-arm catch-up scan was skipped during authority re-proof: {}",
+                            gap.detail()
+                        ),
+                    );
+                    self.pending_loader_arm_scans.remove(&key);
+                    continue;
+                }
+                AuthorityOutcome::Failed(LoaderStepError::Fatal(fatal)) => {
+                    return Err(fatal);
+                }
+            };
+            // No memory scan started: keep the exact key when preparation
+            // alone spent this opportunity, without renewing its budget.
+            if self.frame_work_exhausted()
+                || self.budget.stopped_now().is_some()
+                || self.cancellation_requested()
+                || session.mutation_stopped()
+            {
+                complete = false;
+                break;
+            }
+            self.pending_loader_arm_scans.remove(&key);
+            self.unpaused_loader_views.insert(key.view);
+            let outcome = match self.process_validated_loader_scan(
+                position,
+                key.context,
+                None,
+                Some(authority),
+                None,
+                &[],
+                LoaderScanMode::Memory,
+                session,
+                additions_allowed,
+                pending_views,
+                None,
+            ) {
+                Ok(outcome) => outcome,
+                Err(LoaderStepError::PerProcess(gap)) => {
+                    // Post-scan step failure (pin/apply; scan failures are
+                    // absorbed inside with the same gap): exit proof wins
+                    // (silent ordinary end); otherwise the counted catch-up
+                    // gap, never fatal. The site rides on diagnostics.
+                    if self.exit_proven(key.view) {
+                        if crate::run::capture_diagnostics_on() {
+                            eprintln!(
+                                "p11scope: loader catch-up {:?}/{:?} failed after proven exit (silent): {}",
+                                gap.step(),
+                                gap.helper(),
+                                gap.detail()
+                            );
+                        }
+                        continue;
+                    }
+                    if crate::run::capture_diagnostics_on() {
+                        eprintln!(
+                            "p11scope: loader catch-up {:?}/{:?} failed (counted gap): {}",
+                            gap.step(),
+                            gap.helper(),
+                            gap.detail()
+                        );
+                    }
+                    self.mark_partial(
+                        "live loader discovery",
+                        "the one-shot loader-arm catch-up scan did not complete",
+                    );
+                    complete = false;
+                    continue;
+                }
+                Err(LoaderStepError::Fatal(fatal)) => {
+                    return Err(fatal);
+                }
+            };
+            if matches!(outcome, DiscoveryRecordOutcome::LoaderScanDeferred) {
+                // The table is full for every remaining key too: re-park
+                // this context, file one gap and end the service.
+                self.pending_loader_arm_scans.insert(key);
+                self.file_handles_wait_gap();
+                complete = false;
+                break;
+            }
+            changed |= outcome.changed();
+            complete &= outcome.required_complete();
+        }
+        Ok(DiscoveryRecordOutcome::applied(changed, complete))
+    }
+}

@@ -282,9 +282,9 @@ pub(crate) fn require_multi_capable_host() -> MultiHostVerdict {
     INVOCATION.require(|| {
         probe_with(
             crate::doctor::self_probe_anchor,
-            p11scope_bpf_multi::prog_load_scratch_multi,
+            scopekit_uprobe_multi::prog_load_scratch_multi,
             |program, (path, offset)| {
-                p11scope_bpf_multi::attach_group(
+                scopekit_uprobe_multi::attach_group(
                     program.as_raw_fd(),
                     std::process::id(),
                     path,

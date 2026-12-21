@@ -17,7 +17,7 @@ inventory includes build, development and non-Linux dependencies and does not
 claim that every listed package is linked into each release binary. Generated
 bundles remain outside this source tree. See [the release runbook](../RELEASING.md).
 
-The small `p11scope-bpf-multi` support crate also borrows the raw multi-link
+The small `scopekit-uprobe-multi` support crate also borrows the raw multi-link
 UAPI layout and bounded attach bisection from
 [osslscope's BPF helper](https://github.com/mingulov/osslscope/blob/807dbba8f06c0d215f1c43c57090fe6c3436896f/crates/bpf-sys/src/lib.rs)
 and [capture planner](https://github.com/mingulov/osslscope/blob/807dbba8f06c0d215f1c43c57090fe6c3436896f/src/plan.rs).

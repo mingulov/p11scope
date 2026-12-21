@@ -16,9 +16,6 @@ use aya::programs::tp_btf::BtfTracePointLinkId;
 use aya::programs::uprobe::{UProbeAttachLocation, UProbeAttachPoint, UProbeLinkId, UProbeScope};
 use aya::programs::{BtfTracePoint, RawTracePoint, UProbe};
 use aya::{Btf, Ebpf, EbpfLoader};
-use p11scope_bpf_multi::{
-    BPF_PROG_LOAD, BPF_PROG_TYPE_KPROBE, GroupHalt, attach_group, bisect_attach,
-};
 use p11scope_ebpf_common::object_wire::{ObjectDescriptorWire, publish_object_descriptors};
 use p11scope_ebpf_common::{
     ARG_NONE, CFG_FLAGS, CounterMode, DISCOVERY_COUNTER_EXPORT_BOUNDED_READ_FAILURES,
@@ -34,6 +31,9 @@ use p11scope_ebpf_common::{
     ThreadOwnerControl, attach_cookie,
 };
 use p11scope_manifest::elf::ElfAbi;
+use scopekit_uprobe_multi::{
+    BPF_PROG_LOAD, BPF_PROG_TYPE_KPROBE, GroupHalt, attach_group, bisect_attach,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod reexec_diagnostic;

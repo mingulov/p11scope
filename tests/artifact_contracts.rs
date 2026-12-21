@@ -35052,7 +35052,10 @@ const LICENSE_LEGACY_MARKERS: &[&str] = &[
 
 const LICENSE_MANIFESTS: &[(&str, &str)] = &[
     ("Cargo.toml", "GPL-3.0-or-later"),
-    ("crates/bpf-multi/Cargo.toml", "GPL-3.0-or-later"),
+    (
+        "crates/shared/scopekit-uprobe-multi/Cargo.toml",
+        "GPL-3.0-or-later",
+    ),
     ("crates/discover/Cargo.toml", "GPL-3.0-or-later"),
     ("crates/ebpf-common/Cargo.toml", "GPL-2.0-or-later"),
     ("crates/ebpf/Cargo.toml", "GPL-2.0-only"),

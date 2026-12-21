@@ -3,7 +3,7 @@
 # Split-target universe for reader-swap-check.py (v0.7.3 readers-r1).
 # Every in-scope file over 1,000 lines at B0 (ae32af4b1) that may split
 # in v0.7.3: the 214 over-limit files minus the 4 named never-split
-# exceptions (build.rs, crates/bpf-multi/src/lib.rs,
+# exceptions (build.rs, crates/shared/scopekit-uprobe-multi/src/lib.rs,
 # src/discovery/elf_needed.rs, src/inventory/joint_cells_tests.rs).
 # A helper call for a listed target without an inventory row is allowed
 # (variable-path readers); anything else row-less is refused. Static

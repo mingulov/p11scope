@@ -542,7 +542,7 @@ print(exes[-1] if exes else '')
 PYEXE
 ) || return 1
   [ -n "$libjson" ] && [ -x "$libjson" ] || return 1
-  bmjson=$(cd "$REPO" && mise exec -- ./scripts/cargo.sh "+$RUST" test --manifest-path "$REPO/Cargo.toml" --release --locked -p p11scope-bpf-multi --lib --no-run --message-format=json 2>/dev/null | python3 -c 'import json,sys; exes=[json.loads(l).get("executable") for l in sys.stdin if l.strip().startswith("{")]; exes=[e for e in exes if e]; print(exes[-1] if exes else "")') || return 1
+  bmjson=$(cd "$REPO" && mise exec -- ./scripts/cargo.sh "+$RUST" test --manifest-path "$REPO/Cargo.toml" --release --locked -p scopekit-uprobe-multi --lib --no-run --message-format=json 2>/dev/null | python3 -c 'import json,sys; exes=[json.loads(l).get("executable") for l in sys.stdin if l.strip().startswith("{")]; exes=[e for e in exes if e]; print(exes[-1] if exes else "")') || return 1
   [ -n "$bmjson" ] && [ -x "$bmjson" ] || return 1
   ( cd "$REPO" && mise exec -- ./scripts/cargo.sh "+$RUST" build --manifest-path "$REPO/Cargo.toml" --release --locked -p p11scope-discover ) || return 1
   [ -x "$REPO/target/release/p11scope-discover" ] || return 1

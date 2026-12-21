@@ -449,7 +449,7 @@ struct BpfMapBatchAttr {
     flags: u64,
 }
 
-/// Raw `bpf()` for one batch step, in the `crates/bpf-multi` style.
+/// Raw `bpf()` for one batch step, in the `crates/shared/scopekit-uprobe-multi` style.
 fn bpf_map_batch_syscall(
     command: u32,
     attr: &mut BpfMapBatchAttr,

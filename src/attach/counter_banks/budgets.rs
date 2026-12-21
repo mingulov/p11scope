@@ -749,7 +749,7 @@ pub(super) fn counter_multi_requirements(
             counter_vec_peak_bytes::<&crate::attach::StaticGroupMember>(count)?,
             counter_vec_peak_bytes::<usize>(count.checked_mul(3)?)?,
             counter_vec_peak_bytes::<Vec<usize>>(count)?,
-            counter_vec_peak_bytes::<p11scope_bpf_multi::RefusedSite>(leaves)?,
+            counter_vec_peak_bytes::<scopekit_uprobe_multi::RefusedSite>(leaves)?,
             counter_vec_peak_bytes::<crate::attach::SlotCompletion>(count)?,
             counter_vec_peak_bytes::<crate::attach::MultiLinkBundle<()>>(leaves)?,
             counter_vec_peak_bytes::<crate::attach::pid_continuity::AttachRound>(count)?,

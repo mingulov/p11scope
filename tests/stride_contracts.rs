@@ -1,6 +1,7 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 
+use syn::visit::Visit;
 use syn::{Expr, Item, Lit, Type};
 
 // Coordinator/graph step only; allowances and procfs-mirrored pairs stay owned at their sites.
@@ -104,4 +105,384 @@ fn refuses_literal_wrong_owner_and_duplicate() {
     ] {
         assert!(!alias_matches(rejected, "GRAPH_STRIDE", "usize", STEP));
     }
+}
+
+#[test]
+fn alias_table_lists_all_three_steps() {
+    assert_eq!(ALIASES.len(), 3, "a dropped alias row must fail loudly");
+}
+
+// --- shared stride ownership: constructors, duplicates, hook twins ---
+//
+// The constant pins above cannot see the behaviour-bearing substitution:
+// reintroducing a local cursor behind identical arithmetic would keep them
+// green. These checks parse the real ownership sites instead: exactly one
+// shared cursor per site, no duplicate shapes in production, and the three
+// hook twins on the canonical hook. All matching is typed (syn items and
+// paths); doc prose and string literals never count.
+
+/// Shapes a local duplicate cursor would reintroduce. Exact identifiers.
+const FORBIDDEN_IDENTS: &[&str] = &["FoldStride", "cert_unit", "test_visit_hook"];
+const CANONICAL_CTOR: &[&str] = &["scopekit_credit", "Stride", "new"];
+const SHORT_CTOR: &[&str] = &["Stride", "new"];
+const CANONICAL_HOOK: &[&str] = &["scopekit_credit", "test_hook", "hold"];
+
+/// (file, function) constructor sites, each holding exactly one cursor.
+const CTOR_SITES: &[(&str, &str)] = &[
+    (
+        "src/discovery/inventory_coordinator/fold.rs",
+        "retire_inner",
+    ),
+    (
+        "src/discovery/inventory_coordinator/window.rs",
+        "drain_close_queue",
+    ),
+    (
+        "src/inventory/dashboard_run.rs",
+        "retire_rendered_callers_with_stop",
+    ),
+];
+
+/// (file, test) hook-twin sites, each holding exactly one canonical hook.
+const TWIN_SITES: &[(&str, &str)] = &[
+    (
+        "src/discovery/inventory_coordinator.rs",
+        "fold_forwarding_match_aborts_on_stop_and_resumes_exact",
+    ),
+    (
+        "src/discovery/inventory_coordinator.rs",
+        "fold_forwarding_match_bare_names_over_fixture_module_count_and_abort",
+    ),
+    (
+        "src/inventory/edge_stream_tests.rs",
+        "fold_certification_aborts_and_resumes_at_every_stride_phase",
+    ),
+];
+
+/// Every identifier in the visited nodes. Comments and string or char
+/// literals never surface as idents, so prose cannot fool this sweep.
+#[derive(Default)]
+struct IdentSweep {
+    idents: Vec<String>,
+}
+
+impl<'ast> Visit<'ast> for IdentSweep {
+    fn visit_ident(&mut self, ident: &'ast syn::Ident) {
+        self.idents.push(ident.to_string());
+    }
+}
+
+/// Sorted unique forbidden identifiers used anywhere in `source`.
+fn forbidden_idents_in(source: &str) -> Vec<String> {
+    let file = syn::parse_file(source).expect("valid Rust source");
+    let mut sweep = IdentSweep::default();
+    sweep.visit_file(&file);
+    let mut hits: Vec<String> = sweep
+        .idents
+        .into_iter()
+        .filter(|ident| FORBIDDEN_IDENTS.contains(&ident.as_str()))
+        .collect();
+    hits.sort();
+    hits.dedup();
+    hits
+}
+
+/// Bodies of every free function or method named `name`, through modules.
+fn fn_bodies<'a>(file: &'a syn::File, name: &'a str) -> Vec<&'a syn::Block> {
+    struct Finder<'a> {
+        name: &'a str,
+        found: Vec<&'a syn::Block>,
+    }
+    impl<'ast: 'a, 'a> Visit<'ast> for Finder<'a> {
+        fn visit_item_fn(&mut self, func: &'ast syn::ItemFn) {
+            if func.sig.ident == self.name {
+                self.found.push(&func.block);
+            }
+            syn::visit::visit_item_fn(self, func);
+        }
+        fn visit_impl_item_fn(&mut self, func: &'ast syn::ImplItemFn) {
+            if func.sig.ident == self.name {
+                self.found.push(&func.block);
+            }
+            syn::visit::visit_impl_item_fn(self, func);
+        }
+    }
+    let mut finder = Finder {
+        name,
+        found: Vec::new(),
+    };
+    finder.visit_file(file);
+    finder.found
+}
+
+struct CallCounter<'a> {
+    segments: &'a [&'a str],
+    count: usize,
+}
+
+impl<'ast, 'a> Visit<'ast> for CallCounter<'a> {
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if let Expr::Path(path) = call.func.as_ref()
+            && path.qself.is_none()
+            && path_is(&path.path, self.segments)
+        {
+            self.count += 1;
+        }
+        syn::visit::visit_expr_call(self, call);
+    }
+}
+
+fn count_calls_in_block(block: &syn::Block, segments: &[&str]) -> usize {
+    let mut counter = CallCounter { segments, count: 0 };
+    counter.visit_block(block);
+    counter.count
+}
+
+fn count_calls_in_file(file: &syn::File, segments: &[&str]) -> usize {
+    let mut counter = CallCounter { segments, count: 0 };
+    counter.visit_file(file);
+    counter.count
+}
+
+/// One constructor site: the function exists once, builds exactly one
+/// shared cursor through the canonical path, and never through a short
+/// import alias.
+fn cursor_site_ok(source: &str, func: &str) -> bool {
+    let file = syn::parse_file(source).expect("valid Rust source");
+    let bodies = fn_bodies(&file, func);
+    bodies.len() == 1
+        && count_calls_in_block(bodies[0], CANONICAL_CTOR) == 1
+        && count_calls_in_block(bodies[0], SHORT_CTOR) == 0
+}
+
+/// One hook twin: the test exists once and installs exactly one hook
+/// through the canonical path.
+fn twin_site_ok(source: &str, func: &str) -> bool {
+    let file = syn::parse_file(source).expect("valid Rust source");
+    let bodies = fn_bodies(&file, func);
+    bodies.len() == 1 && count_calls_in_block(bodies[0], CANONICAL_HOOK) == 1
+}
+
+/// Production-wide construction count: exactly the three sites, no more.
+fn global_ctor_count_ok(count: usize) -> bool {
+    count == 3
+}
+
+/// Production-wide hook count: exactly the three twins, no more.
+fn global_hook_count_ok(count: usize) -> bool {
+    count == 3
+}
+
+fn repo_file(relative: &str) -> String {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(root.join(relative))
+        .unwrap_or_else(|error| panic!("read {relative}: {error}"))
+}
+
+/// Every `.rs` file under `src/`, `crates/` and `tests/`, minus the frozen
+/// oracle subtree (which legitimately names the historical items to import
+/// them) and this guard itself (which names the forbidden shapes to forbid
+/// them). Follows no symlinks and never descends into `target/`.
+fn production_rs_files() -> Vec<std::path::PathBuf> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let entries = std::fs::read_dir(dir)
+            .unwrap_or_else(|error| panic!("read_dir {}: {error}", dir.display()));
+        for entry in entries {
+            let entry = entry.expect("dir entry");
+            let file_type = entry.file_type().expect("file type");
+            let path = entry.path();
+            if file_type.is_dir() {
+                if path.file_name().is_some_and(|name| name == "target") {
+                    continue;
+                }
+                walk(&path, out);
+            } else if file_type.is_file() && path.extension().is_some_and(|ext| ext == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    for top in ["src", "crates", "tests"] {
+        walk(&root.join(top), &mut files);
+    }
+    files.retain(|path| {
+        let relative = path
+            .strip_prefix(root)
+            .expect("walk stays under the root")
+            .to_string_lossy()
+            .replace('\\', "/");
+        !relative.starts_with("crates/shared/scopekit-credit/oracle/")
+            && relative != "tests/stride_contracts.rs"
+    });
+    files.sort();
+    assert!(!files.is_empty(), "the production scope must not be empty");
+    files
+}
+
+fn parse_repo_file(path: &std::path::Path) -> syn::File {
+    let source = std::fs::read_to_string(path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+    syn::parse_file(&source).unwrap_or_else(|error| panic!("parse {}: {error}", path.display()))
+}
+
+#[test]
+fn production_cursors_come_from_the_shared_owner() {
+    assert_eq!(
+        CTOR_SITES.len(),
+        3,
+        "a dropped constructor site must fail loudly"
+    );
+    let mut problems = Vec::new();
+    for (file, func) in CTOR_SITES {
+        if !cursor_site_ok(&repo_file(file), func) {
+            problems.push(format!("{file}::{func}"));
+        }
+    }
+    let mut total = 0;
+    for path in production_rs_files() {
+        total += count_calls_in_file(&parse_repo_file(&path), CANONICAL_CTOR);
+    }
+    if !global_ctor_count_ok(total) {
+        problems.push(format!(
+            "{total} canonical constructions production-wide, want 3"
+        ));
+    }
+    assert!(
+        problems.is_empty(),
+        "shared stride ownership drift:\n{}",
+        problems.join("\n")
+    );
+}
+
+#[test]
+fn no_production_stride_duplicates() {
+    assert_eq!(
+        FORBIDDEN_IDENTS.len(),
+        3,
+        "a dropped forbidden shape must fail loudly"
+    );
+    let mut problems = Vec::new();
+    for path in production_rs_files() {
+        let source = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+        let hits = forbidden_idents_in(&source);
+        if !hits.is_empty() {
+            let display = path.display();
+            problems.push(format!("{display}: {hits:?}"));
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "reintroduced stride duplicates:\n{}",
+        problems.join("\n")
+    );
+}
+
+#[test]
+fn hook_twins_use_the_canonical_hook() {
+    assert_eq!(TWIN_SITES.len(), 3, "a dropped twin site must fail loudly");
+    let mut problems = Vec::new();
+    for (file, func) in TWIN_SITES {
+        if !twin_site_ok(&repo_file(file), func) {
+            problems.push(format!("{file}::{func}"));
+        }
+    }
+    let mut total = 0;
+    for path in production_rs_files() {
+        total += count_calls_in_file(&parse_repo_file(&path), CANONICAL_HOOK);
+    }
+    if !global_hook_count_ok(total) {
+        problems.push(format!(
+            "{total} canonical hook installations production-wide, want 3"
+        ));
+    }
+    assert!(
+        problems.is_empty(),
+        "hook twin drift:\n{}",
+        problems.join("\n")
+    );
+}
+
+#[test]
+fn refuses_reintroduced_stride_duplicates() {
+    // Positive controls: near-miss spellings and the canonical path pass.
+    assert!(
+        forbidden_idents_in("fn twin() { scopekit_credit::test_hook::hold(|units| {}); }")
+            .is_empty()
+    );
+    assert!(
+        forbidden_idents_in("fn d9_cert_unit() { cert_unit_t(&mut 0, &|| false); }").is_empty()
+    );
+    for (shape, source) in [
+        ("struct", "struct FoldStride { used: u64 }"),
+        (
+            "fn",
+            "fn cert_unit(units: &mut u64, stop: &dyn Fn() -> bool) -> bool { false }",
+        ),
+        ("module", "mod test_visit_hook { pub fn hold() {} }"),
+        ("use-path", "fn twin() { test_visit_hook::fire(1); }"),
+        (
+            "old-hold",
+            "fn twin() { crate::x::test_visit_hook::hold(|units| {}); }",
+        ),
+    ] {
+        assert!(
+            !forbidden_idents_in(source).is_empty(),
+            "{shape} reintroduction must be refused"
+        );
+    }
+}
+
+#[test]
+fn refuses_redirected_duplicate_and_missing_cursors() {
+    let healthy = "impl C { fn retire_inner(&mut self) { let mut stride = scopekit_credit::Stride::new(); let _ = stride.unit(&|| false); } }";
+    assert!(cursor_site_ok(healthy, "retire_inner"));
+    let redirected = healthy.replace("scopekit_credit::Stride::new()", "FoldStride::new()");
+    assert!(
+        !cursor_site_ok(&redirected, "retire_inner"),
+        "redirected constructor must be refused"
+    );
+    let short = healthy.replace("scopekit_credit::Stride::new()", "Stride::new()");
+    assert!(
+        !cursor_site_ok(&short, "retire_inner"),
+        "short-path constructor must be refused"
+    );
+    let duplicate = healthy.replace(
+        "let _ = stride.unit",
+        "let _ = scopekit_credit::Stride::new(); let _ = stride.unit",
+    );
+    assert!(
+        !cursor_site_ok(&duplicate, "retire_inner"),
+        "duplicate cursor must be refused"
+    );
+    let missing = healthy.replace("let mut stride = scopekit_credit::Stride::new(); ", "");
+    assert!(
+        !cursor_site_ok(&missing, "retire_inner"),
+        "missing constructor must be refused"
+    );
+    assert!(global_ctor_count_ok(3));
+    assert!(!global_ctor_count_ok(2));
+    assert!(!global_ctor_count_ok(4));
+}
+
+#[test]
+fn refuses_old_and_duplicate_twin_hooks() {
+    let healthy = "fn twin() { let _guard = scopekit_credit::test_hook::hold(|units| {}); }";
+    assert!(twin_site_ok(healthy, "twin"));
+    let old = "fn twin() { let _guard = crate::x::test_visit_hook::hold(|units| {}); }";
+    assert!(!twin_site_ok(old, "twin"), "old hook path must be refused");
+    let duplicate = "fn twin() { let a = scopekit_credit::test_hook::hold(|u| {}); let b = scopekit_credit::test_hook::hold(|u| {}); }";
+    assert!(
+        !twin_site_ok(duplicate, "twin"),
+        "duplicate hook must be refused"
+    );
+    let missing = "fn twin() { let _guard = 1; }";
+    assert!(
+        !twin_site_ok(missing, "twin"),
+        "missing hook must be refused"
+    );
+    assert!(global_hook_count_ok(3));
+    assert!(!global_hook_count_ok(2));
+    assert!(!global_hook_count_ok(4));
 }

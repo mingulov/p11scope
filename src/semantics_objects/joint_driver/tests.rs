@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::attach::capture::NativeDomainId;
 use crate::events::{EventsDomain, ScriptedRecords};

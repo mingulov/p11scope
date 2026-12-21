@@ -6417,6 +6417,7 @@ fn d4_clone_without_files_mapping_helper() {
 /// Zombie leaders, active capture and native calls remain separate gates;
 /// the current zombie refusal does not satisfy that selected D4 population.
 #[test]
+#[cfg(all(target_arch = "x86_64", target_pointer_width = "64"))]
 #[ignore = "root x86-64 LP64 Btrfs disk TMPDIR, literal private-files clone and eligible BTF/task_vma identity; actual backend parity"]
 fn privileged_d4_btrfs_clone_without_files_backend_parity() {
     use crate::discovery::identity::{
@@ -7653,6 +7654,7 @@ fn d4_zombie_single_survivor_mapping_helper() {
 /// Both real backends are attempted and the owned helper is normally reaped
 /// BEFORE those assertions, even when either backend panics internally.
 #[test]
+#[cfg(all(target_arch = "x86_64", target_pointer_width = "64"))]
 #[ignore = "root x86-64 LP64 Btrfs disk TMPDIR and eligible BTF/task_vma; required zombie-leader positive baseline"]
 fn privileged_d4_btrfs_zombie_leader_single_survivor_backend_parity() {
     use crate::discovery::identity::{PinnedObjects, test_fixture::real_scan_pin};

@@ -280,6 +280,18 @@ impl FdReserveTick {
     pub fn opened(&self) -> u64 {
         self.opened
     }
+
+    /// The sampled open count (tests observe the sampled reading
+    /// through this, not through a judgment boundary).
+    pub fn open(&self) -> u64 {
+        self.open
+    }
+
+    /// The sampled soft limit (tests observe the sampled reading
+    /// through this, not through a judgment boundary).
+    pub fn soft(&self) -> u64 {
+        self.soft
+    }
 }
 
 /// True when the next views must wait for the next tick. Fail open: an

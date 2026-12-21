@@ -7,7 +7,7 @@
 //! the next tick instead of failing.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 
 /// Fds that must stay free under the soft limit before another process view
 /// may open: one fanotify group fd, a late provider attach burst (a full
@@ -30,9 +30,7 @@ pub(crate) const MAX_CONCURRENT_LIBRARY_HANDLES: usize = 1000;
 /// True when `held` distinct library handles reach the concurrent `cap`:
 /// the next admissions must wait for the next tick. Production passes
 /// [`MAX_CONCURRENT_LIBRARY_HANDLES`]; tests script small caps.
-pub(crate) fn library_handle_budget_exhausted(held: usize, cap: usize) -> bool {
-    held >= cap
-}
+pub(crate) use scopekit_hostenv::fd::library_handle_budget_exhausted;
 
 /// True when one more genuinely-new library handle would breach the
 /// concurrent `cap` (view-collapse fix8 F2): `held` handles retained
@@ -42,13 +40,7 @@ pub(crate) fn library_handle_budget_exhausted(held: usize, cap: usize) -> bool {
 /// share cannot absorb count (a scan whose files all duplicate
 /// retained lenders proceeds even at the cap). Saturating: absurd
 /// counts defer, never wrap into admission.
-pub(crate) fn library_handle_budget_defers_next_new(
-    held: usize,
-    scan_new: usize,
-    cap: usize,
-) -> bool {
-    held.saturating_add(scan_new) >= cap
-}
+pub(crate) use scopekit_hostenv::fd::library_handle_budget_defers_next_new;
 
 /// The fixed subject of the over-budget deferral gap: admissions held
 /// back by the concurrent library-handle cap.
@@ -79,107 +71,28 @@ pub(crate) const LIBRARY_HANDLE_BUDGET_REASON_COUNT_MANIFEST_ONESHOT: &str = "ca
 /// system-wide file table is full). Either leaves the item pending for
 /// the next tick with a counted named gap — never a permanent skip,
 /// never the end of the capture (view-collapse fix6 A3, owner 20:25).
-pub(crate) fn is_handle_exhaustion_errno(errno: i32) -> bool {
-    errno == libc::EMFILE || errno == libc::ENFILE
-}
+pub(crate) use scopekit_hostenv::fd::is_handle_exhaustion_errno;
 
 /// The soft-limit target for the startup raise: the hard limit, literally
 /// (standard practice). The `max` only guards an insane `getrlimit` result
 /// (`soft > hard` never happens); it never lowers.
-pub(crate) fn nofile_soft_target(soft: u64, hard: u64) -> u64 {
-    hard.max(soft)
-}
+#[cfg(test)]
+pub(crate) use scopekit_hostenv::fd::nofile_soft_target;
 
 /// What the startup raise did. Never fatal: a refused raise keeps the old
 /// soft limit and carries the reason for the `-v` line.
-#[derive(Debug)]
-pub(crate) struct RaiseNofileOutcome {
-    pub raised: bool,
-    pub previous_soft: u64,
-    pub effective_soft: u64,
-    pub hard: u64,
-    pub error: Option<String>,
-}
+pub(crate) use scopekit_hostenv::fd::RaiseNofileOutcome;
 
 /// [`raise_nofile_soft_to_hard`] with its two syscalls injected (tests).
-pub(crate) fn raise_nofile_soft_with(
-    get: impl FnOnce() -> Result<(u64, u64), String>,
-    set_soft: impl FnOnce(u64) -> Result<(), String>,
-) -> RaiseNofileOutcome {
-    let (soft, hard) = match get() {
-        Ok(limits) => limits,
-        Err(error) => {
-            return RaiseNofileOutcome {
-                raised: false,
-                previous_soft: 0,
-                effective_soft: 0,
-                hard: 0,
-                error: Some(error),
-            };
-        }
-    };
-    let target = nofile_soft_target(soft, hard);
-    if target == soft {
-        return RaiseNofileOutcome {
-            raised: false,
-            previous_soft: soft,
-            effective_soft: soft,
-            hard,
-            error: None,
-        };
-    }
-    match set_soft(target) {
-        Ok(()) => RaiseNofileOutcome {
-            raised: true,
-            previous_soft: soft,
-            effective_soft: target,
-            hard,
-            error: None,
-        },
-        Err(error) => RaiseNofileOutcome {
-            raised: false,
-            previous_soft: soft,
-            effective_soft: soft,
-            hard,
-            error: Some(error),
-        },
-    }
-}
+#[cfg(test)]
+pub(crate) use scopekit_hostenv::fd::raise_nofile_soft_with;
 
 /// Raise the `RLIMIT_NOFILE` soft limit to the hard limit once, at startup,
 /// before the scan opens anything. One pidfd per retained view plus the
 /// fixed BPF/pin set crosses soft 1024 at ~700 views (guard-round G0); the
 /// raise is what lets a 1k-capped capture keep fanotify and later attaches
 /// off `EMFILE`.
-pub(crate) fn raise_nofile_soft_to_hard() -> RaiseNofileOutcome {
-    let mut current = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    // SAFETY: getrlimit writes one initialized writable rlimit; no limit changes.
-    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut current) } != 0 {
-        let error = std::io::Error::last_os_error().to_string();
-        return raise_nofile_soft_with(|| Err(error), |_| Ok(()));
-    }
-    let soft = current.rlim_cur;
-    let hard = current.rlim_max;
-    raise_nofile_soft_with(
-        || Ok((soft, hard)),
-        |target| {
-            let next = libc::rlimit {
-                rlim_cur: target,
-                rlim_max: hard,
-            };
-            // SAFETY: setrlimit with a valid rlimit; soft <= hard by
-            // construction (the target is the hard limit), so raising the
-            // soft limit is always permitted.
-            if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &next) } != 0 {
-                return Err(std::io::Error::last_os_error().to_string());
-            }
-            Ok(())
-        },
-    )
-}
+pub(crate) use scopekit_hostenv::fd::raise_nofile_soft_to_hard;
 
 /// One `-v` line naming what the startup raise did: the effective soft
 /// limit always, the raise or the refusal reason beside it.
@@ -205,41 +118,27 @@ pub(crate) fn nofile_startup_line(outcome: &RaiseNofileOutcome) -> String {
 /// True when fewer than `reserve` fds remain under `soft_limit`: the next
 /// views must wait for the next tick instead of opening. An unlimited soft
 /// limit never breaches (the subtraction saturates far above any reserve).
-pub(crate) fn fd_reserve_breached(open_fds: u64, soft_limit: u64, reserve: u64) -> bool {
-    soft_limit.saturating_sub(open_fds) < reserve
-}
+#[cfg(test)]
+pub(crate) use scopekit_hostenv::fd::fd_reserve_breached;
 
 /// Count the entries of an fd directory (the `/proc/self/fd` reader seam:
 /// production passes `/proc/self/fd`, tests a fixture dir). `None` when the
 /// directory cannot be listed.
-pub(crate) fn open_fd_count_in(dir: &Path) -> Option<usize> {
-    let mut count = 0usize;
-    for entry in std::fs::read_dir(dir).ok()? {
-        entry.ok()?;
-        count = count.checked_add(1)?;
-    }
-    Some(count)
-}
+#[cfg(test)]
+pub(crate) use scopekit_hostenv::fd::open_fd_count_in;
 
 /// One tick's (or one discovery pass's) file-descriptor reserve reading:
 /// the open count and soft limit sampled once before the loop, plus the
 /// views opened and scan pins retained since. Call sites sample once per
 /// tick and count their own opens instead of re-reading `/proc` per pid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FdReserveTick {
-    open: u64,
-    soft: u64,
-    opened: u64,
-}
+pub(crate) struct FdReserveTick(scopekit_hostenv::fd::FdReserveTick);
 
 impl FdReserveTick {
     /// A reading over injected counts (tests).
+    #[cfg(test)]
     pub(crate) fn from_counts(open: u64, soft: u64) -> Self {
-        Self {
-            open,
-            soft,
-            opened: 0,
-        }
+        Self(scopekit_hostenv::fd::FdReserveTick::from_counts(open, soft))
     }
 
     /// Sample the live reading: the soft limit plus this process's open
@@ -253,23 +152,14 @@ impl FdReserveTick {
 
     /// [`sample`] with the fd directory injected (tests).
     pub(crate) fn sample_in(fd_dir: &Path) -> Option<Self> {
-        let mut limit = libc::rlimit {
-            rlim_cur: 0,
-            rlim_max: 0,
-        };
-        // SAFETY: getrlimit writes one initialized writable rlimit; no limit changes.
-        if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
-            return None;
-        }
-        let open = u64::try_from(open_fd_count_in(fd_dir)?).ok()?;
-        Some(Self::from_counts(open, limit.rlim_cur))
+        scopekit_hostenv::fd::FdReserveTick::sample_in(fd_dir).map(Self)
     }
 
     /// True when fewer than the reserve remains under the soft limit after
     /// this tick's own opens: the next views must wait for the next tick.
     /// Saturating: absurd counts breach, never wrap into admission.
     pub(crate) fn breached(&self) -> bool {
-        fd_reserve_breached(self.open.saturating_add(self.opened), self.soft, FD_RESERVE)
+        self.0.breached(FD_RESERVE)
     }
 
     /// Count one view opened since the snapshot (conservative within the
@@ -277,7 +167,7 @@ impl FdReserveTick {
     /// every tick). The scan pins the admission retains are debited
     /// separately through [`note_opened_n`].
     pub(crate) fn note_opened(&mut self) {
-        self.opened = self.opened.saturating_add(1);
+        self.0.note_opened();
     }
 
     /// Count `count` further persistent fds opened since the snapshot:
@@ -285,7 +175,7 @@ impl FdReserveTick {
     /// Saturating, like [`note_opened`]: absurd counts breach, never
     /// wrap into admission.
     pub(crate) fn note_opened_n(&mut self, count: u64) {
-        self.opened = self.opened.saturating_add(count);
+        self.0.note_opened_n(count);
     }
 
     /// Debit one newly parked mount-table fd: the view held no park
@@ -294,15 +184,25 @@ impl FdReserveTick {
     /// completed holds nothing. Drops are never subtracted, like every
     /// same-tick debit — the fresh snapshot bounds the drift every tick.
     pub(crate) fn note_mount_table_park(&mut self, parked_before: bool, parked_after: bool) {
-        if !parked_before && parked_after {
-            self.note_opened();
-        }
+        self.0.note_mount_table_park(parked_before, parked_after);
     }
 
     /// Same-tick debits so far (test seam for the park-debit drive tests).
     #[cfg(test)]
     pub(crate) fn opened_for_test(&self) -> u64 {
-        self.opened
+        self.0.opened()
+    }
+
+    /// The sampled open count (test seam for the snapshot tests).
+    #[cfg(test)]
+    pub(crate) fn open_for_test(&self) -> u64 {
+        self.0.open()
+    }
+
+    /// The sampled soft limit (test seam for the snapshot tests).
+    #[cfg(test)]
+    pub(crate) fn soft_for_test(&self) -> u64 {
+        self.0.soft()
     }
 }
 
@@ -322,16 +222,11 @@ pub(crate) fn reserve_defers(sample: Option<&FdReserveTick>) -> bool {
 /// counts defer, never wrap into admission. Fail open like
 /// [`reserve_defers`]: no snapshot, no stop.
 pub(crate) fn reserve_defers_next_open(sample: Option<&FdReserveTick>, scan_opens: u64) -> bool {
-    sample.is_some_and(|tick| {
-        fd_reserve_breached(
-            tick.open
-                .saturating_add(tick.opened)
-                .saturating_add(scan_opens)
-                .saturating_add(1),
-            tick.soft,
-            FD_RESERVE,
-        )
-    })
+    scopekit_hostenv::fd::reserve_defers_next_open(
+        sample.map(|tick| &tick.0),
+        scan_opens,
+        FD_RESERVE,
+    )
 }
 
 /// The fixed subject of the one unreadable-snapshot report: the reserve
@@ -349,9 +244,7 @@ static UNREADABLE_REPORTED: AtomicBool = AtomicBool::new(false);
 /// Claim the one unreadable-snapshot report: true on the first unreadable
 /// snapshot, false after. Pure over the caller's slot, so the twin pins
 /// the once-only shape without touching the process flag.
-pub(crate) fn claim_unreadable_report(slot: &AtomicBool) -> bool {
-    !slot.swap(true, Ordering::SeqCst)
-}
+pub(crate) use scopekit_hostenv::fd::claim_unreadable_report;
 
 /// Claim the process-wide report (production call sites).
 pub(crate) fn note_unreadable_reported() -> bool {
@@ -409,7 +302,12 @@ mod tests {
     fn nofile_raise_failure_keeps_the_old_soft_limit() {
         let outcome = raise_nofile_soft_with(
             || Ok((1024, 524288)),
-            |_| Err("operation not permitted".to_string()),
+            |_| {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "operation not permitted",
+                ))
+            },
         );
         assert!(!outcome.raised, "{outcome:?}");
         assert_eq!(outcome.effective_soft, 1024);
@@ -493,7 +391,8 @@ mod tests {
             let mut tick = FdReserveTick::from_counts(100, 1024);
             tick.note_mount_table_park(before, after);
             assert_eq!(
-                tick.opened, debit,
+                tick.opened_for_test(),
+                debit,
                 "parked {before} -> {after} debits {debit}"
             );
         }
@@ -510,10 +409,10 @@ mod tests {
             std::fs::write(dir.join(name), []).unwrap();
         }
         let tick = FdReserveTick::sample_in(&dir).expect("a readable dir snapshots");
-        assert_eq!(tick.open, 3);
+        assert_eq!(tick.open_for_test(), 3);
         assert_eq!(
             tick.breached(),
-            fd_reserve_breached(3, tick.soft, FD_RESERVE)
+            fd_reserve_breached(3, tick.soft_for_test(), FD_RESERVE)
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -541,7 +440,7 @@ mod tests {
         let mut tick = FdReserveTick::from_counts(soft - FD_RESERVE, soft);
         assert!(!tick.breached());
         tick.note_opened();
-        assert_eq!(tick.opened, 1);
+        assert_eq!(tick.opened_for_test(), 1);
         assert!(tick.breached());
     }
 
@@ -565,7 +464,7 @@ mod tests {
         assert!(!tick.breached());
         tick.note_opened();
         tick.note_opened_n(2);
-        assert_eq!(tick.opened, 3);
+        assert_eq!(tick.opened_for_test(), 3);
         assert!(tick.breached());
     }
 
@@ -575,7 +474,7 @@ mod tests {
     fn tick_pin_debit_saturates_on_absurd_counts() {
         let mut tick = FdReserveTick::from_counts(0, 1000);
         tick.note_opened_n(u64::MAX);
-        assert_eq!(tick.opened, u64::MAX);
+        assert_eq!(tick.opened_for_test(), u64::MAX);
         assert!(tick.breached());
     }
 
@@ -601,7 +500,7 @@ mod tests {
         );
         let _limit = crate::test_support::isolation::FdLimitGuard::lower_both(512);
         let mut tick = FdReserveTick::sample().expect("a readable snapshot under 512");
-        assert_eq!(tick.soft, 512);
+        assert_eq!(tick.soft_for_test(), 512);
         let dir = tempfile::tempdir().expect("a pin file directory");
         let mut table =
             crate::discovery::handle_table::HandleTable::new(MAX_CONCURRENT_LIBRARY_HANDLES);
@@ -668,7 +567,7 @@ mod tests {
         );
         let _limit = crate::test_support::isolation::FdLimitGuard::lower_both(512);
         let mut tick = FdReserveTick::sample().expect("a readable snapshot under 512");
-        assert_eq!(tick.soft, 512);
+        assert_eq!(tick.soft_for_test(), 512);
         let mut held: Vec<std::fs::File> = Vec::new();
         let mut admitted = 0u32;
         let deferred = loop {

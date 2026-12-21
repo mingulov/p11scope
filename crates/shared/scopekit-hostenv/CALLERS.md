@@ -311,8 +311,8 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/attach/links.rs:285` | pub(super) fn unfinished_after_exhaustion(slot: u32, enfile: bool) -> (u32, String) { | fd-unfinished | prod | STAYS (attach message text, byte-pinned) |
 | `src/attach/links.rs:290` | exhaustion_remedy(enfile) | fd-remedy | prod | STAYS (attach message text, byte-pinned) |
 | `src/attach/links.rs:305` | exhaustion_remedy(enfile) | fd-remedy | prod | STAYS (attach message text, byte-pinned) |
-| `src/attach/links.rs:313` | pub(crate) fn is_fd_exhaustion(error: &anyhow::Error) -> bool { | fd-is-exhaustion | prod | STAYS (`anyhow` is forbidden in the crate; errno core re-points at switch-over) |
-| `src/attach/links.rs:320` | .is_some_and(crate::fd_budget::is_handle_exhaustion_errno) | fd-is-exhaustion-errno,fd-path | prod | STAYS (`anyhow` is forbidden in the crate; errno core re-points at switch-over) |
+| `src/attach/links.rs:313` | pub(crate) fn is_fd_exhaustion(error: &anyhow::Error) -> bool { | fd-is-exhaustion | prod | STAYS (`anyhow` is forbidden in the crate; errno core is shared) |
+| `src/attach/links.rs:320` | .is_some_and(crate::fd_budget::is_handle_exhaustion_errno) | fd-is-exhaustion-errno,fd-path | prod | STAYS (`anyhow` is forbidden in the crate; errno core is shared) |
 | `src/attach/links.rs:329` | pub(super) fn attach_chain_errno(error: &anyhow::Error) -> Option<i32> { | fd-chain-errno | prod | STAYS (anyhow shape) |
 | `src/attach/member_stop/watchdog.rs:45` | const CAP_KILL: u32 = 5; | cap-kill-wd | prod | SHAPE (numbers re-point to the crate consts; the keep set stays) |
 | `src/attach/member_stop/watchdog.rs:48` | const CAP_SYS_PTRACE: u32 = 19; | cap-ptrace-wd | prod | SHAPE (numbers re-point to the crate consts; the keep set stays) |
@@ -840,7 +840,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/identity.rs:21989` | PinOutcome::for_open_object_error(&live, object(Some(libc::EMFILE))), | fd-emfile | test |  |
 | `src/discovery/identity/file_proofs_keys.rs:88` | pub _lease: crate::discovery::sweep_attribution::FdLease, | fd-lease | prod | STAYS (lease holder) |
 | `src/discovery/identity/file_proofs_keys.rs:370` | crate::caps::note_lacking(&crate::caps::MAP_FILES_BITS); | cap-map-bits,cap-note-lacking,caps-path | prod | STAYS (app glue) |
-| `src/discovery/identity/file_proofs_keys.rs:720` | .is_some_and(crate::fd_budget::is_handle_exhaustion_errno) | fd-is-exhaustion-errno,fd-path | prod | SERVED (errno core re-points at switch-over) |
+| `src/discovery/identity/file_proofs_keys.rs:720` | .is_some_and(crate::fd_budget::is_handle_exhaustion_errno) | fd-is-exhaustion-errno,fd-path | prod | SERVED (shared errno core) |
 | `src/discovery/identity/manifest_pin.rs:313` | DeferredReason::Trusted => crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_TRUSTED, | fd-budget-reason,fd-path | prod | STAYS (message text) |
 | `src/discovery/identity/manifest_pin.rs:314` | DeferredReason::Learned => crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason,fd-path | prod | STAYS (message text) |
 | `src/discovery/identity/manifest_pin.rs:316` | crate::fd_budget::LIBRARY_HANDLE_BUDGET_REASON_COUNT_MANIFEST | fd-budget-reason,fd-path | prod | STAYS (message text) |
@@ -850,8 +850,8 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/discovery/identity/scanned_bind.rs:82` | reserve: Option<&crate::fd_budget::FdReserveTick>, | fd-path,fd-tick | prod | SERVED (type re-point) |
 | `src/discovery/identity/scanned_bind.rs:114` | reserve: Option<&crate::fd_budget::FdReserveTick>, | fd-path,fd-tick | prod | SERVED (type re-point) |
 | `src/discovery/identity/scanned_bind.rs:211` | if crate::fd_budget::reserve_defers_next_open( | fd-defers-next,fd-path | prod | SHAPE (pass `FD_RESERVE`, S2) |
-| `src/discovery/identity/scanned_bind.rs:526` | .is_some_and(crate::fd_budget::is_handle_exhaustion_errno) | fd-is-exhaustion-errno,fd-path | prod | SERVED (errno core re-points at switch-over) |
-| `src/discovery/identity/scanned_bind.rs:591` | .is_some_and(crate::fd_budget::is_handle_exhaustion_errno) | fd-is-exhaustion-errno,fd-path | prod | SERVED (errno core re-points at switch-over) |
+| `src/discovery/identity/scanned_bind.rs:526` | .is_some_and(crate::fd_budget::is_handle_exhaustion_errno) | fd-is-exhaustion-errno,fd-path | prod | SERVED (shared errno core) |
+| `src/discovery/identity/scanned_bind.rs:591` | .is_some_and(crate::fd_budget::is_handle_exhaustion_errno) | fd-is-exhaustion-errno,fd-path | prod | SERVED (shared errno core) |
 | `src/discovery/inventory_coordinator.rs:14633` | current.rlim_cur >= 48, | rlimit-cur | test |  |
 | `src/discovery/inventory_coordinator.rs:14636` | let marker = current.rlim_cur.saturating_sub(8).min(512) as libc::c_int; | rlimit-cur | test |  |
 | `src/discovery/inventory_coordinator.rs:15207` | crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild::harden_spawn( | close-harden-spawn | test |  |
@@ -1359,180 +1359,156 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/fanotify/tests/drain.rs:864` | libc::ENFILE, | fd-enfile | test |  |
 | `src/fd_budget.rs:18` | pub(crate) const FD_RESERVE: u64 = 128; | fd-reserve-const | prod | STAYS (reserve constant in the app) |
 | `src/fd_budget.rs:28` | pub(crate) const MAX_CONCURRENT_LIBRARY_HANDLES: usize = 1000; | fd-max-handles | prod | STAYS (reserve constant) |
-| `src/fd_budget.rs:33` | pub(crate) fn library_handle_budget_exhausted(held: usize, cap: usize) -> bool { | fd-handle-exhausted | prod | PORTED (`fd::library_handle_budget_exhausted`) |
-| `src/fd_budget.rs:45` | pub(crate) fn library_handle_budget_defers_next_new( | fd-handle-defers | prod | PORTED (`fd::library_handle_budget_defers_next_new`) |
-| `src/fd_budget.rs:55` | pub(crate) const LIBRARY_HANDLE_BUDGET_SUBJECT: &str = "library handles"; | fd-budget-subject | prod | STAYS (message text) |
-| `src/fd_budget.rs:59` | pub(crate) const LIBRARY_HANDLE_BUDGET_REASON_INITIAL: &str = "capture library-handle budget exhausted (1000 concurrent handles); remaining processes deferred to the next tick"; | fd-budget-reason | prod | STAYS (message text) |
-| `src/fd_budget.rs:60` | pub(crate) const LIBRARY_HANDLE_BUDGET_REASON_LIVE: &str = "capture library-handle budget exhausted (1000 concurrent handles); remaining new processes deferred to the next tick"; | fd-budget-reason | prod | STAYS (message text) |
-| `src/fd_budget.rs:64` | pub(crate) const LIBRARY_HANDLE_BUDGET_REASON_TRUSTED: &str = "capture library-handle budget exhausted (1000 concurrent handles); trusted input object skipped permanently"; | fd-budget-reason | prod | STAYS (message text) |
-| `src/fd_budget.rs:67` | pub(crate) const LIBRARY_HANDLE_BUDGET_REASON_LEARNED: &str = "capture library-handle budget exhausted (1000 concurrent handles); learned candidate deferred to the next tick"; | fd-budget-reason | prod | STAYS (message text) |
-| `src/fd_budget.rs:71` | pub(crate) const LIBRARY_HANDLE_BUDGET_REASON_COUNT_MANIFEST: &str = "capture library-handle budget exhausted (1000 concurrent handles); count manifest object deferred to the next pass"; | fd-budget-reason | prod | STAYS (message text) |
-| `src/fd_budget.rs:75` | pub(crate) const LIBRARY_HANDLE_BUDGET_REASON_COUNT_MANIFEST_ONESHOT: &str = "capture library-handle budget exhausted (1000 concurrent handles); count manifest object skipped: the run does not retry"; | fd-budget-reason | prod | STAYS (message text) |
-| `src/fd_budget.rs:82` | pub(crate) fn is_handle_exhaustion_errno(errno: i32) -> bool { | fd-is-exhaustion-errno | prod | PORTED (`fd::is_handle_exhaustion_errno`) |
-| `src/fd_budget.rs:83` | errno == libc::EMFILE \|\| errno == libc::ENFILE | fd-emfile,fd-enfile | prod | PORTED (`fd::is_handle_exhaustion_errno`) |
-| `src/fd_budget.rs:89` | pub(crate) fn nofile_soft_target(soft: u64, hard: u64) -> u64 { | fd-soft-target | prod | PORTED (`fd::nofile_soft_target`) |
-| `src/fd_budget.rs:96` | pub(crate) struct RaiseNofileOutcome { | fd-raise-outcome | prod | PORTED (`fd::RaiseNofileOutcome`, S1) |
-| `src/fd_budget.rs:105` | pub(crate) fn raise_nofile_soft_with( | fd-raise-with | prod | PORTED (`fd::raise_nofile_soft_with`, S1) |
-| `src/fd_budget.rs:108` | ) -> RaiseNofileOutcome { | fd-raise-outcome | prod | PORTED (`fd::RaiseNofileOutcome`, S1) |
-| `src/fd_budget.rs:112` | return RaiseNofileOutcome { | fd-raise-outcome | prod | PORTED (`fd::RaiseNofileOutcome`, S1) |
-| `src/fd_budget.rs:121` | let target = nofile_soft_target(soft, hard); | fd-soft-target | prod | PORTED (`fd::raise_nofile_soft_with`, S1) |
-| `src/fd_budget.rs:123` | return RaiseNofileOutcome { | fd-raise-outcome | prod | PORTED (`fd::RaiseNofileOutcome`, S1) |
-| `src/fd_budget.rs:132` | Ok(()) => RaiseNofileOutcome { | fd-raise-outcome | prod | PORTED (`fd::RaiseNofileOutcome`, S1) |
-| `src/fd_budget.rs:139` | Err(error) => RaiseNofileOutcome { | fd-raise-outcome | prod | PORTED (`fd::RaiseNofileOutcome`, S1) |
-| `src/fd_budget.rs:154` | pub(crate) fn raise_nofile_soft_to_hard() -> RaiseNofileOutcome { | fd-raise-hard,fd-raise-outcome | prod | PORTED (`fd::raise_nofile_soft_to_hard`) |
-| `src/fd_budget.rs:156` | rlim_cur: 0, | rlimit-cur | prod |  |
-| `src/fd_budget.rs:157` | rlim_max: 0, | rlimit-max | prod |  |
-| `src/fd_budget.rs:160` | if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut current) } != 0 { | rlimit-get,rlimit-nofile | prod | PORTED (`fd::raise_nofile_soft_to_hard`) |
-| `src/fd_budget.rs:162` | return raise_nofile_soft_with(\|\| Err(error), \|_\| Ok(())); | fd-raise-with | prod | PORTED (`fd::raise_nofile_soft_to_hard`) |
-| `src/fd_budget.rs:164` | let soft = current.rlim_cur; | rlimit-cur | prod |  |
-| `src/fd_budget.rs:165` | let hard = current.rlim_max; | rlimit-max | prod |  |
-| `src/fd_budget.rs:166` | raise_nofile_soft_with( | fd-raise-with | prod | PORTED (`fd::raise_nofile_soft_to_hard`) |
-| `src/fd_budget.rs:170` | rlim_cur: target, | rlimit-cur | prod |  |
-| `src/fd_budget.rs:171` | rlim_max: hard, | rlimit-max | prod |  |
-| `src/fd_budget.rs:176` | if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &next) } != 0 { | rlimit-nofile,rlimit-set | prod | PORTED (`fd::raise_nofile_soft_to_hard`) |
-| `src/fd_budget.rs:186` | pub(crate) fn nofile_startup_line(outcome: &RaiseNofileOutcome) -> String { | fd-raise-outcome,fd-startup-line | prod | STAYS (message text; takes the crate outcome at switch-over) |
-| `src/fd_budget.rs:208` | pub(crate) fn fd_reserve_breached(open_fds: u64, soft_limit: u64, reserve: u64) -> bool { | fd-breach | prod | PORTED (`fd::fd_reserve_breached`) |
-| `src/fd_budget.rs:215` | pub(crate) fn open_fd_count_in(dir: &Path) -> Option<usize> { | fd-count | prod | PORTED (`fd::open_fd_count_in`) |
-| `src/fd_budget.rs:229` | pub(crate) struct FdReserveTick { | fd-tick | prod | PORTED (`fd::FdReserveTick`; judgments take reserve, S2; `opened()` getter, S4) |
-| `src/fd_budget.rs:235` | impl FdReserveTick { | fd-tick | prod | PORTED (`fd::FdReserveTick`; judgments take reserve, S2; `opened()` getter, S4) |
-| `src/fd_budget.rs:237` | pub(crate) fn from_counts(open: u64, soft: u64) -> Self { | fd-tick-from | prod | PORTED (`fd::FdReserveTick`; judgments take reserve, S2; `opened()` getter, S4) |
-| `src/fd_budget.rs:250` | pub(crate) fn sample() -> Option<Self> { | fd-tick-sample-def | prod | PORTED (`fd::FdReserveTick::sample`, `sample_in`) |
-| `src/fd_budget.rs:251` | Self::sample_in(Path::new("/proc/self/fd")) | fd-self-fd,fd-tick-sample-in | prod | PORTED (`fd::FdReserveTick::sample`, `sample_in`) |
-| `src/fd_budget.rs:255` | pub(crate) fn sample_in(fd_dir: &Path) -> Option<Self> { | fd-tick-sample-in | prod | PORTED (`fd::FdReserveTick::sample`, `sample_in`) |
-| `src/fd_budget.rs:257` | rlim_cur: 0, | rlimit-cur | prod |  |
-| `src/fd_budget.rs:258` | rlim_max: 0, | rlimit-max | prod |  |
-| `src/fd_budget.rs:261` | if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 { | rlimit-get,rlimit-nofile | prod | PORTED (`fd::FdReserveTick::sample`, `sample_in`) |
-| `src/fd_budget.rs:264` | let open = u64::try_from(open_fd_count_in(fd_dir)?).ok()?; | fd-count | prod | PORTED (`fd::FdReserveTick::sample`, `sample_in`) |
-| `src/fd_budget.rs:265` | Some(Self::from_counts(open, limit.rlim_cur)) | fd-tick-from,rlimit-cur | prod | PORTED (`fd::FdReserveTick::sample`, `sample_in`) |
-| `src/fd_budget.rs:271` | pub(crate) fn breached(&self) -> bool { | fd-tick-breached | prod | PORTED (`fd::FdReserveTick::breached`, S2) |
-| `src/fd_budget.rs:272` | fd_reserve_breached(self.open.saturating_add(self.opened), self.soft, FD_RESERVE) | fd-breach,fd-reserve-const | prod | PORTED (`fd::FdReserveTick::breached`, S2) |
-| `src/fd_budget.rs:279` | pub(crate) fn note_opened(&mut self) { | fd-tick-note | prod | PORTED (same names) |
-| `src/fd_budget.rs:287` | pub(crate) fn note_opened_n(&mut self, count: u64) { | fd-tick-note-n | prod | PORTED (same names) |
-| `src/fd_budget.rs:296` | pub(crate) fn note_mount_table_park(&mut self, parked_before: bool, parked_after: bool) { | fd-tick-park | prod | PORTED (same name) |
-| `src/fd_budget.rs:298` | self.note_opened(); | fd-tick-note | prod | PORTED (same name) |
-| `src/fd_budget.rs:304` | pub(crate) fn opened_for_test(&self) -> u64 { | fd-opened-test | test |  |
-| `src/fd_budget.rs:312` | pub(crate) fn reserve_defers(sample: Option<&FdReserveTick>) -> bool { | fd-defers,fd-tick | prod | PORTED (`fd::reserve_defers`, S2) |
-| `src/fd_budget.rs:313` | sample.is_some_and(FdReserveTick::breached) | fd-tick,fd-tick-breached | prod | PORTED (`fd::reserve_defers`, S2) |
-| `src/fd_budget.rs:324` | pub(crate) fn reserve_defers_next_open(sample: Option<&FdReserveTick>, scan_opens: u64) -> bool { | fd-defers-next,fd-tick | prod | PORTED (`fd::reserve_defers_next_open`, S2) |
-| `src/fd_budget.rs:326` | fd_reserve_breached( | fd-breach | prod | PORTED (`fd::reserve_defers_next_open`, S2) |
-| `src/fd_budget.rs:332` | FD_RESERVE, | fd-reserve-const | prod | PORTED (`fd::reserve_defers_next_open`, S2) |
-| `src/fd_budget.rs:339` | pub(crate) const UNREADABLE_SUBJECT: &str = "capture file-descriptor reserve"; | fd-unreadable-subject | prod | STAYS (message text) |
-| `src/fd_budget.rs:343` | pub(crate) const UNREADABLE_REASON: &str = "the capture's open file count could not be read (/proc/self/fd), so the file-descriptor reserve guard is blind; views proceed without it"; | fd-self-fd,fd-unreadable-reason | prod | STAYS (message text) |
-| `src/fd_budget.rs:347` | static UNREADABLE_REPORTED: AtomicBool = AtomicBool::new(false); | fd-noted-flag | prod | STAYS (3-line wrapper over the crate claim + app text) |
-| `src/fd_budget.rs:352` | pub(crate) fn claim_unreadable_report(slot: &AtomicBool) -> bool { | fd-claim | prod | PORTED (`fd::claim_unreadable_report`) |
-| `src/fd_budget.rs:357` | pub(crate) fn note_unreadable_reported() -> bool { | fd-noted | prod | STAYS (3-line wrapper over the crate claim + app text) |
-| `src/fd_budget.rs:358` | claim_unreadable_report(&UNREADABLE_REPORTED) | fd-claim,fd-noted-flag | prod | STAYS (3-line wrapper over the crate claim + app text) |
-| `src/fd_budget.rs:369` | assert_eq!(nofile_soft_target(1024, 524288), 524288); | fd-soft-target | test |  |
-| `src/fd_budget.rs:375` | assert_eq!(nofile_soft_target(524288, 524288), 524288); | fd-soft-target | test |  |
-| `src/fd_budget.rs:385` | nofile_soft_target(1024, libc::RLIM_INFINITY), | fd-soft-target,rlimit-infty | test |  |
-| `src/fd_budget.rs:386` | libc::RLIM_INFINITY | rlimit-infty | test |  |
-| `src/fd_budget.rs:393` | let outcome = raise_nofile_soft_with( | fd-raise-with | test |  |
-| `src/fd_budget.rs:410` | let outcome = raise_nofile_soft_with( | fd-raise-with | test |  |
-| `src/fd_budget.rs:422` | assert!(!fd_reserve_breached(500, 524288, FD_RESERVE)); | fd-breach,fd-reserve-const | test |  |
-| `src/fd_budget.rs:423` | assert!(!fd_reserve_breached(0, 1024, FD_RESERVE)); | fd-breach,fd-reserve-const | test |  |
-| `src/fd_budget.rs:430` | assert!(fd_reserve_breached(1024, 1024, FD_RESERVE)); | fd-breach,fd-reserve-const | test |  |
-| `src/fd_budget.rs:431` | assert!(fd_reserve_breached(1024 - FD_RESERVE + 1, 1024, FD_RESERVE)); | fd-breach,fd-reserve-const | test |  |
-| `src/fd_budget.rs:432` | assert!(!fd_reserve_breached(1024 - FD_RESERVE, 1024, FD_RESERVE)); | fd-breach,fd-reserve-const | test |  |
-| `src/fd_budget.rs:444` | assert_eq!(open_fd_count_in(&dir), Some(3)); | fd-count | test |  |
-| `src/fd_budget.rs:461` | assert_eq!(open_fd_count_in(&dir), None); | fd-count | test |  |
-| `src/fd_budget.rs:469` | let breached = FdReserveTick::from_counts(soft - FD_RESERVE + 1, soft); | fd-reserve-const,fd-tick,fd-tick-breached,fd-tick-from | test |  |
-| `src/fd_budget.rs:470` | assert!(reserve_defers(Some(&breached))); | fd-defers,fd-tick-breached | test |  |
-| `src/fd_budget.rs:471` | let admitted = FdReserveTick::from_counts(soft - FD_RESERVE, soft); | fd-reserve-const,fd-tick,fd-tick-from | test |  |
-| `src/fd_budget.rs:472` | assert!(!reserve_defers(Some(&admitted))); | fd-defers | test |  |
-| `src/fd_budget.rs:480` | assert!(!reserve_defers(None)); | fd-defers | test |  |
-| `src/fd_budget.rs:493` | let mut tick = FdReserveTick::from_counts(100, 1024); | fd-tick,fd-tick-from | test |  |
-| `src/fd_budget.rs:494` | tick.note_mount_table_park(before, after); | fd-tick-park | test |  |
-| `src/fd_budget.rs:512` | let tick = FdReserveTick::sample_in(&dir).expect("a readable dir snapshots"); | fd-tick,fd-tick-sample-in | test |  |
-| `src/fd_budget.rs:515` | tick.breached(), | fd-tick-breached | test |  |
-| `src/fd_budget.rs:516` | fd_reserve_breached(3, tick.soft, FD_RESERVE) | fd-breach,fd-reserve-const | test |  |
-| `src/fd_budget.rs:533` | assert!(FdReserveTick::sample_in(&dir).is_none()); | fd-tick,fd-tick-sample-in | test |  |
-| `src/fd_budget.rs:541` | let mut tick = FdReserveTick::from_counts(soft - FD_RESERVE, soft); | fd-reserve-const,fd-tick,fd-tick-from | test |  |
-| `src/fd_budget.rs:542` | assert!(!tick.breached()); | fd-tick-breached | test |  |
-| `src/fd_budget.rs:543` | tick.note_opened(); | fd-tick-note | test |  |
-| `src/fd_budget.rs:545` | assert!(tick.breached()); | fd-tick-breached | test |  |
-| `src/fd_budget.rs:552` | let mut tick = FdReserveTick::from_counts(u64::MAX, u64::MAX); | fd-tick,fd-tick-from | test |  |
-| `src/fd_budget.rs:553` | assert!(tick.breached()); | fd-tick-breached | test |  |
-| `src/fd_budget.rs:554` | tick.note_opened(); | fd-tick-note | test |  |
-| `src/fd_budget.rs:555` | assert!(tick.breached()); | fd-tick-breached | test |  |
-| `src/fd_budget.rs:564` | let mut tick = FdReserveTick::from_counts(soft - FD_RESERVE, soft); | fd-reserve-const,fd-tick,fd-tick-from | test |  |
-| `src/fd_budget.rs:565` | assert!(!tick.breached()); | fd-tick-breached | test |  |
-| `src/fd_budget.rs:566` | tick.note_opened(); | fd-tick-note | test |  |
-| `src/fd_budget.rs:567` | tick.note_opened_n(2); | fd-tick-note-n | test |  |
-| `src/fd_budget.rs:569` | assert!(tick.breached()); | fd-tick-breached | test |  |
-| `src/fd_budget.rs:576` | let mut tick = FdReserveTick::from_counts(0, 1000); | fd-tick,fd-tick-from | test |  |
-| `src/fd_budget.rs:577` | tick.note_opened_n(u64::MAX); | fd-tick-note-n | test |  |
-| `src/fd_budget.rs:579` | assert!(tick.breached()); | fd-tick-breached | test |  |
-| `src/fd_budget.rs:599` | current.rlim_max >= 512, | rlimit-max | test |  |
-| `src/fd_budget.rs:603` | let mut tick = FdReserveTick::sample().expect("a readable snapshot under 512"); | fd-tick | test |  |
-| `src/fd_budget.rs:607` | crate::discovery::handle_table::HandleTable::new(MAX_CONCURRENT_LIBRARY_HANDLES); | fd-max-handles | test |  |
-| `src/fd_budget.rs:612` | if reserve_defers(Some(&tick)) { | fd-defers | test |  |
-| `src/fd_budget.rs:624` | tick.note_opened(); | fd-tick-note | test |  |
-| `src/fd_budget.rs:639` | tick.note_opened_n(table.stats().admits - admits_before); | fd-tick-note-n | test |  |
-| `src/fd_budget.rs:645` | let open = open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-self-fd | test |  |
-| `src/fd_budget.rs:648` | open as u64 + FD_RESERVE <= 512 + 4, | fd-reserve-const | test |  |
-| `src/fd_budget.rs:649` | "held {open} fds against soft 512 with reserve {FD_RESERVE}: the estimate undercounted" | fd-reserve-const | test |  |
-| `src/fd_budget.rs:666` | current.rlim_max >= 512, | rlimit-max | test |  |
-| `src/fd_budget.rs:670` | let mut tick = FdReserveTick::sample().expect("a readable snapshot under 512"); | fd-tick | test |  |
-| `src/fd_budget.rs:675` | if reserve_defers(Some(&tick)) { | fd-defers | test |  |
-| `src/fd_budget.rs:681` | tick.note_opened(); | fd-tick-note | test |  |
-| `src/fd_budget.rs:687` | let open = open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-self-fd | test |  |
-| `src/fd_budget.rs:690` | open as u64 + FD_RESERVE <= 512 + 4, | fd-reserve-const | test |  |
-| `src/fd_budget.rs:691` | "held {open} fds against soft 512 with reserve {FD_RESERVE}" | fd-reserve-const | test |  |
-| `src/fd_budget.rs:698` | assert_eq!(UNREADABLE_SUBJECT, "capture file-descriptor reserve"); | fd-unreadable-subject | test |  |
-| `src/fd_budget.rs:700` | UNREADABLE_REASON, | fd-unreadable-reason | test |  |
-| `src/fd_budget.rs:701` | "the capture's open file count could not be read (/proc/self/fd), so the \\ | fd-self-fd | test |  |
-| `src/fd_budget.rs:706` | claim_unreadable_report(&slot), | fd-claim | test |  |
-| `src/fd_budget.rs:716` | assert!(claim_unreadable_report(&slot)); | fd-claim | test |  |
-| `src/fd_budget.rs:717` | assert!(!claim_unreadable_report(&slot)); | fd-claim | test |  |
-| `src/fd_budget.rs:718` | assert!(!claim_unreadable_report(&slot)); | fd-claim | test |  |
-| `src/fd_budget.rs:726` | assert_eq!(MAX_CONCURRENT_LIBRARY_HANDLES, 1000); | fd-max-handles | test |  |
-| `src/fd_budget.rs:727` | assert!(!library_handle_budget_exhausted( | fd-handle-exhausted | test |  |
-| `src/fd_budget.rs:729` | MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles | test |  |
-| `src/fd_budget.rs:731` | assert!(library_handle_budget_exhausted( | fd-handle-exhausted | test |  |
-| `src/fd_budget.rs:733` | MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles | test |  |
-| `src/fd_budget.rs:735` | assert!(library_handle_budget_exhausted( | fd-handle-exhausted | test |  |
-| `src/fd_budget.rs:737` | MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles | test |  |
-| `src/fd_budget.rs:745` | assert!(!library_handle_budget_exhausted(0, 2)); | fd-handle-exhausted | test |  |
-| `src/fd_budget.rs:746` | assert!(!library_handle_budget_exhausted(1, 2)); | fd-handle-exhausted | test |  |
-| `src/fd_budget.rs:747` | assert!(library_handle_budget_exhausted(2, 2)); | fd-handle-exhausted | test |  |
-| `src/fd_budget.rs:748` | assert!(library_handle_budget_exhausted(3, 2)); | fd-handle-exhausted | test |  |
-| `src/fd_budget.rs:759` | let tick = FdReserveTick::from_counts(350, soft); | fd-tick,fd-tick-from | test |  |
-| `src/fd_budget.rs:760` | assert!(!reserve_defers(Some(&tick))); | fd-defers | test |  |
-| `src/fd_budget.rs:762` | assert!(!reserve_defers_next_open(Some(&tick), 0)); | fd-defers-next | test |  |
-| `src/fd_budget.rs:764` | assert!(!reserve_defers_next_open(Some(&tick), 33)); | fd-defers-next | test |  |
-| `src/fd_budget.rs:772` | let tick = FdReserveTick::from_counts(350, soft); | fd-tick,fd-tick-from | test |  |
-| `src/fd_budget.rs:774` | assert!(reserve_defers_next_open(Some(&tick), 34)); | fd-defers-next | test |  |
-| `src/fd_budget.rs:777` | tick.note_opened(); | fd-tick-note | test |  |
-| `src/fd_budget.rs:778` | assert!(reserve_defers_next_open(Some(&tick), 33)); | fd-defers-next | test |  |
-| `src/fd_budget.rs:779` | assert!(!reserve_defers_next_open(Some(&tick), 32)); | fd-defers-next | test |  |
-| `src/fd_budget.rs:787` | let absurd = FdReserveTick::from_counts(u64::MAX, u64::MAX); | fd-tick,fd-tick-from | test |  |
-| `src/fd_budget.rs:788` | assert!(reserve_defers_next_open(Some(&absurd), 0)); | fd-defers-next | test |  |
-| `src/fd_budget.rs:789` | let mut tick = FdReserveTick::from_counts(0, 1000); | fd-tick,fd-tick-from | test |  |
-| `src/fd_budget.rs:790` | tick.note_opened_n(u64::MAX); | fd-tick-note-n | test |  |
-| `src/fd_budget.rs:791` | assert!(reserve_defers_next_open(Some(&tick), 0)); | fd-defers-next | test |  |
-| `src/fd_budget.rs:792` | assert!(!reserve_defers_next_open(None, 0)); | fd-defers-next | test |  |
-| `src/fd_budget.rs:793` | assert!(!reserve_defers_next_open(None, u64::MAX)); | fd-defers-next | test |  |
-| `src/fd_budget.rs:802` | assert!(!library_handle_budget_defers_next_new( | fd-handle-defers | test |  |
-| `src/fd_budget.rs:805` | MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles | test |  |
-| `src/fd_budget.rs:808` | assert!(!library_handle_budget_defers_next_new( | fd-handle-defers | test |  |
-| `src/fd_budget.rs:811` | MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles | test |  |
-| `src/fd_budget.rs:814` | assert!(!library_handle_budget_defers_next_new(0, 0, 2)); | fd-handle-defers | test |  |
-| `src/fd_budget.rs:815` | assert!(!library_handle_budget_defers_next_new(1, 0, 2)); | fd-handle-defers | test |  |
-| `src/fd_budget.rs:816` | assert!(!library_handle_budget_defers_next_new(0, 1, 2)); | fd-handle-defers | test |  |
-| `src/fd_budget.rs:824` | assert!(library_handle_budget_defers_next_new( | fd-handle-defers | test |  |
-| `src/fd_budget.rs:827` | MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles | test |  |
-| `src/fd_budget.rs:829` | assert!(library_handle_budget_defers_next_new( | fd-handle-defers | test |  |
-| `src/fd_budget.rs:832` | MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles | test |  |
-| `src/fd_budget.rs:834` | assert!(library_handle_budget_defers_next_new(1, 1, 2)); | fd-handle-defers | test |  |
-| `src/fd_budget.rs:835` | assert!(library_handle_budget_defers_next_new(0, 2, 2)); | fd-handle-defers | test |  |
-| `src/fd_budget.rs:837` | assert!(library_handle_budget_defers_next_new(0, 0, 0)); | fd-handle-defers | test |  |
-| `src/fd_budget.rs:846` | LIBRARY_HANDLE_BUDGET_REASON_TRUSTED, | fd-budget-reason | test |  |
-| `src/fd_budget.rs:850` | LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason | test |  |
-| `src/fd_budget.rs:859` | assert!(library_handle_budget_defers_next_new( | fd-handle-defers | test |  |
-| `src/fd_budget.rs:862` | MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles | test |  |
-| `src/fd_budget.rs:864` | assert!(library_handle_budget_defers_next_new( | fd-handle-defers | test |  |
-| `src/fd_budget.rs:867` | MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles | test |  |
-| `src/fd_budget.rs:869` | assert!(library_handle_budget_defers_next_new( | fd-handle-defers | test |  |
+| `src/fd_budget.rs:47` | pub(crate) const LIBRARY_HANDLE_BUDGET_SUBJECT: &str = "library handles"; | fd-budget-subject | prod | STAYS (message text) |
+| `src/fd_budget.rs:51` | pub(crate) const LIBRARY_HANDLE_BUDGET_REASON_INITIAL: &str = "capture library-handle budget exhausted (1000 concurrent handles); remaining processes deferred to the next tick"; | fd-budget-reason | prod |  |
+| `src/fd_budget.rs:52` | pub(crate) const LIBRARY_HANDLE_BUDGET_REASON_LIVE: &str = "capture library-handle budget exhausted (1000 concurrent handles); remaining new processes deferred to the next tick"; | fd-budget-reason | prod | STAYS (message text) |
+| `src/fd_budget.rs:56` | pub(crate) const LIBRARY_HANDLE_BUDGET_REASON_TRUSTED: &str = "capture library-handle budget exhausted (1000 concurrent handles); trusted input object skipped permanently"; | fd-budget-reason | prod | STAYS (message text) |
+| `src/fd_budget.rs:59` | pub(crate) const LIBRARY_HANDLE_BUDGET_REASON_LEARNED: &str = "capture library-handle budget exhausted (1000 concurrent handles); learned candidate deferred to the next tick"; | fd-budget-reason | prod | STAYS (message text) |
+| `src/fd_budget.rs:63` | pub(crate) const LIBRARY_HANDLE_BUDGET_REASON_COUNT_MANIFEST: &str = "capture library-handle budget exhausted (1000 concurrent handles); count manifest object deferred to the next pass"; | fd-budget-reason | prod | STAYS (message text) |
+| `src/fd_budget.rs:67` | pub(crate) const LIBRARY_HANDLE_BUDGET_REASON_COUNT_MANIFEST_ONESHOT: &str = "capture library-handle budget exhausted (1000 concurrent handles); count manifest object skipped: the run does not retry"; | fd-budget-reason | prod | STAYS (message text) |
+| `src/fd_budget.rs:99` | pub(crate) fn nofile_startup_line(outcome: &RaiseNofileOutcome) -> String { | fd-raise-outcome,fd-startup-line | prod | STAYS (message text; takes the crate outcome) |
+| `src/fd_budget.rs:135` | pub(crate) struct FdReserveTick(scopekit_hostenv::fd::FdReserveTick); | fd-tick | prod |  |
+| `src/fd_budget.rs:137` | impl FdReserveTick { | fd-tick | prod | PORTED (`fd::FdReserveTick`; judgments take reserve, S2; `opened()` getter, S4) |
+| `src/fd_budget.rs:140` | pub(crate) fn from_counts(open: u64, soft: u64) -> Self { | fd-tick-from | test | PORTED (`fd::FdReserveTick`; judgments take reserve, S2; `opened()` getter, S4) |
+| `src/fd_budget.rs:141` | Self(scopekit_hostenv::fd::FdReserveTick::from_counts(open, soft)) | fd-tick,fd-tick-from | test |  |
+| `src/fd_budget.rs:149` | pub(crate) fn sample() -> Option<Self> { | fd-tick-sample-def | prod | PORTED (`fd::FdReserveTick::sample`, `sample_in`) |
+| `src/fd_budget.rs:150` | Self::sample_in(Path::new("/proc/self/fd")) | fd-self-fd,fd-tick-sample-in | prod | PORTED (`fd::FdReserveTick::sample`, `sample_in`) |
+| `src/fd_budget.rs:154` | pub(crate) fn sample_in(fd_dir: &Path) -> Option<Self> { | fd-tick-sample-in | prod | PORTED (`fd::FdReserveTick::sample`, `sample_in`) |
+| `src/fd_budget.rs:155` | scopekit_hostenv::fd::FdReserveTick::sample_in(fd_dir).map(Self) | fd-tick,fd-tick-sample-in | prod |  |
+| `src/fd_budget.rs:161` | pub(crate) fn breached(&self) -> bool { | fd-tick-breached | prod | PORTED (`fd::FdReserveTick::breached`, S2) |
+| `src/fd_budget.rs:162` | self.0.breached(FD_RESERVE) | fd-reserve-const,fd-tick-breached | prod |  |
+| `src/fd_budget.rs:169` | pub(crate) fn note_opened(&mut self) { | fd-tick-note | prod | PORTED (same names) |
+| `src/fd_budget.rs:170` | self.0.note_opened(); | fd-tick-note | prod |  |
+| `src/fd_budget.rs:177` | pub(crate) fn note_opened_n(&mut self, count: u64) { | fd-tick-note-n | prod | PORTED (same names) |
+| `src/fd_budget.rs:178` | self.0.note_opened_n(count); | fd-tick-note-n | prod |  |
+| `src/fd_budget.rs:186` | pub(crate) fn note_mount_table_park(&mut self, parked_before: bool, parked_after: bool) { | fd-tick-park | prod | PORTED (same name) |
+| `src/fd_budget.rs:187` | self.0.note_mount_table_park(parked_before, parked_after); | fd-tick-park | prod |  |
+| `src/fd_budget.rs:192` | pub(crate) fn opened_for_test(&self) -> u64 { | fd-opened-test | test |  |
+| `src/fd_budget.rs:212` | pub(crate) fn reserve_defers(sample: Option<&FdReserveTick>) -> bool { | fd-defers,fd-tick | prod | PORTED (`fd::reserve_defers`, S2) |
+| `src/fd_budget.rs:213` | sample.is_some_and(FdReserveTick::breached) | fd-tick,fd-tick-breached | prod | PORTED (`fd::reserve_defers`, S2) |
+| `src/fd_budget.rs:224` | pub(crate) fn reserve_defers_next_open(sample: Option<&FdReserveTick>, scan_opens: u64) -> bool { | fd-defers-next,fd-tick | prod | PORTED (`fd::reserve_defers_next_open`, S2) |
+| `src/fd_budget.rs:225` | scopekit_hostenv::fd::reserve_defers_next_open( | fd-defers-next | prod | PORTED (`fd::reserve_defers_next_open`, S2) |
+| `src/fd_budget.rs:228` | FD_RESERVE, | fd-reserve-const | prod |  |
+| `src/fd_budget.rs:234` | pub(crate) const UNREADABLE_SUBJECT: &str = "capture file-descriptor reserve"; | fd-unreadable-subject | prod |  |
+| `src/fd_budget.rs:238` | pub(crate) const UNREADABLE_REASON: &str = "the capture's open file count could not be read (/proc/self/fd), so the file-descriptor reserve guard is blind; views proceed without it"; | fd-self-fd,fd-unreadable-reason | prod |  |
+| `src/fd_budget.rs:242` | static UNREADABLE_REPORTED: AtomicBool = AtomicBool::new(false); | fd-noted-flag | prod |  |
+| `src/fd_budget.rs:250` | pub(crate) fn note_unreadable_reported() -> bool { | fd-noted | prod | STAYS (3-line wrapper over the crate claim + app text) |
+| `src/fd_budget.rs:251` | claim_unreadable_report(&UNREADABLE_REPORTED) | fd-claim,fd-noted-flag | prod |  |
+| `src/fd_budget.rs:262` | assert_eq!(nofile_soft_target(1024, 524288), 524288); | fd-soft-target | test |  |
+| `src/fd_budget.rs:268` | assert_eq!(nofile_soft_target(524288, 524288), 524288); | fd-soft-target | test |  |
+| `src/fd_budget.rs:278` | nofile_soft_target(1024, libc::RLIM_INFINITY), | fd-soft-target,rlimit-infty | test |  |
+| `src/fd_budget.rs:279` | libc::RLIM_INFINITY | rlimit-infty | test |  |
+| `src/fd_budget.rs:286` | let outcome = raise_nofile_soft_with( | fd-raise-with | test |  |
+| `src/fd_budget.rs:303` | let outcome = raise_nofile_soft_with( | fd-raise-with | test |  |
+| `src/fd_budget.rs:320` | assert!(!fd_reserve_breached(500, 524288, FD_RESERVE)); | fd-breach,fd-reserve-const | test |  |
+| `src/fd_budget.rs:321` | assert!(!fd_reserve_breached(0, 1024, FD_RESERVE)); | fd-breach,fd-reserve-const | test |  |
+| `src/fd_budget.rs:328` | assert!(fd_reserve_breached(1024, 1024, FD_RESERVE)); | fd-breach,fd-reserve-const | test |  |
+| `src/fd_budget.rs:329` | assert!(fd_reserve_breached(1024 - FD_RESERVE + 1, 1024, FD_RESERVE)); | fd-breach,fd-reserve-const | test |  |
+| `src/fd_budget.rs:330` | assert!(!fd_reserve_breached(1024 - FD_RESERVE, 1024, FD_RESERVE)); | fd-breach,fd-reserve-const | test |  |
+| `src/fd_budget.rs:342` | assert_eq!(open_fd_count_in(&dir), Some(3)); | fd-count | test |  |
+| `src/fd_budget.rs:359` | assert_eq!(open_fd_count_in(&dir), None); | fd-count | test |  |
+| `src/fd_budget.rs:367` | let breached = FdReserveTick::from_counts(soft - FD_RESERVE + 1, soft); | fd-reserve-const,fd-tick,fd-tick-breached,fd-tick-from | test |  |
+| `src/fd_budget.rs:368` | assert!(reserve_defers(Some(&breached))); | fd-defers,fd-tick-breached | test |  |
+| `src/fd_budget.rs:369` | let admitted = FdReserveTick::from_counts(soft - FD_RESERVE, soft); | fd-reserve-const,fd-tick,fd-tick-from | test |  |
+| `src/fd_budget.rs:370` | assert!(!reserve_defers(Some(&admitted))); | fd-defers | test |  |
+| `src/fd_budget.rs:378` | assert!(!reserve_defers(None)); | fd-defers | test |  |
+| `src/fd_budget.rs:391` | let mut tick = FdReserveTick::from_counts(100, 1024); | fd-tick,fd-tick-from | test |  |
+| `src/fd_budget.rs:392` | tick.note_mount_table_park(before, after); | fd-tick-park | test |  |
+| `src/fd_budget.rs:394` | tick.opened_for_test(), | fd-opened-test | test |  |
+| `src/fd_budget.rs:411` | let tick = FdReserveTick::sample_in(&dir).expect("a readable dir snapshots"); | fd-tick,fd-tick-sample-in | test |  |
+| `src/fd_budget.rs:414` | tick.breached(), | fd-tick-breached | test |  |
+| `src/fd_budget.rs:415` | fd_reserve_breached(3, tick.soft_for_test(), FD_RESERVE) | fd-breach,fd-reserve-const | test |  |
+| `src/fd_budget.rs:432` | assert!(FdReserveTick::sample_in(&dir).is_none()); | fd-tick,fd-tick-sample-in | test |  |
+| `src/fd_budget.rs:440` | let mut tick = FdReserveTick::from_counts(soft - FD_RESERVE, soft); | fd-reserve-const,fd-tick,fd-tick-from | test |  |
+| `src/fd_budget.rs:441` | assert!(!tick.breached()); | fd-tick-breached | test |  |
+| `src/fd_budget.rs:442` | tick.note_opened(); | fd-tick-note | test |  |
+| `src/fd_budget.rs:443` | assert_eq!(tick.opened_for_test(), 1); | fd-opened-test | test |  |
+| `src/fd_budget.rs:444` | assert!(tick.breached()); | fd-tick-breached | test |  |
+| `src/fd_budget.rs:451` | let mut tick = FdReserveTick::from_counts(u64::MAX, u64::MAX); | fd-tick,fd-tick-from | test |  |
+| `src/fd_budget.rs:452` | assert!(tick.breached()); | fd-tick-breached | test |  |
+| `src/fd_budget.rs:453` | tick.note_opened(); | fd-tick-note | test |  |
+| `src/fd_budget.rs:454` | assert!(tick.breached()); | fd-tick-breached | test |  |
+| `src/fd_budget.rs:463` | let mut tick = FdReserveTick::from_counts(soft - FD_RESERVE, soft); | fd-reserve-const,fd-tick,fd-tick-from | test |  |
+| `src/fd_budget.rs:464` | assert!(!tick.breached()); | fd-tick-breached | test |  |
+| `src/fd_budget.rs:465` | tick.note_opened(); | fd-tick-note | test |  |
+| `src/fd_budget.rs:466` | tick.note_opened_n(2); | fd-tick-note-n | test |  |
+| `src/fd_budget.rs:467` | assert_eq!(tick.opened_for_test(), 3); | fd-opened-test | test |  |
+| `src/fd_budget.rs:468` | assert!(tick.breached()); | fd-tick-breached | test |  |
+| `src/fd_budget.rs:475` | let mut tick = FdReserveTick::from_counts(0, 1000); | fd-tick,fd-tick-from | test |  |
+| `src/fd_budget.rs:476` | tick.note_opened_n(u64::MAX); | fd-tick-note-n | test |  |
+| `src/fd_budget.rs:477` | assert_eq!(tick.opened_for_test(), u64::MAX); | fd-opened-test | test |  |
+| `src/fd_budget.rs:478` | assert!(tick.breached()); | fd-tick-breached | test |  |
+| `src/fd_budget.rs:498` | current.rlim_max >= 512, | rlimit-max | test |  |
+| `src/fd_budget.rs:502` | let mut tick = FdReserveTick::sample().expect("a readable snapshot under 512"); | fd-tick | test |  |
+| `src/fd_budget.rs:506` | crate::discovery::handle_table::HandleTable::new(MAX_CONCURRENT_LIBRARY_HANDLES); | fd-max-handles | test |  |
+| `src/fd_budget.rs:511` | if reserve_defers(Some(&tick)) { | fd-defers | test |  |
+| `src/fd_budget.rs:523` | tick.note_opened(); | fd-tick-note | test |  |
+| `src/fd_budget.rs:538` | tick.note_opened_n(table.stats().admits - admits_before); | fd-tick-note-n | test |  |
+| `src/fd_budget.rs:544` | let open = open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-self-fd | test |  |
+| `src/fd_budget.rs:547` | open as u64 + FD_RESERVE <= 512 + 4, | fd-reserve-const | test |  |
+| `src/fd_budget.rs:548` | "held {open} fds against soft 512 with reserve {FD_RESERVE}: the estimate undercounted" | fd-reserve-const | test |  |
+| `src/fd_budget.rs:565` | current.rlim_max >= 512, | rlimit-max | test |  |
+| `src/fd_budget.rs:569` | let mut tick = FdReserveTick::sample().expect("a readable snapshot under 512"); | fd-tick | test |  |
+| `src/fd_budget.rs:574` | if reserve_defers(Some(&tick)) { | fd-defers | test |  |
+| `src/fd_budget.rs:580` | tick.note_opened(); | fd-tick-note | test |  |
+| `src/fd_budget.rs:586` | let open = open_fd_count_in(std::path::Path::new("/proc/self/fd")) | fd-count,fd-self-fd | test |  |
+| `src/fd_budget.rs:589` | open as u64 + FD_RESERVE <= 512 + 4, | fd-reserve-const | test |  |
+| `src/fd_budget.rs:590` | "held {open} fds against soft 512 with reserve {FD_RESERVE}" | fd-reserve-const | test |  |
+| `src/fd_budget.rs:597` | assert_eq!(UNREADABLE_SUBJECT, "capture file-descriptor reserve"); | fd-unreadable-subject | test |  |
+| `src/fd_budget.rs:599` | UNREADABLE_REASON, | fd-unreadable-reason | test |  |
+| `src/fd_budget.rs:600` | "the capture's open file count could not be read (/proc/self/fd), so the \\ | fd-self-fd | test |  |
+| `src/fd_budget.rs:605` | claim_unreadable_report(&slot), | fd-claim | test |  |
+| `src/fd_budget.rs:615` | assert!(claim_unreadable_report(&slot)); | fd-claim | test |  |
+| `src/fd_budget.rs:616` | assert!(!claim_unreadable_report(&slot)); | fd-claim | test |  |
+| `src/fd_budget.rs:617` | assert!(!claim_unreadable_report(&slot)); | fd-claim | test |  |
+| `src/fd_budget.rs:625` | assert_eq!(MAX_CONCURRENT_LIBRARY_HANDLES, 1000); | fd-max-handles | test |  |
+| `src/fd_budget.rs:626` | assert!(!library_handle_budget_exhausted( | fd-handle-exhausted | test |  |
+| `src/fd_budget.rs:628` | MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles | test |  |
+| `src/fd_budget.rs:630` | assert!(library_handle_budget_exhausted( | fd-handle-exhausted | test |  |
+| `src/fd_budget.rs:632` | MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles | test |  |
+| `src/fd_budget.rs:634` | assert!(library_handle_budget_exhausted( | fd-handle-exhausted | test |  |
+| `src/fd_budget.rs:636` | MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles | test |  |
+| `src/fd_budget.rs:644` | assert!(!library_handle_budget_exhausted(0, 2)); | fd-handle-exhausted | test |  |
+| `src/fd_budget.rs:645` | assert!(!library_handle_budget_exhausted(1, 2)); | fd-handle-exhausted | test |  |
+| `src/fd_budget.rs:646` | assert!(library_handle_budget_exhausted(2, 2)); | fd-handle-exhausted | test |  |
+| `src/fd_budget.rs:647` | assert!(library_handle_budget_exhausted(3, 2)); | fd-handle-exhausted | test |  |
+| `src/fd_budget.rs:658` | let tick = FdReserveTick::from_counts(350, soft); | fd-tick,fd-tick-from | test |  |
+| `src/fd_budget.rs:659` | assert!(!reserve_defers(Some(&tick))); | fd-defers | test |  |
+| `src/fd_budget.rs:661` | assert!(!reserve_defers_next_open(Some(&tick), 0)); | fd-defers-next | test |  |
+| `src/fd_budget.rs:663` | assert!(!reserve_defers_next_open(Some(&tick), 33)); | fd-defers-next | test |  |
+| `src/fd_budget.rs:671` | let tick = FdReserveTick::from_counts(350, soft); | fd-tick,fd-tick-from | test |  |
+| `src/fd_budget.rs:673` | assert!(reserve_defers_next_open(Some(&tick), 34)); | fd-defers-next | test |  |
+| `src/fd_budget.rs:676` | tick.note_opened(); | fd-tick-note | test |  |
+| `src/fd_budget.rs:677` | assert!(reserve_defers_next_open(Some(&tick), 33)); | fd-defers-next | test |  |
+| `src/fd_budget.rs:678` | assert!(!reserve_defers_next_open(Some(&tick), 32)); | fd-defers-next | test |  |
+| `src/fd_budget.rs:686` | let absurd = FdReserveTick::from_counts(u64::MAX, u64::MAX); | fd-tick,fd-tick-from | test |  |
+| `src/fd_budget.rs:687` | assert!(reserve_defers_next_open(Some(&absurd), 0)); | fd-defers-next | test |  |
+| `src/fd_budget.rs:688` | let mut tick = FdReserveTick::from_counts(0, 1000); | fd-tick,fd-tick-from | test |  |
+| `src/fd_budget.rs:689` | tick.note_opened_n(u64::MAX); | fd-tick-note-n | test |  |
+| `src/fd_budget.rs:690` | assert!(reserve_defers_next_open(Some(&tick), 0)); | fd-defers-next | test |  |
+| `src/fd_budget.rs:691` | assert!(!reserve_defers_next_open(None, 0)); | fd-defers-next | test |  |
+| `src/fd_budget.rs:692` | assert!(!reserve_defers_next_open(None, u64::MAX)); | fd-defers-next | test |  |
+| `src/fd_budget.rs:701` | assert!(!library_handle_budget_defers_next_new( | fd-handle-defers | test |  |
+| `src/fd_budget.rs:704` | MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles | test |  |
+| `src/fd_budget.rs:707` | assert!(!library_handle_budget_defers_next_new( | fd-handle-defers | test |  |
+| `src/fd_budget.rs:710` | MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles | test |  |
+| `src/fd_budget.rs:713` | assert!(!library_handle_budget_defers_next_new(0, 0, 2)); | fd-handle-defers | test |  |
+| `src/fd_budget.rs:714` | assert!(!library_handle_budget_defers_next_new(1, 0, 2)); | fd-handle-defers | test |  |
+| `src/fd_budget.rs:715` | assert!(!library_handle_budget_defers_next_new(0, 1, 2)); | fd-handle-defers | test |  |
+| `src/fd_budget.rs:723` | assert!(library_handle_budget_defers_next_new( | fd-handle-defers | test |  |
+| `src/fd_budget.rs:726` | MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles | test |  |
+| `src/fd_budget.rs:728` | assert!(library_handle_budget_defers_next_new( | fd-handle-defers | test |  |
+| `src/fd_budget.rs:731` | MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles | test |  |
+| `src/fd_budget.rs:733` | assert!(library_handle_budget_defers_next_new(1, 1, 2)); | fd-handle-defers | test |  |
+| `src/fd_budget.rs:734` | assert!(library_handle_budget_defers_next_new(0, 2, 2)); | fd-handle-defers | test |  |
+| `src/fd_budget.rs:736` | assert!(library_handle_budget_defers_next_new(0, 0, 0)); | fd-handle-defers | test |  |
+| `src/fd_budget.rs:745` | LIBRARY_HANDLE_BUDGET_REASON_TRUSTED, | fd-budget-reason | test |  |
+| `src/fd_budget.rs:749` | LIBRARY_HANDLE_BUDGET_REASON_LEARNED, | fd-budget-reason | test |  |
+| `src/fd_budget.rs:758` | assert!(library_handle_budget_defers_next_new( | fd-handle-defers | test |  |
+| `src/fd_budget.rs:761` | MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles | test |  |
+| `src/fd_budget.rs:763` | assert!(library_handle_budget_defers_next_new( | fd-handle-defers | test |  |
+| `src/fd_budget.rs:766` | MAX_CONCURRENT_LIBRARY_HANDLES | fd-max-handles | test |  |
+| `src/fd_budget.rs:768` | assert!(library_handle_budget_defers_next_new( | fd-handle-defers | test |  |
 | `src/inspect.rs:737` | let mut handles = HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES); | fd-max-handles,fd-path | prod | STAYS (reserve constant) |
 | `src/inspect_system.rs:173` | census: Result<SegmentPolicy, String>, | fd-segment-policy | test |  |
 | `src/inspect_system.rs:174` | ) -> Result<SegmentPolicy, String> { | fd-segment-policy | test |  |
@@ -1662,7 +1638,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/process_access.rs:35` | pub(crate) const FIX: &str = "re-run with `--security-opt apparmor=unconfined`; for the hardened option load deploy/apparmor-p11scope with `apparmor_parser -r deploy/apparmor-p11scope` and re-run with `--security-opt apparmor=p11scope-observer` (which cannot read snap-confined apps)"; | label-fix | prod | STAYS (policy + text) |
 | `src/process_access.rs:40` | pub(crate) struct AccessSample { | label-sample-type | prod | STAYS (with their policy) |
 | `src/process_access.rs:47` | pub(crate) struct AccessBlock { | label-block-type | prod | STAYS (with their policy) |
-| `src/process_access.rs:59` | pub(crate) fn ptrace_held() -> bool { | label-fns-def | prod | STAYS (3-line glue; re-points to the crate read at switch-over) |
+| `src/process_access.rs:59` | pub(crate) fn ptrace_held() -> bool { | label-fns-def | prod | STAYS (3-line glue over the shared read) |
 | `src/process_access.rs:60` | crate::caps::read_effective() | cap-read-eff,caps-path | prod | STAYS (3-line glue over the shared read) |
 | `src/process_access.rs:61` | .is_some_and(\|mask\| mask & (1u64 << crate::caps::CAP_SYS_PTRACE_BIT) != 0) | cap-bit,caps-path | prod |  |
 | `src/process_access.rs:68` | pub(crate) fn sample<M, R>(candidates: &[u32], has_maps: &M, open_mem: &R) -> AccessSample | label-fns-def,label-sample-type | prod | STAYS (confinement diagnosis policy) |
@@ -1831,11 +1807,11 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/test_support/isolation.rs:301` | let mut guard = FdLimitGuard::set_soft(before.rlim_cur); | rlimit-cur | test |  |
 | `src/test_support/isolation.rs:304` | assert_eq!(after.rlim_cur, before.rlim_cur); | rlimit-cur | test |  |
 | `src/test_support/isolation.rs:305` | assert_eq!(after.rlim_max, before.rlim_max); | rlimit-max | test |  |
-| `src/uretprobe_hazard.rs:144` | user_namespace: std::fs::read_link("/proc/thread-self/ns/user") | userns-link | prod | STAYS (rekey context policy; CapEff parse via procfs at switch-over) |
-| `src/uretprobe_hazard.rs:146` | .and_then(\|path\| crate::userns::parse_user_ns_link(&path.to_string_lossy())), | userns-path | prod | OUT (procfs serves the parse at switch-over) |
+| `src/uretprobe_hazard.rs:144` | user_namespace: std::fs::read_link("/proc/thread-self/ns/user") | userns-link | prod | STAYS (rekey context policy; CapEff parse via procfs) |
+| `src/uretprobe_hazard.rs:146` | .and_then(\|path\| crate::userns::parse_user_ns_link(&path.to_string_lossy())), | userns-path | prod | STAYS (app-kept pinned grammar alongside the procfs owner) |
 | `src/uretprobe_hazard.rs:376` | &crate::caps::current_binary() | cap-current-bin,caps-path | prod | STAYS (refusal text) |
-| `src/uretprobe_hazard.rs:621` | std::fs::read_link("/proc/self/ns/user") | userns-link | prod | STAYS (assessment policy; CapEff parse via procfs at switch-over) |
-| `src/uretprobe_hazard.rs:636` | sys_admin: cap_eff.map(\|mask\| mask & (1u64 << CAP_SYS_ADMIN_BIT) != 0), | cap-bit | prod | STAYS (assessment policy; CapEff parse via procfs at switch-over) |
+| `src/uretprobe_hazard.rs:621` | std::fs::read_link("/proc/self/ns/user") | userns-link | prod | STAYS (assessment policy; CapEff parse via procfs) |
+| `src/uretprobe_hazard.rs:636` | sys_admin: cap_eff.map(\|mask\| mask & (1u64 << CAP_SYS_ADMIN_BIT) != 0), | cap-bit | prod | STAYS (assessment policy; CapEff parse via procfs) |
 | `src/uretprobe_hazard.rs:637` | init_user_ns: crate::userns::classify(user_ns).as_bool(), | userns-path | prod | SHAPE (live shared classification via the pinned app adapter) |
 | `src/uretprobe_hazard.rs:713` | let missing_load = crate::caps::missing_in(mask, &crate::caps::LOAD_BITS); | cap-load-bits,cap-missing-in,caps-path | prod | STAYS (refusal text) |
 | `src/uretprobe_hazard.rs:718` | crate::caps::lacking_line(&missing_load, binary) | cap-lacking-line,caps-path | prod | STAYS (refusal text) |

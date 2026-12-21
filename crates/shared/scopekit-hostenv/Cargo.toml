@@ -8,7 +8,7 @@ edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/mingulov/p11scope"
-description = "Observer host environment: fd limits and counts, capability bits, user namespace, security label, allocator tuning (build-beside port; no callers yet)"
+description = "Observer host environment: fd limits and counts, capability bits, user namespace, security label, allocator tuning (live startup FD owner)"
 publish = false
 
 [lib]
@@ -18,8 +18,3 @@ path = "src/lib.rs"
 [dependencies]
 libc = "0.2"
 scopekit-procfs = { version = "0.0.0", path = "../scopekit-procfs" }
-
-[dev-dependencies]
-# Test-only: differential tests call the CURRENT in-tree `pub` functions.
-# Temporary until the switch-over lane deletes the in-tree originals.
-p11scope = { version = "0.8.1", path = "../../.." }

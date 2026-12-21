@@ -1007,7 +1007,7 @@ fxbridge = { path = "../bridge" }
                 "import sys, tempfile, os\nsys.path.insert(0, {proberoot:?})\
                  \nimport deprecated_probe as d\
                  \nchecked = d.check_reverse_dependents({root:?})\
-                 \nassert checked == {{'p11scope': True, 'scopekit-hostenv': False}}, checked\
+                 \nassert checked == {{'p11scope': True}}, checked\
                  \ndef mkrepo(files):\
                  \n tmp = tempfile.mkdtemp(prefix='depallow-')\
                  \n for rel, text in files.items():\

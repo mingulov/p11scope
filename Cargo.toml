@@ -40,6 +40,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 libc = "0.2"
 scopekit-cgroup = { version = "0.0.0", path = "crates/shared/scopekit-cgroup" }
 scopekit-credit = { version = "0.0.0", path = "crates/shared/scopekit-credit" }
+scopekit-hostenv = { version = "0.0.0", path = "crates/shared/scopekit-hostenv" }
 scopekit-procfs = { version = "0.0.0", path = "crates/shared/scopekit-procfs" }
 p11scope-bpf-multi = { version = "0.0.0", path = "crates/bpf-multi" }
 p11scope-ebpf-common = { version = "0.0.0", path = "crates/ebpf-common", features = ["user"] }

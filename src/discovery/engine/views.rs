@@ -2086,6 +2086,9 @@ impl Engine {
             removed,
             Some(&pre_carriers),
         )?;
+        // KI-54: replay count-only seeds a closed apply blocked. Table
+        // slots re-derive from carried tables; seeds place explicitly.
+        self.replay_owed_seeds_into_candidate(&mut candidate);
         #[cfg(test)]
         if let Some(poison) = self.fail_candidate_with_pid_after_bind_for_test
             && new_views.iter().any(|(view, _, _)| view.pid() == poison)

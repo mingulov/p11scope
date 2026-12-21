@@ -1361,12 +1361,17 @@ pub struct Engine {
     /// belongs to, with its deferred scans).
     getter_pass_owed: BTreeSet<ProcessViewId>,
     /// Views whose export or static hook work an attach skipped while
-    /// additions were closed, owed until an export attach attempts the
-    /// view again (`getter/skipped_exports.rs`). `true` while the batch
-    /// tail still owes the refresh request: the loader-record scan has no
-    /// pass of its own that could request it. One still owed at capture
-    /// end is named, never silent.
-    closed_skip_debt: BTreeMap<ProcessViewId, bool>,
+    /// additions were closed, owed until re-attempted
+    /// (`getter/skipped_exports.rs`): dynamic exports, manifest getters
+    /// and blocked static modules/seeds (replayed into the next open
+    /// candidate), plus the batch tail's refresh request for
+    /// loader-record scans. One still owed at capture end is named,
+    /// never silent.
+    closed_skip_debt: BTreeMap<ProcessViewId, getter::skipped_exports::ClosedSkipDebt>,
+    /// Test-only count of tick static-owe calls (the call runs but its
+    /// union is idempotent, so only the count pins the call site).
+    #[cfg(test)]
+    owe_tick_blocked_static_calls_for_test: u64,
     /// The deduplicated bound-context set behind `loader_discovery`'s
     /// strategy/timing/capture counts (design §9.2). Keyed by the exact
     /// internal `{process generation, bound identity state, load kind}` — so
@@ -3430,7 +3435,7 @@ impl SelectionCoverageState {
     }
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct CountOnlySeedWork {
     object: PinnedObjectId,
     object_path: String,

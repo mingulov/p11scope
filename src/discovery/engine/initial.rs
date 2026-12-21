@@ -302,6 +302,8 @@ impl Engine {
             getter_unreturned: BTreeSet::new(),
             getter_pass_owed: BTreeSet::new(),
             closed_skip_debt: BTreeMap::new(),
+            #[cfg(test)]
+            owe_tick_blocked_static_calls_for_test: 0,
             selection_claims: BTreeMap::new(),
             selection_tables: BTreeMap::new(),
             loader_contexts: BTreeMap::new(),

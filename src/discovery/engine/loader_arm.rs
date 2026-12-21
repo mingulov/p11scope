@@ -2,6 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/discovery/engine.rs
 
+use super::getter::skipped_exports::StoredSeed;
 use super::*;
 #[path = "loader_arm_outcome.rs"]
 pub(super) mod outcome;
@@ -2234,14 +2235,34 @@ impl Engine {
             if !dynamic_complete {
                 required_complete = false;
             }
-            // Work this scan left undone because additions were closed
-            // when it began: export hooks it skipped, or static slots the
-            // closed apply blocked. A record pass has no pass end of its
-            // own that could request it safely, so the batch tail owes the
-            // request (`getter/skipped_exports.rs`).
-            if closed_on_entry && (skipped || !outcome.static_failures.is_empty()) {
-                self.owe_skipped_exports(view, true);
+            // KI-54, typed: a re-attach pays the dynamic export work it
+            // ran (never manifest getters, which this scan does not
+            // attempt). Work this scan left undone because additions were
+            // closed when it began — export hooks it skipped, or static
+            // slots the closed apply blocked, with their seeds for replay
+            // — is owed instead. A record pass has no pass end of its own
+            // that could request it safely, so the batch tail owes the
+            // request (`getter/skipped_exports.rs`). An apply that closed
+            // additions itself names its own cause and owes nothing.
+            if !skipped {
+                self.pay_attempted_skip_work(view, true, false);
             }
+            if closed_on_entry && (skipped || !outcome.static_failures.is_empty()) {
+                let seeds = collected
+                    .count_only_seeds
+                    .iter()
+                    .map(|seed| StoredSeed::of(&self.pinned, seed))
+                    .collect();
+                self.owe_skip_work(
+                    view,
+                    true,
+                    skipped,
+                    false,
+                    outcome.static_failures.clone(),
+                    seeds,
+                );
+            }
+            self.pay_settled_static_skip(view);
             if retire {
                 let view = self.views[position].id();
                 self.queue_stale_views(&[view].into_iter().collect(), pending_views);

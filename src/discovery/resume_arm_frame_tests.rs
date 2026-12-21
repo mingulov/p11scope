@@ -832,7 +832,7 @@ fn export_attach_outcomes_book_through_one_helper() {
     );
     // The inner attach: the two wrappers above, plus the loader-record
     // scan, whose skip arises only with additions closed: it owes the
-    // batch tail its request (`owe_skipped_exports`, below).
+    // batch tail its request (`owe_skip_work`, below).
     assert_eq!(
         table("attach_export_work"),
         owned(&[
@@ -840,24 +840,52 @@ fn export_attach_outcomes_book_through_one_helper() {
             ("src/discovery/engine/loader_arm.rs", 1),
         ]),
     );
-    // The closed-skip debt (KI-54): booked by the shared helper and by
-    // the loader-record scan, paid by a full export attach attempt or a
-    // view release, requested by the batch tail and named at capture end.
+    // The closed-skip debt (KI-54): typed per work kind. Owed by the
+    // refreshed wrapper and the owed getter pass (per-half skips), by
+    // the loader-record scan (dynamic skips plus blocked static), and by
+    // the tick for its blocked static modules. Each path pays only what
+    // it attempted; a release clears whole; the batch tail requests the
+    // loader-record share; capture end names what never settled, on
+    // every terminal outcome.
     assert_eq!(
-        table("owe_skipped_exports"),
+        table("owe_skip_work"),
         owned(&[
+            ("src/discovery/engine/getter.rs", 2),
             ("src/discovery/engine/getter/skipped_exports.rs", 1),
             ("src/discovery/engine/loader_arm.rs", 1),
         ]),
-        "the helper and the loader-record scan"
+        "the refreshed wrapper, the owed getter pass, the tick static owe, the loader-record scan"
+    );
+    assert_eq!(
+        table("owe_tick_blocked_static"),
+        owned(&[("src/discovery/engine/refresh.rs", 1)]),
+        "refresh_inventory_inner"
+    );
+    assert_eq!(
+        table("pay_attempted_skip_work"),
+        owned(&[
+            ("src/discovery/engine/getter.rs", 2),
+            ("src/discovery/engine/loader_arm.rs", 1),
+        ]),
+        "the refreshed wrapper, the owed getter pass, the loader-record scan"
+    );
+    assert_eq!(
+        table("pay_settled_static_skip"),
+        owned(&[
+            ("src/discovery/engine/getter.rs", 1),
+            ("src/discovery/engine/loader_arm.rs", 1),
+        ]),
+        "the refreshed wrapper and the loader-record scan"
+    );
+    assert_eq!(
+        table("replay_owed_seeds_into_candidate"),
+        owned(&[("src/discovery/engine/views.rs", 1)]),
+        "inventory_candidate"
     );
     assert_eq!(
         table("clear_skip_debt"),
-        owned(&[
-            ("src/discovery/engine/getter.rs", 1),
-            ("src/discovery/engine/views.rs", 1),
-        ]),
-        "attach_refreshed_exports and release_view_id"
+        owned(&[("src/discovery/engine/views.rs", 1)]),
+        "release_view_id"
     );
     assert_eq!(
         table("request_batch_tail_skips"),
@@ -866,7 +894,10 @@ fn export_attach_outcomes_book_through_one_helper() {
     );
     assert_eq!(
         table("name_unpaid_skip_debt_at_capture_end"),
-        owned(&[("src/discovery/engine/tick.rs", 1)]),
-        "settle_frame_deferrals_at_capture_end"
+        owned(&[
+            ("src/discovery/engine/leader_exit.rs", 1),
+            ("src/discovery/engine/tick.rs", 1),
+        ]),
+        "settle_terminal_drain and settle_frame_deferrals_at_capture_end"
     );
 }

@@ -456,11 +456,22 @@ impl Engine {
             modules.2 || getters.2,
             modules.3 || getters.3,
         );
-        // Every module export and getter of the view was attempted: an
-        // earlier closed skip is paid (a skip now is booked by the caller).
-        if !outcome.2 {
-            self.clear_skip_debt(view);
-        }
+        // KI-54, typed: each half owes the work it skipped while closed
+        // and pays the work it attempted; a dynamic-only refresh never
+        // pays blocked static slots. Static coverage is plan-read, after
+        // the tick's apply committed it. A skip now is booked by the
+        // caller.
+        let closed = !*additions_allowed;
+        self.owe_skip_work(
+            view,
+            false,
+            !modules.1 && modules.2 && closed,
+            !getters.1 && getters.2 && closed,
+            BTreeSet::new(),
+            Vec::new(),
+        );
+        self.pay_attempted_skip_work(view, !modules.2, !getters.2);
+        self.pay_settled_static_skip(view);
         outcome
     }
 
@@ -1040,6 +1051,20 @@ impl Engine {
                 continue;
             }
             let outcome = self.attach_manifest_getters(view, session, additions_allowed);
+            // KI-54, typed: this pass attempts getters only, so it owes
+            // and pays the getter half alone, never loader export work.
+            // Static settles in the export loop's check, which covers
+            // every retained view each tick it runs.
+            let closed = !*additions_allowed;
+            self.owe_skip_work(
+                view,
+                false,
+                false,
+                !outcome.1 && outcome.2 && closed,
+                BTreeSet::new(),
+                Vec::new(),
+            );
+            self.pay_attempted_skip_work(view, false, !outcome.2);
             self.book_export_attach(
                 view,
                 outcome,

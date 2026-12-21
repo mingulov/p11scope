@@ -229,6 +229,10 @@ impl Engine {
     /// and the empty-scan rule; a journal still pending keeps the record, and
     /// the timing proof this loss already invalidated is not given back.
     pub(crate) fn settle_terminal_drain(&mut self) {
+        // KI-54: name skip debt on every terminal outcome, including a
+        // capacity-stopped drain that never settled frame deferrals.
+        // Idempotent with the clean-drain path (naming takes the map).
+        self.name_unpaid_skip_debt_at_capture_end();
         self.note_graph_inputs_mutated();
         self.pending_loader_arm_scans.clear();
         self.settle_all_pending_loader_scans(

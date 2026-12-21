@@ -74,7 +74,7 @@ code in nine serving shapes only, each pinned by a differential test:
 |----|------|------------------------|
 | S1 | `RaiseNofileOutcome.error` and the `raise_nofile_soft_with` closures carry `std::io::Error` instead of `String`. | `Display` text is byte-identical to the stored `String` (the in-tree code stored `io::Error::to_string()`); `nofile_startup_line` keeps formatting it in the app. |
 | S2 | `FdReserveTick::breached`, `reserve_defers` and `reserve_defers_next_open` take `reserve: u64` as a parameter. | Reserves stay named constants in the app (design 6.5); the differential tests run the judgments at `FD_RESERVE = 128`. |
-| S3 | `is_handle_exhaustion_error(&io::Error)` serves the two sites that hold an `io::Error` (`sink`, `bpf-multi`) over the one errno classifier. | Same match, same errnos; the recorded `HEXHAUST` corpus replays every errno through both shapes (`recorded_predicates_match`), plus a no-errno case. |
+| S3 | `is_handle_exhaustion_error(&io::Error)` serves the `sink` site that holds an `io::Error` over the one errno classifier; the uprobe-multi private duplicate stays under its sync comment. | Same match, same errnos; the recorded `HEXHAUST` corpus replays every errno through both shapes (`recorded_predicates_match`), plus a no-errno case. The duplicate stays rowed STAYS, not served. |
 | S4 | `FdReserveTick::opened()` exposes the same-tick debit count. | Serves two app test assertions (`engine_tests.rs:62397,62464`); the in-tree `#[cfg(test)] opened_for_test` cannot serve downstream tests. |
 | S5 | `read_nofile_limits()` factors the one `getrlimit` owner behind the raise and the census readers. | Same syscall, same order; serves the SHAPE census sites. |
 | S6 | Lease judgments take `LeasePolicy { headroom, workers, retained, immediate_fds }` instead of the census `SegmentPolicy`. | Reserves stay app-side (design 6.5): the app passes `IMMEDIATE_FDS`; the envelope floor is derived from behavior (`ENVELOPE flip=3`), not transcribed. Sound for `immediate_fds >= 3` (max immediate spend); below, the ledger invariant fires fail-closed (see `lease.rs`, `immediate_envelope_below_floor_fires_invariant`). |
@@ -124,6 +124,19 @@ code in nine serving shapes only, each pinned by a differential test:
 | `crates/discover/src/main.rs:1387` | let result = close_inherited_descriptors_with( | close-inherited-with | test |  |
 | `crates/discover/src/main.rs:1414` | let result = close_inherited_descriptors_with( | close-inherited-with | test |  |
 | `crates/discover/src/main.rs:1435` | let result = close_inherited_descriptors_with( | close-inherited-with | test |  |
+| `crates/shared/scopekit-uprobe-multi/src/lib.rs:297` | fn is_exhaustion_err(e: &io::Error) -> bool { | fd-is-exhaustion-multi | prod | STAYS (private is_exhaustion_err duplicates the fd errno match; the sync comment pins parity) |
+| `crates/shared/scopekit-uprobe-multi/src/lib.rs:299` | .is_some_and(\|errno\| errno == libc::EMFILE \|\| errno == libc::ENFILE) | fd-emfile,fd-enfile | prod | STAYS (private is_exhaustion_err duplicates the fd errno match; the sync comment pins parity) |
+| `crates/shared/scopekit-uprobe-multi/src/lib.rs:444` | Err(error) if is_exhaustion_err(&error) => { | fd-is-exhaustion-multi | prod | STAYS (private is_exhaustion_err duplicates the fd errno match; the sync comment pins parity) |
+| `crates/shared/scopekit-uprobe-multi/src/lib.rs:842` | for errno in [0, libc::EINVAL, libc::EPERM, libc::EACCES, libc::EMFILE] { | fd-emfile | test |  |
+| `crates/shared/scopekit-uprobe-multi/src/lib.rs:962` | Err::<Vec<(u64, u64)>, _>(os_error(libc::EMFILE)) | fd-emfile | test |  |
+| `crates/shared/scopekit-uprobe-multi/src/lib.rs:1004` | return Err(os_error(libc::EMFILE)); | fd-emfile | test |  |
+| `crates/shared/scopekit-uprobe-multi/tests/differential_api.rs:76` | libc::EMFILE, | fd-emfile | test |  |
+| `crates/shared/scopekit-uprobe-multi/tests/differential_api.rs:77` | libc::ENFILE, | fd-enfile | test |  |
+| `crates/shared/scopekit-uprobe-multi/tests/differential_api.rs:90` | [libc::EPERM, libc::EINVAL, libc::EMFILE, libc::ENOTSUP] | fd-emfile | test |  |
+| `crates/shared/scopekit-uprobe-multi/tests/differential_bisect.rs:190` | let emfile = vec![Some(Fail::Errno(libc::EMFILE)); 4]; | fd-emfile | test |  |
+| `crates/shared/scopekit-uprobe-multi/tests/differential_bisect.rs:196` | Some(Fail::Errno(libc::EMFILE)), | fd-emfile | test |  |
+| `crates/shared/scopekit-uprobe-multi/tests/differential_bisect.rs:220` | Fail::Errno(libc::EMFILE), | fd-emfile | test |  |
+| `crates/shared/scopekit-uprobe-multi/tests/differential_bisect.rs:221` | Fail::Errno(libc::ENFILE), | fd-enfile | test |  |
 | `src/allocator.rs:48` | pub const MALLOC_ARENA_CAP: i32 = 2; | alloc-cap | prod | PORTED (`allocator::*`, verbatim) |
 | `src/allocator.rs:51` | pub const MALLOC_ARENA_ENV: &str = "MALLOC_ARENA_MAX"; | alloc-env,alloc-max | prod | PORTED (`allocator::*`, verbatim) |
 | `src/allocator.rs:55` | pub enum AllocatorTuning { | alloc-tuning | prod | PORTED (`allocator::AllocatorTuning`) |

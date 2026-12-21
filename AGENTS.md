@@ -136,11 +136,3 @@ to publish or deploy.
 Report the change, tested revision, results and remaining risks briefly. Keep
 internal plans, local logs, captures, generated trees, binaries and credentials
 out of public source. No routine evidence archive is needed.
-
-## Ownership verification stages
-
-Exact unchanged historical movecheck debt is not a development or working-branch
-integration hold. Use the stage rules in [Development](docs/development.md#ownership-verification).
-Do not normalize a mixed commit into a pure move, add debt without owner
-approval, ignore a new or altered diagnostic, or claim coverage of an
-unchecked range. Functional, privacy, and release gates still apply.

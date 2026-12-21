@@ -1,12 +1,8 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! CALLERS.md closure: the committed inventory script must confirm that
-//! every worktree line outside this lane's own crate directory that
-//! names the old crate has exactly one caller row, that every caller
-//! row matches a real hit line, that the PORTED rows equal the sibling
-//! MIRRORS.toml copy rows with each marker on its item's declaration
-//! line, and that the copy bytes equal the old file's. Decides on the
-//! script's machine block.
+//! Canonical ownership closure: exact caller hits, live declarations,
+//! unique locked owner, and absent legacy paths. The committed guard
+//! reports typed failures and counts independently of prose.
 
 #[path = "support/machine.rs"]
 mod machine;
@@ -31,8 +27,8 @@ fn callers_inventory_closed() {
         "hit records == cited tuples: {verdict:?}"
     );
     assert!(
-        verdict.ported > 0 && verdict.ported == verdict.mirror_rows,
-        "ported items == mirror rows: {verdict:?}"
+        verdict.owned > 0 && verdict.owned == verdict.expected_owned,
+        "owned rows == actual declarations: {verdict:?}"
     );
     assert!(verdict.failures.is_empty(), "no failures: {verdict:?}");
 }

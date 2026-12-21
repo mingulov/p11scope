@@ -1,46 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""CALLERS.md closure check for scopekit-uprobe-multi.
+"""Closed canonical uprobe-multi owner and external caller inventory.
 
-The port is a verbatim copy of `crates/bpf-multi`, so the inventory has
-two strict halves:
-
-1. Caller rows (section 2): every worktree line outside this lane's
-   own crate directory that names the old crate (`bpf[-_]multi`) is
-   cited by exactly one row, and every row cites a real matching line.
-   Set equality on `(path, line)`, nonzero. The kind follows from the
-   hit line and the disposition follows from the kind, so a
-   misclassified row fails. A row naming a symbol on a `.rs` line also
-   requires the file to hold that item with the cited line inside its
-   span (doc/attribute block through the closing brace or `;`), so a
-   row naming a file without the item fails. Sibling shared crates are
-   scanned; only
-   the lane's own directory (an exact cargo-sourced allowlist entry)
-   plus generated trees are excluded.
-2. Ported rows (section 1): each names exactly one sibling `MIRRORS.toml`
-   item, each mirror row has exactly one PORTED row, and each PORTED
-   marker sits on its item's declaration line in the old file. Every
-   mirrored row is a copy row against the verbatim `src/lib.rs`; until
-   the extractor-backed mirror check integrates, this script enforces
-   the content half as whole-file byte identity between the old file
-   and the copy (strictly stronger than the extractor's token compare:
-   even a comment-only drift fails until the copy follows).
-
-Inventory files resolve under the crate directory, so fixture trees
-can drive every check. The tree walk is an explicit recursive scan:
-an unreadable directory or file is a typed refusal, never a skip.
-Every failure carries a stable machine code; tests decide on the
-`@@@` machine block, never on prose.
-
-Usage: `python3 -I scripts/check-callers.py [--emit-records] ROOT
-[--crate-dir DIR]` (default ROOT is the worktree that holds this
-script). `--crate-dir` names this lane's own crate directory and
-defaults to `$CARGO_MANIFEST_DIR`; without either the check fails
-closed. `--emit-records` prints the hit universe as TSV and exits 0,
-or, when the scan itself fails, prints typed `@@@refusal:` records
-and exits nonzero instead of an incomplete universe. Deterministic
-output (stable sorts).
+The owned rows resolve to the canonical Rust declarations; the caller
+rows match each external hit once, including enclosed symbols. Retired
+source, mirror metadata, and legacy Rust/Cargo wiring fail closed.
+Use [--emit-records] ROOT [--crate-dir DIR] (or CARGO_MANIFEST_DIR).
+The machine verdict has stable typed failures and exact counts.
 """
 
 import os
@@ -49,9 +16,11 @@ import sys
 import tomllib
 from pathlib import Path
 
-OLD_FILE = "crates/bpf-multi/src/lib.rs"
-COPY_FILE = "src/lib.rs"
-PATTERN = re.compile(rb"bpf[-_]multi")
+CANON_DIR = "crates/shared/scopekit-uprobe-multi"
+OWNER_FILE = f"{CANON_DIR}/src/lib.rs"
+PACKAGE = "scopekit-uprobe-multi"
+PATTERN = re.compile(rb"\bscopekit[-_]uprobe[-_]multi\b")
+LEGACY = re.compile(rb"\b(p11scope[-_]bpf[-_]multi|crates/bpf-multi)\b")
 MARKER_RE = re.compile(r"`([^`]*):(\d+)`")
 TICKED_RE = re.compile(r"`([^`]*)`")
 IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*$")
@@ -59,7 +28,7 @@ PATH_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*$")
 SYMBOL_RE = re.compile(r"<top>|[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*$")
 MACHINE_PREFIX = "@@@"
 
-DISPOSITIONS = ("PORTED", "SERVED", "LIST", "SCRIPT", "PROSE")
+DISPOSITIONS = ("OWNED", "SERVED", "LIST", "SCRIPT", "PROSE")
 KINDS = ("use", "path", "comment", "manifest", "lock", "list", "script", "prose")
 KIND_DISPOSITION = {
     "use": "SERVED",
@@ -76,7 +45,6 @@ LIST_PATHS = frozenset({
     "tests/release_compiler_contracts.rs",
     "scripts/release-notices.py",
     "architecture/crates.toml",
-    "architecture/size-exceptions.d/b0-bpf-multi-lib.toml",
     "architecture/size-exceptions.d/m2-v081-m2-a5-uprobe-multi.toml",
     "scripts/dev/enumerate-test-paths.py",
     "scripts/dev/regenerate-reader-inventory.py",
@@ -87,7 +55,6 @@ LIST_PATHS = frozenset({
     "crates/shared/scopekit-procfs/scripts/mutation-sweep.py",
 })
 PROSE_PATHS = frozenset({
-    "scripts/measure-verifier-headroom.py",
     "third-party/README.md",
     "architecture/reports/curated-clippy-counts.md",
     "architecture/reports/tail-list.md",
@@ -211,7 +178,10 @@ def iter_files(root, crate_rel, failures):
             except OSError as error:
                 unreadable(rel, error)
                 continue
+            wire_file = rel.endswith((".rs", "Cargo.toml", "Cargo.lock"))
             for lineno, line in enumerate(raw.split(b"\n"), start=1):
+                if wire_file and LEGACY.search(line):
+                    failures.append(("legacy-reference", f"{rel}:{lineno}: retired dependency or import"))
                 if PATTERN.search(line):
                     hits.append((rel, lineno, line.decode("utf-8", errors="replace")))
     return hits
@@ -229,16 +199,16 @@ def kind_of(path, text):
         return "script"
     if path in PROSE_PATHS:
         return "prose"
-    if re.match(r"\s*(pub\s+)?use\s+p11scope_bpf_multi\b", text):
+    if re.match(r"\s*(pub\s+)?use\s+scopekit_uprobe_multi\b", text):
         return "use"
     stripped = text.strip()
     if path.endswith(".rs") and (
         stripped.startswith("//") or stripped.startswith("/*") or stripped.startswith("*")
     ):
         return "comment"
-    if "p11scope_bpf_multi::" in text:
+    if "scopekit_uprobe_multi::" in text:
         return "path"
-    return None
+    return "prose" if path.endswith(".md") else None
 
 
 def declares(lines, lineno, name):
@@ -274,11 +244,6 @@ def declares(lines, lineno, name):
         )
         is not None
     )
-
-
-def resolves(lines, name):
-    """Whether the item is declared anywhere in the lines."""
-    return any(declares(lines, lineno, name) for lineno in range(1, len(lines) + 1))
 
 
 ITEM_DECL_RE = re.compile(
@@ -465,94 +430,97 @@ def resolve_crate_dir(root, explicit, failures):
         failures.append(("crate-dir-unresolved", "pass --crate-dir or run under cargo test"))
         return None
     candidate = Path(raw)
-    if not candidate.is_absolute() or not candidate.resolve().is_relative_to(root):
-        failures.append(("crate-dir-invalid", f"crate dir must be absolute and inside the root: {raw}"))
+    if not candidate.is_absolute() or candidate.resolve() != root / CANON_DIR:
+        failures.append(("crate-dir-invalid", f"crate dir must be the canonical directory inside the root: {raw}"))
         return None
     return candidate.resolve()
 
 
-def check(root, crate_arg):
-    """Run every check; return (failures, universe, cited, ported, rows).
+def live_declarations(lines, failures):
+    """The crate's named root declarations and its direct impl methods."""
+    declarations = {}
+    impl_owner = None
+    for lineno, line in enumerate(lines, start=1):
+        indent = len(line) - len(line.lstrip())
+        if indent == 0 and line:
+            impl_owner = None
+            if re.match(r"impl\b", line):
+                block = re.fullmatch(r"impl (?:[\w:]+ for )?([A-Za-z_]\w*) \{", line)
+                if block is None:
+                    failures.append(("owner-impl", f"{OWNER_FILE}:{lineno}: unrecognized impl head"))
+                else:
+                    impl_owner = block[1]
+        decl = ITEM_DECL_RE.match(line)
+        if decl is None or decl[7] == "_":
+            continue
+        if indent == 0:
+            name = decl[7]
+        elif indent == 4 and impl_owner and decl[6] == "fn":
+            name = f"{impl_owner}::{decl[7]}"
+        else:
+            continue
+        if name in declarations:
+            failures.append(("owner-duplicate", f"{OWNER_FILE}:{lineno}: duplicate {name}"))
+        declarations[name] = lineno
+    return declarations
 
-    `failures` is a list of (code, detail) with stable machine codes.
-    """
+
+def check_wiring(root, crate_dir, failures):
+    """Refuse a second producer, an alias, or a resurrected mirror."""
+    if os.path.lexists(root / "crates/bpf-multi"):
+        failures.append(("legacy-tree", "retired crate path is present"))
+    if os.path.lexists(crate_dir / "MIRRORS.toml"):
+        failures.append(("legacy-mirror", "retired mirror metadata is present"))
+    try:
+        manifest = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
+        lock = tomllib.loads((root / "Cargo.lock").read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
+        return [("cargo-input", f"cannot read locked workspace metadata: {error}")]
+    normal = manifest.get("dependencies", {}).get(PACKAGE)
+    members = manifest.get("workspace", {}).get("members", [])
+    lock_packages = lock.get("package", [])
+    owners = [p for p in lock_packages if p.get("name") == PACKAGE]
+    app = [p for p in lock_packages if p.get("name") == "p11scope"]
+    aliases = any(
+        name != PACKAGE and isinstance(row, dict)
+        and (row.get("package") == PACKAGE or row.get("path") == CANON_DIR)
+        for name, row in manifest.get("dependencies", {}).items()
+    )
+    if (
+        not isinstance(normal, dict) or normal.get("path") != CANON_DIR
+        or "package" in normal or members.count(CANON_DIR) != 1
+        or aliases or len(owners) != 1 or len(app) != 1
+        or app[0].get("dependencies", []).count(PACKAGE) != 1
+    ):
+        failures.append(("owner-edge", "expected one direct non-aliased locked normal owner"))
+    return []
+
+
+def check(root, crate_arg):
+    """Return refusals and counts for the live caller and owner inventories."""
     failures = []
     crate_dir = resolve_crate_dir(root, crate_arg, failures)
     if crate_dir is None:
         return failures, 0, 0, 0, 0
     crate_rel = crate_dir.relative_to(root).as_posix() + "/"
     callers_path = crate_dir / "CALLERS.md"
-    mirrors_path = crate_dir / "MIRRORS.toml"
-
     try:
         callers_text = callers_path.read_text(encoding="utf-8")
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         return [("no-callers", f"cannot read {callers_path}: {error}")], 0, 0, 0, 0
     try:
-        mirrors_doc = tomllib.loads(mirrors_path.read_bytes().decode("utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
-        return [("no-mirrors", f"cannot parse {mirrors_path}: {error}")], 0, 0, 0, 0
-
-    # MIRRORS.toml shape: schema/crate/list, then one combined verdict
-    # per row (copy rows against the verbatim copy, mirrored or switched).
-    top_problems = []
-    if mirrors_doc.get("schema") != 1:
-        top_problems.append("schema must be 1")
-    if mirrors_doc.get("crate") != crate_dir.name:
-        top_problems.append(f"crate must be {crate_dir.name!r}")
-    rows = mirrors_doc.get("mirrors")
-    if not isinstance(rows, list):
-        top_problems.append("mirrors must be a list of rows")
-        rows = []
-    if top_problems:
-        failures.append(("mirrors-top", "; ".join(top_problems)))
-    mirror_items = {}
-    for index, row in enumerate(rows):
-        where = f"row {index}"
-        problems = []
-        if not isinstance(row, dict):
-            problems.append("must be a table")
-        elif (keys := set(row)) == {"old_file", "item", "live", "state"}:
-            # Live rows exist only as the switched close of this lane's
-            # copy rows (the copy is the surviving product, so it cannot
-            # be deleted at the switch); a live mirrored row is rejected.
-            if row["old_file"] != OLD_FILE:
-                problems.append(f"old_file must be {OLD_FILE}")
-            if not isinstance(row["item"], str) or not PATH_RE.match(row["item"]):
-                problems.append("item must be an item path")
-            if row["live"] is not True:
-                problems.append("live must be true")
-            if row["state"] != "switched":
-                problems.append("live rows must be switched")
-        elif keys == {"old_file", "item", "copy_file", "copy_item", "state"}:
-            if row["old_file"] != OLD_FILE:
-                problems.append(f"old_file must be {OLD_FILE}")
-            if not isinstance(row["item"], str) or not PATH_RE.match(row["item"]):
-                problems.append("item must be an item path")
-            copy_file = row["copy_file"]
-            if (
-                not isinstance(copy_file, str)
-                or not copy_file.endswith(".rs")
-                or not is_clean_relative(copy_file)
-            ):
-                problems.append("copy_file must be a clean relative .rs path")
-            if not isinstance(row["copy_item"], str) or not PATH_RE.match(row["copy_item"]):
-                problems.append("copy_item must be an item path")
-            if row["state"] not in ("mirrored", "switched"):
-                problems.append("state must be mirrored|switched")
-        else:
-            problems.append("keys must be old_file/item/copy_file/copy_item/state or old_file/item/live/state")
-        if problems:
-            failures.append(("row-shape", f"{where}: {'; '.join(problems)}"))
-            continue
-        key = (row["old_file"], row["item"])
-        if key in mirror_items:
-            failures.append(("row-dup", f"{where} repeats {key}"))
-            continue
-        mirror_items[key] = row
-
-    # CALLERS.md rows.
-    ported = {}
+        source = root / OWNER_FILE
+        if source.is_symlink() or source.parent.is_symlink():
+            raise OSError("owner file or source directory is a symlink")
+        owner_bytes = source.read_bytes()
+        owner_lines = owner_bytes.decode("utf-8").splitlines()
+    except (OSError, UnicodeError) as error:
+        return [("owner-unreadable", f"cannot read {OWNER_FILE}: {error}")], 0, 0, 0, 0
+    if LEGACY.search(owner_bytes):
+        failures.append(("legacy-reference", f"{OWNER_FILE}: retired import in owner"))
+    failures.extend(check_wiring(root, crate_dir, failures))
+    expected_owned = live_declarations(owner_lines, failures)
+    owned = {}
     cited = {}
     symbols = {}
     seen_markers = set()
@@ -569,31 +537,34 @@ def check(root, crate_arg):
                     ("site-no-disposition", f"line {lineno}: site with no disposition")
                 )
             continue
-        if disposition == "PORTED":
+        if disposition == "OWNED":
             if len(cells) != 3:
-                failures.append(("ported-cells", f"line {lineno}: PORTED rows have 3 cells"))
+                failures.append(("owned-cells", f"line {lineno}: OWNED rows have 3 cells"))
                 continue
             if len(markers) != 1:
-                failures.append(("ported-site", f"line {lineno}: PORTED rows cite one site"))
+                failures.append(("owned-site", f"line {lineno}: OWNED rows cite one site"))
                 continue
             names = []
             for span in TICKED_RE.findall(MARKER_RE.sub("", cells[0])):
                 names.extend(part.strip() for part in span.split(","))
             names = [name for name in names if name]
             if len(names) != 1 or not PATH_RE.match(names[0]):
-                failures.append(("ported-name", f"line {lineno}: PORTED rows name one item"))
+                failures.append(("owned-name", f"line {lineno}: OWNED rows name one item"))
                 continue
             new = cells[1].strip()
             if new != f"`scopekit_uprobe_multi::{names[0]}`":
                 failures.append(
-                    ("ported-new", f"line {lineno}: new item must name {names[0]}")
+                    ("owned-new", f"line {lineno}: new item must name {names[0]}")
                 )
                 continue
-            key = (markers[0][0], names[0])
-            if key in ported:
-                failures.append(("ported-dup", f"line {lineno}: duplicate PORTED row"))
+            if markers[0][0] != OWNER_FILE:
+                failures.append(("owned-path", f"line {lineno}: declaration must be in {OWNER_FILE}"))
                 continue
-            ported[key] = int(markers[0][1])
+            key = names[0]
+            if key in owned:
+                failures.append(("owned-dup", f"line {lineno}: duplicate OWNED row"))
+                continue
+            owned[key] = int(markers[0][1])
             continue
         if len(cells) != 5:
             failures.append(("caller-cells", f"line {lineno}: caller rows have 5 cells"))
@@ -633,43 +604,12 @@ def check(root, crate_arg):
         cited[site] = kind
         symbols[site] = symbol[1:-1]
 
-    # Ported set equals the mirror set, both ways.
-    ported_names = {(old_file, name) for (old_file, name) in ported}
-    for key in sorted(set(mirror_items) - ported_names):
-        failures.append(("mirror-unrowed", f"mirror item {key[1]} has no PORTED row"))
-    for key in sorted(ported_names - set(mirror_items)):
-        failures.append(("ported-unmirrored", f"PORTED {key[1]} has no mirror row"))
-
-    # PORTED markers sit on their items' declaration lines. Old-file
-    # readability is enforced by the walk's unreadable-file check (the
-    # old file is never skipped); when unreadable the walk already
-    # failed and marker verification is skipped.
-    try:
-        old_lines = (root / OLD_FILE).read_text(encoding="utf-8").splitlines()
-    except OSError:
-        old_lines = None
-    if old_lines is None:
-        failures.append(("old-missing", f"cannot read old file {OLD_FILE}"))
-    else:
-        for (old_file, name), lineno in sorted(ported.items()):
-            if old_file != OLD_FILE:
-                continue
-            if lineno < 1 or lineno > len(old_lines):
-                failures.append(("marker-range", f"PORTED {name}: line {lineno} outside {old_file}"))
-                continue
-            if name.count("::") > 1:
-                failures.append(("marker-deep-item", f"PORTED {name}: nested paths are not resolved"))
-                continue
-            if not declares(old_lines, lineno, name):
-                # Distinguish a wrong impl scope from a wrong line.
-                scoped = (
-                    "::" in name
-                    and re.match(rf"\s*(pub\s+)?fn\s+{re.escape(name.split('::')[1])}\b", old_lines[lineno - 1])
-                    is not None
-                )
-                code = "marker-scope" if scoped else "marker-decl"
-                failures.append((code, f"PORTED {name}: line {lineno} declares no such item"))
-                continue
+    if not expected_owned or set(owned) != set(expected_owned):
+        failures.append(("owned-set", f"missing {sorted(expected_owned.keys() - owned.keys())}; "
+                         f"extra {sorted(owned.keys() - expected_owned.keys())}"))
+    for name in sorted(owned.keys() & expected_owned.keys()):
+        if owned[name] != expected_owned[name] or not declares(owner_lines, owned[name], name):
+            failures.append(("marker-decl", f"OWNED {name}: line {owned[name]} declares no such item"))
 
     # Caller set equals the hit universe, both ways.
     universe = {}
@@ -684,9 +624,6 @@ def check(root, crate_arg):
             continue
         if kind_of(site[0], universe[site]) != kind:
             failures.append(("kind-mismatch", f"caller row {site[0]}:{site[1]}: wrong kind"))
-    for (old_file, _), lineno in ported.items():
-        if (old_file, lineno) in universe:
-            failures.append(("ported-is-hit", f"PORTED marker {old_file}:{lineno} is a hit line"))
     if not universe:
         failures.append(("universe-empty", "hit universe is empty"))
 
@@ -727,72 +664,7 @@ def check(root, crate_arg):
                 ("symbol-outside-span", f"caller row {path}:{lineno}: line outside `{symbol}`")
             )
 
-    # Mirror content: every mirrored row names the verbatim copy, whose
-    # bytes must equal the old file's (interim whole-file gate until the
-    # extractor compares per-item tokens). A switched row must have lost
-    # its copy, so a row cannot be flipped to dodge a red mirror.
-    for (old_file, name), row in sorted(mirror_items.items()):
-        if "copy_file" in row and row["copy_file"] != COPY_FILE:
-            failures.append(
-                ("copy-unexpected", f"row {name}: copy_file must be {COPY_FILE}")
-            )
-    for (old_file, name), row in sorted(mirror_items.items()):
-        # Mirrored rows name their copied item: byte-identity proves the
-        # files match, this proves the row metadata names a real item.
-        # Deep copy paths are unresolvable by construction. Rows with an
-        # unexpected copy file already fail above, unreadable copies fail
-        # at the verbatim gate, and switched/live rows are covered by the
-        # switched-copy check below: all are skipped here.
-        if "copy_file" not in row or row["state"] != "mirrored":
-            continue
-        if row["copy_file"] != COPY_FILE:
-            continue
-        try:
-            wanted = (crate_dir / row["copy_file"]).read_text(encoding="utf-8").splitlines()
-        except OSError:
-            continue
-        if not item_spans(wanted, row["copy_item"]):
-            failures.append(
-                ("copy-unresolved", f"row {name}: copy holds no `{row['copy_item']}`")
-            )
-    if old_lines is not None:
-        try:
-            new_bytes = (crate_dir / COPY_FILE).read_bytes()
-            old_bytes = (root / OLD_FILE).read_bytes()
-        except OSError as error:
-            failures.append(("verbatim-unreadable", f"cannot read a compared file: {error}"))
-        else:
-            if new_bytes != old_bytes:
-                old_split = old_bytes.split(b"\n")
-                new_split = new_bytes.split(b"\n")
-                first = next(
-                    (
-                        index + 1
-                        for index, (left, right) in enumerate(zip(old_split, new_split))
-                        if left != right
-                    ),
-                    min(len(old_split), len(new_split)) + 1,
-                )
-                failures.append(
-                    ("verbatim-drift", f"copy differs from {OLD_FILE} at line {first}")
-                )
-    for (old_file, name), row in sorted(mirror_items.items()):
-        if row["state"] != "switched" or "copy_file" not in row:
-            continue
-        try:
-            copy_lines = (crate_dir / row["copy_file"]).read_text(encoding="utf-8").splitlines()
-        except OSError:
-            # Gone counts as closed; readability of the surviving copy
-            # is enforced by verbatim-unreadable, so no hole here.
-            continue
-        if resolves(copy_lines, row["copy_item"]):
-            failures.append(
-                ("switched-copy-present", f"switched row {name} still has its copy")
-            )
-
-    # Deduplicate identical failures; counts for the machine block.
-    unique = sorted(set(failures))
-    return unique, len(universe), len(cited), len(ported), len(mirror_items)
+    return sorted(set(failures)), len(universe), len(cited), len(owned), len(expected_owned)
 
 
 def main(argv):
@@ -829,7 +701,7 @@ def main(argv):
         for rel, lineno, _ in records:
             print(f"{rel}\t{lineno}")
         return 0
-    failures, n_universe, n_cited, n_ported, n_rows = check(root, crate_arg)
+    failures, n_universe, n_cited, n_owned, n_expected = check(root, crate_arg)
     if failures:
         print("FAIL: inventory open")
         for _, detail in failures:
@@ -837,12 +709,12 @@ def main(argv):
     else:
         print("OK: inventory closed")
         print(f"equality: {n_universe} hit records, {n_cited} cited tuples")
-        print(f"ported: {n_ported} items")
+        print(f"owned: {n_owned} items")
     print(f"{MACHINE_PREFIX}verdict: {'fail' if failures else 'ok'}")
     print(f"{MACHINE_PREFIX}universe: {n_universe}")
     print(f"{MACHINE_PREFIX}cited: {n_cited}")
-    print(f"{MACHINE_PREFIX}ported: {n_ported}")
-    print(f"{MACHINE_PREFIX}mirror_rows: {n_rows}")
+    print(f"{MACHINE_PREFIX}owned: {n_owned}")
+    print(f"{MACHINE_PREFIX}expected_owned: {n_expected}")
     for code, detail in failures:
         print(f"{MACHINE_PREFIX}failure: {code} {sanitize(detail)}")
     return 1 if failures else 0

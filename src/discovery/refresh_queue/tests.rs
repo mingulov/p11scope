@@ -1,4 +1,3 @@
-
 use super::*;
 
 /// Owner 3b table: the retirement prover maps live state to

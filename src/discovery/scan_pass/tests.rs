@@ -1,4 +1,3 @@
-
 /// Cache-victim liveness reclaims only on proof: a proved change
 /// (a different start time, or no process holding the pid); an
 /// unknown verdict sorts live.

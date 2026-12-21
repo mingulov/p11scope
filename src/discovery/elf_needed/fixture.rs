@@ -1,4 +1,3 @@
-
 //! Hand-built minimal ELF fixtures with exact `DT_NEEDED`/`DT_SONAME`
 //! control. No toolchain dependency; every byte is asserted.
 //!

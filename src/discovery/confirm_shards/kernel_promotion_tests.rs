@@ -1,4 +1,3 @@
-
 use super::{AcceptedKind, SegmentProof, attribute_unselected_with_segment_proof};
 use crate::discovery::caller_registry::ExeIdentity;
 use crate::discovery::identity::{ExaminedObject, FileIdentity, MappedFile, PinnedObjectId};

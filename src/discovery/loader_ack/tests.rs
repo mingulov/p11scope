@@ -1,4 +1,3 @@
-
 use p11scope_manifest::elf::{ElfAbi, SymbolFact};
 
 use super::super::identity::PinnedObjectId;

@@ -6402,7 +6402,7 @@ fn assert_semantic_reconciled(
 /// honestly. The join-refused row is scope-aggregated with per-kind
 /// counts in its reason, so no fixed reason can name it.
 /// The caller-less join-refused aggregate subject: the quiet gates
-/// excuse it only through [`checked_callerless_gap_exemptions`],
+/// excuse it only through the fused `joint_quiet_gate::assert`,
 /// which fails when a controlled member contributed.
 const JOIN_REFUSED_SUBJECT: &str = "caller generation join refused";
 
@@ -6535,47 +6535,214 @@ fn check_join_refusals_against_members(
     Ok(())
 }
 
-/// Observed caller-less gaps with varying reasons (the unrouted shed
-/// embeds per-event counts and scan refusals embed refusal kinds, so
-/// no fixed reason can name them): each observed (subject, reason)
-/// triple for the quiet check to excuse. The reconciliation equation
-/// (not the quiet check) validates the shed counts.
-///
-/// F1: the join-refused aggregate is excused only when its typed
-/// per-caller refusals touch no controlled member generation. A
-/// member refusal hiding in the aggregate fails the gate, as does a
-/// join-refused row with no typed evidence at all (fail-closed).
-/// Declared member losses (the cell's expected-loss list) are excused
-/// by exact match (same member, same kind, caller in the incarnation
-/// set); any other member refusal fails.
-fn checked_callerless_gap_exemptions(
-    coordinator: &InventoryCoordinator<OsProcessSource>,
-    subjects: &[&str],
-    members: &[ControlledMember],
-    declared: &[DeclaredLoss],
-) -> Result<Vec<(String, String)>, QuietGateRefusal> {
-    let mut out = Vec::new();
-    let mut join_refused_observed = false;
-    for gap in coordinator.registry().settled_gaps_for_test() {
-        if gap.caller.is_some() || !subjects.contains(&gap.subject.as_str()) {
-            continue;
-        }
-        if gap.subject == JOIN_REFUSED_SUBJECT {
-            join_refused_observed = true;
-        }
-        let key = (gap.subject.clone(), gap.reason.clone());
-        if !out.contains(&key) {
-            out.push(key);
-        }
+/// The fused joint quiet gate (I14): the member check (I11-I13),
+/// the caller-less exemption build, and the quiet-twins assert run as
+/// one function from one spec value, so the normal gate and its
+/// adverse tail cannot rot apart. The join-refused exemption can be
+/// built only in `assert`; the tail takes the token the normal gate
+/// returned. Member failures are the typed `QuietGateRefusal`, read
+/// by downcast, never by message text.
+mod joint_quiet_gate {
+    use super::{
+        CALLERLESS_AMBIENT_GAP_SUBJECTS, ControlledMember, DeclaredLoss, JOIN_REFUSED_SUBJECT,
+        QuietExemption, QuietGateRefusal, ShedEdge, StoppedEdge, assert_quiet_twins_except_stopped,
+        check_join_refusals_against_members,
+    };
+    use crate::discovery::caller_registry::{CallerId, OsProcessSource, RegistryGap};
+    use crate::discovery::engine::inventory_coordinator::InventoryCoordinator;
+    use crate::discovery::sweep_attribution::AttributionLoss;
+    use anyhow::{Result, bail, ensure};
+
+    /// One gate invocation: the cell tag, the cell's pre-built base
+    /// exemptions, the controlled members, the declared losses, and
+    /// the stopped/shed edge verdicts. The normal gate and its tails
+    /// share one spec value.
+    pub(super) struct QuietGateSpec<'a> {
+        pub(super) tag: &'static str,
+        pub(super) base: Vec<QuietExemption<'a>>,
+        pub(super) members: Vec<ControlledMember>,
+        pub(super) declared: Vec<DeclaredLoss>,
+        pub(super) stopped: Vec<StoppedEdge>,
+        pub(super) shed: Vec<ShedEdge>,
     }
-    if join_refused_observed {
-        let refusals = coordinator.join_refusals_for_test();
-        if refusals.is_empty() {
-            return Err(QuietGateRefusal::UntypedJoinRefusal);
-        }
-        check_join_refusals_against_members(refusals, members, declared)?;
+
+    /// Proof the gate passed, handed to the tail so the tail cannot
+    /// run before (or without) the normal gate. Carries the
+    /// caller-less rows the gate excused, so unit twins keep their
+    /// exact row assertions.
+    #[derive(Debug)]
+    pub(super) struct QuietGatePassed {
+        pub(super) exemptions: Vec<(String, String)>,
     }
-    Ok(out)
+
+    /// Runs the member check (I11-I13), builds the caller-less
+    /// exemptions onto the spec's base, then runs the quiet twins.
+    /// The member failure surfaces as the typed `QuietGateRefusal`
+    /// inside the error (read it by downcast); quiet-twins failures
+    /// are plain assertion errors.
+    pub(super) fn assert(
+        coordinator: &InventoryCoordinator<OsProcessSource>,
+        spec: &QuietGateSpec<'_>,
+    ) -> Result<QuietGatePassed> {
+        let observed = checked_callerless_gap_exemptions(
+            coordinator,
+            CALLERLESS_AMBIENT_GAP_SUBJECTS,
+            &spec.members,
+            &spec.declared,
+        )?;
+        let mut exempt: Vec<QuietExemption<'_>> = spec
+            .base
+            .iter()
+            .map(|base| QuietExemption {
+                subject: base.subject,
+                reason: base.reason,
+                caller: base.caller,
+                min: base.min,
+                max: base.max,
+            })
+            .collect();
+        for (subject, reason) in &observed {
+            exempt.push(QuietExemption {
+                subject: subject.as_str(),
+                reason: reason.as_str(),
+                caller: None,
+                min: 1,
+                max: None,
+            });
+        }
+        assert_quiet_twins_except_stopped(
+            coordinator,
+            spec.tag,
+            &exempt,
+            &spec.stopped,
+            &spec.shed,
+        )?;
+        Ok(QuietGatePassed {
+            exemptions: observed,
+        })
+    }
+
+    /// The adverse tail (J8): plants the aggregate row plus one typed
+    /// refusal, then runs the SAME spec through `assert` and requires
+    /// `MemberJoinRefusal` for the planted pid. A pass, an untyped
+    /// refusal, or a quiet-twins error all fail: the tail proves the
+    /// live wiring fails on member input, not just the helper in
+    /// isolation.
+    pub(super) fn adverse_tail(
+        coordinator: &mut InventoryCoordinator<OsProcessSource>,
+        spec: &QuietGateSpec<'_>,
+        _passed: QuietGatePassed,
+        plant: CallerId,
+        loss: AttributionLoss,
+    ) -> Result<()> {
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "caller generation join refused".into(),
+            reason: "adverse tail plant: a member contribution must fail the gate".into(),
+            budget: None,
+            units: None,
+        });
+        coordinator.record_join_refusal_for_test(plant, loss);
+        coordinator.registry_mut().publish();
+        let planted_pid = coordinator
+            .join_refusals_for_test()
+            .last()
+            .expect("the tail plant recorded its pose")
+            .pid;
+        let error = match assert(coordinator, spec) {
+            Ok(_) => bail!("the gate passed a planted member refusal"),
+            Err(error) => error,
+        };
+        let expected = QuietGateRefusal::MemberJoinRefusal {
+            pid: planted_pid,
+            loss,
+        };
+        ensure!(
+            error.downcast_ref::<QuietGateRefusal>() == Some(&expected),
+            "the gate must fail with {expected:?}, got {error:#}"
+        );
+        Ok(())
+    }
+
+    /// The declared tail (J8, q3): plants the scenario's declared
+    /// loss on every declared incarnation and requires the member
+    /// check to pass. Member check only (not the quiet twins): the
+    /// tail proves the declared set excuses, under stop disclosures
+    /// the spec's pre-stop base no longer covers.
+    pub(super) fn declared_tail(
+        coordinator: &mut InventoryCoordinator<OsProcessSource>,
+        spec: &QuietGateSpec<'_>,
+        _passed: &QuietGatePassed,
+    ) -> Result<()> {
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "caller generation join refused".into(),
+            reason: "declared tail plant: the declared losses pass the gate".into(),
+            budget: None,
+            units: None,
+        });
+        for entry in &spec.declared {
+            for incarnation in &entry.incarnations {
+                coordinator.record_join_refusal_for_test(*incarnation, entry.loss);
+            }
+        }
+        coordinator.registry_mut().publish();
+        checked_callerless_gap_exemptions(
+            coordinator,
+            CALLERLESS_AMBIENT_GAP_SUBJECTS,
+            &spec.members,
+            &spec.declared,
+        )
+        .map_err(|refusal| anyhow::anyhow!("the declared losses must pass: {refusal}"))?;
+        Ok(())
+    }
+
+    /// Observed caller-less gaps with varying reasons (the unrouted shed
+    /// embeds per-event counts and scan refusals embed refusal kinds, so
+    /// no fixed reason can name them): each observed (subject, reason)
+    /// triple for the quiet check to excuse. The reconciliation equation
+    /// (not the quiet check) validates the shed counts.
+    ///
+    /// F1: the join-refused aggregate is excused only when its typed
+    /// per-caller refusals touch no controlled member generation. A
+    /// member refusal hiding in the aggregate fails the gate, as does a
+    /// join-refused row with no typed evidence at all (fail-closed).
+    /// Declared member losses (the cell's expected-loss list) are excused
+    /// by exact match (same member, same kind, caller in the incarnation
+    /// set); any other member refusal fails.
+    fn checked_callerless_gap_exemptions(
+        coordinator: &InventoryCoordinator<OsProcessSource>,
+        subjects: &[&str],
+        members: &[ControlledMember],
+        declared: &[DeclaredLoss],
+    ) -> Result<Vec<(String, String)>, QuietGateRefusal> {
+        let mut out = Vec::new();
+        let mut join_refused_observed = false;
+        for gap in coordinator.registry().settled_gaps_for_test() {
+            if gap.caller.is_some() || !subjects.contains(&gap.subject.as_str()) {
+                continue;
+            }
+            if gap.subject == JOIN_REFUSED_SUBJECT {
+                join_refused_observed = true;
+            }
+            let key = (gap.subject.clone(), gap.reason.clone());
+            if !out.contains(&key) {
+                out.push(key);
+            }
+        }
+        if join_refused_observed {
+            let refusals = coordinator.join_refusals_for_test();
+            if refusals.is_empty() {
+                return Err(QuietGateRefusal::UntypedJoinRefusal);
+            }
+            check_join_refusals_against_members(refusals, members, declared)?;
+        }
+        Ok(out)
+    }
 }
 
 /// Sorted fingerprint of every semantic edge's observable populations.
@@ -8365,7 +8532,7 @@ fn privileged_joint_first_birth_q2_and_stop_lp64() -> Result<()> {
     // admission/receipt refusals are tolerated, and the observed
     // unrouted triples are excused (their counts live in the
     // equation, not here).
-    let mut exemptions = vec![
+    let base = vec![
         QuietExemption {
             subject: "semantic input refused",
             reason: "slot",
@@ -8416,31 +8583,21 @@ fn privileged_joint_first_birth_q2_and_stop_lp64() -> Result<()> {
             max: None,
         },
     ];
-    // F1 wiring: the gate and its adverse tail below share these
-    // bindings, so the member list has one source, not two literals
-    // that can rot apart. The tail plants a member refusal and
-    // demands this same check fail.
+    // The fused gate (I14): one spec for the normal gate and the
+    // adverse tail below, so the member list and the base have one
+    // source, not literals that can rot apart.
     use crate::discovery::sweep_attribution::AttributionLoss;
     let member_a = controlled_member(&coordinator, process_a.pid())?;
     let member_b = controlled_member(&coordinator, process_b.pid())?;
-    let q2_members: &[ControlledMember] = &[member_a, member_b];
-    let q2_declared: &[DeclaredLoss] = &[];
-    let unrouted = checked_callerless_gap_exemptions(
-        &coordinator,
-        CALLERLESS_AMBIENT_GAP_SUBJECTS,
-        q2_members,
-        q2_declared,
-    )?;
-    for (subject, reason) in &unrouted {
-        exemptions.push(QuietExemption {
-            subject: subject.as_str(),
-            reason: reason.as_str(),
-            caller: None,
-            min: 1,
-            max: None,
-        });
-    }
-    assert_quiet_twins_except(&coordinator, "r16-q2", &exemptions)?;
+    let spec = joint_quiet_gate::QuietGateSpec {
+        tag: "r16-q2",
+        base,
+        members: vec![member_a, member_b],
+        declared: Vec::new(),
+        stopped: Vec::new(),
+        shed: Vec::new(),
+    };
+    let passed = joint_quiet_gate::assert(&coordinator, &spec)?;
     eprintln!(
         "JOINT_R16 r16-q2 polls={q2_polls} drives={q2_drives} revision={revision} feeds={} receipts={} key_aggs={} \
          key_rows={} a_api={:?} b_api={:?}",
@@ -8457,34 +8614,16 @@ fn privileged_joint_first_birth_q2_and_stop_lp64() -> Result<()> {
     let mut driver = joint_finish_driver(&mut coordinator, lane);
     let _completion = finish_stop_take_mint(&mut driver, "r16-stop")?;
     drop(driver);
-    // F1 adverse tail: a controlled member contributing to the
-    // join-refused aggregate fails this gate's live check (the site's
-    // wiring, not the helper in isolation). Runs after the stop
-    // checks, so only this site's wiring can fail it.
-    {
-        use crate::discovery::caller_registry::RegistryGap;
-        coordinator.registry_mut().record_gap(RegistryGap {
-            caller: None,
-            module: None,
-            pid: None,
-            subject: "caller generation join refused".into(),
-            reason: "adverse tail plant: a member contribution must fail the gate".into(),
-            budget: None,
-            units: None,
-        });
-        coordinator.record_join_refusal_for_test(caller_a, AttributionLoss::ExecChanged);
-        coordinator.registry_mut().publish();
-        let refused = checked_callerless_gap_exemptions(
-            &coordinator,
-            CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            q2_members,
-            q2_declared,
-        );
-        assert!(
-            refused.is_err(),
-            "a member refusal fails the r16-q2 live check"
-        );
-    }
+    // J8 adverse tail: the same spec, a planted member refusal,
+    // and the token the gate returned. Runs after the stop checks,
+    // so only this site's wiring can fail it.
+    joint_quiet_gate::adverse_tail(
+        &mut coordinator,
+        &spec,
+        passed,
+        caller_a,
+        AttributionLoss::ExecChanged,
+    )?;
     eprintln!("adverse tail r16-q2 ok");
     drop(process_a);
     drop(process_b);
@@ -9115,7 +9254,7 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
     // Slot floors drop to zero (the equation pins the totals);
     // timing admission/receipt refusals are tolerated; the promotion
     // refusal pin stays exact (the mechanism, not attribution).
-    let mut exemptions = vec![
+    let base = vec![
         QuietExemption {
             subject: "semantic input refused",
             reason: "slot",
@@ -9180,30 +9319,12 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
             max: Some(1),
         },
     ];
-    // F1 wiring: the gate and its adverse tail below share these
-    // bindings, so the member list has one source, not two literals
-    // that can rot apart. The tail plants a member refusal and
-    // demands this same check fail.
+    // The fused gate (I14): one spec for the normal gate and the
+    // adverse tail below, so the member list and the base have one
+    // source, not literals that can rot apart.
     use crate::discovery::sweep_attribution::AttributionLoss;
     let member_a = controlled_member(coordinator, process_a.pid())?;
     let member_b = controlled_member(coordinator, process_b.pid())?;
-    let qb_members: &[ControlledMember] = &[member_a, member_b];
-    let qb_declared: &[DeclaredLoss] = &[];
-    let unrouted = checked_callerless_gap_exemptions(
-        coordinator,
-        CALLERLESS_AMBIENT_GAP_SUBJECTS,
-        qb_members,
-        qb_declared,
-    )?;
-    for (subject, reason) in &unrouted {
-        exemptions.push(QuietExemption {
-            subject: subject.as_str(),
-            reason: reason.as_str(),
-            caller: None,
-            min: 1,
-            max: None,
-        });
-    }
     // A's lane was stopped on purpose above (wind-down, joined detach,
     // retire), so its stop disclosure is expected on A's edge if qa saw
     // one; the strict stopped-edge verdict replaces the loss twins for
@@ -9217,7 +9338,15 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
         })
         .into_iter()
         .collect();
-    assert_quiet_twins_except_stopped(coordinator, "r16c-qb", &exemptions, &stopped_a, &[])?;
+    let spec = joint_quiet_gate::QuietGateSpec {
+        tag: "r16c-qb",
+        base,
+        members: vec![member_a, member_b],
+        declared: Vec::new(),
+        stopped: stopped_a,
+        shed: Vec::new(),
+    };
+    let passed = joint_quiet_gate::assert(coordinator, &spec)?;
     eprintln!(
         "JOINT_R16 r16c-qb polls={qb_polls} revision={revision} b_api={api_b} \
          promotion_refusal={promotion_reason:?}"
@@ -9227,34 +9356,16 @@ fn privileged_joint_promotion_a_to_b_lp64() -> Result<()> {
     let mut stop_driver = joint_finish_driver(&mut *coordinator, lane_b);
     let _completion = finish_stop_take_mint(&mut stop_driver, "r16c-stop")?;
     drop(stop_driver);
-    // F1 adverse tail: a controlled member contributing to the
-    // join-refused aggregate fails this gate's live check (the site's
-    // wiring, not the helper in isolation). Runs after the stop
-    // checks, so only this site's wiring can fail it.
-    {
-        use crate::discovery::caller_registry::RegistryGap;
-        coordinator.registry_mut().record_gap(RegistryGap {
-            caller: None,
-            module: None,
-            pid: None,
-            subject: "caller generation join refused".into(),
-            reason: "adverse tail plant: a member contribution must fail the gate".into(),
-            budget: None,
-            units: None,
-        });
-        coordinator.record_join_refusal_for_test(caller_a, AttributionLoss::ExecChanged);
-        coordinator.registry_mut().publish();
-        let refused = checked_callerless_gap_exemptions(
-            coordinator,
-            CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            qb_members,
-            qb_declared,
-        );
-        assert!(
-            refused.is_err(),
-            "a member refusal fails the r16c-qb live check"
-        );
-    }
+    // J8 adverse tail: the same spec, a planted member refusal,
+    // and the token the gate returned. Runs after the stop checks,
+    // so only this site's wiring can fail it.
+    joint_quiet_gate::adverse_tail(
+        coordinator,
+        &spec,
+        passed,
+        caller_a,
+        AttributionLoss::ExecChanged,
+    )?;
     eprintln!("adverse tail r16c-qb ok");
     drop(driver);
     drop(process_a);
@@ -9279,9 +9390,9 @@ mod joint_ledger_parse_tests {
         CALLERLESS_AMBIENT_GAP_SUBJECTS, ControlledMember, DeclaredLoss, JOINT_SOFT_FUNCTIONS,
         QuietExemption, QuietGateRefusal, ShedEdge, StoppedEdge, assert_quiet_twins_except,
         assert_quiet_twins_except_stopped, check_join_refusals_against_members, check_shed_edge,
-        check_stopped_edge, checked_callerless_gap_exemptions, controlled_member,
-        count_disclosed_gaps, disclosed_scope_reason, exactness_diagnosis, joint_edges_fingerprint,
-        joint_gaps_fingerprint, ledger_calls, ledger_semantic_split, ledger_stamp,
+        check_stopped_edge, controlled_member, count_disclosed_gaps, disclosed_scope_reason,
+        exactness_diagnosis, joint_edges_fingerprint, joint_gaps_fingerprint,
+        joint_quiet_gate::{self, QuietGateSpec}, ledger_calls, ledger_semantic_split, ledger_stamp,
         system_joint_coordinator,
     };
     use std::collections::BTreeMap;
@@ -9604,11 +9715,10 @@ mod joint_ledger_parse_tests {
     }
 
     /// A caller-less join-refused gap (ambient churn on a busy host) is
-    /// excused by the observed-pattern exemption the joint cells build:
-    /// the helper reports exactly the observed triple, and the quiet
-    /// gate passes with the min:1 exemption the cells push. The typed
-    /// refusal behind the row names a non-member, so the member check
-    /// passes.
+    /// excused by the fused gate: the token carries exactly the
+    /// observed triple, and the quiet stage passes with the min:1
+    /// exemption the cells push. The typed refusal behind the row
+    /// names a non-member, so the member check passes.
     #[test]
     fn callerless_join_refused_gap_is_excused_when_observed() -> anyhow::Result<()> {
         use crate::discovery::caller_registry::{CallerId, RegistryGap};
@@ -9633,41 +9743,32 @@ mod joint_ledger_parse_tests {
         coordinator.registry_mut().publish();
         // The plant names an unknown caller (pid 0, every side
         // unknown), ambient against any real member.
-        let members = [
-            ControlledMember {
-                pid: 1001,
-                start_time: Some(7001),
-            },
-            ControlledMember {
-                pid: 1002,
-                start_time: Some(7002),
-            },
-        ];
-        let observed = checked_callerless_gap_exemptions(
-            &coordinator,
-            CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &members,
-            &[],
-        )?;
+        let spec = QuietGateSpec {
+            tag: "t",
+            base: Vec::new(),
+            members: vec![
+                ControlledMember {
+                    pid: 1001,
+                    start_time: Some(7001),
+                },
+                ControlledMember {
+                    pid: 1002,
+                    start_time: Some(7002),
+                },
+            ],
+            declared: Vec::new(),
+            stopped: Vec::new(),
+            shed: Vec::new(),
+        };
+        let passed = joint_quiet_gate::assert(&coordinator, &spec)?;
         assert_eq!(
-            observed,
+            passed.exemptions,
             [(
                 "caller generation join refused".to_string(),
                 reason.to_string()
             )],
-            "the helper reports exactly the observed triple"
+            "the gate reports exactly the observed triple"
         );
-        let exemptions: Vec<QuietExemption> = observed
-            .iter()
-            .map(|(subject, reason)| QuietExemption {
-                subject: subject.as_str(),
-                reason: reason.as_str(),
-                caller: None,
-                min: 1,
-                max: None,
-            })
-            .collect();
-        assert!(assert_quiet_twins_except(&coordinator, "t", &exemptions).is_ok());
         Ok(())
     }
 
@@ -9722,52 +9823,40 @@ mod joint_ledger_parse_tests {
         coordinator.registry_mut().publish();
         // The plant names an unknown caller (pid 0), ambient against
         // the hand-held members; the pinned row still fails below.
-        let members = [
-            ControlledMember {
-                pid: 1001,
-                start_time: Some(7001),
-            },
-            ControlledMember {
-                pid: 1002,
-                start_time: Some(7002),
-            },
-        ];
-        let observed = checked_callerless_gap_exemptions(
-            &coordinator,
-            CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &members,
-            &[],
-        )?;
-        assert_eq!(
-            observed,
-            [(
-                "caller generation join refused".to_string(),
-                reason.to_string()
-            )],
-            "the helper skips caller-pinned rows"
+        let spec = QuietGateSpec {
+            tag: "t",
+            base: Vec::new(),
+            members: vec![
+                ControlledMember {
+                    pid: 1001,
+                    start_time: Some(7001),
+                },
+                ControlledMember {
+                    pid: 1002,
+                    start_time: Some(7002),
+                },
+            ],
+            declared: Vec::new(),
+            stopped: Vec::new(),
+            shed: Vec::new(),
+        };
+        let error = joint_quiet_gate::assert(&coordinator, &spec)
+            .expect_err("the pinned row fails the gate");
+        assert!(
+            error.downcast_ref::<QuietGateRefusal>().is_none(),
+            "the member check passes; the quiet stage fails the pinned row"
         );
-        let exemptions: Vec<QuietExemption> = observed
-            .iter()
-            .map(|(subject, reason)| QuietExemption {
-                subject: subject.as_str(),
-                reason: reason.as_str(),
-                caller: None,
-                min: 1,
-                max: None,
-            })
-            .collect();
-        assert!(assert_quiet_twins_except(&coordinator, "t", &exemptions).is_err());
         Ok(())
     }
 
-    /// A caller-pinned row is never excused, even when its subject is
-    /// ambient-listed: production files these aggregates caller-less,
-    /// so a pinned one is not the ambient shape and must stand. The
-    /// typed non-member refusal keeps the evidence check passing, so
-    /// only the caller skip can fail this test. Red before (caller
-    /// skip dropped), green after.
+    /// A caller-pinned row never enters the observed exemption set,
+    /// even when its subject is ambient-listed: production files
+    /// these aggregates caller-less, so a pinned one is not the
+    /// ambient shape. The twin excuses the pinned row through the
+    /// spec base instead, so the gate passes and the token's empty
+    /// exemption list proves the observed path skipped it.
     #[test]
-    fn caller_pinned_ambient_subject_row_is_never_excused() -> anyhow::Result<()> {
+    fn caller_pinned_ambient_subject_row_skipped_from_observed() -> anyhow::Result<()> {
         use crate::discovery::caller_registry::{CallerId, RegistryGap};
         use crate::discovery::sweep_attribution::AttributionLoss;
         let mut coordinator = system_joint_coordinator(&[])?;
@@ -9785,30 +9874,37 @@ mod joint_ledger_parse_tests {
         coordinator.record_join_refusal_for_test(CallerId(99), AttributionLoss::ExecChanged);
         coordinator.registry_mut().publish();
         // The plant names an unknown caller (pid 0), ambient against
-        // the hand-held members, so only the caller skip is exercised.
-        let members = [
-            ControlledMember {
-                pid: 1001,
-                start_time: Some(7001),
-            },
-            ControlledMember {
-                pid: 1002,
-                start_time: Some(7002),
-            },
-        ];
-        let observed = checked_callerless_gap_exemptions(
-            &coordinator,
-            CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &members,
-            &[],
-        )?;
+        // the hand-held members; the pinned row is excused through
+        // the base, so the token proves the observed path skipped it.
+        let spec = QuietGateSpec {
+            tag: "t",
+            base: vec![QuietExemption {
+                subject: "caller generation join refused",
+                reason,
+                caller: Some(CallerId(7)),
+                min: 1,
+                max: None,
+            }],
+            members: vec![
+                ControlledMember {
+                    pid: 1001,
+                    start_time: Some(7001),
+                },
+                ControlledMember {
+                    pid: 1002,
+                    start_time: Some(7002),
+                },
+            ],
+            declared: Vec::new(),
+            stopped: Vec::new(),
+            shed: Vec::new(),
+        };
+        let passed = joint_quiet_gate::assert(&coordinator, &spec)?;
         assert_eq!(
-            observed,
+            passed.exemptions,
             Vec::<(String, String)>::new(),
-            "the helper excuses no caller-pinned row"
+            "the observed path excuses no caller-pinned row"
         );
-        let exemptions: Vec<QuietExemption> = Vec::new();
-        assert!(assert_quiet_twins_except(&coordinator, "t", &exemptions).is_err());
         Ok(())
     }
 
@@ -9842,19 +9938,23 @@ mod joint_ledger_parse_tests {
         let member = controlled_member(&coordinator, pid)?;
         coordinator.record_join_refusal_for_test(caller, AttributionLoss::GenerationChanged);
         coordinator.registry_mut().publish();
-        let refused = checked_callerless_gap_exemptions(
-            &coordinator,
-            CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &[member],
-            &[],
-        );
+        let spec = QuietGateSpec {
+            tag: "t",
+            base: Vec::new(),
+            members: vec![member],
+            declared: Vec::new(),
+            stopped: Vec::new(),
+            shed: Vec::new(),
+        };
+        let error = joint_quiet_gate::assert(&coordinator, &spec)
+            .expect_err("a member refusal in the aggregate fails the q2 check");
         assert_eq!(
-            refused,
-            Err(QuietGateRefusal::MemberJoinRefusal {
+            error.downcast_ref::<QuietGateRefusal>(),
+            Some(&QuietGateRefusal::MemberJoinRefusal {
                 pid,
                 loss: AttributionLoss::GenerationChanged,
             }),
-            "a member refusal in the aggregate fails the q2 check"
+            "the q2 check fails with the typed member refusal"
         );
         Ok(())
     }
@@ -9889,19 +9989,23 @@ mod joint_ledger_parse_tests {
         coordinator.record_join_refusal_for_test(CallerId(99), AttributionLoss::ExecChanged);
         coordinator.record_join_refusal_for_test(caller, AttributionLoss::ConfirmUnreadable);
         coordinator.registry_mut().publish();
-        let refused = checked_callerless_gap_exemptions(
-            &coordinator,
-            CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &[member],
-            &[],
-        );
+        let spec = QuietGateSpec {
+            tag: "t",
+            base: Vec::new(),
+            members: vec![member],
+            declared: Vec::new(),
+            stopped: Vec::new(),
+            shed: Vec::new(),
+        };
+        let error = joint_quiet_gate::assert(&coordinator, &spec)
+            .expect_err("a member refusal among ambient refusals fails the qb check");
         assert_eq!(
-            refused,
-            Err(QuietGateRefusal::MemberJoinRefusal {
+            error.downcast_ref::<QuietGateRefusal>(),
+            Some(&QuietGateRefusal::MemberJoinRefusal {
                 pid,
                 loss: AttributionLoss::ConfirmUnreadable,
             }),
-            "a member refusal among ambient refusals fails the qb check"
+            "the qb check fails with the typed member refusal"
         );
         Ok(())
     }
@@ -9932,22 +10036,24 @@ mod joint_ledger_parse_tests {
             .adapter_mut()
             .admit(pid, ImageAuthority::ScanPinned, 100)?;
         let member = controlled_member(&coordinator, pid)?;
-        let declared = [DeclaredLoss {
-            member,
-            loss: AttributionLoss::ExecChanged,
-            incarnations: vec![caller],
-        }];
+        let spec = QuietGateSpec {
+            tag: "t",
+            base: Vec::new(),
+            members: vec![member],
+            declared: vec![DeclaredLoss {
+                member,
+                loss: AttributionLoss::ExecChanged,
+                incarnations: vec![caller],
+            }],
+            stopped: Vec::new(),
+            shed: Vec::new(),
+        };
         coordinator.record_join_refusal_for_test(CallerId(99), AttributionLoss::ExecChanged);
         coordinator.record_join_refusal_for_test(caller, AttributionLoss::ExecChanged);
         coordinator.registry_mut().publish();
-        let observed = checked_callerless_gap_exemptions(
-            &coordinator,
-            CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &[member],
-            &declared,
-        )?;
+        let passed = joint_quiet_gate::assert(&coordinator, &spec)?;
         assert_eq!(
-            observed,
+            passed.exemptions,
             [(
                 "caller generation join refused".to_string(),
                 reason.to_string()
@@ -9991,27 +10097,30 @@ mod joint_ledger_parse_tests {
             .adapter_mut()
             .admit(pid, ImageAuthority::ScanPinned, 300)?;
         let member = controlled_member(&coordinator, pid)?;
-        let declared = [DeclaredLoss {
-            member,
-            loss: AttributionLoss::ExecChanged,
-            incarnations: vec![first],
-        }];
+        let spec = QuietGateSpec {
+            tag: "t",
+            base: Vec::new(),
+            members: vec![member],
+            declared: vec![DeclaredLoss {
+                member,
+                loss: AttributionLoss::ExecChanged,
+                incarnations: vec![first],
+            }],
+            stopped: Vec::new(),
+            shed: Vec::new(),
+        };
         coordinator.record_join_refusal_for_test(first, AttributionLoss::ExecChanged);
         coordinator.record_join_refusal_for_test(second, AttributionLoss::GenerationChanged);
         coordinator.registry_mut().publish();
-        let refused = checked_callerless_gap_exemptions(
-            &coordinator,
-            CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &[member],
-            &declared,
-        );
+        let error = joint_quiet_gate::assert(&coordinator, &spec)
+            .expect_err("an undeclared member refusal fails the q3 check");
         assert_eq!(
-            refused,
-            Err(QuietGateRefusal::MemberJoinRefusal {
+            error.downcast_ref::<QuietGateRefusal>(),
+            Some(&QuietGateRefusal::MemberJoinRefusal {
                 pid,
                 loss: AttributionLoss::GenerationChanged,
             }),
-            "an undeclared member refusal fails the q3 check"
+            "the q3 check fails with the typed member refusal"
         );
         let mut coordinator = system_joint_coordinator(&[])?;
         coordinator.registry_mut().record_gap(RegistryGap {
@@ -10029,26 +10138,29 @@ mod joint_ledger_parse_tests {
             .adapter_mut()
             .admit(pid, ImageAuthority::ScanPinned, 100)?;
         let member = controlled_member(&coordinator, pid)?;
-        let declared = [DeclaredLoss {
-            member,
-            loss: AttributionLoss::ExecChanged,
-            incarnations: vec![caller],
-        }];
+        let spec = QuietGateSpec {
+            tag: "t",
+            base: Vec::new(),
+            members: vec![member],
+            declared: vec![DeclaredLoss {
+                member,
+                loss: AttributionLoss::ExecChanged,
+                incarnations: vec![caller],
+            }],
+            stopped: Vec::new(),
+            shed: Vec::new(),
+        };
         coordinator.record_join_refusal_for_test(caller, AttributionLoss::GenerationChanged);
         coordinator.registry_mut().publish();
-        let refused = checked_callerless_gap_exemptions(
-            &coordinator,
-            CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &[member],
-            &declared,
-        );
+        let error = joint_quiet_gate::assert(&coordinator, &spec)
+            .expect_err("a member refusing with an undeclared loss fails the q3 check");
         assert_eq!(
-            refused,
-            Err(QuietGateRefusal::MemberJoinRefusal {
+            error.downcast_ref::<QuietGateRefusal>(),
+            Some(&QuietGateRefusal::MemberJoinRefusal {
                 pid,
                 loss: AttributionLoss::GenerationChanged,
             }),
-            "a member refusing with an undeclared loss fails the q3 check"
+            "the q3 check fails with the typed member refusal"
         );
         Ok(())
     }
@@ -10097,19 +10209,23 @@ mod joint_ledger_parse_tests {
         let member = controlled_member(&coordinator, pid)?;
         coordinator.record_join_refusal_for_test(first, AttributionLoss::ExecChanged);
         coordinator.registry_mut().publish();
-        let refused = checked_callerless_gap_exemptions(
-            &coordinator,
-            CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &[member],
-            &[],
-        );
+        let spec = QuietGateSpec {
+            tag: "t",
+            base: Vec::new(),
+            members: vec![member],
+            declared: Vec::new(),
+            stopped: Vec::new(),
+            shed: Vec::new(),
+        };
+        let error = joint_quiet_gate::assert(&coordinator, &spec)
+            .expect_err("a refusal against the retired incarnation fails the gate");
         assert_eq!(
-            refused,
-            Err(QuietGateRefusal::MemberJoinRefusal {
+            error.downcast_ref::<QuietGateRefusal>(),
+            Some(&QuietGateRefusal::MemberJoinRefusal {
                 pid,
                 loss: AttributionLoss::ExecChanged,
             }),
-            "a refusal against the retired incarnation fails the gate"
+            "the gate fails with the typed member refusal"
         );
         Ok(())
     }
@@ -10374,20 +10490,88 @@ mod joint_ledger_parse_tests {
             units: None,
         });
         coordinator.registry_mut().publish();
-        let members = [ControlledMember {
-            pid: 1001,
-            start_time: Some(7001),
-        }];
-        let refused = checked_callerless_gap_exemptions(
-            &coordinator,
-            CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            &members,
-            &[],
-        );
+        let spec = QuietGateSpec {
+            tag: "t",
+            base: Vec::new(),
+            members: vec![ControlledMember {
+                pid: 1001,
+                start_time: Some(7001),
+            }],
+            declared: Vec::new(),
+            stopped: Vec::new(),
+            shed: Vec::new(),
+        };
+        let error = joint_quiet_gate::assert(&coordinator, &spec)
+            .expect_err("a row without typed evidence fails fail-closed");
         assert_eq!(
-            refused,
-            Err(QuietGateRefusal::UntypedJoinRefusal),
-            "a row without typed evidence fails fail-closed"
+            error.downcast_ref::<QuietGateRefusal>(),
+            Some(&QuietGateRefusal::UntypedJoinRefusal),
+            "the gate fails with the typed untyped refusal"
+        );
+        Ok(())
+    }
+
+    /// N9: the adverse tail accepts only its planted member refusal.
+    /// The gate passes on a join row with ambient churn; then an
+    /// unexempted loss gap lands, so the tail's gate run fails at the
+    /// quiet stage for another reason while the tail's own plant is
+    /// ambient too. The tail must fail (not mistake any error for its
+    /// plant): a tail that accepts any `Err` returns `Ok` here.
+    #[test]
+    fn adverse_tail_rejects_non_member_gate_failure() -> anyhow::Result<()> {
+        use crate::discovery::caller_registry::{CallerId, RegistryGap};
+        use crate::discovery::sweep_attribution::AttributionLoss;
+        let mut coordinator = system_joint_coordinator(&[])?;
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "caller generation join refused".into(),
+            reason: "members whose collected generation is not the admitted caller incarnation \
+                 were not projected (their edges read uncertain): 1 exec_changed"
+                .into(),
+            budget: None,
+            units: None,
+        });
+        coordinator.record_join_refusal_for_test(CallerId(99), AttributionLoss::ExecChanged);
+        coordinator.registry_mut().publish();
+        // The plant names an unknown caller (pid 0), ambient against
+        // the hand-held member, so the normal gate passes.
+        let spec = QuietGateSpec {
+            tag: "t",
+            base: Vec::new(),
+            members: vec![ControlledMember {
+                pid: 1001,
+                start_time: Some(7001),
+            }],
+            declared: Vec::new(),
+            stopped: Vec::new(),
+            shed: Vec::new(),
+        };
+        let passed = joint_quiet_gate::assert(&coordinator, &spec)?;
+        // An unexempted loss gap lands after the pass: the tail's
+        // gate run fails at the quiet stage, and the tail's own
+        // plant (unknown caller) is ambient too.
+        coordinator.registry_mut().record_gap(RegistryGap {
+            caller: None,
+            module: None,
+            pid: None,
+            subject: "n9 unexempted loss".into(),
+            reason: "probe".into(),
+            budget: None,
+            units: None,
+        });
+        coordinator.registry_mut().publish();
+        let tail = joint_quiet_gate::adverse_tail(
+            &mut coordinator,
+            &spec,
+            passed,
+            CallerId(99),
+            AttributionLoss::ExecChanged,
+        );
+        assert!(
+            tail.is_err(),
+            "the tail rejects a gate failure that is not its planted member refusal"
         );
         Ok(())
     }
@@ -11609,7 +11793,7 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     // the totals. Timing admission/receipt refusals are tolerated;
     // E-post's named miss gaps, printed at q2, stay exempt so the miss
     // path passes disclosed.
-    let mut exemptions = vec![
+    let mut base = vec![
         QuietExemption {
             subject: "semantic input refused",
             reason: "slot",
@@ -11708,7 +11892,7 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
         }
     }
     for (subject, reason) in &e_miss_gaps {
-        exemptions.push(QuietExemption {
+        base.push(QuietExemption {
             subject: subject.as_str(),
             reason: reason.as_str(),
             caller: Some(caller_e),
@@ -11727,8 +11911,8 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     // E spawns mode "exec": its ExecChanged join refusal is the
     // scenario's declared loss, excused by exact (member, loss,
     // incarnations) match. Any other member refusal fails: the
-    // aggregate excuses ambient churn only. F1 wiring: the gate and
-    // its declared/adverse tails below share these bindings, so the
+    // aggregate excuses ambient churn only. The fused gate (I14)
+    // below shares one spec with the declared/adverse tails, so the
     // member list has one source, not three literals that can rot
     // apart.
     use crate::discovery::caller_registry::CallerId;
@@ -11737,7 +11921,6 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     let member_e = controlled_member(&coordinator, process_e.pid())?;
     let member_c = controlled_member(&coordinator, process_c.pid())?;
     let member_h = controlled_member(&coordinator, process_h.pid())?;
-    let q3_members: &[ControlledMember] = &[member_s, member_e, member_c, member_h];
     // E execs exactly once: pre- and post-exec incarnations are both
     // legitimate refusal sides, since a stale scan can refuse against
     // either. A third incarnation, or any other loss kind, fails.
@@ -11751,26 +11934,11 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
         e_incarnations.len() == 2,
         "E has exactly pre- and post-exec incarnations"
     );
-    let q3_declared: &[DeclaredLoss] = &[DeclaredLoss {
+    let declared = vec![DeclaredLoss {
         member: member_e,
         loss: AttributionLoss::ExecChanged,
         incarnations: e_incarnations,
     }];
-    let unrouted = checked_callerless_gap_exemptions(
-        &coordinator,
-        CALLERLESS_AMBIENT_GAP_SUBJECTS,
-        q3_members,
-        q3_declared,
-    )?;
-    for (subject, reason) in &unrouted {
-        exemptions.push(QuietExemption {
-            subject: subject.as_str(),
-            reason: reason.as_str(),
-            caller: None,
-            min: 1,
-            max: None,
-        });
-    }
     // Fault-world shed edges: when a fault era moved and the q2 equation
     // balanced over disclosed fault-era shed, a lossy owner edge carries
     // exactly the shed disclosure (not a stop): excuse it under the
@@ -11813,7 +11981,15 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
         "JOINT_R16 r16b-q3 fault_shed={fault_shed} shed_edges={}",
         shed_edges.len()
     );
-    assert_quiet_twins_except_stopped(&coordinator, "r16b-q3", &exemptions, &[], &shed_edges)?;
+    let spec = joint_quiet_gate::QuietGateSpec {
+        tag: "r16b-q3",
+        base,
+        members: vec![member_s, member_e, member_c, member_h],
+        declared,
+        stopped: Vec::new(),
+        shed: shed_edges,
+    };
+    let passed = joint_quiet_gate::assert(&coordinator, &spec)?;
     eprintln!(
         "JOINT_R16 r16b-q3 polls={q3_polls} revision={revision} feeds={} receipts={} \
          unknown_key={unknown_before}->{unknown_after} s_refusals={s_refusals} \
@@ -11826,62 +12002,22 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     let mut driver = joint_finish_driver(&mut coordinator, lane);
     let _completion = finish_stop_take_mint(&mut driver, "r16b-stop")?;
     drop(driver);
-    // F1 declared tail: the scenario's declared pair excuses exactly
-    // itself at this gate's live check. Runs before the adverse plant
-    // below (that refusal would fail this check too).
-    {
-        use crate::discovery::caller_registry::RegistryGap;
-        coordinator.registry_mut().record_gap(RegistryGap {
-            caller: None,
-            module: None,
-            pid: None,
-            subject: "caller generation join refused".into(),
-            reason: "declared tail plant: the declared pair passes the gate".into(),
-            budget: None,
-            units: None,
-        });
-        coordinator.record_join_refusal_for_test(caller_e, AttributionLoss::ExecChanged);
-        coordinator.registry_mut().publish();
-        let observed = checked_callerless_gap_exemptions(
-            &coordinator,
-            CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            q3_members,
-            q3_declared,
-        );
-        assert!(
-            observed.is_ok(),
-            "the declared pair passes the r16b-q3 live check"
-        );
-    }
+    // J8 declared tail: the scenario's declared losses pass the
+    // member check on every declared incarnation. Runs before the
+    // adverse plant below (that refusal would fail this check too)
+    // and borrows the token the adverse tail then consumes.
+    joint_quiet_gate::declared_tail(&mut coordinator, &spec, &passed)?;
     eprintln!("declared tail r16b-q3 ok");
-    // F1 adverse tail: an undeclared member refusal fails this gate's
-    // live check (the site's wiring, not the helper in isolation).
-    // Runs after the stop checks, so only this site's wiring can fail
-    // it.
-    {
-        use crate::discovery::caller_registry::RegistryGap;
-        coordinator.registry_mut().record_gap(RegistryGap {
-            caller: None,
-            module: None,
-            pid: None,
-            subject: "caller generation join refused".into(),
-            reason: "adverse tail plant: a member contribution must fail the gate".into(),
-            budget: None,
-            units: None,
-        });
-        coordinator.record_join_refusal_for_test(caller_s, AttributionLoss::GenerationChanged);
-        coordinator.registry_mut().publish();
-        let refused = checked_callerless_gap_exemptions(
-            &coordinator,
-            CALLERLESS_AMBIENT_GAP_SUBJECTS,
-            q3_members,
-            q3_declared,
-        );
-        assert!(
-            refused.is_err(),
-            "an undeclared member refusal fails the r16b-q3 live check"
-        );
-    }
+    // J8 adverse tail: the same spec, a planted undeclared member
+    // refusal, and the token the gate returned. Runs after the stop
+    // checks, so only this site's wiring can fail it.
+    joint_quiet_gate::adverse_tail(
+        &mut coordinator,
+        &spec,
+        passed,
+        caller_s,
+        AttributionLoss::GenerationChanged,
+    )?;
     eprintln!("adverse tail r16b-q3 ok");
     drop(process_e);
     drop(process_c);

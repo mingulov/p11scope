@@ -20,8 +20,8 @@ pub struct Verdict {
     pub ok: bool,
     pub universe: usize,
     pub cited: usize,
-    pub ported: usize,
-    pub mirror_rows: usize,
+    pub owned: usize,
+    pub expected_owned: usize,
     pub failures: Vec<(String, String)>,
 }
 
@@ -31,8 +31,8 @@ pub fn parse_machine(stdout: &str) -> Verdict {
     let mut ok: Option<bool> = None;
     let mut universe: Option<usize> = None;
     let mut cited: Option<usize> = None;
-    let mut ported: Option<usize> = None;
-    let mut mirror_rows: Option<usize> = None;
+    let mut owned: Option<usize> = None;
+    let mut expected_owned: Option<usize> = None;
     let mut failures = Vec::new();
     for line in stdout.lines() {
         let Some(body) = line.strip_prefix("@@@") else {
@@ -59,8 +59,8 @@ pub fn parse_machine(stdout: &str) -> Verdict {
             }
             "universe" => once(&mut universe, value),
             "cited" => once(&mut cited, value),
-            "ported" => once(&mut ported, value),
-            "mirror_rows" => once(&mut mirror_rows, value),
+            "owned" => once(&mut owned, value),
+            "expected_owned" => once(&mut expected_owned, value),
             "failure" => {
                 let (code, _) = value
                     .split_once(' ')
@@ -78,8 +78,8 @@ pub fn parse_machine(stdout: &str) -> Verdict {
         ok: ok.expect("machine block has a verdict"),
         universe: universe.expect("machine block has universe"),
         cited: cited.expect("machine block has cited"),
-        ported: ported.expect("machine block has ported"),
-        mirror_rows: mirror_rows.expect("machine block has mirror_rows"),
+        owned: owned.expect("machine block has owned"),
+        expected_owned: expected_owned.expect("machine block has expected_owned"),
         failures,
     }
 }
@@ -92,13 +92,13 @@ mod tests {
     #[test]
     fn parses_a_full_block() {
         let verdict = parse_machine(
-            "prose\n@@@verdict: fail\n@@@universe: 3\n@@@cited: 2\n@@@ported: 1\n@@@mirror_rows: 1\n@@@failure: hit-unrowed hit a:1 has no caller row\ntrailing\n",
+            "prose\n@@@verdict: fail\n@@@universe: 3\n@@@cited: 2\n@@@owned: 1\n@@@expected_owned: 1\n@@@failure: hit-unrowed hit a:1 has no caller row\ntrailing\n",
         );
         assert!(!verdict.ok);
         assert_eq!(verdict.universe, 3);
         assert_eq!(verdict.cited, 2);
-        assert_eq!(verdict.ported, 1);
-        assert_eq!(verdict.mirror_rows, 1);
+        assert_eq!(verdict.owned, 1);
+        assert_eq!(verdict.expected_owned, 1);
         assert_eq!(verdict.failures.len(), 1);
         assert_eq!(verdict.failures[0].0, "hit-unrowed");
     }
@@ -107,7 +107,7 @@ mod tests {
     #[should_panic(expected = "duplicate machine key")]
     fn duplicate_key_panics() {
         parse_machine(
-            "@@@verdict: ok\n@@@universe: 1\n@@@universe: 1\n@@@cited: 1\n@@@ported: 1\n@@@mirror_rows: 1\n",
+            "@@@verdict: ok\n@@@universe: 1\n@@@universe: 1\n@@@cited: 1\n@@@owned: 1\n@@@expected_owned: 1\n",
         );
     }
 
@@ -115,7 +115,7 @@ mod tests {
     #[should_panic(expected = "duplicate machine key")]
     fn duplicate_verdict_panics() {
         parse_machine(
-            "@@@verdict: ok\n@@@verdict: ok\n@@@universe: 1\n@@@cited: 1\n@@@ported: 1\n@@@mirror_rows: 1\n",
+            "@@@verdict: ok\n@@@verdict: ok\n@@@universe: 1\n@@@cited: 1\n@@@owned: 1\n@@@expected_owned: 1\n",
         );
     }
 
@@ -123,7 +123,7 @@ mod tests {
     #[should_panic(expected = "bad machine verdict")]
     fn bad_verdict_value_panics() {
         parse_machine(
-            "@@@verdict: maybe\n@@@universe: 1\n@@@cited: 1\n@@@ported: 1\n@@@mirror_rows: 1\n",
+            "@@@verdict: maybe\n@@@universe: 1\n@@@cited: 1\n@@@owned: 1\n@@@expected_owned: 1\n",
         );
     }
 
@@ -131,7 +131,7 @@ mod tests {
     #[should_panic(expected = "unknown machine key")]
     fn unknown_key_panics() {
         parse_machine(
-            "@@@verdict: ok\n@@@universe: 1\n@@@cited: 1\n@@@ported: 1\n@@@mirror_rows: 1\n@@@bogus: 1\n",
+            "@@@verdict: ok\n@@@universe: 1\n@@@cited: 1\n@@@owned: 1\n@@@expected_owned: 1\n@@@bogus: 1\n",
         );
     }
 
@@ -139,45 +139,45 @@ mod tests {
     #[should_panic(expected = "bad machine count")]
     fn bad_count_panics() {
         parse_machine(
-            "@@@verdict: ok\n@@@universe: many\n@@@cited: 1\n@@@ported: 1\n@@@mirror_rows: 1\n",
+            "@@@verdict: ok\n@@@universe: many\n@@@cited: 1\n@@@owned: 1\n@@@expected_owned: 1\n",
         );
     }
 
     #[test]
     #[should_panic(expected = "machine block has a verdict")]
     fn missing_verdict_panics() {
-        parse_machine("@@@universe: 1\n@@@cited: 1\n@@@ported: 1\n@@@mirror_rows: 1\n");
+        parse_machine("@@@universe: 1\n@@@cited: 1\n@@@owned: 1\n@@@expected_owned: 1\n");
     }
 
     #[test]
     #[should_panic(expected = "machine block has universe")]
     fn missing_universe_panics() {
-        parse_machine("@@@verdict: ok\n@@@cited: 1\n@@@ported: 1\n@@@mirror_rows: 1\n");
+        parse_machine("@@@verdict: ok\n@@@cited: 1\n@@@owned: 1\n@@@expected_owned: 1\n");
     }
 
     #[test]
     #[should_panic(expected = "machine block has cited")]
     fn missing_cited_panics() {
-        parse_machine("@@@verdict: ok\n@@@universe: 1\n@@@ported: 1\n@@@mirror_rows: 1\n");
+        parse_machine("@@@verdict: ok\n@@@universe: 1\n@@@owned: 1\n@@@expected_owned: 1\n");
     }
 
     #[test]
-    #[should_panic(expected = "machine block has ported")]
-    fn missing_ported_panics() {
-        parse_machine("@@@verdict: ok\n@@@universe: 1\n@@@cited: 1\n@@@mirror_rows: 1\n");
+    #[should_panic(expected = "machine block has owned")]
+    fn missing_owned_panics() {
+        parse_machine("@@@verdict: ok\n@@@universe: 1\n@@@cited: 1\n@@@expected_owned: 1\n");
     }
 
     #[test]
-    #[should_panic(expected = "machine block has mirror_rows")]
-    fn missing_mirror_rows_panics() {
-        parse_machine("@@@verdict: ok\n@@@universe: 1\n@@@cited: 1\n@@@ported: 1\n");
+    #[should_panic(expected = "machine block has expected_owned")]
+    fn missing_expected_owned_panics() {
+        parse_machine("@@@verdict: ok\n@@@universe: 1\n@@@cited: 1\n@@@owned: 1\n");
     }
 
     #[test]
     #[should_panic(expected = "machine failure without code")]
     fn codeless_failure_panics() {
         parse_machine(
-            "@@@verdict: fail\n@@@universe: 1\n@@@cited: 1\n@@@ported: 1\n@@@mirror_rows: 1\n@@@failure: oops\n",
+            "@@@verdict: fail\n@@@universe: 1\n@@@cited: 1\n@@@owned: 1\n@@@expected_owned: 1\n@@@failure: oops\n",
         );
     }
 
@@ -185,7 +185,7 @@ mod tests {
     #[should_panic(expected = "bad failure code")]
     fn bad_failure_code_panics() {
         parse_machine(
-            "@@@verdict: fail\n@@@universe: 1\n@@@cited: 1\n@@@ported: 1\n@@@mirror_rows: 1\n@@@failure: BAD details here\n",
+            "@@@verdict: fail\n@@@universe: 1\n@@@cited: 1\n@@@owned: 1\n@@@expected_owned: 1\n@@@failure: BAD details here\n",
         );
     }
 
@@ -193,7 +193,7 @@ mod tests {
     #[should_panic(expected = "machine line without key")]
     fn keyless_machine_line_panics() {
         parse_machine(
-            "@@@verdict: ok\n@@@universe: 1\n@@@cited: 1\n@@@ported: 1\n@@@mirror_rows: 1\n@@@garbage-no-colon\n",
+            "@@@verdict: ok\n@@@universe: 1\n@@@cited: 1\n@@@owned: 1\n@@@expected_owned: 1\n@@@garbage-no-colon\n",
         );
     }
 }

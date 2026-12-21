@@ -53,7 +53,10 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
 fn measure(root: &Path) -> Vec<Measured> {
     let mut paths = Vec::new();
     for dir in SCOPE_DIRS {
-        collect(root, &root.join(dir), &mut paths);
+        // A scope directory may disappear when its crate is merged away.
+        if root.join(dir).is_dir() {
+            collect(root, &root.join(dir), &mut paths);
+        }
     }
     for file in SCOPE_FILES {
         paths.push(root.join(file));

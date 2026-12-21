@@ -14,8 +14,7 @@
 //! coverage `rest` partition. The fix swaps each site's `.env_clear()`
 //! for `.env_clear_keep_coverage()`, which clears identically and passes
 //! the variable through the scrub (a no-op outside coverage runs); this
-//! test pins every site. The swap keeps pinned files at their base size
-//! (`architecture/size-ratchet.toml` forbids growth past the base).
+//! test pins every site.
 //!
 //! The scan covers every Rust source under the workspace root except the
 //! build outputs (`target/`, `third-party/src/`), the version-control dir

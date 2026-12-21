@@ -352,7 +352,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/attach/multi_host.rs:197` | crate::caps::setcap_command(binary) | cap-setcap,caps-path | prod | STAYS (multi-host refusals; the `read_effective` input is SERVED per §5) |
 | `src/attach/multi_host.rs:215` | let effective = crate::caps::read_effective().unwrap_or(0); | cap-read-eff,caps-path | prod | SERVED (path swap) |
 | `src/attach/multi_host.rs:223` | &crate::caps::current_binary(), | cap-current-bin,caps-path | prod | STAYS (multi-host refusals; the `read_effective` input is SERVED per §5) |
-| `src/attach/multi_host.rs:224` | crate::userns::in_init_user_ns() | userns-init,userns-path | prod | SERVED (live shared verdict through the app singleton)|
+| `src/attach/multi_host.rs:224` | crate::userns::in_init_user_ns() | userns-init,userns-path | prod | SERVED (live shared verdict through the app singleton) |
 | `src/attach/multi_host.rs:366` | libc::EMFILE, | fd-emfile | test |  |
 | `src/attach/multi_host.rs:514` | let full = caps::minimal_live_mask(); | cap-minimal-mask,caps-path | test |  |
 | `src/attach/multi_host.rs:516` | let recipe = caps::setcap_command(binary); | cap-setcap,caps-path | test |  |
@@ -487,7 +487,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/caps.rs:213` | let Some(effective) = read_effective() else { | cap-read-eff | prod | STAYS (app glue) |
 | `src/caps.rs:217` | for cap in missing_in(effective, bits) { | cap-missing-in | prod | STAYS (app glue) |
 | `src/caps.rs:219` | if NOTED.fetch_or(bit, Ordering::Relaxed) & bit == 0 { | cap-noted | prod | STAYS (app glue) |
-| `src/caps.rs:225` | lacking_note(&newly, &current_binary(), crate::userns::in_init_user_ns()) | cap-current-bin,cap-lacking-note,userns-init,userns-path | prod | SERVED (live shared verdict through the app singleton)|
+| `src/caps.rs:225` | lacking_note(&newly, &current_binary(), crate::userns::in_init_user_ns()) | cap-current-bin,cap-lacking-note,userns-init,userns-path | prod | SERVED (live shared verdict through the app singleton) |
 | `src/caps.rs:248` | pub(crate) fn post_setup_keep( | cap-post-keep | prod | STAYS (profile) |
 | `src/caps.rs:258` | (1u64 << CAP_BPF_BIT) \| (1u64 << CAP_PERFMON_BIT) \| (1u64 << CAP_CHECKPOINT_RESTORE_BIT); | cap-bit | prod | STAYS (profile) |
 | `src/caps.rs:260` | effective & !(1u64 << CAP_SYS_ADMIN_BIT) | cap-bit | prod | STAYS (profile) |
@@ -1711,70 +1711,64 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/process_access.rs:35` | pub(crate) const FIX: &str = "re-run with `--security-opt apparmor=unconfined`; for the hardened option load deploy/apparmor-p11scope with `apparmor_parser -r deploy/apparmor-p11scope` and re-run with `--security-opt apparmor=p11scope-observer` (which cannot read snap-confined apps)"; | label-fix | prod | STAYS (policy + text) |
 | `src/process_access.rs:40` | pub(crate) struct AccessSample { | label-sample-type | prod | STAYS (with their policy) |
 | `src/process_access.rs:47` | pub(crate) struct AccessBlock { | label-block-type | prod | STAYS (with their policy) |
-| `src/process_access.rs:57` | pub(crate) fn parse_label(text: &str) -> Option<String> { | label-parse | prod | PORTED (`label::parse_label`) |
-| `src/process_access.rs:68` | pub(crate) fn is_unconfined(label: &str) -> bool { | label-unconfined | prod | PORTED (`label::is_unconfined`) |
-| `src/process_access.rs:74` | pub(crate) fn own_label() -> Option<String> { | label-own | prod | PORTED (`label::own_label`) |
-| `src/process_access.rs:75` | let text = std::fs::read_to_string("/proc/self/attr/apparmor/current") | label-attr | prod | PORTED (`label::own_label`) |
-| `src/process_access.rs:76` | .or_else(\|_\| std::fs::read_to_string("/proc/self/attr/current")) | label-attr | prod | PORTED (`label::own_label`) |
-| `src/process_access.rs:78` | parse_label(&text) | label-parse | prod | PORTED (`label::own_label`) |
-| `src/process_access.rs:83` | pub(crate) fn ptrace_held() -> bool { | label-fns-def | prod | STAYS (3-line glue; re-points to the crate read at switch-over) |
-| `src/process_access.rs:84` | crate::caps::read_effective() | cap-read-eff,caps-path | prod | STAYS (3-line glue; re-points to the crate read at switch-over) |
-| `src/process_access.rs:85` | .is_some_and(\|mask\| mask & (1u64 << crate::caps::CAP_SYS_PTRACE_BIT) != 0) | cap-bit,caps-path | prod | STAYS (3-line glue; re-points to the crate read at switch-over) |
-| `src/process_access.rs:92` | pub(crate) fn sample<M, R>(candidates: &[u32], has_maps: &M, open_mem: &R) -> AccessSample | label-fns-def,label-sample-type | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:100` | let step = (candidates.len() / SAMPLE_CANDIDATES).max(1); | label-cand-n | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:101` | for &pid in candidates.iter().step_by(step).take(SAMPLE_CANDIDATES) { | label-cand-n | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:102` | if attempted >= SAMPLE_ATTEMPTS { | label-sample-n | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:116` | AccessSample { attempted, denied } | label-sample-type | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:122` | pub(crate) fn assess( | label-fns-def | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:124` | sample: &AccessSample, | label-sample-type | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:126` | ) -> Option<AccessBlock> { | label-block-type | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:128` | if is_unconfined(label) \|\| !ptrace_held { | label-unconfined | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:131` | if sample.attempted < MIN_ATTEMPTED { | label-min | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:138` | Some(AccessBlock { | label-block-type | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:149` | fn live_has_maps(pid: u32) -> bool { | label-fns-def | prod | STAYS (sampling helper) |
-| `src/process_access.rs:162` | fn live_open_mem(pid: u32) -> std::io::Result<()> { | label-fns-def | prod | STAYS (sampling helper) |
-| `src/process_access.rs:168` | pub(crate) fn detect(candidates: &[u32]) -> Option<AccessBlock> { | label-block-type,label-fns-def | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:169` | let label = own_label(); | label-own | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:171` | Some(label) if !is_unconfined(label) => {} | label-unconfined | prod | STAYS (confinement diagnosis policy) |
-| `src/process_access.rs:185` | pub(crate) fn warn_once(block: &AccessBlock) -> bool { | label-block-type,label-fns-def | prod | STAYS (process flag + message text) |
-| `src/process_access.rs:195` | pub(crate) fn stderr_line(block: &AccessBlock) -> String { | label-block-type,label-fns-def | prod | STAYS (message text) |
-| `src/process_access.rs:197` | "p11scope: AppArmor label `{}` blocks reading other processes although CAP_SYS_PTRACE is held ({} of {} sampled processes unreadable); discovery will see almost nothing - {FIX}", | label-fix | prod | STAYS (message text) |
-| `src/process_access.rs:204` | pub(crate) fn gap_reason(block: &AccessBlock, unreadable_selected: Option<usize>) -> String { | label-block-type,label-fns-def | prod | STAYS (message text) |
-| `src/process_access.rs:214` | reason.push_str(&format!("); discovery sees almost nothing - {FIX}")); | label-fix | prod | STAYS (message text) |
-| `src/process_access.rs:220` | pub(crate) fn check_row( | label-fns-def | prod | STAYS (doctor vocabulary) |
-| `src/process_access.rs:222` | sample: &AccessSample, | label-sample-type | prod | STAYS (doctor vocabulary) |
-| `src/process_access.rs:236` | "AppArmor label `{}` blocks reading other processes although CAP_SYS_PTRACE is held ({} of {} sampled processes unreadable) - {FIX}", | label-fix | prod | STAYS (doctor vocabulary) |
-| `src/process_access.rs:239` | None if is_unconfined(label) => Status::Ok(format!( | label-unconfined | prod | STAYS (doctor vocabulary) |
-| `src/process_access.rs:252` | name: CHECK_NAME.to_string(), | label-check-name | prod | STAYS (doctor vocabulary) |
-| `src/process_access.rs:258` | pub(crate) fn probe_check() -> crate::doctor::Check { | label-fns-def | prod | STAYS (doctor vocabulary) |
-| `src/process_access.rs:259` | let empty = AccessSample { | label-sample-type | prod | STAYS (doctor vocabulary) |
-| `src/process_access.rs:263` | let Some(label) = own_label() else { | label-own | prod | STAYS (doctor vocabulary) |
-| `src/process_access.rs:290` | parse_label("docker-default (enforce)\\n"), | label-parse | test |  |
-| `src/process_access.rs:294` | parse_label("p11scope-observer (enforce)"), | label-parse | test |  |
-| `src/process_access.rs:297` | assert_eq!(parse_label("unconfined\\n"), Some("unconfined".to_string())); | label-parse | test |  |
-| `src/process_access.rs:302` | assert_eq!(parse_label(""), None); | label-parse | test |  |
-| `src/process_access.rs:303` | assert_eq!(parse_label("   \\n"), None); | label-parse | test |  |
-| `src/process_access.rs:306` | parse_label("unconfined_u:unconfined_r:unconfined_t:s0"), | label-parse | test |  |
-| `src/process_access.rs:313` | assert!(is_unconfined("unconfined")); | label-unconfined | test |  |
-| `src/process_access.rs:314` | assert!(!is_unconfined("docker-default")); | label-unconfined | test |  |
-| `src/process_access.rs:315` | assert!(!is_unconfined("unconfined-docker")); | label-unconfined | test |  |
-| `src/process_access.rs:320` | let sample = AccessSample { | label-sample-type | test |  |
-| `src/process_access.rs:331` | let blocked = AccessSample { | label-sample-type | test |  |
-| `src/process_access.rs:354` | let sample = AccessSample { attempted, denied }; | label-sample-type | test |  |
-| `src/process_access.rs:378` | AccessSample { | label-sample-type | test |  |
-| `src/process_access.rs:394` | AccessSample { | label-sample-type | test |  |
-| `src/process_access.rs:410` | assert_eq!(sample.attempted, SAMPLE_ATTEMPTS); | label-sample-n | test |  |
-| `src/process_access.rs:424` | assert_eq!(sample.attempted, SAMPLE_ATTEMPTS); | label-sample-n | test |  |
-| `src/process_access.rs:425` | assert_eq!(*probed.lock().unwrap(), SAMPLE_ATTEMPTS); | label-sample-n | test |  |
-| `src/process_access.rs:430` | let sample = AccessSample { | label-sample-type | test |  |
-| `src/process_access.rs:435` | assert_eq!(check.name, CHECK_NAME); | label-check-name | test |  |
-| `src/process_access.rs:451` | let readable = AccessSample { | label-sample-type | test |  |
-| `src/process_access.rs:459` | let blocked = AccessSample { | label-sample-type | test |  |
-| `src/process_access.rs:469` | &AccessSample { | label-sample-type | test |  |
-| `src/process_access.rs:480` | let block = AccessBlock { | label-block-type | test |  |
-| `src/process_access.rs:524` | unconfined_first(FIX, "FIX"); | label-fix | test |  |
-| `src/process_access.rs:525` | let sample = AccessSample { | label-sample-type | test |  |
-| `src/process_access.rs:534` | let block = AccessBlock { | label-block-type | test |  |
+| `src/process_access.rs:57` | pub(crate) fn ptrace_held() -> bool { | label-fns-def | prod | STAYS (3-line glue; re-points to the crate read at switch-over) |
+| `src/process_access.rs:58` | crate::caps::read_effective() | cap-read-eff,caps-path | prod | STAYS (3-line glue; re-points to the crate read at switch-over) |
+| `src/process_access.rs:59` | .is_some_and(\|mask\| mask & (1u64 << crate::caps::CAP_SYS_PTRACE_BIT) != 0) | cap-bit,caps-path | prod | STAYS (3-line glue; re-points to the crate read at switch-over) |
+| `src/process_access.rs:66` | pub(crate) fn sample<M, R>(candidates: &[u32], has_maps: &M, open_mem: &R) -> AccessSample | label-fns-def,label-sample-type | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:74` | let step = (candidates.len() / SAMPLE_CANDIDATES).max(1); | label-cand-n | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:75` | for &pid in candidates.iter().step_by(step).take(SAMPLE_CANDIDATES) { | label-cand-n | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:76` | if attempted >= SAMPLE_ATTEMPTS { | label-sample-n | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:90` | AccessSample { attempted, denied } | label-sample-type | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:96` | pub(crate) fn assess( | label-fns-def | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:98` | sample: &AccessSample, | label-sample-type | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:100` | ) -> Option<AccessBlock> { | label-block-type | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:102` | if is_unconfined(label) \|\| !ptrace_held { | label-unconfined | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:105` | if sample.attempted < MIN_ATTEMPTED { | label-min | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:112` | Some(AccessBlock { | label-block-type | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:123` | fn live_has_maps(pid: u32) -> bool { | label-fns-def | prod | STAYS (sampling helper) |
+| `src/process_access.rs:136` | fn live_open_mem(pid: u32) -> std::io::Result<()> { | label-fns-def | prod | STAYS (sampling helper) |
+| `src/process_access.rs:142` | pub(crate) fn detect(candidates: &[u32]) -> Option<AccessBlock> { | label-block-type,label-fns-def | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:143` | let label = own_label(); | label-own | prod |  |
+| `src/process_access.rs:145` | Some(label) if !is_unconfined(label) => {} | label-unconfined | prod |  |
+| `src/process_access.rs:159` | pub(crate) fn warn_once(block: &AccessBlock) -> bool { | label-block-type,label-fns-def | prod | STAYS (process flag + message text) |
+| `src/process_access.rs:169` | pub(crate) fn stderr_line(block: &AccessBlock) -> String { | label-block-type,label-fns-def | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:171` | "p11scope: AppArmor label `{}` blocks reading other processes although CAP_SYS_PTRACE is held ({} of {} sampled processes unreadable); discovery will see almost nothing - {FIX}", | label-fix | prod | STAYS (confinement diagnosis policy) |
+| `src/process_access.rs:178` | pub(crate) fn gap_reason(block: &AccessBlock, unreadable_selected: Option<usize>) -> String { | label-block-type,label-fns-def | prod | STAYS (message text) |
+| `src/process_access.rs:188` | reason.push_str(&format!("); discovery sees almost nothing - {FIX}")); | label-fix | prod | STAYS (message text) |
+| `src/process_access.rs:194` | pub(crate) fn check_row( | label-fns-def | prod | STAYS (doctor vocabulary) |
+| `src/process_access.rs:196` | sample: &AccessSample, | label-sample-type | prod | STAYS (doctor vocabulary) |
+| `src/process_access.rs:210` | "AppArmor label `{}` blocks reading other processes although CAP_SYS_PTRACE is held ({} of {} sampled processes unreadable) - {FIX}", | label-fix | prod | STAYS (doctor vocabulary) |
+| `src/process_access.rs:213` | None if is_unconfined(label) => Status::Ok(format!( | label-unconfined | prod | STAYS (doctor vocabulary) |
+| `src/process_access.rs:226` | name: CHECK_NAME.to_string(), | label-check-name | prod | STAYS (doctor vocabulary) |
+| `src/process_access.rs:232` | pub(crate) fn probe_check() -> crate::doctor::Check { | label-fns-def | prod | STAYS (doctor vocabulary) |
+| `src/process_access.rs:233` | let empty = AccessSample { | label-sample-type | prod | STAYS (doctor vocabulary) |
+| `src/process_access.rs:237` | let Some(label) = own_label() else { | label-own | prod | STAYS (doctor vocabulary) |
+| `src/process_access.rs:264` | parse_label("docker-default (enforce)\\n"), | label-parse | test |  |
+| `src/process_access.rs:268` | parse_label("p11scope-observer (enforce)"), | label-parse | test |  |
+| `src/process_access.rs:271` | assert_eq!(parse_label("unconfined\\n"), Some("unconfined".to_string())); | label-parse | test |  |
+| `src/process_access.rs:276` | assert_eq!(parse_label(""), None); | label-parse | test |  |
+| `src/process_access.rs:277` | assert_eq!(parse_label("   \\n"), None); | label-parse | test |  |
+| `src/process_access.rs:280` | parse_label("unconfined_u:unconfined_r:unconfined_t:s0"), | label-parse | test |  |
+| `src/process_access.rs:287` | assert!(is_unconfined("unconfined")); | label-unconfined | test |  |
+| `src/process_access.rs:288` | assert!(!is_unconfined("docker-default")); | label-unconfined | test |  |
+| `src/process_access.rs:289` | assert!(!is_unconfined("unconfined-docker")); | label-unconfined | test |  |
+| `src/process_access.rs:294` | let sample = AccessSample { | label-sample-type | test |  |
+| `src/process_access.rs:305` | let blocked = AccessSample { | label-sample-type | test |  |
+| `src/process_access.rs:328` | let sample = AccessSample { attempted, denied }; | label-sample-type | test |  |
+| `src/process_access.rs:352` | AccessSample { | label-sample-type | test |  |
+| `src/process_access.rs:368` | AccessSample { | label-sample-type | test |  |
+| `src/process_access.rs:384` | assert_eq!(sample.attempted, SAMPLE_ATTEMPTS); | label-sample-n | test |  |
+| `src/process_access.rs:398` | assert_eq!(sample.attempted, SAMPLE_ATTEMPTS); | label-sample-n | test |  |
+| `src/process_access.rs:399` | assert_eq!(*probed.lock().unwrap(), SAMPLE_ATTEMPTS); | label-sample-n | test |  |
+| `src/process_access.rs:404` | let sample = AccessSample { | label-sample-type | test |  |
+| `src/process_access.rs:409` | assert_eq!(check.name, CHECK_NAME); | label-check-name | test |  |
+| `src/process_access.rs:425` | let readable = AccessSample { | label-sample-type | test |  |
+| `src/process_access.rs:433` | let blocked = AccessSample { | label-sample-type | test |  |
+| `src/process_access.rs:443` | &AccessSample { | label-sample-type | test |  |
+| `src/process_access.rs:454` | let block = AccessBlock { | label-block-type | test |  |
+| `src/process_access.rs:498` | unconfined_first(FIX, "FIX"); | label-fix | test |  |
+| `src/process_access.rs:499` | let sample = AccessSample { | label-sample-type | test |  |
+| `src/process_access.rs:508` | let block = AccessBlock { | label-block-type | test |  |
 | `src/run/capture_profile.rs:610` | crate::inventory::reclaim_pass_heap, | alloc-reclaim | prod | STAYS (same) |
 | `src/run/child.rs:237` | if let Err(errno) = close_inherited_descriptors( | close-inherited | prod | STAYS (same path) |
 | `src/run/child.rs:250` | if let Err(errno) = harden_owned_child(&identity) { | close-harden | prod | STAYS (same path) |
@@ -1891,7 +1885,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/uretprobe_hazard.rs:376` | &crate::caps::current_binary() | cap-current-bin,caps-path | prod | STAYS (refusal text) |
 | `src/uretprobe_hazard.rs:621` | std::fs::read_link("/proc/self/ns/user") | userns-link | prod | STAYS (assessment policy; CapEff parse via procfs at switch-over) |
 | `src/uretprobe_hazard.rs:636` | sys_admin: cap_eff.map(\|mask\| mask & (1u64 << CAP_SYS_ADMIN_BIT) != 0), | cap-bit | prod | STAYS (assessment policy; CapEff parse via procfs at switch-over) |
-| `src/uretprobe_hazard.rs:637` | init_user_ns: crate::userns::classify(user_ns).as_bool(), | userns-path | prod | SHAPE (live shared classification via the pinned app adapter)|
+| `src/uretprobe_hazard.rs:637` | init_user_ns: crate::userns::classify(user_ns).as_bool(), | userns-path | prod | SHAPE (live shared classification via the pinned app adapter) |
 | `src/uretprobe_hazard.rs:713` | let missing_load = crate::caps::missing_in(mask, &crate::caps::LOAD_BITS); | cap-load-bits,cap-missing-in,caps-path | prod | STAYS (refusal text) |
 | `src/uretprobe_hazard.rs:718` | crate::caps::lacking_line(&missing_load, binary) | cap-lacking-line,caps-path | prod | STAYS (refusal text) |
 | `src/uretprobe_hazard.rs:1807` | sys_admin: cap_eff.map(\|mask\| mask & (1u64 << CAP_SYS_ADMIN_BIT) != 0), | cap-bit | test |  |
@@ -1917,18 +1911,18 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/uretprobe_hazard.rs:2595` | let keep = crate::caps::post_setup_keep(true, true, false, sets.effective); | cap-post-keep,caps-path | test |  |
 | `src/uretprobe_hazard.rs:2596` | let needed = crate::caps::post_setup_shed_needed(keep, sets); | cap-post-needed,caps-path | test |  |
 | `src/uretprobe_hazard.rs:2619` | let post_sets = crate::caps::read_sets_via_capget().expect("capget succeeds"); | cap-read-capget,caps-path | test | TEST (stays; the guard must learn the crate path at switch-over) |
-| `src/userns.rs:29` | pub const CAUSE_CODE: &str = "user-namespace-without-host-capabilities"; | userns-cause-code | prod | STAYS (app-owned, unchanged message text)|
-| `src/userns.rs:37` | pub const CAUSE_LINE: &str = "capture is unavailable here because BPF and uprobes need \\ | userns-cause-line | prod | STAYS (app-owned, unchanged message text)|
-| `src/userns.rs:43` | pub const NEXT_STEP: &str = | userns-next | prod | STAYS (app-owned, unchanged message text)|
-| `src/userns.rs:51` | pub fn classify(link: std::io::Result<String>) -> ObserverUserNs { | userns-classify-def,userns-enum | prod | SHAPE (live adapter: pinned grammar, app escaper, shared verdict)|
+| `src/userns.rs:29` | pub const CAUSE_CODE: &str = "user-namespace-without-host-capabilities"; | userns-cause-code | prod | STAYS (app-owned, unchanged message text) |
+| `src/userns.rs:37` | pub const CAUSE_LINE: &str = "capture is unavailable here because BPF and uprobes need \\ | userns-cause-line | prod | STAYS (app-owned, unchanged message text) |
+| `src/userns.rs:43` | pub const NEXT_STEP: &str = | userns-next | prod | STAYS (app-owned, unchanged message text) |
+| `src/userns.rs:51` | pub fn classify(link: std::io::Result<String>) -> ObserverUserNs { | userns-classify-def,userns-enum | prod | SHAPE (live adapter: pinned grammar, app escaper, shared verdict) |
 | `src/userns.rs:69` | let digits = link.strip_prefix("user:[")?.strip_suffix(']')?; | userns-shape | prod | OUT (procfs owns ns-link parsing; hostenv keeps no copy) |
-| `src/userns.rs:78` | pub fn observer() -> &'static ObserverUserNs { | userns-enum,userns-observer-def | prod | SHAPE (live shared reader, app-owned cache)|
-| `src/userns.rs:79` | static OBSERVER: OnceLock<ObserverUserNs> = OnceLock::new(); | userns-enum | prod | SHAPE (live shared reader, app-owned cache)|
-| `src/userns.rs:80` | OBSERVER.get_or_init(\|\| classify(read_own_userns_link())) | userns-read-own | prod | SHAPE (live shared reader, app-owned cache)|
-| `src/userns.rs:85` | pub fn in_init_user_ns() -> Option<bool> { | userns-init | prod | SHAPE (live accessor to the app singleton)|
+| `src/userns.rs:78` | pub fn observer() -> &'static ObserverUserNs { | userns-enum,userns-observer-def | prod | SHAPE (live shared reader, app-owned cache) |
+| `src/userns.rs:79` | static OBSERVER: OnceLock<ObserverUserNs> = OnceLock::new(); | userns-enum | prod | SHAPE (live shared reader, app-owned cache) |
+| `src/userns.rs:80` | OBSERVER.get_or_init(\|\| classify(read_own_userns_link())) | userns-read-own | prod | SHAPE (live shared reader, app-owned cache) |
+| `src/userns.rs:85` | pub fn in_init_user_ns() -> Option<bool> { | userns-init | prod | SHAPE (live accessor to the app singleton) |
 | `src/userns.rs:96` | classify(Ok("user:[4026531837]".to_string())), | userns-shape | test |  |
-| `src/userns.rs:97` | ObserverUserNs::Initial | userns-enum | test | |
-| `src/userns.rs:100` | classify(Ok("user:[4026532001]".to_string())), | userns-shape | test | |
+| `src/userns.rs:97` | ObserverUserNs::Initial | userns-enum | test |  |
+| `src/userns.rs:100` | classify(Ok("user:[4026532001]".to_string())), | userns-shape | test |  |
 | `src/userns.rs:101` | ObserverUserNs::Nested | userns-enum | test |  |
 | `src/userns.rs:105` | ObserverUserNs::Unknown(_) | userns-enum | test |  |
 | `src/userns.rs:109` | ObserverUserNs::Unknown(_) | userns-enum | test |  |
@@ -1937,8 +1931,8 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/userns.rs:119` | assert_eq!(CAUSE_LINE.lines().count(), 1); | userns-cause-line | test |  |
 | `src/userns.rs:120` | assert!(CAUSE_LINE.contains(CAUSE_CODE), "{CAUSE_LINE}"); | userns-cause-code,userns-cause-line | test |  |
 | `src/userns.rs:122` | CAUSE_LINE.starts_with("capture is unavailable here because BPF and uprobes need"), | userns-cause-line | test |  |
-| `src/userns.rs:123` | "{CAUSE_LINE}" | userns-cause-line | test | |
-| `src/userns.rs:125` | assert!(CAUSE_LINE.contains("deploy/README.md"), "{CAUSE_LINE}"); | userns-cause-line | test | |
+| `src/userns.rs:123` | "{CAUSE_LINE}" | userns-cause-line | test |  |
+| `src/userns.rs:125` | assert!(CAUSE_LINE.contains("deploy/README.md"), "{CAUSE_LINE}"); | userns-cause-line | test |  |
 | `src/userns.rs:126` | assert!(CAUSE_LINE.len() < 1024, "{CAUSE_LINE}"); | userns-cause-line | test |  |
 | `src/userns.rs:127` | assert!(NEXT_STEP.len() < 256, "{NEXT_STEP}"); | userns-next | test |  |
 <!-- generated:end -->

@@ -16,6 +16,9 @@
 
 schema_version = 1
 
+# The tool's own sources name fields in test strings.
+guard_exclude = ["crates/devtools/**"]
+
 stay = [
   "return_probe_admission",
   "plan",
@@ -519,7 +522,7 @@ fields = [
 
 [[component]]
 field = "resume_arm"
-struct_name = "ResumeArmState"
+struct_name = "ResumeArmLedger"
 owner_file = "src/discovery/engine/resume_arm.rs"
 fields = [
   "resume_arms",

@@ -2201,8 +2201,9 @@ pub(crate) struct DiscoveryDrain<S> {
     /// The `consumed` value at the last read that observed a truly
     /// empty ring (`None` behind equal positions): `None` until the
     /// first such read, overwritten by every later one. A `None`
-    /// behind a busy head sets nothing. The engine's ring-drain
-    /// proofs compare this against `consumed`.
+    /// behind a busy head sets nothing, and a domainless drain never
+    /// stamps (it performs zero clock/positions ops). The engine's
+    /// ring-drain proofs compare this against `consumed`.
     drained_at: Option<u64>,
     _domain: Option<DiscoveryDomain>,
     trace_tap: Option<crate::attach::detailed_identity::ProofTap>,
@@ -2326,7 +2327,8 @@ impl<S: RecordSource> DiscoveryDrain<S> {
 
     /// The `consumed` value at the last truly-empty read (`None` when
     /// no read has observed the ring empty yet). Overwritten by every
-    /// later empty read; a `None` behind a busy head leaves it alone.
+    /// later empty read; a `None` behind a busy head leaves it alone,
+    /// as does every read on a domainless drain.
     pub(crate) fn drained_at(&self) -> Option<u64> {
         self.drained_at
     }
@@ -2356,16 +2358,24 @@ impl<S: RecordSource> DiscoveryDrain<S> {
             });
         if decoded.is_some() {
             self.consumed = self.consumed.saturating_add(1);
-        } else if !discovery_head_pending(self) {
-            self.drained_at = Some(self.consumed);
         }
-        let empty_positions = if decoded.is_none()
-            && (self.pid_lifecycle_tap.is_some() || self.trace_tap.is_some())
-        {
+        // One positions read per empty None on a live (domained)
+        // drain, shared by the drain stamp and the taps below: a
+        // domainless drain stays inert (zero new clock/positions
+        // ops), and a tapped drain still reads exactly once. Taps
+        // attach only to a matching domain, so the tap arms below
+        // keep their observed cursor.
+        let empty_positions = if decoded.is_none() && self._domain.is_some() {
             Some(self.source.positions())
         } else {
             None
         };
+        if empty_positions
+            .as_ref()
+            .is_some_and(|positions| positions.producer == positions.consumer)
+        {
+            self.drained_at = Some(self.consumed);
+        }
         // Observe the first raw consumption before any caller can stage or hold it.
         if let Some(tap) = &self.pid_lifecycle_tap {
             match &decoded {
@@ -4128,7 +4138,10 @@ mod tests {
     /// L5: a `None` behind a busy head sets no `drained_at` (the
     /// read observed nothing, not emptiness); an empty `None`
     /// (positions equal) stamps it to `consumed`, overwritten by
-    /// every later empty read.
+    /// every later empty read. Posed on domained drains: a
+    /// domainless drain stamps nothing (its zero-ops contract is
+    /// pinned by
+    /// `detailed_proof_disabled_discovery_does_no_new_clock_or_positions`).
     #[test]
     fn drain_empty_read_stamps_drained_at_only_when_truly_empty() {
         let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
@@ -4136,16 +4149,22 @@ mod tests {
 
         let mut busy = CursorScript::scripted([]);
         busy.producer = 8;
-        let mut busy = DiscoveryDrain::over(busy);
+        let mut busy = DiscoveryDrain::over_domain(busy, DiscoveryDomain::test_standin(0xd0));
         assert_eq!(busy.drained_at(), None);
         assert!(busy.dequeue().is_none(), "the busy head reads as empty");
         assert_eq!(busy.drained_at(), None, "a busy-head None stamps no drain");
 
-        let mut empty = DiscoveryDrain::over(CursorScript::scripted([]));
+        let mut empty = DiscoveryDrain::over_domain(
+            CursorScript::scripted([]),
+            DiscoveryDomain::test_standin(0xd1),
+        );
         assert!(empty.dequeue().is_none());
         assert_eq!(empty.drained_at(), Some(0));
 
-        let mut consumed = DiscoveryDrain::over(CursorScript::scripted([discovery_bytes(&exit)]));
+        let mut consumed = DiscoveryDrain::over_domain(
+            CursorScript::scripted([discovery_bytes(&exit)]),
+            DiscoveryDomain::test_standin(0xd2),
+        );
         assert!(matches!(consumed.dequeue(), Some(DiscoveryItem::Record(_))));
         assert_eq!(consumed.drained_at(), None, "no empty read yet");
         assert!(consumed.dequeue().is_none());

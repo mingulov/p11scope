@@ -36776,6 +36776,73 @@ fn every_bpf_ring_emit_site_counts_its_produced_record() {
     );
 }
 
+/// K1 behind the exit-order ring-drain proof: every DISCOVERY record is
+/// reserved before its hook timestamp is read. The proof's ordinal
+/// argument needs exactly one reserve site, exactly one timestamp store
+/// inside the finisher, and the finisher taking the reserved entry by
+/// value — so a record stamped no later than a dequeued exit was
+/// reserved before that exit was stamped. (The shared initializer's
+/// zeroing writes are word stores, not timestamp stores.)
+#[test]
+fn discovery_reserve_precedes_hook_timestamp() {
+    let file = "crates/ebpf/src/main.rs";
+    let source = read(file);
+    let lines: Vec<&str> = source.lines().collect();
+    let mut reserves = Vec::new();
+    let mut stores = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let number = index + 1;
+        if line.contains("DISCOVERY.reserve") {
+            reserves.push(format!(
+                "{number} ({})",
+                enclosing_bpf_fn(&lines, index)
+            ));
+        }
+        if line.contains("addr_of_mut!((*raw).hook_ts_ns)") {
+            stores.push(format!(
+                "{number} ({})",
+                enclosing_bpf_fn(&lines, index)
+            ));
+        }
+    }
+    assert_eq!(reserves.len(), 1, "DISCOVERY.reserve sites: {reserves:?}");
+    assert!(
+        reserves[0].ends_with("(fn reserve_discovery() -> Option<RingBufEntry<DiscoveryRecord>> {)"),
+        "DISCOVERY.reserve must stay the single site inside reserve_discovery: {reserves:?}",
+    );
+    assert_eq!(stores.len(), 1, "hook timestamp stores: {stores:?}");
+    assert!(
+        stores[0].ends_with("(fn finish_discovery_record()"),
+        "the hook timestamp store must stay the single site inside finish_discovery_record: {stores:?}",
+    );
+    let finisher = lines
+        .iter()
+        .position(|line| line.trim_start() == "fn finish_discovery_record(")
+        .expect("finish_discovery_record exists");
+    assert_eq!(
+        lines.get(finisher + 1).copied().unwrap_or(""),
+        "    mut entry: RingBufEntry<DiscoveryRecord>,",
+        "the finisher takes the reserved entry by value as its first parameter",
+    );
+    for entry in fs::read_dir("crates/ebpf/src").expect("list BPF sources") {
+        let entry = entry.expect("read BPF source entry");
+        let name = entry
+            .file_name()
+            .into_string()
+            .expect("utf-8 BPF file name");
+        if !name.ends_with(".rs") || name == "main.rs" {
+            continue;
+        }
+        let path = format!("crates/ebpf/src/{name}");
+        let source = read(&path);
+        assert!(
+            !source.contains("DISCOVERY.reserve")
+                && !source.contains("addr_of_mut!((*raw).hook_ts_ns)"),
+            "{path}: reserve/timestamp site outside main.rs",
+        );
+    }
+}
+
 /// The architecture-guard set runs in CI: `tests/architecture_guards.rs`
 /// holds the allowlist-v1 sha pin, Cargo auto-discovers it (no `[[test]]`
 /// disables it), and the hosted pipeline runs every non-sharded integration

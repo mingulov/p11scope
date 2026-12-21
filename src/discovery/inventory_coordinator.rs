@@ -64,12 +64,12 @@ use crate::discovery::native_binding::{
     HOLDER_SCAN_UNITS_PER_VISIT, HolderScan, LiveCaller, NativeBinder, NativeIdentity,
     RESIGHT_VISITS_PER_PASS, RetainedCaller, UnboundReason,
 };
+#[cfg(test)]
+use crate::discovery::scan::Skipped;
 use crate::discovery::scan::{
     INVENTORY_WINDOW_IO_BYTES, InventoryDiscoveryLimits, InventoryRetainedLimits,
     InventoryWindowLimits, WindowId,
 };
-#[cfg(test)]
-use crate::discovery::scan::Skipped;
 use crate::discovery::sweep_attribution::AttributionLoss;
 use crate::discovery::unbound_exe::{ExeResolver, ProcReads, ScanLearned};
 use crate::inspect_system::inventory_cgroup::{

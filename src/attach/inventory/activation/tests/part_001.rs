@@ -1,0 +1,13 @@
+use crate::discovery::identity::pin_scanned_view_objects;
+use crate::discovery::scan::{CaptureWorkBudget, ScannedModule};
+use crate::plan::{AdmissionPolicy, AttachPlan, Slot};
+use crate::process::{ProcessView, ProcessViewId};
+use p11scope_ebpf_common::SlotSemantics;
+use p11scope_manifest::identity::{inspect_file, mapping_file_key, open_object};
+use p11scope_manifest::maps::{Device, ObjectKey};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write as _;
+use std::os::unix::fs::MetadataExt as _;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};

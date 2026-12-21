@@ -1,4 +1,0 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
-# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-# Fixture table: no rows (see tests/anchors.rs killing tests).
-kind	ref	file	item	note

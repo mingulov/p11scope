@@ -865,3 +865,59 @@ fn maps_key_reader_clamps_an_over_reporting_reader() {
         "an over-reported count clamps instead of panicking"
     );
 }
+
+/// The whole-file inspection names unparseable bytes exactly: inputs
+/// too short to carry a magic refuse with `Could not read file
+/// magic`, longer non-magic bytes with `Unknown file magic`, and a
+/// real object identifies with the digest of its bytes. The byte
+/// shapes mirror the heldfile read corpus, whose parse-outcome table
+/// this owner-side pin succeeds.
+#[test]
+fn inspect_parse_refusals_name_the_unparseable_bytes() {
+    use std::os::unix::fs::FileExt as _;
+
+    let dir = std::env::temp_dir().join(format!("p11scope-parse-pin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let block = [0xA5u8; 4096];
+    for (name, bytes, expected) in [
+        (
+            "empty",
+            b"".as_slice(),
+            "not parseable as an ELF object: Could not read file magic",
+        ),
+        (
+            "one",
+            b"X".as_slice(),
+            "not parseable as an ELF object: Could not read file magic",
+        ),
+        (
+            "text",
+            b"not an ELF at all".as_slice(),
+            "not parseable as an ELF object: Unknown file magic",
+        ),
+        (
+            "block",
+            block.as_slice(),
+            "not parseable as an ELF object: Unknown file magic",
+        ),
+    ] {
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        let error =
+            inspect_file_with_reader(&file, |file, bytes, offset| file.read_at(bytes, offset))
+                .unwrap_err();
+        assert_eq!(error, expected, "{name}");
+    }
+    let file = open_object(Path::new("/bin/sh")).unwrap();
+    let inspected = inspect_file(&file).unwrap();
+    let mut hasher = Sha256::new();
+    hasher.update(std::fs::read("/bin/sh").unwrap());
+    assert_eq!(
+        inspected.identity.sha256.as_deref(),
+        Some(hex(&hasher.finalize()).as_str()),
+        "a real object identifies with the digest of its bytes"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

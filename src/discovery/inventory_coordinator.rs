@@ -37,6 +37,8 @@ use crate::attach::capture::{
     ReadWindow, ScopeCustody, WitnessBatch, WitnessRow,
 };
 use crate::capacity::InventoryBudget;
+#[cfg(test)]
+use crate::discovery::caller_registry::CallerRecord;
 use crate::discovery::caller_registry::DEFAULT_MAX_CALLERS;
 #[cfg(test)]
 use crate::discovery::caller_registry::DEFAULT_MAX_GAPS;
@@ -646,6 +648,46 @@ const EVER_ENUMERATED_SWEEP: usize = 4_096;
 /// pass; the backstop only bounds the exotic same-maps swap.
 pub(crate) const SKIP_BACKSTOP_EVERY: u64 = 4;
 
+/// One per-caller generation-join refusal (test pose): the typed loss
+/// the caller-less aggregate row folds away, with the process
+/// generation both sides observed. Production output is unchanged.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct JoinRefusalPose {
+    pub caller: CallerId,
+    pub pid: u32,
+    pub admitted_start_time: Option<u64>,
+    pub collected_start_time: Option<u64>,
+    pub incarnation: Option<u32>,
+    pub loss: AttributionLoss,
+}
+
+#[cfg(test)]
+impl JoinRefusalPose {
+    /// The single constructor for production and plants. The collected
+    /// side (pid + start time) comes from the sweep's process record
+    /// in production and from the admitted record plus a live
+    /// start-time read in plants; the admitted side is `None` when the
+    /// caller has no record. A plant for an unknown caller poses pid 0
+    /// with every side unknown (never ambient under I11).
+    pub(crate) fn from_join_observation(
+        caller: CallerId,
+        pid: u32,
+        collected_start_time: Option<u64>,
+        admitted: Option<&CallerRecord>,
+        loss: AttributionLoss,
+    ) -> Self {
+        Self {
+            caller,
+            pid,
+            admitted_start_time: admitted.and_then(|record| record.start_time),
+            collected_start_time,
+            incarnation: admitted.map(|record| record.incarnation),
+            loss,
+        }
+    }
+}
+
 /// The coordinator: an Inventory-policy engine, the caller adapter, and
 /// the caller registry behind one batch boundary, plus the attach set the
 /// catalog's Inventory lowering feeds every pass.
@@ -690,12 +732,13 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     #[cfg(test)]
     joint_watchdog_notes: u64,
     /// Per-caller generation-join refusals (test pose): every refusal
-    /// the caller-less aggregate row folds away, in refusal order. The
-    /// quiet gates excuse the aggregate only when no controlled member
+    /// the caller-less aggregate row folds away, in refusal order, each
+    /// carrying the process generation both sides observed. The quiet
+    /// gates excuse the aggregate only when no controlled member
     /// contributed; production output is unchanged (the aggregate row
     /// still files exactly as before).
     #[cfg(test)]
-    join_refusals_for_test: Vec<(CallerId, AttributionLoss)>,
+    join_refusals_for_test: Vec<JoinRefusalPose>,
     /// One-shot forced prepare refusal (test pose): arms one of the
     /// unposeable-triggers gates (duplicate association, capacity
     /// count/bytes overflow) so its variant, funnel field and
@@ -3359,15 +3402,27 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// refusal order. The aggregate row files regardless; this pose
     /// lets the quiet gates tell member refusals from ambient churn.
     #[cfg(test)]
-    pub(crate) fn join_refusals_for_test(&self) -> &[(CallerId, AttributionLoss)] {
+    pub(crate) fn join_refusals_for_test(&self) -> &[JoinRefusalPose] {
         &self.join_refusals_for_test
     }
 
     /// Plants one per-caller refusal (test pose): adverse twins pose a
-    /// member refusal beside a planted aggregate row.
+    /// member refusal beside a planted aggregate row. Builds through
+    /// the same constructor as production: the admitted side comes
+    /// from the caller's record and the collected side from a live
+    /// start-time read, so a plant carries the member's real
+    /// generation. A plant for an unknown caller poses pid 0 with
+    /// every side unknown.
     #[cfg(test)]
     pub(crate) fn record_join_refusal_for_test(&mut self, caller: CallerId, loss: AttributionLoss) {
-        self.join_refusals_for_test.push((caller, loss));
+        let pose = {
+            let admitted = self.adapter.record(caller);
+            let pid = admitted.map_or(0, |record| record.pid);
+            let collected =
+                admitted.and_then(|record| self.adapter.source().start_time(record.pid));
+            JoinRefusalPose::from_join_observation(caller, pid, collected, admitted, loss)
+        };
+        self.join_refusals_for_test.push(pose);
     }
 
     /// Test read of the Engine's graph-input generation (§1.3).

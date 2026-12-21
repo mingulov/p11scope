@@ -6453,12 +6453,12 @@ fn checked_callerless_gap_exemptions(
             !refusals.is_empty(),
             "join-refused aggregate observed with no typed per-caller evidence"
         );
-        for (caller, loss) in refusals {
-            if members.contains(caller) && !declared.contains(&(*caller, *loss)) {
+        for pose in refusals {
+            if members.contains(&pose.caller) && !declared.contains(&(pose.caller, pose.loss)) {
                 bail!(
                     "controlled member c{} refused to join ({}): the aggregate excuses ambient churn only",
-                    caller.0,
-                    loss.label(),
+                    pose.caller.0,
+                    pose.loss.label(),
                 );
             }
         }

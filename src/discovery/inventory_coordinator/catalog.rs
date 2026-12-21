@@ -654,7 +654,20 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // quiet gates excuse only non-member churn.
                 #[cfg(test)]
                 {
-                    self.join_refusals_for_test.push((caller, loss));
+                    let pose = {
+                        let admitted = self.adapter.record(caller);
+                        JoinRefusalPose::from_join_observation(
+                            caller,
+                            process.pid,
+                            process
+                                .generation
+                                .as_ref()
+                                .and_then(|generation| generation.start_time),
+                            admitted,
+                            loss,
+                        )
+                    };
+                    self.join_refusals_for_test.push(pose);
                 }
                 // The collected mappings belong to another generation or
                 // image: they neither confirm nor refute this caller's.

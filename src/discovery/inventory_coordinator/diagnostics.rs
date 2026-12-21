@@ -68,6 +68,20 @@ pub(super) fn nonzero_ref(seq: u64) -> Option<u64> {
 }
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    pub(crate) fn take_diagnostics(
+        &mut self,
+        outcome: DiagnosticOutcome,
+    ) -> Option<FinishedDiagnostics> {
+        self.diagnostics
+            .take()
+            .map(|recorder| recorder.finish(outcome))
+    }
+
+    pub(crate) fn enable_diagnostics(&mut self, config: DiagnosticConfig) -> Result<(), InitError> {
+        self.diagnostics = Some(Recorder::try_new(config)?);
+        Ok(())
+    }
+
     pub(crate) fn note_diagnostics_native_unavailable(&mut self) {
         if let Some(recorder) = &mut self.diagnostics
             && !self.diagnostic_native_unavailable

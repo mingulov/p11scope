@@ -75,6 +75,20 @@ pub(super) struct PendingJointPublication {
 }
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// Whether the run's first kept Joint hold error carries a typed
+    /// overload cause ([`Self::set_joint_first_overload`]).
+    pub(crate) fn joint_first_overload(&self) -> bool {
+        self.joint_first_overload
+    }
+
+    /// Note the no-progress watchdog trip on every retained Joint
+    /// feed, so staged calls left unsealed count once as
+    /// `watchdog_no_progress` in the next publication.
+    /// Record the typed cause of the run's first kept Joint hold error.
+    pub(crate) fn set_joint_first_overload(&mut self, overload: bool) {
+        self.joint_first_overload = overload;
+    }
+
     pub(crate) fn note_joint_watchdog_trip(&mut self) {
         #[cfg(test)]
         {

@@ -177,6 +177,12 @@ pub(super) struct TaggedCountRead {
 }
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// The run's lifecycle-ring high-water so far, for the stage-timings
+    /// pass lines. `None` until a native drain stages (the scan lane).
+    pub(crate) fn lifecycle_high_water_bytes(&self) -> Option<u64> {
+        self.lifecycle_high_water_bytes
+    }
+
     /// COOKIE_CTL identity refusals latched from witness health.
     pub(crate) fn identity_unavailable_refused(&self) -> u64 {
         self.identity_unavailable_refused

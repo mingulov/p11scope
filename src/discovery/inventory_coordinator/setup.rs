@@ -421,10 +421,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         &self.attach_set
     }
 
-    pub(crate) fn passes(&self) -> u64 {
-        self.passes
-    }
-
     /// The run's engine scope, cloned for driver twins that must
     /// mirror the run's attach scope without running the constructor.
     #[cfg(test)]
@@ -436,20 +432,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// render [`HandleTable::diagnostic_line`] through here.
     pub(crate) fn handle_table(&self) -> &crate::discovery::handle_table::HandleTable {
         self.engine.handle_table()
-    }
-
-    pub(crate) fn enable_diagnostics(&mut self, config: DiagnosticConfig) -> Result<(), InitError> {
-        self.diagnostics = Some(Recorder::try_new(config)?);
-        Ok(())
-    }
-
-    pub(crate) fn take_diagnostics(
-        &mut self,
-        outcome: DiagnosticOutcome,
-    ) -> Option<FinishedDiagnostics> {
-        self.diagnostics
-            .take()
-            .map(|recorder| recorder.finish(outcome))
     }
 
     /// Applied Joint-mode feeds (diagnostics).
@@ -471,20 +453,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         self.registry.settlement_latency_summary()
     }
 
-    /// Note the no-progress watchdog trip on every retained Joint
-    /// feed, so staged calls left unsealed count once as
-    /// `watchdog_no_progress` in the next publication.
-    /// Record the typed cause of the run's first kept Joint hold error.
-    pub(crate) fn set_joint_first_overload(&mut self, overload: bool) {
-        self.joint_first_overload = overload;
-    }
-
-    /// Whether the run's first kept Joint hold error carries a typed
-    /// overload cause ([`Self::set_joint_first_overload`]).
-    pub(crate) fn joint_first_overload(&self) -> bool {
-        self.joint_first_overload
-    }
-
     /// Latch the lane's journal linkage from its drain producers at
     /// machine init: the label reads `bootstrap_unavailable` instead
     /// of `journal_unavailable` on linked lanes before the first
@@ -497,24 +465,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// default; the native lane sets `not_attached`).
     pub(crate) fn set_uncovered_reason(&mut self, reason: UnknownReason) {
         self.registry.set_uncovered_reason(reason);
-    }
-
-    /// Absorbs one extend receipt: attached endpoints with their instants,
-    /// failed endpoints (sticky), and the scope custody.
-    #[cfg_attr(not(test), allow(dead_code))] // Task 6 C5 forwards receipts.
-    /// Stamp the initial-attach tick cutover once, right after the
-    /// lane's initial attach completes (the lane start calls this once;
-    /// later extends must not move the cutover).
-    pub(crate) fn note_attach_ticks(&mut self) {
-        if self.attach_ticks.is_none() {
-            self.attach_ticks = crate::semantic_capture::current_uptime_ticks();
-        }
-    }
-
-    /// The run's lifecycle-ring high-water so far, for the stage-timings
-    /// pass lines. `None` until a native drain stages (the scan lane).
-    pub(crate) fn lifecycle_high_water_bytes(&self) -> Option<u64> {
-        self.lifecycle_high_water_bytes
     }
 
     /// Queue reseed images for live Joint feeds after a voided

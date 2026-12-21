@@ -89,6 +89,10 @@ pub(super) fn collapse_hint_misses(
 }
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    pub(crate) fn passes(&self) -> u64 {
+        self.passes
+    }
+
     #[cfg(test)]
     pub(crate) fn maps_priors_for_test(&self) -> BTreeMap<u32, (Option<u64>, u64)> {
         self.maps_prior.clone()

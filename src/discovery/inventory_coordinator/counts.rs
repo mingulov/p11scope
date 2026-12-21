@@ -47,6 +47,18 @@ pub(super) const MAX_PRUNED_PAIR_TOMBSTONES: usize = 65_536;
 pub(super) const PAIR_TOMBSTONE_KEEP_NS: u64 = 2 * EXEC_STATE_GRACE_NS;
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// Absorbs one extend receipt: attached endpoints with their instants,
+    /// failed endpoints (sticky), and the scope custody.
+    #[cfg_attr(not(test), allow(dead_code))] // Task 6 C5 forwards receipts.
+    /// Stamp the initial-attach tick cutover once, right after the
+    /// lane's initial attach completes (the lane start calls this once;
+    /// later extends must not move the cutover).
+    pub(crate) fn note_attach_ticks(&mut self) {
+        if self.attach_ticks.is_none() {
+            self.attach_ticks = crate::semantic_capture::current_uptime_ticks();
+        }
+    }
+
     /// Records one bound row's pair target (P3): the pair always
     /// (re-)binds pending — placement resolves at publication, together
     /// with the witness, against the mappings the publication commits

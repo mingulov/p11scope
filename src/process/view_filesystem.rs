@@ -2006,33 +2006,33 @@ mod tests {
                 (expected.dev(), expected.ino())
             );
             // The retained mapped-file proof re-checks the member's Tgid
-            // through the shared parser: metadata of a mapped range of
-            // the child's own program must match the program file.
+            // through the shared parser: identify the program, or fail only
+            // at the privileged map_files follow (EPERM unprivileged).
             let member_tid = proof.cold.as_ref().unwrap().members[0].tid;
             let maps = std::fs::read_to_string(format!("/proc/{member_tid}/maps")).unwrap();
             let program = group.program.to_string_lossy();
             let (start, end) = maps
                 .lines()
                 .find_map(|line| {
-                    let (range, path) = line.rsplit_once(' ')?;
-                    if path != program {
+                    let mut fields = line.split_whitespace();
+                    let range = fields.next()?;
+                    if fields.last()? != program {
                         return None;
                     }
                     let (start, end) = range.split_once('-')?;
-                    Some((
-                        u64::from_str_radix(start, 16).ok()?,
-                        u64::from_str_radix(end, 16).ok()?,
-                    ))
+                    let hex = |h: &str| u64::from_str_radix(h, 16).ok();
+                    Some((hex(start)?, hex(end)?))
                 })
                 .expect("the member maps its program");
             let mut probe_work = CaptureWorkBudget::default();
-            let mapped = proof
-                .mapped_file_metadata(start, end, &mut probe_work)
-                .expect("the mapped range proves the retained member");
-            assert_eq!(
-                (mapped.dev(), mapped.ino()),
-                (expected.dev(), expected.ino())
-            );
+            match proof.mapped_file_metadata(start, end, &mut probe_work) {
+                Ok(mapped) => assert_eq!(
+                    (mapped.dev(), mapped.ino()),
+                    (expected.dev(), expected.ino())
+                ),
+                Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {}
+                Err(error) => panic!("unexpected mapped-file failure: {error}"),
+            }
             proof.validate(&mut work).unwrap();
             group.call_three();
         }

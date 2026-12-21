@@ -6,12 +6,13 @@
 //! observer runs in, the observer's own security label, and glibc
 //! allocator tuning.
 //!
-//! Build-beside port of the mechanism parts of `src/fd_budget.rs`,
+//! Live mechanism for the host-environment parts of `src/fd_budget.rs`,
 //! `src/caps.rs`, `src/userns.rs`, `src/process_access.rs`,
-//! `src/allocator.rs` and `process::raise_nofile` at base `85a4fb307`.
-//! No caller is switched: the application keeps using its current code.
-//! The caller inventory, the ported-vs-staying split and every serving
-//! shape live in `CALLERS.md` beside this crate.
+//! `src/allocator.rs` and `process::raise_nofile`: the application
+//! forwards those items here (every swap row is in
+//! `architecture/retired-paths.d/hostenv.toml`). The caller inventory,
+//! the served-vs-staying split and every serving shape live in
+//! `CALLERS.md` beside this crate.
 //!
 //! Rules this crate follows (design section 6.2): `std` + `libc` only,
 //! typed errors only (no `Result<_, String>` in a public signature), no

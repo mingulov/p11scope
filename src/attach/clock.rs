@@ -154,23 +154,9 @@ impl Session {
             bail!("PID_FILTER generation token changed; refusing to arm pause");
         }
 
-        let mut pauses: HashMap<_, PauseKey, u64> =
-            HashMap::try_from(self.ebpf.map_mut("PAUSE_PIDS").context("PAUSE_PIDS map")?)?;
-        pauses.insert(key, PAUSE_ARMED, 0)?;
-        let actual = match pauses.get(&key, 0) {
-            Ok(actual) => actual,
-            Err(error) => {
-                let _ = pauses.remove(&key);
-                return Err(error).context("reading back PAUSE_PIDS authorization");
-            }
-        };
-        if let Err(error) = verify_arm_readback(actual) {
-            pauses
-                .remove(&key)
-                .context("removing inexact PAUSE_PIDS authorization")?;
-            return Err(error);
-        }
-        Ok(())
+        let mut cells =
+            LivePauseCells::wrap(self.ebpf.map_mut("PAUSE_PIDS").context("PAUSE_PIDS map")?)?;
+        arm_cell(&mut cells, &key)
     }
 
     #[allow(dead_code)] // Task 8 drives the Task 7 pause coordinator.
@@ -178,13 +164,9 @@ impl Session {
         let key = self
             .pause_key
             .context("this session has no owned pause generation")?;
-        let pauses: HashMap<_, PauseKey, u64> =
-            HashMap::try_from(self.ebpf.map("PAUSE_PIDS").context("PAUSE_PIDS map")?)?;
-        match pauses.get(&key, 0) {
-            Ok(state) => Ok(Some(state)),
-            Err(MapError::KeyNotFound) => Ok(None),
-            Err(error) => Err(error).context("reading PAUSE_PIDS authorization"),
-        }
+        let mut cells =
+            LivePauseCellsRef::wrap(self.ebpf.map("PAUSE_PIDS").context("PAUSE_PIDS map")?)?;
+        read_cell(&mut cells, &key)
     }
 
     #[allow(dead_code)] // Task 8 drives the Task 7 pause coordinator.
@@ -192,20 +174,116 @@ impl Session {
         let key = self
             .pause_key
             .context("this session has no owned pause generation")?;
-        let mut pauses: HashMap<_, PauseKey, u64> =
-            HashMap::try_from(self.ebpf.map_mut("PAUSE_PIDS").context("PAUSE_PIDS map")?)?;
-        let state = match pauses.get(&key, 0) {
-            Ok(state) => Some(state),
-            Err(MapError::KeyNotFound) => None,
-            Err(error) => return Err(error).context("reading PAUSE_PIDS before removal"),
-        };
-        if state.is_some() {
-            pauses
-                .remove(&key)
-                .context("removing PAUSE_PIDS authorization")?;
-        }
-        Ok(state)
+        let mut cells =
+            LivePauseCells::wrap(self.ebpf.map_mut("PAUSE_PIDS").context("PAUSE_PIDS map")?)?;
+        remove_cell(&mut cells, &key)
     }
+}
+
+/// One `PAUSE_PIDS` cell's raw operations. The production adapters borrow
+/// the live map; the test fake scripts kernel interleavings (a hook
+/// compare-exchange between two operations) and map errors. Op order and
+/// error mapping live in the sequence functions below, which both share.
+trait PauseMapRead {
+    fn cell_get(&mut self, key: &PauseKey) -> Result<u64, MapError>;
+}
+
+trait PauseMapWrite: PauseMapRead {
+    fn cell_insert_armed(&mut self, key: &PauseKey) -> Result<(), MapError>;
+    fn cell_remove(&mut self, key: &PauseKey) -> Result<(), MapError>;
+}
+
+struct LivePauseCells<'a> {
+    cells: aya::maps::HashMap<&'a mut aya::maps::MapData, PauseKey, u64>,
+}
+
+impl<'a> LivePauseCells<'a> {
+    fn wrap(map: &'a mut Map) -> Result<Self, MapError> {
+        Ok(Self {
+            cells: aya::maps::HashMap::try_from(map)?,
+        })
+    }
+}
+
+impl PauseMapRead for LivePauseCells<'_> {
+    fn cell_get(&mut self, key: &PauseKey) -> Result<u64, MapError> {
+        self.cells.get(key, 0)
+    }
+}
+
+impl PauseMapWrite for LivePauseCells<'_> {
+    fn cell_insert_armed(&mut self, key: &PauseKey) -> Result<(), MapError> {
+        self.cells.insert(*key, PAUSE_ARMED, 0)
+    }
+
+    fn cell_remove(&mut self, key: &PauseKey) -> Result<(), MapError> {
+        self.cells.remove(key)
+    }
+}
+
+struct LivePauseCellsRef<'a> {
+    cells: aya::maps::HashMap<&'a aya::maps::MapData, PauseKey, u64>,
+}
+
+impl<'a> LivePauseCellsRef<'a> {
+    fn wrap(map: &'a Map) -> Result<Self, MapError> {
+        Ok(Self {
+            cells: aya::maps::HashMap::try_from(map)?,
+        })
+    }
+}
+
+impl PauseMapRead for LivePauseCellsRef<'_> {
+    fn cell_get(&mut self, key: &PauseKey) -> Result<u64, MapError> {
+        self.cells.get(key, 0)
+    }
+}
+
+/// Inserts ARMED and verifies the cell holds this arm: ARMED proves no hook
+/// fired since, REQUESTED proves a hook won it (kept: the hook already
+/// stopped the child). Anything else is removed and refused.
+fn arm_cell(maps: &mut impl PauseMapWrite, key: &PauseKey) -> Result<()> {
+    maps.cell_insert_armed(key)?;
+    let actual = match maps.cell_get(key) {
+        Ok(actual) => actual,
+        Err(error) => {
+            let _ = maps.cell_remove(key);
+            return Err(error).context("reading back PAUSE_PIDS authorization");
+        }
+    };
+    if let Err(error) = verify_arm_readback(actual) {
+        maps.cell_remove(key)
+            .context("removing inexact PAUSE_PIDS authorization")?;
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// Reads one cell: a missing key is no authorization, anything else that
+/// fails is a map error.
+fn read_cell(maps: &mut impl PauseMapRead, key: &PauseKey) -> Result<Option<u64>> {
+    match maps.cell_get(key) {
+        Ok(state) => Ok(Some(state)),
+        Err(MapError::KeyNotFound) => Ok(None),
+        Err(error) => Err(error).context("reading PAUSE_PIDS authorization"),
+    }
+}
+
+/// Removes one cell, reporting the value the lookup saw: the kernel may
+/// exchange ARMED for REQUESTED between the lookup and the delete, so a
+/// reported ARMED never proves no stop landed — the coordinator records
+/// removal doubt for it.
+fn remove_cell(maps: &mut impl PauseMapWrite, key: &PauseKey) -> Result<Option<u64>> {
+    let state = match maps.cell_get(key) {
+        Ok(state) => Some(state),
+        Err(MapError::KeyNotFound) => None,
+        Err(error) => return Err(error).context("reading PAUSE_PIDS before removal"),
+    };
+    if state.is_some() {
+        maps.cell_remove(key)
+            .context("removing PAUSE_PIDS authorization")?;
+    }
+    Ok(state)
 }
 
 /// Classifies the `PAUSE_PIDS` value read back after an ARMED insert.
@@ -227,6 +305,7 @@ fn verify_arm_readback(actual: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::VecDeque;
 
     #[test]
     fn arm_readback_accepts_armed_and_won_requested() {
@@ -244,5 +323,314 @@ mod tests {
                 "actual {actual}"
             );
         }
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum CellOp {
+        InsertArmed,
+        Get,
+        Remove,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum ScriptedCellError {
+        Missing,
+        Broken,
+    }
+
+    impl From<ScriptedCellError> for MapError {
+        fn from(error: ScriptedCellError) -> Self {
+            match error {
+                ScriptedCellError::Missing => MapError::KeyNotFound,
+                ScriptedCellError::Broken => {
+                    MapError::IoError(std::io::Error::other("scripted cell failure"))
+                }
+            }
+        }
+    }
+
+    /// One scripted `PAUSE_PIDS` cell: `cas_before` applies kernel
+    /// compare-exchanges before the Nth op as `(op index, from, to)`, in
+    /// ascending op order, so tests model exact hook interleavings.
+    struct FakePauseCells {
+        cell: Option<u64>,
+        cas_before: VecDeque<(usize, u64, u64)>,
+        get_errors: VecDeque<ScriptedCellError>,
+        insert_errors: VecDeque<ScriptedCellError>,
+        remove_errors: VecDeque<ScriptedCellError>,
+        ops: Vec<CellOp>,
+        hidden_wins: u64,
+    }
+
+    impl FakePauseCells {
+        fn quiet(cell: Option<u64>) -> Self {
+            Self {
+                cell,
+                cas_before: VecDeque::new(),
+                get_errors: VecDeque::new(),
+                insert_errors: VecDeque::new(),
+                remove_errors: VecDeque::new(),
+                ops: Vec::new(),
+                hidden_wins: 0,
+            }
+        }
+
+        fn apply_cas(&mut self) {
+            while let Some(&(at, from, to)) = self.cas_before.front() {
+                assert!(
+                    self.ops.len() <= at,
+                    "cas script targets past op {at} at op {}",
+                    self.ops.len()
+                );
+                if self.ops.len() != at {
+                    break;
+                }
+                self.cas_before.pop_front();
+                if self.cell == Some(from) {
+                    self.cell = Some(to);
+                    if from == PAUSE_ARMED && to == PAUSE_REQUESTED {
+                        self.hidden_wins += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    impl PauseMapRead for FakePauseCells {
+        fn cell_get(&mut self, _key: &PauseKey) -> Result<u64, MapError> {
+            self.apply_cas();
+            self.ops.push(CellOp::Get);
+            if let Some(error) = self.get_errors.pop_front() {
+                return Err(error.into());
+            }
+            self.cell.ok_or(MapError::KeyNotFound)
+        }
+    }
+
+    impl PauseMapWrite for FakePauseCells {
+        fn cell_insert_armed(&mut self, _key: &PauseKey) -> Result<(), MapError> {
+            self.apply_cas();
+            self.ops.push(CellOp::InsertArmed);
+            if let Some(error) = self.insert_errors.pop_front() {
+                return Err(error.into());
+            }
+            self.cell = Some(PAUSE_ARMED);
+            Ok(())
+        }
+
+        fn cell_remove(&mut self, _key: &PauseKey) -> Result<(), MapError> {
+            self.apply_cas();
+            self.ops.push(CellOp::Remove);
+            if let Some(error) = self.remove_errors.pop_front() {
+                return Err(error.into());
+            }
+            self.cell = None;
+            Ok(())
+        }
+    }
+
+    fn cell_key() -> PauseKey {
+        PauseKey {
+            tgid: 41,
+            pad: 0,
+            generation_token: 9,
+        }
+    }
+
+    #[test]
+    fn arm_cell_quiet_insert_stays_armed() {
+        let mut cells = FakePauseCells::quiet(None);
+
+        arm_cell(&mut cells, &cell_key()).unwrap();
+
+        assert_eq!(cells.cell, Some(PAUSE_ARMED));
+        assert_eq!(cells.ops, [CellOp::InsertArmed, CellOp::Get]);
+        assert_eq!(cells.hidden_wins, 0);
+    }
+
+    #[test]
+    fn arm_cell_won_before_readback_keeps_requested() {
+        let mut cells = FakePauseCells::quiet(None);
+        cells
+            .cas_before
+            .push_back((1, PAUSE_ARMED, PAUSE_REQUESTED));
+
+        arm_cell(&mut cells, &cell_key()).unwrap();
+
+        assert_eq!(cells.cell, Some(PAUSE_REQUESTED));
+        assert_eq!(cells.ops, [CellOp::InsertArmed, CellOp::Get]);
+        assert_eq!(cells.hidden_wins, 1);
+    }
+
+    #[test]
+    fn arm_cell_inexact_value_is_removed_and_refused() {
+        let mut cells = FakePauseCells::quiet(None);
+        cells.cas_before.push_back((1, PAUSE_ARMED, 999));
+
+        let error = arm_cell(&mut cells, &cell_key()).unwrap_err();
+
+        assert_eq!(
+            format!("{error:#}"),
+            "PAUSE_PIDS exact full-key readback differs from ARMED"
+        );
+        assert_eq!(cells.cell, None);
+        assert_eq!(
+            cells.ops,
+            [CellOp::InsertArmed, CellOp::Get, CellOp::Remove]
+        );
+        assert_eq!(cells.hidden_wins, 0);
+    }
+
+    #[test]
+    fn arm_cell_read_error_removes_and_reports() {
+        let mut cells = FakePauseCells::quiet(None);
+        cells.get_errors.push_back(ScriptedCellError::Broken);
+
+        let error = arm_cell(&mut cells, &cell_key()).unwrap_err();
+
+        assert!(
+            format!("{error:#}").contains("reading back PAUSE_PIDS authorization"),
+            "{error:#}"
+        );
+        assert_eq!(cells.cell, None);
+        assert_eq!(
+            cells.ops,
+            [CellOp::InsertArmed, CellOp::Get, CellOp::Remove]
+        );
+    }
+
+    #[test]
+    fn arm_cell_missing_key_after_insert_is_reported() {
+        let mut cells = FakePauseCells::quiet(None);
+        cells.get_errors.push_back(ScriptedCellError::Missing);
+
+        let error = arm_cell(&mut cells, &cell_key()).unwrap_err();
+
+        assert!(
+            format!("{error:#}").contains("reading back PAUSE_PIDS authorization"),
+            "{error:#}"
+        );
+        assert_eq!(cells.cell, None);
+        assert_eq!(
+            cells.ops,
+            [CellOp::InsertArmed, CellOp::Get, CellOp::Remove]
+        );
+    }
+
+    #[test]
+    fn arm_cell_insert_error_reports_without_further_ops() {
+        let mut cells = FakePauseCells::quiet(None);
+        cells.insert_errors.push_back(ScriptedCellError::Broken);
+
+        arm_cell(&mut cells, &cell_key()).unwrap_err();
+
+        assert_eq!(cells.cell, None);
+        assert_eq!(cells.ops, [CellOp::InsertArmed]);
+    }
+
+    #[test]
+    fn remove_cell_quiet_returns_armed_and_deletes() {
+        let mut cells = FakePauseCells::quiet(Some(PAUSE_ARMED));
+
+        let removed = remove_cell(&mut cells, &cell_key()).unwrap();
+
+        assert_eq!(removed, Some(PAUSE_ARMED));
+        assert_eq!(cells.cell, None);
+        assert_eq!(cells.ops, [CellOp::Get, CellOp::Remove]);
+        assert_eq!(cells.hidden_wins, 0);
+    }
+
+    /// The map-layer race shape: a hook exchanges to REQUESTED between the
+    /// lookup and the delete, so the removal reports the stale ARMED while
+    /// deleting a won stop. The coordinator records removal doubt for
+    /// exactly this report; the map layer cannot tell it apart.
+    #[test]
+    fn remove_cell_race_returns_stale_armed_and_hides_win() {
+        let mut cells = FakePauseCells::quiet(Some(PAUSE_ARMED));
+        cells
+            .cas_before
+            .push_back((1, PAUSE_ARMED, PAUSE_REQUESTED));
+
+        let removed = remove_cell(&mut cells, &cell_key()).unwrap();
+
+        assert_eq!(removed, Some(PAUSE_ARMED));
+        assert_eq!(cells.cell, None);
+        assert_eq!(cells.ops, [CellOp::Get, CellOp::Remove]);
+        assert_eq!(cells.hidden_wins, 1);
+    }
+
+    #[test]
+    fn remove_cell_absent_key_reports_none_without_delete() {
+        let mut cells = FakePauseCells::quiet(None);
+
+        let removed = remove_cell(&mut cells, &cell_key()).unwrap();
+
+        assert_eq!(removed, None);
+        assert_eq!(cells.cell, None);
+        assert_eq!(cells.ops, [CellOp::Get]);
+    }
+
+    #[test]
+    fn remove_cell_read_error_reports_without_delete() {
+        let mut cells = FakePauseCells::quiet(Some(PAUSE_ARMED));
+        cells.get_errors.push_back(ScriptedCellError::Broken);
+
+        let error = remove_cell(&mut cells, &cell_key()).unwrap_err();
+
+        assert!(
+            format!("{error:#}").contains("reading PAUSE_PIDS before removal"),
+            "{error:#}"
+        );
+        assert_eq!(cells.cell, Some(PAUSE_ARMED));
+        assert_eq!(cells.ops, [CellOp::Get]);
+    }
+
+    #[test]
+    fn remove_cell_delete_error_reports_and_keeps_state() {
+        let mut cells = FakePauseCells::quiet(Some(PAUSE_ARMED));
+        cells.remove_errors.push_back(ScriptedCellError::Broken);
+
+        let error = remove_cell(&mut cells, &cell_key()).unwrap_err();
+
+        assert!(
+            format!("{error:#}").contains("removing PAUSE_PIDS authorization"),
+            "{error:#}"
+        );
+        assert_eq!(cells.cell, Some(PAUSE_ARMED));
+        assert_eq!(cells.ops, [CellOp::Get, CellOp::Remove]);
+    }
+
+    #[test]
+    fn read_cell_reports_live_value() {
+        let mut cells = FakePauseCells::quiet(Some(PAUSE_REQUESTED));
+
+        let state = read_cell(&mut cells, &cell_key()).unwrap();
+
+        assert_eq!(state, Some(PAUSE_REQUESTED));
+        assert_eq!(cells.ops, [CellOp::Get]);
+    }
+
+    #[test]
+    fn read_cell_absent_key_reports_none() {
+        let mut cells = FakePauseCells::quiet(None);
+
+        let state = read_cell(&mut cells, &cell_key()).unwrap();
+
+        assert_eq!(state, None);
+        assert_eq!(cells.ops, [CellOp::Get]);
+    }
+
+    #[test]
+    fn read_cell_error_reports() {
+        let mut cells = FakePauseCells::quiet(Some(PAUSE_ARMED));
+        cells.get_errors.push_back(ScriptedCellError::Broken);
+
+        let error = read_cell(&mut cells, &cell_key()).unwrap_err();
+
+        assert!(
+            format!("{error:#}").contains("reading PAUSE_PIDS authorization"),
+            "{error:#}"
+        );
+        assert_eq!(cells.ops, [CellOp::Get]);
     }
 }

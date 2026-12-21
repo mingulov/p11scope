@@ -4,19 +4,28 @@
 //! can run its independent recorded corpus without a reverse dependency.
 
 mod caps {
-    use scopekit_hostenv::caps as port;
-
     #[test]
     fn live_read_matches_in_tree_and_kernel() {
-        // Port and CURRENT in-tree function read the same live file in the
-        // same process: must agree exactly.
-        assert_eq!(p11scope::caps::read_effective(), port::read_effective());
-        // The `capget` join cross-checked against the kernel file read: both
-        // report the same live effective set.
-        let via_capget = port::read_sets_via_capget().map(|sets| sets.effective).ok();
-        assert_eq!(via_capget, port::read_effective(), "capget and /proc agree");
+        // The application path reads the same live file the kernel
+        // serves: an independent line parse must agree exactly.
+        let status = std::fs::read_to_string("/proc/self/status").expect("status reads");
+        let expected = status
+            .lines()
+            .find_map(|line| line.strip_prefix("CapEff:"))
+            .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok());
+        assert_eq!(p11scope::caps::read_effective(), expected);
+        // The `capget` join cross-checked against the application read:
+        // both report the same live effective set.
+        let via_capget = scopekit_hostenv::caps::read_sets_via_capget()
+            .map(|sets| sets.effective)
+            .ok();
+        assert_eq!(
+            via_capget,
+            p11scope::caps::read_effective(),
+            "capget and /proc agree"
+        );
         // The full sets are self-consistent: effective inside permitted.
-        if let Ok(sets) = port::read_sets_via_capget() {
+        if let Ok(sets) = scopekit_hostenv::caps::read_sets_via_capget() {
             assert_eq!(sets.effective & !sets.permitted, 0);
         }
     }

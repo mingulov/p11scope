@@ -12,41 +12,13 @@
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-/// `CAP_CHOWN` (`linux/capability.h`): hand `-o` outputs to the invoking
-/// user (root runs). Never in the file set.
-pub(crate) const CAP_CHOWN_BIT: u32 = 0;
-/// `CAP_DAC_OVERRIDE` (`linux/capability.h`): write `-o` outputs where
-/// only privilege allows (root runs). Never in the file set.
-pub(crate) const CAP_DAC_OVERRIDE_BIT: u32 = 1;
-/// `CAP_DAC_READ_SEARCH` (`linux/capability.h`): open provider files and
-/// traverse target paths the observer could not otherwise read.
-pub(crate) const CAP_DAC_READ_SEARCH_BIT: u32 = 2;
-/// `CAP_FOWNER` (`linux/capability.h`): chmod a handed-over `-o` stream
-/// private after the sudo handover (root runs). Never in the file set.
-pub(crate) const CAP_FOWNER_BIT: u32 = 3;
-/// `CAP_KILL` (`linux/capability.h`): signal the re-owned `run` child
-/// across uids (root runs). Never in the file set.
-pub(crate) const CAP_KILL_BIT: u32 = 5;
-/// `CAP_SETGID` / `CAP_SETUID` (`linux/capability.h`): the `run` identity
-/// change — the sudo drop as well as `--user` (root runs). Never in the
-/// file set.
-pub(crate) const CAP_SETGID_BIT: u32 = 6;
-pub(crate) const CAP_SETUID_BIT: u32 = 7;
-/// `CAP_SYS_PTRACE` (`linux/capability.h`): read a target's memory under
-/// ptrace/Yama and cross-UID checks.
-pub(crate) const CAP_SYS_PTRACE_BIT: u32 = 19;
-/// `CAP_SYS_ADMIN` (`linux/capability.h`): only the per-probe singles
-/// fallback still needs it (paranoid 3+). Never in the file set; kept at
-/// startup so root singles captures keep working, dropped after setup
-/// when the session runs uprobe-multi.
-pub(crate) const CAP_SYS_ADMIN_BIT: u32 = 21;
-/// `CAP_PERFMON` (`linux/capability.h`): the BPF/perf half of program load.
-pub(crate) const CAP_PERFMON_BIT: u32 = 38;
-/// `CAP_BPF` (`linux/capability.h`): load BPF programs and attach links.
-pub(crate) const CAP_BPF_BIT: u32 = 39;
-/// `CAP_CHECKPOINT_RESTORE` (`linux/capability.h`): follow target
-/// `map_files` for the executable-identity proof.
-pub(crate) const CAP_CHECKPOINT_RESTORE_BIT: u32 = 40;
+pub use scopekit_hostenv::caps::read_effective;
+pub(crate) use scopekit_hostenv::caps::{
+    CAP_BPF_BIT, CAP_CHECKPOINT_RESTORE_BIT, CAP_CHOWN_BIT, CAP_DAC_OVERRIDE_BIT,
+    CAP_DAC_READ_SEARCH_BIT, CAP_FOWNER_BIT, CAP_KILL_BIT, CAP_PERFMON_BIT, CAP_SETGID_BIT,
+    CAP_SETUID_BIT, CAP_SYS_ADMIN_BIT, CAP_SYS_PTRACE_BIT,
+};
+pub(crate) use scopekit_hostenv::caps::{CapSets, drop_to_keep, read_sets_via_capget};
 
 /// One capability of the minimal live-capture set: its `CapEff` bit, its
 /// display name, and what it enables. `CAP_SYS_ADMIN` is deliberately
@@ -263,41 +235,6 @@ pub(crate) fn post_setup_keep(
     }
 }
 
-/// This thread's effective, permitted and inheritable sets from one
-/// `capget` read (the low 64 bits cover every Linux capability).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CapSets {
-    pub effective: u64,
-    pub permitted: u64,
-    pub inheritable: u64,
-}
-
-/// This thread's capability sets via `capget` (no `/proc` read, so a
-/// broken `/proc` cannot zero the sets a shed computes from). Fails
-/// closed on syscall error; callers propagate instead of guessing.
-pub(crate) fn read_sets_via_capget() -> io::Result<CapSets> {
-    let mut header = CapHeader {
-        version: 0x2008_0522,
-        pid: 0,
-    };
-    let mut data = [CapData {
-        effective: 0,
-        permitted: 0,
-        inheritable: 0,
-    }; 2];
-    // SAFETY: version-3 header with pid 0 addresses this thread; the two
-    // data words are caller-owned stack with the kernel's layout.
-    if unsafe { libc::syscall(libc::SYS_capget, &mut header, data.as_mut_ptr()) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let join = |low: u32, high: u32| (low as u64) | ((high as u64) << 32);
-    Ok(CapSets {
-        effective: join(data[0].effective, data[1].effective),
-        permitted: join(data[0].permitted, data[1].permitted),
-        inheritable: join(data[0].inheritable, data[1].inheritable),
-    })
-}
-
 /// Whether the post-setup shed must run `drop_to_keep(keep)`: `keep`
 /// (from [`post_setup_keep`]) differs from effective, a
 /// permitted/inheritable surplus must be cleared, or effective is not
@@ -313,13 +250,6 @@ pub(crate) fn post_setup_shed_needed(keep: u64, sets: CapSets) -> bool {
         || sets.permitted & !keep != 0
         || sets.inheritable & !keep != 0
         || sets.effective & !sets.permitted != 0
-}
-
-/// This process's effective capabilities, from `/proc/self/status`
-/// `CapEff`; `None` when unreadable or unparsable.
-pub fn read_effective() -> Option<u64> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    scopekit_procfs::status::status_cap_eff(&status)
 }
 
 /// The invoking effective set `main` records before the startup drop
@@ -358,76 +288,6 @@ pub(crate) fn snapshot_test_guard() -> std::sync::MutexGuard<'static, ()> {
 #[cfg(test)]
 pub(crate) fn clear_invoking_effective_for_test() {
     INVOKING_SET.store(false, Ordering::Relaxed);
-}
-
-/// `capget`/`capset` header (`linux/capability.h`, version 3).
-#[repr(C)]
-struct CapHeader {
-    version: u32,
-    pid: i32,
-}
-
-/// One `capget`/`capset` data word pair (`linux/capability.h`).
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct CapData {
-    effective: u32,
-    permitted: u32,
-    inheritable: u32,
-}
-
-/// Drop every capability outside `keep` from this process (effective,
-/// permitted, inheritable, ambient). Only ever removes: each set is
-/// intersected with its current value, so bits outside the current sets
-/// are ignored, never added, and the call needs no privilege of its own.
-/// Detaching BPF links, draining rings and reaping children need no
-/// capabilities, so a correct keep set never breaks cleanup.
-pub(crate) fn drop_to_keep(keep: u64) -> io::Result<()> {
-    let mut header = CapHeader {
-        version: 0x2008_0522,
-        pid: 0,
-    };
-    let mut current = [CapData {
-        effective: 0,
-        permitted: 0,
-        inheritable: 0,
-    }; 2];
-    // SAFETY: version-3 header with pid 0 addresses this thread; the two
-    // data words are caller-owned stack with the kernel's layout.
-    if unsafe { libc::syscall(libc::SYS_capget, &mut header, current.as_mut_ptr()) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // The two words cover capabilities 0-31 and 32-63; intersect each
-    // set with the kept half, keeping effective inside permitted.
-    let half = |word: CapData, shift: u32| {
-        let keep_half = (keep >> shift) as u32;
-        let permitted = word.permitted & keep_half;
-        CapData {
-            effective: word.effective & permitted,
-            permitted,
-            inheritable: word.inheritable & keep_half,
-        }
-    };
-    let masked = [half(current[0], 0), half(current[1], 32)];
-    // SAFETY: same header and caller-owned words as the `capget` above.
-    if unsafe { libc::syscall(libc::SYS_capset, &mut header, masked.as_ptr()) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: `PR_CAP_AMBIENT_CLEAR_ALL` takes no pointer arguments.
-    if unsafe {
-        libc::syscall(
-            libc::SYS_prctl,
-            libc::PR_CAP_AMBIENT,
-            libc::PR_CAP_AMBIENT_CLEAR_ALL,
-            0,
-            0,
-            0,
-        )
-    } != 0
-    {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
 }
 
 /// The capabilities one command keeps after startup: everything it can

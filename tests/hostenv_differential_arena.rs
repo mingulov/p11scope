@@ -2,9 +2,9 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //!
 //! Differential tests: `scopekit_hostenv::allocator` against the CURRENT
-//! in-tree implementation at base `85a4fb307`, called live through the
-//! test-only dev-dependency (`pub mod allocator`). No frozen copies
-//! remain.
+//! in-tree application implementation (`pub mod allocator`). This
+//! application integration target keeps both live implementations
+//! independent without a hostenv-to-product dev-dependency.
 
 use scopekit_hostenv::allocator as port;
 use std::ffi::{OsStr, OsString};

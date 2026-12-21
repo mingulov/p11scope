@@ -153,9 +153,9 @@ to = "scopekit-procfs"
 kind = "normal"
 
 [[edge]]
-from = "scopekit-hostenv"
-to = "p11scope"
-kind = "dev"
+from = "p11scope"
+to = "scopekit-hostenv"
+kind = "normal"
 
 [[edge]]
 from = "scopekit-heldfile"

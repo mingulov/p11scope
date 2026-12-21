@@ -8,29 +8,6 @@
 # required-features targets — verified live, not pinned). Adding or
 # changing a pin is a human review step: it attests the default-resolve
 # member check compiles every use the member can name.
-[[dependents]]
-name = "scopekit-hostenv"
-[[dependents.edges]]
-name = "libc"
-kind = "normal"
-target = ""
-optional = false
-features = []
-uses_default_features = true
-rename = ""
-[[dependents.edges]]
-name = "p11scope"
-kind = "dev"
-target = ""
-optional = false
-features = []
-uses_default_features = true
-rename = ""
-[[dependents.edges]]
-name = "scopekit-procfs"
-kind = "normal"
-target = ""
-optional = false
-features = []
-uses_default_features = true
-rename = ""
+# No reverse dependents: no workspace member depends on the root
+# package since scopekit-hostenv's test-only dev-edge was dropped
+# (the application now depends on the crate instead).

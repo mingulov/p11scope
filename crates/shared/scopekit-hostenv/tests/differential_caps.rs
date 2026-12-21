@@ -6,8 +6,8 @@
 //!
 //! Bit numbers are recorded from in-tree `pub(crate)` constants by
 //! `scripts/record-parity.sh` (`tests/data/caps-bits.txt`); the
-//! effective-set read is compared live against the in-tree `pub`
-//! function through the test-only dev-dependency. `drop_to_keep` and
+//! live effective-set comparison stays in the application integration
+//! target. `drop_to_keep` and
 //! `read_sets_via_capget` are `pub(crate)` and live, so their evidence
 //! is recorded fork-child behavior (`tests/data/caps-live.txt`): keep
 //! mask to resulting four-set state for the drop (degradation explicitly
@@ -49,21 +49,6 @@ fn bit_numbers_match_recorded_in_tree_consts() {
         assert_eq!(actual, expected, "bit {name}");
     }
     assert_eq!(seen, 12, "all recorded bits replay");
-}
-
-#[test]
-fn live_read_matches_in_tree_and_kernel() {
-    // Port and CURRENT in-tree function read the same live file in the
-    // same process: must agree exactly.
-    assert_eq!(p11scope::caps::read_effective(), port::read_effective());
-    // The `capget` join cross-checked against the kernel file read: both
-    // report the same live effective set.
-    let via_capget = port::read_sets_via_capget().map(|sets| sets.effective).ok();
-    assert_eq!(via_capget, port::read_effective(), "capget and /proc agree");
-    // The full sets are self-consistent: effective inside permitted.
-    if let Ok(sets) = port::read_sets_via_capget() {
-        assert_eq!(sets.effective & !sets.permitted, 0);
-    }
 }
 
 fn read_child_sets(pid: u32) -> Option<(u64, u64, u64, u64)> {

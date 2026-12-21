@@ -40,9 +40,9 @@ pub(crate) use self::accepted::*;
 use self::attribute_optional::*;
 pub(crate) use self::attribute_proof::*;
 use self::budget_journal::*;
-use self::prepared_segment::*;
 #[cfg(test)]
 pub(crate) use self::prepared_segment::accepted_batch_for_test;
+use self::prepared_segment::*;
 pub(crate) use self::preview::*;
 use self::prove_segment::*;
 

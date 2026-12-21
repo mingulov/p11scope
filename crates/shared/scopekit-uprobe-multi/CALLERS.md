@@ -73,7 +73,25 @@ both inventories below. The fixed differential corpora remain the owner behavior
 | `architecture/crates.toml:78` | `<top>` | `list` | LIST | Canonical architecture path, owner, or normal edge |
 | `architecture/crates.toml:96` | `<top>` | `list` | LIST | Canonical architecture path, owner, or normal edge |
 | `architecture/size-exceptions.d/m2-v081-m2-a5-uprobe-multi.toml:9` | `<top>` | `list` | LIST | Unchanged size cap for the retained source |
-| `crates/shared/scopekit-hostenv/src/fd.rs:48` | `is_handle_exhaustion_error` | `comment` | PROSE | doc names the canonical crate as a served site |
+| `crates/shared/scopekit-heldfile/tests/scan_safe_open.py:122` | `<top>` | `list` | LIST | Switched-crate scope entry keeps the canonical implementation scanned |
+| `crates/shared/scopekit-heldfile/tests/scan_safe_open.py:656` | `<top>` | `list` | LIST | Test-seed root pin names the canonical package |
+| `crates/shared/scopekit-heldfile/tests/scan_safe_open.py:687` | `<top>` | `list` | LIST | Explicit target-root pin names the canonical lib |
+| `crates/shared/scopekit-heldfile/tests/scan_safe_open.py:690` | `<top>` | `list` | LIST | Production-root pin names the canonical lib |
+| `crates/shared/scopekit-heldfile/tests/scan_safe_open.py:760` | `<top>` | `list` | LIST | Skip-rule canary pins the canonical package unskipped |
+| `crates/shared/scopekit-hostenv/CALLERS.md:127` | `<top>` | `prose` | PROSE | Sibling battery row cites the canonical implementation |
+| `crates/shared/scopekit-hostenv/CALLERS.md:128` | `<top>` | `prose` | PROSE | Sibling battery row cites the canonical implementation |
+| `crates/shared/scopekit-hostenv/CALLERS.md:129` | `<top>` | `prose` | PROSE | Sibling battery row cites the canonical implementation |
+| `crates/shared/scopekit-hostenv/CALLERS.md:130` | `<top>` | `prose` | PROSE | Sibling battery row cites the canonical implementation |
+| `crates/shared/scopekit-hostenv/CALLERS.md:131` | `<top>` | `prose` | PROSE | Sibling battery row cites the canonical implementation |
+| `crates/shared/scopekit-hostenv/CALLERS.md:132` | `<top>` | `prose` | PROSE | Sibling battery row cites the canonical implementation |
+| `crates/shared/scopekit-hostenv/CALLERS.md:133` | `<top>` | `prose` | PROSE | Sibling battery row cites the canonical implementation |
+| `crates/shared/scopekit-hostenv/CALLERS.md:134` | `<top>` | `prose` | PROSE | Sibling battery row cites the canonical implementation |
+| `crates/shared/scopekit-hostenv/CALLERS.md:135` | `<top>` | `prose` | PROSE | Sibling battery row cites the canonical implementation |
+| `crates/shared/scopekit-hostenv/CALLERS.md:136` | `<top>` | `prose` | PROSE | Sibling battery row cites the canonical implementation |
+| `crates/shared/scopekit-hostenv/CALLERS.md:137` | `<top>` | `prose` | PROSE | Sibling battery row cites the canonical implementation |
+| `crates/shared/scopekit-hostenv/CALLERS.md:138` | `<top>` | `prose` | PROSE | Sibling battery row cites the canonical implementation |
+| `crates/shared/scopekit-hostenv/CALLERS.md:139` | `<top>` | `prose` | PROSE | Sibling battery row cites the canonical implementation |
+| `crates/shared/scopekit-hostenv/scripts/callers_scan.py:674` | `<top>` | `list` | LIST | Switched-crate scope entry keeps the canonical implementation scanned |
 | `crates/shared/scopekit-identity/scripts/check-callers.py:449` | `<top>` | `list` | LIST | Retained canonical source scope row |
 | `crates/shared/scopekit-procfs/CALLERS.md:1739` | `<top>` | `prose` | PROSE | Canonical sibling source citation |
 | `crates/shared/scopekit-procfs/CALLERS.md:1740` | `<top>` | `prose` | PROSE | Canonical sibling source citation |
@@ -93,6 +111,7 @@ both inventories below. The fixed differential corpora remain the owner behavior
 | `scripts/dev/enumerate-test-paths.py:31` | `<top>` | `list` | LIST | Includes the canonical crate in the test-source scope |
 | `scripts/dev/regenerate-reader-inventory.py:64` | `<top>` | `list` | LIST | Canonical source exception in the inventory scope |
 | `scripts/dev/split-targets.txt:6` | `<top>` | `prose` | PROSE | Canonical split exception path |
+| `scripts/measure-verifier-headroom.py:53` | `<top>` | `prose` | PROSE | Provenance comment cites the canonical counting_insns source |
 | `scripts/qualify-release-matrix.sh:545` | `<top>` | `script` | SCRIPT | Builds the canonical host target; keeps the established p11scope-bpfmulti artifact basename |
 | `scripts/release-notices.py:243` | `<top>` | `list` | LIST | Canonical Cargo package in project license inputs |
 | `src/attach.rs:34` | `<top>` | `use` | SERVED | imports BPF_PROG_LOAD, BPF_PROG_TYPE_KPROBE, GroupHalt, attach_group, bisect_attach |

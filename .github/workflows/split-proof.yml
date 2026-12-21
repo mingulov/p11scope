@@ -232,10 +232,11 @@ jobs:
       # advisory, it finds no product bugs and must not block). Every pushed
       # edge gets a typed disposition -- move, ordinary, or unqualified with
       # a reason -- in the step summary. The step stays green except for
-      # commits that explicitly claim to be pure moves with a trailer line
-      # `Split: pure-move`: a non-move or unqualified verdict on a claimed
-      # edge fails the job, so a claimed move gets the cheaper review only
-      # when the prover agrees. Historical receipt integrity (tampered pins,
+      # commits that explicitly claim to be pure moves with a real Git
+      # trailer `Split: pure-move` (parsed by Git; prose that mentions it is
+      # not a claim): a non-move or unqualified verdict on a claimed edge
+      # fails the job, so a claimed move gets the cheaper review only when
+      # the prover agrees. Historical receipt integrity (tampered pins,
       # grafts, replacement objects) stays blocking in the step above.
       # Range: the push's event.before..sha; a zero or unknown base (first
       # push of a branch) falls back to the merge-base with dev/v0.8.2.

@@ -226,8 +226,11 @@ on the default branch. The post-epoch (forward) proof is advisory (owner
 decision 2026-12-20): every pushed edge gets a typed disposition -- move,
 ordinary, or unqualified with a reason -- in the step summary, and the step
 stays green except for commits that explicitly claim to be pure moves with a
-trailer line `Split: pure-move`. A non-move or unqualified verdict on a
-claimed edge fails the job; historical receipt integrity (tampered pins,
+real `Split: pure-move` Git trailer (parsed by Git; prose that mentions it
+is not a claim). A move verdict also requires the whole edge: a Cargo change
+or any non-Rust change beside the move makes the edge unqualified, never
+move. A non-move or unqualified verdict on a claimed edge fails the job;
+historical receipt integrity (tampered pins,
 grafts, replacement objects) stays blocking. The advisory range is the
 push's base..tip, falling back to the merge-base with dev/v0.8.2 on a first
 push. The forward prover still enumerates the complete intervening Git graph,

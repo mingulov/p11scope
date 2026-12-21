@@ -344,18 +344,54 @@ class AdvisoryTests(unittest.TestCase):
             self.assertIn("no movecheck executable supplied",
                           edges[1].group(4))
 
-    def test_trailer_matching_ignores_surrounding_whitespace_only(self):
+    def test_claim_requires_a_real_git_trailer(self):
+        cases = (
+            ("real trailing trailer", "x\n\nSplit: pure-move\n", True),
+            ("trailing whitespace trimmed by git", "x\n\nSplit: pure-move  \n", True),
+            ("mid-body line with prose after",
+             "docs\n\nSplit: pure-move\n\nThis paragraph explains the line "
+             "above is documentation, not a claim.\n", False),
+            ("indented example", "x\n\nExample:\n\n    Split: pure-move\n", False),
+            ("different value", "x\n\nSplit: not-pure-move\n", False),
+            ("prose on one line", "x\n\ndo not add Split: pure-move lightly\n", False),
+        )
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             self.git(root, "init", "-qb", "work")
             self.git(root, "config", "user.name", "test")
             self.git(root, "config", "user.email", "test@example.invalid")
             self.git(root, "config", "commit.gpgsign", "false")
-            yes = self.commit(root, "a", "a\n", "x\n\nSplit: pure-move  \n")
-            no = self.commit(root, "b", "b\n",
-                             "x\n\ndo not add Split: pure-move lightly\n")
-            self.assertTrue(gate["has_pure_move_claim"](root, yes))
-            self.assertFalse(gate["has_pure_move_claim"](root, no))
+            for index, (label, message, claimed) in enumerate(cases):
+                with self.subTest(label=label):
+                    sha = self.commit(root, f"f{index}", "x\n", message)
+                    self.assertEqual(gate["has_pure_move_claim"](root, sha), claimed)
+                    body = subprocess.check_output(
+                        ["git", "-C", str(root), "log", "-1", "--format=%B", sha],
+                        text=True)
+                    parsed = subprocess.run(
+                        ["git", "interpret-trailers", "--parse"], input=body,
+                        capture_output=True, text=True).stdout
+                    self.assertEqual("Split: pure-move" in parsed.splitlines(), claimed)
+
+    def test_prose_line_is_not_a_claim_end_to_end(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            root = path / "repo"
+            root.mkdir()
+            self.git(root, "init", "-qb", "work")
+            self.git(root, "config", "user.name", "test")
+            self.git(root, "config", "user.email", "test@example.invalid")
+            self.git(root, "config", "commit.gpgsign", "false")
+            base = self.commit(root, "doc.txt", "notes\n")
+            head = self.commit(root, "doc.txt", "notes\nmore\n",
+                               "docs update\n\nSplit: pure-move\n\nThis paragraph "
+                               "explains that the line above is only "
+                               "documentation text, not a pure-move claim.\n")
+            proc, written = self.advise(root, base, head)
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+            header, edges = self.parse(proc, written)
+            self.assertEqual((header.group(7), header.group(9)), ("0", "advisory-green"))
+            self.assertEqual(edges[0].group(3), "false")
 
 
 if __name__ == "__main__":

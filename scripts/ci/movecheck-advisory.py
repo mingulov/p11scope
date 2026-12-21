@@ -6,8 +6,9 @@
 Every pushed edge gets a typed disposition -- move, ordinary, or
 unqualified with a reason -- written to stdout and to $GITHUB_STEP_SUMMARY.
 Forward verdicts never fail the job, except for commits that explicitly
-claim to be pure moves with a `Split: pure-move` trailer line: a non-move
-or unqualified verdict on a claimed edge fails. Historical receipt
+claim to be pure moves with a real `Split: pure-move` Git trailer: a
+non-move or unqualified verdict on a claimed edge fails. Prose that merely
+mentions the trailer is not a claim. Historical receipt
 integrity (pins, grafts, replacement objects) stays blocking and is
 enforced by the historical gate; this step only judges the pushed range.
 
@@ -39,6 +40,7 @@ hygiene = load_sibling("movecheck-git-hygiene")
 
 ADVISORY_SCHEMA = "p11scope-movecheck-advisory/1"
 TRAILER = "Split: pure-move"
+TRAILER_VALUE = "pure-move"
 DEV_FALLBACK_REFS = ("dev/v0.8.2", "origin/dev/v0.8.2")
 ZERO = "0" * 40
 ORDINARY = {"ordinary-in-place", "ordinary-test-edit", "cargo-version-only",
@@ -68,8 +70,9 @@ def resolve_base(root, before, after):
 
 
 def has_pure_move_claim(root, commit):
-    body = fwd.git(root, "log", "--format=%B", "-n", "1", commit).decode()
-    return any(line.strip() == TRAILER for line in body.splitlines())
+    trailers = fwd.git(root, "log", "--format=%(trailers:key=Split,valueonly)",
+                       "-n", "1", commit).decode()
+    return any(line == TRAILER_VALUE for line in trailers.splitlines())
 
 
 def one_line(text):

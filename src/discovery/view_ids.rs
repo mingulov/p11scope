@@ -294,8 +294,8 @@ mod tests {
     use super::*;
     use crate::discovery::engine::MAX_SCAN_PIDS;
 
-    /// Twin of `scope_refresh_uses_engine_owned_scope_and_monotonic_view_ids`
-    /// (`engine_tests.rs:47087`): fresh IDs mint monotonically from zero,
+    /// Twin of `scope_refresh_uses_engine_owned_scope_and_monotonic_view_ids`:
+    /// fresh IDs mint monotonically from zero,
     /// and a mint at the ceiling refuses without burning an ID.
     #[test]
     fn twin_monotonic_mint_then_ceiling_refusal() {
@@ -315,8 +315,8 @@ mod tests {
         assert_eq!(alloc.next, MAX_SCAN_PIDS as u32);
     }
 
-    /// Twin of `retired_view_ids_are_reused_for_new_generations`
-    /// (`engine_tests.rs:47101`): at the ceiling a retired ID recycles
+    /// Twin of `retired_view_ids_are_reused_for_new_generations`:
+    /// at the ceiling a retired ID recycles
     /// into the next admission, and the pool is empty after.
     #[test]
     fn twin_retired_reuse_at_capacity() {
@@ -330,8 +330,8 @@ mod tests {
         assert!(alloc.allocate(MAX_SCAN_PIDS).is_err());
     }
 
-    /// Twin of `release_view_id_double_release_is_a_silent_noop`
-    /// (`engine_tests.rs:47115`): the retired pool holds the ID once,
+    /// Twin of `release_view_id_double_release_is_a_silent_noop`:
+    /// the retired pool holds the ID once,
     /// so it is reused exactly once and the sequence stays consistent.
     #[test]
     fn twin_double_release_is_silent_noop() {
@@ -357,8 +357,8 @@ mod tests {
         assert!(alloc.retired.is_empty());
     }
 
-    /// Twin of `released_view_ids_are_reused_end_to_end`
-    /// (`engine_tests.rs:47139`): the next admission reuses the exact
+    /// Twin of `released_view_ids_are_reused_end_to_end`:
+    /// the next admission reuses the exact
     /// released ID value, not just a count.
     #[test]
     fn twin_reuse_end_to_end_values() {
@@ -372,8 +372,8 @@ mod tests {
         assert_eq!(alloc.allocate(MAX_SCAN_PIDS).unwrap(), first);
     }
 
-    /// Twin of `view_id_ceiling_follows_max_scan_pids`
-    /// (`engine_tests.rs:49476`): the ceiling is read live at each call
+    /// Twin of `view_id_ceiling_follows_max_scan_pids`:
+    /// the ceiling is read live at each call
     /// from the caller's argument — the same allocator admits under one
     /// cap and refuses under a lowered one, with no stored copy to go
     /// stale. This is the path the switch uses: the `Engine` forwarder
@@ -392,8 +392,8 @@ mod tests {
         assert!(alloc.retain(ProcessViewId(9), 11).is_ok());
     }
 
-    /// Twin of `retain_view_id_advances_the_floor_and_names_the_ceiling`
-    /// (`engine_tests.rs:49489`): retaining pins the floor past the ID,
+    /// Twin of `retain_view_id_advances_the_floor_and_names_the_ceiling`:
+    /// retaining pins the floor past the ID,
     /// and the ceiling refusal names the effective value byte-exactly.
     #[test]
     fn twin_retain_advances_floor_and_names_ceiling() {
@@ -443,9 +443,8 @@ mod tests {
     }
 
     /// Twin of the maintained-set phases of
-    /// `carried_fix2_release_holds_only_named_ids`
-    /// (`engine_tests.rs:123990-124066`, and the maintained-state
-    /// releases at `:123194-123232`): with the named set already built,
+    /// `carried_fix2_release_holds_only_named_ids` (with the
+    /// maintained-state releases): with the named set already built,
     /// a release holds its ID exactly when a committed row still names
     /// it; while held, allocation mints past it and the ID waits on the
     /// free list; once the rebuild re-owns the row under the carrier,
@@ -671,7 +670,7 @@ mod tests {
     /// The rowless path of `release_view_id`: with no committed rows no
     /// verdict can hold anything, even when the named set carries a
     /// stale entry — so the retirement is immediately reusable. Twin of
-    /// the rowless-engine phase (`engine_tests.rs:124106-124119`).
+    /// the rowless-engine phase.
     #[test]
     fn contract_rowless_retire_pushes_without_verdict() {
         let mut alloc = ViewIdAllocator::new();

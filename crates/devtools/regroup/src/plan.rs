@@ -648,13 +648,20 @@ fn check_drop_order(
         pair.sort();
         reasons.insert((pair[0].clone(), pair[1].clone()), row.reason.as_str());
     }
+    let noted: BTreeSet<&str> = spec
+        .component
+        .iter()
+        .flat_map(|comp| comp.drop_notes.keys().map(String::as_str))
+        .collect();
     let mut uncovered = 0u64;
     for flip in flips(&base, &new) {
         let before_plain = plain.get(flip.before.as_str()).copied().unwrap_or(false);
         let after_plain = plain.get(flip.after.as_str()).copied().unwrap_or(false);
         let mut pair = [flip.before.clone(), flip.after.clone()];
         pair.sort();
-        let covered = reasons.contains_key(&(pair[0].clone(), pair[1].clone()));
+        let covered = reasons.contains_key(&(pair[0].clone(), pair[1].clone()))
+            || (spec.drop_order_reason.is_some()
+                && !(noted.contains(flip.before.as_str()) && noted.contains(flip.after.as_str())));
         if (!before_plain || !after_plain) && !covered {
             uncovered += 1;
             report.refuse();
@@ -780,6 +787,13 @@ fn check_guards(
     for row in &spec.guard {
         rows.insert((row.file.clone(), row.line), row);
     }
+    // A row belongs to whichever component moves the field it names, so it
+    // is stale only when no component's field is there.
+    let all_names: BTreeSet<&str> = spec
+        .component
+        .iter()
+        .flat_map(|comp| comp.fields.iter().map(String::as_str))
+        .collect();
     let mut used = BTreeSet::new();
     let mut candidates = 0u64;
     let mut excluded = 0u64;
@@ -797,6 +811,11 @@ fn check_guards(
         // including multi-line literals; comments never hit.
         let lexed = crate::lex::lex(&text);
         let map = LineMap::new(&text);
+        for hit in string_hits(&text, &lexed, &all_names) {
+            if rows.contains_key(&(rel.clone(), hit.start_line)) {
+                used.insert((rel.clone(), hit.start_line));
+            }
+        }
         for hit in string_hits(&text, &lexed, &names) {
             candidates += 1;
             let (_, column) = map.line_col(&text, hit.start);

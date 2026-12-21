@@ -796,3 +796,72 @@ fn plan_component_struct_absent_refuses() {
     );
     plan_refuses_with(&tree, "component_struct_mismatch");
 }
+
+/// `drop_order_reason` covers a flip with at most one noted field, never a
+/// flip between two noted fields.
+#[test]
+fn plan_drop_order_reason_covers_all_but_noted_pairs() {
+    let (engine, _trace) = flip_fixture("Custom", "Other", "Custom::make()", "Other::make()");
+    let blanket = flip_spec("").replace(
+        "schema_version = 1\n",
+        "schema_version = 1\ndrop_order_reason = \"field-local drops\"\n",
+    );
+    let tree = fixture_tree(
+        "plan-drop-blanket",
+        &[("spec.toml", &blanket), ("src/engine.rs", &engine)],
+    );
+    let report = plan_ok(&tree);
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+
+    // `b` moves and `mid` stays: noting both needs a second component to
+    // hold `mid`'s note, and then only an order_reason row covers the pair.
+    let noted = blanket
+        + "drop_notes = { b = \"closes a file\" }\n\n[[component]]\nfield = \"other\"\n\
+           struct_name = \"OtherState\"\nowner_file = \"src/engine.rs\"\nfields = [\"mid\"]\n\
+           drop_notes = { mid = \"joins a thread\" }\n";
+    let tree = fixture_tree(
+        "plan-drop-blanket-noted",
+        &[("spec.toml", &noted), ("src/engine.rs", &engine)],
+    );
+    let report = p11scope_regroup::plan::plan(&tree.join("spec.toml"), &tree, &["trace".into()])
+        .expect("plan runs");
+    assert!(!report.ok, "want refusal");
+    assert!(
+        report
+            .records
+            .iter()
+            .any(|record| record.kind == "drop_flip_uncovered"),
+        "{}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+}
+
+/// A guard row for a field of a component that is not selected is not stale.
+#[test]
+fn plan_guard_row_of_an_unselected_component_is_kept() {
+    let user = "//! SPDX-License-Identifier: GPL-3.0-or-later\n//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>\npub fn probe(text: &str) -> bool {\n    text.contains(\"engine.keep\")\n}\n";
+    let spec = spec_text("trace", "TraceState", "src/engine/trace.rs", &["ta", "tb"])
+        + "\n[[component]]\nfield = \"rest\"\nstruct_name = \"RestState\"\n\
+           owner_file = \"src/engine.rs\"\nfields = [\"keep\"]\n\
+           \n[[guard]]\nfile = \"src/user.rs\"\nline = 4\naction = \"keep\"\n";
+    let tree = fixture_tree(
+        "plan-guard-other-component",
+        &[
+            ("spec.toml", &spec),
+            ("src/engine.rs", ENGINE),
+            ("src/engine/trace.rs", TRACE),
+            ("src/user.rs", user),
+        ],
+    );
+    let report = p11scope_regroup::plan::plan(&tree.join("spec.toml"), &tree, &["trace".into()])
+        .expect("plan runs");
+    assert!(
+        report.ok,
+        "want ok: {}",
+        serde_json::to_string_pretty(&report.records).expect("json")
+    );
+}

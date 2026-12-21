@@ -72,6 +72,12 @@ pub struct Spec {
     /// The components to build, in application order.
     #[serde(default)]
     pub component: Vec<ComponentSpec>,
+    /// One reason covering every drop-order flip in which at most one
+    /// field carries a drop note: it claims that the drop notes name every
+    /// field whose drop reaches outside itself. A flip between two noted
+    /// fields still needs its own `order_reason` row.
+    #[serde(default)]
+    pub drop_order_reason: Option<String>,
     /// Drop-order flip justifications, matched as unordered pairs.
     #[serde(default)]
     pub order_reason: Vec<OrderReason>,
@@ -415,6 +421,13 @@ impl Spec {
                     )));
                 }
             }
+        }
+        if let Some(reason) = &self.drop_order_reason
+            && (reason.trim().is_empty() || reason.contains('\n'))
+        {
+            return Err(fail(
+                "drop_order_reason must be one non-empty line".to_string(),
+            ));
         }
         for row in &self.order_reason {
             if row.reason.trim().is_empty() {

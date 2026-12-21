@@ -251,7 +251,11 @@ impl FakeRoot {
             ),
             ("movecheck", "fmtnorm.rs", vec!["resolve_from"]),
             ("movecheck", "lib.rs", vec!["read_source"]),
-            ("split-tool", "dispatch.rs", vec!["run", "split_child_items"]),
+            (
+                "split-tool",
+                "dispatch.rs",
+                vec!["run", "split_child_items"],
+            ),
             ("regroup", "cargo.rs", vec!["resolve_span_file"]),
             ("regroup", "files.rs", vec!["rust_files"]),
             ("regroup", "lib.rs", vec!["read_text"]),

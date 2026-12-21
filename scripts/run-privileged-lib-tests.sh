@@ -475,6 +475,9 @@ attach::tests::gate_session_binds_live_gate_and_bank_cells
 # C1 live twin: the doctor counter preflight loads every counter object
 # through Session preparation (gate-1 must accept gate-free objects).
 attach::counter_banks::tests::counter_object_preflight_loads_all_modes
+# Capable-host cell: read_effective pinned to host truth around a real
+# drop_to_keep (kills the all-zero-host survivors of both).
+caps::tests::privileged_cap_read_and_drop_match_host_truth
 discovery::confirm_shards::tests::privileged_sharded_confirmation_equals_the_serial_production_probe
 # Stamped-legacy surface cell: a legacy-only fixture whose 68-slot list is
 # stamped 3.0/3.1/3.2 (the Fedora SoftHSM 2.7 shape) decodes to a complete

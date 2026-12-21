@@ -583,40 +583,44 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/caps.rs:955` | keep_mask_for_command(&parse(&argv)), | cap-keep-cmd | test |  |
 | `src/caps.rs:967` | .find_map(\|line\| line.strip_prefix("CapEff:")) | cap-eff-line | test |  |
 | `src/caps.rs:969` | assert_eq!(read_effective(), expected); | cap-read-eff | test |  |
-| `src/caps.rs:1012` | observed = (at("CapEff:"), at("CapAmb:")); | cap-amb-line,cap-eff-line | test |  |
-| `src/caps.rs:1033` | let parent_before = read_effective(); | cap-read-eff | test |  |
-| `src/caps.rs:1034` | let observed = child_cap_sets_after((0, 0), \|\| drop_to_keep(0).map(\|()\| 0)); | cap-drop | test |  |
-| `src/caps.rs:1040` | assert_eq!(read_effective(), parent_before, "the parent keeps its sets"); | cap-read-eff | test |  |
-| `src/caps.rs:1049` | let parent_before = read_effective(); | cap-read-eff | test |  |
-| `src/caps.rs:1051` | let keep = keep_mask_for_command(&command); | cap-keep-cmd | test |  |
-| `src/caps.rs:1053` | let observed = child_cap_sets_after((expected, 0), \|\| drop_unneeded_for_command(&command)); | cap-drop-cmd | test |  |
-| `src/caps.rs:1059` | assert_eq!(read_effective(), parent_before, "the parent keeps its sets"); | cap-read-eff | test |  |
-| `src/caps.rs:1068` | let daemonset = (1u64 << CAP_SYS_ADMIN_BIT) | cap-bit | test |  |
-| `src/caps.rs:1069` | \| (1u64 << CAP_SYS_PTRACE_BIT) | cap-bit | test |  |
-| `src/caps.rs:1070` | \| (1u64 << CAP_DAC_READ_SEARCH_BIT); | cap-bit | test |  |
-| `src/caps.rs:1071` | let sys_admin = 1u64 << CAP_SYS_ADMIN_BIT; | cap-bit | test |  |
-| `src/caps.rs:1072` | let live = minimal_live_mask(); | cap-minimal-mask | test |  |
-| `src/caps.rs:1077` | keep_mask_for_command_in(daemonset, &doctor) & sys_admin, | cap-keep-cmd-in | test |  |
-| `src/caps.rs:1082` | keep_mask_for_command_in(live, &doctor) & sys_admin, | cap-keep-cmd-in | test |  |
-| `src/caps.rs:1094` | keep_mask_for_command_in(daemonset, &command) & sys_admin, | cap-keep-cmd-in | test |  |
-| `src/caps.rs:1099` | keep_mask_for_command_in(live, &command) & sys_admin, | cap-keep-cmd-in | test |  |
-| `src/caps.rs:1115` | keep_mask_for_command_in(daemonset, &command) & sys_admin, | cap-keep-cmd-in | test |  |
-| `src/caps.rs:1120` | keep_mask_for_command_in(live, &command) & sys_admin, | cap-keep-cmd-in | test |  |
-| `src/caps.rs:1130` | let no_bpf = live & !(1u64 << CAP_BPF_BIT); | cap-bit | test |  |
-| `src/caps.rs:1139` | keep_mask_for_command_in(no_bpf, &command) & sys_admin, | cap-keep-cmd-in | test |  |
-| `src/caps.rs:1152` | keep_mask_for_command_in(daemonset, &command) & sys_admin, | cap-keep-cmd-in | test |  |
-| `src/caps.rs:1161` | post_setup_keep(true, true, false, daemonset), | cap-post-keep | test |  |
-| `src/caps.rs:1166` | post_setup_keep(true, true, false, live \| sys_admin), | cap-post-keep | test |  |
-| `src/caps.rs:1171` | post_setup_keep(true, true, true, live \| sys_admin), | cap-post-keep | test |  |
-| `src/caps.rs:1178` | read_sets_via_capget().map(\|sets\| sets.effective).ok(), | cap-read-capget | test |  |
-| `src/caps.rs:1179` | read_effective(), | cap-read-eff | test |  |
-| `src/caps.rs:1190` | let _guard = snapshot_test_guard(); | cap-snapshot-guard | test |  |
-| `src/caps.rs:1191` | clear_invoking_effective_for_test(); | cap-clear-invoking | test |  |
-| `src/caps.rs:1192` | assert_eq!(invoking_effective(), None); | cap-invoking | test |  |
-| `src/caps.rs:1193` | set_invoking_effective(0x1234); | cap-set-invoking | test |  |
-| `src/caps.rs:1194` | assert_eq!(invoking_effective(), Some(0x1234)); | cap-invoking | test |  |
-| `src/caps.rs:1195` | clear_invoking_effective_for_test(); | cap-clear-invoking | test |  |
-| `src/caps.rs:1196` | assert_eq!(invoking_effective(), None); | cap-invoking | test |  |
+| `src/caps.rs:979` | .find_map(\|line\| line.strip_prefix("CapEff:")) | cap-eff-line | test |  |
+| `src/caps.rs:1011` | if read_effective() != Some(raw) { | cap-read-eff | test |  |
+| `src/caps.rs:1013` | } else if drop_to_keep(keep).is_err() { | cap-drop | test |  |
+| `src/caps.rs:1017` | } else if read_effective() != Some(keep) { | cap-read-eff | test |  |
+| `src/caps.rs:1086` | observed = (at("CapEff:"), at("CapAmb:")); | cap-amb-line,cap-eff-line | test |  |
+| `src/caps.rs:1107` | let parent_before = read_effective(); | cap-read-eff | test |  |
+| `src/caps.rs:1108` | let observed = child_cap_sets_after((0, 0), \|\| drop_to_keep(0).map(\|()\| 0)); | cap-drop | test |  |
+| `src/caps.rs:1114` | assert_eq!(read_effective(), parent_before, "the parent keeps its sets"); | cap-read-eff | test |  |
+| `src/caps.rs:1123` | let parent_before = read_effective(); | cap-read-eff | test |  |
+| `src/caps.rs:1125` | let keep = keep_mask_for_command(&command); | cap-keep-cmd | test |  |
+| `src/caps.rs:1127` | let observed = child_cap_sets_after((expected, 0), \|\| drop_unneeded_for_command(&command)); | cap-drop-cmd | test |  |
+| `src/caps.rs:1133` | assert_eq!(read_effective(), parent_before, "the parent keeps its sets"); | cap-read-eff | test |  |
+| `src/caps.rs:1142` | let daemonset = (1u64 << CAP_SYS_ADMIN_BIT) | cap-bit | test |  |
+| `src/caps.rs:1143` | \| (1u64 << CAP_SYS_PTRACE_BIT) | cap-bit | test |  |
+| `src/caps.rs:1144` | \| (1u64 << CAP_DAC_READ_SEARCH_BIT); | cap-bit | test |  |
+| `src/caps.rs:1145` | let sys_admin = 1u64 << CAP_SYS_ADMIN_BIT; | cap-bit | test |  |
+| `src/caps.rs:1146` | let live = minimal_live_mask(); | cap-minimal-mask | test |  |
+| `src/caps.rs:1151` | keep_mask_for_command_in(daemonset, &doctor) & sys_admin, | cap-keep-cmd-in | test |  |
+| `src/caps.rs:1156` | keep_mask_for_command_in(live, &doctor) & sys_admin, | cap-keep-cmd-in | test |  |
+| `src/caps.rs:1168` | keep_mask_for_command_in(daemonset, &command) & sys_admin, | cap-keep-cmd-in | test |  |
+| `src/caps.rs:1173` | keep_mask_for_command_in(live, &command) & sys_admin, | cap-keep-cmd-in | test |  |
+| `src/caps.rs:1189` | keep_mask_for_command_in(daemonset, &command) & sys_admin, | cap-keep-cmd-in | test |  |
+| `src/caps.rs:1194` | keep_mask_for_command_in(live, &command) & sys_admin, | cap-keep-cmd-in | test |  |
+| `src/caps.rs:1204` | let no_bpf = live & !(1u64 << CAP_BPF_BIT); | cap-bit | test |  |
+| `src/caps.rs:1213` | keep_mask_for_command_in(no_bpf, &command) & sys_admin, | cap-keep-cmd-in | test |  |
+| `src/caps.rs:1226` | keep_mask_for_command_in(daemonset, &command) & sys_admin, | cap-keep-cmd-in | test |  |
+| `src/caps.rs:1235` | post_setup_keep(true, true, false, daemonset), | cap-post-keep | test |  |
+| `src/caps.rs:1240` | post_setup_keep(true, true, false, live \| sys_admin), | cap-post-keep | test |  |
+| `src/caps.rs:1245` | post_setup_keep(true, true, true, live \| sys_admin), | cap-post-keep | test |  |
+| `src/caps.rs:1252` | read_sets_via_capget().map(\|sets\| sets.effective).ok(), | cap-read-capget | test |  |
+| `src/caps.rs:1253` | read_effective(), | cap-read-eff | test |  |
+| `src/caps.rs:1264` | let _guard = snapshot_test_guard(); | cap-snapshot-guard | test |  |
+| `src/caps.rs:1265` | clear_invoking_effective_for_test(); | cap-clear-invoking | test |  |
+| `src/caps.rs:1266` | assert_eq!(invoking_effective(), None); | cap-invoking | test |  |
+| `src/caps.rs:1267` | set_invoking_effective(0x1234); | cap-set-invoking | test |  |
+| `src/caps.rs:1268` | assert_eq!(invoking_effective(), Some(0x1234)); | cap-invoking | test |  |
+| `src/caps.rs:1269` | clear_invoking_effective_for_test(); | cap-clear-invoking | test |  |
+| `src/caps.rs:1270` | assert_eq!(invoking_effective(), None); | cap-invoking | test |  |
 | `src/discovery/caller_registry/cold_admission.rs:32` | pub(crate) fn cold_member_owner() -> ReservationOwner { | fd-reservation | prod | SERVED (type re-point) |
 | `src/discovery/caller_registry/cold_admission.rs:33` | ReservationOwner::new(SegmentPolicy { | fd-new,fd-reservation,fd-segment-policy | prod | SHAPE (build `LeasePolicy` from the policy fields; census derivation + `IMMEDIATE_FDS` stay app-side per S6) |
 | `src/discovery/confirm_shards.rs:97` | resources: &IoResources, | fd-io-resources | prod | STAYS (confirmation policy) |

@@ -969,6 +969,80 @@ mod tests {
         assert_eq!(read_effective(), expected);
     }
 
+    /// This process's `CapEff`, parsed here instead of through the
+    /// production parser: the independent host truth for the
+    /// capable-host cell below.
+    fn host_truth_cap_eff() -> Option<u64> {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix("CapEff:"))
+            .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok())
+    }
+
+    /// Capable-host killing cell for the `read_effective`/`drop_to_keep`
+    /// survivors: on an all-zero host both mutants pass every
+    /// unprivileged test, so this cell runs only where capabilities
+    /// exist. The drop and every read run in a fork child (single
+    /// thread, so `capset` pid 0 and `/proc/self/status` agree — in the
+    /// parent they do not, since libtest runs the test on a worker
+    /// thread while the status file shows the main thread); the child
+    /// reports by exit code and the parent reaps it, so the runner
+    /// process itself never sheds. Exit codes: 0 pass, 10 no starting
+    /// capabilities, 11 pre-drop read mismatch, 12 drop failed,
+    /// 13 the live set did not move, 14 post-drop read mismatch.
+    /// Fails loud without privilege instead of self-skipping
+    /// (a self-skip is not a pass). Runs alone via
+    /// `run-privileged-lib-tests.sh` (`--exact`, `--test-threads=1`),
+    /// like every curated privileged cell.
+    #[test]
+    #[ignore = "privileged: cap read/drop pinned to host truth as root"]
+    fn privileged_cap_read_and_drop_match_host_truth() {
+        // SAFETY: the child parses status text and `_exit`s on every
+        // path, so no destructors run post-fork; it runs alone in the
+        // process (see above), so no other thread can hold the
+        // allocator lock across the fork.
+        let child = unsafe { libc::fork() };
+        assert!(child >= 0, "fork failed");
+        if child == 0 {
+            let code = match host_truth_cap_eff() {
+                Some(raw) if raw != 0 => {
+                    let keep = raw & (raw - 1);
+                    if read_effective() != Some(raw) {
+                        11
+                    } else if drop_to_keep(keep).is_err() {
+                        12
+                    } else if host_truth_cap_eff() != Some(keep) {
+                        13
+                    } else if read_effective() != Some(keep) {
+                        14
+                    } else {
+                        0
+                    }
+                }
+                _ => 10,
+            };
+            unsafe { libc::_exit(code) };
+        }
+        let mut status = 0;
+        // SAFETY: `child` is the live fork child above; `status` is a
+        // caller-owned out-word.
+        let reaped = unsafe { libc::waitpid(child, &mut status, 0) };
+        assert_eq!(reaped, child, "the drop child must reap");
+        assert!(
+            libc::WIFEXITED(status),
+            "the drop child must exit, not die on a signal"
+        );
+        assert_eq!(
+            libc::WEXITSTATUS(status),
+            0,
+            "the drop child reports: 10 needs capabilities via run-privileged-lib-tests.sh, \
+             11 read_effective misreports the pre-drop set, 12 the drop failed, \
+             13 the live set did not move to the keep set, 14 read_effective \
+             misreports the post-drop set"
+        );
+    }
+
     /// Runs `action` (syscalls only, no allocation) in a fork child and
     /// polls the child's own `/proc/<pid>/status` until its
     /// (`CapEff`, `CapAmb`) reaches `expect`, or a one-second deadline.

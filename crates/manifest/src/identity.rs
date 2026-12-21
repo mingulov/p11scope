@@ -18,9 +18,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "identify")]
 use sha2::{Digest as _, Sha256};
 #[cfg(feature = "identify")]
-use std::os::fd::AsRawFd as _;
-#[cfg(feature = "identify")]
-use std::os::unix::fs::{FileExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::FileExt as _;
 #[cfg(feature = "identify")]
 use std::path::Path;
 
@@ -164,21 +162,24 @@ pub struct OpenObjectError {
     pub errno: Option<i32>,
 }
 
+/// Opens a filesystem object for [`inspect_file`]: returns an open file
+/// description for exactly the object the identity refers to, or a
+/// `String` reason the caller reports. Forwarded to
+/// `scopekit_heldfile::open_object`; reasons are identical.
 #[cfg(feature = "identify")]
 pub fn open_object(path: &Path) -> Result<std::fs::File, String> {
-    open_object_errno(path).map_err(|error| error.reason)
+    scopekit_heldfile::open_object(path).map_err(|error| error.reason().to_owned())
 }
 
 /// [`open_object`] with the open errno preserved: identical reasons,
-/// plus the errno for handle-exhaustion classification.
+/// plus the errno for handle-exhaustion classification. Forwarded to
+/// `scopekit_heldfile::open_object`; reasons and errnos are identical.
 #[cfg(feature = "identify")]
 pub fn open_object_errno(path: &Path) -> Result<std::fs::File, OpenObjectError> {
-    let file = open_regular_errno(path)?;
-    file.metadata().map_err(|error| OpenObjectError {
-        reason: format!("metadata failed: {error}"),
-        errno: error.raw_os_error(),
-    })?;
-    Ok(file)
+    scopekit_heldfile::open_object(path).map_err(|error| OpenObjectError {
+        reason: error.reason().to_owned(),
+        errno: error.errno(),
+    })
 }
 
 /// Returns the device/inode tuple rendered for this fd's mappings in
@@ -263,41 +264,21 @@ pub fn is_missing_mount_id_error(error: &str) -> bool {
 /// Pins the pathname without invoking device/FIFO open semantics, verifies
 /// the pinned inode is regular, then obtains a readable descriptor for that
 /// same inode. Normal provider symlinks remain supported safely.
+/// Forwarded to `scopekit_heldfile::open_regular`; reasons are identical.
 #[cfg(feature = "identify")]
 pub fn open_regular(path: &Path) -> Result<std::fs::File, String> {
-    open_regular_errno(path).map_err(|error| error.reason)
+    scopekit_heldfile::open_regular(path).map_err(|error| error.reason().to_owned())
 }
 
 /// [`open_regular`] with the open errno preserved: identical reasons,
-/// plus the errno for handle-exhaustion classification.
+/// plus the errno for handle-exhaustion classification. Forwarded to
+/// `scopekit_heldfile::open_regular`; reasons and errnos are identical.
 #[cfg(feature = "identify")]
 pub fn open_regular_errno(path: &Path) -> Result<std::fs::File, OpenObjectError> {
-    let pinned = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_PATH | libc::O_CLOEXEC)
-        .open(path)
-        .map_err(|error| OpenObjectError {
-            reason: format!("open failed: {error}"),
-            errno: error.raw_os_error(),
-        })?;
-    let metadata = pinned.metadata().map_err(|error| OpenObjectError {
-        reason: format!("metadata failed: {error}"),
-        errno: error.raw_os_error(),
-    })?;
-    if !metadata.file_type().is_file() {
-        return Err(OpenObjectError {
-            reason: "not a regular file".into(),
-            errno: None,
-        });
-    }
-    std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_CLOEXEC)
-        .open(format!("/proc/self/fd/{}", pinned.as_raw_fd()))
-        .map_err(|error| OpenObjectError {
-            reason: format!("opening pinned regular file failed: {error}"),
-            errno: error.raw_os_error(),
-        })
+    scopekit_heldfile::open_regular(path).map_err(|error| OpenObjectError {
+        reason: error.reason().to_owned(),
+        errno: error.errno(),
+    })
 }
 
 #[cfg(feature = "identify")]
@@ -831,23 +812,12 @@ fn finish_with_scattered(
     }
 }
 
+/// Reads the whole held object through positional reads. Forwarded to
+/// `scopekit_heldfile::read_object_bytes`; bytes and reasons are identical.
 #[cfg(feature = "identify")]
 pub(crate) fn read_object_bytes(file: &std::fs::File) -> Result<Vec<u8>, String> {
-    read_object_bytes_with(file, |file, bytes, offset| file.read_at(bytes, offset))
+    scopekit_heldfile::read_object_bytes(file).map_err(|error| error.reason().to_owned())
 }
-
-/// Backstop on the whole-object retention below: 1 GiB. The
-/// retention loop itself refuses past `cap + 1`, so a reader that
-/// never reports end-of-file — or a file growing mid-read — fails
-/// the read instead of growing a `Vec` without bound. The backstop
-/// sits above the pinned whole-retention success (a 513 MiB sparse
-/// provider inspects whole); caller readers still enforce their
-/// tighter spans first with their own messages: the reader is
-/// consulted before any byte is retained, so its refusal always
-/// wins at or under this bound. Files past the backstop are served
-/// by the bounded and ranged proofs, never by whole retention.
-#[cfg(feature = "identify")]
-pub(crate) const MAX_RETAINED_OBJECT_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// Outcome of a length-capped object read: either the complete
 /// bytes (EOF at or under the cap, with a pre/post pin agreeing the
@@ -1037,11 +1007,11 @@ fn read_object_bytes_capped_inner(
 /// exhausted uses this to tell a clean end from a shortfall: the
 /// whole-read loop terminates on a zero read, so an exactly-spent
 /// allowance must still return `Ok(0)` at EOF instead of refusing
-/// the terminating probe. I/O errors propagate.
+/// the terminating probe. I/O errors propagate. Forwarded to
+/// `scopekit_heldfile::eof_at`.
 #[cfg(feature = "identify")]
 pub fn eof_at(file: &std::fs::File, offset: u64) -> std::io::Result<bool> {
-    let mut probe = [0u8; 1];
-    file.read_at(&mut probe, offset).map(|read| read == 0)
+    scopekit_heldfile::eof_at(file, offset)
 }
 
 /// Reads the whole object through `reader`, returning the bytes with
@@ -1049,102 +1019,46 @@ pub fn eof_at(file: &std::fs::File, offset: u64) -> std::io::Result<bool> {
 /// the bytes drop the digest.
 ///
 /// No length comes from stat: the loop ends at end-of-file (a zero
-/// read), at a reader stop, or past [`MAX_RETAINED_OBJECT_BYTES`]
-/// retained — the byte bound is enforced at the read call itself,
-/// so a reader that never reports end-of-file, or a file growing
-/// mid-read, fails the read instead of growing the retention. Caller
-/// readers still enforce their tighter spans first with their own
-/// messages (pin, scan and discover allowances refuse past their
-/// span at the read call; the reader is consulted before any byte
-/// is retained, so its refusal wins ties). A bounding reader that
-/// refuses an empty allowance must still let the terminating
-/// zero-read through: probe [`eof_at`] before spending allowance
-/// and return `Ok(0)` at end-of-file, so an exactly-spent allowance
-/// ends the read instead of refusing it as a shortfall (and, on
-/// budgets that latch stops, instead of latching a stop for a
-/// completed read). Interrupted reads retry up to
-/// [`MAX_CONSECUTIVE_INTERRUPTED_READS`] consecutive interrupts;
+/// read), at a reader stop, or past the retained-bytes backstop (see
+/// `scopekit_heldfile::MAX_RETAINED_OBJECT_BYTES`) — the byte bound
+/// is enforced at the read call itself, so a reader that never
+/// reports end-of-file, or a file growing mid-read, fails the read
+/// instead of growing the retention. Caller readers still enforce
+/// their tighter spans first with their own messages (pin, scan and
+/// discover allowances refuse past their span at the read call; the
+/// reader is consulted before any byte is retained, so its refusal
+/// wins ties). A bounding reader that refuses an empty allowance
+/// must still let the terminating zero-read through: probe [`eof_at`]
+/// before spending allowance and return `Ok(0)` at end-of-file, so
+/// an exactly-spent allowance ends the read instead of refusing it
+/// as a shortfall (and, on budgets that latch stops, instead of
+/// latching a stop for a completed read). Interrupted reads retry up
+/// to [`MAX_CONSECUTIVE_INTERRUPTED_READS`] consecutive interrupts;
 /// short nonzero reads continue at the new offset; a reader
 /// reporting more than it was offered is clamped to what it was
-/// offered.
+/// offered. Forwarded to `scopekit_heldfile::read_object_bytes_with`;
+/// bytes and reasons are identical.
 #[cfg(feature = "identify")]
 pub(crate) fn read_object_bytes_with(
     file: &std::fs::File,
     reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
 ) -> Result<Vec<u8>, String> {
-    let (data, _) = read_object_bytes_with_inner(file, reader, false)?;
-    Ok(data)
+    scopekit_heldfile::read_object_bytes_with(file, reader)
+        .map_err(|error| error.reason().to_owned())
 }
 
 /// The digesting whole-object read: same bound and reader contract
 /// as [`read_object_bytes_with`], plus a SHA-256 over the retained
-/// bytes for the caller's file identity.
+/// bytes for the caller's file identity. Forwarded to
+/// `scopekit_heldfile::read_object_bytes_with_digest`; bytes, digests
+/// and reasons are identical.
 #[cfg(feature = "identify")]
 pub(crate) fn read_object_bytes_with_digest(
     file: &std::fs::File,
     reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
 ) -> Result<(Vec<u8>, [u8; 32]), String> {
-    let (data, digest) = read_object_bytes_with_inner(file, reader, true)?;
-    Ok((
-        data,
-        digest.expect("the digesting read always fills the digest"),
-    ))
-}
-
-#[cfg(feature = "identify")]
-fn read_object_bytes_with_inner(
-    file: &std::fs::File,
-    mut reader: impl FnMut(&std::fs::File, &mut [u8], u64) -> std::io::Result<usize>,
-    want_digest: bool,
-) -> Result<(Vec<u8>, Option<[u8; 32]>), String> {
-    let metadata = file
-        .metadata()
-        .map_err(|error| format!("metadata failed: {error}"))?;
-    if !metadata.file_type().is_file() {
-        return Err("not a regular file".into());
-    }
-    let mut digest = want_digest.then(Sha256::new);
-    let mut data = Vec::new();
-    let mut interrupted = 0u32;
-    let cap_len = usize::try_from(MAX_RETAINED_OBJECT_BYTES).unwrap_or(usize::MAX);
-    loop {
-        let done = data.len();
-        if done > cap_len {
-            return Err(format!(
-                "read failed: object past the {MAX_RETAINED_OBJECT_BYTES}-byte retained bound: \
-                 the reader never reported end-of-file or the file grew mid-read"
-            ));
-        }
-        let want = (cap_len.saturating_add(1).saturating_sub(done)).min(1024 * 1024);
-        data.resize(done + want, 0);
-        let read = match reader(file, &mut data[done..], done as u64) {
-            Ok(read) => {
-                interrupted = 0;
-                read.min(want)
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
-                data.truncate(done);
-                interrupted += 1;
-                if interrupted > MAX_CONSECUTIVE_INTERRUPTED_READS {
-                    return Err(format!("read failed: {error}"));
-                }
-                continue;
-            }
-            Err(error) => {
-                data.truncate(done);
-                return Err(format!("read failed: {error}"));
-            }
-        };
-        if read == 0 {
-            data.truncate(done);
-            break;
-        }
-        data.truncate(done + read);
-        if let Some(running) = digest.as_mut() {
-            running.update(&data[done..done + read]);
-        }
-    }
-    Ok((data, digest.map(|running| running.finalize().into())))
+    scopekit_heldfile::read_object_bytes_with_digest(file, reader)
+        .map_err(|error| error.reason().to_owned())
 }
 
 #[cfg(feature = "identify")]
@@ -1158,9 +1072,10 @@ fn unavailable(note: String) -> ObjectIdentity {
     }
 }
 
+/// Renders bytes as lowercase hex. Forwarded to `scopekit_heldfile::hex`.
 #[cfg(feature = "identify")]
 pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    scopekit_heldfile::hex(bytes)
 }
 
 /// The pre-6.8 overlayfs maps-identity split, and its exact fallback.

@@ -19,10 +19,10 @@
 //! not a user namespace link → unknown, which every caller treats as
 //! unproven (the old diagnostics stand, never the userns cause).
 
+use scopekit_hostenv::userns::{UserNsLinkOutcome, classify_outcome, read_own_userns_link};
 use std::sync::OnceLock;
 
-/// `PROC_USER_INIT_INO`: the nsfs inode of the initial user namespace.
-pub const INIT_USER_NS_INODE: u64 = 0xEFFF_FFFD;
+pub use scopekit_hostenv::userns::{INIT_USER_NS_INODE, ObserverUserNs};
 
 /// The stable machine reason for the userns cause, carried by the plain
 /// cause line and hence by every JSON gap reason that embeds it.
@@ -43,46 +43,6 @@ pub const CAUSE_LINE: &str = "capture is unavailable here because BPF and uprobe
 pub const NEXT_STEP: &str =
     "run p11scope on the host or with the five-capability rootful command (see deploy/README.md)";
 
-/// Where this observer runs, relative to the namespace BPF judges
-/// capabilities in.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ObserverUserNs {
-    /// The initial user namespace: capabilities held here count for BPF.
-    Initial,
-    /// A child user namespace: capabilities held here count for nothing
-    /// BPF or uprobe-related.
-    Nested,
-    /// The namespace could not be read. Never treated as proven either way.
-    Unknown(String),
-}
-
-impl ObserverUserNs {
-    /// The published label.
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::Initial => "initial",
-            Self::Nested => "non-initial",
-            Self::Unknown(_) => "unknown",
-        }
-    }
-
-    /// Whether the initial namespace is proven (`Some(true)`), a child
-    /// namespace is proven (`Some(false)`), or nothing is proven (`None`).
-    pub fn as_bool(&self) -> Option<bool> {
-        match self {
-            Self::Initial => Some(true),
-            Self::Nested => Some(false),
-            Self::Unknown(_) => None,
-        }
-    }
-
-    /// Whether a child user namespace is proven: the only state that
-    /// names the userns cause. Unknown keeps the old diagnostics.
-    pub fn is_nested_proven(&self) -> bool {
-        matches!(self, Self::Nested)
-    }
-}
-
 /// Classifies the target of `/proc/self/ns/user` (or why it was unreadable).
 ///
 /// The link text is `user:[<inode>]`. Anything else is not a user
@@ -91,15 +51,16 @@ impl ObserverUserNs {
 pub fn classify(link: std::io::Result<String>) -> ObserverUserNs {
     let link = match link {
         Ok(link) => link,
-        Err(error) => return ObserverUserNs::Unknown(format!("/proc/self/ns/user: {error}")),
+        Err(error) => return classify_outcome(UserNsLinkOutcome::Unreadable(error)),
     };
     match parse_user_ns_link(&link) {
-        Some(INIT_USER_NS_INODE) => ObserverUserNs::Initial,
-        Some(_) => ObserverUserNs::Nested,
-        None => ObserverUserNs::Unknown(format!(
-            "/proc/self/ns/user: unexpected link {:?}",
-            crate::render::escape_controls(&link)
-        )),
+        Some(inode) => classify_outcome(UserNsLinkOutcome::Parsed(inode)),
+        None => {
+            let escaped_link = crate::render::escape_controls(&link);
+            classify_outcome(UserNsLinkOutcome::Malformed {
+                escaped_link: &escaped_link,
+            })
+        }
     }
 }
 
@@ -110,12 +71,6 @@ pub fn parse_user_ns_link(link: &str) -> Option<u64> {
         return None;
     }
     digits.parse().ok()
-}
-
-/// Reads this process's user namespace link. `/proc/self` always names the
-/// reading task, whichever procfs instance serves it.
-fn read_own_userns_link() -> std::io::Result<String> {
-    std::fs::read_link("/proc/self/ns/user").map(|link| link.to_string_lossy().into_owned())
 }
 
 /// This observer's user namespace. A task's own user namespace never

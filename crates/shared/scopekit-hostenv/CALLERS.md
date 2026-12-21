@@ -352,7 +352,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/attach/multi_host.rs:197` | crate::caps::setcap_command(binary) | cap-setcap,caps-path | prod | STAYS (multi-host refusals; the `read_effective` input is SERVED per §5) |
 | `src/attach/multi_host.rs:215` | let effective = crate::caps::read_effective().unwrap_or(0); | cap-read-eff,caps-path | prod | SERVED (path swap) |
 | `src/attach/multi_host.rs:223` | &crate::caps::current_binary(), | cap-current-bin,caps-path | prod | STAYS (multi-host refusals; the `read_effective` input is SERVED per §5) |
-| `src/attach/multi_host.rs:224` | crate::userns::in_init_user_ns() | userns-init,userns-path | prod | SERVED (through the singleton; singleton moves at wave 3) |
+| `src/attach/multi_host.rs:224` | crate::userns::in_init_user_ns() | userns-init,userns-path | prod | SERVED (live shared verdict through the app singleton)|
 | `src/attach/multi_host.rs:366` | libc::EMFILE, | fd-emfile | test |  |
 | `src/attach/multi_host.rs:514` | let full = caps::minimal_live_mask(); | cap-minimal-mask,caps-path | test |  |
 | `src/attach/multi_host.rs:516` | let recipe = caps::setcap_command(binary); | cap-setcap,caps-path | test |  |
@@ -487,7 +487,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/caps.rs:213` | let Some(effective) = read_effective() else { | cap-read-eff | prod | STAYS (app glue) |
 | `src/caps.rs:217` | for cap in missing_in(effective, bits) { | cap-missing-in | prod | STAYS (app glue) |
 | `src/caps.rs:219` | if NOTED.fetch_or(bit, Ordering::Relaxed) & bit == 0 { | cap-noted | prod | STAYS (app glue) |
-| `src/caps.rs:225` | lacking_note(&newly, &current_binary(), crate::userns::in_init_user_ns()) | cap-current-bin,cap-lacking-note,userns-init,userns-path | prod | SERVED (through the singleton; singleton moves at wave 3) |
+| `src/caps.rs:225` | lacking_note(&newly, &current_binary(), crate::userns::in_init_user_ns()) | cap-current-bin,cap-lacking-note,userns-init,userns-path | prod | SERVED (live shared verdict through the app singleton)|
 | `src/caps.rs:248` | pub(crate) fn post_setup_keep( | cap-post-keep | prod | STAYS (profile) |
 | `src/caps.rs:258` | (1u64 << CAP_BPF_BIT) \| (1u64 << CAP_PERFMON_BIT) \| (1u64 << CAP_CHECKPOINT_RESTORE_BIT); | cap-bit | prod | STAYS (profile) |
 | `src/caps.rs:260` | effective & !(1u64 << CAP_SYS_ADMIN_BIT) | cap-bit | prod | STAYS (profile) |
@@ -1891,7 +1891,7 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/uretprobe_hazard.rs:376` | &crate::caps::current_binary() | cap-current-bin,caps-path | prod | STAYS (refusal text) |
 | `src/uretprobe_hazard.rs:621` | std::fs::read_link("/proc/self/ns/user") | userns-link | prod | STAYS (assessment policy; CapEff parse via procfs at switch-over) |
 | `src/uretprobe_hazard.rs:636` | sys_admin: cap_eff.map(\|mask\| mask & (1u64 << CAP_SYS_ADMIN_BIT) != 0), | cap-bit | prod | STAYS (assessment policy; CapEff parse via procfs at switch-over) |
-| `src/uretprobe_hazard.rs:637` | init_user_ns: crate::userns::classify(user_ns).as_bool(), | userns-path | prod | SHAPE (composes `classify_outcome` + procfs parse at switch-over) |
+| `src/uretprobe_hazard.rs:637` | init_user_ns: crate::userns::classify(user_ns).as_bool(), | userns-path | prod | SHAPE (live shared classification via the pinned app adapter)|
 | `src/uretprobe_hazard.rs:713` | let missing_load = crate::caps::missing_in(mask, &crate::caps::LOAD_BITS); | cap-load-bits,cap-missing-in,caps-path | prod | STAYS (refusal text) |
 | `src/uretprobe_hazard.rs:718` | crate::caps::lacking_line(&missing_load, binary) | cap-lacking-line,caps-path | prod | STAYS (refusal text) |
 | `src/uretprobe_hazard.rs:1807` | sys_admin: cap_eff.map(\|mask\| mask & (1u64 << CAP_SYS_ADMIN_BIT) != 0), | cap-bit | test |  |
@@ -1917,41 +1917,28 @@ code in nine serving shapes only, each pinned by a differential test:
 | `src/uretprobe_hazard.rs:2595` | let keep = crate::caps::post_setup_keep(true, true, false, sets.effective); | cap-post-keep,caps-path | test |  |
 | `src/uretprobe_hazard.rs:2596` | let needed = crate::caps::post_setup_shed_needed(keep, sets); | cap-post-needed,caps-path | test |  |
 | `src/uretprobe_hazard.rs:2619` | let post_sets = crate::caps::read_sets_via_capget().expect("capget succeeds"); | cap-read-capget,caps-path | test | TEST (stays; the guard must learn the crate path at switch-over) |
-| `src/userns.rs:25` | pub const INIT_USER_NS_INODE: u64 = 0xEFFF_FFFD; | userns-inode | prod | PORTED (`userns::INIT_USER_NS_INODE`) |
-| `src/userns.rs:29` | pub const CAUSE_CODE: &str = "user-namespace-without-host-capabilities"; | userns-cause-code | prod | STAYS (message text; moves app-side with the cause vocabulary when `src/userns.rs` is replaced whole) |
-| `src/userns.rs:37` | pub const CAUSE_LINE: &str = "capture is unavailable here because BPF and uprobes need \\ | userns-cause-line | prod | STAYS (message text; moves app-side with the cause vocabulary when `src/userns.rs` is replaced whole) |
-| `src/userns.rs:43` | pub const NEXT_STEP: &str = | userns-next | prod | STAYS (message text; moves app-side with the cause vocabulary when `src/userns.rs` is replaced whole) |
-| `src/userns.rs:49` | pub enum ObserverUserNs { | userns-enum | prod | PORTED (`userns::ObserverUserNs`; `label`/`is_nested_proven` have no production callers today and stay as the type's contract) |
-| `src/userns.rs:59` | impl ObserverUserNs { | userns-enum | prod | PORTED (`userns::ObserverUserNs`; `label`/`is_nested_proven` have no production callers today and stay as the type's contract) |
-| `src/userns.rs:61` | pub fn label(&self) -> &'static str { | userns-label-def | prod | PORTED (`userns::ObserverUserNs`; `label`/`is_nested_proven` have no production callers today and stay as the type's contract) |
-| `src/userns.rs:71` | pub fn as_bool(&self) -> Option<bool> { | userns-asbool-def | prod | PORTED (`userns::ObserverUserNs`; `label`/`is_nested_proven` have no production callers today and stay as the type's contract) |
-| `src/userns.rs:81` | pub fn is_nested_proven(&self) -> bool { | userns-nested-def | prod | PORTED (`userns::ObserverUserNs`; `label`/`is_nested_proven` have no production callers today and stay as the type's contract) |
-| `src/userns.rs:91` | pub fn classify(link: std::io::Result<String>) -> ObserverUserNs { | userns-classify-def,userns-enum | prod | SHAPE (composer until wave 3; parse re-points to procfs, decision calls the crate) |
-| `src/userns.rs:94` | Err(error) => return ObserverUserNs::Unknown(format!("/proc/self/ns/user: {error}")), | userns-enum,userns-link | prod | PORTED (`userns::classify_outcome`; escaper stays app-side, passed in) |
-| `src/userns.rs:97` | Some(INIT_USER_NS_INODE) => ObserverUserNs::Initial, | userns-enum,userns-inode | prod | PORTED (`userns::classify_outcome`; escaper stays app-side, passed in) |
-| `src/userns.rs:98` | Some(_) => ObserverUserNs::Nested, | userns-enum | prod | PORTED (`userns::classify_outcome`; escaper stays app-side, passed in) |
-| `src/userns.rs:99` | None => ObserverUserNs::Unknown(format!( | userns-enum | prod | PORTED (`userns::classify_outcome`; escaper stays app-side, passed in) |
-| `src/userns.rs:100` | "/proc/self/ns/user: unexpected link {:?}", | userns-link | prod | PORTED (`userns::classify_outcome`; escaper stays app-side, passed in) |
-| `src/userns.rs:108` | let digits = link.strip_prefix("user:[")?.strip_suffix(']')?; | userns-shape | prod | OUT (procfs owns ns-link parsing; hostenv keeps no copy) |
-| `src/userns.rs:117` | fn read_own_userns_link() -> std::io::Result<String> { | userns-read-own | prod | PORTED (`userns::read_own_userns_link`) |
-| `src/userns.rs:118` | std::fs::read_link("/proc/self/ns/user").map(\|link\| link.to_string_lossy().into_owned()) | userns-link | prod | PORTED (`userns::read_own_userns_link`) |
-| `src/userns.rs:123` | pub fn observer() -> &'static ObserverUserNs { | userns-enum,userns-observer-def | prod | SHAPE (singleton + cache move at wave 3 step 0 with the procfs edge; app-side only until then) |
-| `src/userns.rs:124` | static OBSERVER: OnceLock<ObserverUserNs> = OnceLock::new(); | userns-enum | prod | SHAPE (singleton + cache move at wave 3 step 0 with the procfs edge; app-side only until then) |
-| `src/userns.rs:125` | OBSERVER.get_or_init(\|\| classify(read_own_userns_link())) | userns-read-own | prod | SHAPE (singleton + cache move at wave 3 step 0 with the procfs edge; app-side only until then) |
-| `src/userns.rs:130` | pub fn in_init_user_ns() -> Option<bool> { | userns-init | prod | SHAPE (moves with the singleton at wave 3 step 0) |
-| `src/userns.rs:141` | classify(Ok("user:[4026531837]".to_string())), | userns-shape | test |  |
-| `src/userns.rs:142` | ObserverUserNs::Initial | userns-enum | test |  |
-| `src/userns.rs:145` | classify(Ok("user:[4026532001]".to_string())), | userns-shape | test |  |
-| `src/userns.rs:146` | ObserverUserNs::Nested | userns-enum | test |  |
-| `src/userns.rs:150` | ObserverUserNs::Unknown(_) | userns-enum | test |  |
-| `src/userns.rs:154` | ObserverUserNs::Unknown(_) | userns-enum | test |  |
-| `src/userns.rs:157` | parse_user_ns_link("user:[4026531837]"), | userns-shape | test |  |
-| `src/userns.rs:158` | Some(INIT_USER_NS_INODE) | userns-inode | test |  |
-| `src/userns.rs:164` | assert_eq!(CAUSE_LINE.lines().count(), 1); | userns-cause-line | test |  |
-| `src/userns.rs:165` | assert!(CAUSE_LINE.contains(CAUSE_CODE), "{CAUSE_LINE}"); | userns-cause-code,userns-cause-line | test |  |
-| `src/userns.rs:167` | CAUSE_LINE.starts_with("capture is unavailable here because BPF and uprobes need"), | userns-cause-line | test |  |
-| `src/userns.rs:168` | "{CAUSE_LINE}" | userns-cause-line | test |  |
-| `src/userns.rs:170` | assert!(CAUSE_LINE.contains("deploy/README.md"), "{CAUSE_LINE}"); | userns-cause-line | test |  |
-| `src/userns.rs:171` | assert!(CAUSE_LINE.len() < 1024, "{CAUSE_LINE}"); | userns-cause-line | test |  |
-| `src/userns.rs:172` | assert!(NEXT_STEP.len() < 256, "{NEXT_STEP}"); | userns-next | test |  |
+| `src/userns.rs:29` | pub const CAUSE_CODE: &str = "user-namespace-without-host-capabilities"; | userns-cause-code | prod | STAYS (app-owned, unchanged message text)|
+| `src/userns.rs:37` | pub const CAUSE_LINE: &str = "capture is unavailable here because BPF and uprobes need \\ | userns-cause-line | prod | STAYS (app-owned, unchanged message text)|
+| `src/userns.rs:43` | pub const NEXT_STEP: &str = | userns-next | prod | STAYS (app-owned, unchanged message text)|
+| `src/userns.rs:51` | pub fn classify(link: std::io::Result<String>) -> ObserverUserNs { | userns-classify-def,userns-enum | prod | SHAPE (live adapter: pinned grammar, app escaper, shared verdict)|
+| `src/userns.rs:69` | let digits = link.strip_prefix("user:[")?.strip_suffix(']')?; | userns-shape | prod | OUT (procfs owns ns-link parsing; hostenv keeps no copy) |
+| `src/userns.rs:78` | pub fn observer() -> &'static ObserverUserNs { | userns-enum,userns-observer-def | prod | SHAPE (live shared reader, app-owned cache)|
+| `src/userns.rs:79` | static OBSERVER: OnceLock<ObserverUserNs> = OnceLock::new(); | userns-enum | prod | SHAPE (live shared reader, app-owned cache)|
+| `src/userns.rs:80` | OBSERVER.get_or_init(\|\| classify(read_own_userns_link())) | userns-read-own | prod | SHAPE (live shared reader, app-owned cache)|
+| `src/userns.rs:85` | pub fn in_init_user_ns() -> Option<bool> { | userns-init | prod | SHAPE (live accessor to the app singleton)|
+| `src/userns.rs:96` | classify(Ok("user:[4026531837]".to_string())), | userns-shape | test |  |
+| `src/userns.rs:97` | ObserverUserNs::Initial | userns-enum | test | |
+| `src/userns.rs:100` | classify(Ok("user:[4026532001]".to_string())), | userns-shape | test | |
+| `src/userns.rs:101` | ObserverUserNs::Nested | userns-enum | test |  |
+| `src/userns.rs:105` | ObserverUserNs::Unknown(_) | userns-enum | test |  |
+| `src/userns.rs:109` | ObserverUserNs::Unknown(_) | userns-enum | test |  |
+| `src/userns.rs:112` | parse_user_ns_link("user:[4026531837]"), | userns-shape | test |  |
+| `src/userns.rs:113` | Some(INIT_USER_NS_INODE) | userns-inode | test |  |
+| `src/userns.rs:119` | assert_eq!(CAUSE_LINE.lines().count(), 1); | userns-cause-line | test |  |
+| `src/userns.rs:120` | assert!(CAUSE_LINE.contains(CAUSE_CODE), "{CAUSE_LINE}"); | userns-cause-code,userns-cause-line | test |  |
+| `src/userns.rs:122` | CAUSE_LINE.starts_with("capture is unavailable here because BPF and uprobes need"), | userns-cause-line | test |  |
+| `src/userns.rs:123` | "{CAUSE_LINE}" | userns-cause-line | test | |
+| `src/userns.rs:125` | assert!(CAUSE_LINE.contains("deploy/README.md"), "{CAUSE_LINE}"); | userns-cause-line | test | |
+| `src/userns.rs:126` | assert!(CAUSE_LINE.len() < 1024, "{CAUSE_LINE}"); | userns-cause-line | test |  |
+| `src/userns.rs:127` | assert!(NEXT_STEP.len() < 256, "{NEXT_STEP}"); | userns-next | test |  |
 <!-- generated:end -->

@@ -169,8 +169,13 @@ kind = "dev"
 
 [[edge]]
 from = "scopekit-heldfile"
-to = "p11scope-manifest"
-kind = "dev"
+to = "scopekit-credit"
+kind = "normal"
+
+[[edge]]
+from = "p11scope-manifest"
+to = "scopekit-heldfile"
+kind = "normal"
 
 [[edge]]
 from = "scopekit-identity"

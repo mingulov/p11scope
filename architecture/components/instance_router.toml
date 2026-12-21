@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# InstanceRouter components: which fields each child module owns. The
+# methods already sit in the owner files; the regroup moves the fields
+# after them. Same format as engine.toml: owner paths are relative to
+# src/discovery/, field lists are in struct declaration order, `stay`
+# lists what remains on the struct.
+
+stay = [
+  "domain",
+  "limits",
+  "counters",
+  "test_router_visits",
+]
+
+[struct]
+file = "src/discovery/instances.rs"
+name = "InstanceRouter"
+
+[[component]]
+field = "birth_retry"
+struct = "BirthRetryState"
+owner = "instances/birth_retry.rs"
+level = 3
+fields = [
+  "admitted_pending",
+  "admitted_minted",
+  "birth_retry",
+  "retry_sweep_cursor",
+  "retry_sweep_budget",
+  "retry_arms",
+  "rearm_opened",
+  "retry_unarmed_undisclosed",
+  "birth_reoffers",
+  "reoffer_expiry",
+  "reoffer_pass",
+  "birth_reoffer_cooldown",
+]
+
+[[component]]
+field = "retirement"
+struct = "RetirementState"
+owner = "instances/retirement.rs"
+level = 3
+fields = [
+  "retired",
+  "retirement",
+]
+
+[[component]]
+field = "coverage"
+struct = "CoverageEra"
+owner = "instances/coverage.rs"
+level = 3
+fields = [
+  "absent",
+  "absence_overflowed",
+  "authority_failed",
+  "image_failed",
+  "fence",
+  "fault",
+  "sticky",
+  "misses",
+  "miss_latched",
+  "observation_losses",
+  "miss_era_pending",
+  "era_carry",
+  "carry_ranges",
+]
+
+[[component]]
+field = "observations"
+struct = "Observations"
+owner = "instances/observe.rs"
+level = 3
+fields = [
+  "observed",
+  "faulted",
+  "faulted_overflowed",
+  "next_id",
+  "minted",
+  "ranges",
+  "storage_snapshot",
+  "reload_not_excluded",
+]
+
+[[component]]
+field = "routing"
+struct = "RoutingState"
+owner = "instances/route.rs"
+level = 3
+fields = [
+  "pending",
+  "unknown",
+  "join_units",
+]

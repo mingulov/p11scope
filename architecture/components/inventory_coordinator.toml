@@ -1,0 +1,446 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# InventoryCoordinator components: which fields each child module owns.
+# The methods already sit in the owner files (grouped by the fields they
+# mostly use); the regroup moves the fields after them. Same format as
+# engine.toml: owner paths are relative to src/discovery/, field lists are
+# in struct declaration order, `stay` lists what remains on the struct.
+# Owners below a second directory level (counts/, coverage/, fold/,
+# semantics/) are not direct children of the struct's file, which the
+# regroup tool requires; regroup those by hand.
+
+stay = [
+  "engine",
+  "count_manifests",
+  "adapter",
+  "registry",
+  "attach_set",
+  "binder",
+  "semantic_bindings",
+  "semantic_finalizer",
+  "joint_capture",
+  "joint_loss_window",
+  "caller_metadata",
+  "authority_gap_recorded",
+]
+
+[struct]
+file = "src/discovery/inventory_coordinator.rs"
+name = "InventoryCoordinator"
+
+[[component]]
+field = "finish_drain"
+struct = "FinishDrain"
+owner = "inventory_coordinator/finish_drain.rs"
+level = 3
+fields = [
+  "collected_finish_progressed",
+  "promotion_finish",
+  "promotion_records_discarded",
+  "engine_collected_finish_calls",
+]
+
+[[component]]
+field = "memory_line"
+struct = "MemoryLine"
+owner = "inventory_coordinator/memory_line.rs"
+level = 3
+fields = [
+  "memory_cadence",
+  "memory_baseline_rss_kb",
+]
+
+[[component]]
+field = "scan_mint"
+struct = "ScanMint"
+owner = "inventory_coordinator/scan_mint.rs"
+level = 3
+fields = [
+  "semantic_inputs",
+  "scan_mint_requested",
+  "scan_mint_sources",
+  "scan_mint_fresh",
+  "scan_mint_admission",
+  "scan_mint_missing",
+]
+
+[[component]]
+field = "prearm_watch"
+struct = "PrearmWatch"
+owner = "inventory_coordinator/prearm_watch.rs"
+level = 3
+fields = [
+  "prearm",
+  "prearm_prior",
+  "prearm_state",
+  "prearm_scope_start_ns",
+  "prearm_endpoints",
+  "prearm_stop",
+]
+
+[[component]]
+field = "info"
+struct = "InfoLane"
+owner = "inventory_coordinator/info.rs"
+level = 3
+fields = [
+  "key_operations_requested",
+  "key_sizes_requested",
+  "provider_info_requested",
+  "info_join",
+  "info_revoked",
+  "info_attribution_probes",
+  "info_evidence_totals",
+  "info_fold_deferred_disclosed",
+  "info_last_cut",
+  "info_observed_any",
+  "info_cut_disclosed",
+  "info_last_cut_terminal",
+  "terminal_phase_entered",
+  "info_stop_evidence_rows",
+]
+
+[[component]]
+field = "scan_pass"
+struct = "ScanPass"
+owner = "inventory_coordinator/scan_pass.rs"
+level = 3
+fields = [
+  "last_pass_decisions",
+  "pending_targets",
+  "pass_reclaim",
+  "maps_prior",
+  "mapper_groups_prior",
+  "passes",
+]
+
+[[component]]
+field = "coverage"
+struct = "CoverageState"
+owner = "inventory_coordinator/coverage.rs"
+level = 3
+fields = [
+  "capture",
+  "stop_reprojection",
+  "diagnostic_refresh_loss",
+  "capture_failed",
+]
+
+[[component]]
+field = "deferral"
+struct = "DeferralFolds"
+owner = "inventory_coordinator/coverage/deferral.rs"
+level = 3
+fields = [
+  "deferral_folds",
+  "folded_deferral_ids",
+  "stop_backlog_pending",
+]
+
+[[component]]
+field = "joint_domain"
+struct = "JointDomains"
+owner = "inventory_coordinator/semantics/joint_domain.rs"
+level = 3
+fields = [
+  "refused_semantic_domains",
+]
+
+[[component]]
+field = "semantic_tail"
+struct = "SemanticTail"
+owner = "inventory_coordinator/semantics/tail.rs"
+level = 3
+fields = [
+  "pending_adjudication",
+  "tail_uncertain",
+  "complete_scanned",
+  "proven_images",
+]
+
+[[component]]
+field = "joint_commit"
+struct = "JointCommit"
+owner = "inventory_coordinator/semantics/joint/commit.rs"
+level = 3
+fields = [
+  "seal_diagnosis",
+  "joint_publication",
+  "refuse_joint_finish_publication_once",
+]
+
+[[component]]
+field = "joint_births"
+struct = "JointBirths"
+owner = "inventory_coordinator/semantics/joint/births.rs"
+level = 3
+fields = [
+  "test_force_prepare_refusal",
+  "joint_birth_funnel",
+  "joint_births_installed",
+]
+
+[[component]]
+field = "birth_reoffer"
+struct = "BirthReofferState"
+owner = "inventory_coordinator/semantics/joint/birth_reoffer.rs"
+level = 3
+fields = [
+  "birth_decline_streak",
+  "births_reoffer_queue",
+  "last_births_tail",
+]
+
+[[component]]
+field = "joint_audit"
+struct = "JointAuditCounts"
+owner = "inventory_coordinator/semantics/finalizer.rs"
+level = 3
+fields = [
+  "joint_subject_marks",
+  "joint_subject_audits",
+  "joint_subject_refusals_before_rearm",
+  "joint_subject_refusals_after_rearm",
+  "joint_first_rearm_seen",
+]
+
+[[component]]
+field = "joint_disclosure"
+struct = "JointDisclosure"
+owner = "inventory_coordinator/joint_publication.rs"
+level = 3
+fields = [
+  "audit_voids_disclosed",
+  "retained_decoder_malformed",
+  "joint_watchdog_notes",
+  "joint_first_overload",
+]
+
+[[component]]
+field = "exec_stash"
+struct = "ExecStash"
+owner = "inventory_coordinator/exec_stash.rs"
+level = 3
+fields = [
+  "exec_exe",
+  "exec_exe_cap",
+  "exec_exe_shed",
+  "exec_pruned",
+  "exec_pruned_cap",
+  "exec_pruned_overflow",
+  "exec_loss_domains",
+  "exe_resolver",
+  "exe_probe_cache",
+  "timens_boottime_ok",
+]
+
+[[component]]
+field = "pair_counts"
+struct = "PairCounts"
+owner = "inventory_coordinator/counts.rs"
+level = 3
+fields = [
+  "setup_endpoints",
+  "pair_counts",
+  "pair_targets",
+  "count_ownership",
+  "attach_ticks",
+]
+
+[[component]]
+field = "pruned_pairs"
+struct = "PrunedPairs"
+owner = "inventory_coordinator/counts/pruned_pairs.rs"
+level = 3
+fields = [
+  "pair_dropped_tombstones",
+  "pair_evict_cursor",
+  "pair_dropped_totals",
+  "pair_prune_overflow",
+  "pair_prune_cap",
+  "pair_drain_cursor",
+]
+
+[[component]]
+field = "folded_pairs"
+struct = "FoldedPairs"
+owner = "inventory_coordinator/counts/folded_pairs.rs"
+level = 3
+fields = [
+  "pair_folded",
+  "pair_fold_lost",
+  "pair_fold_lost_overflow",
+  "pair_fold_lost_poisoned",
+  "pair_fold_memory_overflow",
+  "pair_fold_evict_cursor",
+  "fold_pair_target_visits",
+  "fold_pair_recovery_visits",
+  "fold_pair_drop_visits",
+  "fold_pair_settle_visits",
+]
+
+[[component]]
+field = "placement"
+struct = "CountPlacement"
+owner = "inventory_coordinator/counts/placement.rs"
+level = 3
+fields = [
+  "pending_ids",
+  "placement_generations",
+  "next_pending_id",
+]
+
+[[component]]
+field = "recovery"
+struct = "PairRecoveries"
+owner = "inventory_coordinator/counts/recovery.rs"
+level = 3
+fields = [
+  "recoveries",
+  "recovery_order",
+  "recovery_cursor",
+  "recovery_order_search_visits",
+]
+
+[[component]]
+field = "fold"
+struct = "CallerFold"
+owner = "inventory_coordinator/fold.rs"
+level = 3
+fields = [
+  "fold_identity_unpaced_writes",
+  "forwarding_match_visits",
+  "rendered_callers",
+  "pending_close_queue",
+  "retired_caller_rows",
+  "retired_with_calls",
+  "staged_retirements",
+]
+
+[[component]]
+field = "fold_edges"
+struct = "FoldEdgeVisits"
+owner = "inventory_coordinator/fold/edges.rs"
+level = 3
+fields = [
+  "fold_edge_commit_visits",
+  "fold_instance_commit_visits",
+  "fold_commit_identity_inserts",
+  "fold_identity_insert_marks",
+  "fold_edge_sizing_visits",
+  "fold_summary_sizing_visits",
+]
+
+[[component]]
+field = "admission"
+struct = "AdmissionDisclosure"
+owner = "inventory_coordinator/admission.rs"
+level = 3
+fields = [
+  "folded_terminal_missed",
+  "folded_terminal_refused",
+  "folded_terminal_without_joins",
+  "reported_callers_never_admitted",
+  "reported_admitted_without_joins",
+  "reported_callers_refused_admission",
+]
+
+[[component]]
+field = "native_owners"
+struct = "NativeOwners"
+owner = "inventory_coordinator/native_owner.rs"
+level = 3
+fields = [
+  "owners",
+  "pending_owners",
+  "scanned_owners",
+  "churned_owners",
+  "next_window",
+]
+
+[[component]]
+field = "native_witness"
+struct = "NativeWitness"
+owner = "inventory_coordinator/native_witness.rs"
+level = 3
+fields = [
+  "identity_unavailable_refused",
+  "identity_budget_exhausted",
+  "lifecycle_high_water_bytes",
+  "diagnostic_health",
+]
+
+[[component]]
+field = "successor"
+struct = "ExecSuccessors"
+owner = "inventory_coordinator/successor.rs"
+level = 3
+fields = [
+  "pending_successors",
+]
+
+[[component]]
+field = "leader_exit"
+struct = "LeaderExits"
+owner = "inventory_coordinator/leader_exit.rs"
+level = 3
+fields = [
+  "leader_link_loss_noted",
+  "leader_exit_witness",
+  "holder_pool",
+  "deferred_hooks",
+  "pending_leader_exits",
+  "leader_exit_cursor",
+  "exit_clocks_comparable",
+  "exit_clock_gap_noted",
+]
+
+[[component]]
+field = "stop"
+struct = "StopState"
+owner = "inventory_coordinator/stop.rs"
+level = 3
+fields = [
+  "stopped",
+  "stop_source",
+]
+
+[[component]]
+field = "newcomers"
+struct = "Newcomers"
+owner = "inventory_coordinator/newcomers.rs"
+level = 3
+fields = [
+  "post_pass_exec_newcomers",
+  "ever_enumerated",
+  "stop_diff_done",
+  "pending_exec_newcomers",
+  "short_lived_never_scanned",
+  "short_lived_untracked",
+  "completed_scan_pass",
+]
+
+[[component]]
+field = "cgroup_pass"
+struct = "CgroupPass"
+owner = "inventory_coordinator/cgroup_pass.rs"
+level = 3
+fields = [
+  "cgroup_fence",
+  "pending_cgroup",
+  "completed_cgroup",
+  "cgroup_file_facts",
+  "history_refusals",
+  "walk_incomplete_passes",
+  "last_scan_progress",
+]
+
+[[component]]
+field = "diagnostics"
+struct = "DiagnosticsState"
+owner = "inventory_coordinator/diagnostics.rs"
+level = 3
+fields = [
+  "diagnostics",
+  "diagnostic_native_unavailable",
+]

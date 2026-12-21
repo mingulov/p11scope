@@ -1,0 +1,224 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+# CallerRegistry components: which fields each child module owns. The
+# methods already sit in the owner files; the regroup moves the fields
+# after them. Same format as engine.toml: owner paths are relative to
+# src/discovery/, field lists are in struct declaration order, `stay`
+# lists what remains on the struct. Owners under instance_input/ are
+# not direct children of the struct's file, which the regroup tool
+# requires; regroup those by hand.
+
+stay = [
+  "semantic_resources",
+  "limits",
+  "retired",
+  "test_registry_visits",
+  "foreign_unrouted_calls",
+  "settlement_latency",
+  "module_init",
+  "semantic_sealed",
+]
+
+[struct]
+file = "src/discovery/caller_registry.rs"
+name = "CallerRegistry"
+
+[[component]]
+field = "records"
+struct = "RegistryRecords"
+owner = "caller_registry/registry_apply.rs"
+level = 3
+fields = [
+  "next_module",
+  "callers",
+  "modules",
+  "modules_by_key",
+  "edges",
+  "endpoints_total",
+  "callers_refused",
+  "retired_mapping_refusals",
+  "modules_refused",
+  "edges_refused",
+  "endpoints_refused",
+]
+
+[[component]]
+field = "coverage"
+struct = "RegistryCoverage"
+owner = "caller_registry/registry_coverage.rs"
+level = 3
+fields = [
+  "last_health_regression_ns",
+  "watches_ended_ns",
+  "counted_loss",
+  "counted_clean_exit",
+  "counted_generic_loss",
+  "coverage_gap_memo",
+  "module_mapping_counts",
+  "dirty_observe_pairs",
+]
+
+[[component]]
+field = "gap_log"
+struct = "GapLog"
+owner = "caller_registry/registry_gaps.rs"
+level = 3
+fields = [
+  "gaps",
+  "gap_repeats",
+  "gap_classes",
+  "notes_suppressed",
+  "gap_index",
+  "suppressed_seen",
+  "suppressed_hasher",
+  "gaps_suppressed",
+  "unrouted_aggregates",
+  "shed_aggregates",
+  "terminal_aggregate_retained",
+  "exhaustion_aggregate",
+  "demoted_placed_aggregates",
+  "unproven_seed_excluded_aggregates",
+  "info_lane_pending",
+  "terminal_phase",
+  "uncovered_reason",
+]
+
+[[component]]
+field = "intake"
+struct = "RegistryIntake"
+owner = "caller_registry/registry_intake.rs"
+level = 3
+fields = [
+  "staged",
+  "witness_census",
+]
+
+[[component]]
+field = "publication"
+struct = "RegistryPublication"
+owner = "caller_registry/registry_publish.rs"
+level = 3
+fields = [
+  "joint_publication",
+  "demoted_place_growth",
+  "facts_revision",
+  "published_revision",
+  "entry_pass",
+  "instance_first_observed",
+]
+
+[[component]]
+field = "unidentified"
+struct = "UnidentifiedImages"
+owner = "caller_registry/registry_unbound.rs"
+level = 3
+fields = [
+  "witness_gap_memo",
+  "unbound_image_limits",
+  "unidentified_images",
+  "unidentified_images_saturated",
+  "unidentified_pids_dropped",
+  "unidentified_folded",
+  "unidentified_fold_overflow_images",
+  "unidentified_fold_overflow_calls",
+  "unidentified_folded_total",
+  "unidentified_fold_ring",
+  "unidentified_fold_ring_order",
+]
+
+[[component]]
+field = "witness"
+struct = "WitnessPlacement"
+owner = "caller_registry/registry_apply_edges.rs"
+level = 3
+fields = [
+  "witness_placement",
+  "pending_count_decisions",
+]
+
+[[component]]
+field = "folded"
+struct = "FoldedGlobals"
+owner = "caller_registry/registry_views.rs"
+level = 3
+fields = [
+  "folded_mechs_global",
+  "folded_identities_global",
+  "folded_instances_global",
+]
+
+[[component]]
+field = "semantic_budget"
+struct = "SemanticBudget"
+owner = "caller_registry/registry_coverage.rs"
+level = 3
+fields = [
+  "semantic_occupied",
+  "semantic_refused",
+]
+
+[[component]]
+field = "grants"
+struct = "JointGrants"
+owner = "caller_registry/instance_input/joint_registration.rs"
+level = 3
+fields = [
+  "joint_grants",
+  "origin_grant_keys",
+  "validate_epoch",
+  "grant_by_image_router",
+  "joint_grant_allocation",
+  "joint_grant_storage",
+  "joint_reseed_queue",
+  "joint_reseed_queued",
+  "reseed_queue",
+  "reseed_queued",
+]
+
+[[component]]
+field = "joint_feed"
+struct = "JointFeedState"
+owner = "caller_registry/instance_input/joint_feeds.rs"
+level = 3
+fields = [
+  "joint_feeds",
+  "tick_queue",
+  "tick_queued",
+  "release_queue",
+  "release_queued",
+  "joint_take_reseed_spent",
+]
+
+[[component]]
+field = "joint_reduce"
+struct = "JointReduceState"
+owner = "caller_registry/instance_input/joint_reduce.rs"
+level = 3
+fields = [
+  "joint_keyuse",
+  "assoc_fallback",
+  "key_projection",
+  "joint_direct_fallback",
+]
+
+[[component]]
+field = "staged_disposal"
+struct = "StagedDisposalState"
+owner = "caller_registry/instance_input/staged_disposal.rs"
+level = 3
+fields = [
+  "quantum_touched_feeds",
+  "passes_since_session_abandon",
+  "staged_disposal",
+  "test_disposal_reads",
+]
+
+[[component]]
+field = "instances"
+struct = "InstanceState"
+owner = "caller_registry/instance_input/instance_apply.rs"
+level = 3
+fields = [
+  "instance_state",
+  "joint_accounting",
+]

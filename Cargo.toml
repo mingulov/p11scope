@@ -40,7 +40,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 libc = "0.2"
 scopekit-cgroup = { version = "0.0.0", path = "crates/shared/scopekit-cgroup" }
 scopekit-procfs = { version = "0.0.0", path = "crates/shared/scopekit-procfs" }
-p11scope-bpf-multi = { version = "0.0.0", path = "crates/bpf-multi" }
+scopekit-uprobe-multi = { version = "0.0.0", path = "crates/shared/scopekit-uprobe-multi" }
 p11scope-ebpf-common = { version = "0.0.0", path = "crates/ebpf-common", features = ["user"] }
 p11scope-manifest = { version = "0.0.0", path = "crates/manifest", features = ["identify"] }
 pkcs11-module = "0.2.3"
@@ -69,7 +69,7 @@ toml = { version = "1", default-features = false, features = ["parse", "std"] }
 sha2 = "=0.11.0"
 
 [workspace]
-members = ["crates/discover", "crates/manifest", "crates/ebpf-common", "crates/bpf-multi", "crates/shared/scopekit-hostenv", "crates/devtools/regroup", "crates/shared/scopekit-procfs", "crates/shared/scopekit-credit", "crates/shared/scopekit-cgroup", "crates/shared/scopekit-heldfile", "crates/shared/scopekit-uprobe-multi", "crates/shared/scopekit-identity", "crates/shared/scopekit-elf"]
+members = ["crates/discover", "crates/manifest", "crates/ebpf-common", "crates/shared/scopekit-hostenv", "crates/devtools/regroup", "crates/shared/scopekit-procfs", "crates/shared/scopekit-credit", "crates/shared/scopekit-cgroup", "crates/shared/scopekit-heldfile", "crates/shared/scopekit-uprobe-multi", "crates/shared/scopekit-identity", "crates/shared/scopekit-elf"]
 exclude = ["third-party/src/aya-0.14.0-p2", "third-party/src/aya-obj-0.3.0-p2"]
 
 [patch.crates-io]

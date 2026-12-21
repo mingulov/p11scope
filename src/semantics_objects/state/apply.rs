@@ -1,0 +1,427 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+
+use super::*;
+
+impl ModelState {
+    pub(super) fn apply_begin(&mut self, token: CallToken) {
+        let call = &self.pending[&token];
+        let state = &self.domains[&call.domain];
+        let qualified = state.bootstrap.is_some_and(|b| call.begin >= b);
+        let mut snapshot = Snapshot {
+            qualified,
+            generation: state.generation,
+            ..EMPTY_SNAPSHOT
+        };
+        if qualified {
+            snapshot.session = call
+                .session_handle()
+                .and_then(|h| state.live_sessions.get(&h).copied());
+            for (index, input) in call.inputs.iter().enumerate() {
+                snapshot.inputs[index] = match input {
+                    HandleInput::Absent => OriginState::Absent,
+                    HandleInput::Unreadable => OriginState::Unproven(ObjectGap::UnprovenInput),
+                    HandleInput::Value(h) => match snapshot.session {
+                        Some(s) => match state.bindings.get(&(s, *h)) {
+                            Some(Binding::View(id)) => OriginState::Settled(*id),
+                            Some(Binding::Tombstone) => {
+                                OriginState::Unproven(ObjectGap::DependencyBroken)
+                            }
+                            None => OriginState::Deferred,
+                        },
+                        None => OriginState::Deferred,
+                    },
+                };
+            }
+        }
+        let call = self.pending.get_mut(&token).expect("pending call");
+        call.snapshot = snapshot;
+        call.begin_applied = true;
+    }
+
+    pub(super) fn apply_end(
+        &mut self,
+        token: CallToken,
+        effects: &mut ObjectEffects,
+        ledger: &mut super::super::journal::StagingLedger,
+    ) {
+        let call = {
+            let call = self.pending.get_mut(&token).expect("pending call");
+            call.end_applied = true;
+            call.clone()
+        };
+        let completion = call.completion.clone().expect("applied completion");
+        let outcome = return_class(call.function, completion.rv, completion.malformed);
+        let rv = CkRv(completion.rv);
+
+        // The module was finalized by a call this capture never saw. Like
+        // the removal escalations below, this only retires, ends or
+        // contradicts, so it applies even to an unqualified end.
+        if !completion.malformed && rv == CkRv::CRYPTOKI_NOT_INITIALIZED {
+            self.contradict(
+                call.domain,
+                ObjectGap::UnseenFinalize,
+                None,
+                effects,
+                ledger,
+            );
+            return;
+        }
+        // P4 Initialize era rule. Qualification here
+        // is journal/seal qualification — a matched BEGIN/END pair with
+        // owned cuts settled through a consistent prefix — not model
+        // bootstrap qualification, which by construction cannot precede
+        // a first mint (P4-M1). The arm therefore runs outside the
+        // qualified gate below, like the escalation above. No generic
+        // removal escalation follows: a failed Initialize leaves
+        // provider state unchanged (symmetric to failed Finalize), so
+        // errors must not retire scope.
+        if call.kind == CallKind::Lifecycle(lifecycle::CRYPTOKI_INITIALIZE) {
+            self.apply_initialize_era(&call, &completion, outcome, effects, ledger);
+            return;
+        }
+        let scope = self.call_scope(&call);
+
+        // A proof void after this call's begin replay rejects its snapshot,
+        // even when a newer bootstrap is in force.
+        if !call.snapshot.qualified
+            || call.snapshot.generation != self.domains[&call.domain].generation
+        {
+            self.gap_effect(effects, ObjectGap::BootstrapUnproven);
+        } else if !self.apply_qualified_end(token, &call, &completion, outcome, effects, ledger) {
+            return;
+        }
+
+        // Removal/corruption returns reach beyond the call itself.
+        if completion.malformed
+            || call.kind == CallKind::Lifecycle(lifecycle::FINALIZE)
+            || self.domains[&call.domain].ended.is_some()
+        {
+            return;
+        }
+        if rv == CkRv::DEVICE_REMOVED || rv == CkRv::TOKEN_NOT_PRESENT || rv == CkRv::DEVICE_ERROR {
+            self.end_scope_sessions(call.domain, scope, ObjectGap::DeviceLoss, effects);
+        } else if rv == CkRv::GENERAL_ERROR {
+            self.retire_scope(call.domain, scope, ObjectGap::AmbiguousOutcome, effects);
+        }
+        // Device-loss escalation above may dispose sessions; flush their
+        // queued releases so no dead charge denies later admissions.
+        self.flush_deferred_releases(ledger);
+    }
+
+    /// P4 Initialize era rule (merged P4-M1…M6).
+    /// Exactly one qualified `CKR_OK` mints one never-reused
+    /// initialization era; everything else mints nothing. The entry
+    /// session word is never read as a session (P4-M2, ARG_NONE), so
+    /// no session is resolved and no input ever joins here.
+    ///
+    /// Initialization state is separate from journal/bootstrap
+    /// qualification: a birth bootstrap (installed before the first
+    /// call of an ordinary attested seal) is not evidence a previous
+    /// Initialize succeeded. The first mint requires the call's own
+    /// qualified begin snapshot under independent original custody
+    /// (P4-M1/M3); success itself is never journal authority (P4-M3–M5).
+    /// A genuine second success on the live era contradicts; a voided
+    /// domain (generation != 0) mints nothing and needs a new sealed
+    /// era domain. No new gap or effect vocabulary: the mint is proven
+    /// by follow-on qualification, contradiction reuses
+    /// `UnseenFinalize` (H9 v2 discipline).
+    pub(super) fn apply_initialize_era(
+        &mut self,
+        call: &PendingCall,
+        completion: &Completion,
+        outcome: Outcome,
+        effects: &mut ObjectEffects,
+        ledger: &mut super::super::journal::StagingLedger,
+    ) {
+        // P4-M4, carved out before everything: ALREADY_INITIALIZED
+        // confirms initialized state consistent with the live era — a
+        // benign no-op (no mint, no end, no void, no contradiction),
+        // whatever the domain state.
+        if !completion.malformed && CkRv(completion.rv) == CkRv::CRYPTOKI_ALREADY_INITIALIZED {
+            return;
+        }
+        // P4-M4: every other non-OK return — errors, PENDING
+        // (Initialize is synchronous), malformed completions (which
+        // classify Ambiguous) — mints nothing and disturbs nothing.
+        if outcome != Outcome::Ok {
+            return;
+        }
+        let domain = call.domain;
+        let state = &self.domains[&domain];
+        // Ended domains never resurrect (producer contract): no mint,
+        // no clear, no re-bootstrap. Unreachable through begin/settle
+        // (begins on ended domains are refused; end_domain releases
+        // in-flight tickets to StaleToken), but the guard documents
+        // the M3 terminal-era invariant.
+        if state.ended.is_some() {
+            return;
+        }
+        if state.generation != 0 {
+            // Proof voided after activity (loss, ambiguity or
+            // contradiction): M4 mints nothing on loss or ambiguity.
+            // Checked before the live-era arm so a voided mint never
+            // re-contradicts. Recovery needs a new sealed era domain
+            // (P4-M5).
+            return;
+        }
+        if state.initialized {
+            // P4-M5: a non-malformed OK while the era is live
+            // contradicts, qualified or not — a conforming provider
+            // answers ALREADY there, so OK evidences an unseen
+            // Finalize or a nonconforming provider (a pre-bootstrap
+            // straddler OK voids on unproven evidence, fail-closed),
+            // and joins published since the unseen boundary cannot be
+            // located (a clean end_domain would leave them Valid).
+            self.contradict(domain, ObjectGap::UnseenFinalize, None, effects, ledger);
+            return;
+        }
+        if !call.snapshot.qualified || call.snapshot.generation != state.generation {
+            // Unqualified success mints nothing: success itself is not
+            // journal authority (P4-M3–M5). The first era needs the
+            // call's own qualified begin under independent original
+            // custody (birth bootstrap, consistent prefix).
+            return;
+        }
+        // P4-M3 mint: held, never initialized, never voided
+        // (generation 0), not ended, with a qualified begin. The era
+        // anchor is the Initialize return cut: later begins qualify,
+        // while pre-split snapshots (begin below the anchor) can never
+        // publish across it.
+        let cut = completion.cut;
+        if state.fence_floor.is_some_and(|floor| cut <= floor) {
+            // Uncertainty at or above the boundary: M4 mints nothing.
+            return;
+        }
+        // Pending and straddling calls are fenced — except fellow
+        // Initialize calls, which P4-M5 judges on the post-mint era
+        // (a concurrent second OK then contradicts). `fence` skips
+        // applied calls and the minting call itself.
+        let straddlers: Vec<CallToken> = self
+            .domain_calls(domain)
+            .into_iter()
+            .filter(|candidate| {
+                let other = &self.pending[candidate];
+                other.begin < cut
+                    && other.kind != CallKind::Lifecycle(lifecycle::CRYPTOKI_INITIALIZE)
+            })
+            .collect();
+        for straddler in straddlers {
+            self.fence(straddler);
+        }
+        let state = self.domains.get_mut(&domain).expect("domain");
+        state.bootstrap = Some(cut);
+        state.initialized = true;
+    }
+
+    /// Joins and actions of a qualified end. Returns false when the call
+    /// was a null-mechanism cancel (no further escalation applies).
+    pub(super) fn apply_qualified_end(
+        &mut self,
+        token: CallToken,
+        call: &PendingCall,
+        completion: &Completion,
+        outcome: Outcome,
+        effects: &mut ObjectEffects,
+        ledger: &mut super::super::journal::StagingLedger,
+    ) -> bool {
+        // Init null-mechanism cancellation precedes object association.
+        if outcome == Outcome::Ok
+            && is_null_cancel_init(call.function)
+            && let Some(reason) =
+                null_mechanism_gap(call.entry_mechanism, completion.return_mechanism)
+        {
+            if reason == ObjectGap::NullMechanismCancel {
+                self.gap(reason);
+            } else {
+                self.unresolved(effects, token, reason);
+            }
+            return false;
+        }
+        self.apply_action(token, call, outcome, effects, ledger);
+        true
+    }
+
+    /// The slot scope a call may have acted on: its entry session's scope,
+    /// its own slot argument for session-less calls, otherwise unknown.
+    pub(super) fn call_scope(&self, call: &PendingCall) -> SlotScope {
+        let session = call.snapshot.session.or_else(|| {
+            call.session_handle()
+                .and_then(|h| self.domains[&call.domain].live_sessions.get(&h).copied())
+        });
+        match (session, call.session) {
+            (Some(s), _) => self.session_scope(Some(s)),
+            (None, HandleInput::Absent) => call.scope,
+            (None, _) => SlotScope::Unknown,
+        }
+    }
+
+    pub(super) fn apply_action(
+        &mut self,
+        token: CallToken,
+        call: &PendingCall,
+        outcome: Outcome,
+        effects: &mut ObjectEffects,
+        ledger: &mut super::super::journal::StagingLedger,
+    ) {
+        let (interference, metadata_interference) = self.interference(token);
+
+        let session = match self.resolve_session(token, call, outcome, effects) {
+            SessionRes::Live(s) => Some(s),
+            SessionRes::NoSession => None,
+            SessionRes::Unknown(scope) => {
+                // The acting session is unknown: a boundary that may have
+                // taken effect widens over every compatible view.
+                if outcome.may_affect() {
+                    self.widen_unknown_session(call, scope, effects);
+                }
+                // 6.07b F3: an Unknown-session PENDING origin mints the
+                // effect with no frozen inputs (no record is stored:
+                // no incarnation key exists). Permanently unknown.
+                if outcome == Outcome::Pending && matches!(call.kind, CallKind::Object(_)) {
+                    self.mint_deferred(token, call, None, interference, effects, ledger);
+                }
+                return;
+            }
+        };
+
+        if outcome == Outcome::SessionInvalid
+            && let Some(s) = session
+            && call.kind != CallKind::Lifecycle(lifecycle::CLOSE_SESSION)
+        {
+            self.close_session(s, Some(ObjectGap::SessionContradiction), None, effects);
+            self.flush_deferred_releases(ledger);
+            return;
+        }
+
+        // 6.07b: a PENDING object END freezes its origin BEFORE the
+        // action arm runs (destroy-PENDING retires its target below;
+        // joins evaluate pre-mutation, like the Ok path).
+        if outcome == Outcome::Pending && matches!(call.kind, CallKind::Object(_)) {
+            // F3: only a snapshot-proven Live session freezes inputs —
+            // a FirstObserved incarnation never qualifies (a session
+            // bound after entry never joins retroactively).
+            let live = session.filter(|s| {
+                call.snapshot.session == Some(*s)
+                    && self
+                        .sessions
+                        .get(s)
+                        .is_some_and(|record| record.state == SessionState::Live)
+            });
+            self.mint_deferred(token, call, live, interference, effects, ledger);
+        }
+
+        match call.kind {
+            CallKind::Object(action) => {
+                if let Some(family) = creation_family(action) {
+                    self.apply_creation(
+                        token,
+                        call,
+                        family,
+                        outcome,
+                        session,
+                        interference,
+                        effects,
+                    );
+                } else {
+                    match action {
+                        ObjectAction::Destroy => {
+                            self.apply_destroy(token, call, outcome, session, interference, effects)
+                        }
+                        ObjectAction::Find => {
+                            self.apply_find(token, call, outcome, session, interference, effects)
+                        }
+                        ObjectAction::GetAttributes => self.apply_access(
+                            token,
+                            call,
+                            outcome,
+                            session,
+                            interference,
+                            Some(metadata_interference),
+                            effects,
+                        ),
+                        ObjectAction::SetAttributes => self.apply_set_attributes(
+                            token,
+                            call,
+                            outcome,
+                            session,
+                            interference,
+                            effects,
+                        ),
+                        _ => self.apply_access(
+                            token,
+                            call,
+                            outcome,
+                            session,
+                            interference,
+                            None,
+                            effects,
+                        ),
+                    }
+                }
+            }
+            CallKind::Lifecycle(action) => match action {
+                lifecycle::OPEN_SESSION => self.apply_open(token, call, outcome, effects),
+                lifecycle::CLOSE_SESSION => {
+                    self.apply_close(token, call, outcome, session, interference, effects)
+                }
+                lifecycle::CLOSE_ALL_SESSIONS => {
+                    self.apply_close_all(token, call, outcome, effects)
+                }
+                lifecycle::LOGOUT => self.apply_logout(call, outcome, session, effects),
+                lifecycle::FINALIZE => self.apply_finalize(token, call, outcome, effects, ledger),
+                lifecycle::SESSION_CANCEL => self.apply_cancel(outcome, session),
+                _ => {}
+            },
+            // Neutral terminals apply no object effect: ordering, overlap
+            // and loss participation only. Session resolution above still
+            // runs, so an invalid acting session stays conservative.
+            CallKind::Neutral => {}
+        }
+        // Close, close-all, creation-overflow, open-reuse and session-cancel
+        // arms above may dispose sessions; flush their queued releases
+        // before returning.
+        self.flush_deferred_releases(ledger);
+    }
+
+    /// Boundary effects of a call whose acting session is not known.
+    pub(super) fn widen_unknown_session(
+        &mut self,
+        call: &PendingCall,
+        scope: SlotScope,
+        effects: &mut ObjectEffects,
+    ) {
+        match call.kind {
+            CallKind::Object(ObjectAction::Destroy) => self.retire_aliases(
+                call.domain,
+                None,
+                scope,
+                None,
+                ObjectGap::DestroyAlias,
+                effects,
+            ),
+            CallKind::Object(ObjectAction::SetAttributes) => {
+                for id in self.live_views(call.domain) {
+                    if self
+                        .session_scope(Some(self.objects[&id].session))
+                        .compatible(scope)
+                    {
+                        self.invalidate_metadata(id, ObjectGap::MetadataUncertain, effects);
+                    }
+                }
+            }
+            CallKind::Lifecycle(lifecycle::CLOSE_SESSION) => self.close_other_views(
+                call.domain,
+                None,
+                scope,
+                false,
+                ObjectGap::CloseUncertain,
+                effects,
+            ),
+            CallKind::Lifecycle(lifecycle::LOGOUT) => {
+                self.retire_scope(call.domain, scope, ObjectGap::LogoutUncertain, effects)
+            }
+            _ => {}
+        }
+    }
+}

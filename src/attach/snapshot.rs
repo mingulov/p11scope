@@ -534,6 +534,21 @@ pub(crate) struct DiscoveryStageOutcome {
     pub(crate) capacity_blocked: bool,
 }
 
+/// The DISCOVERY ring-drain snapshot for the exit-order ring proof:
+/// items taken off the ring so far (`consumed`, malformed included),
+/// the `consumed` value at the last read that observed the ring truly
+/// empty (`drained_at`, `None` until the first such read), and items
+/// waiting in the session's staged FIFO. The three are read together:
+/// the proof compares `drained_at` against `consumed` and requires
+/// zero staged. Read-only: obtaining it never creates a reader, and a
+/// session without a consumer reports `None` instead of this struct.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DiscoveryRingState {
+    pub(crate) consumed: u64,
+    pub(crate) drained_at: Option<u64>,
+    pub(crate) staged: usize,
+}
+
 impl DiscoveryStage {
     /// About 3.7 MiB of 920-byte records, more than one full shared-scope
     /// ring.

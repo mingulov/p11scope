@@ -36793,21 +36793,16 @@ fn discovery_reserve_precedes_hook_timestamp() {
     for (index, line) in lines.iter().enumerate() {
         let number = index + 1;
         if line.contains("DISCOVERY.reserve") {
-            reserves.push(format!(
-                "{number} ({})",
-                enclosing_bpf_fn(&lines, index)
-            ));
+            reserves.push(format!("{number} ({})", enclosing_bpf_fn(&lines, index)));
         }
         if line.contains("addr_of_mut!((*raw).hook_ts_ns)") {
-            stores.push(format!(
-                "{number} ({})",
-                enclosing_bpf_fn(&lines, index)
-            ));
+            stores.push(format!("{number} ({})", enclosing_bpf_fn(&lines, index)));
         }
     }
     assert_eq!(reserves.len(), 1, "DISCOVERY.reserve sites: {reserves:?}");
     assert!(
-        reserves[0].ends_with("(fn reserve_discovery() -> Option<RingBufEntry<DiscoveryRecord>> {)"),
+        reserves[0]
+            .ends_with("(fn reserve_discovery() -> Option<RingBufEntry<DiscoveryRecord>> {)"),
         "DISCOVERY.reserve must stay the single site inside reserve_discovery: {reserves:?}",
     );
     assert_eq!(stores.len(), 1, "hook timestamp stores: {stores:?}");

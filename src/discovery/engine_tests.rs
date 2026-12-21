@@ -64634,7 +64634,11 @@ fn order_ledger_unproven_feed_files_one_honest_overflow() {
         .iter()
         .filter(|skip| skip.reason.contains("exit-order ledger overflowed"))
         .collect();
-    assert_eq!(overflows.len(), 1, "one honest overflow, never a silent drop");
+    assert_eq!(
+        overflows.len(),
+        1,
+        "one honest overflow, never a silent drop"
+    );
     assert!(
         engine.all_leader_exit_events.contains(&(base, 1_000)),
         "earlier entries keep proving order past the overflow"

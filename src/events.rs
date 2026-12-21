@@ -2198,6 +2198,12 @@ pub(crate) struct DiscoveryDrain<S> {
     /// per-ring cross-check. Session staging pops via `dequeue`, so
     /// staged-but-unapplied items are already counted here.
     consumed: u64,
+    /// The `consumed` value at the last read that observed a truly
+    /// empty ring (`None` behind equal positions): `None` until the
+    /// first such read, overwritten by every later one. A `None`
+    /// behind a busy head sets nothing. The engine's ring-drain
+    /// proofs compare this against `consumed`.
+    drained_at: Option<u64>,
     _domain: Option<DiscoveryDomain>,
     trace_tap: Option<crate::attach::detailed_identity::ProofTap>,
     pid_lifecycle_tap: Option<crate::attach::PidLifecycleTap>,
@@ -2225,6 +2231,7 @@ impl OwnedDiscoveryDrain {
         Ok(Self {
             source: ring,
             consumed: 0,
+            drained_at: None,
             _domain: Some(domain.clone()),
             trace_tap: None,
             pid_lifecycle_tap: None,
@@ -2281,6 +2288,7 @@ impl<S: RecordSource> DiscoveryDrain<S> {
         Self {
             source,
             consumed: 0,
+            drained_at: None,
             _domain: Some(domain),
             trace_tap: None,
             pid_lifecycle_tap: None,
@@ -2292,6 +2300,7 @@ impl<S: RecordSource> DiscoveryDrain<S> {
         Self {
             source,
             consumed: 0,
+            drained_at: None,
             _domain: None,
             trace_tap: None,
             pid_lifecycle_tap: None,
@@ -2313,6 +2322,14 @@ impl<S: RecordSource> DiscoveryDrain<S> {
     /// unapplied items are already counted.
     pub(crate) fn consumed(&self) -> u64 {
         self.consumed
+    }
+
+    /// The `consumed` value at the last truly-empty read (`None` when
+    /// no read has observed the ring empty yet). Overwritten by every
+    /// later empty read; a `None` behind a busy head leaves it alone.
+    #[allow(dead_code)] // The ring-proof mint calls from C4.
+    pub(crate) fn drained_at(&self) -> Option<u64> {
+        self.drained_at
     }
 
     pub(crate) fn dequeue(&mut self) -> Option<DiscoveryItem>
@@ -2340,6 +2357,8 @@ impl<S: RecordSource> DiscoveryDrain<S> {
             });
         if decoded.is_some() {
             self.consumed = self.consumed.saturating_add(1);
+        } else if !discovery_head_pending(self) {
+            self.drained_at = Some(self.consumed);
         }
         let empty_positions = if decoded.is_none()
             && (self.pid_lifecycle_tap.is_some() || self.trace_tap.is_some())
@@ -4107,12 +4126,36 @@ mod tests {
         );
     }
 
-    /// L5 stub: a `None` behind a busy head sets no `drained_at`; an
-    /// empty `None` (positions equal) stamps it to `consumed`. Real
-    /// test lands with the drain-state API.
+    /// L5: a `None` behind a busy head sets no `drained_at` (the
+    /// read observed nothing, not emptiness); an empty `None`
+    /// (positions equal) stamps it to `consumed`, overwritten by
+    /// every later empty read.
     #[test]
     fn drain_empty_read_stamps_drained_at_only_when_truly_empty() {
-        panic!("needs DiscoveryDrain::drained_at: fails until the drain-state API lands");
+        let mut exit: DiscoveryRecord = unsafe { std::mem::zeroed() };
+        exit.kind = DISCOVERY_KIND_LEADER_EXIT;
+
+        let mut busy = CursorScript::scripted([]);
+        busy.producer = 8;
+        let mut busy = DiscoveryDrain::over(busy);
+        assert_eq!(busy.drained_at(), None);
+        assert!(busy.dequeue().is_none(), "the busy head reads as empty");
+        assert_eq!(busy.drained_at(), None, "a busy-head None stamps no drain");
+
+        let mut empty = DiscoveryDrain::over(CursorScript::scripted([]));
+        assert!(empty.dequeue().is_none());
+        assert_eq!(empty.drained_at(), Some(0));
+
+        let mut consumed = DiscoveryDrain::over(CursorScript::scripted([discovery_bytes(&exit)]));
+        assert!(matches!(consumed.dequeue(), Some(DiscoveryItem::Record(_))));
+        assert_eq!(consumed.drained_at(), None, "no empty read yet");
+        assert!(consumed.dequeue().is_none());
+        assert_eq!(consumed.consumed(), 1);
+        assert_eq!(
+            consumed.drained_at(),
+            Some(1),
+            "the empty read stamps the drain to consumed"
+        );
     }
 
     /// E04 correctness gate: one retained consumer serves two quanta; a

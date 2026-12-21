@@ -1893,6 +1893,15 @@ pub(crate) trait EngineSession {
     }
     fn capture_policy(&self) -> CapturePolicy;
     fn discovery_dequeue(&mut self) -> Result<Option<crate::events::DiscoveryItem>>;
+    /// The DISCOVERY ring-drain state for the exit-order ring proof:
+    /// `consumed` counts every item taken off the ring, malformed ones
+    /// included; `drained_at` is the consumed count at the last
+    /// truly-empty read (`None` when no read has observed the ring
+    /// empty). `None` when the session has no DISCOVERY consumer at
+    /// all. No default body: every session type states its drain
+    /// explicitly.
+    #[allow(dead_code)] // The ring-proof mint calls from C4.
+    fn discovery_ring_state(&self) -> Option<crate::attach::DiscoveryRingState>;
     /// Moves up to `quantum` DISCOVERY items off the kernel ring into the
     /// session's FIFO without applying any (RB-2), without letting staged
     /// plus `engine_held` exceed the shared 4,096-item allowance.
@@ -2192,6 +2201,10 @@ impl EngineSession for Session {
 
     fn discovery_dequeue(&mut self) -> Result<Option<crate::events::DiscoveryItem>> {
         Session::discovery_dequeue(self)
+    }
+
+    fn discovery_ring_state(&self) -> Option<crate::attach::DiscoveryRingState> {
+        Session::discovery_ring_state(self)
     }
 
     fn stage_discovery(

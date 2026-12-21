@@ -5343,6 +5343,28 @@ pub(crate) mod session_fixture {
         /// scripted ring outcomes here, `discovery_dequeue` serves it
         /// first, and staged items hold shared-allowance credits.
         staged: VecDeque<crate::events::DiscoveryItem>,
+        /// Scripted DISCOVERY ring-drain mirror: items taken off the
+        /// scripted ring so far, malformed ones included. Advanced by
+        /// `discovery_dequeue` on every ring item and by
+        /// `stage_discovery` on every staged item (a staged pop is
+        /// already counted, like production). Default 0.
+        pub(crate) consumed: u64,
+        /// The scripted `consumed` value at the last truly-empty read,
+        /// recorded by `discovery_dequeue` on every `Ok(None)`: a
+        /// scripted `None` is always truly empty (the script is the
+        /// whole ring; busy heads are covered on the real drain by
+        /// L5). Tests overwrite it to pose each refusal variant
+        /// (`None` for never-drained, a stale value for
+        /// consumed-since-drain). Default `None`, so `default()`
+        /// sits at `NeverDrained`.
+        #[allow(dead_code)] // The ring-proof twins pose it from C4.
+        pub(crate) drained_at: Option<u64>,
+        /// Test override: pose a session whose DISCOVERY consumer was
+        /// never created, so `discovery_ring_state` reports `None`
+        /// (the `NoConsumer` refusal) instead of the counters above.
+        /// Default false: the scripted consumer exists.
+        #[allow(dead_code)] // The ring-proof twins pose it from C4.
+        pub(crate) discovery_consumer_absent: bool,
         /// Scripted pre-arm link facts (packet 6.13 residual tests): live
         /// slot links plus their attach-complete stamps. Empty unless a test
         /// sets them; production `Session` supplies the real ones.
@@ -5808,10 +5830,29 @@ pub(crate) mod session_fixture {
         }
 
         fn discovery_dequeue(&mut self) -> Result<Option<crate::events::DiscoveryItem>> {
+            // A staged pop is already consumed (counted when staged,
+            // like production's direct FIFO pop): no second count.
             if let Some(item) = self.staged.pop_front() {
                 return Ok(Some(item));
             }
-            self.dequeues.pop_front().unwrap_or(Ok(None))
+            let next = self.dequeues.pop_front().unwrap_or(Ok(None));
+            if matches!(next, Ok(Some(_))) {
+                self.consumed = self.consumed.saturating_add(1);
+            } else if matches!(next, Ok(None)) {
+                self.drained_at = Some(self.consumed);
+            }
+            next
+        }
+
+        fn discovery_ring_state(&self) -> Option<crate::attach::DiscoveryRingState> {
+            if self.discovery_consumer_absent {
+                return None;
+            }
+            Some(crate::attach::DiscoveryRingState {
+                consumed: self.consumed,
+                drained_at: self.drained_at,
+                staged: self.staged.len(),
+            })
         }
 
         fn stage_discovery(
@@ -5826,6 +5867,10 @@ pub(crate) mod session_fixture {
             while staged < quantum && self.staged.len() < shared_cap {
                 match self.dequeues.pop_front() {
                     Some(Ok(Some(item))) => {
+                        // Production stages through the drain's
+                        // `dequeue`, so a staged-but-unapplied item is
+                        // already consumed; mirror that here.
+                        self.consumed = self.consumed.saturating_add(1);
                         self.staged.push_back(item);
                         staged += 1;
                     }

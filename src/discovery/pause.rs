@@ -439,6 +439,11 @@ struct PauseEpoch {
     successor_installed: bool,
     successor_unresolved: bool,
     protective_resume_attempted: bool,
+    /// A removal reported ARMED without prior debt: a hook may have won
+    /// between the removal's map lookup and its delete, so a stop may
+    /// hold the child with no recorded win. Cleanup protectively resumes
+    /// on this; it is not proven debt and never survives the epoch.
+    removal_doubt: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -2132,6 +2137,7 @@ impl PauseCoordinator {
             && self.may_be_stopped
             && (self.epoch.authorization_consumed
                 || self.epoch.zero_candidate
+                || self.epoch.removal_doubt
                 || (self.epoch.successor_installed
                     && self.epoch.successor_unresolved
                     && self.epoch.resume_succeeded))
@@ -2367,6 +2373,7 @@ impl PauseCoordinator {
             && self.may_be_stopped
             && (self.epoch.authorization_consumed
                 || self.epoch.zero_candidate
+                || self.epoch.removal_doubt
                 || (self.epoch.successor_installed
                     && self.epoch.successor_unresolved
                     && self.epoch.resume_succeeded))
@@ -2439,6 +2446,7 @@ impl PauseCoordinator {
         self.epoch.zero_candidate = false;
         self.epoch.accepted = false;
         self.epoch.successor_unresolved = false;
+        self.epoch.removal_doubt = false;
     }
 
     fn failure_bound(&mut self, io: &mut impl PauseIo, errors: &mut Vec<String>) -> u64 {
@@ -2681,8 +2689,18 @@ impl PauseCoordinator {
                 if matches!(source, AuthorizationSource::Removal) && successor {
                     self.epoch.successor_unresolved = false;
                 }
+                // A removal that reports ARMED without prior debt cannot
+                // prove no hook won between its lookup and its delete while
+                // the child may run: the hook would have exchanged to
+                // REQUESTED, stopped the child, and been deleted unseen.
+                // Record the doubt so cleanup protectively resumes.
+                let removal_doubt =
+                    matches!(source, AuthorizationSource::Removal) && !prior_authorization_debt;
+                if removal_doubt {
+                    self.epoch.removal_doubt = true;
+                }
                 self.may_be_stopped = if matches!(source, AuthorizationSource::Removal) {
-                    prior_authorization_debt
+                    prior_authorization_debt || removal_doubt
                 } else {
                     self.has_proven_resume_debt()
                 };
@@ -6387,9 +6405,12 @@ mod tests {
 
         coordinator.cleanup(&mut io).unwrap();
 
+        // The confirmed cycle's normal resume plus the cleanup removal's
+        // protective resume: a hook may have won inside that removal while
+        // the successor arm was live.
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),
-            1,
+            2,
             "a bare successor-only debt is cleared when its ARMED state is removed"
         );
         assert_eq!(io.authorization, None);
@@ -6596,7 +6617,12 @@ mod tests {
         coordinator.service(&mut io).unwrap();
 
         assert_eq!(coordinator.counters(), PauseCounters::partial(1));
-        assert!(!io.events.contains(&"resume"));
+        // No win was modeled, but the cleanup removal cannot prove none hid
+        // between its lookup and its delete, so it protectively resumes.
+        assert_eq!(
+            io.events.iter().filter(|event| **event == "resume").count(),
+            1
+        );
         assert!(!coordinator.rearming_enabled());
     }
 
@@ -7196,9 +7222,11 @@ mod tests {
 
         assert!(error.lifecycle());
         assert_eq!(io.authorization, None);
+        // No REQUESTED was ever observed, but the terminal removal cannot
+        // prove no hook won inside it, so it protectively resumes.
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),
-            0
+            1
         );
     }
 
@@ -7878,9 +7906,12 @@ mod tests {
         coordinator.revalidate_after_release(&mut io).unwrap();
 
         assert_eq!(io.revalidation_pause_owned, [true, true]);
+        // The confirmed cycle's normal resume plus the cleanup removal's
+        // protective resume: a hook may have won inside that removal while
+        // the successor arm was live.
         assert_eq!(
             io.events.iter().filter(|event| **event == "resume").count(),
-            1,
+            2,
             "a bare successor-only debt is cleared when its ARMED state is removed"
         );
         assert_eq!(
@@ -9969,7 +10000,10 @@ mod tests {
 
     #[test]
     fn initial_armed_or_absent_clears_only_unconsumed_resume_debt() {
-        for authorization in [Some(PAUSE_ARMED), None] {
+        // An ARMED observation still refutes the unproven stop belief, but
+        // the removal itself cannot prove no hook won inside it, so it
+        // protectively resumes; an absent key has nothing to doubt.
+        for (authorization, resumes) in [(Some(PAUSE_ARMED), 1), (None, 0)] {
             let mut io = FakeIo {
                 authorization,
                 ..FakeIo::default()
@@ -9980,13 +10014,18 @@ mod tests {
 
             coordinator.cleanup(&mut io).unwrap();
 
-            assert!(!io.events.contains(&"resume"));
+            assert_eq!(
+                io.events.iter().filter(|event| **event == "resume").count(),
+                resumes,
+                "{authorization:?}"
+            );
         }
 
         // A zero candidate over an *intact* arm is refuted, not debt: ARMED is
         // proof the kernel never consumed it. Only a candidate no arm explains
-        // keeps the protective resume.
-        for (authorization, resumes) in [(Some(PAUSE_ARMED), 0), (None, 1)] {
+        // keeps the protective resume. Either way the cleanup removal itself
+        // cannot prove no hook won inside it, so it protectively resumes too.
+        for (authorization, resumes) in [(Some(PAUSE_ARMED), 1), (None, 1)] {
             let mut io = successful_io(vec![record(10, 0, false)]);
             io.authorization = authorization;
             let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());

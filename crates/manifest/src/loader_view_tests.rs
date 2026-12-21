@@ -162,14 +162,22 @@ fn contiguous_loads_bridge_one_file_range() {
     ]);
     assert!(parked.is_plain());
     assert_eq!(parked.file_offset(0x1c00, 0x800), None);
-    // A load with file bytes but no memory at the seam likewise
-    // continues nothing: the bridge must advance, never stall.
+    // A load with file bytes but no memory at the seam carries no
+    // bytes, so the find passes it over and the seam doubts.
     let unmapped = LoaderView::new(vec![
         load(0x1000, 0x0, 0x1000, 0x1000, false),
         load(0x2000, 0x1000, 0x100, 0x0, false),
     ]);
     assert!(unmapped.is_plain());
     assert_eq!(unmapped.file_offset(0x1c00, 0x800), None);
+    // A load with memory but no file bytes at the seam likewise
+    // carries nothing: zero fill is not a file range.
+    let zerofill_only = LoaderView::new(vec![
+        load(0x1000, 0x0, 0x1000, 0x1000, false),
+        load(0x2000, 0x1000, 0x0, 0x100, false),
+    ]);
+    assert!(zerofill_only.is_plain());
+    assert_eq!(zerofill_only.file_offset(0x1c00, 0x800), None);
 }
 
 /// The bridge walks more than one seam: three contiguous loads carry
@@ -184,6 +192,73 @@ fn contiguous_loads_bridge_across_two_seams() {
     assert!(three.is_plain());
     assert_eq!(three.file_offset(0x1c00, 0x1500), Some(0xc00));
     assert_eq!(three.file_offset(0x1c00, 0x2401), None);
+}
+
+/// Table order must not change a plain bridge: the continuer is
+/// unique by address, so the same extent translates identically
+/// whether the holding load or its neighbour comes first.
+#[test]
+fn contiguous_bridge_carrier_ignores_table_order() {
+    let forward = LoaderView::new(vec![
+        load(0x1000, 0x0, 0x1000, 0x1000, false),
+        load(0x2000, 0x1000, 0x1000, 0x1000, false),
+    ]);
+    let reversed = LoaderView::new(vec![
+        load(0x2000, 0x1000, 0x1000, 0x1000, false),
+        load(0x1000, 0x0, 0x1000, 0x1000, false),
+    ]);
+    assert!(forward.is_plain());
+    assert!(reversed.is_plain());
+    assert_eq!(forward.file_offset(0x1c00, 0x800), Some(0xc00));
+    assert_eq!(reversed.file_offset(0x1c00, 0x800), Some(0xc00));
+    assert_eq!(forward.file_offset(0x1c00, 0x1401), None);
+    assert_eq!(reversed.file_offset(0x1c00, 0x1401), None);
+}
+
+/// A zero-length load may share the exact seam with a real continuer
+/// and still leave the layout plain; it carries no bytes, so the
+/// bridge skips it and the verdict is the same either table order.
+/// Selecting it would stall (zero step) or depend on order.
+#[test]
+fn contiguous_bridge_skips_a_zero_length_duplicate_at_the_seam() {
+    let zero_first = LoaderView::new(vec![
+        load(0x1000, 0x0, 0x1000, 0x1000, false),
+        load(0x2000, 0x1000, 0x0, 0x0, false),
+        load(0x2000, 0x1000, 0x1000, 0x1000, false),
+    ]);
+    let real_first = LoaderView::new(vec![
+        load(0x1000, 0x0, 0x1000, 0x1000, false),
+        load(0x2000, 0x1000, 0x1000, 0x1000, false),
+        load(0x2000, 0x1000, 0x0, 0x0, false),
+    ]);
+    assert!(zero_first.is_plain());
+    assert!(real_first.is_plain());
+    assert_eq!(zero_first.file_offset(0x1c00, 0x800), Some(0xc00));
+    assert_eq!(real_first.file_offset(0x1c00, 0x800), Some(0xc00));
+}
+
+/// A continuer may carry `memsz != filesz` in either direction and
+/// still be plain: only its file-backed memory (`min(filesz, memsz)`)
+/// continues the extent. A memory-short tail (`filesz > memsz`) and
+/// the ordinary zero-fill tail (`filesz < memsz`) each accept an
+/// extent ending exactly at the backed edge and doubt one byte past
+/// it. Stepping by either size alone would accept the past-edge byte.
+#[test]
+fn contiguous_bridge_stops_at_a_memsz_short_file_backed_edge() {
+    let short = LoaderView::new(vec![
+        load(0x1000, 0x0, 0x1000, 0x1000, false),
+        load(0x2000, 0x1000, 0x1000, 0x800, false),
+    ]);
+    assert!(short.is_plain());
+    assert_eq!(short.file_offset(0x1c00, 0xc00), Some(0xc00));
+    assert_eq!(short.file_offset(0x1c00, 0xc01), None);
+    let zerofill = LoaderView::new(vec![
+        load(0x1000, 0x0, 0x1000, 0x1000, false),
+        load(0x2000, 0x1000, 0x800, 0x1000, false),
+    ]);
+    assert!(zerofill.is_plain());
+    assert_eq!(zerofill.file_offset(0x1c00, 0xc00), Some(0xc00));
+    assert_eq!(zerofill.file_offset(0x1c00, 0xc01), None);
 }
 
 /// Devin fix10 F1/F2: the loader maps whole pages, so two loads that

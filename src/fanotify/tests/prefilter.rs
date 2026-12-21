@@ -619,31 +619,37 @@ fn learn_prefilter_doubts_a_second_dynamic_or_a_shared_page() {
 /// A dynamic string table split across two exactly contiguous loads:
 /// the loader reads one span, so a file with no entry name in it is
 /// a certain negative, not a doubt (a redistributed interpreter with
-/// this layout filed a settled refused gap on every open). The twins
-/// keep plain layouts and still doubt: a memory gap and a skewed file
-/// offset at the seam. Fully synthetic bytes: no toolchain dependency.
+/// this layout filed a settled refused gap on every open). The base
+/// image mirrors the real trigger: `ET_EXEC` with a `RW` first load
+/// into a `R` second load; bridging must not depend on permissions.
+/// The twins keep plain layouts and still doubt: a memory gap and a
+/// skewed file offset at the seam. A delimited entry name past the
+/// seam admits (with the negative above, this pins the scan covers
+/// the bridged bytes); the mid-word fragment pins the delimiter rule
+/// rejects a bare occurrence on those bytes. Fully synthetic bytes:
+/// no toolchain dependency.
 #[test]
 fn learn_prefilter_clears_a_string_table_split_across_contiguous_loads() {
     // The second load's (vaddr, offset); filesz is 0x1000 throughout.
     let image = |second: (u64, u64)| {
         let mut bytes = vec![0u8; 0x3000];
         bytes[0..6].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1]);
-        bytes[0x10..0x12].copy_from_slice(&3u16.to_le_bytes());
+        bytes[0x10..0x12].copy_from_slice(&2u16.to_le_bytes());
         bytes[0x20..0x28].copy_from_slice(&0x40u64.to_le_bytes());
         bytes[0x36..0x38].copy_from_slice(&56u16.to_le_bytes());
         bytes[0x38..0x3a].copy_from_slice(&3u16.to_le_bytes());
-        let mut phdr = |at: usize, kind: u32, offset: u64, vaddr: u64, filesz: u64| {
+        let mut phdr = |at: usize, kind: u32, flags: u32, offset: u64, vaddr: u64, filesz: u64| {
             bytes[at..at + 4].copy_from_slice(&kind.to_le_bytes());
-            bytes[at + 4..at + 8].copy_from_slice(&4u32.to_le_bytes());
+            bytes[at + 4..at + 8].copy_from_slice(&flags.to_le_bytes());
             bytes[at + 8..at + 16].copy_from_slice(&offset.to_le_bytes());
             bytes[at + 16..at + 24].copy_from_slice(&vaddr.to_le_bytes());
             bytes[at + 32..at + 40].copy_from_slice(&filesz.to_le_bytes());
             bytes[at + 40..at + 48].copy_from_slice(&filesz.to_le_bytes());
             bytes[at + 48..at + 56].copy_from_slice(&0x1000u64.to_le_bytes());
         };
-        phdr(0x40, 1, 0x1000, 0x1000, 0x1000);
-        phdr(0x40 + 56, 1, second.1, second.0, 0x1000);
-        phdr(0x40 + 112, 2, 0x1000, 0x1000, 96);
+        phdr(0x40, 1, 6, 0x1000, 0x1000, 0x1000);
+        phdr(0x40 + 56, 1, 4, second.1, second.0, 0x1000);
+        phdr(0x40 + 112, 2, 4, 0x1000, 0x1000, 96);
         let mut dyn_entry = |at: usize, tag: i64, value: u64| {
             bytes[at..at + 8].copy_from_slice(&tag.to_le_bytes());
             bytes[at + 8..at + 16].copy_from_slice(&value.to_le_bytes());
@@ -676,6 +682,16 @@ fn learn_prefilter_clears_a_string_table_split_across_contiguous_loads() {
         !verdict(&image((0x2000, 0x2000)), "split.so"),
         "contiguous loads carry the span: a certain negative"
     );
+    // The same span as a shared object with uniform permissions also
+    // clears: neither the object type nor the seam's permissions
+    // change the verdict.
+    let mut shared = image((0x2000, 0x2000));
+    shared[0x10..0x12].copy_from_slice(&3u16.to_le_bytes());
+    shared[0x44..0x48].copy_from_slice(&4u32.to_le_bytes());
+    assert!(
+        !verdict(&shared, "split-dyn.so"),
+        "the ET_DYN uniform-permission shape clears too"
+    );
     assert!(
         verdict(&image((0x3000, 0x2000)), "split-gap.so"),
         "a memory gap at the seam doubts"
@@ -683,5 +699,15 @@ fn learn_prefilter_clears_a_string_table_split_across_contiguous_loads() {
     assert!(
         verdict(&image((0x2000, 0x3000)), "split-skew.so"),
         "a skewed file offset at the seam doubts"
+    );
+    // A delimited entry name past the seam (file 0x2100, past the
+    // 0x2000 file seam) admits: with the negative above sharing the
+    // layout, the pair pins the scan covers the bridged bytes rather
+    // than doubting on translation or reading short.
+    let mut past = image((0x2000, 0x2000));
+    past[0x2100..0x2100 + 18].copy_from_slice(b"C_GetFunctionList\x00");
+    assert!(
+        verdict(&past, "split-past-seam-name.so"),
+        "a delimited name past the seam admits"
     );
 }

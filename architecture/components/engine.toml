@@ -16,6 +16,11 @@
 
 schema_version = 1
 
+# Moving fields into components changes their drop order. drop_notes name the
+# fields whose drop reaches outside itself (that audit is from 810cadbdb and
+# was not repeated; the seven fields added since hold memory only).
+drop_order_reason = "a drop without a drop note stays inside its own value, so its order against any other field is unobservable"
+
 # The tool's own sources name fields in test strings.
 guard_exclude = ["crates/devtools/**"]
 
@@ -78,6 +83,7 @@ stay = [
 [struct]
 name = "Engine"
 file = "src/discovery/engine.rs"
+diag_path = "engine::Engine"
 constructor = "empty"
 constructor_file = "src/discovery/engine/initial/construction.rs"
 
@@ -571,3 +577,80 @@ fields = [
 ended_pid_retirement = "PendingEndedPidRetirement (PendingEndedPidRetirement@engine.rs:4957) owns one ProcessView (ProcessView@process.rs:846-860: ParkedMountTable@process.rs:545-551 parked table fd plus lease plus pidfd Arc); its EndedPidRetirement proof (EndedPidRetirement@ended_pid_retirement.rs:22-28) adds one Arc-shared discovery map fd (RetainedDiscovery@src/events.rs:61-65) and one PidPin (PidPin@process.rs:1411-1416, pidfd plus CustodyCharge@process.rs:1420-1422 custody lease); all closes and refunds run through owned handles naming no other Engine field."
 ended_loader_origins = "EndedLoaderOrigin (EndedLoaderOrigin@engine.rs:4963) holds Arc<PidPin>: pidfd close and CustodyCharge lease refund at last share (PidPin@process.rs:1411-1416, CustodyCharge@process.rs:1420-1422); effects field-local."
 pending_global_retirement = "RetirementTicket (RetirementTicket@native_retirement.rs:19-27) reaches BatchState FileLeases shares (BatchTicket@cleanup_worker.rs:489-492, BatchState@cleanup_worker.rs:494-501, FileLeases@cleanup_worker.rs:168) and CollectedCleanupRetention leases/files (CollectedCleanupRetention@cleanup_worker.rs:183-188: RetainedOwners@cleanup_worker.rs:174-178 files, TableHandle@handle_table.rs:66-72 shares) through ticket/batch Arcs; last-share closes and refunds run through owned Arcs while WorkerState::drop only forgets quarantined DetailedClose slots and retentions (WorkerState@cleanup_worker.rs:659-665, DetailedClose@cleanup_worker.rs:639-646), so nested OwnedLink (OwnedLink@cleanup_worker.rs:31-47, CounterKeepalive@counter_banks.rs:2198-2201, NativeCustody@counter_banks.rs:2153-2158) detach-drops never run here; nothing names another Engine field."
+
+# Flips between two noted fields.
+[[order_reason]]
+first = "pending_global_retirement"
+second = "captured_candidates_for_test"
+reason = "test-only field, absent from the shipped build; both drops stay field-local"
+
+[[order_reason]]
+first = "pending_global_retirement"
+second = "collected_test_pool"
+reason = "test-only field, absent from the shipped build; both drops stay field-local"
+
+[[order_reason]]
+first = "ended_pid_retirement"
+second = "captured_candidates_for_test"
+reason = "test-only field, absent from the shipped build; both drops stay field-local"
+
+[[order_reason]]
+first = "ended_pid_retirement"
+second = "collected_test_pool"
+reason = "test-only field, absent from the shipped build; both drops stay field-local"
+
+[[order_reason]]
+first = "ended_loader_origins"
+second = "captured_candidates_for_test"
+reason = "test-only field, absent from the shipped build; both drops stay field-local"
+
+[[order_reason]]
+first = "ended_loader_origins"
+second = "collected_test_pool"
+reason = "test-only field, absent from the shipped build; both drops stay field-local"
+
+[[order_reason]]
+first = "captured_candidates_for_test"
+second = "collected_test_pool"
+reason = "test-only field, absent from the shipped build; both drops stay field-local"
+
+# String literals that name a field without being a path to it.
+[[guard]]
+file = "src/records/catalogue.rs"
+line = 642
+action = "keep"
+
+[[guard]]
+file = "src/records/catalogue/tests.rs"
+line = 268
+action = "keep"
+
+[[guard]]
+file = "src/records/catalogue/tests.rs"
+line = 667
+action = "keep"
+
+[[guard]]
+file = "src/records/catalogue/tests.rs"
+line = 818
+action = "keep"
+
+[[guard]]
+file = "src/run/tests/part_025.rs"
+line = 602
+action = "keep"
+
+[[guard]]
+file = "tests/identity_guards.rs"
+line = 672
+action = "keep"
+
+[[guard]]
+file = "tests/identity_guards.rs"
+line = 683
+action = "keep"
+
+[[guard]]
+file = "tests/identity_guards.rs"
+line = 686
+action = "keep"

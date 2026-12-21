@@ -18,6 +18,13 @@ use super::*;
 pub(super) struct ImageSighting {
     pub(super) first_seen: u64,
     pub(super) first_affecting: Option<u64>,
+    /// First sighting that carries provider history (a call): fork
+    /// records sight the child (inheritance) but carry no calls and
+    /// no mappings of its own, so they set `first_seen` (and
+    /// `first_affecting`) without setting this. Exec novelty reads
+    /// this: a fork-sighted exec is novel when no call precedes its
+    /// cut, however the fork ring drains against the call journal.
+    pub(super) first_history: Option<u64>,
 }
 
 /// Which rule mints a binding's next incarnation (see
@@ -916,7 +923,12 @@ impl JournalAdapter {
         };
         match birth {
             BirthKind::ExecMarker => {
-                if sighting.first_seen <= birth_cut {
+                // Novelty is about provider history, not sightings: a
+                // fork-sighted exec is novel when no call precedes its
+                // cut. (`first_seen` would break on fork-drain order:
+                // a promptly drained fork predates the cut while a
+                // late one does not, for identical callers.)
+                if sighting.first_history.is_some_and(|at| at <= birth_cut) {
                     return Err(BirthRefusal::NoveltyBroken);
                 }
             }

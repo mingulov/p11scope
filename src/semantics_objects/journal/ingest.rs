@@ -1665,7 +1665,19 @@ impl JournalAdapter {
                     (*image == child && child != (0, 0)) || !proved_irrelevant
                 }
             };
-            if !self.note_sighting(*image, affecting, next) {
+            // Fork records sight inheritance, not provider history: a
+            // fork carries no call and no mapping of its own, so it
+            // must not date the key's history (exec novelty below).
+            // Fail closed: only the two known fork types are exempt.
+            let history = match item {
+                JournalIngestItem::Journal(_) => true,
+                JournalIngestItem::Ordinary(decoded) => {
+                    let kind = decoded.base.event.event_type;
+                    kind != p11scope_ebpf_common::event_type::FORK
+                        && kind != p11scope_ebpf_common::event_type::FORK_INTO_CGROUP
+                }
+            };
+            if !self.note_sighting(*image, affecting, history, next) {
                 self.taint_image_at(*image, TaintCause::SightingFailure, Some(next));
                 return None;
             }
@@ -1698,16 +1710,20 @@ impl JournalAdapter {
         }
     }
 
-    /// Record one image observation: first-sighting and first-affecting
-    /// ordinals only move earlier-or-equal, never later. A new image past
-    /// the sighting bound is untrackable: report false so the caller
-    /// taints it and refuses the record. Past taint saturation every
-    /// untracked image is untrackable even when the sighting table has
-    /// room: a taint that cannot be retained must still refuse.
+    /// Record one image observation: first-sighting, first-affecting
+    /// and first-history ordinals only move earlier-or-equal, never
+    /// later. `history` is false for fork records (inheritance without
+    /// provider history) and true for everything else. A new image
+    /// past the sighting bound is untrackable: report false so the
+    /// caller taints it and refuses the record. Past taint saturation
+    /// every untracked image is untrackable even when the sighting
+    /// table has room: a taint that cannot be retained must still
+    /// refuse.
     pub(super) fn note_sighting(
         &mut self,
         image: (u64, u64),
         affecting: bool,
+        history: bool,
         ordinal: u64,
     ) -> bool {
         if let Some(sighting) = self.sightings.edit().get_mut(&image) {
@@ -1718,6 +1734,10 @@ impl JournalAdapter {
                         .first_affecting
                         .map_or(ordinal, |at| at.min(ordinal)),
                 );
+            }
+            if history {
+                sighting.first_history =
+                    Some(sighting.first_history.map_or(ordinal, |at| at.min(ordinal)));
             }
             return true;
         }
@@ -1732,6 +1752,7 @@ impl JournalAdapter {
             ImageSighting {
                 first_seen: ordinal,
                 first_affecting: affecting.then_some(ordinal),
+                first_history: history.then_some(ordinal),
             },
         );
         true

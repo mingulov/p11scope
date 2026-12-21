@@ -5343,6 +5343,100 @@ fn object_journal_absence_birth_requires_clean_chain() {
 }
 
 #[test]
+fn object_journal_fork_sighting_preserves_exec_novelty() {
+    // A TRUE fork record (event_type FORK) sights the child as
+    // inheritance: first_seen/first_affecting date it, but no
+    // provider history exists, so the child exec-births above the
+    // fork however the fork ring drains against the call journal.
+    // A pre-cut CALL still breaks novelty. Mutation: read
+    // first_seen in the ExecMarker check (or date history for fork
+    // records) and the first attest below refuses NoveltyBroken.
+    let mut scene = Scene::new(image_default());
+    let create = function_id("C_CreateObject");
+    let begin = begin_bytes(1, 1, create, 0);
+    let child_image = ImageIdentity {
+        task_cookie: COOKIE + 11,
+        exec_id: EXEC,
+    };
+    let mut child_fixture = AttestationFixture::new(child_image);
+    let child_proof = scene
+        .adapter
+        .attest_key(&child_fixture.admit())
+        .expect("child key attests");
+    let mut fork = ordinary_for(&begin, 0);
+    fork.slot = 99;
+    fork.event_type = p11scope_ebpf_common::event_type::FORK;
+    fork.child_image = child_image;
+    scene.ingest_ordinary(fork);
+    let sighting = scene
+        .adapter
+        .sightings
+        .get(&(COOKIE + 11, EXEC))
+        .expect("fork sights the child");
+    assert_eq!(sighting.first_seen, 1);
+    assert_eq!(sighting.first_affecting, Some(1));
+    assert_eq!(
+        sighting.first_history, None,
+        "a fork carries no provider history"
+    );
+    BootstrapReceipt::attest(
+        &scene.adapter,
+        &SessionBirthGrant::scripted(
+            child_proof,
+            BirthKind::ExecMarker,
+            1,
+            scene.closure_generation(),
+        ),
+    )
+    .expect("fork-sighted exec is novel at its cut");
+    assert_eq!(
+        BootstrapReceipt::attest(
+            &scene.adapter,
+            &SessionBirthGrant::scripted(
+                child_proof,
+                BirthKind::AbsenceAppearance,
+                1,
+                scene.closure_generation()
+            )
+        ),
+        Err(BirthRefusal::AbsenceUnproven),
+        "fork inheritance still affects absence births"
+    );
+    // The child's first call dates history: the same cut above the
+    // fork still births, but a cut at/after the call refuses.
+    scene.ingest(&begin_bytes_image(1, 1, create, 0, (COOKIE + 11, EXEC)));
+    let sighting = scene
+        .adapter
+        .sightings
+        .get(&(COOKIE + 11, EXEC))
+        .expect("call keeps the sighting");
+    assert_eq!(sighting.first_history, Some(2));
+    BootstrapReceipt::attest(
+        &scene.adapter,
+        &SessionBirthGrant::scripted(
+            child_proof,
+            BirthKind::ExecMarker,
+            1,
+            scene.closure_generation(),
+        ),
+    )
+    .expect("cut above the fork still births after the call");
+    assert_eq!(
+        BootstrapReceipt::attest(
+            &scene.adapter,
+            &SessionBirthGrant::scripted(
+                child_proof,
+                BirthKind::ExecMarker,
+                2,
+                scene.closure_generation()
+            )
+        ),
+        Err(BirthRefusal::NoveltyBroken),
+        "a pre-cut call still breaks novelty"
+    );
+}
+
+#[test]
 fn object_journal_birth_cut_covers_and_pins_history() {
     // Direct: the cover rule over staged begins, ignoring staged
     // history for other images and vacuous when nothing is staged.
@@ -8600,12 +8694,11 @@ fn object_journal_fork_child_birth_after_parent_h3_void_respects_fence() {
             );
         }
     }
-    // At the fence the kind rules still apply on top of it.
-    assert_eq!(
-        attest(&scene, a_proof, BirthKind::ExecMarker, 6),
-        Err(BirthRefusal::NoveltyBroken),
-        "A sighted at its cut"
-    );
+    // At the fence the kind rules still apply on top of it. A fork
+    // sighting is inheritance, not history, so a fork-only past stays
+    // novel: A and C exec-birth at the fence (their calls are above
+    // it), while absence still needs more than fork inheritance.
+    attest(&scene, a_proof, BirthKind::ExecMarker, 6).expect("A fork-only past is novel");
     assert_eq!(
         attest(&scene, b_proof, BirthKind::AbsenceAppearance, 6),
         Err(BirthRefusal::AbsenceUnproven),
@@ -8616,11 +8709,7 @@ fn object_journal_fork_child_birth_after_parent_h3_void_respects_fence() {
         Err(BirthRefusal::AbsenceUnproven),
         "B fork inheritance is affecting"
     );
-    assert_eq!(
-        attest(&scene, c_proof, BirthKind::ExecMarker, 6),
-        Err(BirthRefusal::NoveltyBroken),
-        "C fenced past is still a past"
-    );
+    attest(&scene, c_proof, BirthKind::ExecMarker, 6).expect("C pre-void fork is not history");
     // Scripted receipts bypassing attestation still refuse at seal.
     let audit = scene.audit();
     let frontier = scene.adapter.consumed_frontier();

@@ -8564,7 +8564,10 @@ fn a_pending_pause_stop_is_serviced_between_frames_within_its_causal_deadline() 
         counters_after_ticks: confirmed(stops),
         counters_after_cleanup: confirmed(stops),
         cleanup_refused: false,
-        resumes: usize::try_from(stops).unwrap(),
+        // Each confirmed stop resumes once, plus the cleanup removal's
+        // protective resume: it cannot prove no hook won inside it while
+        // the successor arm was live.
+        resumes: usize::try_from(stops).unwrap() + 1,
         idle_authorization_reads,
         idle_dequeues: 0,
     };
@@ -8649,10 +8652,13 @@ fn a_pending_pause_stop_is_serviced_between_frames_within_its_causal_deadline() 
     assert_eq!(observed, expected);
 
     for (case, policy, hooks, resumed_at) in deadlines {
+        // One servicing resume per stop, plus exactly the cleanup removal's
+        // protective resume (last, after the ticks): it answers doubt, not a
+        // stop, so the causal deadline below pairs only the servicing ones.
         assert_eq!(
-            hooks.len(),
+            hooks.len() + 1,
             resumed_at.len(),
-            "{case:?}/{policy:?}: one resume per stop"
+            "{case:?}/{policy:?}: one resume per stop plus the cleanup doubt resume"
         );
         for (hook, resumed) in hooks.iter().zip(&resumed_at) {
             assert!(

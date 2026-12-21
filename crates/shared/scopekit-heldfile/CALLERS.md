@@ -28,8 +28,10 @@ switched crate's own implementation rows carry `crate-def` (production
 rows whose enclosing item must be a crate implementation item, checked
 against `CRATE_DEF_ITEMS`) or the test tokens below.
 
-Conventions: `P` = production, `T` = test. Line numbers are base
-`66ca0b36a`. "Shape" is what the switchover needs: `same` (drop-in call
+Conventions: `P` = production, `T` = test. Line numbers in the
+narrative survey below are base `66ca0b36a`; the machine inventory
+block always uses current-tree lines (strict-equality scanning
+forces it). "Shape" is what the switchover needs: `same` (drop-in call
 against the new API), `typed` (mechanical `String` → `HeldError`
 adaptation, same control flow), `different` (composition changes; see
 the row).
@@ -1697,9 +1699,9 @@ the error type change. Production sites:
 Every other scanned line carries its disposition inline in the block
 above; the token legend defines each. Highlights:
 
-- Test callers (`test-caller`, 262 rows): every test use of ported API
-  rewires with it at the switchover; `test-only` rows (237) need no
-  change. `donor-test` rows (188) are the donors' own suites.
+- Test callers (`test-caller`, 345 rows): every test use of ported API
+  rewires with it at the switchover; `test-only` rows (257) need no
+  change. `donor-test` rows (204) are the donors' own suites.
 - `no-change` rows (11) call staying app fns (`open_mapped*`,
   `open_rooted*`) whose signatures survive the switchover.
 - `orchestration-stays` rows (12) are the `open_mapped` bodies and the
@@ -1712,7 +1714,7 @@ above; the token legend defines each. Highlights:
   `output` (29), `scope-cgroup` (12), `fanotify` (10),
   `hostenv` (15), `attach`/`attach-path` (11), `fd-custody` (4),
   `discovery` (5), `discover-sandbox` (7).
-- `import` (56) and `comment` (38) rows need no action;
+- `import` (66) and `comment` (44) rows need no action;
   `receipt-fixture` (126) is generated-evidence corpus;
   `string-ref` (1) is a production reason string.
 - `test-name` has no rows at this base; the token exists so a future

@@ -43,10 +43,11 @@ Fail-closed rules (a green run proves each, a miss is red):
   item cannot be resolved at all (unresolved is a refusal, never
   an acceptance).
 - Production-only disposition tokens (`port-caller`,
-  `different-shape`, `adopt`, `donor-def`, `compound-gated`) must
-  not sit in test context, and test-only tokens (`test-caller`,
-  `test-only`, `donor-test`, `test-name`) must not sit in
-  production context, where context is derived from the enclosing
+  `different-shape`, `adopt`, `donor-def`, `crate-def`,
+  `compound-gated`) must not sit in test context, and test-only
+  tokens (`test-caller`, `test-only`, `donor-test`, `test-name`)
+  must not sit in production context, where context is derived
+  from the enclosing
   item under a closed allowlist (see `_gate_kind`): an attribute
   line that is exactly `#[cfg(test)]` on its own line above the
   item (or, for fns, exactly `#[test]`), items inside a module

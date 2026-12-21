@@ -667,6 +667,13 @@ def attribute_patterns(compiled, path, text):
     return labels
 
 
+# Shared crates whose owner swap deleted the old copy: their surviving
+# implementation stays inside the battery universe (directory prefixes
+# with a trailing slash; every other crates/shared/ path stays out).
+# Each later owner swap extends this tuple, never the exclusion.
+SWITCHED_SHARED_CRATES = ("crates/shared/scopekit-uprobe-multi/",)
+
+
 def scan(root):
     """Every attributed battery hit line in the tree, sorted.
 
@@ -680,7 +687,10 @@ def scan(root):
     captures kept); LITERAL_LABELS are attributed on the raw line.
     The universe is `src/` + `crates/` minus exactly
     `crates/shared/` (post-filtered by prefix, so a `shared/`
-    directory anywhere else stays in scope).
+    directory anywhere else stays in scope), except the switched
+    shared crates in SWITCHED_SHARED_CRATES below: an owner swap
+    deletes the old copy, so the surviving implementation must
+    stay inside the battery universe.
     """
     models = {}
 
@@ -731,7 +741,10 @@ def scan(root):
         compiled_literal = compile_patterns(
             [e for e in patterns if e[0] in LITERAL_LABELS])
         for path, lno, text in run_grep(patterns):
-            if path == "crates/shared" or path.startswith("crates/shared/"):
+            if path == "crates/shared" or (
+                path.startswith("crates/shared/")
+                and not path.startswith(SWITCHED_SHARED_CRATES)
+            ):
                 continue
             code_lines = model(path).code_lines
             code_text = code_lines[lno - 1] if 1 <= lno <= len(code_lines) else text

@@ -43,9 +43,10 @@ pub fn is_handle_exhaustion_errno(errno: i32) -> bool {
 /// True when an I/O error's own raw errno is handle exhaustion: the
 /// same judgment as [`is_handle_exhaustion_errno`]. Only the outer
 /// error is read (no source-chain walk; the chain-walking
-/// `attach::is_fd_exhaustion` stays app-side). Serves the sites that
-/// hold an `io::Error` rather than a bare errno (`sink::is_fd_exhaustion`,
-/// `scopekit-uprobe-multi`).
+/// `attach::is_fd_exhaustion` stays app-side). Serves
+/// `sink::is_fd_exhaustion`, which holds an `io::Error` rather than a
+/// bare errno. The uprobe-multi private classifier stays a separate
+/// duplicate under its sync comment.
 pub fn is_handle_exhaustion_error(error: &io::Error) -> bool {
     error.raw_os_error().is_some_and(is_handle_exhaustion_errno)
 }

@@ -1,0 +1,857 @@
+use crate::inventory_diagnostics::{
+    CaptureOutcome, CaptureSettlement, DiagnosticConfig, DiagnosticKind, DiagnosticOutcome,
+    DiagnosticRecord, Recorder,
+};
+use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
+
+struct NoLabels;
+impl RetainedIdentityView for NoLabels {
+    fn application(&self, _: u32) -> Option<&str> {
+        None
+    }
+    fn module(&self, _: u32) -> Option<&str> {
+        None
+    }
+}
+
+fn private_directory() -> tempfile::TempDir {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    directory
+}
+
+fn finished(outcome: CaptureOutcome) -> FinishedDiagnostics {
+    let mut recorder = Recorder::try_new(DiagnosticConfig {
+        ordinary_capacity: 2,
+        exceptional_capacity: 2,
+        ..DiagnosticConfig::default()
+    })
+    .unwrap();
+    recorder.record(DiagnosticRecord::new(DiagnosticKind::CountObservation));
+    recorder.finish(DiagnosticOutcome {
+        capture_outcome: outcome,
+        capture_settlement: CaptureSettlement::Settled,
+    })
+}
+
+// This fixture retains a trusted private directory directly, without
+// changing the production ancestor walk. The real-path test below still
+// exercises prepare and the full trust policy on ordinary hosts.
+pub(crate) fn fixture_destination(
+    path: &Path,
+    report: Option<&Path>,
+    event_log: Option<&Path>,
+) -> DiagnosticsDestination {
+    DiagnosticsDestination {
+        path: path.to_path_buf(),
+        report: report.map(Path::to_path_buf),
+        event_log: event_log.map(Path::to_path_buf),
+        output: crate::output::atomic_file_test_fixture(path),
+    }
+}
+
+fn assert_no_temporary_files(directory: &Path) {
+    for entry in std::fs::read_dir(directory).unwrap() {
+        assert!(
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".p11scope.")
+        );
+    }
+}
+
+#[test]
+fn aliases_are_refused_before_event_stream_can_truncate() {
+    let directory = private_directory();
+    let live = directory.path().join("events.jsonl");
+    std::fs::write(&live, b"previous events").unwrap();
+    let error = DiagnosticsDestination::prepare(
+        &directory.path().join("./events.jsonl"),
+        None,
+        Some(&live),
+    )
+    .err()
+    .expect("an event destination alias must be invalid");
+    assert!(matches!(error, PrepareError::Conflict(_)));
+    assert_eq!(std::fs::read(&live).unwrap(), b"previous events");
+    assert_no_temporary_files(directory.path());
+}
+
+#[test]
+fn known_event_alias_is_not_masked_by_an_unavailable_report_path() {
+    for invalid_syntax in [false, true] {
+        let directory = private_directory();
+        let events = directory.path().join("events.jsonl");
+        let report = if invalid_syntax {
+            // No existing event inode: lexical equality must win even
+            // when another destination cannot be normalized.
+            directory.path().join("missing/../report.json")
+        } else {
+            std::fs::write(&events, b"previous events").unwrap();
+            let loop_path = directory.path().join("report-loop");
+            std::os::unix::fs::symlink("report-loop", &loop_path).unwrap();
+            loop_path
+        };
+        let error = DiagnosticsDestination::prepare(
+            &directory.path().join("./events.jsonl"),
+            Some(&report),
+            Some(&events),
+        )
+        .err()
+        .expect("the known event destination alias must be refused");
+        assert!(matches!(error, PrepareError::Conflict(_)), "{error}");
+        if !invalid_syntax {
+            assert_eq!(std::fs::read(&events).unwrap(), b"previous events");
+        }
+        assert_no_temporary_files(directory.path());
+    }
+}
+
+#[test]
+fn known_event_alias_hardlinks_are_not_masked_by_an_unreadable_report() {
+    for target_name in ["events.jsonl", "events.jsonl.73"] {
+        let directory = private_directory();
+        let target = directory.path().join(target_name);
+        let diagnostics = directory.path().join("diagnostics.jsonl");
+        let report = directory.path().join("report-loop");
+        let events = directory.path().join("events.jsonl");
+        std::fs::write(&target, b"previous events").unwrap();
+        std::fs::hard_link(&target, &diagnostics).unwrap();
+        std::os::unix::fs::symlink("report-loop", &report).unwrap();
+        let error = DiagnosticsDestination::prepare(&diagnostics, Some(&report), Some(&events))
+            .err()
+            .expect("an existing event identity alias must be refused");
+        assert!(matches!(error, PrepareError::Conflict(_)), "{error}");
+        assert_eq!(std::fs::read(&target).unwrap(), b"previous events");
+        assert_no_temporary_files(directory.path());
+    }
+}
+
+#[test]
+fn relative_and_absolute_report_aliases_are_invalid() {
+    let relative = Path::new("diagnostics-report-alias.json");
+    let absolute = std::env::current_dir().unwrap().join(relative);
+    assert!(matches!(
+        validate_aliases(relative, Some(&absolute), None),
+        Err(PrepareError::Conflict(_))
+    ));
+}
+
+#[test]
+fn existing_hardlinks_to_report_live_and_rotated_event_files_are_invalid() {
+    for target in ["report.json", "events.jsonl", "events.jsonl.73"] {
+        let directory = private_directory();
+        let source = directory.path().join(target);
+        let diagnostics = directory.path().join("diagnostics.jsonl");
+        std::fs::write(&source, b"prior destination").unwrap();
+        std::fs::hard_link(&source, &diagnostics).unwrap();
+        let report = directory.path().join("report.json");
+        let events = directory.path().join("events.jsonl");
+        assert!(
+            matches!(
+                validate_aliases(&diagnostics, Some(&report), Some(&events)),
+                Err(PrepareError::Conflict(_))
+            ),
+            "hardlink to {target}"
+        );
+        assert_eq!(std::fs::read(&source).unwrap(), b"prior destination");
+    }
+}
+
+#[test]
+fn future_rotation_namespace_matches_actual_lossy_utf8_spelling() {
+    let directory = private_directory();
+    let live = directory
+        .path()
+        .join(std::ffi::OsStr::from_bytes(b"events\xff"));
+    for name in ["events\u{fffd}.1", "events\u{fffd}.18446744073709551615"] {
+        assert!(
+            matches!(
+                validate_aliases(&directory.path().join(name), None, Some(&live)),
+                Err(PrepareError::Conflict(_))
+            ),
+            "future rotation {name}"
+        );
+    }
+    for name in [
+        "events\u{fffd}.01",
+        "events\u{fffd}.notes",
+        "events\u{fffd}.18446744073709551616",
+    ] {
+        validate_aliases(&directory.path().join(name), None, Some(&live)).unwrap();
+    }
+}
+
+#[test]
+fn unrelated_destinations_do_not_create_any_file_at_validation() {
+    let directory = private_directory();
+    validate_aliases(
+        &directory.path().join("diagnostics.jsonl"),
+        Some(&directory.path().join("report.json")),
+        Some(&directory.path().join("events.jsonl")),
+    )
+    .unwrap();
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn incomplete_rotation_identity_scan_disables_diagnostics_without_claiming_safety() {
+    let directory = private_directory();
+    let diagnostics = directory.path().join("diagnostics.jsonl");
+    std::fs::write(&diagnostics, b"old diagnostics").unwrap();
+    for index in 0..4097 {
+        std::fs::write(directory.path().join(format!("unrelated-{index}")), b"").unwrap();
+    }
+    let error = validate_aliases(
+        &diagnostics,
+        None,
+        Some(&directory.path().join("events.jsonl")),
+    )
+    .unwrap_err();
+    assert!(matches!(error, PrepareError::Unavailable(_)));
+    assert_eq!(std::fs::read(diagnostics).unwrap(), b"old diagnostics");
+    assert_no_temporary_files(directory.path());
+}
+
+#[test]
+fn missing_parent_is_a_diagnostics_only_open_failure() {
+    let directory = private_directory();
+    let error = DiagnosticsDestination::prepare(
+        &directory.path().join("missing/diagnostics.jsonl"),
+        None,
+        None,
+    )
+    .err()
+    .expect("missing parent cannot open");
+    assert!(matches!(error, PrepareError::Unavailable(_)));
+}
+
+#[test]
+fn unsafe_diagnostics_targets_are_refused_without_touching_old_data() {
+    let directory = private_directory();
+    let target = directory.path().join("target");
+    std::fs::write(&target, b"keep old data").unwrap();
+    let link = directory.path().join("link");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let fifo = directory.path().join("fifo");
+    let name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    for path in [&link, &fifo] {
+        assert!(matches!(
+            DiagnosticsDestination::prepare(path, None, None),
+            Err(PrepareError::Unavailable(_))
+        ));
+    }
+    assert_eq!(std::fs::read(target).unwrap(), b"keep old data");
+    assert!(
+        std::fs::symlink_metadata(link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        std::fs::symlink_metadata(fifo)
+            .unwrap()
+            .file_type()
+            .is_fifo()
+    );
+    assert_no_temporary_files(directory.path());
+}
+
+#[test]
+fn real_preflight_and_delivery_publish_private_complete_jsonl() {
+    let directory = private_directory();
+    let path = directory.path().join("diagnostics.jsonl");
+    // The streaming export stages to the recovery dir: hold the
+    // override so the staging lands in this test's own dir.
+    let recovered_base = directory.path().join("p11scope-recovered");
+    let _override = crate::output::hold_recovered_override(&recovered_base);
+    let destination = DiagnosticsDestination::prepare(&path, None, None).unwrap();
+    destination
+        .deliver(finished(CaptureOutcome::Completed), &NoLabels, || false)
+        .unwrap();
+    assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+    let data = std::fs::read_to_string(&path).unwrap();
+    let last: serde_json::Value = serde_json::from_str(data.lines().last().unwrap()).unwrap();
+    assert_eq!(last["kind"], "footer");
+    assert_no_temporary_files(directory.path());
+}
+
+#[test]
+fn normal_stop_exports_footer_without_cancelling_delivery() {
+    let directory = private_directory();
+    let path = directory.path().join("diagnostics.jsonl");
+    std::fs::write(&path, b"old diagnostics").unwrap();
+    let recovered_base = directory.path().join("p11scope-recovered");
+    let _override = crate::output::hold_recovered_override(&recovered_base);
+    let destination = fixture_destination(&path, None, None);
+    let summary = destination
+        .deliver(finished(CaptureOutcome::Stopped), &NoLabels, || false)
+        .unwrap();
+    assert_eq!(summary.records_written, 1);
+    let data = std::fs::read_to_string(&path).unwrap();
+    let footer: serde_json::Value = serde_json::from_str(data.lines().last().unwrap()).unwrap();
+    assert_eq!(footer["kind"], "footer");
+    assert_eq!(footer["capture_outcome"], "stopped");
+    assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+    assert_no_temporary_files(directory.path());
+}
+
+/// A diagnostics `-o` write failure (ENOSPC here) saves the
+/// finished export to the recovery dir instead of dropping it:
+/// the error names the fallback, the saved file is the complete
+/// JSONL export (header through footer), the destination keeps
+/// its old bytes, and no temp litters the directory.
+#[test]
+fn diagnostics_write_failure_saves_the_export_to_recovery() {
+    let directory = private_directory();
+    let path = directory.path().join("diagnostics.jsonl");
+    std::fs::write(&path, b"old diagnostics").unwrap();
+    let recovered_base = directory.path().join("p11scope-recovered");
+    let mut destination = fixture_destination(&path, None, None);
+    destination.output.set_fail_write_with(libc::ENOSPC);
+    let _override = crate::output::hold_recovered_override(&recovered_base);
+    let error = destination
+        .deliver(finished(CaptureOutcome::Completed), &NoLabels, || false)
+        .unwrap_err();
+    assert!(
+        error.contains("capture saved to"),
+        "the error names the fallback, got: {error}"
+    );
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"old diagnostics",
+        "the destination keeps its old bytes"
+    );
+    let saved: Vec<std::path::PathBuf> = std::fs::read_dir(&recovered_base)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(saved.len(), 1, "one fallback file: {saved:?}");
+    assert!(
+        error.contains(&saved[0].display().to_string()),
+        "the error names the fallback path, got: {error}"
+    );
+    let data = std::fs::read_to_string(&saved[0]).unwrap();
+    let lines: Vec<serde_json::Value> = data
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("export line parses"))
+        .collect();
+    assert!(lines.len() >= 2, "header through footer: {data}");
+    assert_eq!(lines.first().unwrap()["kind"], "header");
+    assert_eq!(lines.last().unwrap()["kind"], "footer");
+    assert_eq!(lines.last().unwrap()["capture_outcome"], "completed");
+    assert_no_temporary_files(directory.path());
+}
+
+/// A diagnostics `-o` write failure (ENOSPC here) plus a second
+/// signal reports cancellation without a recovery save: the
+/// export checks cancellation before starting recovery, the old
+/// destination keeps its bytes, no fallback file remains, and no
+/// temp litters the directory.
+#[test]
+fn diagnostics_write_failure_plus_cancellation_reports_cancelled_without_recovery() {
+    let directory = private_directory();
+    let path = directory.path().join("diagnostics.jsonl");
+    std::fs::write(&path, b"old diagnostics").unwrap();
+    let recovered_base = directory.path().join("p11scope-recovered");
+    let mut destination = fixture_destination(&path, None, None);
+    destination.output.set_fail_write_with(libc::ENOSPC);
+    let _override = crate::output::hold_recovered_override(&recovered_base);
+    let error = destination
+        .deliver(finished(CaptureOutcome::Completed), &NoLabels, || {
+            // Cancel once the recovery staging holds a footer:
+            // the export is complete there, but promotion must
+            // still check cancellation first.
+            let Ok(entries) = std::fs::read_dir(&recovered_base) else {
+                return false;
+            };
+            entries.filter_map(|entry| entry.ok()).any(|entry| {
+                std::fs::read_to_string(entry.path())
+                    .map(|data| {
+                        data.lines()
+                            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                            .any(|line| line["kind"] == "footer")
+                    })
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_err();
+    assert!(
+        error.contains("cancelled"),
+        "cancellation wins over recovery, got: {error}"
+    );
+    assert!(
+        !error.contains("capture saved to"),
+        "no recovery save when cancelled, got: {error}"
+    );
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"old diagnostics",
+        "the destination keeps its old bytes"
+    );
+    let saved: Vec<std::path::PathBuf> = std::fs::read_dir(&recovered_base)
+        .map(|entries| entries.map(|entry| entry.unwrap().path()).collect())
+        .unwrap_or_default();
+    assert!(
+        saved.is_empty(),
+        "no fallback file remains when cancelled: {saved:?}"
+    );
+    assert_no_temporary_files(directory.path());
+}
+
+#[test]
+fn second_signal_during_export_preserves_existing_destination() {
+    let directory = private_directory();
+    let path = directory.path().join("diagnostics.jsonl");
+    std::fs::write(&path, b"old diagnostics").unwrap();
+    let recovered_base = directory.path().join("p11scope-recovered");
+    let _override = crate::output::hold_recovered_override(&recovered_base);
+    let destination = fixture_destination(&path, None, None);
+    let mut checks = 0;
+    let error = destination
+        .deliver(finished(CaptureOutcome::Stopped), &NoLabels, || {
+            checks += 1;
+            checks >= 2
+        })
+        .unwrap_err();
+    assert!(error.contains("cancelled"), "{error}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"old diagnostics");
+    assert_no_temporary_files(directory.path());
+}
+
+#[test]
+fn second_signal_after_footer_prevents_publication() {
+    let directory = private_directory();
+    let path = directory.path().join("diagnostics.jsonl");
+    std::fs::write(&path, b"old diagnostics").unwrap();
+    let recovered_base = directory.path().join("p11scope-recovered");
+    let _override = crate::output::hold_recovered_override(&recovered_base);
+    let destination = fixture_destination(&path, None, None);
+    let error = destination
+        .deliver(finished(CaptureOutcome::Stopped), &NoLabels, || {
+            let temporary = std::fs::read_dir(directory.path())
+                .unwrap()
+                .find_map(|entry| {
+                    let entry = entry.unwrap();
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".p11scope.")
+                        .then(|| entry.path())
+                })
+                .unwrap();
+            std::fs::read_to_string(temporary)
+                .unwrap()
+                .lines()
+                .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                .any(|line| line["kind"] == "footer")
+        })
+        .unwrap_err();
+    assert!(error.contains("cancelled"), "{error}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"old diagnostics");
+    assert_no_temporary_files(directory.path());
+}
+
+#[test]
+fn alias_introduced_during_export_is_rechecked_before_commit() {
+    let directory = private_directory();
+    let path = directory.path().join("diagnostics.jsonl");
+    let report = directory.path().join("report.json");
+    std::fs::write(&path, b"old diagnostics").unwrap();
+    std::fs::write(&report, b"primary report").unwrap();
+    let recovered_base = directory.path().join("p11scope-recovered");
+    let _override = crate::output::hold_recovered_override(&recovered_base);
+    let destination = fixture_destination(&path, Some(&report), None);
+    let mut swapped = false;
+    let error = destination
+        .deliver(finished(CaptureOutcome::Completed), &NoLabels, || {
+            if !swapped {
+                std::fs::remove_file(&path).unwrap();
+                std::fs::hard_link(&report, &path).unwrap();
+                swapped = true;
+            }
+            false
+        })
+        .unwrap_err();
+    assert!(error.contains("alias"), "{error}");
+    assert_eq!(std::fs::read(&report).unwrap(), b"primary report");
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().ino(),
+        std::fs::metadata(&report).unwrap().ino()
+    );
+    assert_no_temporary_files(directory.path());
+}
+
+#[test]
+fn revalidation_uses_retained_destination_when_its_parent_is_renamed() {
+    let directory = private_directory();
+    let recovered_base = directory.path().join("p11scope-recovered");
+    let _override = crate::output::hold_recovered_override(&recovered_base);
+    let capture_directory = directory.path().join("capture");
+    std::fs::create_dir(&capture_directory).unwrap();
+    std::fs::set_permissions(&capture_directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let path = capture_directory.join("diagnostics.jsonl");
+    let report = directory.path().join("report.json");
+    let moved_directory = directory.path().join("moved");
+    std::fs::write(&path, b"old diagnostics").unwrap();
+    std::fs::write(&report, b"primary report").unwrap();
+    let destination = fixture_destination(&path, Some(&report), None);
+    let mut moved = false;
+    let error = destination
+        .deliver(finished(CaptureOutcome::Completed), &NoLabels, || {
+            if !moved {
+                std::fs::remove_file(&report).unwrap();
+                std::fs::hard_link(&path, &report).unwrap();
+                std::fs::rename(&capture_directory, &moved_directory).unwrap();
+                moved = true;
+            }
+            false
+        })
+        .unwrap_err();
+    assert!(error.contains("alias"), "{error}");
+    assert_eq!(std::fs::read(&report).unwrap(), b"old diagnostics");
+    assert_eq!(
+        std::fs::read(moved_directory.join("diagnostics.jsonl")).unwrap(),
+        b"old diagnostics"
+    );
+    assert_no_temporary_files(&moved_directory);
+}
+
+#[test]
+fn damaged_temporary_file_fails_delivery_and_preserves_old_destination() {
+    let directory = private_directory();
+    let path = directory.path().join("diagnostics.jsonl");
+    std::fs::write(&path, b"old diagnostics").unwrap();
+    let recovered_base = directory.path().join("p11scope-recovered");
+    let _override = crate::output::hold_recovered_override(&recovered_base);
+    let destination = fixture_destination(&path, None, None);
+    let mut damaged = false;
+    let result = destination.deliver(finished(CaptureOutcome::Completed), &NoLabels, || {
+        if !damaged {
+            let temporary = std::fs::read_dir(directory.path())
+                .unwrap()
+                .find_map(|entry| {
+                    let entry = entry.unwrap();
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".p11scope.")
+                        .then(|| entry.path())
+                })
+                .unwrap();
+            std::fs::remove_file(temporary).unwrap();
+            damaged = true;
+        }
+        false
+    });
+    assert!(result.is_err());
+    assert_eq!(std::fs::read(path).unwrap(), b"old diagnostics");
+    assert_no_temporary_files(directory.path());
+}
+
+#[test]
+fn actual_write_failure_preserves_existing_destination_and_cleans_temporary_file() {
+    let directory = private_directory();
+    let path = directory.path().join("diagnostics.jsonl");
+    std::fs::write(&path, b"old diagnostics").unwrap();
+    // The failed write saves to the recovery dir: hold the
+    // override so the fallback lands in this test's own dir,
+    // never a concurrent twin's.
+    let recovered_base = directory.path().join("p11scope-recovered");
+    let _override = crate::output::hold_recovered_override(&recovered_base);
+    let mut destination = fixture_destination(&path, None, None);
+    crate::output::atomic_file_test_fixture_read_only(&mut destination.output);
+    assert!(
+        destination
+            .deliver(finished(CaptureOutcome::Completed), &NoLabels, || false)
+            .is_err()
+    );
+    assert_eq!(std::fs::read(path).unwrap(), b"old diagnostics");
+    assert_no_temporary_files(directory.path());
+}
+
+/// The healthy export for byte-for-byte comparisons: deterministic
+/// (no timestamps in header/footer), so two runs with the same
+/// outcome produce identical bytes. Runs without a budget or
+/// fault, in its own dir, returning the published file's bytes.
+fn healthy_export_bytes() -> Vec<u8> {
+    let directory = private_directory();
+    let path = directory.path().join("diagnostics.jsonl");
+    let recovered_base = directory.path().join("p11scope-recovered");
+    let _override = crate::output::hold_recovered_override(&recovered_base);
+    let destination = fixture_destination(&path, None, None);
+    destination
+        .deliver(finished(CaptureOutcome::Completed), &NoLabels, || false)
+        .unwrap();
+    std::fs::read(&path).unwrap()
+}
+
+/// A single-copy budget (exactly the healthy export's length,
+/// shared by the primary and any recovery staging) must still
+/// publish the complete export byte-for-byte: the healthy write
+/// stays on the primary, and no recovery dir is created. An eager
+/// second file would exhaust the budget and fail.
+#[test]
+fn healthy_export_with_single_copy_budget_succeeds_without_recovery() {
+    let expected = healthy_export_bytes();
+    assert!(!expected.is_empty(), "the healthy export is non-empty");
+    let directory = private_directory();
+    let path = directory.path().join("diagnostics.jsonl");
+    let recovered_base = directory.path().join("p11scope-recovered");
+    let _override = crate::output::hold_recovered_override(&recovered_base);
+    let _budget = crate::output::hold_write_budget(expected.len() as u64);
+    let destination = fixture_destination(&path, None, None);
+    let summary = destination
+        .deliver(finished(CaptureOutcome::Completed), &NoLabels, || false)
+        .unwrap();
+    assert_eq!(summary.records_written, 1);
+    let data = std::fs::read(&path).unwrap();
+    assert_eq!(
+        data, expected,
+        "a single-copy budget must yield the complete export byte-for-byte"
+    );
+    assert!(
+        !recovered_base.exists(),
+        "a healthy export must not create a recovery dir"
+    );
+    assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+    assert_no_temporary_files(directory.path());
+}
+
+/// A mid-stream primary short write (ENOSPC after the header)
+/// saves the complete export to recovery byte-for-byte equal to
+/// the healthy export: the confirmed prefix is replayed once, the
+/// failing record and the tail continue there, and no recovery
+/// file exists before the failure. The destination keeps its old
+/// bytes, and no temp litters the directory.
+#[test]
+fn mid_stream_short_write_replays_prefix_without_duplication() {
+    let expected = healthy_export_bytes();
+    let directory = private_directory();
+    let path = directory.path().join("diagnostics.jsonl");
+    std::fs::write(&path, b"old diagnostics").unwrap();
+    let recovered_base = directory.path().join("p11scope-recovered");
+    let _override = crate::output::hold_recovered_override(&recovered_base);
+    let mut destination = fixture_destination(&path, None, None);
+    destination.output.set_fail_write_after(1, libc::ENOSPC);
+    let mut calls = 0;
+    let mut early_staging = false;
+    let error = destination
+        .deliver(finished(CaptureOutcome::Completed), &NoLabels, || {
+            calls += 1;
+            // The first two cancellation polls run before the
+            // mid-stream failure (before the header, then after
+            // the header but before the failing record): no
+            // recovery file or dir may exist yet.
+            if calls <= 2 {
+                if recovered_base.exists() {
+                    early_staging = true;
+                }
+                if let Ok(entries) = std::fs::read_dir(&recovered_base)
+                    && entries.filter_map(|entry| entry.ok()).next().is_some()
+                {
+                    early_staging = true;
+                }
+            }
+            false
+        })
+        .unwrap_err();
+    assert!(
+        !early_staging,
+        "recovery must stay lazy until the primary fails"
+    );
+    assert!(
+        error.contains("capture saved to"),
+        "the error names the fallback, got: {error}"
+    );
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"old diagnostics",
+        "the destination keeps its old bytes"
+    );
+    let saved: Vec<std::path::PathBuf> = std::fs::read_dir(&recovered_base)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(saved.len(), 1, "one fallback file: {saved:?}");
+    let data = std::fs::read(&saved[0]).unwrap();
+    assert_eq!(
+        data, expected,
+        "the recovery save must equal the healthy export byte-for-byte"
+    );
+    assert_no_temporary_files(directory.path());
+}
+
+/// A primary write failure plus a refused recovery setup (a
+/// planted symlink here) reports both errors with `capture lost`:
+/// the operator sees the primary cause and the recovery refusal,
+/// the destination keeps its old bytes, and nothing is written
+/// through the refused base.
+#[test]
+fn diagnostics_write_failure_with_refused_recovery_reports_both_errors_as_lost() {
+    let directory = private_directory();
+    let path = directory.path().join("diagnostics.jsonl");
+    std::fs::write(&path, b"old diagnostics").unwrap();
+    let plant = private_directory();
+    let target = plant.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    let link = plant.path().join("p11scope-recovered");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let mut destination = fixture_destination(&path, None, None);
+    destination.output.set_fail_write_with(libc::ENOSPC);
+    let _override = crate::output::hold_recovered_override(&link);
+    let error = destination
+        .deliver(finished(CaptureOutcome::Completed), &NoLabels, || false)
+        .unwrap_err();
+    let primary = std::io::Error::from_raw_os_error(libc::ENOSPC).to_string();
+    assert!(
+        error.contains(&primary),
+        "the error carries the primary cause, got: {error}"
+    );
+    assert!(
+        error.contains("also failed"),
+        "the error names the recovery failure, got: {error}"
+    );
+    assert!(error.contains("capture lost"), "got: {error}");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"old diagnostics",
+        "the destination keeps its old bytes"
+    );
+    let target_files: Vec<std::path::PathBuf> = std::fs::read_dir(&target)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert!(
+        target_files.is_empty(),
+        "nothing is written through the refused link: {target_files:?}"
+    );
+    assert_no_temporary_files(directory.path());
+}
+
+/// A primary write failure plus a failed recovery write (EDQUOT
+/// here) reports both errors with `capture lost`: the operator
+/// sees both causes, the destination keeps its old bytes, and no
+/// partial fallback file remains.
+#[test]
+fn diagnostics_write_failure_with_failed_recovery_write_reports_both_errors_as_lost() {
+    let directory = private_directory();
+    let path = directory.path().join("diagnostics.jsonl");
+    std::fs::write(&path, b"old diagnostics").unwrap();
+    let recovered_base = directory.path().join("p11scope-recovered");
+    let mut destination = fixture_destination(&path, None, None);
+    destination.output.set_fail_write_with(libc::ENOSPC);
+    let _override = crate::output::hold_recovered_override(&recovered_base);
+    let _staging_fail = crate::output::hold_staging_fail_write(libc::EDQUOT);
+    let error = destination
+        .deliver(finished(CaptureOutcome::Completed), &NoLabels, || false)
+        .unwrap_err();
+    let primary = std::io::Error::from_raw_os_error(libc::ENOSPC).to_string();
+    let recovery = std::io::Error::from_raw_os_error(libc::EDQUOT).to_string();
+    assert!(
+        error.contains(&primary),
+        "the error carries the primary cause, got: {error}"
+    );
+    assert!(
+        error.contains(&recovery),
+        "the error carries the recovery cause, got: {error}"
+    );
+    assert!(
+        error.contains("also failed"),
+        "the error names the recovery failure, got: {error}"
+    );
+    assert!(error.contains("capture lost"), "got: {error}");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"old diagnostics",
+        "the destination keeps its old bytes"
+    );
+    let saved: Vec<std::path::PathBuf> = std::fs::read_dir(&recovered_base)
+        .map(|entries| entries.map(|entry| entry.unwrap().path()).collect())
+        .unwrap_or_default();
+    assert!(
+        saved.is_empty(),
+        "no partial fallback file remains on a double failure: {saved:?}"
+    );
+    assert_no_temporary_files(directory.path());
+}
+
+/// Oracle for the recovery-saved ownership note, recomputed from
+/// the OS account database: root keeps the root-only note,
+/// anyone else names their login name, or uid without a passwd
+/// entry. Mirrors the `output` contract, which stays private.
+fn expected_saved_note() -> String {
+    let euid = unsafe { libc::geteuid() } as u32;
+    if euid == 0 {
+        return "(root-only, mode 0600)".to_string();
+    }
+    match test_account_name(euid) {
+        Some(name) => format!("(mode 0600, readable only by {name})"),
+        None => format!("(mode 0600, readable only by uid {euid})"),
+    }
+}
+
+/// The login name for `uid`, if the account database knows one.
+fn test_account_name(uid: u32) -> Option<String> {
+    let mut account = unsafe { std::mem::zeroed::<libc::passwd>() };
+    let mut result = std::ptr::null_mut();
+    let mut buffer = vec![0u8; 16 * 1024];
+    let status = unsafe {
+        libc::getpwuid_r(
+            uid,
+            &mut account,
+            buffer.as_mut_ptr().cast(),
+            buffer.len(),
+            &mut result,
+        )
+    };
+    if status != 0 || result.is_null() || account.pw_name.is_null() {
+        return None;
+    }
+    let name = unsafe { std::ffi::CStr::from_ptr(account.pw_name) };
+    Some(name.to_string_lossy().into_owned())
+}
+
+/// The recovery-saved message prints the `writing ... failed`
+/// prefix once: the helper already names the `-o` path, so the
+/// caller passes the bare primary cause, not a second wrapped
+/// prefix carrying the same path again. Exact text: the whole
+/// message, with the ownership note recomputed from the OS.
+#[test]
+fn diagnostics_write_failure_recovery_message_prints_the_prefix_once() {
+    let directory = private_directory();
+    let path = directory.path().join("diagnostics.jsonl");
+    std::fs::write(&path, b"old diagnostics").unwrap();
+    let recovered_base = directory.path().join("p11scope-recovered");
+    let mut destination = fixture_destination(&path, None, None);
+    destination.output.set_fail_write_with(libc::ENOSPC);
+    let final_path = destination.output.path().to_path_buf();
+    let _override = crate::output::hold_recovered_override(&recovered_base);
+    let error = destination
+        .deliver(finished(CaptureOutcome::Completed), &NoLabels, || false)
+        .unwrap_err();
+    let primary = std::io::Error::from_raw_os_error(libc::ENOSPC).to_string();
+    let saved: Vec<std::path::PathBuf> = std::fs::read_dir(&recovered_base)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(saved.len(), 1, "one fallback file: {saved:?}");
+    let expected = format!(
+        "writing {} failed: {}; capture saved to {} {}",
+        final_path.display(),
+        primary,
+        saved[0].display(),
+        expected_saved_note()
+    );
+    assert_eq!(error, expected);
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        b"old diagnostics",
+        "the destination keeps its old bytes"
+    );
+    assert_no_temporary_files(directory.path());
+}

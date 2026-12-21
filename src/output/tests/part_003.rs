@@ -261,7 +261,7 @@ fn final_name_is_only_stated_through_the_retained_directory() {
     }
     let mut calls = 0;
     for line in production.lines() {
-        if line.trim_start().starts_with("fn metadata_at") {
+        if line.contains("fn metadata_at(") {
             continue;
         }
         if line.contains("metadata_at(") {

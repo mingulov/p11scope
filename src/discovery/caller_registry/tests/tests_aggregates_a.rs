@@ -40,20 +40,6 @@ pub(super) fn unrouted_row_reads_settle_or_check_pending_first() {
     fn enclosing_fn(lines: &[&str], site: usize) -> (String, usize) {
         crate::test_support::fn_prefix::enclosing_fn(lines, site)
     }
-    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-        let mut entries: Vec<_> = std::fs::read_dir(dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .collect();
-        entries.sort();
-        for path in entries {
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
-                out.push(path);
-            }
-        }
-    }
     // Pure row-slice scanners: they never touch the registry, so
     // the settle obligation sits with their callers (verified at
     // each call site, not here).
@@ -123,14 +109,10 @@ pub(super) fn unrouted_row_reads_settle_or_check_pending_first() {
             "unrouted_reasons",
         ),
     ];
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = Vec::new();
-    walk(&root, &mut files);
     let mut bad = Vec::new();
     for (want_file, want_fn) in SETTLED_READERS {
-        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(want_file);
-        let text = std::fs::read_to_string(&path).unwrap();
-        let (found, bodies) = unsettled_reader_bodies(&text, want_fn);
+        let text = crate::test_support::split_sources::read(want_file);
+        let (found, bodies) = unsettled_reader_bodies(text, want_fn);
         for _ in &bodies {
             bad.push(format!(
                 "{want_file}::{want_fn} does not read through settled_gaps_for_test"
@@ -140,8 +122,7 @@ pub(super) fn unrouted_row_reads_settle_or_check_pending_first() {
             bad.push(format!("{want_file}::{want_fn} not found"));
         }
     }
-    for path in &files {
-        let text = std::fs::read_to_string(path).unwrap();
+    for (path, text) in &crate::test_support::split_sources::source_files("src") {
         let lines: Vec<&str> = text.lines().collect();
         for (index, line) in lines.iter().enumerate() {
             let body = code(line);
@@ -163,12 +144,8 @@ pub(super) fn unrouted_row_reads_settle_or_check_pending_first() {
             {
                 continue;
             }
-            let rel = path
-                .strip_prefix(env!("CARGO_MANIFEST_DIR"))
-                .unwrap_or(path)
-                .to_string_lossy()
-                .trim_start_matches('/')
-                .to_string();
+            let named: Vec<&str> = TRANSITIVE.iter().map(|(file, _)| *file).collect();
+            let rel = crate::test_support::split_sources::named_owner(path, &named);
             if TRANSITIVE.contains(&(rel.as_str(), name.as_str())) {
                 continue;
             }
@@ -186,11 +163,7 @@ pub(super) fn unrouted_row_reads_settle_or_check_pending_first() {
             .iter()
             .any(|token| window.contains(token));
             if !settled {
-                bad.push(format!(
-                    "{}:{} in {name}: {body}",
-                    path.display(),
-                    index + 1
-                ));
+                bad.push(format!("{path}:{} in {name}: {body}", index + 1));
             }
         }
     }

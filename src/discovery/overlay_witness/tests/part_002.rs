@@ -185,7 +185,7 @@ fn witness_session_load_shares_the_one_host_parse() {
         }
         Ok(())
     }
-    let source = include_str!("../../overlay_witness.rs");
+    let source = crate::test_support::split_sources::read("src/discovery/overlay_witness.rs");
     let body = source
         .split_once("fn load_witness_session_diagnosed()")
         .expect("the witness session loader exists")

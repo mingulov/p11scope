@@ -167,36 +167,16 @@ fn every_terminal_path_funnels_through_the_shared_finish_function() {
     if let Some(first) = registry_tail.first() {
         panic!("{first}");
     }
-    // B4: every staging call in the semantics file sits inside
-    // a test-gated module range.
-    let semantics = crate::test_support::split_sources::read(
+    // B4: no production staging call in the semantics files.
+    let semantics = crate::test_support::split_sources::production(
         "src/discovery/inventory_coordinator/semantics.rs",
     );
-    let semantics_lines: Vec<&str> = semantics.lines().collect();
-    let mut ranges: Vec<(usize, usize)> = Vec::new();
-    for (offset, line) in semantics_lines.iter().enumerate() {
-        if crate::test_support::fn_prefix::mod_def_name_col0(line).is_some() && line.ends_with('{')
-        {
-            let gated = (offset.saturating_sub(3)..offset)
-                .any(|above| semantics_lines[above].trim() == "#[cfg(test)]");
-            if gated {
-                ranges.push((offset, sweep_mod_close(&semantics_lines, offset)));
-            }
-        }
-    }
-    assert!(!ranges.is_empty(), "the semantics test ranges exist");
-    for (offset, line) in semantics_lines.iter().enumerate() {
-        if sweep_code(line).contains("stage_settled_aggregates(")
-            && !line.contains("fn stage_settled_aggregates")
-        {
-            assert!(
-                ranges
-                    .iter()
-                    .any(|(open, close)| *open < offset && offset < *close),
-                "a production staging call in semantics at line {}",
-                offset + 1
-            );
-        }
+    for line in semantics.lines() {
+        assert!(
+            !sweep_code(line).contains("stage_settled_aggregates(")
+                || line.contains("fn stage_settled_aggregates"),
+            "a production staging call in semantics: {line}"
+        );
     }
 }
 

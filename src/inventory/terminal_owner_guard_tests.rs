@@ -25,7 +25,9 @@
 //! - Calls produced by `macro_rules!` expansions are not seen (none of
 //!   the entry points is called that way today). An `include!`, at
 //!   item level or in a body, is refused, and a module file the walk
-//!   cannot resolve is refused: the walk fails closed.
+//!   cannot resolve is refused: the walk fails closed. The one
+//!   exception is a generated `part_NNN.rs` of a test-gated module,
+//!   which the walk follows.
 //! - Completeness: every `.rs` under `src/` is a walked production
 //!   file, a file behind a test-gated module, or a reasoned row of
 //!   [`UNREACHED`] (`census_walk_reaches_every_source_file`).

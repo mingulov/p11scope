@@ -218,7 +218,7 @@ fn the_self_probe_and_the_capture_share_one_object_loader() {
         require(
             body(
                 probe_source,
-                "#[cfg(target_arch = \"x86_64\")]\nfn probe_kernel_inner()",
+                "#[cfg(target_arch = \"x86_64\")]\npub(super) fn probe_kernel_inner()",
                 "\n}\n",
             )?,
             &[
@@ -294,7 +294,7 @@ fn the_self_probe_and_the_capture_share_one_object_loader() {
         Ok(())
     }
 
-    let probe = include_str!("../../uretprobe_hazard.rs");
+    let probe = crate::test_support::split_sources::read("src/uretprobe_hazard.rs");
     let attach = crate::test_support::split_sources::read("src/attach.rs");
     contract(probe, attach).unwrap();
     let bare_probe = probe.replacen(
@@ -346,10 +346,10 @@ fn the_self_probe_and_the_capture_share_one_object_loader() {
 /// never loaded. Fails while either site names `p11_return`.
 #[test]
 fn the_self_probe_verifies_a_cheap_return_probe_not_p11_return() {
-    let source = include_str!("../../uretprobe_hazard.rs");
+    let source = crate::test_support::split_sources::read("src/uretprobe_hazard.rs");
     for (signature, role) in [
         (
-            "#[cfg(target_arch = \"x86_64\")]\nfn probe_kernel_inner()",
+            "#[cfg(target_arch = \"x86_64\")]\npub(super) fn probe_kernel_inner()",
             "load site",
         ),
         ("fn probe_parent(", "attach site"),
@@ -393,7 +393,7 @@ fn the_self_probe_attaches_through_uprobe_multi() {
         }
         let load = body(
             source,
-            "#[cfg(target_arch = \"x86_64\")]\nfn probe_kernel_inner()",
+            "#[cfg(target_arch = \"x86_64\")]\npub(super) fn probe_kernel_inner()",
         )?;
         if !load.contains("load_multi()") {
             return Err("self-probe load lacks load_multi()".to_string());
@@ -420,7 +420,7 @@ fn the_self_probe_attaches_through_uprobe_multi() {
         Ok(())
     }
 
-    let source = include_str!("../../uretprobe_hazard.rs");
+    let source = crate::test_support::split_sources::read("src/uretprobe_hazard.rs");
     contract(source).unwrap();
     for (original, replacement, role) in [
         (

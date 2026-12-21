@@ -719,27 +719,6 @@ fn sweep_enclosing_fn(lines: &[&str], site: usize) -> String {
     crate::test_support::fn_prefix::enclosing_fn(lines, site).0
 }
 
-/// The closing line of the module opened at `open`: brace
-/// matching over comment-stripped code. The close must be a
-/// bare `}` at column zero (every swept module is top-level),
-/// so brace-shaped strings fail loudly instead of drifting.
-fn sweep_mod_close(lines: &[&str], open: usize) -> usize {
-    let mut depth = 0usize;
-    for (offset, line) in lines.iter().enumerate().skip(open) {
-        let code = sweep_code(line);
-        depth += code.matches('{').count();
-        depth = depth.saturating_sub(code.matches('}').count());
-        if offset > open && depth == 0 {
-            assert!(
-                lines[offset].eq("}"),
-                "the swept module must close at column zero"
-            );
-            return offset;
-        }
-    }
-    panic!("unbalanced module opened at line {}", open + 1);
-}
-
 /// B3 helper: `stage_settled_aggregates` definition and call
 /// sites over production chunks of the caller-registry split
 /// closure. The definition check fails closed against a reader

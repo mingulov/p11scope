@@ -264,7 +264,7 @@ fn every_buffered_report_sink_finishes_explicitly() {
     );
     // Full text, not production: the per-sink `assert_finish`
     // instantiations live in test code.
-    let source = include_str!("../../output.rs");
+    let source = crate::test_support::split_sources::read("src/output.rs");
     for name in &sinks {
         assert!(
             source.contains(&format!("assert_finish::<{name}>")),
@@ -302,13 +302,14 @@ fn trace_sink_constructor_is_scope_only() {
         window.contains("fn with_trace_file_sink"),
         "the construction must sit inside the scope function"
     );
-    // The constructor itself stays private: production outside
-    // the scope cannot even name it (a visibility widening fails
+    // The constructor stays inside the output module: production
+    // outside it cannot even name it (a visibility widening fails
     // here, before any new use appears).
     for line in &lines {
         if line.contains("fn new(inner: std::io::BufWriter") {
             assert!(
-                line.trim_start().starts_with("fn new("),
+                line.trim_start().starts_with("fn new(")
+                    || line.trim_start().starts_with("pub(super) fn new("),
                 "the sink constructor must stay private: {line}"
             );
         }
@@ -554,7 +555,7 @@ fn an_unresolvable_link_source_fails_the_preflight_by_name() {
     assert!(elsewhere.contains("does not name"), "{elsewhere}");
     // The preflight checks the very path the link uses, for every
     // unnamed stream.
-    let source = include_str!("../../output.rs");
+    let source = crate::test_support::split_sources::read("src/output.rs");
     let preflight = source
         .split_once("fn create_private_stream_with(")
         .unwrap()

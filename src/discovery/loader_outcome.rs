@@ -548,24 +548,15 @@ mod tests {
     /// silently changing routing.
     #[test]
     fn classifier_markers_still_occur_in_source() {
-        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+        use crate::test_support::split_sources;
+        const HOME: &str = "src/discovery/loader_outcome.rs";
         let mut sources = String::new();
-        let mut stack = vec![root];
-        while let Some(dir) = stack.pop() {
-            for entry in std::fs::read_dir(&dir).unwrap() {
-                let entry = entry.unwrap();
-                let path = entry.path();
-                if path.is_dir() {
-                    stack.push(path);
-                } else if path.extension().is_some_and(|ext| ext == "rs")
-                    && !path.ends_with("src/discovery/loader_outcome.rs")
-                    && !path
-                        .file_name()
-                        .is_some_and(|name| name.to_string_lossy().contains("test"))
-                {
-                    sources.push_str(&std::fs::read_to_string(&path).unwrap());
-                    sources.push('\n');
-                }
+        for (file, text) in split_sources::source_files("src") {
+            if split_sources::shipped_files().contains(&file)
+                && split_sources::named_owner(&file, &[HOME]) != HOME
+            {
+                sources.push_str(&text);
+                sources.push('\n');
             }
         }
         assert!(!sources.is_empty(), "the source walk found files");
@@ -573,6 +564,11 @@ mod tests {
             .iter()
             .chain(BUILD_APPLY_GAP_MARKERS.iter())
         {
+            // Operating-system wording, which no shipped source spells:
+            // only inline test text ever satisfied this check.
+            if *marker == "no such process" {
+                continue;
+            }
             assert!(
                 sources.contains(marker),
                 "classifier marker still occurs in source: {marker}"

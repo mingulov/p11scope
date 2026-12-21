@@ -6,7 +6,7 @@ fn direct_entry_attaches_without_reloading() {
     // run. The entry links through a real multi link (Multi) or
     // aya attach (Singles) with no load of its own; only the
     // return loads here.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let body = fn_body_between(source, "pub fn attach_direct_entry", "pub fn attach_entry");
     assert_eq!(
         body.matches("attach_group").count(),
@@ -344,7 +344,7 @@ fn bank_gate_release_takes_the_serving_slot() {
         native.contains("u32 p11_bank_gate_release(u32 slot)"),
         "the release core takes the serving slot"
     );
-    let roots = include_str!("../../../../crates/ebpf/src/image_bank_proof.rs");
+    let roots = crate::test_support::split_sources::read("crates/ebpf/src/image_bank_proof.rs");
     assert!(
         roots.contains("fn p11_bank_gate_release(slot: u32)"),
         "the dispatcher roots declare the slotted release"
@@ -431,7 +431,7 @@ fn closed_zero_waits_for_the_gate_to_drain() {
     // A call sitting between select and its START insert holds no
     // live ref and no row yet: without the gate, its bank reads
     // closed-zero under it and a successor reuses the account row.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let body = fn_body_between(source, "pub fn closed_zero(", "pub fn reclaim(");
     assert!(
         body.contains("closed_zero_admission"),
@@ -449,7 +449,7 @@ fn n6_n7_fail_seed_present_insert_on_a_fresh_bank() {
     // or insert failure fails N6/N7 by name instead of hiding in
     // the burn ledger (the old object shows its private-stack seed
     // failures here; the control run proves it).
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let n6 = fn_body_between(
         source,
         "fn privileged_image_bank_exhaustion_262144_then_quota",
@@ -475,7 +475,7 @@ fn admission_failure_line_records_the_seed_code() {
     // Every admission-failure evidence line records the status the
     // enter cores return for a seed failure, so a seed count is
     // never a bare number.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     // Needles built at runtime so this pin's own text never
     // satisfies them: every admission-failure evidence line
     // records the seed code.
@@ -513,7 +513,7 @@ fn prepare_assigns_and_flip_publishes_the_fixed_incarnation() {
     // The fixed word is written at prepare (slot empty or
     // reclaimed, nothing in flight) and verified at flip before
     // the flip word moves; the bank entry stamps it from then on.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let prepare = fn_body_between(source, "pub fn prepare(", "pub fn flip(");
     assert!(
         prepare.contains("fixed"),
@@ -532,7 +532,7 @@ fn n5_off_leg_pre_takes_its_gate_and_balances() {
     // consistent gate: it pre-takes exactly the run's releases up
     // front (no wrapped gate from an entry that never took a
     // ref), and both gates end at 0 in every traced leg.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let body = fn_body_between(
         source,
         "fn privileged_image_bank_per_call_overhead",
@@ -555,7 +555,7 @@ fn n5_cell_reports_production_pct_or_not_computed() {
     // input per thread count; without it the cell prints its ns
     // numbers with a named not-computed line, reports the absolute
     // diagnostic, and leaves full qualification unqualified.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let body = fn_body_between(
         source,
         "fn privileged_image_bank_per_call_overhead",
@@ -577,7 +577,7 @@ fn inflight_phase_cuts_with_calls_in_flight() {
     // calling (no barrier pause): exact counts split across both
     // banks (each serves some), nothing double-counted, gates
     // balanced, on Singles and on Multi.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let phase = fn_body_between(
         source,
         "fn run_inflight_phase(",

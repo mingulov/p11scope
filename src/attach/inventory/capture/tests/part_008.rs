@@ -756,7 +756,7 @@ fn info_retry_bound_has_one_owner() {
             && !code.iter().any(|line| line.contains("remaining"))
             && !code.iter().any(|line| line.contains("now()"))
     }
-    let source = include_str!("../../capture.rs");
+    let source = crate::test_support::split_sources::read("src/attach/inventory/capture.rs");
     let body = body_of(source).to_string();
     assert!(
         contract(&body),

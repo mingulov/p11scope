@@ -514,7 +514,7 @@
     /// load appears as a direct read and fails the scan.
     #[test]
     fn budgeted_paths_use_only_the_debiting_accessor() {
-        let source = include_str!("../../reservations.rs");
+        let source = crate::test_support::split_sources::read("src/semantics_objects/journal/reservations.rs");
         for name in [
             "fn release_single_step",
             "fn release_role_step",
@@ -663,13 +663,13 @@
     /// not debit subcursor work after it returns.
     #[test]
     fn budgeted_release_paths_share_one_gate() {
-        let reservations = include_str!("../../reservations.rs");
+        let reservations = crate::test_support::split_sources::read("src/semantics_objects/journal/reservations.rs");
         let body = budgeted_fn_body(reservations, "fn release_single_step");
         assert!(
             !body.contains("LeafBudget::new"),
             "release_single_step must share the caller's gate, not mint one"
         );
-        let ledger = include_str!("../../ledger.rs");
+        let ledger = crate::test_support::split_sources::read("src/semantics_objects/journal/ledger.rs");
         let start = ledger
             .find("fn release_step")
             .expect("ledger release step present");
@@ -683,7 +683,7 @@
             body.contains("&mut LeafBudget"),
             "ledger release_step must take the shared mutable gate"
         );
-        let keyuse = include_str!("../../../../semantics_key_use.rs");
+        let keyuse = crate::test_support::split_sources::read("src/semantics_key_use.rs");
         assert!(
             !keyuse.contains("for _ in 0..used"),
             "the feed disposal must not debit subcursor work after return"
@@ -697,7 +697,7 @@
     /// `occ_unlink_known`, never from the re-reading `occ_unlink`.
     #[test]
     fn budgeted_release_paths_fold_slot_rereads_into_charged_visits() {
-        let source = include_str!("../../reservations.rs");
+        let source = crate::test_support::split_sources::read("src/semantics_objects/journal/reservations.rs");
         for name in ["fn release_single_step", "fn release_role_step"] {
             let body = budgeted_fn_body(source, name);
             assert!(

@@ -241,10 +241,7 @@ fn every_report_write_routes_through_recovery() {
         ("inventory/cbom/mod.rs", "write_sink"),
         ("inventory/diff/mod.rs", "write_report"),
     ] {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("src")
-            .join(file);
-        let text = std::fs::read_to_string(&path).unwrap();
+        let text = crate::test_support::split_sources::production(&format!("src/{file}"));
         assert!(
             text.contains("fail_write_with_recovery"),
             "{file} {site} must save through the shared routine"

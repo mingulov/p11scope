@@ -251,51 +251,14 @@ mod tests {
     use super::*;
     use crate::test_support::split_sources;
 
-    /// Source lines of the inline `mod joint_cells` in `text`
-    /// (the `mod` line through the closing brace), located
-    /// structurally: exactly one inline home module must exist.
-    fn joint_cells_home_region(text: &str) -> &str {
-        use syn::spanned::Spanned as _;
-        let ast: syn::File = syn::parse_str(text).expect("driver home parses");
-        struct Find<'a> {
-            spans: &'a mut Vec<(usize, usize)>,
-        }
-        impl<'ast> syn::visit::Visit<'ast> for Find<'_> {
-            fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
-                if node.ident == "joint_cells" && node.content.is_some() {
-                    let first = node.ident.span().start().line;
-                    let last = node.span().end().line;
-                    self.spans.push((first, last));
-                }
-                syn::visit::visit_item_mod(self, node);
-            }
-        }
-        let mut spans = Vec::new();
-        syn::visit::visit_file(&mut Find { spans: &mut spans }, &ast);
-        assert_eq!(spans.len(), 1, "exactly one inline joint_cells home");
-        let (first, last) = spans[0];
-        let lines: Vec<&str> = text.lines().collect();
-        let start: usize = lines[..first - 1].iter().map(|line| line.len() + 1).sum();
-        let end: usize = lines[..last].iter().map(|line| line.len() + 1).sum();
-        text[start..end.min(text.len())].trim_end_matches('\n')
-    }
-
     #[test]
     fn joint_cells_name_existing_tests() {
         let machine = split_sources::read(
             "src/semantic_capture/tests/custody_chain_tests/joint_cells_machine.rs",
         );
         let native = split_sources::read("src/attach/joint_cells_native_tests.rs");
-        // The Driver home is inline in inventory/promotion_driver_tests.rs:
-        // slice exactly its module span (whole-file text would weaken the
-        // home pin). Runtime read, not `include_str!` (round-7 depcheck
-        // rule: data-includes of Rust-shaped files refuse as ambiguous).
-        let inventory = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("src/inventory/promotion_driver_tests.rs"),
-        )
-        .expect("read inventory driver home source");
-        let driver_text = joint_cells_home_region(&inventory);
+        let driver_text =
+            split_sources::read("src/inventory/promotion_driver_tests/joint_cells.rs");
         fn state_id(state: JointState) -> &'static str {
             match state {
                 J0 => "j0",

@@ -415,32 +415,23 @@ fn production_seal_derives_journal_linkage() {
     );
     // Neither attachment impl block builds `Self`: construction
     // happens only in the two sealers above.
-    for (open, close, anchor) in [
-        (
-            "impl AttachedSemanticSet {",
-            "/// One Session's retained drain producers",
-            "fn journal_linked(",
-        ),
-        (
-            "impl AttachedSemanticSet {\n    pub(super) fn validate_with(",
-            "pub(crate) const SHARED_SCOPE_DISCOVERY_BYTES",
-            "fn validate_with(",
-        ),
-    ] {
-        let impl_start = production
-            .find(open)
-            .unwrap_or_else(|| panic!("{anchor} impl present"));
-        let impl_end = production[impl_start..]
-            .find(close)
-            .unwrap_or_else(|| panic!("next item follows the {anchor} impl"));
-        let impl_body = &production[impl_start..impl_start + impl_end];
+    let impls: Vec<_> = crate::test_support::split_sources::production_items_in("src/attach.rs")
+        .into_iter()
+        .filter(|item| item.kind == "impl" && item.name == "AttachedSemanticSet")
+        .collect();
+    assert_eq!(impls.len(), 3, "both attachment impls and `Debug`");
+    for anchor in ["fn journal_linked(", "fn validate_with("] {
         assert!(
-            impl_body.contains(anchor),
-            "impl slice covers the {anchor} impl"
+            impls.iter().any(|item| item.body.contains(anchor)),
+            "an attachment impl holds {anchor}"
         );
+    }
+    for item in &impls {
         assert!(
-            !impl_body.contains("Self {"),
-            "the {anchor} impl builds no attachment"
+            !item.body.contains("Self {"),
+            "the attachment impl at {}:{} builds no attachment",
+            item.file,
+            item.line
         );
     }
 }
@@ -500,13 +491,8 @@ fn production_drain_derives_journal_linkage() {
     // test pairs, discounting their `-> Self` signatures). A
     // production `Self` constructor would break the balance; a fenced
     // test one keeps it.
-    let impl_start = production
-        .find("impl SessionDrainProducers {")
-        .expect("producers impl present");
-    let impl_end = production[impl_start..]
-        .find("pub(super) fn journal_pair_present(")
-        .expect("next item follows the producers impl");
-    let impl_body = &production[impl_start..impl_start + impl_end];
+    let impl_body =
+        crate::test_support::split_sources::item_body("src/attach.rs", "impl SessionDrainProducers");
     assert!(
         impl_body.contains("fn test_pair(") && impl_body.contains("fn test_pair_unlinked("),
         "impl slice covers both test pairs"

@@ -638,8 +638,8 @@ fn stub_rule_tests_use_the_production_probe() {
     let source = crate::test_support::split_sources::read("src/attach.rs");
     contract(source).unwrap();
     let mutant = source.replacen(
-        "probed_capture_is_stubbed(parsed)",
-        "duplicated_stub_logic(parsed)",
+        "probed_capture_is_stubbed(parsed).expect(",
+        "duplicated_stub_logic(parsed).expect(",
         1,
     );
     assert_ne!(mutant, source, "the mutant reverts one helper");

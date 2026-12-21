@@ -259,6 +259,7 @@ fn typed_per_process_boundary_is_mechanical() {
                 "    pub fn ",
                 "    pub(crate) fn ",
                 "\nfn ",
+                "\npub(super) fn ",
             ],
         );
         for helper in UNTYPED_HELPERS {
@@ -370,8 +371,7 @@ fn typed_per_process_boundary_is_mechanical() {
         // children are covered individually; the reader owns the cut, so
         // an early gated item cannot shift it.
         for marker in ["ObserverFatal::for_test(", "ObserverFatal::lift_test("] {
-            let in_test_file = path.contains("tests.rs") || path.contains("test.rs");
-            if in_test_file {
+            if !crate::test_support::split_sources::shipped_files().contains(&path) {
                 continue;
             }
             let head = crate::test_support::split_sources::production_of_one(&path, text);
@@ -683,29 +683,10 @@ fn fn_body<'a>(source: &'a str, name: &str, prefixes: &[&str]) -> &'a str {
     &source[start..end]
 }
 
-/// Every `.rs` file under `src/` (production and tests): constructor uses
+/// Every source file under `src/` (production and tests): constructor uses
 /// in a file this list misses would escape the allowlist.
 fn rust_sources() -> Vec<(String, String)> {
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut out = Vec::new();
-    let mut stack = vec![root];
-    while let Some(dir) = stack.pop() {
-        let entries = std::fs::read_dir(&dir)
-            .unwrap_or_else(|_| panic!("readable source dir: {}", dir.display()));
-        for entry in entries {
-            let entry = entry.unwrap();
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
-                let text = std::fs::read_to_string(&path)
-                    .unwrap_or_else(|_| panic!("readable source: {}", path.display()));
-                out.push((path.display().to_string(), text));
-            }
-        }
-    }
-    assert!(!out.is_empty(), "the source walk found files");
-    out
+    crate::test_support::split_sources::source_files("src")
 }
 
 /// Deferred scan robustness (ruling 23:52): a deferred loader memory

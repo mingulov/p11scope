@@ -254,7 +254,7 @@ fn stop_ledger_refuses_a_no_feed_verdict_without_discovery_passes() {
 /// strips line comments.
 #[test]
 fn stop_join_drives_a_discovery_pass_when_due() {
-    let source = include_str!("../joint_stop_races_privileged_tests.rs");
+    let source = crate::test_support::split_sources::read("src/inventory/joint_stop_races_privileged_tests.rs");
     let head = source
         .split_once("fn stop_join_drives_a_discovery_pass_when_due(")
         .expect("the pin keeps its name")

@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 """Mechanical extraction of the owned-handoff vocabulary from run.rs.
 
-Reads one file, or every top-level `*.rs` of a directory in path
-order, and finds every `const HANDOFF_<NAME>: &str = "<text>";` in
+Reads one file, or every `*.rs` under a directory outside its test
+directories in path order, and finds every `const HANDOFF_<NAME>: &str = "<text>";` in
 file order (`&'static str` spells the same type and matches too),
 printing `NAME<TAB>TEXT` rows. The records test compares these
 against the live ported consts for exact equality (order included:
@@ -132,11 +132,14 @@ def main(argv):
     try:
         if os.path.isdir(path):
             texts = []
-            for name in sorted(os.listdir(path)):
-                child = os.path.join(path, name)
-                if name.endswith(".rs") and os.path.isfile(child):
-                    with open(child) as handle:
-                        texts.append(handle.read())
+            children = []
+            for parent, dirs, names in os.walk(path):
+                dirs[:] = [name for name in dirs if not name.endswith("tests")]
+                children += [os.path.join(parent, name)
+                             for name in names if name.endswith(".rs")]
+            for child in sorted(children):
+                with open(child) as handle:
+                    texts.append(handle.read())
             text = ""
             for piece in texts:
                 if text and not text.endswith("\n") and not piece.startswith("\n"):

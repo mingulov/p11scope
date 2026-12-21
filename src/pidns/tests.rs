@@ -1,3 +1,7 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/pidns.rs
+
 use super::*;
 
 fn with(observer: ObserverPidNs) -> PidNumbering {
@@ -520,7 +524,7 @@ fn the_numbering_composes_the_mounted_procs_view() {
     let unserved = numbering_from(ObserverPidNs::Initial, empty.path());
     assert!(matches!(&unserved.proc_view, ProcView::Unserved(_)));
     // `numbering()` is that composition over the real mount.
-    let source = include_str!("../pidns.rs");
+    let source = crate::test_support::split_sources::read("src/pidns.rs");
     let body = source
         .split_once("pub fn numbering() -> &'static PidNumbering {")
         .unwrap()

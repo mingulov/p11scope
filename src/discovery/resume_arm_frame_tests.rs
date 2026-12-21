@@ -416,32 +416,15 @@ fn stride_export_skipped_is_requested_when_a_newcomer_goes_stale() {
 /// A per-site call creeping back, or the flag moving, fails here.
 #[test]
 fn stride_export_retry_has_one_caller_gated_on_the_tail() {
-    fn walk(dir: &std::path::Path, needle: &str, calls: &mut Vec<String>) {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                walk(&path, needle, calls);
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
-                let text = std::fs::read_to_string(&path).unwrap();
-                let n = text.matches(needle).count();
-                calls.extend(std::iter::repeat_n(path.display().to_string(), n));
-            }
-        }
-    }
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut calls = Vec::new();
     // Built at run time so this guard does not count itself.
     let needle = format!(".{}(", "request_stride_skipped_exports");
-    walk(&root.join("src"), &needle, &mut calls);
-    assert_eq!(
-        calls,
-        vec![
-            root.join("src/discovery/engine/refresh.rs")
-                .display()
-                .to_string()
-        ],
-        "exactly one call site"
-    );
+    let home = "src/discovery/engine/refresh.rs";
+    let mut calls = Vec::new();
+    for (path, text) in crate::test_support::split_sources::source_files("src") {
+        let owner = crate::test_support::split_sources::named_owner(&path, &[home]);
+        calls.extend(std::iter::repeat_n(owner, text.matches(&needle).count()));
+    }
+    assert_eq!(calls, vec![home], "exactly one call site");
     let outer = crate::test_support::split_sources::item_body(
         "src/discovery/engine.rs",
         "Engine::refresh_inventory",
@@ -756,35 +739,35 @@ fn owed_getter_pass_maps_refusal_with_additions_open_is_requested() {
 /// fails here until the table and its test cover it.
 #[test]
 fn export_attach_outcomes_book_through_one_helper() {
-    fn sites(dir: &std::path::Path, needle: &str, out: &mut Vec<(String, usize)>) {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                sites(&path, needle, out);
-            } else if path.extension().is_some_and(|ext| ext == "rs")
-                // Production sources only: test files quote these names.
-                && !path.to_string_lossy().ends_with("_tests.rs")
-                && !path.to_string_lossy().contains("/tests/")
-            {
-                let n = std::fs::read_to_string(&path)
-                    .unwrap()
-                    .matches(needle)
-                    .count();
-                if n > 0 {
-                    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-                    let rel = path.strip_prefix(root).unwrap().display().to_string();
-                    out.push((rel, n));
-                }
-            }
-        }
-    }
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    use crate::test_support::split_sources;
+    // Production sources only: test files quote these names.
+    let sources: Vec<(String, String)> = split_sources::source_files("src")
+        .into_iter()
+        .filter(|(file, _)| split_sources::shipped_files().contains(file))
+        .collect();
+    // The files the tables below name.
+    let named = [
+        "src/discovery/engine/getter.rs",
+        "src/discovery/engine/getter/skipped_exports.rs",
+        "src/discovery/engine/loader_arm.rs",
+        "src/discovery/engine/records.rs",
+        "src/discovery/engine/refresh.rs",
+        "src/discovery/engine/resume_arm.rs",
+        "src/discovery/engine/tick.rs",
+        "src/discovery/engine/views.rs",
+    ];
     let table = |name: &str| {
         // Built at run time so this guard does not count itself.
-        let mut out = Vec::new();
-        sites(&src, &format!("self.{name}("), &mut out);
-        out.sort();
-        out
+        let needle = format!("self.{name}(");
+        let mut out = std::collections::BTreeMap::new();
+        for (file, text) in &sources {
+            let n = text.matches(&needle).count();
+            if n > 0 {
+                *out.entry(split_sources::named_owner(file, &named))
+                    .or_insert(0) += n;
+            }
+        }
+        out.into_iter().collect::<Vec<(String, usize)>>()
     };
     let owned = |rows: &[(&str, usize)]| -> Vec<(String, usize)> {
         rows.iter()

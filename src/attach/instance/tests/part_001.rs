@@ -27,7 +27,7 @@ fn loader_only_doctor_result_carries_no_marker_flag() {
     // birth and publishes no marker flag. A loader-only doctor result
     // must never be mistaken for birth evidence: no marker word,
     // birth observation or native birth leaf is referenced.
-    let doctor = std::fs::read_to_string("src/doctor.rs").expect("doctor source reads");
+    let doctor = crate::test_support::split_sources::read("src/doctor.rs");
     for linkage in [
         "journal_bootstrap",
         "observe_exec_birth",

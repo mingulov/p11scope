@@ -613,8 +613,7 @@ fn inventory_private_target_abi_or_id_drift_is_refused_before_any_root_link() {
 /// instead.
 #[test]
 fn stop_scrub_is_bounded_resumable_and_refuses_retained_links() {
-    let source = std::fs::read_to_string("src/attach/inventory/activation.rs")
-        .expect("read activation source");
+    let source = crate::test_support::split_sources::read("src/attach/inventory/activation.rs");
     assert!(
         source.contains("scrub: InfoScrubPhase"),
         "RetiringInventory carries scrub progress across polls"

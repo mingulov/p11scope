@@ -808,7 +808,7 @@ fn lost_events_reads_through_the_gaps_variant() {
     // (A live Session cannot fail one map cell on demand, so behavior
     // below this routing is pinned through the pure projection above
     // and the injectable loss report in run.rs.)
-    let source = include_str!("../../metrics.rs");
+    let source = crate::test_support::split_sources::read("src/metrics.rs");
     assert_lost_events_gaps_routing(source).unwrap();
     for (original, replacement, role) in [
         (

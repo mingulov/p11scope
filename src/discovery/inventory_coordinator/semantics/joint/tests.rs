@@ -614,14 +614,10 @@ fn births_epilogue_call_sites_are_pinned() {
         .matches("Self::observe_births_pass_outcome(")
         .count();
     assert_eq!(calls, 1, "one accounting point, found {calls}");
-    let wrapper = production
-        .find("pub(crate) fn decide_joint_births(")
-        .expect("the wrapper is present");
-    let after = &production[wrapper..];
-    let end = after
-        .find("\n    pub(crate) fn disclose_birth_reoffer_exhausted(")
-        .expect("the next method follows the wrapper");
-    let body = &after[..end];
+    let body = crate::test_support::split_sources::item_inner(
+        "src/discovery/inventory_coordinator/semantics/joint.rs",
+        "InventoryCoordinator::decide_joint_births",
+    );
     assert!(
         body.contains("Self::observe_births_pass_outcome("),
         "the accounting point sits inside the wrapper"

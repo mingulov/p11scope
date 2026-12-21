@@ -158,8 +158,7 @@ fn test_helpers_take_no_infallible_real_census() {
         "sweep_attribution_tests.rs",
     ] {
         let path = format!("src/discovery/{file}");
-        let text = std::fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("reading {path}: {error}"));
+        let text = crate::test_support::split_sources::read(&path);
         for (index, line) in text.lines().enumerate() {
             let code = line.split("//").next().unwrap_or("");
             if !code.contains(&probe) {

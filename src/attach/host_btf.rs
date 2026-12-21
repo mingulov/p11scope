@@ -398,7 +398,7 @@ mod tests {
             }
             Ok(())
         }
-        let source = include_str!("host_btf.rs");
+        let source = crate::test_support::split_sources::read("src/attach/host_btf.rs");
         let body = source
             .split_once("pub(crate) fn shared()")
             .expect("the shared fill exists")

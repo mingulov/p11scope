@@ -692,7 +692,7 @@ fn static_anchor_body_opens_no_install_path() {
             && !text.contains("read_link")
             && !text.contains("std::fs::open")
     }
-    let source = include_str!("../../doctor.rs");
+    let source = crate::test_support::split_sources::read("src/doctor.rs");
     let text = body(source, "fn static_probe_anchor(maps: &[u8], address: u64)");
     assert!(contract(text), "static anchor must open no path: {text}");
     // The pin is non-vacuous: the pre-fix open fails it.

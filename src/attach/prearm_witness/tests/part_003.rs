@@ -494,33 +494,22 @@ fn keep_reasons_carry_exact_section_61_spellings() {
 /// assembled from fragments so this test does not name them itself.
 #[test]
 fn witness_source_confines_kernel_only_map_names() {
-    let source = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/src/attach/prearm_witness.rs"
-    ))
-    .expect("read own source");
-    // Split-aware production/test boundary: the opener line comes
-    // from the shared reader predicate, and the gate directly above
-    // it marks the same offset the old marker found. Production text
-    // cannot serve here: the reader strips the file-backed test
-    // module above, so its head is not a source prefix.
-    let lines: Vec<&str> = source.lines().collect();
-    let opener = (0..lines.len())
-        .find(|index| crate::test_support::fn_prefix::tests_opener_at(&lines, *index))
-        .expect("tests module opener");
-    let gate = opener.checked_sub(1).expect("gate above opener");
-    assert_eq!(
-        lines[gate].trim(),
-        "#[cfg(test)]",
-        "test module stays fenced"
-    );
-    let tests_at: usize = lines[..gate].iter().map(|line| line.len() + 1).sum();
+    use crate::test_support::split_sources;
+    const HOME: &str = "src/attach/prearm_witness.rs";
+    let production = split_sources::production(HOME);
+    let source = split_sources::read(HOME);
     let names = [
         ["PW_", "DEPARTED"].concat(),
         ["PW_", "VISITED"].concat(),
         ["PW_", "SELF"].concat(),
         ["PW_", "RUN"].concat(),
     ];
+    for name in &names {
+        assert!(
+            !production.contains(name),
+            "production names a kernel-only map: {name}"
+        );
+    }
     // The map-cap enumeration span (fmt-proof: whatever layout the
     // array body takes, it stays between its opener and `]`). The
     // opener match anchors at line start so these very lines (which
@@ -542,14 +531,6 @@ fn witness_source_confines_kernel_only_map_names() {
         }
         if !names.iter().any(|name| line.contains(name)) {
             continue;
-        }
-        let offset: usize = source
-            .lines()
-            .take(index)
-            .map(|prior| prior.len() + 1)
-            .sum();
-        if offset < tests_at {
-            panic!("production line {number} names a kernel-only map: {line}");
         }
         let trimmed = line.trim_start();
         let allowed = trimmed.starts_with("(\"PW_") || in_enumeration || line.contains("test-only");
@@ -843,7 +824,7 @@ fn start_shares_the_one_host_parse() {
         }
         Ok(())
     }
-    let source = include_str!("../../prearm_witness.rs");
+    let source = crate::test_support::split_sources::read("src/attach/prearm_witness.rs");
     let body = source
         .split_once("pub(crate) fn start(")
         .expect("the witness start exists")

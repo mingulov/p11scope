@@ -594,7 +594,7 @@ fn joint_birth_witness_deadline_refuses_take_deadline() {
 /// contract does; the latch table below pins the gate's outcomes.
 #[test]
 fn production_absence_acquisition_preflights_final_latches_first() {
-    let source = include_str!("../../semantic_capture.rs");
+    let source = crate::test_support::split_sources::read("src/semantic_capture.rs");
     let start = source
         .find("pub(crate) fn acquire_absence_birth(")
         .expect("production acquisition present");
@@ -651,7 +651,7 @@ fn production_absence_acquisition_preflights_final_latches_first() {
 /// drift. Both production ports take a live `Session` (privileged).
 #[test]
 fn production_consume_birth_validates_before_row_reads() {
-    let source = include_str!("../../semantic_capture.rs");
+    let source = crate::test_support::split_sources::read("src/semantic_capture.rs");
     for (name, end_marker, validator) in [
         (
             "pub(crate) fn consume_birth(",

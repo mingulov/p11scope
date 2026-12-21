@@ -41,8 +41,17 @@ mod tests {
             ("py", "SPDX-License-Identifier: GPL-3.0-or-later"),
             ("md", "SPDX-License-Identifier: GPL-3.0-or-later"),
             ("toml", "SPDX-License-Identifier: GPL-3.0-or-later"),
+            ("txt", "SPDX-License-Identifier: GPL-3.0-or-later"),
         ];
         let mut checked = 0;
+        for (file, text) in crate::test_support::split_sources::source_files("src/records") {
+            let marker = inline[0].1;
+            assert!(
+                text.lines().take(3).any(|line| line.contains(marker)),
+                "no SPDX annotation for {file}"
+            );
+            checked += 1;
+        }
         for dir in ["src/records", "architecture"] {
             let entries = std::fs::read_dir(root.join(dir)).expect("read lane dir");
             for entry in entries {

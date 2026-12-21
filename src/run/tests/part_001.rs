@@ -71,30 +71,18 @@ fn installer_callers_hold_the_guard() {
         // Expects the panic; the assertion is the behavior.
         ("src/run/tests.rs", "installing_without_the_guard_panics"),
     ];
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let named: Vec<&str> = production
+        .iter()
+        .chain(helpers)
+        .map(|(file, _)| *file)
+        .collect();
+    // (the file the tables mean, lines, code)
     let mut sources: Vec<(String, Vec<String>, Vec<String>)> = Vec::new();
-    let mut dirs = vec![root];
-    while let Some(dir) = dirs.pop() {
-        let mut entries: Vec<_> = std::fs::read_dir(&dir)
-            .expect("src walk")
-            .map(|entry| entry.expect("src entry").path())
-            .collect();
-        entries.sort();
-        for path in entries {
-            if path.is_dir() {
-                dirs.push(path);
-            } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
-                let text = std::fs::read_to_string(&path).expect("src read");
-                let rel = path
-                    .strip_prefix(env!("CARGO_MANIFEST_DIR"))
-                    .expect("src prefix")
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                let lines: Vec<String> = text.lines().map(str::to_string).collect();
-                let code = strip_lines(&lines);
-                sources.push((rel, lines, code));
-            }
-        }
+    for (rel, text) in crate::test_support::split_sources::source_files("src") {
+        let lines: Vec<String> = text.lines().map(str::to_string).collect();
+        let code = strip_lines(&lines);
+        let owner = crate::test_support::split_sources::named_owner(&rel, &named);
+        sources.push((owner, lines, code));
     }
     assert!(!sources.is_empty(), "the src walk found files");
     // Covered fns: (file index, fn name, fn start line, first

@@ -220,6 +220,20 @@ fn self_type(ty: &syn::Type) -> String {
     }
 }
 
+/// The target of an `include!` of a generated test part.
+fn test_part(mac: &syn::ItemMacro) -> Option<String> {
+    let target = syn::parse2::<syn::LitStr>(mac.mac.tokens.clone()).ok()?.value();
+    crate::test_support::split_sources::is_part_file(&target).then_some(target)
+}
+
+/// The directory of a source file (what its `include!` resolves against).
+fn here_of(root: &Path, file: &str) -> PathBuf {
+    root.join(file)
+        .parent()
+        .expect("a source file has a directory")
+        .to_path_buf()
+}
+
 struct Walker {
     root: PathBuf,
     functions: Vec<Function>,
@@ -336,8 +350,23 @@ impl Walker {
                         }
                     }
                 }
-                // An item-level include! splices text the walk never
-                // parses: refuse it, production or test.
+                // A test file cut into generated parts: walk each part
+                // as text of the including module.
+                syn::Item::Macro(mac)
+                    if test && mac.mac.path.is_ident("include") && test_part(mac).is_some() =>
+                {
+                    let part = here_of(&self.root, file).join(test_part(mac).expect("guarded"));
+                    let rel = self.relative(&part);
+                    assert!(self.test_files.insert(rel.clone()), "{rel} walked twice");
+                    let text = std::fs::read_to_string(&part)
+                        .unwrap_or_else(|error| panic!("{rel}: {error}"));
+                    let parsed = syn::parse_file(&text)
+                        .unwrap_or_else(|error| panic!("{rel} parses: {error}"));
+                    self.items(&rel, &parsed.items, here, dir, true);
+                }
+                // Any other item-level include! splices text the walk
+                // never parses: refuse it, production or test. A part in
+                // production code is refused too.
                 syn::Item::Macro(mac) if mac.mac.path.is_ident("include") => {
                     self.refusals.push(format!(
                         "{file}: item-level include! (invisible to the census)"
@@ -439,7 +468,25 @@ fn production_functions() -> Vec<Function> {
         "the walk reaches the terminal files: {} files",
         walker.files.len()
     );
-    walker.functions
+    let mut functions = walker.functions;
+    for function in &mut functions {
+        function.key = function
+            .key
+            .replacen(&function.file, &row_file(&function.file), 1);
+    }
+    functions
+}
+
+/// The file a row means by `file`: the row files stand for everything
+/// later split out of them.
+fn row_file(file: &str) -> String {
+    let named: Vec<&str> = COMMIT_ROWS
+        .iter()
+        .map(|(key, ..)| *key)
+        .chain(PRIMITIVE_ROWS.iter().map(|(key, _)| *key))
+        .map(|key| key.split(' ').next().expect("a row key names its file"))
+        .collect();
+    crate::test_support::split_sources::named_owner(file, &named)
 }
 
 /// Every `.rs` file under `dir`, relative to `root`.
@@ -566,6 +613,30 @@ fn census_walk_refuses_what_it_cannot_see() {
             "src/inventory/planted.rs g: include! at line 4 (its text is invisible to the census)"
                 .to_string(),
         ]
+    );
+
+    // A generated part is walked behind a test gate only; any other
+    // include! is refused there too.
+    walker.refusals.clear();
+    let part = "terminal_owner_guard_tests/part_001.rs";
+    let planted: syn::File = syn::parse_str(&format!(
+        "include!(\"{part}\");\n#[cfg(test)]\nmod tests {{ include!(\"generated.rs\"); include!(\"{part}\"); }}"
+    ))
+    .expect("the plant parses");
+    walker.items(
+        "src/inventory/planted.rs",
+        &planted.items,
+        &here,
+        &here,
+        false,
+    );
+    assert_eq!(
+        walker.refusals,
+        vec!["src/inventory/planted.rs: item-level include! (invisible to the census)"; 2]
+    );
+    assert_eq!(
+        walker.test_files,
+        BTreeSet::from([format!("src/inventory/{part}")])
     );
 }
 

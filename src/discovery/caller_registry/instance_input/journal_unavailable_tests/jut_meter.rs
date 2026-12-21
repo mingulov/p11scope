@@ -702,26 +702,12 @@ pub(super) fn meter_bump_inventory_is_pinned() {
         }
         None
     }
-    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-        let mut entries: Vec<_> = std::fs::read_dir(dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .collect();
-        entries.sort();
-        for path in entries {
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
-                out.push(path);
-            }
-        }
-    }
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = Vec::new();
-    walk(&root, &mut files);
+    let named: Vec<&str> = BUMP_INVENTORY
+        .iter()
+        .map(|row| row.split('|').next().expect("a row names its file"))
+        .collect();
     let mut found: BTreeMap<String, usize> = BTreeMap::new();
-    for path in &files {
-        let text = std::fs::read_to_string(path).unwrap();
+    for (path, text) in &crate::test_support::split_sources::source_files("src") {
         let lines: Vec<&str> = text.lines().collect();
         for (index, line) in lines.iter().enumerate() {
             let body = code(line);
@@ -739,12 +725,7 @@ pub(super) fn meter_bump_inventory_is_pinned() {
                     break;
                 }
             }
-            let rel = path
-                .strip_prefix(env!("CARGO_MANIFEST_DIR"))
-                .unwrap_or(path)
-                .to_string_lossy()
-                .trim_start_matches('/')
-                .to_string();
+            let rel = crate::test_support::split_sources::named_owner(path, &named);
             *found.entry(format!("{rel}|{owner}")).or_default() += 1;
         }
     }
@@ -772,9 +753,10 @@ pub(super) fn meter_bump_inventory_is_pinned() {
 /// The probe must keep exactly one caller-range count bump.
 #[test]
 fn provider_probe_counts_edges_before_the_walk() {
-    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("src/discovery/caller_registry/instance_input/joint_grants.rs");
-    let text = std::fs::read_to_string(&path).unwrap();
+    let text = crate::test_support::split_sources::item_body(
+        "src/discovery/caller_registry/instance_input/joint_grants.rs",
+        "CallerRegistry::joint_current_provider_module",
+    );
     let bump = text
         .find("self.edges_of(binding.caller()).count()")
         .expect("the edges walk carries a count bump");

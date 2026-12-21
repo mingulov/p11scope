@@ -402,17 +402,10 @@ fn live_pump_arm_calls_the_capture_and_maps_faults() {
     // session, maps a transport fault to Unavailable, and never
     // assigns the machine (a fault must not latch). Kills the
     // neutered-live mutant, which drops the capture call.
-    let production = crate::test_support::split_sources::read("src/inventory/semantics.rs")
-        .split_once("mod joint_terminal_tests")
-        .unwrap()
-        .0;
-    let arm = production
-        .split_once("fn service_linked_live_discovery(")
-        .unwrap()
-        .1
-        .split_once("\n    }\n")
-        .unwrap()
-        .0;
+    let arm = crate::test_support::split_sources::item_inner(
+        "src/inventory/semantics.rs",
+        "AttestedSemanticLane::service_linked_live_discovery",
+    );
     assert!(
         arm.contains(".service_live_discovery_until(&mut live.session, work, deadline)"),
         "the live arm pumps through the shared service: {arm}"

@@ -4,7 +4,7 @@
     /// file's own tests never match this shape.
     fn registered_universe() -> Vec<(u64, String)> {
         let mut out = Vec::new();
-        for line in include_str!("../../mechanism_names.rs").lines() {
+        for line in crate::test_support::split_sources::read("src/mechanism_names.rs").lines() {
             let line = line.trim();
             let Some(rest) = line.strip_prefix("0x") else {
                 continue;

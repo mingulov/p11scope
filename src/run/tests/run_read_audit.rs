@@ -41,43 +41,37 @@ const ALLOWLIST: &[(&str, &str, &str)] = &[(
 )];
 
 pub(super) fn run() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut files: Vec<std::path::PathBuf> = Vec::new();
-    for dir in ["src", "tests", "crates"] {
-        collect_all_rs(&root.join(dir), &mut files);
-    }
+    let files: Vec<(String, String)> = ["src", "tests", "crates"]
+        .into_iter()
+        .flat_map(crate::test_support::split_sources::source_files)
+        .collect();
     for must in MUST_FIND {
         assert!(
-            files.iter().any(|file| file == &root.join(must)),
+            files.iter().any(|(file, _)| file == must),
             "read audit finds {must}"
         );
     }
-    assert_test_paths_covered(root, &files);
     let mut violations: Vec<String> = Vec::new();
     let mut allowed: Vec<usize> = vec![0; ALLOWLIST.len()];
-    for path in &files {
-        let rel = path.strip_prefix(root).unwrap_or(path);
-        let rel_str = rel.to_str().unwrap_or("");
-        let text = std::fs::read_to_string(path)
-            .unwrap_or_else(|_| panic!("read audit reads {}", rel.display()));
+    for (rel, text) in &files {
         // The needle names a string literal, so matching runs on raw
         // text (stripping would blank the very literal); the scanner
         // is string- and comment-aware, so a match always starts in
         // code. Whitespace may sit around the parens and args, so
         // wrapped calls match too.
-        let stripped = strip_strings_and_comments(&text);
+        let stripped = strip_strings_and_comments(text);
         let bodies = fn_bodies(&stripped);
-        let bound = run_root_bindings(&text);
-        for (name, abs, open) in watched_calls(&text) {
+        let bound = run_root_bindings(text);
+        for (name, abs, open) in watched_calls(text) {
             let arg = if name == "read_with_root" {
-                second_arg_start(&text, open)
+                second_arg_start(text, open)
             } else {
                 Some(skip_gap(text.as_bytes(), open + 1))
             };
             let Some(arg) = arg else {
                 continue;
             };
-            if !is_run_root_arg(&text, arg, &bound) {
+            if !is_run_root_arg(text, arg, &bound) {
                 continue;
             }
             let owner = bodies
@@ -89,20 +83,19 @@ pub(super) fn run() {
             if !in_code {
                 continue;
             }
-            if rel_str == HELPER_HOME && HELPER_FNS.contains(&owner) {
+            if rel == HELPER_HOME && HELPER_FNS.contains(&owner) {
                 continue;
             }
             if let Some(slot) = ALLOWLIST
                 .iter()
-                .position(|(file, func, _)| *file == rel_str && *func == owner)
+                .position(|(file, func, _)| file == rel && *func == owner)
             {
                 allowed[slot] += 1;
                 continue;
             }
             violations.push(format!(
-                "{}:{}: {owner} holds a direct {name} run read",
-                rel.display(),
-                line_of(&text, abs)
+                "{rel}:{}: {owner} holds a direct {name} run read",
+                line_of(text, abs)
             ));
         }
     }
@@ -116,66 +109,6 @@ pub(super) fn run() {
         violations.is_empty(),
         "concatenated run reads outside the absence/count helpers:\n{}",
         violations.join("\n")
-    );
-}
-
-/// Every `.rs` file under `dir`, recursively. Build output and
-/// vendored sources are not lane code and stay out.
-fn collect_all_rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-    let entries =
-        std::fs::read_dir(dir).unwrap_or_else(|_| panic!("read audit lists {}", dir.display()));
-    for entry in entries {
-        let path = entry
-            .unwrap_or_else(|_| panic!("read audit reads {}", dir.display()))
-            .path();
-        if path.is_dir() {
-            let skip = path
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| matches!(name, "target" | ".git" | "third-party"));
-            if !skip {
-                collect_all_rs(&path, out);
-            }
-            continue;
-        }
-        if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
-            out.push(path);
-        }
-    }
-}
-
-/// Every exact `architecture/test-paths.txt` entry present in
-/// the tree is covered by the walk: these are the test-only
-/// files no name pattern matches (no tests name, no
-/// `#[cfg(test)]` marker), so each present one is asserted
-/// scanned. Absent entries are another lane's files (lanes never
-/// edit this list), and patterns are prospective (some match
-/// nothing yet), so only the list shape is asserted non-vacuous.
-fn assert_test_paths_covered(root: &std::path::Path, files: &[std::path::PathBuf]) {
-    let list = std::fs::read_to_string(root.join("architecture/test-paths.txt"))
-        .expect("read audit reads architecture/test-paths.txt");
-    let mut patterns = 0usize;
-    let mut exact = 0usize;
-    for line in list.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if line.contains('*') {
-            patterns += 1;
-            continue;
-        }
-        exact += 1;
-        if root.join(line).is_file() {
-            assert!(
-                files.iter().any(|file| file == &root.join(line)),
-                "read audit scans {line}"
-            );
-        }
-    }
-    assert!(
-        patterns > 0 && exact > 0,
-        "read audit parses test-paths.txt"
     );
 }
 

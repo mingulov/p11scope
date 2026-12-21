@@ -422,7 +422,7 @@ fn every_terminal_path_variant_reaches_the_owner_once() {
             calls
                 .entry(variant)
                 .or_default()
-                .push(format!("{path} ClassicDriver::{function}"));
+                .push(format!("{} ClassicDriver::{function}", row_file(path)));
         }
     }
     for (variant, function) in &expected {

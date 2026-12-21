@@ -707,42 +707,17 @@ fn provider_row_contract_lives_only_in_schema() {
         "name their caller when",
     ];
     const MARKERS: [&str; 6] = ["///", "//", "//!", "/*", "*/", "/**"];
-    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let mut stack = vec![
-        root.join("src"),
-        root.join("crates"),
-        root.join("tests"),
-        root.join("examples"),
-        root.join("build_support"),
-    ];
-    let mut files = vec![root.join("build.rs")];
-    while let Some(dir) = stack.pop() {
-        let entries = std::fs::read_dir(&dir)
-            .unwrap_or_else(|_| panic!("row-contract scan reads {}", dir.display()));
-        for entry in entries {
-            let entry = entry.expect("row-contract scan reads an entry");
-            let path = entry.path();
-            if path.is_dir() {
-                let name = entry.file_name();
-                if name == "target" || name == ".git" {
-                    continue;
-                }
-                stack.push(path);
-            } else if path.extension().is_some_and(|ext| ext == "rs")
-                && !path.ends_with("src/inventory/present_key_ops_tests.rs")
-            {
-                files.push(path);
-            }
-        }
+    use crate::test_support::split_sources;
+    let mut files = vec![(
+        "build.rs".to_string(),
+        split_sources::read("build.rs").to_string(),
+    )];
+    for dir in ["src", "crates", "tests", "examples", "build_support"] {
+        files.extend(split_sources::source_files(dir));
     }
-    assert!(
-        !files.is_empty(),
-        "the row-contract scan covers source files"
-    );
+    files.retain(|(file, _)| file != "src/inventory/present_key_ops_tests.rs");
     let mut hits = Vec::new();
-    for path in &files {
-        let text = std::fs::read_to_string(path)
-            .unwrap_or_else(|_| panic!("row-contract scan reads {}", path.display()));
+    for (path, text) in &files {
         let flat = text
             .split_whitespace()
             .filter(|token| !MARKERS.contains(token))
@@ -750,7 +725,7 @@ fn provider_row_contract_lives_only_in_schema() {
             .join(" ");
         for phrase in PHRASES {
             if flat.contains(phrase) {
-                hits.push(format!("{}: {phrase}", path.display()));
+                hits.push(format!("{path}: {phrase}"));
             }
         }
     }

@@ -283,11 +283,19 @@ fn image_query_domain_forwards_the_owner_domain() {
 /// their uses without any inserted or rebound statement.
 #[test]
 fn production_forwarding_glue_matches_pinned_bodies() {
+    // Layout only: where the formatter breaks a call is not pinned.
     fn squashed(text: &str) -> String {
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
+        text.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace("( ", "(")
+            .replace(", )", ")")
+            .replace(" )", ")")
     }
     fn body(path: &str, item: &str) -> String {
+        // A function moved one module down spells one more `super::`.
         squashed(crate::test_support::split_sources::item_inner(path, item))
+            .replace("super::super::", "super::")
     }
     fn pinned(path: &str, item: &str, needles: &[&str]) {
         let body = body(path, item);
@@ -656,8 +664,11 @@ fn no_inline_clock_comparison_outside_deadline_open_at() {
         ("src/attach/image_query.rs", 1usize, 3usize),
         ("src/attach/snapshot.rs", 0usize, 2usize),
     ] {
-        let raw = crate::test_support::split_sources::production(path);
-        let text = squashed(&without_test_mods(raw)).replace(['(', ')'], "");
+        let raw: String = crate::test_support::split_sources::production_chunks(path)
+            .iter()
+            .map(|chunk| without_test_mods(&chunk.text) + "\n")
+            .collect();
+        let text = squashed(&raw).replace(['(', ')'], "");
         assert_eq!(text.matches("Instant::now").count(), samples);
         for needle in [
             "Instant::now <",

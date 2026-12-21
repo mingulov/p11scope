@@ -10,7 +10,7 @@ fn install_slot_never_loads_an_already_loaded_program() {
     // one entry both ways in one map instance is refused with
     // EINVAL after verification). Each load_bank_progs arm loads
     // the entry exactly once.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let install_start = source
         .find("fn install_slot")
         .expect("install_slot present");
@@ -56,7 +56,7 @@ fn multi_backend_attaches_through_multi_links() {
     // a 48-loaded program. Every multi-loaded program must attach
     // through a real uprobe-multi link (BPF_LINK_CREATE
     // attach_type=48), the way the product does for its twins.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let entry_start = source
         .find("pub fn attach_entry")
         .expect("attach_entry present");
@@ -104,7 +104,7 @@ fn sentinel3_counts_ambient_births() {
     // forks during sentinel phase 3 spend B tickets. Phase 3 must
     // count them like the other N12 phases, with test-owned exact
     // and a named stop on shortfall.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let start = source
         .find("Sentinel phase 3")
         .expect("sentinel phase 3 present");
@@ -269,7 +269,7 @@ fn concurrent_cut_asserts_conservation() {
     // conservation (admitted + counted failures == ledger) instead
     // of an exact admitted count, print both banks' failure lines,
     // and fail a shortfall with no counted failure by name.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let start = source
         .find("fn privileged_image_bank_concurrent_cut_counts_once")
         .expect("N8 present");
@@ -420,7 +420,7 @@ fn n2_count_gate_fails_named_where_counts_exist() {
 fn n2_cells_name_load_only_roots() {
     // The N2 cell must route every root through the count gate
     // and print one named line per load-only root.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let start = source
         .find("fn privileged_image_bank_verifier_stats")
         .expect("N2 present");
@@ -541,7 +541,7 @@ fn n8_cell_branches_verdict_on_multi_probe() {
     // The N8 cell must decide its verdict from the multi
     // functional probe, print its class, and apply the capacity
     // rule before either verdict.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let start = source
         .find("fn privileged_image_bank_concurrent_cut_counts_once")
         .expect("N8 present");
@@ -620,7 +620,7 @@ fn n4_cell_asserts_lower_bound_on_htab_kernels() {
     // The N4 cell must branch on the kernel's fdinfo accounting:
     // the two-sided band where htab usage is reported, upper
     // bound only with a named static-footprint note below.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let start = source
         .find("fn privileged_image_bank_fork_burn_sentinel")
         .expect("N4 present");
@@ -857,7 +857,7 @@ fn n6_checkpoint_waits_for_quiescence_and_conserves_all_burns() {
     // for quiescence with a bounded deadline, print every counted
     // bucket, and conserve over all of them; a silent shortfall or
     // stuck live ref fails by name after the deadline.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let start = source
         .find("fn privileged_image_bank_exhaustion_262144_then_quota")
         .expect("N6 present");

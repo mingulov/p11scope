@@ -381,7 +381,7 @@ fn stop_verdict_line(record: &StopVerdictRecord) -> String {
 /// satisfy it.
 #[test]
 fn joint_lane_requests_the_linked_journal_session() {
-    let source = include_str!("../joint_stop_races_privileged_tests.rs");
+    let source = crate::test_support::split_sources::read("src/inventory/joint_stop_races_privileged_tests.rs");
     let head = source
         .split_once("fn joint_lane_requests_the_linked_journal_session(")
         .expect("the pin keeps its name")
@@ -858,7 +858,7 @@ fn stop_ledger_refuses_a_second_linkage_decision() {
 /// cell above its own body and strips line comments.
 #[test]
 fn stop_cell_prints_its_record_before_returning() {
-    let source = include_str!("../joint_stop_races_privileged_tests.rs");
+    let source = crate::test_support::split_sources::read("src/inventory/joint_stop_races_privileged_tests.rs");
     let head = source
         .split_once("fn stop_cell_prints_its_record_before_returning(")
         .expect("the pin keeps its name")

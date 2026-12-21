@@ -4,7 +4,7 @@ fn n7_ledger_conserves_all_burns() {
     // N7's ledger is the same conservation sum as N6's: it must
     // count every per-cause bucket on both banks, not just the
     // task-storage creation failures.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let start = source
         .find("fn privileged_image_bank_cut_262145th_leader_in_b")
         .expect("N7 present");
@@ -36,7 +36,7 @@ fn proof_slot_roots_keep_kernel_stack() {
     // them once with its backend's attach type (the
     // template_second precedent: one program, one type per map
     // instance).
-    let source = include_str!("../../../../crates/ebpf/src/image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("crates/ebpf/src/image_bank_proof.rs");
     let entry_a = source
         .find("pub fn p11_bank_entry_a")
         .expect("entry_a present");
@@ -92,7 +92,7 @@ fn reclaim_clears_only_the_arrays_install_sets() {
     // install_slot sets this driver's one owner array plus the birth
     // array; the other backend's array never holds the slot, so a
     // reclaim that deletes it fails ENOENT in every reclaiming cell.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let reclaim = fn_body_between(
         source,
         "    pub fn reclaim(",
@@ -157,7 +157,7 @@ fn bank_load_objects_enumerates_every_loaded_program() {
     // activation-test pattern (programs() + info(), skipping
     // NotLoaded) and pin the loaded set to exactly the slot's two
     // bank programs, so an extra program fails loudly.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let body = fn_body_between(
         source,
         "    pub fn bank_load_objects(",
@@ -265,7 +265,7 @@ fn proof_slot_entry_loads_keep_one_attach_type_per_array() {
         "slot entries reference at least one program array"
     );
     // Install-flow load types from the load paths the cells take.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let bank_body = fn_body_between(source, "fn load_bank_progs", "fn install_slot");
     let install_body = fn_body_between(source, "fn install_slot", "/// Re-install");
     let mut cursor = 0;
@@ -412,7 +412,7 @@ fn proof_owner_arrays_pair_callers_with_matching_targets() {
         }
     }
     // Every program the cells load is in the census.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let mut loaded = HashSet::new();
     let mut rest = source;
     while let Some(at) = rest.find("program_mut(\"") {
@@ -821,7 +821,7 @@ fn per_call_overhead_cell_checks_completeness_before_timing() {
     // check before the ns/call computation; the cell drives it
     // for both traced legs and prints the run, verdict, env and
     // skip lines the E4 script greps.
-    let source = include_str!("../../image_bank_proof.rs");
+    let source = crate::test_support::split_sources::read("src/attach/image_bank_proof.rs");
     let body = fn_body_between(
         source,
         "fn privileged_image_bank_per_call_overhead",

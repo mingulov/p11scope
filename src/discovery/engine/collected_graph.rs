@@ -4,10 +4,6 @@
 
 use super::*;
 
-/// One graph credit's leaf budget (system scale): a cursor phase spends up
-/// to this many leaf units per credit. Native calls stay `work = 1`.
-pub(crate) const GRAPH_STRIDE: usize = scopekit_credit::STRIDE as usize;
-
 /// How long a graph tolerates a no-witness native wait that observes no
 /// release before it takes the finite incomplete stop (§1.9): stay-`Pending`
 /// native polls and the owed ticket cancel share this one deadline. A

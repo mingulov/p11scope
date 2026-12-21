@@ -235,6 +235,10 @@ use crate::attach::detailed_identity::{
     TraceServiceProgress, TraceWorkError, VerifiedTraceSeed,
 };
 
+/// One graph credit's leaf budget (system scale): a cursor phase spends up
+/// to this many leaf units per credit. Native calls stay `work = 1`.
+pub(crate) const GRAPH_STRIDE: usize = scopekit_credit::STRIDE as usize;
+
 pub struct Engine {
     return_probe_admission: Option<crate::uretprobe_hazard::ReturnProbeAdmission>,
     plan: plan::AttachPlan,

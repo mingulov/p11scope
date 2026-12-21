@@ -1,0 +1,698 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+
+use super::*;
+
+impl SemanticCapture {
+    /// Acquire while the original H0 owner is idle, after the quiet prefix was
+    /// ingested and before any later appearance. Both cursor snapshots must
+    /// be empty; a BUSY reservation is not an absence boundary.
+    /// Live through `acquire_absence` (no activation step gates it);
+    /// the absence-gate call order above the session reads is a v0.7.3
+    /// seam item (same outcome at the only consumer today).
+    pub(crate) fn acquire_absence_birth(
+        &mut self,
+        session: &mut Session,
+        binding: &crate::discovery::engine::inventory_coordinator::semantics::SemanticCallerBinding,
+        attachment: &crate::attach::AttachedSemanticSet,
+        slot: u32,
+        adapter: &mut JournalAdapter,
+    ) -> Result<CommittedAbsenceBirth, crate::attach::BirthObservationRefusal> {
+        use crate::attach::BirthObservationRefusal as Refusal;
+        self.absence_acquire_gate()?;
+        let producers = session.drain_producers().ok_or(Refusal::StreamCut)?;
+        let before = session
+            .event_drain()
+            .map_err(|_| Refusal::StreamCut)?
+            .consumption_cut()
+            .map_err(|_| Refusal::StreamCut)?;
+        if !before.is_drained() {
+            return Err(Refusal::StreamCut);
+        }
+        let endpoint = session
+            .instance_endpoint(slot)
+            .ok_or(Refusal::AttachmentMismatch)?;
+        let pin = binding.pin();
+        let deadline = Instant::now()
+            .checked_add(self.limits.scan_slice)
+            .ok_or(Refusal::CurrentPartition)?;
+        let proof = session
+            .prove_image_absence(
+                &pin,
+                endpoint.object,
+                ReadWindow::new(16_384, deadline).map_err(|_| Refusal::CurrentPartition)?,
+                self.router.fence(),
+                || self.router.fence(),
+            )
+            .map_err(|_| Refusal::CurrentPartition)?;
+        let after = session
+            .event_drain()
+            .map_err(|_| Refusal::StreamCut)?
+            .consumption_cut()
+            .map_err(|_| Refusal::StreamCut)?;
+        let committed = self.commit_absence_with(
+            &mut SessionIo {
+                session,
+                targets: &[],
+            },
+            proof,
+            before,
+            after,
+            binding,
+            attachment,
+            slot,
+            adapter,
+            &producers,
+        );
+        // A committed absence owns this key's birth: the sighting
+        // retry ends. A later call re-arms and may offer again,
+        // refused downstream as a duplicate (see
+        // joint_machine_absence_selects_exact_subject_with_mixed_ready_and_pending).
+        if committed.is_ok() {
+            self.router.end_birth_retry(binding.image(), slot);
+        }
+        committed
+    }
+
+    /// The idle gate of an absence acquisition: a stopped capture is
+    /// final (no later acquisition can succeed); a busy H0 owner is
+    /// the contention retry.
+    pub(super) fn absence_acquire_gate(
+        &self,
+    ) -> Result<(), crate::attach::BirthObservationRefusal> {
+        use crate::attach::BirthObservationRefusal as Refusal;
+        // The final latches decide before any proof I/O, so a later
+        // I/O failure can never mask them as retryable contention.
+        self.capture_ended_refusal()?;
+        if !self.awaiting.is_empty() || !self.jobs.is_empty() {
+            return Err(Refusal::CurrentPartition);
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn commit_absence_with(
+        &self,
+        io: &mut impl CaptureIo,
+        proof: crate::attach::image_query::ImageAbsenceProof,
+        before: crate::events::EventsConsumptionCut,
+        after: crate::events::EventsConsumptionCut,
+        binding: &crate::discovery::engine::inventory_coordinator::semantics::SemanticCallerBinding,
+        attachment: &crate::attach::AttachedSemanticSet,
+        slot: u32,
+        adapter: &mut JournalAdapter,
+        producers: &crate::attach::SessionDrainProducers,
+    ) -> Result<CommittedAbsenceBirth, crate::attach::BirthObservationRefusal> {
+        use crate::attach::BirthObservationRefusal as Refusal;
+        self.birth_health_with(io)?;
+        if self.stopped
+            || !self.awaiting.is_empty()
+            || !self.jobs.is_empty()
+            || io.domain() != Some(self.router.domain())
+            || !binding.scope_current()
+            || proof.domain() != self.router.domain()
+            || proof.image() != binding.image()
+            || attachment.domain() != self.router.domain()
+            || proof.attach_generation() != attachment.generation()
+            || proof.fence() != self.router.fence()
+        {
+            return Err(Refusal::CurrentPartition);
+        }
+        if proof.fence() != self.router.fence()
+            || proof.epochs().fault != self.fault
+            || proof.epochs().sticky != self.sticky
+        {
+            return Err(Refusal::NegativeFenceMismatch);
+        }
+        let endpoint = io.endpoint(slot).ok_or(Refusal::AttachmentMismatch)?;
+        if proof.file_slot() != endpoint.file_slot {
+            return Err(Refusal::AppearanceForeign);
+        }
+        let pin = binding.pin();
+        if !self
+            .bindings
+            .get(&proof.image().task_cookie)
+            .is_some_and(|retained| {
+                retained.current
+                    && retained.image == proof.image()
+                    && Arc::ptr_eq(&retained.pin, &pin)
+            })
+            || !matches!(
+                pin.original_generation_state(),
+                Ok(crate::process::OriginalGenerationState::Current)
+            )
+        {
+            return Err(Refusal::CustodyLost);
+        }
+        if !before.is_drained() || !after.is_drained() || !before.same_boundary(&after) {
+            return Err(Refusal::StreamCut);
+        }
+        let cut = adapter
+            .resolve_birth_cut(&after, producers)
+            .map_err(|_| Refusal::StreamCut)?;
+        if !adapter.quiet_sighting_at(proof.image(), &cut) {
+            return Err(Refusal::AbsenceHistory);
+        }
+        let watched = io
+            .retained_attachment(slot)
+            .map_err(|_| Refusal::AttachmentMismatch)?;
+        if watched.check_unchanged() != Ok(true) {
+            return Err(Refusal::AttachmentMismatch);
+        }
+        Ok(CommittedAbsenceBirth {
+            proof,
+            pin,
+            watched,
+            capture: self.identity,
+            cut,
+        })
+    }
+
+    /// The three latches never clear, so each is a final refusal with
+    /// its own slot (checked in this order); only a domain or health
+    /// mismatch, which a later tick can catch up, stays the contention
+    /// retry. One owner for every birth gate.
+    pub(super) fn capture_ended_refusal(
+        &self,
+    ) -> Result<(), crate::attach::BirthObservationRefusal> {
+        use crate::attach::BirthObservationRefusal as Refusal;
+        if self.stopped {
+            return Err(Refusal::Stopped);
+        }
+        if self.exhausted {
+            return Err(Refusal::AuthorityExhausted);
+        }
+        if self.image_failed {
+            return Err(Refusal::CoverageFailed);
+        }
+        Ok(())
+    }
+
+    pub(super) fn birth_health_with(
+        &self,
+        io: &mut impl CaptureIo,
+    ) -> Result<(), crate::attach::BirthObservationRefusal> {
+        use crate::attach::BirthObservationRefusal as Refusal;
+        #[cfg(test)]
+        if self.hold_takes_for_test {
+            return Err(Refusal::CurrentPartition);
+        }
+        self.capture_ended_refusal()?;
+        if io.domain() != Some(self.router.domain()) {
+            return Err(Refusal::CurrentPartition);
+        }
+        let health = io.health().map_err(|_| Refusal::CurrentPartition)?;
+        if health.fault != self.fault || health.sticky != self.sticky || health.sticky != 0 {
+            return Err(Refusal::CurrentPartition);
+        }
+        Ok(())
+    }
+
+    /// Read-only birth checks never run H0's mutating audit or consume pending
+    /// originals. The next actual H0 tick publishes every negative/resolution.
+    ///
+    /// Returns whether the take tolerated same-instance drift: a
+    /// retained receipt whose instance still names the current
+    /// partition validates the live re-read against current truth
+    /// instead of failing the stale receipt forever. Registration
+    /// (`retained == false`) keeps demanding the newest exact
+    /// observation. Every current-truth check stays strict under
+    /// tolerance: capture, custody, attachment, health, fence and
+    /// the live re-read must all agree with now.
+    ///
+    /// Router standing cannot move mid-validate: this takes only
+    /// `&self`, the router holds no interior mutability, and the
+    /// I/O leaf reaches no router state, so one standing check
+    /// decides. Live moves between takes are caught by the
+    /// before/after re-validation pair around the native read,
+    /// not here.
+    pub(super) fn validate_birth_candidate(
+        &self,
+        io: &mut impl CaptureIo,
+        candidate: &H0BirthCandidate,
+        retained: bool,
+    ) -> Result<bool, crate::attach::BirthObservationRefusal> {
+        use crate::attach::BirthObservationRefusal as Refusal;
+        use crate::discovery::instances::BirthPartitionStanding;
+        if candidate.capture != self.identity {
+            return Err(Refusal::CaptureDrift);
+        }
+        self.birth_health_with(io)?;
+        let receipt = &candidate.receipt;
+        let binding = self
+            .bindings
+            .get(&receipt.image.task_cookie)
+            .ok_or(Refusal::CustodyLost)?;
+        if !binding.current
+            || binding.domain != receipt.domain
+            || binding.image != receipt.image
+            || !Arc::ptr_eq(&binding.pin, &receipt.pin)
+            || receipt.pin.pidfd().is_err()
+        {
+            return Err(Refusal::CustodyLost);
+        }
+        if !retained && io.now() >= receipt.deadline {
+            return Err(Refusal::TakeDeadline);
+        }
+        let mut tolerated = false;
+        let mut effective = receipt.epochs;
+        match self.birth_standing(receipt) {
+            BirthPartitionStanding::Current => {}
+            BirthPartitionStanding::Continuous { epochs } if retained => {
+                tolerated = true;
+                effective = epochs;
+            }
+            _ => return Err(Refusal::WitnessStale),
+        }
+        if io.endpoint(receipt.attachment_slot) != Some(receipt.endpoint) {
+            return Err(Refusal::AttachmentMismatch);
+        }
+        let target = io
+            .retained_attachment(receipt.attachment_slot)
+            .map_err(|_| Refusal::AttachmentMismatch)?;
+        if !Arc::ptr_eq(
+            &target.retirement_lease(),
+            &receipt.watched.retirement_lease(),
+        ) || target.check_unchanged() != Ok(true)
+            || receipt.watched.check_unchanged() != Ok(true)
+        {
+            return Err(Refusal::AttachmentMismatch);
+        }
+        let deadline = io
+            .now()
+            .checked_add(self.limits.scan_slice)
+            .ok_or(Refusal::TakeDeadline)?;
+        let deadline = if retained {
+            deadline
+        } else {
+            deadline.min(receipt.deadline)
+        };
+        let state = io
+            .receipt_state(
+                &receipt.pin,
+                receipt.image,
+                receipt.endpoint,
+                receipt.attachment_slot,
+                deadline,
+            )
+            .map_err(|refusal| match refusal {
+                CurrentReceiptRefusal::Custody => Refusal::CustodyLost,
+                CurrentReceiptRefusal::Attachment => Refusal::AttachmentMismatch,
+                CurrentReceiptRefusal::Epoch => Refusal::EpochDrift,
+                CurrentReceiptRefusal::Deadline => Refusal::TakeDeadline,
+                // A failed native read stays unclassified: unknown,
+                // not negative. Domain, Partition and Stopped cannot
+                // come out of a receipt-state read.
+                _ => Refusal::CurrentPartition,
+            })?;
+        self.birth_health_with(io)?;
+        if io.now() >= deadline {
+            return Err(Refusal::TakeDeadline);
+        }
+        if state.image != receipt.image {
+            return Err(Refusal::WitnessStale);
+        }
+        if state.epochs != effective {
+            // Live ahead of the newest accepted observation races
+            // for the refresh scan to prove: the take carries no
+            // ranges and sees no recorded absence or storage break,
+            // so only a re-observation that re-proves the same
+            // instance can validate.
+            return Err(Refusal::EpochDrift);
+        }
+        if io.endpoint(receipt.attachment_slot) != Some(receipt.endpoint)
+            || !Arc::ptr_eq(
+                &state.watched.retirement_lease(),
+                &receipt.watched.retirement_lease(),
+            )
+            || state.watched.check_unchanged() != Ok(true)
+        {
+            return Err(Refusal::AttachmentMismatch);
+        }
+        Ok(tolerated)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn finish_birth(
+        &mut self,
+        mut candidate: H0BirthCandidate,
+        absence: Option<CommittedAbsenceBirth>,
+        admitted: &crate::discovery::caller_registry::instance_input::AdmittedInstanceCall,
+        binding: &crate::discovery::engine::inventory_coordinator::semantics::SemanticCallerBinding,
+        attachment: &crate::attach::AttachedSemanticSet,
+        proof: &JournalDomainProof,
+        adapter: &JournalAdapter,
+        rows: &mut impl crate::attach::BirthRowReader,
+    ) -> Result<RetainedBirthWitness, crate::attach::BirthObservationRefusal> {
+        use crate::attach::BirthObservationRefusal as Refusal;
+        // A consumed candidate ends the key's sighting retry,
+        // whatever its outcome; later calls re-arm for one more
+        // attempt per call epoch (see
+        // remint_rearms_a_fresh_birth_retry). A quiet key never
+        // renews H0 novelty.
+        self.router.end_birth_retry(
+            candidate.receipt.image,
+            candidate.receipt.endpoint.file_slot,
+        );
+        let (native, image, router, _) = admitted.journal_binding();
+        if native != candidate.receipt.domain
+            || image != candidate.receipt.image
+            || !candidate.receipt.ids.contains(&router)
+            || !proof.matches_admitted(admitted)
+            || !admitted
+                .collected_origin()
+                .is_some_and(|origin| origin.in_quantum(candidate.quantum))
+            || !Arc::ptr_eq(&binding.pin(), &candidate.receipt.pin)
+        {
+            return Err(Refusal::BindingMismatch);
+        }
+        let birth = if let Some(absence) = absence {
+            if absence.capture != self.identity
+                || !Arc::ptr_eq(&absence.pin, &candidate.receipt.pin)
+                || !Arc::ptr_eq(
+                    &absence.watched.retirement_lease(),
+                    &candidate.receipt.watched.retirement_lease(),
+                )
+                || absence.proof.domain() != native
+                || absence.proof.image() != image
+                || absence.proof.file_slot() != candidate.receipt.endpoint.file_slot
+                || absence.proof.attach_generation() != attachment.generation()
+            {
+                return Err(Refusal::AppearanceForeign);
+            }
+            if absence.proof.fence() != self.router.fence()
+                || candidate.receipt.fence != absence.proof.fence()
+            {
+                return Err(Refusal::NegativeFenceMismatch);
+            }
+            let before = absence.proof.epochs();
+            let after = candidate.receipt.epochs;
+            if after.local < before.local
+                || after.global < before.global
+                || (after.local == before.local && after.global == before.global)
+                || after.fault != before.fault
+            {
+                return Err(Refusal::AppearanceNotAdvanced);
+            }
+            if !absence.cut.same_stream(&candidate.cut)
+                || !adapter.quiet_sighting_at(image, &absence.cut)
+            {
+                return Err(Refusal::AbsenceHistory);
+            }
+            candidate.cut = absence.cut;
+            BirthKind::AbsenceAppearance
+        } else {
+            BirthKind::ExecMarker
+        };
+        if !adapter.accepts_birth_cut(&candidate.cut) {
+            return Err(Refusal::StreamCut);
+        }
+        let admission = crate::attach::BirthAdmissionBinding::from_admitted(admitted);
+        // DEMO-4 late attach: an exec-marker birth falls back to
+        // attach-observed at the same cut only when native truth
+        // shows the task predates this closure — no marker row at
+        // all, or a row the exec hook never stamped (generation 0,
+        // unpublished marker) — or when the row is DIRTY under this
+        // closure (v0.7.0 issue 1: DIRTY sticks for the task's life,
+        // so the stronger exec/absence proof can never land on a
+        // later candidate, and absence needs an unpublished marker).
+        // The attach birth proves custody, image and closure only;
+        // pre-cut history stays first-observed / not attributed. A
+        // task stamped under this (or a later) closure with any
+        // other unready word keeps the closed exec refusal: its
+        // stronger exec/absence proof may still land on a later
+        // candidate, and an early attach birth must not preempt it.
+        // Absence births never take this fallback.
+        let mut birth = birth;
+        let evidence = match crate::attach::observe_retained_birth(
+            rows, binding, attachment, &admission, birth,
+        ) {
+            Ok(evidence) => evidence,
+            Err(refusal)
+                if birth == BirthKind::ExecMarker
+                    && matches!(
+                        refusal,
+                        Refusal::RowUnreadable
+                            | Refusal::MarkerNotReady
+                            | Refusal::GenerationMismatch
+                    ) =>
+            {
+                let (predates_closure, dirty_under_closure) = match rows.read_marker_row() {
+                    Err(_) => (true, false),
+                    Ok(record) => {
+                        let word = p11scope_ebpf_common::journal_marker::read_word(
+                            record.journal_bootstrap,
+                        );
+                        let predates = record.exec_attach_gen == 0
+                            && word
+                                == p11scope_ebpf_common::journal_marker::MarkerRead::Unpublished;
+                        // A future stamp still refuses: native truth
+                        // from the future cannot witness this closure.
+                        let dirty = record.exec_attach_gen <= attachment.generation()
+                            && word == p11scope_ebpf_common::journal_marker::MarkerRead::Dirty;
+                        (predates, dirty)
+                    }
+                };
+                if !predates_closure && !dirty_under_closure {
+                    return Err(refusal);
+                }
+                birth = BirthKind::AttachObserved;
+                crate::attach::observe_retained_birth(rows, binding, attachment, &admission, birth)?
+            }
+            Err(refusal) => return Err(refusal),
+        };
+        let authorization = ValidatedH0Birth {
+            proof: *proof,
+            birth,
+            cut: candidate.cut.clone(),
+            closure_generation: attachment.generation(),
+            evidence,
+        };
+        let grant = crate::semantics_objects::journal::SessionBirthGrant::issue(authorization);
+        let receipt = match BootstrapReceipt::attest(adapter, &grant) {
+            Ok(receipt) => receipt,
+            Err(crate::semantics_objects::journal::BirthRefusal::NoveltyBroken)
+                if birth == BirthKind::ExecMarker
+                    && (adapter.shed_taint_lifted((image.task_cookie, image.exec_id))
+                        || adapter.novelty_broken_reseed_eligible((
+                            image.task_cookie,
+                            image.exec_id,
+                        ))) =>
+            {
+                // Shed-then-bind (browser-bootstrap) or void reseed: a
+                // fresh exec whose READY marker verified above, but whose
+                // pre-cut history was sighted below the cut, can never
+                // exec-birth. Its shed-taint lifted on timely binding, or
+                // its first affecting call sits at/below the void
+                // watermark, so it births as attach-observed at the same
+                // cut instead; pre-cut history stays first-observed /
+                // not attributed. Only lifted or first-affecting-fenced
+                // images fall back; unfenced sheds without a lift,
+                // absences and contradiction taints keep refusing. The
+                // fallback birth's seal still refuses staged history
+                // the cut does not cover, so a post-void call staged
+                // before the cut cannot certify through the fallback.
+                let fallback =
+                    crate::semantics_objects::journal::SessionBirthGrant::issue(ValidatedH0Birth {
+                        proof: *proof,
+                        birth: BirthKind::AttachObserved,
+                        cut: candidate.cut.clone(),
+                        closure_generation: attachment.generation(),
+                        evidence,
+                    });
+                BootstrapReceipt::attest(adapter, &fallback).map_err(|_| Refusal::AbsenceHistory)?
+            }
+            Err(_) => return Err(Refusal::AbsenceHistory),
+        };
+        Ok(RetainedBirthWitness {
+            candidate,
+            admission,
+            original: admitted
+                .collected_origin()
+                .expect("the actual admitted origin was validated before native observation"),
+            receipt,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn consume_birth(
+        &mut self,
+        session: &mut Session,
+        candidate: H0BirthCandidate,
+        absence: Option<CommittedAbsenceBirth>,
+        admitted: &crate::discovery::caller_registry::instance_input::AdmittedInstanceCall,
+        binding: &crate::discovery::engine::inventory_coordinator::semantics::SemanticCallerBinding,
+        attachment: &crate::attach::AttachedSemanticSet,
+        proof: &JournalDomainProof,
+        adapter: &JournalAdapter,
+    ) -> Result<RetainedBirthWitness, crate::attach::BirthObservationRefusal> {
+        let deadline = Instant::now()
+            .checked_add(self.limits.scan_slice)
+            .ok_or(crate::attach::BirthObservationRefusal::TakeDeadline)?;
+        self.validate_birth_candidate(
+            &mut SessionIo {
+                session,
+                targets: &[],
+            },
+            &candidate,
+            false,
+        )?;
+        let witness = {
+            let maps = session.instance_maps();
+            let mut rows = crate::attach::LiveBirthRows::over(&maps, binding);
+            self.finish_birth(
+                candidate, absence, admitted, binding, attachment, proof, adapter, &mut rows,
+            )?
+        };
+        self.validate_birth_candidate(
+            &mut SessionIo {
+                session,
+                targets: &[],
+            },
+            &witness.candidate,
+            false,
+        )?;
+        if Instant::now() >= deadline {
+            return Err(crate::attach::BirthObservationRefusal::TakeDeadline);
+        }
+        Ok(witness)
+    }
+
+    pub(crate) fn validate_current(
+        &mut self,
+        session: &mut Session,
+        receipt: &CurrentPartitionReceipt,
+        report: &mut TickReport,
+    ) -> Result<(), CurrentReceiptRefusal> {
+        self.validate_current_with(
+            &mut SessionIo {
+                session,
+                targets: &[],
+            },
+            receipt,
+            report,
+        )
+    }
+
+    pub(super) fn validate_current_with(
+        &mut self,
+        io: &mut impl CaptureIo,
+        receipt: &CurrentPartitionReceipt,
+        report: &mut TickReport,
+    ) -> Result<(), CurrentReceiptRefusal> {
+        use CurrentReceiptRefusal as Refusal;
+        if io.domain() != Some(self.router.domain()) || receipt.domain != self.router.domain() {
+            return Err(Refusal::Domain);
+        }
+        if self.stopped {
+            return Err(Refusal::Stopped);
+        }
+        let binding = self
+            .bindings
+            .get(&receipt.image.task_cookie)
+            .ok_or(Refusal::Custody)?;
+        if !binding.current
+            || binding.domain != receipt.domain
+            || binding.image != receipt.image
+            || !Arc::ptr_eq(&binding.pin, &receipt.pin)
+            || receipt.pin.pidfd().is_err()
+        {
+            return Err(Refusal::Custody);
+        }
+        if io.now() >= receipt.deadline {
+            return Err(Refusal::Deadline);
+        }
+        if io.endpoint(receipt.attachment_slot) != Some(receipt.endpoint) {
+            return Err(Refusal::Attachment);
+        }
+        let target = io.retained_attachment(receipt.attachment_slot)?;
+        if !Arc::ptr_eq(
+            &target.retirement_lease(),
+            &receipt.watched.retirement_lease(),
+        ) || target.check_unchanged() != Ok(true)
+            || receipt.watched.check_unchanged() != Ok(true)
+        {
+            return Err(Refusal::Attachment);
+        }
+        if !self.audit(io, report) {
+            return Err(Refusal::Audit);
+        }
+        if !self.receipt_partition_matches(receipt) {
+            return Err(Refusal::Partition);
+        }
+        let Some(slice_end) = io.now().checked_add(self.limits.scan_slice) else {
+            self.exhaust(report);
+            return Err(Refusal::Deadline);
+        };
+        let deadline = slice_end.min(receipt.deadline);
+        let state = io.receipt_state(
+            &receipt.pin,
+            receipt.image,
+            receipt.endpoint,
+            receipt.attachment_slot,
+            deadline,
+        );
+        if !self.audit(io, report) {
+            return Err(Refusal::Audit);
+        }
+        // A failed native read is permanent even when the later audit itself
+        // succeeded. Ordinary epoch/attachment refusals do not restamp proof.
+        let state = match state {
+            Err(Refusal::Audit) => {
+                self.fail_coverage(
+                    io,
+                    report,
+                    CoverageFailureTrigger::ReceiptRead {
+                        refusal: Refusal::Audit,
+                    },
+                );
+                return Err(Refusal::Audit);
+            }
+            result => result?,
+        };
+        if io.now() >= deadline {
+            return Err(Refusal::Deadline);
+        }
+        if state.image != receipt.image || state.epochs != receipt.epochs {
+            return Err(Refusal::Epoch);
+        }
+        if io.endpoint(receipt.attachment_slot) != Some(receipt.endpoint)
+            || !Arc::ptr_eq(
+                &state.watched.retirement_lease(),
+                &receipt.watched.retirement_lease(),
+            )
+            || state.watched.check_unchanged() != Ok(true)
+        {
+            return Err(Refusal::Attachment);
+        }
+        if !self.receipt_partition_matches(receipt) {
+            return Err(Refusal::Partition);
+        }
+        Ok(())
+    }
+
+    pub(super) fn receipt_partition_matches(&self, receipt: &CurrentPartitionReceipt) -> bool {
+        self.router.current_partition_matches(
+            receipt.domain,
+            receipt.image,
+            receipt.endpoint.file_slot,
+            receipt.epochs,
+            receipt.fence,
+            &receipt.ids,
+        )
+    }
+
+    pub(super) fn birth_standing(
+        &self,
+        receipt: &CurrentPartitionReceipt,
+    ) -> crate::discovery::instances::BirthPartitionStanding {
+        self.router.birth_partition_standing(
+            receipt.domain,
+            receipt.image,
+            receipt.endpoint.file_slot,
+            receipt.epochs,
+            receipt.fence,
+            &receipt.ids,
+        )
+    }
+}

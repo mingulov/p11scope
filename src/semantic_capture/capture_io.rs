@@ -1,0 +1,330 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+
+use super::*;
+
+/// Only I/O is substituted in tests; all decisions use the same tick below.
+pub(super) trait CaptureIo {
+    fn domain(&self) -> Option<NativeDomainId>;
+    fn now(&self) -> Instant;
+    fn collect(&mut self, limit: usize) -> Collection;
+    fn health(&mut self) -> Result<Health, HealthReadError>;
+    fn raise_fault(&mut self) -> Result<u64, ()>;
+    /// Hook recursion-miss total and the fault raises those misses caused
+    /// (counts only). Read after `health`; fixtures without hooks report none.
+    fn hook_miss_totals(&mut self) -> (u64, u64) {
+        (0, 0)
+    }
+    fn retained_attachment(
+        &self,
+        slot: u32,
+    ) -> Result<RetainedInventoryTarget, CurrentReceiptRefusal>;
+    fn receipt_state(
+        &mut self,
+        pin: &Arc<PidPin>,
+        image: ImageIdentity,
+        endpoint: Endpoint,
+        slot: u32,
+        deadline: Instant,
+    ) -> Result<ReceiptState, CurrentReceiptRefusal>;
+    fn endpoint(&self, slot: u32) -> Option<Endpoint>;
+    fn target(&self, pid: u32) -> Option<Arc<PidPin>>;
+    fn scan(
+        &mut self,
+        job: &ScanJob,
+        deadline: Instant,
+        fence: u64,
+        current_fence: &dyn Fn() -> u64,
+    ) -> Result<ImageScanProof, ImageQueryRefusal>;
+    fn scan_selected(
+        &mut self,
+        pin: &Arc<PidPin>,
+        endpoint: Endpoint,
+        deadline: Instant,
+        fence: u64,
+        current_fence: &dyn Fn() -> u64,
+    ) -> Result<ImageScanProof, ImageQueryRefusal>;
+    /// The current `INSTANCE_COUNT.storage_null` counter for the Q1(b)
+    /// fail-closed gate, when the backend can read it. `None` keeps the
+    /// legacy continuity rule.
+    fn storage_null(&mut self) -> Option<u64> {
+        None
+    }
+    /// Pidfd custody of a pinned task (one native call).
+    fn custody(&mut self, pin: &Arc<PidPin>) -> bool {
+        pin.still_the_same()
+    }
+    /// Revision of the attachment's link registry; a strided receipt
+    /// proof resumes only under the revision it started under.
+    /// Fixtures without a registry never move it.
+    fn attachment_revision(&self) -> u64 {
+        0
+    }
+    /// Descriptor entries a complete receipt readback compares.
+    /// Fixtures without a descriptor table compare none.
+    fn attachment_readback_len(&self) -> u32 {
+        0
+    }
+    /// One receipt readback stride (one lookup per entry), starting
+    /// no lookup at or after `deadline`: the entries compared, fewer
+    /// than `len` when the window closed mid-stride.
+    fn attachment_readback_stride(
+        &mut self,
+        _start: u32,
+        len: u32,
+        _deadline: Instant,
+    ) -> Result<u32, CurrentReceiptRefusal> {
+        Ok(len)
+    }
+    /// One step of the stepped health read (at most one native read).
+    /// Fixtures without a stepped audit read their whole health at once.
+    fn health_stride(&mut self, _walk: &mut HealthWalk) -> HealthStep {
+        match self.health() {
+            Ok(health) => HealthStep::Read {
+                fault: health.fault,
+                sticky: health.sticky,
+            },
+            Err(_) => HealthStep::Failed,
+        }
+    }
+    /// One static-side walk stride for a receipt slot. Fixtures
+    /// without a link registry report both sides present.
+    fn attachment_sides_stride(
+        &self,
+        _slot: u32,
+        walk: &mut SidesWalk,
+        _units: usize,
+    ) -> SidesStep {
+        walk.entry = true;
+        walk.ret = true;
+        SidesStep::Found
+    }
+    /// The receipt's retained target after a complete readback and
+    /// side walk (one file-identity check). Fixtures fall back to
+    /// their whole retained attachment.
+    fn attachment_target(
+        &self,
+        slot: u32,
+    ) -> Result<RetainedInventoryTarget, CurrentReceiptRefusal> {
+        self.retained_attachment(slot)
+    }
+}
+
+pub(super) const LIVE_DISCOVERY_QUANTUM: usize = 16;
+
+// Private H0 collection services the lane's own retained DISCOVERY cursor
+// without applying publications or granting Inventory authority.
+pub(super) fn service_discovery_quantum(
+    quantum: usize,
+    mut dequeue: impl FnMut() -> anyhow::Result<Option<DiscoveryItem>>,
+) -> CollectionStatus {
+    let mut discovery_status = CollectionStatus::Complete;
+    for _ in 0..quantum {
+        match dequeue() {
+            Ok(Some(DiscoveryItem::Record(_))) => {}
+            Ok(Some(DiscoveryItem::Malformed)) => discovery_status = CollectionStatus::Malformed,
+            Ok(None) => break,
+            Err(_) => {
+                discovery_status = CollectionStatus::ReadError;
+                break;
+            }
+        }
+    }
+    discovery_status
+}
+
+pub(super) fn collect_attested_with<T>(
+    owner: &mut T,
+    limit: usize,
+    mut dequeue: impl FnMut(&mut T) -> anyhow::Result<Option<DiscoveryItem>>,
+    collect_events: impl FnOnce(&mut T, usize) -> Collection,
+) -> Collection {
+    let discovery_status = service_discovery_quantum(LIVE_DISCOVERY_QUANTUM, || dequeue(owner));
+    // Even an unavailable DISCOVERY reader must not starve the genuine EVENTS
+    // prefix. Preserve it and let H0's existing failure path forbid routing.
+    let mut collection = collect_events(owner, limit);
+    collection.status = collection.status.combine(discovery_status);
+    collection
+}
+
+pub(super) fn collect_session_events(session: &mut Session, limit: usize) -> Collection {
+    let Ok((drain, table)) = session.event_drain_with_object_table() else {
+        return Collection {
+            records: Vec::new(),
+            status: CollectionStatus::ReadError,
+            quantum_exhausted: false,
+        };
+    };
+    collect_event_prefix(drain, table, limit)
+}
+
+pub(super) fn collect_event_prefix<S: crate::events::RecordSource>(
+    drain: &mut crate::events::EventDrain<S>,
+    table: Option<
+        &[p11scope_ebpf_common::object_wire::ObjectDescriptorWire;
+             p11scope_ebpf_common::MAX_DESCRIPTORS as usize],
+    >,
+    limit: usize,
+) -> Collection {
+    let malformed = drain.malformed();
+    let mut records = Vec::with_capacity(limit);
+    // Only the attested allowlisted lane decodes 608-byte records;
+    // every other lane stays 368-byte-only through the same cursor.
+    // The closures never break early, so a true return means the poll
+    // stopped at its quantum with more possibly waiting (both polls
+    // report true at the quantum, matching `poll`'s documented
+    // convention).
+    let quantum_exhausted = match table {
+        Some(table) => drain.poll_object_records(Some(limit), table, |record| {
+            records.push(record);
+            ControlFlow::Continue(())
+        }),
+        None => drain.poll_records(Some(limit), |record| {
+            records.push(DecodedEventRecord {
+                joint_resource: None,
+                base: record,
+                object: None,
+            });
+            ControlFlow::Continue(())
+        }),
+    };
+    let status = if drain.malformed() != malformed {
+        CollectionStatus::Malformed
+    } else {
+        CollectionStatus::Complete
+    };
+    Collection {
+        records,
+        status,
+        quantum_exhausted,
+    }
+}
+
+pub(super) struct SessionIo<'a> {
+    pub(super) session: &'a mut Session,
+    pub(super) targets: &'a [Arc<PidPin>],
+}
+
+impl CaptureIo for SessionIo<'_> {
+    fn domain(&self) -> Option<NativeDomainId> {
+        self.session.native_domain()
+    }
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+    fn collect(&mut self, limit: usize) -> Collection {
+        collect_attested_with(
+            self.session,
+            limit,
+            Session::discovery_dequeue,
+            collect_session_events,
+        )
+    }
+    fn health(&mut self) -> Result<Health, HealthReadError> {
+        self.session
+            .audit_image_continuity()
+            .map_err(HealthReadError::Continuity)?;
+        let maps = self.session.instance_maps();
+        Ok(Health {
+            fault: maps.fault().map_err(|error| {
+                HealthReadError::FaultCell(MapCellError::from_read_error(&error))
+            })?,
+            sticky: maps.sticky().map_err(|error| {
+                HealthReadError::StickyCell(MapCellError::from_read_error(&error))
+            })?,
+        })
+    }
+    fn raise_fault(&mut self) -> Result<u64, ()> {
+        self.session.instance_maps().raise_fault().map_err(|_| ())
+    }
+    fn hook_miss_totals(&mut self) -> (u64, u64) {
+        self.session.hook_miss_totals()
+    }
+    fn retained_attachment(
+        &self,
+        slot: u32,
+    ) -> Result<RetainedInventoryTarget, CurrentReceiptRefusal> {
+        self.session.semantic_receipt_target(slot)
+    }
+    fn receipt_state(
+        &mut self,
+        pin: &Arc<PidPin>,
+        image: ImageIdentity,
+        endpoint: Endpoint,
+        slot: u32,
+        deadline: Instant,
+    ) -> Result<ReceiptState, CurrentReceiptRefusal> {
+        let (image, epochs, watched) = self
+            .session
+            .semantic_receipt_state(pin, image, endpoint, slot, deadline)?;
+        Ok(ReceiptState {
+            image,
+            epochs,
+            watched,
+        })
+    }
+    fn endpoint(&self, slot: u32) -> Option<Endpoint> {
+        self.session.instance_endpoint(slot)
+    }
+    fn target(&self, pid: u32) -> Option<Arc<PidPin>> {
+        self.targets.iter().find(|pin| pin.pid() == pid).cloned()
+    }
+    fn scan(
+        &mut self,
+        job: &ScanJob,
+        deadline: Instant,
+        fence: u64,
+        current: &dyn Fn() -> u64,
+    ) -> Result<ImageScanProof, ImageQueryRefusal> {
+        let window = ReadWindow::new(16_384, deadline).map_err(|_| ImageQueryRefusal::Deadline)?;
+        self.session
+            .scan_image(&job.pin, job.endpoint.object, window, fence, current)
+    }
+    fn scan_selected(
+        &mut self,
+        pin: &Arc<PidPin>,
+        endpoint: Endpoint,
+        deadline: Instant,
+        fence: u64,
+        current: &dyn Fn() -> u64,
+    ) -> Result<ImageScanProof, ImageQueryRefusal> {
+        let window = ReadWindow::new(16_384, deadline).map_err(|_| ImageQueryRefusal::Deadline)?;
+        self.session
+            .scan_image(pin, endpoint.object, window, fence, current)
+    }
+    fn storage_null(&mut self) -> Option<u64> {
+        self.session
+            .instance_maps()
+            .counters()
+            .map(|counters| counters.storage_null)
+            .ok()
+    }
+    fn attachment_revision(&self) -> u64 {
+        self.session.attachment_revision()
+    }
+    fn attachment_readback_len(&self) -> u32 {
+        self.session.semantic_receipt_readback_len()
+    }
+    fn attachment_readback_stride(
+        &mut self,
+        start: u32,
+        len: u32,
+        deadline: Instant,
+    ) -> Result<u32, CurrentReceiptRefusal> {
+        self.session
+            .semantic_receipt_readback_stride(start, len, Some(deadline))
+    }
+    fn health_stride(&mut self, walk: &mut HealthWalk) -> HealthStep {
+        self.session.audit_image_continuity_step(walk)
+    }
+    fn attachment_sides_stride(&self, slot: u32, walk: &mut SidesWalk, units: usize) -> SidesStep {
+        self.session
+            .semantic_receipt_sides_stride(slot, walk, units)
+    }
+    fn attachment_target(
+        &self,
+        slot: u32,
+    ) -> Result<RetainedInventoryTarget, CurrentReceiptRefusal> {
+        self.session.semantic_receipt_target_tail(slot)
+    }
+}

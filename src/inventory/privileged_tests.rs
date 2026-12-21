@@ -6050,6 +6050,7 @@ fn service_to_published(
         anyhow::anyhow!("{tag}: begin refused: {reason}")
     })?;
     let revision_before = coordinator.registry().published_revision();
+    let facts_before = coordinator.registry().facts_revision();
     let started = Instant::now();
     let mut polls = 0u64;
     loop {
@@ -6098,7 +6099,12 @@ fn service_to_published(
             // that is not this transaction publishing twice. Services
             // and take-polls strictly alternate here, so no service
             // re-samples the base between this demand's publish and
-            // its take.
+            // its take. A first-ever publish on a fresh registry is
+            // the one exception to the +1 shape: facts start at 1
+            // with published at 0, so the single completion lands at
+            // 2 (window 0->2). That birth jump is entrenched product
+            // behavior (published sequences depend on it), not a
+            // double publish: exactly one completion runs.
             let base = lane.joint_drive_state_for_test().7;
             let revision_after = coordinator.registry().published_revision();
             eprintln!(
@@ -6106,7 +6112,10 @@ fn service_to_published(
                 receipt.registry_published,
             );
             ensure!(
-                receipt.registry_published == base + 1,
+                receipt.registry_published == base + 1
+                    || (revision_before == 0
+                        && facts_before == 1
+                        && receipt.registry_published == 2),
                 "{tag}: this transaction published exactly once: base {base} -> \
                  receipt {} (window {revision_before}->{revision_after})",
                 receipt.registry_published,

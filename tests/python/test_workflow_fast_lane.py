@@ -315,7 +315,7 @@ class FastLaneTests(unittest.TestCase):
         for step in steps:
             self.assertNotRegex(step.get("run", ""), r"\bgit\s+fetch\b")
 
-    def test_split_scheduled_audit_checks_history_cold_while_forward_is_held(self):
+    def test_split_scheduled_audit_checks_history_cold_and_advises_forward(self):
         workflow = load("split-proof.yml")
         self.assertEqual(len(workflow[True]["schedule"]), 1)
         self.assertEqual(workflow["concurrency"], {
@@ -328,11 +328,29 @@ class FastLaneTests(unittest.TestCase):
         self.assertNotIn("if", historical)
         self.assertEqual(historical["env"]["SPLIT_HISTORICAL_AUDIT"],
                          "${{ github.event_name == 'schedule' && 'full' || 'snapshot' }}")
-        # Forward activation is held until the first post-epoch edge carries a
-        # typed proof: the workflow must not run the unproven gate, and must
-        # keep the staged prover under test instead of dropping it silently.
+        # Advisory forward policy (owner decision 2026-12-20): every pushed
+        # edge is typed into the step summary, and only a false `Split:
+        # pure-move` claim fails. The forward prover never runs as its own
+        # blocking gate; it runs through the advisory wrapper after history.
         self.assertEqual([step for step in job["steps"]
                           if "scripts/ci/movecheck-forward.py" in step.get("run", "")], [])
+        advisory, = [step for step in job["steps"]
+                     if step.get("name") == "Advisory forward ownership over the pushed range"]
+        self.assertNotIn("if", advisory)
+        self.assertGreater(job["steps"].index(advisory),
+                           job["steps"].index(historical))
+        self.assertEqual(advisory["env"]["SPLIT_ADVISORY_BEFORE"],
+                         "${{ github.event.before }}")
+        self.assertEqual(advisory["env"]["SPLIT_ADVISORY_AFTER"],
+                         "${{ github.sha }}")
+        self.assertIn("scripts/ci/movecheck-advisory.py", advisory["run"])
+        self.assertIn("--test-owner-tool", advisory["run"])
+        self.assertIn('test -x "$owner"', advisory["run"])
+        block = (WORKFLOWS / "split-proof.yml").read_text(encoding="utf-8")
+        block = block.split("  movecheck:")[1].split("\n  ledger:")[0]
+        self.assertIn("Split: pure-move", block)
+        self.assertIn("advisory", block)
+        self.assertIn("dev/v0.8.2", block)
         guard, = [step for step in job["steps"]
                   if "test_movecheck_historical_debt" in step.get("run", "")]
         self.assertIn("test_movecheck_advisory", guard["run"])

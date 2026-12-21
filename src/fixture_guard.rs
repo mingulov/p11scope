@@ -123,9 +123,7 @@ pub(crate) fn apply_coverage_profile<'cmd>(
 /// instrumented-child sites (see [`apply_coverage_profile`]): it clears
 /// exactly like `env_clear`, then restores `LLVM_PROFILE_FILE` from the
 /// parent. Outside coverage runs (variable absent) it is exactly
-/// `env_clear`. It swaps onto the existing `env_clear` line so pinned
-/// test files keep their size (`architecture/size-ratchet.toml` forbids
-/// growth past the base commit's counts).
+/// `env_clear`. It swaps onto the existing `env_clear` line.
 pub(crate) trait RetainCoverageProfile {
     fn env_clear_keep_coverage(&mut self) -> &mut Self;
 }

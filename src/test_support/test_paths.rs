@@ -3,12 +3,9 @@
 //! Test-only path classification (v0.7.3 readers-r1).
 //!
 //! `is_test_path` reports whether a repo-relative path is test-only
-//! per `architecture/test-paths.txt`: glob patterns (`*` within a
-//! segment, `**` across segments including zero segments) plus exact
-//! listed files. Guards skip test-only files instead of scanning
-//! test code as production. A missing list, an empty pattern set or
-//! a malformed line panics (fail closed); the list is checked in,
-//! so any of those means a broken tree.
+//! per `LIST` below: glob patterns (`*` within a segment, `**` across
+//! segments including zero segments) plus exact listed files. Guards
+//! skip test-only files instead of scanning test code as production.
 //!
 //! Integration tests include this file via `#[path]`; unused
 //! functions must not warn.
@@ -17,49 +14,81 @@
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
+/// Test-only paths: glob patterns (a `*` line) and exact files.
+const LIST: &[&str] = &[
+    "**/tests.rs",
+    "**/tests/**",
+    "**/*_tests.rs",
+    "**/*_tests/**",
+    "**/*_cells.rs",
+    "**/*_cells/**",
+    "src/attach/capture_policy.rs",
+    "src/attach/image_bank_proof.rs",
+    "src/attach/native_retirement_fixture.rs",
+    "src/attach/policy_output.rs",
+    "src/attach/post_setup_shed_tests.rs",
+    "src/attach/reexec_diagnostic/off_evaluation.rs",
+    "src/caller_metadata/acquisition.rs",
+    "src/caller_metadata/runtime/job_test_support.rs",
+    "src/discovery/caller_registry/instance_input/reference.rs",
+    "src/discovery/engine/initial/test_seeds.rs",
+    "src/discovery/engine/scan_orch_pin_probe.rs",
+    "src/discovery/engine_counter_tests_routing.rs",
+    "src/discovery/inventory_workload_tests_oracle.rs",
+    "src/discovery/pause/cycle_deadline.rs",
+    "src/discovery/pressure_native_tests_toolchain.rs",
+    "src/discovery/test_subject.rs",
+    "src/discovery/view_ids.rs",
+    "src/discovery/view_ids/differential.rs",
+    "src/first_use_probe.rs",
+    "src/first_use_probe/native.rs",
+    "src/fixture_guard.rs",
+    "src/process/test_views.rs",
+    "src/records/catalogue.rs",
+    "src/records/coverage.rs",
+    "src/records/deferral.rs",
+    "src/records/gap.rs",
+    "src/records/mod.rs",
+    "src/records/refusal.rs",
+    "src/records/skip.rs",
+    "src/records/skip/matchers.rs",
+    "src/history_tests_first_call.rs",
+    "src/run/capture_loop_tests_terminal_seal.rs",
+    "src/run/root_fence_runtime.rs",
+    "src/test_alloc.rs",
+    "src/test_support/fn_prefix.rs",
+    "src/test_support/isolation.rs",
+    "src/test_support/item_pins.rs",
+    "src/test_support/split_sources.rs",
+    "src/test_support/split_sources/modmap.rs",
+    "src/test_support/split_sources/scan.rs",
+    "src/test_support/split_sources/spans.rs",
+    "src/test_support/split_sources_twin.rs",
+    "src/test_support/test_paths.rs",
+    "src/attach/global_retirement_fixture.rs",
+    "src/attach/inventory/activation/owned_ids.rs",
+    "src/attach/inventory/info_test_tables.rs",
+    "src/discovery/engine/learn/test_support.rs",
+    "src/discovery/scan/maps_read_test.rs",
+    "src/inventory/capture_collection_deadline_test.rs",
+    "src/inventory/capture_worker_spawn_test.rs",
+    "src/manifest_getter_failure_records.rs",
+];
+
 /// Parsed list: glob patterns plus exact files.
 struct TestPaths {
-    patterns: Vec<String>,
-    files: HashSet<String>,
+    patterns: Vec<&'static str>,
+    files: HashSet<&'static str>,
 }
 
 fn load() -> &'static TestPaths {
-    static LIST: OnceLock<TestPaths> = OnceLock::new();
-    LIST.get_or_init(|| {
-        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let text = std::fs::read_to_string(root.join("architecture/test-paths.txt"))
-            .expect("test_paths: cannot read architecture/test-paths.txt");
-        let mut patterns = Vec::new();
-        let mut files = HashSet::new();
-        for (number, line) in text.lines().enumerate() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            if line.contains('*') {
-                for segment in line.split('/') {
-                    if segment.is_empty() || segment.contains("***") {
-                        panic!(
-                            "test_paths: malformed pattern on line {}: {line:?}",
-                            number + 1
-                        );
-                    }
-                }
-                patterns.push(line.to_string());
-            } else {
-                if line.starts_with('/') || line.contains("//") || line.contains('\\') {
-                    panic!(
-                        "test_paths: malformed file path on line {}: {line:?}",
-                        number + 1
-                    );
-                }
-                files.insert(line.to_string());
-            }
+    static PARSED: OnceLock<TestPaths> = OnceLock::new();
+    PARSED.get_or_init(|| {
+        let (patterns, files) = LIST.iter().partition(|line| line.contains('*'));
+        TestPaths {
+            patterns,
+            files: files.into_iter().collect(),
         }
-        if patterns.is_empty() {
-            panic!("test_paths: no patterns in architecture/test-paths.txt");
-        }
-        TestPaths { patterns, files }
     })
 }
 

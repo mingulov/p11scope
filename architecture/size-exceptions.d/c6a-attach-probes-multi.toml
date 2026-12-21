@@ -8,6 +8,6 @@
 # name their single item unless legacy-not-split.
 schema = "p11scope-size-exception/2"
 path = "src/attach/probes_multi.rs"
-max_lines = 1445
+max_lines = 1422
 reason = "M1.5 plan-mandated multi-attach cluster (lane v080-m1-5, chain C6a): one cohesive unit (multi attach path plus the dynamic loader and export probes)."
 planned_fix = "Stays whole through v0.8 (M1.5 recipe shape); delete this row if a later lane cuts it under 1,000 lines."

@@ -8,6 +8,6 @@
 # name their single item unless legacy-not-split.
 schema = "p11scope-size-exception/2"
 path = "build.rs"
-max_lines = 1623
+max_lines = 1611
 reason = "Drives the BPF build, which must not change in v0.7.3 (frozen path); not split."
 planned_fix = "Split in v0.7.4."

@@ -8,7 +8,7 @@
 # name their single item unless legacy-not-split.
 schema = "p11scope-size-exception/2"
 path = "tests/artifact_contracts.rs"
-max_lines = 38240
+max_lines = 38108
 reason = "0.8.0 forbidden-claim guard (base 38218 at d3b3c46d0: newest-section KL span, balanced link destinations, inline tag strip, dual-form changelog heading, word-boundary legs)."
 planned_fix = "Split in phase T / M2."
 single_item = "NOT a single item: artifact contract suite (guards, twins, pins)"

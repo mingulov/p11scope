@@ -90,7 +90,7 @@ max_lines = 5748
 
 [[file]]
 path = "src/attach/inventory.rs"
-max_lines = 1113
+max_lines = 1111
 
 [[file]]
 path = "src/attach/inventory/activation.rs"
@@ -98,7 +98,7 @@ max_lines = 2835
 
 [[file]]
 path = "src/attach/inventory/activation/privileged_tests.rs"
-max_lines = 12149
+max_lines = 12147
 
 [[file]]
 path = "src/attach/inventory/activation/tests.rs"
@@ -126,7 +126,7 @@ max_lines = 1134
 
 [[file]]
 path = "src/attach/journal.rs"
-max_lines = 1086
+max_lines = 1085
 
 [[file]]
 path = "src/attach/lifecycle_tests.rs"
@@ -166,7 +166,7 @@ max_lines = 1110
 
 [[file]]
 path = "src/attach/reexec_diagnostic.rs"
-max_lines = 1061
+max_lines = 1046
 
 [[file]]
 path = "src/attach/selected_detailed.rs"
@@ -174,11 +174,11 @@ max_lines = 1231
 
 [[file]]
 path = "src/caller_metadata.rs"
-max_lines = 1734
+max_lines = 1228
 
 [[file]]
 path = "src/caller_metadata/presentation.rs"
-max_lines = 1491
+max_lines = 1489
 
 [[file]]
 path = "src/capacity.rs"
@@ -186,11 +186,11 @@ max_lines = 3088
 
 [[file]]
 path = "src/caps.rs"
-max_lines = 1345
+max_lines = 1338
 
 [[file]]
 path = "src/cli.rs"
-max_lines = 8124
+max_lines = 7860
 
 [[file]]
 path = "src/discovery/async_global_tests.rs"
@@ -230,15 +230,15 @@ max_lines = 10976
 
 [[file]]
 path = "src/discovery/engine.rs"
-max_lines = 6805
+max_lines = 6804
 
 [[file]]
 path = "src/discovery/engine_counter_tests.rs"
-max_lines = 1096
+max_lines = 1059
 
 [[file]]
 path = "src/discovery/engine_tests.rs"
-max_lines = 129636
+max_lines = 130574
 
 [[file]]
 path = "src/discovery/export_linkage_tests.rs"
@@ -290,7 +290,7 @@ max_lines = 11228
 
 [[file]]
 path = "src/discovery/inventory_coordinator/semantics/joint.rs"
-max_lines = 4665
+max_lines = 4640
 
 [[file]]
 path = "src/discovery/inventory_count_eligibility.rs"
@@ -302,11 +302,11 @@ max_lines = 1284
 
 [[file]]
 path = "src/discovery/inventory_workload.rs"
-max_lines = 1172
+max_lines = 1170
 
 [[file]]
 path = "src/discovery/inventory_workload_tests.rs"
-max_lines = 3815
+max_lines = 3808
 
 [[file]]
 path = "src/discovery/kernel_identity.rs"
@@ -346,11 +346,11 @@ max_lines = 2015
 
 [[file]]
 path = "src/discovery/pause.rs"
-max_lines = 11808
+max_lines = 11773
 
 [[file]]
 path = "src/discovery/pressure_native_tests.rs"
-max_lines = 9613
+max_lines = 9609
 
 [[file]]
 path = "src/discovery/publication_tests.rs"
@@ -402,11 +402,11 @@ max_lines = 6463
 
 [[file]]
 path = "src/fanotify.rs"
-max_lines = 3964
+max_lines = 3959
 
 [[file]]
 path = "src/history_tests.rs"
-max_lines = 3878
+max_lines = 3858
 
 [[file]]
 path = "src/inspect.rs"
@@ -546,7 +546,7 @@ max_lines = 8131
 
 [[file]]
 path = "src/inventory/semantics/joint/d4_births_reach_tests.rs"
-max_lines = 1720
+max_lines = 1556
 
 [[file]]
 path = "src/inventory/semantics/joint/machine.rs"
@@ -566,7 +566,7 @@ max_lines = 2524
 
 [[file]]
 path = "src/key_operation_tests.rs"
-max_lines = 40633
+max_lines = 40606
 
 [[file]]
 path = "src/keymeta.rs"
@@ -578,23 +578,23 @@ max_lines = 1195
 
 [[file]]
 path = "src/memory_counters.rs"
-max_lines = 1679
+max_lines = 1660
 
 [[file]]
 path = "src/metrics.rs"
-max_lines = 2696
+max_lines = 2621
 
 [[file]]
 path = "src/metrics/counter_collector.rs"
-max_lines = 1761
+max_lines = 1727
 
 [[file]]
 path = "src/metrics/counter_projection.rs"
-max_lines = 2995
+max_lines = 2991
 
 [[file]]
 path = "src/metrics/counter_reader.rs"
-max_lines = 7388
+max_lines = 7373
 
 [[file]]
 path = "src/metrics/k0_live_cells.rs"
@@ -606,7 +606,7 @@ max_lines = 6952
 
 [[file]]
 path = "src/metrics/selected_detail_driver.rs"
-max_lines = 7919
+max_lines = 7896
 
 [[file]]
 path = "src/output.rs"
@@ -622,7 +622,7 @@ max_lines = 354
 
 [[file]]
 path = "src/prearm_module.rs"
-max_lines = 1505
+max_lines = 1451
 
 [[file]]
 path = "src/process.rs"
@@ -642,7 +642,7 @@ max_lines = 760
 
 [[file]]
 path = "src/records/mod.rs"
-max_lines = 1571
+max_lines = 1534
 
 [[file]]
 path = "src/records/skip.rs"
@@ -654,7 +654,7 @@ max_lines = 3273
 
 [[file]]
 path = "src/render.rs"
-max_lines = 17729
+max_lines = 17668
 
 [[file]]
 path = "src/run.rs"
@@ -662,7 +662,7 @@ max_lines = 146
 
 [[file]]
 path = "src/run/capture_loop_tests.rs"
-max_lines = 4504
+max_lines = 4477
 
 [[file]]
 path = "src/run_learned_tables_privileged_tests.rs"
@@ -686,11 +686,11 @@ max_lines = 1821
 
 [[file]]
 path = "src/scope/inventory_cgroup.rs"
-max_lines = 2143
+max_lines = 2023
 
 [[file]]
 path = "src/semantic_capture.rs"
-max_lines = 6722
+max_lines = 6720
 
 [[file]]
 path = "src/semantic_capture/tests.rs"
@@ -738,7 +738,7 @@ max_lines = 1635
 
 [[file]]
 path = "src/semantics_objects/joint_driver.rs"
-max_lines = 5441
+max_lines = 5392
 
 [[file]]
 path = "src/semantics_objects/journal.rs"
@@ -786,11 +786,11 @@ max_lines = 1239
 
 [[file]]
 path = "src/trace.rs"
-max_lines = 2555
+max_lines = 2539
 
 [[file]]
 path = "src/uretprobe_hazard.rs"
-max_lines = 2854
+max_lines = 2850
 
 [[file]]
 path = "tests/bpf_load_feasibility.rs"
@@ -838,7 +838,7 @@ max_lines = 2692
 
 [[file]]
 path = "tests/native_journal_roots.rs"
-max_lines = 1456
+max_lines = 1382
 
 [[file]]
 path = "tests/object_journal_contracts.rs"
@@ -846,7 +846,7 @@ max_lines = 4488
 
 [[file]]
 path = "tests/object_producer_activation.rs"
-max_lines = 4727
+max_lines = 4599
 
 [[file]]
 path = "tests/object_producer_adapters.rs"
@@ -858,11 +858,11 @@ max_lines = 2339
 
 [[file]]
 path = "tests/prearm_watch_intervals.rs"
-max_lines = 1156
+max_lines = 862
 
 [[file]]
 path = "tests/prearm_witness_cli.rs"
-max_lines = 3459
+max_lines = 3417
 
 [[file]]
 path = "tests/receipt_build_subjects.rs"

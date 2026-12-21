@@ -8,6 +8,6 @@
 # name their single item unless legacy-not-split.
 schema = "p11scope-size-exception/2"
 path = "src/run/handoff_seal.rs"
-max_lines = 1066
+max_lines = 1046
 reason = "Topic child of the run.rs split (lane v080-m1-6): 11 spans; impl envelopes cannot subdivide under 1,000 lines without splitting impl blocks."
 planned_fix = "Subdivide by topic in a followup lane if it grows; then this row is deleted."

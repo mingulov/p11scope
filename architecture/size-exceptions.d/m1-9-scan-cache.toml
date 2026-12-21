@@ -2,6 +2,6 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 schema = "p11scope-size-exception/2"
 path = "src/discovery/scan/cache.rs"
-max_lines = 1706
+max_lines = 1705
 reason = "M1.9 topic child of src/discovery/scan.rs: retained file facts, preopen/loader caches, decode cursors and the carried replay family."
 planned_fix = "Accepted M1.9 granularity; split further only if it grows past 2,000 lines."

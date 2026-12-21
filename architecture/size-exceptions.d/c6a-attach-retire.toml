@@ -8,6 +8,6 @@
 # name their single item unless legacy-not-split.
 schema = "p11scope-size-exception/2"
 path = "src/attach/retire.rs"
-max_lines = 1865
+max_lines = 1856
 reason = "M1.5 plan-mandated retirement cluster (lane v080-m1-5, chain C6a): one cohesive unit (retirement state machine, group rebuild, detach ordering); the lane report says why no cut was possible."
 planned_fix = "Stays whole through v0.8 (M1.5 recipe shape); delete this row if a later lane cuts it under 1,000 lines."

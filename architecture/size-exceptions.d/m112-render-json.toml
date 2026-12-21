@@ -8,6 +8,6 @@
 # name their single item unless legacy-not-split.
 schema = "p11scope-size-exception/2"
 path = "src/render/json.rs"
-max_lines = 1625
+max_lines = 1604
 reason = "M1.12 split child of render.rs (JSON/profile projections); under the 2,000 hard cap at its planned size."
 planned_fix = "None scheduled: the M1.12 split is the planned size; lower the row if the file shrinks."

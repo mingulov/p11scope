@@ -8,6 +8,6 @@
 # name their single item unless legacy-not-split.
 schema = "p11scope-size-exception/2"
 path = "src/run/capture_trace.rs"
-max_lines = 1358
+max_lines = 1344
 reason = "R18 single-item child of the run.rs split (lane v080-m1-6): fn capture_trace moves whole and lives alone."
 planned_fix = "Decompose the loop in v0.7.4 (plan r1 Appendix B); then this row is deleted."

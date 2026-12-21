@@ -204,6 +204,26 @@ pub(crate) struct DemandState {
 }
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// Test seam: script the collected demand step's clock so
+    /// demand mints land in the scene's scripted domain instead of
+    /// the real monotonic domain. Production has no seam: demand
+    /// always mints at the real clock.
+    #[cfg(test)]
+    pub(crate) fn set_demand_test_clock(&mut self, clock: fn() -> Option<u64>) {
+        self.demand_test_clock = Some(clock);
+    }
+
+    /// The demand step's mint instant: the scripted clock when a
+    /// scene installed one, else the real monotonic clock (a
+    /// failed clock skips the step).
+    pub(crate) fn demand_step_now(&self) -> Option<u64> {
+        #[cfg(test)]
+        if let Some(clock) = self.demand_test_clock {
+            return clock();
+        }
+        crate::attach::monotonic_ns()
+    }
+
     /// Demand intake plus admission for one Binding: queue the
     /// quantum's unbound sources, then attempt up to the allowance.
     /// Returns the admitted callers for the restricted rotation and
@@ -2416,5 +2436,21 @@ mod tests {
             },
         );
         assert!(coordinator.exec_moved_after_call(domain, &entry));
+    }
+
+    /// The demand step's mint instant is the installed scripted
+    /// clock when present, else the real monotonic clock: scripted
+    /// scenes mint in their scripted domain, production always at
+    /// the real clock.
+    #[test]
+    fn demand_step_now_prefers_the_installed_test_clock() {
+        fn scripted() -> Option<u64> {
+            Some(1_005)
+        }
+        let mut coordinator = coordinator_for_demand();
+        let real = coordinator.demand_step_now().expect("the real clock reads");
+        assert_ne!(real, 1_005);
+        coordinator.set_demand_test_clock(scripted);
+        assert_eq!(coordinator.demand_step_now(), Some(1_005));
     }
 }

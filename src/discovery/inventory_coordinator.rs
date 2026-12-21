@@ -718,6 +718,13 @@ pub(crate) struct InventoryCoordinator<Source: ProcessSource> {
     /// terminal row pin end-to-end. Cleared when the gate fires.
     #[cfg(test)]
     test_force_prepare_refusal: Option<semantics::ForcePrepareRefusal>,
+    /// Scripted demand-step clock (test only): the collected
+    /// demand step mints at this instant instead of the real
+    /// monotonic clock, so scripted horizons can cover a
+    /// demand-minted caller the way they cover scripted admits.
+    /// Production always mints demand at the real clock.
+    #[cfg(test)]
+    demand_test_clock: Option<fn() -> Option<u64>>,
     /// Whether the run's first kept Joint hold error came from a typed
     /// no-progress overload trip (the finish or audit watchdog): the
     /// only Joint stop the terminal fold may degrade to counted gaps.
@@ -2573,6 +2580,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             joint_watchdog_notes: 0,
             #[cfg(test)]
             test_force_prepare_refusal: None,
+            #[cfg(test)]
+            demand_test_clock: None,
             joint_first_overload: false,
             semantic_inputs: semantics::SemanticInputs::new(Vec::new()),
             scan_mint_requested: false,

@@ -683,7 +683,7 @@ fn run_demand_binding_step(
     raw: &mut crate::semantics_objects::journal::joint_driver::RawJointQuantum,
     producers: &SessionDrainProducers,
 ) {
-    let Some(now_ns) = crate::attach::monotonic_ns() else {
+    let Some(now_ns) = coordinator.demand_step_now() else {
         return;
     };
     let mut allowance = DemandAllowance::production();

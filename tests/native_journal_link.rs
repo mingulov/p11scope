@@ -57,7 +57,6 @@ fn expected_journal_selected() -> bool {
     let carriable = !cfg!(feature = "unsafe-unvalidated-metadata")
         && !small_build_requested()
         && option_env!("P11SCOPE_JOURNAL_PROOF") != Some("1")
-        && option_env!("P11SCOPE_IMAGE_BANK_PROOF") != Some("1")
         && option_env!("P11SCOPE_COUNTER_ARTIFACTS") != Some("1");
     match option_env!("P11SCOPE_JOURNAL") {
         None => carriable,
@@ -212,7 +211,6 @@ fn journal_proof_switch_refuses_before_tools_or_outputs() {
         ("P11SCOPE_SMALL_STATE_MAPS", "true"),
         ("P11SCOPE_SMALL_DISCOVERY_RING", "1"),
         ("P11SCOPE_SMALL_DISCOVERY_RING", "true"),
-        ("P11SCOPE_IMAGE_BANK_PROOF", "1"),
         ("P11SCOPE_COUNTER_ARTIFACTS", "1"),
     ] {
         let (output, reached, entries) = preflight(Some(OsStr::new("1")), &[setting]);
@@ -428,7 +426,6 @@ print('seven actual native producer/loss BTF signatures verified')
         panic!("selected private journal proof has no flags receipt");
     };
     assert!(!flags.contains("--cfg=p11scope_birth_marker"));
-    assert!(!flags.contains("image-bank-proof"));
 }
 
 #[test]
@@ -612,7 +609,6 @@ fn journal_switch_refuses_before_tools_or_outputs() {
         ("P11SCOPE_SMALL_STATE_MAPS", "true"),
         ("P11SCOPE_SMALL_DISCOVERY_RING", "1"),
         ("P11SCOPE_SMALL_DISCOVERY_RING", "true"),
-        ("P11SCOPE_IMAGE_BANK_PROOF", "1"),
         ("P11SCOPE_COUNTER_ARTIFACTS", "1"),
     ] {
         let (output, reached, entries) =
@@ -717,7 +713,6 @@ fn journal_unset_selects_exactly_carriable_builds() {
         ("P11SCOPE_SMALL_STATE_MAPS", "1"),
         ("P11SCOPE_SMALL_DISCOVERY_RING", "1"),
         ("CARGO_FEATURE_UNSAFE_UNVALIDATED_METADATA", "1"),
-        ("P11SCOPE_IMAGE_BANK_PROOF", "1"),
         ("P11SCOPE_COUNTER_ARTIFACTS", "1"),
         ("P11SCOPE_JOURNAL_PROOF", "1"),
     ] {
@@ -973,7 +968,6 @@ fn journal_production_elf_replaces_pair_and_retains_shapes() {
     };
     assert!(flags.contains("--cfg=p11scope_journal_roots"));
     assert!(!flags.contains("--cfg=p11scope_birth_marker"));
-    assert!(!flags.contains("image-bank-proof"));
 }
 
 #[test]

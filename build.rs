@@ -75,7 +75,6 @@ enum BpfFlavor {
 enum BankProof {
     None,
     Counter,
-    Image,
     /// Journal-roots Detailed content: the private proof, or with the
     /// production flag the production journal object. BPF content is
     /// identical; only output names and host selection differ.
@@ -112,14 +111,6 @@ fn counter_objects_requested() -> CounterObjectsRequest {
         Ok("1") => CounterObjectsRequest::Enabled,
         Ok("0") => CounterObjectsRequest::Disabled,
         _ => panic!("P11SCOPE_COUNTER_OBJECTS must be unset, 0 or 1"),
-    }
-}
-
-fn image_bank_proof_requested() -> bool {
-    match env::var("P11SCOPE_IMAGE_BANK_PROOF").as_deref() {
-        Err(env::VarError::NotPresent) | Ok("0") => false,
-        Ok("1") => true,
-        _ => panic!("P11SCOPE_IMAGE_BANK_PROOF must be unset, 0 or 1"),
     }
 }
 
@@ -219,7 +210,6 @@ fn main() {
     // Refuse malformed requests before any compiler or native build work.
     let counter_artifacts = counter_artifacts_requested();
     let counter_objects_request = counter_objects_requested();
-    let image_bank_proof = image_bank_proof_requested();
     let journal_proof = journal_proof_requested();
     let journal_request = journal_requested();
     let birth_marker_request = birth_marker_requested();
@@ -249,18 +239,14 @@ fn main() {
         "production journal requires FULL or wide release capacities without SMALL or unsafe"
     );
     assert!(
-        !(journal_request == JournalRequest::Enabled && (image_bank_proof || counter_artifacts)),
-        "production journal requires a separate configuration from image proof and counter artifacts"
+        !(journal_request == JournalRequest::Enabled && counter_artifacts),
+        "production journal requires a separate configuration from counter artifacts"
     );
     let production_journal = match journal_request {
         JournalRequest::Enabled => true,
         JournalRequest::Disabled => false,
         JournalRequest::Unset => {
-            !(small_build
-                || unsafe_unvalidated
-                || journal_proof
-                || image_bank_proof
-                || counter_artifacts)
+            !(small_build || unsafe_unvalidated || journal_proof || counter_artifacts)
         }
     };
     let birth_marker = match birth_marker_request {
@@ -339,7 +325,6 @@ fn main() {
     println!("cargo:rerun-if-env-changed=P11SCOPE_SMALL_DISCOVERY_RING");
     println!("cargo:rerun-if-env-changed=P11SCOPE_COUNTER_ARTIFACTS");
     println!("cargo:rerun-if-env-changed=P11SCOPE_COUNTER_OBJECTS");
-    println!("cargo:rerun-if-env-changed=P11SCOPE_IMAGE_BANK_PROOF");
     println!("cargo:rerun-if-env-changed=P11SCOPE_JOURNAL_PROOF");
     println!("cargo:rerun-if-env-changed=P11SCOPE_JOURNAL");
     println!("cargo:rerun-if-env-changed=P11SCOPE_LOADER_GATE");
@@ -356,14 +341,10 @@ fn main() {
     println!("cargo:rerun-if-env-changed=PATH");
     println!("cargo:rerun-if-env-changed=LD_LIBRARY_PATH");
     println!("cargo:rustc-check-cfg=cfg(p11scope_small_discovery_ring)");
-    println!("cargo:rustc-check-cfg=cfg(p11scope_image_bank_proof)");
     // The Inventory validator pins the DISCOVERY size this build compiled
     // (8 MiB, or 4 KiB here), so the small-ring build loads again.
     if small_discovery_ring {
         println!("cargo:rustc-cfg=p11scope_small_discovery_ring");
-    }
-    if image_bank_proof {
-        println!("cargo:rustc-cfg=p11scope_image_bank_proof");
     }
     assert!(
         !counter_artifacts
@@ -374,18 +355,6 @@ fn main() {
         "private counter artifacts currently require default FULL capacities without SMALL, WIDE, unsafe or P0"
     );
     assert!(
-        !image_bank_proof
-            || !(small_build
-                || wide_detailed
-                || stub_object_attributes
-                || env::var_os("CARGO_FEATURE_UNSAFE_UNVALIDATED_METADATA").is_some()),
-        "private image bank proof requires default FULL capacities without SMALL, WIDE, unsafe or P0"
-    );
-    assert!(
-        !(image_bank_proof && counter_artifacts),
-        "private image bank proof and counter artifacts require separate build configurations"
-    );
-    assert!(
         !journal_proof
             || !(small_build
                 || wide_detailed
@@ -394,8 +363,8 @@ fn main() {
         "private journal proof requires default FULL capacities without SMALL, WIDE, unsafe or P0"
     );
     assert!(
-        !(journal_proof && (image_bank_proof || counter_artifacts)),
-        "private journal proof requires a separate configuration from image proof and counter artifacts"
+        !(journal_proof && counter_artifacts),
+        "private journal proof requires a separate configuration from counter artifacts"
     );
     // FULL and wide release builds embed the three bank objects (fixed
     // bank geometry, independent of the Detailed slot profile). SMALL
@@ -492,21 +461,6 @@ fn main() {
             );
         }
     }
-    if image_bank_proof {
-        println!("cargo:rerun-if-changed=crates/ebpf/native/image_bank_proof.c");
-        build_variant_with_proof(
-            BpfFlavor::Detailed,
-            false,
-            false,
-            false,
-            false,
-            false,
-            BankProof::Image,
-            false,
-            birth_marker,
-            loader_gate_env,
-        );
-    }
     if journal_proof {
         build_variant_with_proof(
             BpfFlavor::Detailed,
@@ -554,18 +508,6 @@ fn main() {
         "cargo:rustc-env=P11SCOPE_JOURNAL_PROOF_OUTPUTS={}",
         if journal_proof {
             "journal-proof-v1"
-        } else {
-            ""
-        }
-    );
-    println!(
-        "cargo:rustc-env=P11SCOPE_IMAGE_BANK_PROOF_ENABLED={}",
-        u8::from(image_bank_proof)
-    );
-    println!(
-        "cargo:rustc-env=P11SCOPE_IMAGE_BANK_PROOF_OUTPUTS={}",
-        if image_bank_proof {
-            "image-bank-proof-v1"
         } else {
             ""
         }
@@ -656,7 +598,6 @@ fn build_variant_with_proof(
     loader_gate_env: bool,
 ) {
     let counter_bank_proof = matches!(bank_proof, BankProof::Counter);
-    let image_bank_proof = matches!(bank_proof, BankProof::Image);
     let journal_roots = matches!(bank_proof, BankProof::Journal);
     // The gate wires the loader producer, which only Detailed flavors
     // run. Inventory and counter objects stay byte-identical either way.
@@ -690,12 +631,8 @@ fn build_variant_with_proof(
         } else {
             "creating private journal proof output"
         });
-    } else if counter_bank_proof || image_bank_proof {
-        out_dir.push(if image_bank_proof {
-            "image-bank-proof-v1"
-        } else {
-            "counter-bank-growth-v2"
-        });
+    } else if counter_bank_proof {
+        out_dir.push("counter-bank-growth-v2");
         std::fs::create_dir_all(&out_dir).expect("creating private bank proof output");
     } else if flavor.counters() {
         out_dir.push("counter-artifacts");
@@ -735,11 +672,10 @@ fn build_variant_with_proof(
         ],
     };
     let mut selected_native_units = native_units.to_vec();
-    if counter_bank_proof || image_bank_proof {
+    if counter_bank_proof {
         // Each proof flavor links one bank core. Counter checkers require
         // exactly the untimed counts pair or the timed timestamps/latency pair.
         selected_native_units.push(match flavor {
-            BpfFlavor::Detailed if image_bank_proof => "image_bank_proof",
             BpfFlavor::CounterCounts => "counter_bank_proof",
             BpfFlavor::CounterTimestamps | BpfFlavor::CounterLatency => "counter_bank_timing",
             _ => unreachable!("bank proof builds only counter flavors"),
@@ -747,8 +683,7 @@ fn build_variant_with_proof(
     }
     // H8-D birth marker: the Detailed object alone links the admission
     // control row; counter and inventory flavors keep no marker state.
-    // One gate for the unit, define and exports below: Image is Detailed
-    // and retains the canonical marker dependencies; Counter excludes them.
+    // One gate for the unit, define and exports below; Counter excludes them.
     let journal_marker = birth_marker
         && matches!(flavor, BpfFlavor::Detailed)
         && !counter_bank_proof
@@ -770,9 +705,8 @@ fn build_variant_with_proof(
             } else {
                 "journal-proof-v1"
             }
-        } else if counter_bank_proof || image_bank_proof {
+        } else if counter_bank_proof {
             match flavor {
-                BpfFlavor::Detailed if image_bank_proof => "image-bank-proof-v1",
                 BpfFlavor::CounterCounts => "counts-bank-growth-v2",
                 BpfFlavor::CounterTimestamps => "timestamps-bank-growth-v2",
                 BpfFlavor::CounterLatency => "latency-bank-growth-v2",
@@ -907,9 +841,8 @@ fn build_variant_with_proof(
         } else {
             "ebpf-journal-proof-v1-target"
         }
-    } else if counter_bank_proof || image_bank_proof {
+    } else if counter_bank_proof {
         match flavor {
-            BpfFlavor::Detailed if image_bank_proof => "ebpf-image-bank-proof-v1-target",
             BpfFlavor::CounterCounts => "ebpf-counts-bank-growth-v2-target",
             BpfFlavor::CounterTimestamps => "ebpf-timestamps-bank-growth-v2-target",
             BpfFlavor::CounterLatency => "ebpf-latency-bank-growth-v2-target",
@@ -957,9 +890,8 @@ fn build_variant_with_proof(
             "counter-latency"
         }),
     }
-    if counter_bank_proof || image_bank_proof {
+    if counter_bank_proof {
         features.push(match flavor {
-            BpfFlavor::Detailed if image_bank_proof => "image-bank-proof",
             BpfFlavor::CounterCounts => "counts-bank-proof",
             BpfFlavor::CounterTimestamps => "timestamps-bank-proof",
             BpfFlavor::CounterLatency => "latency-bank-proof",
@@ -1049,16 +981,8 @@ fn build_variant_with_proof(
         append_flag("-C");
         append_flag("link-arg=--export=p11_link_current_cookie");
     }
-    if counter_bank_proof || image_bank_proof {
+    if counter_bank_proof {
         let bank_exports: &[&str] = match flavor {
-            BpfFlavor::Detailed if image_bank_proof => &[
-                "p11_bank_select",
-                "p11_bank_gate_release",
-                "p11_bank_enter_a",
-                "p11_bank_enter_b",
-                "p11_bank_complete",
-                "p11_bank_ref",
-            ],
             BpfFlavor::CounterCounts => &["p11_bank_enter", "p11_bank_complete"],
             BpfFlavor::CounterTimestamps | BpfFlavor::CounterLatency => {
                 &["p11_bank_enter_timed", "p11_bank_complete_timed"]
@@ -1224,7 +1148,6 @@ fn build_variant_with_proof(
                 "P11SCOPE_BPF_RUSTFLAGS_JOURNAL"
             }
             BpfFlavor::Detailed if journal_roots => "P11SCOPE_BPF_RUSTFLAGS_JOURNAL_PROOF",
-            BpfFlavor::Detailed if image_bank_proof => "P11SCOPE_BPF_RUSTFLAGS_IMAGE_BANK_PROOF",
             BpfFlavor::Detailed => "P11SCOPE_BPF_RUSTFLAGS_DETAILED",
             BpfFlavor::InventoryGlobal => "P11SCOPE_BPF_RUSTFLAGS_INVENTORY",
             BpfFlavor::InventoryCallers => "P11SCOPE_BPF_RUSTFLAGS_INVENTORY_CALLERS",
@@ -1281,9 +1204,8 @@ fn build_variant_with_proof(
             } else {
                 "p11scope-ebpf-journal-proof-v1"
             }
-        } else if counter_bank_proof || image_bank_proof {
+        } else if counter_bank_proof {
             match flavor {
-                BpfFlavor::Detailed if image_bank_proof => "p11scope-ebpf-image-bank-proof-v1",
                 BpfFlavor::CounterCounts => "p11scope-ebpf-counts-bank-growth-v2",
                 BpfFlavor::CounterTimestamps => "p11scope-ebpf-timestamps-bank-growth-v2",
                 BpfFlavor::CounterLatency => "p11scope-ebpf-latency-bank-growth-v2",

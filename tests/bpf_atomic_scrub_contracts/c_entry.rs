@@ -510,8 +510,6 @@ pub(crate) fn c_if0_regions_are_pinned() {
 /// `seq` (bpf_iter seq pointer), `host` (test/harness host memory),
 /// `pthread` (thread entry result).
 pub(crate) const KNOWN_PLAIN_PTR: &[(&str, &str)] = &[
-    ("image_bank.c", "bank_route_for"),
-    ("image_bank_harness.c", "concurrent_worker"),
     ("loader_gate_harness_scenarios.c", "ack_then_signal"),
     ("loader_gate_harness_scenarios.c", "admit_then_signal"),
     ("loader_gate_harness_scenarios.c", "bulk_ack"),

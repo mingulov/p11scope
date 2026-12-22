@@ -16,18 +16,6 @@ class = "counter"
 reason = "per-CPU count per CK_RV: counted in place, created with BPF_NOEXIST"
 
 [[map]]
-name = "BANK_PROGS_SINGLES"
-file = "image_bank_proof.rs"
-class = "other"
-reason = "program array: tail-call slots, no value cells"
-
-[[map]]
-name = "BANK_PROGS_MULTI"
-file = "image_bank_proof.rs"
-class = "other"
-reason = "program array: tail-call slots, no value cells"
-
-[[map]]
 name = "USAGE"
 file = "inventory.rs"
 class = "counter"
@@ -608,4 +596,3 @@ fn = ""
 unit = "item"
 kind = "import"
 text = '''# [ cfg ( any ( feature = "counts-bank-proof" , feature = "timestamps-bank-proof" , feature = "latency-bank-proof" ) ) ] use counter_bank_proof :: RV_COUNTS ;'''
-

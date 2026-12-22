@@ -710,7 +710,6 @@ fn artifact_expected_marker_enabled() -> bool {
             !cfg!(feature = "unsafe-unvalidated-metadata")
                 && !small_requested()
                 && option_env!("P11SCOPE_JOURNAL_PROOF") != Some("1")
-                && option_env!("P11SCOPE_IMAGE_BANK_PROOF") != Some("1")
                 && option_env!("P11SCOPE_COUNTER_ARTIFACTS") != Some("1")
         }
         Some("1") => true,

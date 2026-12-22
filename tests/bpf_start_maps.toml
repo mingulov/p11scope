@@ -21,13 +21,6 @@ note = "defined in Rust, swept natively: exit/exec cleanup retires every live ro
 
 [[map.link]]
 kind = "delete"
-file = "image_bank_proof.c"
-function = "p11_bank_complete"
-role = "bank-proof return consume (P11SCOPE_IMAGE_BANK_PROOF experiment object only); no exit/exec leg: bank rows hold no owner lease, so p11_owner_cleanup early-returns without sweeping them"
-covers = ["return"]
-
-[[map.link]]
-kind = "delete"
 file = "task_owner.c"
 function = "object_rollback_insert"
 role = "entry rollback: uninsert the START row this transaction just inserted when its side row fails"
@@ -383,13 +376,6 @@ key = "key"
 [[op]]
 map = "START"
 kind = "delete"
-file = "image_bank_proof.c"
-function = "p11_bank_complete"
-key = "& key"
-
-[[op]]
-map = "START"
-kind = "delete"
 file = "task_owner.c"
 function = "object_rollback_insert"
 key = "key"
@@ -400,20 +386,6 @@ kind = "delete"
 file = "task_owner.c"
 function = "remove_start"
 key = "key"
-
-[[op]]
-map = "START"
-kind = "insert"
-file = "image_bank_proof.c"
-function = "p11_bank_enter_a"
-key = "& key"
-
-[[op]]
-map = "START"
-kind = "insert"
-file = "image_bank_proof.c"
-function = "p11_bank_enter_b"
-key = "& key"
 
 [[op]]
 map = "START"

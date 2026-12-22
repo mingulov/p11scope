@@ -111,7 +111,6 @@ impl Violation {
 /// Rust BPF sources, exactly (the module-tree completeness pin).
 const RUST_BPF_FILES: &[&str] = &[
     "crates/ebpf/src/counter_bank_proof.rs",
-    "crates/ebpf/src/image_bank_proof.rs",
     "crates/ebpf/src/inventory.rs",
     "crates/ebpf/src/inventory_callers.rs",
     "crates/ebpf/src/inventory_info.rs",
@@ -127,7 +126,6 @@ const NATIVE_ROLES: &[(&str, &str)] = &[
     ("counter_bank_proof.c", "LINKED"),
     ("counter_bank_timing.c", "LINKED"),
     ("exec_task.c", "LINKED"),
-    ("image_bank_proof.c", "LINKED"),
     ("image_identity.c", "LINKED"),
     ("image_identity_fork.c", "LINKED"),
     ("image_identity_query.c", "LINKED"),
@@ -143,8 +141,6 @@ const NATIVE_ROLES: &[(&str, &str)] = &[
     ("prearm_witness.c", "STANDALONE_PROD"),
     ("vma_identity.c", "STANDALONE_TEST"),
     ("uapi_check.c", "STANDALONE_TEST"),
-    ("image_bank.c", "HOST"),
-    ("image_bank_harness.c", "HOST"),
     ("loader_gate_harness.c", "HOST"),
     ("loader_gate_harness_held.c", "HOST"),
     ("loader_gate_harness_scenarios.c", "HOST"),

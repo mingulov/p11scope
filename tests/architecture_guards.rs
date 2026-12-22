@@ -240,8 +240,8 @@ const BPF_SYSCALL_OWNERS: &[&str] = &[
 
 /// Lines outside the owners that name the `bpf(2)` syscall number. Files that
 /// compile only for tests are the ones `test_paths` lists (`tests/`
-/// directories, `src/attach/image_bank_proof.rs`, which is declared under
-/// `cfg(all(test, ..))`, and so on); `examples/` is not shipped and not read.
+/// directories, `src/attach/post_setup_shed_tests.rs`, which is declared under
+/// `cfg(test)`, and so on); `examples/` is not shipped and not read.
 fn bpf_syscall_violations(sources: &[(String, String)]) -> Vec<String> {
     let needle = concat!("SYS_", "bpf");
     sources

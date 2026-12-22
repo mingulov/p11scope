@@ -220,7 +220,6 @@ write_verdict_arrays() {
     print_array_or_nothing KNOWN_FAILING_TYPED_TESTS >"$dir/KNOWN_FAILING_TYPED_TESTS.txt" || return 1
     print_array_or_nothing SKIP_TESTS >"$dir/SKIP_TESTS.txt" || return 1
     print_array_or_nothing WIDE_ONLY_TESTS >"$dir/WIDE_ONLY_TESTS.txt" || return 1
-    print_array_or_nothing PRIVATE_IMAGE_PROOF_NAMES >"$dir/PRIVATE_IMAGE_PROOF_NAMES.txt" || return 1
     print_array_or_nothing WIDE_DETAILED_2112_TESTS >"$dir/WIDE_DETAILED_2112_TESTS.txt" || return 1
 }
 
@@ -1109,21 +1108,6 @@ discovery::engine::pressure_native_tests::image_quota_262145_births_are_counted_
 
 # Static skips: external prerequisites or explicitly deferred build cells.
 SKIP_TESTS=(
-# Private image-bank cells require a separately enabled FULL proof build.
-attach::image_bank_proof::tests::privileged_image_bank_verifier_stats
-attach::image_bank_proof::tests::privileged_image_bank_exhaustion_262144_then_quota
-attach::image_bank_proof::tests::privileged_image_bank_cut_262145th_leader_in_b
-attach::image_bank_proof::tests::privileged_image_bank_concurrent_cut_counts_once
-attach::image_bank_proof::tests::privileged_image_bank_held_return_across_cut
-attach::image_bank_proof::tests::privileged_image_bank_late_incarnation_refused
-attach::image_bank_proof::tests::privileged_image_bank_failure_modes_refuse_and_balance
-attach::image_bank_proof::tests::privileged_image_bank_fork_burn_sentinel
-attach::image_bank_proof::tests::privileged_image_bank_second_rollover
-attach::image_bank_proof::tests::privileged_image_bank_omitted_route_refuses
-attach::image_bank_proof::tests::privileged_image_bank_exec_query_span_cut
-attach::image_bank_proof::tests::privileged_image_bank_attach_cookie_through_dispatcher
-attach::image_bank_proof::tests::privileged_image_bank_inflight_cut_counts_once
-attach::image_bank_proof::tests::privileged_image_bank_per_call_overhead
 attach::instance_tests::privileged_instance_small_state_lru_eviction_never_joins
 attach::inventory::activation::privileged_tests::privileged_inventory_retirement_controlled_churn
 discovery::engine::tests::lifecycle_manifest_helper_entrypoint
@@ -1150,20 +1134,6 @@ metrics::counter_reader::tests::counter_bank_session_verifier_complexity_refuses
 discovery::engine::tests::collected_graph_peak_fits_pool_at_system_scale
 )
 SKIP_REASONS=(
-"needs default FULL libtest built with P11SCOPE_IMAGE_BANK_PROOF=1 and a Multi-capable host; run this --exact selector --ignored as root in an authorized BPF lane"
-"needs default FULL libtest built with P11SCOPE_IMAGE_BANK_PROOF=1 and a Multi-capable host; run this --exact selector --ignored as root in an authorized BPF lane"
-"needs default FULL libtest built with P11SCOPE_IMAGE_BANK_PROOF=1 and a Multi-capable host; run this --exact selector --ignored as root in an authorized BPF lane"
-"needs default FULL libtest built with P11SCOPE_IMAGE_BANK_PROOF=1 and a Multi-capable host; run this --exact selector --ignored as root in an authorized BPF lane"
-"needs default FULL libtest built with P11SCOPE_IMAGE_BANK_PROOF=1 and a Multi-capable host; run this --exact selector --ignored as root in an authorized BPF lane"
-"needs default FULL libtest built with P11SCOPE_IMAGE_BANK_PROOF=1 and a Multi-capable host; run this --exact selector --ignored as root in an authorized BPF lane"
-"needs default FULL libtest built with P11SCOPE_IMAGE_BANK_PROOF=1 and a Multi-capable host; run this --exact selector --ignored as root in an authorized BPF lane"
-"needs default FULL libtest built with P11SCOPE_IMAGE_BANK_PROOF=1 and a Multi-capable host; run this --exact selector --ignored as root in an authorized BPF lane"
-"needs default FULL libtest built with P11SCOPE_IMAGE_BANK_PROOF=1 and a Multi-capable host; run this --exact selector --ignored as root in an authorized BPF lane"
-"needs default FULL libtest built with P11SCOPE_IMAGE_BANK_PROOF=1 and a Multi-capable host; run this --exact selector --ignored as root in an authorized BPF lane"
-"needs default FULL libtest built with P11SCOPE_IMAGE_BANK_PROOF=1 and a Multi-capable host; run this --exact selector --ignored as root in an authorized BPF lane"
-"needs default FULL libtest built with P11SCOPE_IMAGE_BANK_PROOF=1 and a Multi-capable host; run this --exact selector --ignored as root in an authorized BPF lane"
-"needs default FULL libtest built with P11SCOPE_IMAGE_BANK_PROOF=1 and a Multi-capable host; run this --exact selector --ignored as root in an authorized BPF lane"
-"needs default FULL libtest built with P11SCOPE_IMAGE_BANK_PROOF=1 and a Multi-capable host; prior E3 acceptance, a quiet exclusive host and matched production cost inputs P11_BANK_N5_PRODUCTION_NS_1/P11_BANK_N5_PRODUCTION_NS_4 required; run this --exact selector --ignored as root in an authorized BPF lane (E4/N5)"
 "needs a P11SCOPE_SMALL_STATE_MAPS=1 libtest build (the default binary fails its build gate by design); run by hand as root from that build with the variable set"
 "needs an external barrier controller: P11SCOPE_I3A_RETIREMENT_MODE=worker|synchronous plus a root-owned 0700 CONTROL_DIR, a NONCE, and an external party to write the release file; no in-repo controller exists, so run once per mode by hand (synchronous mode needs lifecycle churn during the hold so the negative control sees isolated ring loss)"
 "private helper re-executed by DiscoveryLifecycleFixture with P11SCOPE_TEST_DISCOVERY_PROVIDER/MANIFEST; its own docs say it is not a separate passing test"
@@ -1288,26 +1258,6 @@ XFAIL_OWNERS=(
 # test writes the exact typed signature sidecar pinned by the ledger. The
 # array is empty until the first owner-approved row lands.
 KNOWN_FAILING_TYPED_TESTS=(
-)
-
-# Exactly these private cells are cfg'd out together in an ordinary
-# libtest: the curation judge tolerates their joint absence, never a
-# partial list, and requires all fourteen as static SKIPs.
-PRIVATE_IMAGE_PROOF_NAMES=(
-attach::image_bank_proof::tests::privileged_image_bank_verifier_stats
-attach::image_bank_proof::tests::privileged_image_bank_exhaustion_262144_then_quota
-attach::image_bank_proof::tests::privileged_image_bank_cut_262145th_leader_in_b
-attach::image_bank_proof::tests::privileged_image_bank_concurrent_cut_counts_once
-attach::image_bank_proof::tests::privileged_image_bank_held_return_across_cut
-attach::image_bank_proof::tests::privileged_image_bank_late_incarnation_refused
-attach::image_bank_proof::tests::privileged_image_bank_failure_modes_refuse_and_balance
-attach::image_bank_proof::tests::privileged_image_bank_fork_burn_sentinel
-attach::image_bank_proof::tests::privileged_image_bank_second_rollover
-attach::image_bank_proof::tests::privileged_image_bank_omitted_route_refuses
-attach::image_bank_proof::tests::privileged_image_bank_exec_query_span_cut
-attach::image_bank_proof::tests::privileged_image_bank_attach_cookie_through_dispatcher
-attach::image_bank_proof::tests::privileged_image_bank_inflight_cut_counts_once
-attach::image_bank_proof::tests::privileged_image_bank_per_call_overhead
 )
 
 # Wide-Detailed campaign: empty since v0.7.0 made 2,112 slots the default
@@ -1598,7 +1548,6 @@ check_curation() {
         --array EXPECTED_FAILURE_TESTS="$workdir/EXPECTED_FAILURE_TESTS.txt" \
         --array KNOWN_FAILING_TYPED_TESTS="$workdir/KNOWN_FAILING_TYPED_TESTS.txt" \
         --array SKIP_TESTS="$workdir/SKIP_TESTS.txt" \
-        --proof-names "$workdir/PRIVATE_IMAGE_PROOF_NAMES.txt" \
         --wide-only "$workdir/WIDE_ONLY_TESTS.txt" || mod_rc=$?
     rm -rf "$workdir"
     return "$mod_rc"

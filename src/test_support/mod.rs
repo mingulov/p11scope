@@ -33,16 +33,6 @@ mod depcheck_twin_tests {
         false
     }
 
-    #[cfg(p11scope_image_bank_proof)]
-    fn image_bank_proof_active() -> bool {
-        true
-    }
-
-    #[cfg(not(p11scope_image_bank_proof))]
-    fn image_bank_proof_active() -> bool {
-        false
-    }
-
     /// Healthy twin (round 5): the real lib crate passes the
     /// cross-check. Lib-unit only (integration units compile different
     /// roots): the dep-info unit is selected deterministically as the
@@ -80,9 +70,7 @@ mod depcheck_twin_tests {
         }
         out_dirs.sort();
         let active = |flag: &str| {
-            flag == "test"
-                || flag == "p11scope_journal_roots" && journal_roots_active()
-                || flag == "p11scope_image_bank_proof" && image_bank_proof_active()
+            flag == "test" || flag == "p11scope_journal_roots" && journal_roots_active()
         };
         let allow = read_committed_allowlist(&manifest);
         let count = super::split_sources::depcheck(
@@ -199,7 +187,6 @@ mod depcheck_twin_tests {
         match flag {
             "test" => true,
             "p11scope_journal_roots" => journal_roots_active(),
-            "p11scope_image_bank_proof" => image_bank_proof_active(),
             unknown => panic!("dep-info leg: unknown cfg flag {unknown:?}"),
         }
     }
@@ -210,10 +197,6 @@ mod depcheck_twin_tests {
         assert_eq!(
             closure_flag_active("p11scope_journal_roots"),
             journal_roots_active()
-        );
-        assert_eq!(
-            closure_flag_active("p11scope_image_bank_proof"),
-            image_bank_proof_active()
         );
     }
 
@@ -232,9 +215,7 @@ mod depcheck_twin_tests {
     fn real_tree_scanner_census_complete() {
         let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let active = |flag: &str| {
-            flag == "test"
-                || flag == "p11scope_journal_roots" && journal_roots_active()
-                || flag == "p11scope_image_bank_proof" && image_bank_proof_active()
+            flag == "test" || flag == "p11scope_journal_roots" && journal_roots_active()
         };
         super::split_sources::check_scanner_census(&manifest, "src/lib.rs", &active)
             .expect("real-tree census complete");
@@ -248,9 +229,7 @@ mod depcheck_twin_tests {
     fn real_tree_include_shapes_modeled() {
         let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let active = |flag: &str| {
-            flag == "test"
-                || flag == "p11scope_journal_roots" && journal_roots_active()
-                || flag == "p11scope_image_bank_proof" && image_bank_proof_active()
+            flag == "test" || flag == "p11scope_journal_roots" && journal_roots_active()
         };
         let allow = read_committed_allowlist(&manifest);
         super::split_sources::check_include_shapes(&manifest, "src/lib.rs", &active, &allow)

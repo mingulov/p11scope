@@ -504,26 +504,6 @@ class PrivilegedVerdictTests(unittest.TestCase):
 
     # -- curation --
 
-    PROOFS = [
-        f"attach::image_bank_proof::tests::privileged_image_bank_{name}"
-        for name in (
-            "verifier_stats",
-            "exhaustion_262144_then_quota",
-            "cut_262145th_leader_in_b",
-            "concurrent_cut_counts_once",
-            "held_return_across_cut",
-            "late_incarnation_refused",
-            "failure_modes_refuse_and_balance",
-            "fork_burn_sentinel",
-            "second_rollover",
-            "omitted_route_refuses",
-            "exec_query_span_cut",
-            "attach_cookie_through_dispatcher",
-            "inflight_cut_counts_once",
-            "per_call_overhead",
-        )
-    ]
-
     def write_arrays(self, temp, **arrays):
         names = (
             "DEFAULT_TESTS",
@@ -547,12 +527,10 @@ class PrivilegedVerdictTests(unittest.TestCase):
             args += ["--array", f"{name}={path}"]
         return args
 
-    def write_proof_and_wide(self, temp, wide=()):
-        proof = temp / "proof.txt"
-        proof.write_text("".join(f"{name}\n" for name in self.PROOFS), encoding="utf-8")
+    def write_wide(self, temp, wide=()):
         wide_path = temp / "wide.txt"
         wide_path.write_text("".join(f"{name}\n" for name in wide), encoding="utf-8")
-        return proof, wide_path
+        return wide_path
 
     def test_curation_healthy_default_verifies(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -564,9 +542,8 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 temp,
                 DEFAULT_TESTS=["cell::a"],
                 ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
-                SKIP_TESTS=list(self.PROOFS),
             )
-            proof, wide = self.write_proof_and_wide(temp)
+            wide = self.write_wide(temp)
             record = temp / "record.json"
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
@@ -588,8 +565,6 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--flavor",
                 "default",
                 *arrays,
-                "--proof-names",
-                str(proof),
                 "--wide-only",
                 str(wide),
                 "--verify-label",
@@ -598,7 +573,6 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 str(record),
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("private image-bank proof group not built", result.stdout)
             self.assertIn(
                 "verify: curation matches the binary (2 tests)", result.stdout
             )
@@ -616,9 +590,8 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 temp,
                 DEFAULT_TESTS=["cell::a"],
                 ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
-                SKIP_TESTS=list(self.PROOFS),
             )
-            proof, wide = self.write_proof_and_wide(temp)
+            wide = self.write_wide(temp)
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-curation",
@@ -639,8 +612,6 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--flavor",
                 "default",
                 *arrays,
-                "--proof-names",
-                str(proof),
                 "--wide-only",
                 str(wide),
             )
@@ -666,9 +637,8 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 temp,
                 DEFAULT_TESTS=["cell::a"],
                 ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
-                SKIP_TESTS=list(self.PROOFS),
             )
-            proof, wide = self.write_proof_and_wide(temp)
+            wide = self.write_wide(temp)
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-curation",
@@ -689,8 +659,6 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--flavor",
                 "default",
                 *arrays,
-                "--proof-names",
-                str(proof),
                 "--wide-only",
                 str(wide),
             )
@@ -702,7 +670,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
             temp = Path(temporary)
             out, err, status = write_record(temp, "terse", b"", b"", 0)
             arrays = self.write_arrays(temp, LONG_TESTS=["ok", ""])
-            proof, wide = self.write_proof_and_wide(temp)
+            wide = self.write_wide(temp)
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-curation",
@@ -723,8 +691,6 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--flavor",
                 "default",
                 *arrays,
-                "--proof-names",
-                str(proof),
                 "--wide-only",
                 str(wide),
             )
@@ -738,7 +704,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 temp, "terse", b"cell::a: test\n", b"nope\n", 1
             )
             arrays = self.write_arrays(temp)
-            proof, wide = self.write_proof_and_wide(temp)
+            wide = self.write_wide(temp)
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-curation",
@@ -759,8 +725,6 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--flavor",
                 "default",
                 *arrays,
-                "--proof-names",
-                str(proof),
                 "--wide-only",
                 str(wide),
             )
@@ -777,7 +741,7 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 temp, "terse", b"cell::a: test\nno marker here\n", b"", 0
             )
             arrays = self.write_arrays(temp)
-            proof, wide = self.write_proof_and_wide(temp)
+            wide = self.write_wide(temp)
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-curation",
@@ -798,8 +762,6 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--flavor",
                 "default",
                 *arrays,
-                "--proof-names",
-                str(proof),
                 "--wide-only",
                 str(wide),
             )
@@ -819,9 +781,8 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 temp,
                 DEFAULT_TESTS=["cell::a", "cell::wide"],
                 ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
-                SKIP_TESTS=list(self.PROOFS),
             )
-            proof, wide = self.write_proof_and_wide(temp, wide=["cell::wide"])
+            wide = self.write_wide(temp, wide=["cell::wide"])
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-curation",
@@ -842,8 +803,6 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--flavor",
                 "full512",
                 *arrays,
-                "--proof-names",
-                str(proof),
                 "--wide-only",
                 str(wide),
                 "--verify-label",
@@ -868,9 +827,8 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 temp,
                 DEFAULT_TESTS=["cell::a", "cell::wide"],
                 ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
-                SKIP_TESTS=list(self.PROOFS),
             )
-            proof, wide = self.write_proof_and_wide(temp, wide=["cell::wide"])
+            wide = self.write_wide(temp, wide=["cell::wide"])
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-curation",
@@ -891,8 +849,6 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--flavor",
                 "full512",
                 *arrays,
-                "--proof-names",
-                str(proof),
                 "--wide-only",
                 str(wide),
             )
@@ -2724,9 +2680,8 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 temp,
                 DEFAULT_TESTS=["cell::a"],
                 ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
-                SKIP_TESTS=list(self.PROOFS),
             )
-            proof, wide = self.write_proof_and_wide(temp)
+            wide = self.write_wide(temp)
             toolbin = temp / "toolbin"
             toolbin.write_bytes(b"this-binary")
             other = temp / "otherbin"
@@ -2748,8 +2703,6 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--flavor",
                 "default",
                 *arrays,
-                "--proof-names",
-                str(proof),
                 "--wide-only",
                 str(wide),
                 "--hash-stdout",
@@ -2772,9 +2725,8 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 temp,
                 DEFAULT_TESTS=["cell::a"],
                 ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
-                SKIP_TESTS=list(self.PROOFS),
             )
-            proof, wide = self.write_proof_and_wide(temp)
+            wide = self.write_wide(temp)
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-curation",
@@ -2789,8 +2741,6 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--flavor",
                 "default",
                 *arrays,
-                "--proof-names",
-                str(proof),
                 "--wide-only",
                 str(wide),
                 "--verify-label",
@@ -2819,9 +2769,8 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 temp,
                 DEFAULT_TESTS=["cell::a"],
                 ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
-                SKIP_TESTS=list(self.PROOFS),
             )
-            proof, wide = self.write_proof_and_wide(temp)
+            wide = self.write_wide(temp)
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-curation",
@@ -2836,8 +2785,6 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--flavor",
                 "default",
                 *arrays,
-                "--proof-names",
-                str(proof),
                 "--wide-only",
                 str(wide),
                 "--hash-stdout",
@@ -2861,9 +2808,8 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 temp,
                 DEFAULT_TESTS=["cell::a"],
                 ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
-                SKIP_TESTS=list(self.PROOFS),
             )
-            proof, wide = self.write_proof_and_wide(temp)
+            wide = self.write_wide(temp)
             toolbin, hout, herr, hrc = tool_with_hash(temp)
             result = run_verdict(
                 "verify-curation",
@@ -2878,8 +2824,6 @@ class PrivilegedVerdictTests(unittest.TestCase):
                 "--flavor",
                 "default",
                 *arrays,
-                "--proof-names",
-                str(proof),
                 "--wide-only",
                 str(wide),
                 "--hash-stdout",
@@ -2949,47 +2893,6 @@ class PrivilegedVerdictTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn("cannot re-read", result.stderr)
-
-    def test_curation_refuses_a_short_proof_list(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            temp = Path(temporary)
-            out, err, status = write_record(
-                temp, "terse", b"cell::a: test\ncell::alt_a: test\n", b"", 0
-            )
-            arrays = self.write_arrays(
-                temp,
-                DEFAULT_TESTS=["cell::a"],
-                ALTERNATIVE_TESTS=["cell::alt_a", "cell::alt_b"],
-                SKIP_TESTS=list(self.PROOFS)[:13],
-            )
-            proof, wide = self.write_proof_and_wide(temp)
-            toolbin, hout, herr, hrc = tool_with_hash(temp)
-            result = run_verdict(
-                "verify-curation",
-                "--terse-stdout",
-                str(out),
-                "--terse-stderr",
-                str(err),
-                "--terse-rc",
-                str(status),
-                "--tool",
-                toolbin,
-                "--flavor",
-                "default",
-                *arrays,
-                "--proof-names",
-                str(proof),
-                "--wide-only",
-                str(wide),
-                "--hash-stdout",
-                str(hout),
-                "--hash-stderr",
-                str(herr),
-                "--hash-rc",
-                str(hrc),
-            )
-            self.assertEqual(result.returncode, 2, result.stdout)
-            self.assertIn("all 14 private image-proof names", result.stderr)
 
     def test_wide_curation_failing_list_tool_refuses(self):
         with tempfile.TemporaryDirectory() as temporary:

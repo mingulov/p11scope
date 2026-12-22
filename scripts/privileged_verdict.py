@@ -334,9 +334,6 @@ CURATION_ARRAYS = (
     "SKIP_TESTS",
 )
 
-PROOF_PREFIX = "attach::image_bank_proof::tests::privileged_image_bank_"
-
-
 def judge_verify_curation(args, judge):
     """Exact-cover curation judgment; every negative exits 1."""
     arrays = parse_array_args(args.array)
@@ -373,7 +370,6 @@ def judge_verify_curation(args, judge):
         judge.warn(f"{judge.prog}: {message}")
         return judge.finish("refused", 2, message)
     names = set(listed)
-    proof_present = any(name.startswith(PROOF_PREFIX) for name in names)
     curated = set()
     for name in CURATION_ARRAYS:
         curated.update(arrays[name])
@@ -389,14 +385,10 @@ def judge_verify_curation(args, judge):
         )
         judge.warn(f"{judge.prog}: {message}")
         return judge.finish("refused", 1, message)
-    proof_names = set(read_names_file(args.proof_names, "proof names"))
-    proof_curated = set(arrays["SKIP_TESTS"]) & proof_names
     wide_only = set(read_names_file(args.wide_only, "wide-only names"))
     rest = []
     for name in missing_bin:
         if name == "":
-            continue
-        if not proof_present and name in proof_curated:
             continue
         if args.flavor == "full512" and name in wide_only:
             continue
@@ -433,15 +425,6 @@ def judge_verify_curation(args, judge):
                 "missing_curated": missing_cur,
                 "present_wide": present_wide,
             },
-        )
-    if len(proof_curated) != 14:
-        message = "all 14 private image-proof names must remain static SKIPs"
-        judge.warn(f"{judge.prog}: {message}")
-        return judge.finish("refused", 2, message)
-    if not proof_present:
-        judge.say(
-            f"{judge.prog}: private image-bank proof group not built "
-            f"(0/14 present; no proof positive)"
         )
     if args.verify_label == "default":
         judge.say(f"verify: curation matches the binary ({len(names)} tests)")
@@ -1284,7 +1267,6 @@ def build_parser():
     add_record(curation, "hash", "tool hash")
     curation.add_argument("--flavor", choices=("default", "full512"), required=True)
     curation.add_argument("--array", action="append", default=[], metavar="NAME=PATH")
-    curation.add_argument("--proof-names", required=True)
     curation.add_argument("--wide-only", required=True)
     curation.add_argument(
         "--verify-label", choices=("none", "default", "full512"), default="none"

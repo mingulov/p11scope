@@ -579,135 +579,9 @@ def runner_array_lines(path, name):
 
 
 class IgnoredTestsTests(unittest.TestCase):
-    def test_private_image_proof_cells_require_the_explicit_full_build(self):
-        prefix = "attach::image_bank_proof::tests::privileged_image_bank_"
-        entries = json.loads(INVENTORY.read_text())["sites"]
-        proof = {entry["path"] for entry in entries if entry["path"].startswith(prefix)}
-        self.assertEqual(len(proof), 14)
-        self.assertEqual(sum(entry["cell"] == "privileged" for entry in entries
-                             if entry["path"] in proof), 13)
-        lists = CHECKER_MOD["runner_lists"](str(RUNNER))
-        self.assertTrue(proof <= lists["SKIP_TESTS"])
-        for group in ("DEFAULT_TESTS", "ALTERNATIVE_TESTS", "LONG_TESTS",
-                      "BTRFS_TESTS", "OVERLAY_TESTS",
-                      "EXPECTED_FAILURE_TESTS"):
-            self.assertFalse(proof & lists[group])
-        reasons = dict(zip(runner_array_lines(RUNNER, "SKIP_TESTS"),
-                           runner_array_lines(RUNNER, "SKIP_REASONS")))
-        for name in proof:
-            for prerequisite in ("FULL", "P11SCOPE_IMAGE_BANK_PROOF=1", "--exact",
-                                 "--ignored", "root", "BPF lane"):
-                self.assertIn(prerequisite, reasons[name], name)
-        overhead = reasons[prefix + "per_call_overhead"]
-        for prerequisite in ("quiet exclusive host", "prior E3 acceptance",
-                             "P11_BANK_N5_PRODUCTION_NS_1", "P11_BANK_N5_PRODUCTION_NS_4"):
-            self.assertIn(prerequisite, overhead)
-
     def test_alternative_fixture_members_match_the_runner_pair(self):
         lists = CHECKER_MOD["runner_lists"](str(RUNNER))
         self.assertEqual(set(lists["ALTERNATIVE_TESTS"]), {FULL_ALT, STUBBED_ALT})
-
-    def test_private_image_proof_list_covers_all_fourteen_without_execution(self):
-        # Real runner + fake libtest boundary: the old 13/14 curation failed
-        # --list only on N5. Never execute a proof or performance cell here.
-        prefix = "attach::image_bank_proof::tests::privileged_image_bank_"
-        proof = {entry["path"] for entry in json.loads(INVENTORY.read_text())["sites"]
-                 if entry["path"].startswith(prefix)}
-        self.assertEqual(len(proof), 14)
-        lists = CHECKER_MOD["runner_lists"](str(RUNNER))
-        full = set().union(*(lists[group] for group in
-                            ("DEFAULT_TESTS", "ALTERNATIVE_TESTS",
-                             "LONG_TESTS", "BTRFS_TESTS",
-                             "OVERLAY_TESTS", "EXPECTED_FAILURE_TESTS",
-                             "SKIP_TESTS"))) | proof
-        with tempfile.TemporaryDirectory() as raw:
-            binary = Path(raw) / "libtest-proof"
-            # A run-shaped invocation fails; only the literal list request
-            # may print the fixture's actual fourteen proof paths.
-            # The fake models a default build: exactly one alternative.
-            write_fake_binary(binary, sorted(full - {STUBBED_ALT}))
-            binary.write_text(binary.read_text().replace(
-                "#!/bin/sh\n", "#!/bin/sh\n[ \"$*\" = '--list --ignored --format terse' ] || exit 97\n", 1))
-            result = run_runner("--list", str(binary))
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            for name in proof:
-                self.assertIn(name + " :: ", result.stdout)
-            self.assertIn("verify: curation matches the binary", result.stdout)
-            # Retain the old failing shape as a causal negative. Drop N5 and
-            # its matching reason together so this tests membership, not a
-            # generic reason-array length mismatch.
-            text = RUNNER.read_text()
-            names = runner_array_lines(RUNNER, "SKIP_TESTS")
-            reasons = runner_array_lines(RUNNER, "SKIP_REASONS")
-            overhead = prefix + "per_call_overhead"
-            reason = reasons[names.index(overhead)]
-            old = text.replace(overhead + "\n", "", 1).replace(reason + "\n", "", 1)
-            layout = Path(raw) / "mirror" / "scripts"
-            layout.mkdir(parents=True)
-            runner = layout / "runner-thirteen.sh"
-            runner.write_text(old)
-            runner.chmod(0o755)
-            (layout / "privileged_verdict.py").write_bytes(
-                VERDICT_MOD.read_bytes())
-            (layout / "runner_inputs.py").write_bytes(
-                (ROOT / "scripts/runner_inputs.py").read_bytes())
-            negative = subprocess.run([str(runner), "--list", str(binary)], cwd=ROOT,
-                                      capture_output=True, text=True)
-        self.assertEqual(negative.returncode, 1, negative.stdout + negative.stderr)
-        self.assertIn("ignored in the binary but not curated", negative.stderr)
-        self.assertIn(overhead, negative.stderr)
-
-    def test_private_image_proof_list_keeps_ordinary_builds_usable(self):
-        prefix = "attach::image_bank_proof::tests::privileged_image_bank_"
-        proof = {entry["path"] for entry in json.loads(INVENTORY.read_text())["sites"]
-                 if entry["path"].startswith(prefix)}
-        lists = CHECKER_MOD["runner_lists"](str(RUNNER))
-        full = set().union(*(lists[group] for group in
-                            ("DEFAULT_TESTS", "ALTERNATIVE_TESTS",
-                             "LONG_TESTS", "BTRFS_TESTS",
-                             "OVERLAY_TESTS", "EXPECTED_FAILURE_TESTS",
-                             "SKIP_TESTS")))
-        ordinary = full - proof - {STUBBED_ALT}
-        with tempfile.TemporaryDirectory() as raw:
-            binary = Path(raw) / "libtest-ordinary"
-            write_fake_binary(binary, sorted(ordinary))
-            result = run_runner("--list", str(binary))
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("private image-bank proof group not built (0/14 present; no proof positive)",
-                          result.stdout)
-            self.assertIn(f"verify: curation matches the binary ({len(ordinary)} tests)", result.stdout)
-            # A partially compiled proof never inherits the ordinary-build
-            # exception: N5 is missing from this 13/14 binary listing.
-            write_fake_binary(binary, sorted(full - {prefix + "per_call_overhead",
-                                                     STUBBED_ALT}))
-            partial = run_runner("--list", str(binary))
-        self.assertEqual(partial.returncode, 1, partial.stderr)
-        self.assertIn("curated but absent from the binary", partial.stderr)
-        self.assertIn(prefix + "per_call_overhead", partial.stderr)
-
-    def test_private_image_proof_list_refuses_renamed_or_unknown_members(self):
-        prefix = "attach::image_bank_proof::tests::privileged_image_bank_"
-        lists = CHECKER_MOD["runner_lists"](str(RUNNER))
-        full = set().union(*(lists[group] for group in
-                            ("DEFAULT_TESTS", "ALTERNATIVE_TESTS",
-                             "LONG_TESTS", "BTRFS_TESTS",
-                             "OVERLAY_TESTS", "EXPECTED_FAILURE_TESTS",
-                             "SKIP_TESTS")))
-        unknown = prefix + "unknown_cell"
-        renamed = prefix + "verifier_stats_renamed"
-        with tempfile.TemporaryDirectory() as raw:
-            binary = Path(raw) / "libtest-proof-drift"
-            for names, unexpected in (((full - {STUBBED_ALT}) | {unknown}, unknown),
-                                      (((full - {STUBBED_ALT}) - {prefix + "verifier_stats"})
-                                       | {renamed}, renamed)):
-                with self.subTest(unexpected=unexpected):
-                    write_fake_binary(binary, sorted(names))
-                    result = run_runner("--list", str(binary))
-                    self.assertEqual(result.returncode, 1, result.stderr)
-                    self.assertIn("ignored in the binary but not curated", result.stderr)
-                    self.assertIn(unexpected, result.stderr)
-                    self.assertNotIn("verify: curation matches", result.stdout)
-                    self.assertNotIn("proof group not built", result.stdout)
 
     def test_marker_cells_run_and_keep_core_instance_cells(self):
         prefix = "attach::instance_tests::privileged_journal_marker_"
@@ -2102,12 +1976,9 @@ class IgnoredTestsTests(unittest.TestCase):
                               "LONG_TESTS", "BTRFS_TESTS",
                               "OVERLAY_TESTS", "EXPECTED_FAILURE_TESTS",
                               "SKIP_TESTS")))
-        prefix = "attach::image_bank_proof::tests::privileged_image_bank_"
-        proof = {name for name in full if name.startswith(prefix)}
-        self.assertEqual(len(proof), 14)
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "libtest-groups"
-            write_fake_binary(binary, sorted(full - proof - {STUBBED_ALT}))
+            write_fake_binary(binary, sorted(full - {STUBBED_ALT}))
             result = run_runner("--list", str(binary))
         self.assertEqual(result.returncode, 0,
                          result.stdout + result.stderr)
@@ -2122,7 +1993,7 @@ class IgnoredTestsTests(unittest.TestCase):
         self.assertIn(BTRFS_EXPECTED[0], result.stdout)
         self.assertIn(OVERLAY_EXPECTED[0], result.stdout)
         self.assertIn(XFAIL_EXPECTED[0] + " :: ", result.stdout)
-        listed = len(full - proof - {STUBBED_ALT})
+        listed = len(full - {STUBBED_ALT})
         self.assertIn(f"verify: curation matches the binary ({listed} tests)",
                       result.stdout)
 
@@ -2315,20 +2186,6 @@ class IgnoredTestsTests(unittest.TestCase):
         self.assertEqual(
             sorted(versioned),
             ['attach::counter_banks::tests::counter_preparation_refuses_without_bpf_loop_on_old_kernels',
-             'attach::image_bank_proof::tests::privileged_image_bank_attach_cookie_through_dispatcher',
-             'attach::image_bank_proof::tests::privileged_image_bank_concurrent_cut_counts_once',
-             'attach::image_bank_proof::tests::privileged_image_bank_cut_262145th_leader_in_b',
-             'attach::image_bank_proof::tests::privileged_image_bank_exec_query_span_cut',
-             'attach::image_bank_proof::tests::privileged_image_bank_exhaustion_262144_then_quota',
-             'attach::image_bank_proof::tests::privileged_image_bank_failure_modes_refuse_and_balance',
-             'attach::image_bank_proof::tests::privileged_image_bank_fork_burn_sentinel',
-             'attach::image_bank_proof::tests::privileged_image_bank_held_return_across_cut',
-             'attach::image_bank_proof::tests::privileged_image_bank_inflight_cut_counts_once',
-             'attach::image_bank_proof::tests::privileged_image_bank_late_incarnation_refused',
-             'attach::image_bank_proof::tests::privileged_image_bank_omitted_route_refuses',
-             'attach::image_bank_proof::tests::privileged_image_bank_per_call_overhead',
-             'attach::image_bank_proof::tests::privileged_image_bank_second_rollover',
-             'attach::image_bank_proof::tests::privileged_image_bank_verifier_stats',
              'attach::instance_tests::privileged_instance_small_state_lru_eviction_never_joins',
              'attach::inventory::activation::privileged_tests::privileged_inventory_retirement_controlled_churn',
              'attach::tests::bpf_loop_probe_reports_helper_presence_on_live_kernel',
@@ -2451,7 +2308,7 @@ class IgnoredTestsTests(unittest.TestCase):
             "BTRFS_TESTS=18",
             "OVERLAY_TESTS=14",
             "EXPECTED_FAILURE_TESTS=3",
-            "SKIP_TESTS=35",
+            "SKIP_TESTS=21",
             "COUNTER_FIXTURE_TESTS=29",
             "WRAP_FIXTURE_TESTS=7",
             "BTRFS_TMPDIR_XFAIL_TESTS=2",
@@ -2481,11 +2338,9 @@ class IgnoredTestsTests(unittest.TestCase):
                               "LONG_TESTS", "BTRFS_TESTS",
                               "OVERLAY_TESTS", "EXPECTED_FAILURE_TESTS",
                               "SKIP_TESTS")))
-        prefix = "attach::image_bank_proof::tests::privileged_image_bank_"
-        proof = {name for name in full if name.startswith(prefix)}
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "libtest-wide-alias"
-            write_fake_binary(binary, sorted(full - proof - {STUBBED_ALT}))
+            write_fake_binary(binary, sorted(full - {STUBBED_ALT}))
             plain = run_runner("--list", str(binary))
             aliased = run_runner("--list", "--wide-detailed-2112",
                                  str(binary))
@@ -2526,9 +2381,7 @@ class IgnoredTestsTests(unittest.TestCase):
                               "LONG_TESTS", "BTRFS_TESTS",
                               "OVERLAY_TESTS", "EXPECTED_FAILURE_TESTS",
                               "SKIP_TESTS")))
-        prefix = "attach::image_bank_proof::tests::privileged_image_bank_"
-        proof = {name for name in full if name.startswith(prefix)}
-        members = sorted(full - proof - {STUBBED_ALT})
+        members = sorted(full - {STUBBED_ALT})
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "libtest-dup"
             write_fake_binary(binary, members + [members[0]])
@@ -2877,9 +2730,7 @@ class Full512CurationTests(unittest.TestCase):
                               "LONG_TESTS", "BTRFS_TESTS",
                               "OVERLAY_TESTS", "EXPECTED_FAILURE_TESTS",
                               "SKIP_TESTS")))
-        prefix = "attach::image_bank_proof::tests::privileged_image_bank_"
-        proof = {name for name in full if name.startswith(prefix)}
-        binary_tests = sorted(full - proof - set(WIDE_ONLY_EXPECTED)
+        binary_tests = sorted(full - set(WIDE_ONLY_EXPECTED)
                               - {STUBBED_ALT})
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "libtest-full512"
@@ -2907,11 +2758,9 @@ class Full512CurationTests(unittest.TestCase):
                               "LONG_TESTS", "BTRFS_TESTS",
                               "OVERLAY_TESTS", "EXPECTED_FAILURE_TESTS",
                               "SKIP_TESTS")))
-        prefix = "attach::image_bank_proof::tests::privileged_image_bank_"
-        proof = {name for name in full if name.startswith(prefix)}
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "libtest-wide"
-            write_fake_binary(binary, sorted(full - proof - {STUBBED_ALT}))
+            write_fake_binary(binary, sorted(full - {STUBBED_ALT}))
             result = run_runner("--list", "--full-512", str(binary))
         self.assertNotEqual(result.returncode, 0,
                             result.stdout + result.stderr)
@@ -2928,10 +2777,8 @@ class Full512CurationTests(unittest.TestCase):
                               "LONG_TESTS", "BTRFS_TESTS",
                               "OVERLAY_TESTS", "EXPECTED_FAILURE_TESTS",
                               "SKIP_TESTS")))
-        prefix = "attach::image_bank_proof::tests::privileged_image_bank_"
-        proof = {name for name in full if name.startswith(prefix)}
         keep = WIDE_ONLY_EXPECTED[3]
-        binary_tests = sorted(full - proof - set(WIDE_ONLY_EXPECTED)
+        binary_tests = sorted(full - set(WIDE_ONLY_EXPECTED)
                               - {STUBBED_ALT} | {keep})
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "libtest-partial"
@@ -2952,9 +2799,7 @@ class Full512CurationTests(unittest.TestCase):
                               "LONG_TESTS", "BTRFS_TESTS",
                               "OVERLAY_TESTS", "EXPECTED_FAILURE_TESTS",
                               "SKIP_TESTS")))
-        prefix = "attach::image_bank_proof::tests::privileged_image_bank_"
-        proof = {name for name in full if name.startswith(prefix)}
-        binary_tests = (sorted(full - proof - set(WIDE_ONLY_EXPECTED)
+        binary_tests = (sorted(full - set(WIDE_ONLY_EXPECTED)
                                - {STUBBED_ALT})
                         + ["attach::tests::brand_new_ignored_cell"])
         with tempfile.TemporaryDirectory() as tmp:

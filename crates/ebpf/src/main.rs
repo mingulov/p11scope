@@ -294,9 +294,9 @@ static DESCRIPTORS: Array<SlotSemantics> =
 /// link cookie still names the downgraded semantic descriptor. Flags
 /// 0, never frozen: userspace writes it while links are live. Absent
 /// from Inventory and counter/bank-proof objects, which never take a
-/// descriptor downgrade — except the private image-bank-proof
-/// Detailed object, which carries the map unused (Detailed without
-/// counter-broad; the bank checker tolerates the extra map).
+/// descriptor downgrade: those flavors compile neither this map nor the
+/// entry-path read of it, so their map lists stay exactly as their
+/// object checkers expect them.
 #[cfg(all(not(feature = "inventory-only"), not(feature = "counter-broad")))]
 #[map]
 static SLOT_COUNT_ONLY: Array<u32> = Array::with_max_entries(MAX_SLOTS, 0);
@@ -727,6 +727,3 @@ mod counter_bank_proof;
     feature = "latency-bank-proof"
 ))]
 use counter_bank_proof::RV_COUNTS;
-// Appended so disabled proof preparation does not move ordinary BPF lines.
-#[cfg(feature = "image-bank-proof")]
-mod image_bank_proof;

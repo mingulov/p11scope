@@ -24,7 +24,6 @@ const LIST: &[&str] = &[
     "**/*_cells/**",
     "src/test_support/split_sources/**",
     "src/attach/capture_policy.rs",
-    "src/attach/image_bank_proof.rs",
     "src/attach/native_retirement_fixture.rs",
     "src/attach/policy_output.rs",
     "src/attach/post_setup_shed_tests.rs",
@@ -183,7 +182,6 @@ mod tests {
     #[test]
     fn real_list_classifies_known_paths() {
         for listed in [
-            "src/attach/image_bank_proof.rs",
             "src/attach/native_retirement_fixture.rs",
             "src/caller_metadata/runtime/job_test_support.rs",
             "src/discovery/test_subject.rs",

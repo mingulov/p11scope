@@ -97,7 +97,7 @@ fn production_ambiguous_cfg_panics() {
 #[test]
 fn production_skips_compound_gated_unclaimed_sibling() {
     // Only the queried declaration is judged: an exotic gate on a
-    // module no split child claims (the attach.rs image_bank_proof
+    // module no split child claims (an opt-in proof module
     // shape) must not break the split closure.
     let dir = tempfile::tempdir().expect("fake root");
     write(

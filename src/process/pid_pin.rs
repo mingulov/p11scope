@@ -3,6 +3,7 @@
 //! split-from: src/process.rs
 
 use super::*;
+use scopekit_procfs::stat::{read_stat_bytes, start_time_from_stat};
 
 /// A generation probe's verdict, metered or direct: the original
 /// process is still the same, it provably exited or its pid was reused,

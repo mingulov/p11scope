@@ -10,7 +10,7 @@
 
 use super::*;
 use crate::fixture_guard::DieWithParent as _;
-use crate::process::{PF_KTHREAD, start_time_from_stat, stat_flags_from_stat_text};
+use scopekit_procfs::stat::{PF_KTHREAD, start_time_from_stat, stat_flags_from_stat_text};
 use std::io::{self, Cursor};
 
 /// Scripted empty-maps fixture: maps bytes plus scripted `/proc` stat/exe

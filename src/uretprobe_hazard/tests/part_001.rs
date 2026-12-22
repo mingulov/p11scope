@@ -747,15 +747,15 @@ fn capability_facts_are_judged_in_the_initial_user_namespace() {
     assert!(!message.contains("without CAP_SYS_ADMIN"), "{message}");
     assert!(!message.contains("lockdown"), "{message}");
     assert_eq!(
-        crate::userns::parse_user_ns_link("user:[4026531837]"),
+        scopekit_procfs::ns::parse_user_ns_link("user:[4026531837]"),
         Some(crate::userns::INIT_USER_NS_INODE)
     );
     assert_eq!(
-        crate::userns::parse_user_ns_link("user:[4026532001]"),
+        scopekit_procfs::ns::parse_user_ns_link("user:[4026532001]"),
         Some(4_026_532_001)
     );
-    assert_eq!(crate::userns::parse_user_ns_link("pid:[4026531837]"), None);
-    assert_eq!(crate::userns::parse_user_ns_link(""), None);
+    assert_eq!(scopekit_procfs::ns::parse_user_ns_link("pid:[4026531837]"), None);
+    assert_eq!(scopekit_procfs::ns::parse_user_ns_link(""), None);
 }
 
 #[test]

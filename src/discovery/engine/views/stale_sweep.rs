@@ -16,8 +16,8 @@ use super::*;
 pub(crate) fn pid_is_kernel_thread(proc_root: &Path, pid: u32) -> bool {
     let stat = std::fs::read_to_string(proc_root.join(pid.to_string()).join("stat"));
     let flagged = stat.is_ok_and(|text| {
-        process::stat_flags_from_stat_text(&text)
-            .is_some_and(|flags| flags & process::PF_KTHREAD != 0)
+        scopekit_procfs::stat::stat_flags_from_stat_text(&text)
+            .is_some_and(|flags| flags & scopekit_procfs::stat::PF_KTHREAD != 0)
     });
     if !flagged {
         return false;

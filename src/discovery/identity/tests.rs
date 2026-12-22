@@ -2,6 +2,8 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/discovery/identity.rs
 
+use scopekit_procfs::mountinfo::{mount_super_options, mount_super_options_for_tmpfs_device};
+
 include!("tests/part_001.rs");
 include!("tests/part_002.rs");
 include!("tests/part_003.rs");

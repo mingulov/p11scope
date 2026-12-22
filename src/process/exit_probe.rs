@@ -4,6 +4,7 @@
 
 use super::*;
 use scopekit_heldfile::{TRANSIENT_PROBE_RETRIES, is_transient_probe_error};
+use scopekit_procfs::stat::{start_time_from_stat, stat_flags_from_stat_text, stat_state_is_dead};
 
 pub(crate) fn raise_nofile() -> io::Result<usize> {
     scopekit_hostenv::fd::raise_nofile()

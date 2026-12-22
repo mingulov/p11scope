@@ -151,7 +151,7 @@ impl AssessmentContext {
             ),
             user_namespace: std::fs::read_link("/proc/thread-self/ns/user")
                 .ok()
-                .and_then(|path| crate::userns::parse_user_ns_link(&path.to_string_lossy())),
+                .and_then(|path| scopekit_procfs::ns::parse_user_ns_link(&path.to_string_lossy())),
             seccomp: status.as_deref().and_then(parse_seccomp_mode),
             filters: status.as_deref().and_then(|status| {
                 status

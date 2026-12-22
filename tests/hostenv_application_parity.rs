@@ -76,7 +76,11 @@ mod userns {
                         "none" => None,
                         inode => Some(inode.parse::<u64>().expect("recorded inode parses")),
                     };
-                    assert_eq!(app::parse_user_ns_link(&link), parsed, "{link:?}");
+                    assert_eq!(
+                        scopekit_procfs::ns::parse_user_ns_link(&link),
+                        parsed,
+                        "{link:?}"
+                    );
                     let actual = app::classify(Ok(link.clone()));
                     assert_eq!(
                         format!("{actual:?}"),
@@ -158,7 +162,7 @@ mod userns {
             .expect("kernel supplies the user namespace tag")
             .parse::<u64>()
             .expect("kernel supplies a decimal inode");
-        assert_eq!(app::parse_user_ns_link(text), Some(inode));
+        assert_eq!(scopekit_procfs::ns::parse_user_ns_link(text), Some(inode));
         let initial = inode == 4026531837;
         let actual = app::observer();
         assert_eq!(actual.as_bool(), Some(initial));

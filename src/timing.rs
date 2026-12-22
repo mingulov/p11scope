@@ -33,6 +33,8 @@
 //!   ran publishes total `0` with `0` invocations (an exact empty sum, not a
 //!   missing sample).
 
+use scopekit_procfs::stat::{parse_stat_cpu_ms, parse_statm_rss_kb};
+use scopekit_procfs::status::{parse_io_bytes, parse_status_hwm_kb};
 use std::collections::BTreeMap;
 
 /// Discovery/capture stages with per-stage timers. Order is fixed: it is the
@@ -466,57 +468,6 @@ impl ResourceTimeline {
             }
         }
     }
-}
-
-/// Parses the resident set (field 2, in pages) from `/proc/self/statm`.
-/// Pure: unit tests drive it with fixture strings.
-pub fn parse_statm_rss_kb(statm: &str, page_kb: u64) -> Option<u64> {
-    let resident_pages: u64 = statm.split_ascii_whitespace().nth(1)?.parse().ok()?;
-    resident_pages.checked_mul(page_kb)
-}
-
-/// Parses utime/stime (fields 14/15, in clock ticks) from `/proc/self/stat`
-/// into whole milliseconds. The comm field (field 2) may contain spaces and
-/// parentheses, so fields are counted from the *last* `)`.
-pub fn parse_stat_cpu_ms(stat: &str, ticks_per_sec: u64) -> Option<(u64, u64)> {
-    if ticks_per_sec == 0 {
-        return None;
-    }
-    let after_comm = stat.rsplit_once(')')?.1;
-    let mut fields = after_comm.split_ascii_whitespace();
-    // Fields 3..=13 precede utime.
-    let utime: u64 = fields.nth(11)?.parse().ok()?;
-    let stime: u64 = fields.next()?.parse().ok()?;
-    let to_ms = |ticks: u64| ticks.saturating_mul(1000).checked_div(ticks_per_sec);
-    Some((to_ms(utime)?, to_ms(stime)?))
-}
-
-/// Parses the peak resident set (`VmHWM`, in kB) from
-/// `/proc/self/status`. Pure: unit tests drive it with fixture strings.
-/// The value is read as kB, the unit the kernel emits; a missing or
-/// malformed `VmHWM:` line yields `None`, never zero. Other resident
-/// lines (`VmRSS:`, `RssAnon:`, …) never answer for the peak.
-pub fn parse_status_hwm_kb(status: &str) -> Option<u64> {
-    status
-        .lines()
-        .find_map(|line| line.strip_prefix("VmHWM:"))
-        .and_then(|rest| rest.split_ascii_whitespace().next())
-        .and_then(|value| value.parse().ok())
-}
-
-/// Parses `read_bytes`/`write_bytes` from `/proc/self/io`.
-pub fn parse_io_bytes(io: &str) -> Option<(u64, u64)> {
-    let mut read_bytes = None;
-    let mut write_bytes = None;
-    for line in io.lines() {
-        let (key, value) = line.split_once(':')?;
-        match key {
-            "read_bytes" => read_bytes = Some(value.trim().parse().ok()?),
-            "write_bytes" => write_bytes = Some(value.trim().parse().ok()?),
-            _ => {}
-        }
-    }
-    Some((read_bytes?, write_bytes?))
 }
 
 fn read_proc_file(path: &str) -> Option<String> {

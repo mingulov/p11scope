@@ -667,7 +667,7 @@ fn kernel_threads_first_in_pid_order_do_not_consume_deep_scan_slots() {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("stat"),
-            stat_line(pid, "kworker", crate::process::PF_KTHREAD),
+            stat_line(pid, "kworker", scopekit_procfs::stat::PF_KTHREAD),
         )
         .unwrap();
         sweep.push((pid, Vec::new()));
@@ -712,7 +712,7 @@ fn over_cap_trigger_counts_user_processes_only() {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("stat"),
-            stat_line(pid, "kworker", crate::process::PF_KTHREAD),
+            stat_line(pid, "kworker", scopekit_procfs::stat::PF_KTHREAD),
         )
         .unwrap();
         pids.push(pid);
@@ -777,7 +777,7 @@ fn cached_pid_filter_reuses_classification_across_refreshes() {
     pid_cache_fixture(
         &proc_root,
         &[
-            (101, "kworker", crate::process::PF_KTHREAD, 100),
+            (101, "kworker", scopekit_procfs::stat::PF_KTHREAD, 100),
             (102, "worker", 0, 200),
         ],
     );
@@ -812,9 +812,9 @@ fn cached_pid_filter_reclassifies_on_pid_reuse() {
     pid_cache_fixture(
         &proc_root,
         &[
-            (101, "kworker", crate::process::PF_KTHREAD, 100),
+            (101, "kworker", scopekit_procfs::stat::PF_KTHREAD, 100),
             (102, "worker", 0, 200),
-            (103, "kworker", crate::process::PF_KTHREAD, 300),
+            (103, "kworker", scopekit_procfs::stat::PF_KTHREAD, 300),
         ],
     );
     let mut engine = Engine::empty();
@@ -855,7 +855,7 @@ fn cached_pid_filter_reclassifies_same_jiffy_reuse_kthread_to_user() {
     pid_cache_fixture(
         &proc_root,
         &[
-            (101, "kworker", crate::process::PF_KTHREAD, 3135074),
+            (101, "kworker", scopekit_procfs::stat::PF_KTHREAD, 3135074),
             (102, "worker", 0, 200),
         ],
     );

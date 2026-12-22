@@ -5,9 +5,8 @@
 //! never overflow a conversion. (Cgroup membership is `pub(crate)`; its
 //! hostile tests live in that module's own test section.)
 
-use p11scope::timing::{
-    parse_io_bytes, parse_stat_cpu_ms, parse_statm_rss_kb, parse_status_hwm_kb,
-};
+use scopekit_procfs::stat::{parse_stat_cpu_ms, parse_statm_rss_kb};
+use scopekit_procfs::status::{parse_io_bytes, parse_status_hwm_kb};
 
 /// Fixed seed for the mutation loops below; recorded so a failure reproduces.
 const STAT_SEED: u64 = 0xC2E1_F00D_0000_0004;

@@ -18,8 +18,8 @@ pub(crate) fn kernel_thread_exclusions_with(
         }
         let stat = read_stat(*pid);
         let is_kthread = stat.is_ok_and(|text| {
-            process::stat_flags_from_stat_text(&text)
-                .is_some_and(|flags| flags & process::PF_KTHREAD != 0)
+            scopekit_procfs::stat::stat_flags_from_stat_text(&text)
+                .is_some_and(|flags| flags & scopekit_procfs::stat::PF_KTHREAD != 0)
         });
         if is_kthread {
             excluded.insert(*pid);
@@ -50,8 +50,8 @@ pub(crate) fn user_process_pids(pids: &[u32], proc_root: &Path) -> Vec<u32> {
 /// unseen pid's stat to admit zero when full.
 pub(crate) fn pid_is_user_process(proc_root: &Path, pid: u32) -> bool {
     !std::fs::read_to_string(proc_root.join(pid.to_string()).join("stat")).is_ok_and(|text| {
-        process::stat_flags_from_stat_text(&text)
-            .is_some_and(|flags| flags & process::PF_KTHREAD != 0)
+        scopekit_procfs::stat::stat_flags_from_stat_text(&text)
+            .is_some_and(|flags| flags & scopekit_procfs::stat::PF_KTHREAD != 0)
     })
 }
 
@@ -93,7 +93,7 @@ pub(crate) fn newcomer_arrival_possible(
     let mut fields = stat[end + 1..].split_whitespace();
     if !fields
         .next()
-        .is_some_and(crate::process::stat_state_is_dead)
+        .is_some_and(scopekit_procfs::stat::stat_state_is_dead)
     {
         return true;
     }

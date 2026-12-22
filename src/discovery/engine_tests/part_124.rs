@@ -12,11 +12,11 @@ fn pid_is_kernel_thread_needs_the_flag_and_empty_maps() {
     let dir = tempfile::tempdir().unwrap();
     let proc_root = dir.path();
     for (pid, flags) in [
-        (10u32, crate::process::PF_KTHREAD),
+        (10u32, scopekit_procfs::stat::PF_KTHREAD),
         (11, 0u32),
-        (12, crate::process::PF_KTHREAD),
-        (13, crate::process::PF_KTHREAD),
-        (14, crate::process::PF_KTHREAD),
+        (12, scopekit_procfs::stat::PF_KTHREAD),
+        (13, scopekit_procfs::stat::PF_KTHREAD),
+        (14, scopekit_procfs::stat::PF_KTHREAD),
     ] {
         let pid_dir = proc_root.join(pid.to_string());
         std::fs::create_dir_all(&pid_dir).unwrap();
@@ -52,7 +52,7 @@ fn system_walk_proves_kworker_so_its_exit_never_gaps() {
     }
     let dir = tempfile::tempdir().unwrap();
     let proc_root = dir.path();
-    for (pid, flags) in [(4242u32, crate::process::PF_KTHREAD), (4343, 0u32)] {
+    for (pid, flags) in [(4242u32, scopekit_procfs::stat::PF_KTHREAD), (4343, 0u32)] {
         let pid_dir = proc_root.join(pid.to_string());
         std::fs::create_dir_all(&pid_dir).unwrap();
         std::fs::write(pid_dir.join("stat"), stat_line(pid, "p", flags)).unwrap();
@@ -115,7 +115,7 @@ fn system_reused_pid_after_two_absent_walks_counts() {
     std::fs::create_dir_all(&pid_dir).unwrap();
     std::fs::write(
         pid_dir.join("stat"),
-        stat_line(4242, "k", crate::process::PF_KTHREAD),
+        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
     )
     .unwrap();
     std::fs::write(pid_dir.join("maps"), "").unwrap();
@@ -145,7 +145,7 @@ fn cgroup_reused_pid_after_two_absent_walks_counts() {
     std::fs::create_dir_all(&pid_dir).unwrap();
     std::fs::write(
         pid_dir.join("stat"),
-        stat_line(4242, "k", crate::process::PF_KTHREAD),
+        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
     )
     .unwrap();
     std::fs::write(pid_dir.join("maps"), "").unwrap();
@@ -177,7 +177,7 @@ fn system_delayed_kthread_exit_after_user_relisting_skips() {
     std::fs::create_dir_all(&pid_dir).unwrap();
     std::fs::write(
         pid_dir.join("stat"),
-        stat_line(4242, "k", crate::process::PF_KTHREAD),
+        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
     )
     .unwrap();
     std::fs::write(pid_dir.join("maps"), "").unwrap();
@@ -220,7 +220,7 @@ fn cgroup_delayed_kthread_exit_after_user_relisting_skips() {
     std::fs::create_dir_all(&pid_dir).unwrap();
     std::fs::write(
         pid_dir.join("stat"),
-        stat_line(4242, "k", crate::process::PF_KTHREAD),
+        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
     )
     .unwrap();
     std::fs::write(pid_dir.join("maps"), "").unwrap();
@@ -267,7 +267,7 @@ fn departed_kthreads_do_not_exhaust_future_exclusions() {
         std::fs::create_dir_all(&pid_dir).unwrap();
         std::fs::write(
             pid_dir.join("stat"),
-            stat_line(pid, "k", crate::process::PF_KTHREAD),
+            stat_line(pid, "k", scopekit_procfs::stat::PF_KTHREAD),
         )
         .unwrap();
         std::fs::write(pid_dir.join("maps"), "").unwrap();
@@ -276,7 +276,7 @@ fn departed_kthreads_do_not_exhaust_future_exclusions() {
     std::fs::create_dir_all(&fresh_dir).unwrap();
     std::fs::write(
         fresh_dir.join("stat"),
-        stat_line(4242, "k", crate::process::PF_KTHREAD),
+        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
     )
     .unwrap();
     std::fs::write(fresh_dir.join("maps"), "").unwrap();
@@ -312,7 +312,7 @@ fn system_relist_window_exit_counts_despite_history_overlap() {
     std::fs::create_dir_all(&pid_dir).unwrap();
     std::fs::write(
         pid_dir.join("stat"),
-        stat_line(4242, "k", crate::process::PF_KTHREAD),
+        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
     )
     .unwrap();
     std::fs::write(pid_dir.join("maps"), "").unwrap();
@@ -355,7 +355,7 @@ fn cgroup_relist_window_exit_counts_despite_history_overlap() {
     std::fs::create_dir_all(&pid_dir).unwrap();
     std::fs::write(
         pid_dir.join("stat"),
-        stat_line(4242, "k", crate::process::PF_KTHREAD),
+        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
     )
     .unwrap();
     std::fs::write(pid_dir.join("maps"), "").unwrap();
@@ -404,7 +404,7 @@ fn evicted_departed_kthread_exit_counts_fail_closed() {
         std::fs::create_dir_all(&pid_dir).unwrap();
         std::fs::write(
             pid_dir.join("stat"),
-            stat_line(pid, "k", crate::process::PF_KTHREAD),
+            stat_line(pid, "k", scopekit_procfs::stat::PF_KTHREAD),
         )
         .unwrap();
         std::fs::write(pid_dir.join("maps"), "").unwrap();
@@ -413,7 +413,7 @@ fn evicted_departed_kthread_exit_counts_fail_closed() {
     std::fs::create_dir_all(&fresh_dir).unwrap();
     std::fs::write(
         fresh_dir.join("stat"),
-        stat_line(4242, "k", crate::process::PF_KTHREAD),
+        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
     )
     .unwrap();
     std::fs::write(fresh_dir.join("maps"), "").unwrap();
@@ -455,7 +455,7 @@ fn review_system_unknown_departure_clock_counts() {
     std::fs::create_dir_all(&pid_dir).unwrap();
     std::fs::write(
         pid_dir.join("stat"),
-        stat_line(4242, "k", crate::process::PF_KTHREAD),
+        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
     )
     .unwrap();
     std::fs::write(pid_dir.join("maps"), "").unwrap();
@@ -487,7 +487,7 @@ fn review_cgroup_unknown_departure_clock_counts() {
     std::fs::create_dir_all(&pid_dir).unwrap();
     std::fs::write(
         pid_dir.join("stat"),
-        stat_line(4242, "k", crate::process::PF_KTHREAD),
+        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
     )
     .unwrap();
     std::fs::write(pid_dir.join("maps"), "").unwrap();
@@ -523,7 +523,7 @@ fn review_system_unknown_lower_bound_counts() {
     std::fs::create_dir_all(&pid_dir).unwrap();
     std::fs::write(
         pid_dir.join("stat"),
-        stat_line(4242, "k", crate::process::PF_KTHREAD),
+        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
     )
     .unwrap();
     std::fs::write(pid_dir.join("maps"), "").unwrap();
@@ -553,7 +553,7 @@ fn review_cgroup_unknown_lower_bound_counts() {
     std::fs::create_dir_all(&pid_dir).unwrap();
     std::fs::write(
         pid_dir.join("stat"),
-        stat_line(4242, "k", crate::process::PF_KTHREAD),
+        stat_line(4242, "k", scopekit_procfs::stat::PF_KTHREAD),
     )
     .unwrap();
     std::fs::write(pid_dir.join("maps"), "").unwrap();

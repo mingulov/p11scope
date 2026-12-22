@@ -5,6 +5,7 @@
 //! Reading task states, births and the clock tick.
 
 use super::*;
+use scopekit_procfs::stat::{parse_task_start, parse_task_state};
 
 /// Every task of `pid` and its `/proc` state letter. Crate-visible so the
 /// owned-run shutdown tests read tasks exactly as the coordinator does.
@@ -31,13 +32,6 @@ pub(crate) fn read_task_states(pid: u32) -> Result<BTreeMap<u32, u8>, String> {
     } else {
         Ok(states)
     }
-}
-
-pub(super) fn parse_task_state(stat: &[u8]) -> Option<u8> {
-    let close = stat.iter().rposition(|byte| *byte == b')')?;
-    (stat.get(close + 1) == Some(&b' '))
-        .then(|| stat.get(close + 2).copied())
-        .flatten()
 }
 
 /// Every task of `pid` with its state letter and kernel start time, from one
@@ -156,16 +150,6 @@ pub(super) fn hold_until_the_attach_tick_passes(
         boot = read;
     }
     Ok(())
-}
-
-pub(super) fn parse_task_start(stat: &[u8]) -> Option<u64> {
-    let close = stat.iter().rposition(|byte| *byte == b')')?;
-    let tail = stat.get(close + 1..)?;
-    let field = tail
-        .split(|byte| *byte == b' ')
-        .filter(|token| !token.is_empty())
-        .nth(19)?;
-    std::str::from_utf8(field).ok()?.parse().ok()
 }
 
 /// The kernel clock tick in nanoseconds (`sysconf(_SC_CLK_TCK)`, USER_HZ),

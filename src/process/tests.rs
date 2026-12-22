@@ -4,6 +4,10 @@
 
 use super::*;
 use crate::fixture_guard::{DieWithParent as _, RetainCoverageProfile as _};
+use scopekit_procfs::stat::{
+    read_stat_bytes, start_time_from_stat, stat_pair_from_stat, stat_state_is_dead,
+    stat_state_live_word,
+};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::os::unix::process::ExitStatusExt as _;

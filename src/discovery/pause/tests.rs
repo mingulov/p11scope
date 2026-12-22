@@ -10,6 +10,7 @@ use crate::discovery::hooks::HookAbi;
 use crate::discovery::identity::PinnedObjectId;
 use crate::discovery::loader::LoaderContextId;
 use crate::fixture_guard::DieWithParent as _;
+use scopekit_procfs::stat::{parse_task_start, parse_task_state};
 include!("tests/part_001.rs");
 include!("tests/part_002.rs");
 include!("tests/part_003.rs");

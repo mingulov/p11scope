@@ -22,7 +22,7 @@ fn fixture(tag: &str, kernel: u32, user: u32) -> (PathBuf, Vec<u32>) {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("stat"),
-            stat_line(pid, "kworker", crate::process::PF_KTHREAD),
+            stat_line(pid, "kworker", scopekit_procfs::stat::PF_KTHREAD),
         )
         .unwrap();
         pids.push(pid);

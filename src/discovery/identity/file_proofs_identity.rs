@@ -4,6 +4,7 @@
 
 use super::*;
 use scopekit_procfs::metered;
+use scopekit_procfs::mountinfo::{mount_super_options, mount_super_options_for_tmpfs_device};
 /// `ovl_statfs` reports the underlying filesystem's numbers but overrides
 /// `f_type` with the overlay's own magic, so this answers "was this file
 /// reached *through* an overlay mount", which is the question, and not "what

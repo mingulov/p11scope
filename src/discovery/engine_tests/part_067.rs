@@ -24,7 +24,7 @@ fn cached_pid_filter_reclassifies_same_jiffy_reuse_user_to_kthread() {
     std::fs::remove_dir_all(proc_root.join("101")).unwrap();
     pid_cache_fixture(
         &proc_root,
-        &[(101, "kworker", crate::process::PF_KTHREAD, 3135074)],
+        &[(101, "kworker", scopekit_procfs::stat::PF_KTHREAD, 3135074)],
     );
     set_pid_dir_mtime(
         &proc_root.join("101"),
@@ -47,7 +47,7 @@ fn cached_pid_filter_prunes_departed_pids() {
     pid_cache_fixture(
         &proc_root,
         &[
-            (101, "kworker", crate::process::PF_KTHREAD, 100),
+            (101, "kworker", scopekit_procfs::stat::PF_KTHREAD, 100),
             (102, "worker", 0, 200),
         ],
     );
@@ -80,7 +80,7 @@ fn cached_pid_filter_leaves_unreadable_pids_eligible_and_uncached() {
     assert_eq!(engine.pid_class_cache_len_for_test(), 0);
     pid_cache_fixture(
         &proc_root,
-        &[(999999, "kworker", crate::process::PF_KTHREAD, 100)],
+        &[(999999, "kworker", scopekit_procfs::stat::PF_KTHREAD, 100)],
     );
     assert_eq!(
         engine.cached_user_process_pids(&[999999u32]),
@@ -107,7 +107,7 @@ fn cached_pid_filter_reclassifies_on_inode_change_with_same_mtime() {
     pid_cache_fixture(
         &proc_root,
         &[
-            (101, "kworker", crate::process::PF_KTHREAD, 100),
+            (101, "kworker", scopekit_procfs::stat::PF_KTHREAD, 100),
             (102, "worker", 0, 200),
         ],
     );
@@ -164,7 +164,7 @@ fn cached_pid_filter_reclassifies_on_mtime_change_with_same_inode() {
     pid_cache_fixture(
         &proc_root,
         &[
-            (101, "kworker", crate::process::PF_KTHREAD, 100),
+            (101, "kworker", scopekit_procfs::stat::PF_KTHREAD, 100),
             (102, "worker", 0, 200),
         ],
     );
@@ -221,7 +221,7 @@ fn cached_pid_filter_leaves_unparsable_stats_eligible_and_uncached() {
     );
     pid_cache_fixture(
         &proc_root,
-        &[(101, "kworker", crate::process::PF_KTHREAD, 100)],
+        &[(101, "kworker", scopekit_procfs::stat::PF_KTHREAD, 100)],
     );
     assert_eq!(
         engine.cached_user_process_pids(&[101u32]),
@@ -337,10 +337,10 @@ fn kernel_thread_exclusion_needs_empty_maps_and_the_thread_flag() {
         std::env::temp_dir().join(format!("demo2-kthreads-edge-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&proc_root);
     for (pid, flags) in [
-        (10u32, crate::process::PF_KTHREAD),
+        (10u32, scopekit_procfs::stat::PF_KTHREAD),
         (11, 0x0040_0000u32),
-        (12, crate::process::PF_KTHREAD),
-        (13, crate::process::PF_KTHREAD),
+        (12, scopekit_procfs::stat::PF_KTHREAD),
+        (13, scopekit_procfs::stat::PF_KTHREAD),
     ] {
         let dir = proc_root.join(pid.to_string());
         std::fs::create_dir_all(&dir).unwrap();
@@ -384,10 +384,10 @@ fn select_excluding_kernel_threads_counts_absences_on_the_budget() {
         std::env::temp_dir().join(format!("demo2-select-nokthreads-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&proc_root);
     for (pid, flags) in [
-        (10u32, crate::process::PF_KTHREAD),
+        (10u32, scopekit_procfs::stat::PF_KTHREAD),
         (11, 0x0040_0000u32),
-        (12, crate::process::PF_KTHREAD),
-        (13, crate::process::PF_KTHREAD),
+        (12, scopekit_procfs::stat::PF_KTHREAD),
+        (13, scopekit_procfs::stat::PF_KTHREAD),
     ] {
         let dir = proc_root.join(pid.to_string());
         std::fs::create_dir_all(&dir).unwrap();

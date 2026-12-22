@@ -7,6 +7,7 @@ use scopekit_heldfile::{
     NamespaceId, RootedOpenError, fallback_allowed, open_host_regular, pin_rooted_regular,
     reopen_pinned_regular,
 };
+use scopekit_procfs::stat::{start_time_from_stat, stat_flags_from_stat_text};
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};

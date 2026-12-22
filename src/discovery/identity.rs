@@ -55,7 +55,7 @@ mod scanned_bind_modules;
 
 pub(crate) use self::file_proofs_identity::*;
 pub use self::file_proofs_keys::*;
-pub(crate) use self::file_proofs_mounts::*;
+use self::file_proofs_mounts::*;
 pub use self::file_proofs_open::*;
 pub use self::manifest_pin::*;
 pub use self::manifest_pin_read::*;

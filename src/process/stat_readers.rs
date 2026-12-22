@@ -3,6 +3,10 @@
 //! split-from: src/process.rs
 
 use super::*;
+use scopekit_procfs::stat::{
+    PF_KTHREAD, read_stat_bytes, start_time_from_stat, stat_flags_from_stat_text,
+    stat_pair_from_stat, stat_state_is_dead, stat_state_live_word,
+};
 
 /// The whole `/proc/<pid>/stat` in (almost always) one `read`:
 /// `read_to_string` grows from 32 bytes, so it issues ~5 tiny reads per
@@ -13,36 +17,6 @@ use super::*;
 pub(super) fn read_proc_stat(pid: u32) -> io::Result<String> {
     let file = std::fs::File::open(format!("/proc/{pid}/stat"))?;
     read_stat_bytes(file)
-}
-
-/// The read loop behind [`read_proc_stat`], over any reader so the
-/// interrupted-read retry is unit-testable without `/proc`.
-pub(super) fn read_stat_bytes<R: io::Read>(mut file: R) -> io::Result<String> {
-    const STAT_BUF_BYTES: usize = 4096;
-    let mut buf = [0u8; STAT_BUF_BYTES];
-    let mut len = 0;
-    loop {
-        // `read_to_string` retries an interrupted read; so does this.
-        let n = match file.read(&mut buf[len..]) {
-            Ok(n) => n,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        };
-        if n == 0 {
-            break;
-        }
-        len += n;
-        if len == buf.len() {
-            // Absurdly large (never observed; comm caps the size):
-            // finish with `read_to_string` semantics.
-            let mut all = buf.to_vec();
-            file.read_to_end(&mut all)?;
-            return String::from_utf8(all)
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "stat utf8"));
-        }
-    }
-    String::from_utf8(buf[..len].to_vec())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "stat utf8"))
 }
 
 /// True when `pid` names a zombie: the generation exited but its parent
@@ -75,13 +49,6 @@ pub(crate) fn process_is_kthread(pid: u32) -> bool {
         .is_some_and(|flags| flags & PF_KTHREAD != 0)
 }
 
-/// True when a `/proc/<pid>/stat` state word proves the generation dead:
-/// zombie (`Z`) or dead (`X`, `x`). A live, sleeping, stopped, or parked
-/// task never carries these words, so the verdict is reuse-safe.
-pub(crate) fn stat_state_is_dead(state: &str) -> bool {
-    state == "Z" || state == "X" || state == "x"
-}
-
 /// True when a `/proc/<pid>/stat` read affirmatively shows a live
 /// leader: the read succeeds, the line frames past `comm`, and the
 /// state word is a single letter that is not a dead word. A denied or
@@ -94,24 +61,6 @@ pub(crate) fn leader_stat_live(pid: u32) -> bool {
         return false;
     };
     stat_state_live_word(&stat)
-}
-
-/// Whether a stat line's state word shows a live task: framed past the
-/// LAST `)` with a single ASCII-letter state that is not dead. Split
-/// from the read so malformed framings are unit-testable without
-/// `/proc`. A garbage word (multi-letter, digits, symbols) is unknown,
-/// never live; an unfamiliar single letter reads live (a scheduled
-/// entity), while the dead words stay refused.
-pub(super) fn stat_state_live_word(stat: &str) -> bool {
-    let Some(end) = stat.rfind(')') else {
-        return false;
-    };
-    let Some(state) = stat[end + 1..].split_whitespace().next() else {
-        return false;
-    };
-    state.len() == 1
-        && state.bytes().all(|byte| byte.is_ascii_alphabetic())
-        && !stat_state_is_dead(state)
 }
 
 /// Whether the generation `(pid, start_time)` has ended for good: no
@@ -196,35 +145,6 @@ pub(crate) fn process_start_time(pid: u32) -> io::Result<u64> {
     start_time_from_stat(&stat)
 }
 
-/// `(start_time, ppid)` from one `/proc/<pid>/stat` line in a single
-/// pass: one `rfind(')')` past comm, one field walk keeping ppid (field
-/// 4) on the way to starttime (field 22). Each field parses
-/// independently — a malformed ppid keeps the good start_time (and vice
-/// versa) instead of collapsing the pair. The comm field is skipped,
-/// never retained.
-pub(crate) fn stat_pair_from_stat(stat: &str) -> (Option<u64>, Option<u32>) {
-    let Some(end) = stat.rfind(')') else {
-        return (None, None);
-    };
-    let mut ppid = None;
-    let mut start_time = None;
-    for (index, field) in stat[end + 1..].split_whitespace().enumerate() {
-        if index == 1 {
-            ppid = field.parse::<u32>().ok();
-        } else if index == 19 {
-            start_time = field.parse::<u64>().ok();
-            break;
-        }
-    }
-    (start_time, ppid)
-}
-
-pub(crate) fn start_time_from_stat(stat: &str) -> io::Result<u64> {
-    stat_pair_from_stat(stat)
-        .0
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "stat starttime"))
-}
-
 /// `(start_time, ppid)` from ONE `/proc/<pid>/stat` read: the generation
 /// and its parent share the line, so pid reuse between two reads cannot
 /// mix them. Each field is `None` independently when the line is
@@ -235,20 +155,4 @@ pub(crate) fn process_stat_pair(pid: u32) -> (Option<u64>, Option<u32>) {
         return (None, None);
     };
     stat_pair_from_stat(&stat)
-}
-
-/// `PF_KTHREAD` (`include/linux/sched.h`): set in `/proc/<pid>/stat` field 9
-/// (flags) only for kernel threads, which have no user address space.
-pub(crate) const PF_KTHREAD: u32 = 0x0020_0000;
-
-/// Flags word (field 9) of a `/proc/<pid>/stat` line, parsed after the LAST
-/// `)` of the comm field (comm may contain spaces and `)`). `None` on any
-/// malformed input — callers fail closed.
-pub(crate) fn stat_flags_from_stat_text(stat: &str) -> Option<u32> {
-    let end = stat.rfind(')')?;
-    stat[end + 1..]
-        .split_whitespace()
-        .nth(6)?
-        .parse::<u32>()
-        .ok()
 }

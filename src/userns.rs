@@ -20,6 +20,7 @@
 //! unproven (the old diagnostics stand, never the userns cause).
 
 use scopekit_hostenv::userns::{UserNsLinkOutcome, classify_outcome, read_own_userns_link};
+use scopekit_procfs::ns::parse_user_ns_link;
 use std::sync::OnceLock;
 
 pub use scopekit_hostenv::userns::{INIT_USER_NS_INODE, ObserverUserNs};
@@ -62,15 +63,6 @@ pub fn classify(link: std::io::Result<String>) -> ObserverUserNs {
             })
         }
     }
-}
-
-/// `user:[4026531837]` → `4026531837`; any other shape → `None`.
-pub fn parse_user_ns_link(link: &str) -> Option<u64> {
-    let digits = link.strip_prefix("user:[")?.strip_suffix(']')?;
-    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse().ok()
 }
 
 /// This observer's user namespace. A task's own user namespace never

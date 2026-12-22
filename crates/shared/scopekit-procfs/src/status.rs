@@ -31,7 +31,7 @@ pub fn status_tgid(status: &str) -> Result<u32, ParseError> {
 
 /// The raw `NSpid:` field of a `/proc/<pid>/status` text, or `None`
 /// when the line is missing.
-fn nspid_field(status: &str) -> Option<&str> {
+pub fn nspid_field(status: &str) -> Option<&str> {
     status.lines().find_map(|line| line.strip_prefix("NSpid:"))
 }
 

@@ -21,6 +21,14 @@ pub fn parse_ns_link(link: &str) -> Option<(&str, u64)> {
     Some((kind, digits.parse().ok()?))
 }
 
+/// Parse a `user:` namespace link target into its inode.
+pub fn parse_user_ns_link(link: &str) -> Option<u64> {
+    match parse_ns_link(link) {
+        Some(("user", ino)) => Some(ino),
+        _ => None,
+    }
+}
+
 /// Parse a `pid:` namespace link target into its inode (the exact
 /// `parse_pid_ns_link` shape).
 pub fn parse_pid_ns_link(link: &str) -> Option<u64> {
@@ -45,6 +53,14 @@ mod tests {
         assert_eq!(parse_ns_link(""), None);
         // A stat-resolved path is never a namespace inode.
         assert_eq!(parse_ns_link("/proc/1/ns/pid"), None);
+    }
+
+    #[test]
+    fn user_shape_takes_only_user_links() {
+        assert_eq!(parse_user_ns_link("user:[4026531837]"), Some(4026531837));
+        assert_eq!(parse_user_ns_link("pid:[4026531837]"), None);
+        assert_eq!(parse_user_ns_link("user:[]"), None);
+        assert_eq!(parse_user_ns_link(""), None);
     }
 
     #[test]

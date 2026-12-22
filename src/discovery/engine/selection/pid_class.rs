@@ -78,8 +78,9 @@ impl Engine {
             dir.push("stat");
             match std::fs::read_to_string(&dir) {
                 Ok(text) => {
-                    let flags = process::stat_flags_from_stat_text(&text);
-                    let is_user = !flags.is_some_and(|flags| flags & process::PF_KTHREAD != 0);
+                    let flags = scopekit_procfs::stat::stat_flags_from_stat_text(&text);
+                    let is_user =
+                        !flags.is_some_and(|flags| flags & scopekit_procfs::stat::PF_KTHREAD != 0);
                     // Cache only parsed classes: an unparsable stat
                     // stays eligible but uncached, like an unreadable
                     // one, and is re-read on the next refresh.

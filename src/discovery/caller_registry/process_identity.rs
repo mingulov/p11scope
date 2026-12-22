@@ -364,7 +364,7 @@ pub(crate) fn capture_launcher_chain<Source: ProcessSource>(
     let caller_nspid = source.status_nspid(caller_pid);
     if caller_nspid
         .as_deref()
-        .is_some_and(crate::pidns::nspid_is_container_init)
+        .is_some_and(scopekit_procfs::status::nspid_is_container_init)
     {
         return init_parent();
     }
@@ -421,7 +421,7 @@ pub(crate) fn capture_launcher_chain<Source: ProcessSource>(
         if is_user_manager
             || parent_nspid
                 .as_deref()
-                .is_some_and(crate::pidns::nspid_is_container_init)
+                .is_some_and(scopekit_procfs::status::nspid_is_container_init)
             || crosses_namespace
         {
             if ancestors.is_empty() {
@@ -527,7 +527,7 @@ impl ProcessSource for OsProcessSource {
     fn status_nspid(&self, pid: u32) -> Option<Vec<u32>> {
         std::fs::read_to_string(format!("/proc/{pid}/status"))
             .ok()
-            .and_then(|status| crate::pidns::parse_nspid(&status))
+            .and_then(|status| scopekit_procfs::status::parse_nspid(&status))
     }
 
     fn is_kthread(&self, pid: u32) -> bool {

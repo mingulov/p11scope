@@ -3,6 +3,7 @@
 //! Cold, bounded adjudication of a leader-exit hook under original custody.
 
 use super::*;
+use scopekit_procfs::stat::{start_time_from_stat, stat_flags_from_stat_text};
 use std::io::Read;
 use std::time::{Duration, Instant};
 

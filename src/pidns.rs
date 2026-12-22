@@ -23,6 +23,8 @@
 use std::sync::OnceLock;
 
 use anyhow::Result;
+use scopekit_procfs::ns::parse_pid_ns_link;
+use scopekit_procfs::status::nspid_field;
 use serde::Serialize;
 
 /// `PROC_PID_INIT_INO`: the nsfs inode of the initial PID namespace.
@@ -77,15 +79,6 @@ pub fn classify(link: std::io::Result<String>) -> ObserverPidNs {
             crate::render::escape_controls(&link)
         )),
     }
-}
-
-/// `pid:[4026531836]` → `4026531836`; any other shape → `None`.
-fn parse_pid_ns_link(link: &str) -> Option<u64> {
-    let digits = link.strip_prefix("pid:[")?.strip_suffix(']')?;
-    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse().ok()
 }
 
 /// Reads this process's PID namespace link. `/proc/self` always names the
@@ -170,32 +163,6 @@ pub fn classify_proc_view(
         ));
     }
     ProcView::Own
-}
-
-/// The raw `NSpid:` field of a `/proc/<pid>/status` text, or `None`
-/// when the line is missing. The single `NSpid` line finder: the
-/// proc-view check and the pid parser share it.
-fn nspid_field(status: &str) -> Option<&str> {
-    status.lines().find_map(|line| line.strip_prefix("NSpid:"))
-}
-
-/// Parsed `NSpid` values (outermost first) of a
-/// `/proc/<pid>/status` text, or `None` when the line is missing, empty
-/// or unparsable (kernels before 4.1 have no `NSpid`).
-pub(crate) fn parse_nspid(status: &str) -> Option<Vec<u32>> {
-    let values: Vec<u32> = nspid_field(status)?
-        .split_whitespace()
-        .map(str::parse)
-        .collect::<Result<_, _>>()
-        .ok()?;
-    (!values.is_empty()).then_some(values)
-}
-
-/// True when parsed `NSpid` values name a container init: more than one
-/// level with an innermost 1, while the outermost is not 1 (the
-/// observer's own pid 1 is caught by number, never here).
-pub(crate) fn nspid_is_container_init(nspid: &[u32]) -> bool {
-    nspid.len() > 1 && nspid.last() == Some(&1) && nspid.first() != Some(&1)
 }
 
 /// The view of the procfs mounted at `proc_root` (normally `/proc`).

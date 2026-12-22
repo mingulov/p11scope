@@ -3,6 +3,7 @@
 //! split-from: src/pidns.rs
 
 use super::*;
+use scopekit_procfs::status::{nspid_is_container_init, parse_nspid};
 
 fn with(observer: ObserverPidNs) -> PidNumbering {
     PidNumbering {

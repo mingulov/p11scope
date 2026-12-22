@@ -35,11 +35,7 @@ pub const READ_CHUNK_BYTES: usize = 1024 * 1024;
 /// of growing a `Vec` without bound.
 pub const MAX_RETAINED_OBJECT_BYTES: u64 = 1024 * 1024 * 1024;
 
-/// Bound on consecutive interrupted reads without progress: 100,
-/// the same value as the in-tree `MAX_CONSECUTIVE_INTERRUPTED_READS`.
-/// The count resets on every successful read; past the bound the
-/// read fails instead of spinning.
-pub const MAX_CONSECUTIVE_INTERRUPTED_READS: u32 = 100;
+pub use scopekit_procfs::maps_read::MAX_CONSECUTIVE_INTERRUPTED_READS;
 
 /// Where a [`read_object_bytes`]/[`read_object_bytes_with`] refusal
 /// happened. No production caller decides on these reasons as text; the

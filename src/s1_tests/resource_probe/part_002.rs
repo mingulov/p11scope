@@ -138,7 +138,7 @@ fn native_semantic_resource_final_types_pinned() {
     // +16 (length-stash loss publication): the inline
     // `semantic_capture` summary carries the two additive length-stash
     // counters (two u64; the summary grows 48 -> 64).
-    pin!(crate::inventory_semantics::SemanticCaptureSummary, 64);
+    pin!(crate::inventory_semantics::SemanticCaptureSummary, 80);
     // Task 7 provider/token/mechanism projection: two row Vecs
     // (tokens, mechanisms) plus the ten u64 section gaps
     // (2 x 24 + 10 x 8 = 128 B, niche-filled inline).
@@ -193,7 +193,7 @@ fn native_semantic_resource_final_types_pinned() {
     // oldest-five Vec the concise callers line renders from (1 x 24 B).
     pin!(
         crate::inventory_present::Presentation,
-        1400 + size_of::<crate::inventory_present::PresentationRenderIndex>()
+        1416 + size_of::<crate::inventory_present::PresentationRenderIndex>()
             + 6 * size_of::<Vec<u8>>()
             + 2 * size_of::<u64>()
             // +8 (folded-key memory overflow publication): one more

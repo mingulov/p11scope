@@ -1120,9 +1120,11 @@
     "retirement": "unsettled",
     "semantic_capture": {
       "admitted_endpoints": 0,
+      "continued_across_misses": 0,
       "continuity_cuts": 0,
       "events_lost": 0,
       "final_drain": true,
+      "hook_misses": 0,
       "length_insert_failures": 0,
       "length_stash_mismatches": 0,
       "refused_endpoints": 0,

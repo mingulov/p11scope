@@ -540,6 +540,7 @@ discovery::engine::pressure_native_tests::pressure_live_ticket_spend_control_ref
 discovery::engine::pressure_native_tests::busy_host_load_during_closed_additions_is_hooked_later
 discovery::engine::pressure_native_tests::busy_host_exits_past_the_ledger_bound_leave_no_gap
 discovery::engine::pressure_native_tests::busy_host_storm_of_unrelated_processes_leaves_no_gap
+discovery::engine::pressure_native_tests::busy_host_provider_process_that_dies_mid_scan_is_never_silent
 # life-1 (OD34 cell 3.6, loader half): 257 genuine provider loads in an
 # owned cgroup overflow the 256 view slots, so the 257th strands at the
 # view gate (views gate loader arms one to one and the loader refusal

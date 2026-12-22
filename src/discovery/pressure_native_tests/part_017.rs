@@ -255,6 +255,61 @@ fn mid_flight_rows(engine: &Engine) -> Vec<&Skipped> {
         .collect()
 }
 
+/// Four lanes that each start short-lived processes one after another, some of
+/// them ended early, so that exits land on different steps.
+const STORM_SH: &str = r#"
+round=$1
+while [ ! -e "$2" ]; do
+    round=$((round + 1))
+    /bin/sh -c 'exec sleep 0.0$0' $((round % 10)) &
+    sleep 0.0$((round % 4))
+    kill $! 2>/dev/null
+    wait $!
+done
+echo $((round - $1))
+"#;
+
+/// The lanes run outside this process: a fork holds every allocator lock of
+/// its process while it copies the memory map, so lanes in the test's own
+/// threads would stop the engine and not only load the machine.
+struct Storm {
+    stop: PathBuf,
+    lanes: Vec<std::process::Child>,
+}
+
+impl Storm {
+    fn start(dir: &Path) -> Self {
+        let stop = dir.join("storm-stop");
+        let lanes = (0..4)
+            .map(|lane| {
+                Command::new("/bin/sh")
+                    .args(["-c", STORM_SH, "storm", &lane.to_string()])
+                    .arg(&stop)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .die_with_parent()
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        Self { stop, lanes }
+    }
+
+    /// Ends the lanes; how many processes they started and reaped, besides the
+    /// `sleep` between two of them.
+    fn stop(self) -> u64 {
+        std::fs::write(&self.stop, b"").unwrap();
+        self.lanes
+            .into_iter()
+            .map(|lane| {
+                let output = lane.wait_with_output().unwrap();
+                String::from_utf8(output.stdout).unwrap().trim().parse::<u64>().unwrap()
+            })
+            .sum()
+    }
+}
+
 /// Short-lived processes that never load a provider end at every step of
 /// discovery on a busy machine. None of them is a gap, and a provider loaded
 /// by a program that stays is still found and hooked.
@@ -265,69 +320,47 @@ fn busy_host_storm_of_unrelated_processes_leaves_no_gap() {
     assert_privileged_lane(WHAT);
     let fixtures = FixtureBuild::compile_all(WHAT);
     let (mut engine, mut session) = start_live_system_capture(vec![fixtures.early.clone(), fixtures.late.clone()], WHAT);
-    let stop = std::sync::atomic::AtomicBool::new(false);
-    std::thread::scope(|scope| {
-        for lane in 0..4u64 {
-            let stop = &stop;
-            scope.spawn(move || {
-                // Different lifetimes, so exits land on different steps.
-                let mut round = lane;
-                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
-                    round += 1;
-                    let mut child = Command::new("/bin/sh")
-                        .args(["-c", "exec sleep 0.0$0"])
-                        .arg((round % 10).to_string())
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .die_with_parent()
-                        .spawn()
-                        .unwrap();
-                    std::thread::sleep(Duration::from_millis(round % 40));
-                    let _ = child.kill();
-                    child.wait().unwrap();
-                }
-            });
+    let storm = Storm::start(fixtures.dir.path());
+    let program = LateLoader::spawn(&fixtures, WHAT);
+    let started = Instant::now();
+    let mut ticks = 0;
+    let (mut armed, mut hooked) = (None, None);
+    // The storm goes on for a while after the provider is hooked, and past
+    // the bound of the exit ledgers.
+    while started.elapsed() < Duration::from_secs(180)
+        && (engine.pid_descendant_gaps() <= MAX_SCAN_PIDS as u64 + 128
+            || hooked
+                .is_none_or(|at: Duration| started.elapsed() < at + Duration::from_secs(20)))
+    {
+        live_tick(&mut engine, &mut session, WHAT);
+        ticks += 1;
+        if armed.is_none() && program.hooked_view(&engine).is_some() {
+            armed = Some(started.elapsed());
+            program.load(WHAT);
         }
-        let program = LateLoader::spawn(&fixtures, WHAT);
-        let started = Instant::now();
-        let mut ticks = 0;
-        let (mut armed, mut hooked) = (None, None);
-        // The storm goes on for a while after the provider is hooked, and past
-        // the bound of the exit ledgers.
-        while started.elapsed() < Duration::from_secs(180)
-            && (engine.pid_descendant_gaps() <= MAX_SCAN_PIDS as u64 + 128
-                || hooked
-                    .is_none_or(|at: Duration| started.elapsed() < at + Duration::from_secs(20)))
-        {
-            live_tick(&mut engine, &mut session, WHAT);
-            ticks += 1;
-            if armed.is_none() && program.hooked_view(&engine).is_some() {
-                armed = Some(started.elapsed());
-                program.load(WHAT);
-            }
-            let (planned, attached) = late_hooks(&engine, &session);
-            if hooked.is_none() && planned > 0 && planned == attached {
-                hooked = Some(started.elapsed());
-                program.call(WHAT);
-            }
-            std::thread::sleep(Duration::from_millis(10));
+        let (planned, attached) = late_hooks(&engine, &session);
+        if hooked.is_none() && planned > 0 && planned == attached {
+            hooked = Some(started.elapsed());
+            program.call(WHAT);
         }
-        stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        println!(
-            "{WHAT}: loader hooked after {armed:?}, provider after {hooked:?}, {ticks} ticks, \
-             {} views, {} processes ended unseen; engine time {}",
-            engine.view_table.views.len(),
-            engine.pid_descendant_gaps(),
-            engine.stage_timings.ops_line(),
-        );
-        assert!(hooked.is_some(), "{WHAT}: the provider was never hooked");
-        assert!(
-            engine.pid_descendant_gaps() > MAX_SCAN_PIDS as u64,
-            "{WHAT}: too few processes for the exit ledgers' bound"
-        );
-        program.end();
-    });
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let stormed = storm.stop();
+    let took = started.elapsed();
+    println!("{WHAT}: {stormed} processes started and ended in {took:?}");
+    println!(
+        "{WHAT}: loader hooked after {armed:?}, provider after {hooked:?}, {ticks} ticks, \
+         {} views, {} processes ended unseen; engine time {}",
+        engine.view_table.views.len(),
+        engine.pid_descendant_gaps(),
+        engine.stage_timings.ops_line(),
+    );
+    assert!(hooked.is_some(), "{WHAT}: the provider was never hooked");
+    assert!(
+        engine.pid_descendant_gaps() > MAX_SCAN_PIDS as u64,
+        "{WHAT}: too few processes for the exit ledgers' bound"
+    );
+    program.end();
     println!("{WHAT}: {} deep scans", engine.turnover.deep_scans);
     // The end of a capture withdraws what later passes settled.
     engine.withdraw_completed_quantum_deferrals();
@@ -347,4 +380,62 @@ fn busy_host_storm_of_unrelated_processes_leaves_no_gap() {
         .filter(|skip| skip.reason.contains("ledger overflowed"))
         .collect();
     assert!(overflowed.is_empty(), "{WHAT}: {overflowed:?}");
+}
+
+/// A process that loads a provider, calls it and dies at some step of
+/// discovery is never silent: it is counted as unseen, or a row names the
+/// loss. On a busy host another process can raise the count too, so the test
+/// can miss a silent loss but never invent one.
+#[test]
+#[ignore = "privileged: live BPF system capture; run as root with --ignored --test-threads=1 under the privileged lane"]
+fn busy_host_provider_process_that_dies_mid_scan_is_never_silent() {
+    const WHAT: &str = "exec-provider-dies";
+    const ROUNDS: u64 = 16;
+    assert_privileged_lane(WHAT);
+    let mut fixtures = FixtureBuild::compile_all(WHAT);
+    // A provider of its own for each round: hooks are per file.
+    let providers: Vec<PathBuf> = (0..ROUNDS)
+        .map(|round| {
+            let copy = fixtures.dir.path().join(format!("provider-{round}.so"));
+            std::fs::copy(&fixtures.early, &copy).unwrap();
+            copy
+        })
+        .collect();
+    let (mut engine, mut session) = start_live_system_capture(providers.clone(), WHAT);
+    let (mut hooked_rounds, mut counted_rounds) = (0, 0);
+    for (round, provider) in providers.iter().enumerate() {
+        let gaps = engine.pid_descendant_gaps();
+        fixtures.late = provider.clone();
+        // Both files exist before the start: it loads and calls at once.
+        for step in ["load", "call"] {
+            std::fs::write(fixtures.dir.path().join(step), b"").unwrap();
+        }
+        let program = LateLoader::spawn(&fixtures, WHAT);
+        let lifetime = Duration::from_millis(round as u64 * 12);
+        let ender = std::thread::spawn(move || {
+            wait_for_line(&program.child, "CALLED", WHAT);
+            std::thread::sleep(lifetime);
+            program.end();
+        });
+        let mut hooked = false;
+        let mut after_end = 0;
+        while after_end < 3 {
+            after_end += u32::from(ender.is_finished());
+            live_tick(&mut engine, &mut session, WHAT);
+            hooked |= engine.plan().slots.iter().any(|slot| {
+                Path::new(&slot.object_path) == provider.as_path()
+                    && session.has_slot_link(slot.index)
+            });
+        }
+        ender.join().unwrap();
+        let counted = engine.pid_descendant_gaps() > gaps;
+        hooked_rounds += u32::from(hooked);
+        counted_rounds += u32::from(counted);
+        // The first calls come before any hook, so hooks alone are no answer.
+        assert!(
+            counted || !mid_flight_rows(&engine).is_empty(),
+            "{WHAT}: round {round} left no trace (hooked: {hooked})"
+        );
+    }
+    println!("{WHAT}: {ROUNDS} rounds, {hooked_rounds} hooked, {counted_rounds} counted");
 }

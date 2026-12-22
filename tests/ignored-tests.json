@@ -1226,6 +1226,12 @@
     },
     {
       "file": "src/discovery/pressure_native_tests.rs",
+      "path": "discovery::engine::pressure_native_tests::busy_host_provider_process_that_dies_mid_scan_is_never_silent",
+      "reason": "privileged: live BPF system capture; run as root with --ignored --test-threads=1 under the privileged lane",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/discovery/pressure_native_tests.rs",
       "path": "discovery::engine::pressure_native_tests::busy_host_storm_of_unrelated_processes_leaves_no_gap",
       "reason": "privileged: live BPF system capture; run as root with --ignored --test-threads=1 under the privileged lane",
       "cell": "privileged"

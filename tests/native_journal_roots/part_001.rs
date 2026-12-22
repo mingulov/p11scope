@@ -581,11 +581,11 @@ bump_produced(PRODUCED_EVENTS);
         normalized(&code_only(text)) == normalized(EXPECTED)
     }
     assert!(
-        ordinary_return_contract(SOURCE),
+        ordinary_return_contract(source),
         "ordinary_return must stamp the cookie-derived function on the 648 path; its whole body must match the exact pin"
     );
-    let text = function_body(SOURCE, SIGNATURE).unwrap();
-    let text_start = text.as_ptr() as usize - SOURCE.as_ptr() as usize;
+    let text = function_body(source, SIGNATURE).unwrap();
+    let text_start = text.as_ptr() as usize - source.as_ptr() as usize;
     for marker in [
         "let descriptor = cookie_descriptor(cookie_of(&ctx));",
         "core::ptr::addr_of_mut!((*raw).event.target_function).write(descriptor - 1)",
@@ -594,7 +594,7 @@ bump_produced(PRODUCED_EVENTS);
         let mut occurrences = 0;
         while let Some(rel) = text[search_from..].find(marker) {
             let at = text_start + search_from + rel;
-            let mut mutant = SOURCE.to_string();
+            let mut mutant = source.to_string();
             mutant.replace_range(at..at + marker.len(), "REMOVED");
             assert!(
                 !ordinary_return_contract(&mutant),
@@ -614,7 +614,7 @@ bump_produced(PRODUCED_EVENTS);
         "let descriptor = cookie_descriptor(cookie_of(&ctx)).wrapping_add(1);",
         "let descriptor = (cookie_of(&ctx) >> 40) as u32;",
     ] {
-        let mut mutant = SOURCE.to_string();
+        let mut mutant = source.to_string();
         mutant.replace_range(at..at + derivation.len(), mutant_line);
         assert!(
             !ordinary_return_contract(&mutant),

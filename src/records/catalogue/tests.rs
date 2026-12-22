@@ -38,12 +38,12 @@ fn row_by_id(id: &str) -> CatalogueRow {
         .unwrap_or_else(|| panic!("no catalogue row {id:?}"))
 }
 
-/// The id set is exact: 119 rows, unique, stable order, well-formed
+/// The id set is exact: 120 rows, unique, stable order, well-formed
 /// families. A renamed or dropped id fails here and in the JSON.
 #[test]
 fn catalogue_id_set_is_exact() {
     let rows = catalogue();
-    assert_eq!(rows.len(), 119);
+    assert_eq!(rows.len(), 120);
     let ids: Vec<&str> = rows.iter().map(|row| row.id).collect();
     let unique: BTreeSet<&str> = ids.iter().copied().collect();
     assert_eq!(unique.len(), ids.len(), "duplicate ids");

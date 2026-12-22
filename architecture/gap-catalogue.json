@@ -153,6 +153,12 @@
       "template": "the release after a failed pause arm could not be proven; the owned child may have waited stopped"
     },
     {
+      "id": "skip.pause.stop_doubt",
+      "kind": "skip",
+      "subject_class": "owned_pause",
+      "template": "the owned pause was withdrawn without proof that no hook had used it; the owned child may have been stopped and was resumed"
+    },
+    {
       "id": "skip.member_stop_unavailable",
       "kind": "skip",
       "subject_class": "run_stop",

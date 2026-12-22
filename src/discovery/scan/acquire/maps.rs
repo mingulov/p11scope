@@ -134,8 +134,7 @@ pub(crate) fn index_maps_or_refuse<'a>(
     budget: &mut CaptureWorkBudget,
 ) -> Result<MapIndex<'a>, String> {
     budget.spend(maps.len() as u64).map_err(String::from)?;
-    MapIndex::new(maps)
-        .map_err(|_| "reversed or overlapping /proc/<pid>/maps intervals".to_string())
+    MapIndex::new(maps).map_err(|_| scopekit_procfs::maps_read::TORN_MAPS_REASON.to_string())
 }
 
 // Scan I/O seam: production and mutation tests share the entire acquisition

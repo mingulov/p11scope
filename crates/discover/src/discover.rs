@@ -13,7 +13,7 @@ use scopekit_identity::file::probe::{
     KernelSelfMappingProbe, SelfMappingProbe, opened_file_matches_maps, self_mapped_fallback_key,
 };
 use scopekit_procfs::maps::{self, Device, MappedPath, ObjectKey};
-use scopekit_procfs::maps_read::read_maps_bytes;
+use scopekit_procfs::maps_read::{read_maps_bytes, read_settled_maps};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -405,15 +405,8 @@ fn discover_with_budget(
     })
 }
 
-/// Reads before giving up on a torn snapshot of this process's own maps.
-const SELF_MAPS_ATTEMPTS: usize = 4;
-
-/// One consistent snapshot of this process's own maps. The kernel serves
-/// `/proc/self/maps` over several `read` calls and drops the mmap lock
-/// between them, so another thread's `mmap` (a provider's worker, or a
-/// parallel test) can tear the snapshot. A torn snapshot fails the
-/// `MapIndex` order check and is read again, up to [`SELF_MAPS_ATTEMPTS`]
-/// times; a parse error is never retried.
+/// One settled snapshot of this process's own maps: a provider's worker or
+/// another test may map memory while it is read (see [`read_settled_maps`]).
 fn read_self_maps() -> Result<Vec<maps::MapEntry>, String> {
     read_self_maps_with(|| Ok(read_maps_bytes("/proc/self/maps")?))
 }
@@ -421,16 +414,12 @@ fn read_self_maps() -> Result<Vec<maps::MapEntry>, String> {
 fn read_self_maps_with(
     mut read: impl FnMut() -> std::io::Result<Vec<u8>>,
 ) -> Result<Vec<maps::MapEntry>, String> {
-    let mut torn = String::new();
-    for _ in 0..SELF_MAPS_ATTEMPTS {
+    let entries = read_settled_maps(|| {
         let bytes = read().map_err(|e| format!("/proc/self/maps: {e}"))?;
-        let entries = maps::parse_maps(&bytes).map_err(|error| error.to_string())?;
-        match maps::MapIndex::new(&entries) {
-            Ok(_) => return Ok(entries),
-            Err(error) => torn = format!("invalid /proc maps snapshot: {error}"),
-        }
-    }
-    Err(torn)
+        maps::parse_maps(&bytes).map_err(|error| error.to_string())
+    })?;
+    validated_map_index(&entries)?;
+    Ok(entries)
 }
 
 fn validated_map_index(entries: &[maps::MapEntry]) -> Result<maps::MapIndex<'_>, String> {

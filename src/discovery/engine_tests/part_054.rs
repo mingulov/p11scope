@@ -284,7 +284,7 @@ fn loader_collision_candidate_keeps_provider_retirement_without_loader_id() {
         )
     };
     assert_ne!(address, libc::MAP_FAILED);
-    let maps = parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
+    let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
     let mapping = maps
         .iter()
         .find(|mapping| (mapping.start..mapping.end).contains(&(address as u64)))

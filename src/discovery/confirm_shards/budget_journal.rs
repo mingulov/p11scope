@@ -82,13 +82,13 @@ impl MapsReadBudget for BudgetJournal {
     }
 }
 
-/// Declaration order closes a real maps reader before returning its slots.
-pub(super) struct LeasedReader<R> {
+/// A real maps reader never outlives its slots.
+pub(super) struct LeasedReader<'a, R> {
     pub(super) inner: R,
-    pub(super) _lease: FdLease,
+    pub(super) _lease: &'a FdLease,
 }
 
-impl<R: Read> Read for LeasedReader<R> {
+impl<R: Read> Read for LeasedReader<'_, R> {
     fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
         self.inner.read(bytes)
     }

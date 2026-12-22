@@ -120,21 +120,33 @@ pub(super) fn record<Io: ShardableIo, F: Fn() -> Io>(
                         "the exe identity could not be read".into(),
                     )
                 })?;
-                let maps = match io.open_maps(pid) {
-                    Err(error) => (Err(error.to_string()), None),
-                    Ok(maps) => {
+                // Only the last read is replayed against the budget, so each
+                // one starts from the same shadow.
+                let before_reads = shadow.shard_shadow();
+                let recorded = read_settled(
+                    || {
+                        *shadow = before_reads.shard_shadow();
                         let maps = LeasedReader {
-                            inner: maps,
-                            _lease: transient,
+                            inner: io.open_maps(pid)?,
+                            _lease: &transient,
                         };
                         let mut bufs = MapsReadBuffers::default();
-                        let (transcript, unclean) = record_read(
+                        Ok::<_, std::io::Error>(record_read(
                             maps,
                             shadow,
                             MapsReadLimits::LIVE,
                             &|| io.maps_now(),
                             &mut bufs,
-                        );
+                        ))
+                    },
+                    |(transcript, unclean)| {
+                        let result = transcript.clean_result().or(unclean.as_ref())?;
+                        result.as_deref().ok()
+                    },
+                );
+                let maps = match recorded {
+                    Err(error) => (Err(error.to_string()), None),
+                    Ok((transcript, unclean)) => {
                         // Borrow, never clone: the transcript keeps the
                         // entries for the preview; only the small range
                         // list is carried, and only for a clean read.
@@ -213,7 +225,8 @@ pub(super) fn preview<Io: ShardableIo>(
                     MapsReadLimits::LIVE,
                     &crate::attach::monotonic_ns,
                     &mut bufs,
-                ),
+                )
+                .and_then(settled_or_refused),
                 Err(error) => Err(error),
             };
             match entries {

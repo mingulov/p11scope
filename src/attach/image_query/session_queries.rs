@@ -3,6 +3,7 @@
 //! split-from: src/attach/image_query.rs
 
 use super::*;
+use scopekit_procfs::maps_read::{read_settled_maps, settled_or_refused};
 
 /// The session audit's raised verdict, forwarded exactly: a
 /// readable audit keeps its raised flag; any audit error refuses
@@ -489,11 +490,14 @@ impl<F: Fn() -> u64> AbsenceScanSource for LiveImageScan<'_, F> {
         self.watched.identity
     }
     fn entries(&mut self) -> Result<Vec<scopekit_procfs::maps::MapEntry>, ImageQueryRefusal> {
-        let bytes = self
-            .proc
-            .read_maps(self.window.deadline(), ABSENCE_MAPS_BYTES)
-            .map_err(|_| ImageQueryRefusal::Custody)?;
-        parse_absence_maps(&bytes, self.window.max_rows().min(ABSENCE_MAPS_ROWS))
+        let maps = read_settled_maps(|| {
+            let bytes = self
+                .proc
+                .read_maps(self.window.deadline(), ABSENCE_MAPS_BYTES)
+                .map_err(|_| ImageQueryRefusal::Custody)?;
+            parse_absence_maps(&bytes, self.window.max_rows().min(ABSENCE_MAPS_ROWS))
+        })?;
+        settled_or_refused(maps).map_err(|_| ImageQueryRefusal::Stream)
     }
     fn attach_generation(&mut self) -> Result<u64, ImageQueryRefusal> {
         self.budget()?;

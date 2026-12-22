@@ -3,6 +3,8 @@
 //! split-from: src/discovery/engine.rs
 
 use super::*;
+use scopekit_procfs::maps::parse_maps;
+use scopekit_procfs::maps_read::{read_maps_checked, settled_or_refused};
 
 /// One maps snapshot per swept pid (empty when unavailable).
 pub(crate) type SweepSnapshots = Vec<(u32, Vec<MapEntry>)>;
@@ -47,7 +49,8 @@ pub(crate) fn sweep_process_maps(pids: &[u32], budget: &mut CaptureWorkBudget) -
 }
 
 /// [`sweep_process_maps`] with its shard count, read bounds, opener and
-/// clock supplied (tests).
+/// clock supplied. A listing torn by its process is read again here, after
+/// the shards and charged to the pass; one that never settles is unavailable.
 pub(crate) fn sweep_process_maps_with<R, O, C>(
     pids: &[u32],
     budget: &mut CaptureWorkBudget,
@@ -73,6 +76,27 @@ where
             sweep.record(pid, result);
         },
     );
+    let mut bufs = MapsReadBuffers::default();
+    for (pid, snapshot) in &mut sweep.snapshots {
+        let MapsSnapshot::Read(maps) = snapshot else {
+            continue;
+        };
+        let mut swept = Some(std::mem::take(maps));
+        let settled = read_settled_maps(|| match swept.take() {
+            Some(maps) => Ok(maps),
+            None => {
+                let maps = open(*pid).map_err(|error| error.to_string())?;
+                read_maps_checked(maps, budget, limits, now, &mut bufs)
+                    .map_err(|error| error.to_string())?;
+                parse_maps(bufs.bytes()).map_err(|error| error.to_string())
+            }
+        })
+        .and_then(settled_or_refused);
+        *snapshot = match settled {
+            Ok(maps) => MapsSnapshot::Read(maps),
+            Err(_) => MapsSnapshot::Unavailable,
+        };
+    }
     sweep
 }
 

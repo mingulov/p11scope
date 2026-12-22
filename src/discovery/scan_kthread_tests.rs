@@ -641,3 +641,95 @@ fn scan_real_kthreadd_is_verified_absence() {
         "the real kernel thread is counted once"
     );
 }
+
+/// The listings successive opens of one maps file serve; the last repeats.
+struct ChangingMaps {
+    listings: Vec<&'static [u8]>,
+    opens: usize,
+}
+
+const SETTLED: &[u8] = b"00400000-00401000 r--p 00000000 08:01 1234 /bin/true\n\
+00401000-00402000 r-xp 00001000 08:01 1234 /bin/true\n";
+/// The second range was mapped again, longer, while the file was read.
+const TORN: &[u8] = b"00400000-00402000 r--p 00000000 08:01 1234 /bin/true\n\
+00401000-00403000 r-xp 00001000 08:01 1234 /bin/true\n";
+
+impl ScanIo for ChangingMaps {
+    type Memory = DummyMem;
+
+    fn open_maps(
+        &mut self,
+        _: &ProcessView,
+        _: &mut CaptureWorkBudget,
+    ) -> io::Result<Box<dyn Read>> {
+        let at = self.opens.min(self.listings.len() - 1);
+        self.opens += 1;
+        Ok(Box::new(Cursor::new(self.listings[at])))
+    }
+
+    fn open_mem(&mut self, _: &ProcessView, _: &mut CaptureWorkBudget) -> io::Result<DummyMem> {
+        Err(io::Error::other("no memory is read"))
+    }
+
+    fn final_generation(
+        &mut self,
+        view: &ProcessView,
+        _: &mut CaptureWorkBudget,
+    ) -> Result<(), String> {
+        view.run_while_same(|| ())
+    }
+}
+
+fn scan_changing_maps(
+    listings: Vec<&'static [u8]>,
+    mut budget: CaptureWorkBudget,
+) -> (ScanOutcome, usize) {
+    let view = self_view();
+    let hooks = HookRegistry::builtin();
+    let mut maps = ChangingMaps { listings, opens: 0 };
+    let (outcome, ..) = scan_view_with_examined(
+        &ScanRequest {
+            pid: view.pid(),
+            hints: &[],
+            hooks: &hooks,
+        },
+        &view,
+        &mut budget,
+        &mut maps,
+        false,
+    )
+    .expect("the scan answers");
+    (outcome, maps.opens)
+}
+
+#[test]
+fn a_listing_torn_once_leaves_no_gap() {
+    let (settled, plain_opens) = scan_changing_maps(vec![SETTLED], CaptureWorkBudget::default());
+    let (torn, opens) = scan_changing_maps(vec![TORN, SETTLED], CaptureWorkBudget::default());
+    assert!(torn.mapping_scan_completed(), "{torn:?}");
+    assert_eq!(torn.skipped(), settled.skipped());
+    assert_eq!(opens, plain_opens + 1, "one more read");
+}
+
+#[test]
+fn a_listing_that_never_settles_is_a_named_gap_within_the_bound() {
+    let (outcome, opens) = scan_changing_maps(vec![TORN], CaptureWorkBudget::default());
+    assert_eq!(opens, scopekit_procfs::maps_read::TORN_MAPS_ATTEMPTS);
+    assert!(!outcome.mapping_scan_completed());
+    assert!(
+        matches!(outcome.skipped(), [skip] if skip.reason
+            == format!("{INITIAL_MAPS_UNAVAILABLE_REASON}: reversed or overlapping /proc/<pid>/maps intervals")),
+        "{:?}",
+        outcome.skipped()
+    );
+}
+
+#[test]
+fn a_torn_listing_is_read_again_only_within_the_allowance() {
+    let (outcome, opens) = scan_changing_maps(vec![TORN], CaptureWorkBudget::with_work_ceiling(8));
+    assert!(
+        (1..scopekit_procfs::maps_read::TORN_MAPS_ATTEMPTS).contains(&opens),
+        "{opens}"
+    );
+    assert!(!outcome.mapping_scan_completed(), "{outcome:?}");
+}

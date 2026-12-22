@@ -21,7 +21,9 @@ use crate::discovery::sweep_attribution::{
 use crate::discovery::sweep_shards::{Transcript, record_read, replay_one};
 use scopekit_hostenv::lease::{FdLease, IoResources, ReservationOwner};
 use scopekit_procfs::maps::{MapEntry, ObjectKey};
-use scopekit_procfs::maps_read::{MapsReadBudget, MapsReadBuffers, MapsReadLimits};
+use scopekit_procfs::maps_read::{
+    MapsReadBudget, MapsReadBuffers, MapsReadLimits, read_settled, settled_or_refused,
+};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Read;
 use std::sync::Arc;

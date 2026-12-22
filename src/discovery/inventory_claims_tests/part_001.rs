@@ -351,7 +351,7 @@ fn inventory_fixture_keeps_real_claims_after_foreign_parent_provider_removal() {
     let subject = OwnedMapper::ready();
     let foreign = E07Provider::dlopen();
     let foreign_path = foreign.path.clone();
-    let parent_maps = parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
+    let parent_maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
     let parent_index = MapIndex::new(&parent_maps).unwrap();
     let foreign_key = parent_maps
         .iter()

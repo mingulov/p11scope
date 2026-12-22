@@ -186,7 +186,7 @@ fn timing_key(index: usize) -> PinnedTimingKey {
         // unmap can overlap itself. Take a consistent one.
         let maps = (0..100)
             .find_map(|_| {
-                let maps = parse_maps(&std::fs::read("/proc/self/maps").unwrap()).ok()?;
+                let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").ok()?;
                 MapIndex::new(&maps).is_ok().then_some(maps)
             })
             .expect("a consistent self maps snapshot");

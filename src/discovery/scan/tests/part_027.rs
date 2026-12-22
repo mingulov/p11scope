@@ -802,7 +802,7 @@ fn production_batch_matches_sequential_range_reads() {
     // The test's own first file-backed mappings (its executable,
     // never unloaded mid-test) keep every range mapped for both
     // passes over the group.
-    let maps = parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
+    let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
     let mut ranges: Vec<(u64, u64)> = maps
         .iter()
         .filter(|entry| {

@@ -100,6 +100,7 @@ use scopekit_identity::file::probe::{
 use scopekit_procfs::maps::{Device, MapEntry, MapIndex, MappedPath, ObjectKey, Resolved};
 use scopekit_procfs::maps_read::{
     MapsReadBuffers, MapsReadLimits, read_maps_or_refuse, read_maps_or_refuse_with_buffers,
+    read_settled_maps,
 };
 use std::cell::Cell;
 #[cfg(test)]

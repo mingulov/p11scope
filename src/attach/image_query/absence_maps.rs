@@ -3,6 +3,7 @@
 //! split-from: src/attach/image_query.rs
 
 use super::*;
+use scopekit_procfs::maps_read::{read_settled_maps, settled_or_refused};
 
 pub(super) fn parse_absence_maps(
     bytes: &[u8],
@@ -35,14 +36,16 @@ pub(super) fn read_parsed_maps_with(
     max_bytes: usize,
     after_maps: impl FnOnce(),
 ) -> Result<Vec<scopekit_procfs::maps::MapEntry>, ImageQueryRefusal> {
-    let bytes = proc
-        .read_maps(deadline, max_bytes)
-        .map_err(|_| ImageQueryRefusal::Custody)?;
-    if !bytes.is_empty() && bytes.last() != Some(&b'\n') {
-        return Err(ImageQueryRefusal::Stream);
-    }
-    let entries =
-        scopekit_procfs::maps::parse_maps(&bytes).map_err(|_| ImageQueryRefusal::Stream)?;
+    let entries = read_settled_maps(|| {
+        let bytes = proc
+            .read_maps(deadline, max_bytes)
+            .map_err(|_| ImageQueryRefusal::Custody)?;
+        if !bytes.is_empty() && bytes.last() != Some(&b'\n') {
+            return Err(ImageQueryRefusal::Stream);
+        }
+        scopekit_procfs::maps::parse_maps(&bytes).map_err(|_| ImageQueryRefusal::Stream)
+    })?;
+    let entries = settled_or_refused(entries).map_err(|_| ImageQueryRefusal::Stream)?;
     // A live process always maps something, so a listing that parses
     // to no entries — the 0-byte read or a blank listing — is a
     // corrupt read, never a witness: refuse exactly like the absence

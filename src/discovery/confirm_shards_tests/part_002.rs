@@ -211,6 +211,7 @@ fn sharded_confirmation_equals_serial_when_a_replay_spends_less_than_its_shard()
             Script {
                 phase_one,
                 confirm_maps: Some(text),
+                torn_opens: Default::default(),
             },
         );
     }
@@ -400,6 +401,7 @@ fn d3a_caller_world(pids: &[u32]) -> BTreeMap<u32, Script> {
                 Script {
                     phase_one: scopekit_procfs::maps::parse_maps(text.as_bytes()).unwrap(),
                     confirm_maps: Some(text),
+                    torn_opens: Default::default(),
                 },
             )
         })

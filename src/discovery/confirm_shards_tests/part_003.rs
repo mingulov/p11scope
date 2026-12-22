@@ -819,3 +819,34 @@ fn witness_window_covers_its_budget() {
         );
     }
 }
+
+/// A process that maps memory while its confirmation reads is confirmed all
+/// the same; one whose listing never settles is a named loss, not a
+/// conclusion from what the torn listing happens to show.
+#[test]
+fn a_torn_confirmation_listing_is_read_again_and_never_believed() {
+    let world_torn = |opens: usize| {
+        let world = world(120);
+        for script in world.values() {
+            script.torn_opens.store(opens, Ordering::Relaxed);
+        }
+        world
+    };
+    let budget = legacy(u64::MAX, u64::MAX);
+    for shards in [1, 4] {
+        let settled = run(&world_torn(0), shards, &budget).attribution;
+        let once = run(&world_torn(1), shards, &budget).attribution;
+        assert_eq!(once, settled, "{shards} shards");
+        let always = run(&world_torn(usize::MAX), shards, &budget).attribution;
+        assert!(always.members.len() < settled.members.len());
+        assert!(
+            always
+                .member_losses
+                .values()
+                .any(|(loss, reason)| *loss == AttributionLoss::ConfirmUnreadable
+                    && reason == TORN_MAPS_REASON),
+            "{shards} shards: {:?}",
+            always.member_losses
+        );
+    }
+}

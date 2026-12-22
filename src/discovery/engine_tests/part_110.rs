@@ -50,7 +50,7 @@ fn exact_read_accepts_a_mislabelled_68_slot_prefix() {
         *slot = 0x100 + index as u64;
     }
     let view = ProcessView::open(ProcessViewId(4242), std::process::id()).unwrap();
-    let maps = parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
+    let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
     let map_index = MapIndex::new(&maps).expect("the self maps snapshot is valid");
     let mut budget = CaptureWorkBudget::default();
     let result = Engine::read_exact_table_bracketed(
@@ -160,7 +160,7 @@ fn exact_read_recovers_legacy_prefix_at_readable_mapping_boundary() {
     let fixture = LegacyPrefixBoundaryFixture::new();
     fixture.protect_tail();
     let view = ProcessView::open(ProcessViewId(4243), std::process::id()).unwrap();
-    let maps = parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
+    let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
     let map_index = MapIndex::new(&maps).unwrap();
     for allow_span in [false, true] {
         let address = fixture.write_table(0x0203, 68);
@@ -233,7 +233,7 @@ fn exact_read_refuses_an_extended_mapping_changed_after_maps_a() {
     let fixture = LegacyPrefixBoundaryFixture::new();
     let address = fixture.write_table(0x0203, 68);
     let view = ProcessView::open(ProcessViewId(4244), std::process::id()).unwrap();
-    let maps = parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
+    let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
     let map_index = MapIndex::new(&maps).unwrap();
     fixture.protect_tail();
     // /proc/self/mem can read through PROT_NONE; the maps-B bracket,
@@ -261,7 +261,7 @@ fn legacy_prefix_publication_refuses_changed_or_overlong_carried_pointers() {
     fixture.protect_tail();
     let address = fixture.write_table(0x0203, 68);
     let view = ProcessView::open(ProcessViewId(4245), std::process::id()).unwrap();
-    let maps = parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
+    let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
     let map_index = MapIndex::new(&maps).unwrap();
     let hooks = HookRegistry::builtin();
     let mut record: DiscoveryRecord = unsafe { std::mem::zeroed() };
@@ -345,7 +345,7 @@ fn compatibility_publication_record(address: u64, word: u64, slots: usize) -> Di
 
 fn compatibility_lower_self(record: &DiscoveryRecord) -> ScannedModule {
     let view = ProcessView::open(ProcessViewId(4300), std::process::id()).unwrap();
-    let maps = parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
+    let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
     let index = MapIndex::new(&maps).unwrap();
     match lower_heap_publication_record(
         &view,

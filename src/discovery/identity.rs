@@ -78,7 +78,7 @@ use crate::discovery::scan::{
     ScannedEntry, ScannedModule, Skipped, TABLE_WINDOW_CEILING_REASON, WORK_CEILING_REASON,
     standard_function_names,
 };
-use scopekit_procfs::maps_read::read_maps_or_refuse;
+use scopekit_procfs::maps_read::{read_maps_or_refuse, read_settled_maps};
 use scopekit_procfs::mountinfo::{MOUNTINFO_BYTE_STRIDE, MOUNTINFO_STRIDE, read_mountinfo};
 
 #[cfg(test)]

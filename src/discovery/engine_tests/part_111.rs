@@ -365,7 +365,7 @@ fn acquired_invalid_word_changes_still_fail_carried_content_coherence() {
     let record = compatibility_publication_record(address, 0x2802, 68);
     unsafe { *(address as *mut u64).add(6) = 2 };
     let view = ProcessView::open(ProcessViewId(4302), std::process::id()).unwrap();
-    let maps = parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
+    let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
     let outcome = lower_heap_publication_record(
         &view,
         &MapIndex::new(&maps).unwrap(),
@@ -571,7 +571,7 @@ fn address_only_header_availability_distinguishes_observed_zero_from_placeholder
         record.announced_count = 1;
         assert!(valid_discovery_record(&record));
         let view = ProcessView::open(ProcessViewId(4306), std::process::id()).unwrap();
-        let maps = parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
+        let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
         let mut engine = Engine::empty();
         let HeapLowerOutcome::Admitted(module, header_available) = lower_heap_publication_record(
             &view,

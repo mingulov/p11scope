@@ -5,6 +5,7 @@
 //! The operating system implementation of the confirmation I/O.
 
 use super::*;
+use scopekit_procfs::maps_read::{read_maps_or_refuse, read_settled_maps, settled_or_refused};
 
 /// Production confirmation: `PidPin` (pidfd plus start time), the exe
 /// metadata the caller adapter reads, a budget-charged maps re-read, and
@@ -359,9 +360,11 @@ impl ConfirmIo for OsConfirmIo<'_> {
 
     fn maps(&mut self, pid: u32, budget: &mut CaptureWorkBudget) -> Result<Vec<MapEntry>, String> {
         use crate::discovery::confirm_shards::ShardableIo as _;
-        let file = self.open_maps(pid).map_err(|e| e.to_string())?;
-        scopekit_procfs::maps_read::read_maps_or_refuse(file, budget, || self.maps_now())
-            .map_err(|error| error.to_string())
+        let maps = read_settled_maps(|| {
+            let file = self.open_maps(pid).map_err(|e| e.to_string())?;
+            read_maps_or_refuse(file, budget, || self.maps_now()).map_err(|error| error.to_string())
+        })?;
+        settled_or_refused(maps)
     }
 
     fn gone(&self, pid: u32) -> bool {

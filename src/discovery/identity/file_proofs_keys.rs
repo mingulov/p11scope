@@ -206,13 +206,15 @@ pub(super) fn pin_map_files_fallback(
             crate::discovery::scan::REPLACED_PROVIDER_REASON.into(),
         ));
     }
-    let maps = view
-        .with_filesystem(budget, |filesystem, _| {
-            filesystem.open_maps().map_err(|error| error.to_string())
-        })
-        .map_err(Unproven)?;
-    let entries = read_maps_or_refuse(maps, budget, crate::attach::monotonic_ns)
-        .map_err(|error| Unproven(error.to_string()))?;
+    let entries = read_settled_maps(|| {
+        let maps = view
+            .with_filesystem(budget, |filesystem, _| {
+                filesystem.open_maps().map_err(|error| error.to_string())
+            })
+            .map_err(Unproven)?;
+        read_maps_or_refuse(maps, budget, crate::attach::monotonic_ns)
+            .map_err(|error| Unproven(error.to_string()))
+    })?;
     let ranges = pin_fallback_ranges(&entries, raw);
     let Some(first) = ranges.first() else {
         return Err(Unproven("the group has no VMA range to open".into()));

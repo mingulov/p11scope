@@ -18,6 +18,9 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- A process that maps memory while its list of mappings is read is
+  examined all the same: a torn list is read again, up to eight times,
+  before it is reported as a gap.
 - On a busy machine a process that ends during a look-up is
   recognised as ending when p11scope itself loses the CPU: the proof
   counts its own CPU time and no longer only the time that passes.

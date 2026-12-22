@@ -1,5 +1,7 @@
 use crate::discovery::scan::{InventoryDiscoveryLimits, InventoryRetainedLimits, InventoryWindowLimits, ScanLimits, WindowId};
-use scopekit_procfs::maps_read::{read_maps_or_refuse};
+use scopekit_procfs::maps_read::{
+    TORN_MAPS_REASON, read_maps_or_refuse, read_settled_maps, settled_or_refused,
+};
 use crate::discovery::sweep_attribution::{
     AttributeGate, AttributionLoss, Confirmation, FD_RESOURCE_REASON, MappedIdentities,
     ObjectChecks, PreparationKind, RANGE_NOT_MAPPED, RangeProof, attribute_unselected,
@@ -10,7 +12,7 @@ use scopekit_procfs::maps::{Device, ObjectKey};
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 const PROVIDER: u64 = 7_001;
 const LIBC: u64 = 7_002;
@@ -45,6 +47,8 @@ fn object_lines(base: u64, inode: u64, path: &str) -> String {
 struct Script {
     phase_one: Vec<MapEntry>,
     confirm_maps: Option<String>,
+    /// Opens of its maps that still serve a torn listing.
+    torn_opens: std::sync::Arc<AtomicUsize>,
 }
 
 fn kind(pid: u32) -> u32 {
@@ -55,10 +59,11 @@ fn kind(pid: u32) -> u32 {
 /// confirmation): callers map the provider, idle pids map libc (examined)
 /// and some an unexamined library.
 fn maps_text(pid: u32) -> String {
-    let mut text = object_lines(0x2000_0000, LIBC, "/usr/lib/libc.so.6");
+    let mut text = String::new();
     if kind(pid) <= 3 {
         text += &object_lines(0x1000_0000, PROVIDER, "/usr/lib/softhsm/libsofthsm2.so");
     }
+    text += &object_lines(0x2000_0000, LIBC, "/usr/lib/libc.so.6");
     if kind(pid) == 5 {
         let inode = 8_000 + u64::from(pid);
         text += &object_lines(0x3000_0000, inode, &format!("/usr/lib/libu{inode}.so"));
@@ -84,6 +89,7 @@ fn world(n: u32) -> BTreeMap<u32, Script> {
                 Script {
                     phase_one,
                     confirm_maps,
+                    torn_opens: Default::default(),
                 },
             )
         })
@@ -188,8 +194,11 @@ impl ConfirmIo for FakeIo<'_> {
     }
 
     fn maps(&mut self, pid: u32, budget: &mut CaptureWorkBudget) -> Result<Vec<MapEntry>, String> {
-        let file = self.open_maps(pid).map_err(|error| error.to_string())?;
-        read_maps_or_refuse(file, budget, || self.maps_now()).map_err(|error| error.to_string())
+        let maps = read_settled_maps(|| {
+            let file = self.open_maps(pid).map_err(|error| error.to_string())?;
+            read_maps_or_refuse(file, budget, || self.maps_now()).map_err(|error| error.to_string())
+        })?;
+        settled_or_refused(maps)
     }
 
     fn gone(&self, pid: u32) -> bool {
@@ -202,7 +211,17 @@ impl ShardableIo for FakeIo<'_> {
 
     fn open_maps(&mut self, pid: u32) -> std::io::Result<Self::Maps> {
         self.pid.set(pid);
-        match &self.world[&pid].confirm_maps {
+        let script = &self.world[&pid];
+        let torn = script
+            .torn_opens
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1))
+            .is_ok();
+        match &script.confirm_maps {
+            // The first range again, behind the last.
+            Some(text) if torn => {
+                let first = text.lines().next().unwrap_or_default();
+                Ok(std::io::Cursor::new(format!("{text}{first}\n").into_bytes()))
+            }
             Some(text) => Ok(std::io::Cursor::new(text.clone().into_bytes())),
             None => Err(std::io::Error::from_raw_os_error(libc::ENOENT)),
         }

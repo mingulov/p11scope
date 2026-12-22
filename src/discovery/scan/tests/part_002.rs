@@ -475,6 +475,7 @@ fn p2_bracket_incomplete_a_never_scans() {
     invalid
         .maps_a
         .push_str("b000-d000 r--p 0 0:0 0 [overlap]\n");
+    invalid.maps_b = invalid.maps_a.clone();
     invalid.assert_refused(
         &mut CaptureWorkBudget::default(),
         "memory scan refused: initial mapping validation unavailable: reversed or overlapping",

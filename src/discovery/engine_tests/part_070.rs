@@ -628,7 +628,7 @@ fn e07_saturated_table_cap_unchanged_rescan_retires_nothing() {
 
     // Saturate the candidate ceiling with distinct tables decoded from
     // crafted snapshots inside this binary's own data mapping.
-    let maps = parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
+    let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
     let map_index = MapIndex::new(&maps).expect("the self maps snapshot is valid");
     let data = maps
         .iter()

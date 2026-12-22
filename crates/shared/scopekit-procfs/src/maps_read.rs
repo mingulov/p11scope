@@ -9,7 +9,7 @@
 //! over. The shard shadow budget, the identity proof and the self-mapping
 //! probe (`scopekit_identity::file::probe`) stay with their owners.
 
-use crate::maps::{MapEntry, parse_maps};
+use crate::maps::{InvalidMapSnapshot, MapEntry, MapIndex, parse_maps};
 use std::fmt;
 use std::io::Read;
 
@@ -431,10 +431,62 @@ pub fn read_maps_bytes(path: impl AsRef<std::path::Path>) -> Result<Vec<u8>, Map
     Ok(bufs.bytes)
 }
 
-/// [`read_maps_bytes`], parsed. The bytes need not be UTF-8: a mapped
-/// path is kept as the kernel wrote it.
+/// [`read_maps_bytes`], parsed and settled. The bytes need not be UTF-8: a
+/// mapped path is kept as the kernel wrote it.
 pub fn read_maps_file(path: impl AsRef<std::path::Path>) -> Result<Vec<MapEntry>, MapsReadError> {
-    parse_maps(&read_maps_bytes(path)?).map_err(MapsReadError::Malformed)
+    let path = path.as_ref();
+    read_settled_maps(|| parse_maps(&read_maps_bytes(path)?).map_err(MapsReadError::Malformed))
+}
+
+/// Reads of one maps file before a torn listing is taken as it is. With eight
+/// threads changing mappings without a pause one read in six was torn, and
+/// no eight in a row.
+pub const TORN_MAPS_ATTEMPTS: usize = 8;
+
+/// A maps listing in address order. The kernel serves the file over several
+/// `read` calls and drops the mmap lock between them, so a thread that maps
+/// memory meanwhile can make ranges overlap or go backwards; such a listing
+/// is read again. One that never settles is returned as it is, and
+/// [`MapIndex::new`] refuses it with its reason. An error is not retried.
+pub fn read_settled_maps<E>(
+    read: impl FnMut() -> Result<Vec<MapEntry>, E>,
+) -> Result<Vec<MapEntry>, E> {
+    read_settled(read, |maps| Some(maps))
+}
+
+/// [`read_settled_maps`] for a read that carries its listing in `T`; one
+/// without a listing is not repeated.
+pub fn read_settled<T, E>(
+    mut read: impl FnMut() -> Result<T, E>,
+    listing: impl Fn(&T) -> Option<&[MapEntry]>,
+) -> Result<T, E> {
+    let mut last = read()?;
+    for _ in 1..TORN_MAPS_ATTEMPTS {
+        if !listing(&last).is_some_and(is_torn) {
+            break;
+        }
+        last = read()?;
+    }
+    Ok(last)
+}
+
+/// Why a listing that never settled is refused.
+pub const TORN_MAPS_REASON: &str = "reversed or overlapping /proc/<pid>/maps intervals";
+
+/// The listing, unless its ranges overlap or go backwards: for a caller that
+/// draws a conclusion from it without a [`MapIndex`].
+pub fn settled_or_refused(maps: Vec<MapEntry>) -> Result<Vec<MapEntry>, String> {
+    if is_torn(&maps) {
+        return Err(TORN_MAPS_REASON.into());
+    }
+    Ok(maps)
+}
+
+fn is_torn(maps: &[MapEntry]) -> bool {
+    matches!(
+        MapIndex::new(maps),
+        Err(InvalidMapSnapshot::UnsortedOrOverlapping { .. })
+    )
 }
 
 #[cfg(test)]
@@ -445,6 +497,25 @@ mod tests {
 
     fn live_input() -> Vec<u8> {
         LINE.repeat(4)
+    }
+
+    #[test]
+    fn only_a_torn_listing_is_read_again() {
+        let torn = [LINE, LINE].concat();
+        let reads = |listings: &[&[u8]]| {
+            let mut calls = 0;
+            let maps = read_settled_maps(|| {
+                let bytes = listings[calls.min(listings.len() - 1)];
+                calls += 1;
+                parse_maps(bytes)
+            });
+            (maps.map(|maps| maps.len()).ok(), calls)
+        };
+        assert_eq!(reads(&[LINE]), (Some(1), 1));
+        assert_eq!(reads(&[&torn, &torn, LINE]), (Some(1), 3));
+        assert_eq!(reads(&[&torn]), (Some(2), TORN_MAPS_ATTEMPTS));
+        assert_eq!(reads(&[b"no maps line\n"]), (None, 1));
+        assert_eq!(reads(&[&torn, b"no maps line\n"]), (None, 2));
     }
 
     #[test]

@@ -631,7 +631,7 @@ impl ScanManifestFixture {
     fn scanned_module(&self, view: &ProcessView) -> ScannedModule {
         use std::os::unix::ffi::OsStrExt as _;
 
-        let maps = parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
+        let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
         let mapping = maps
             .iter()
             .find(|mapping| (mapping.start..mapping.end).contains(&(self.mapping as u64)))
@@ -697,7 +697,7 @@ fn scan_manifest_fixture_keeps_a_small_owned_mapping_and_real_pin_identity() {
         (fixture.path.clone(), modules[0].key)
     };
     assert!(!path.exists(), "owned fixture directory was not removed");
-    let maps = parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
+    let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
     assert!(
         maps.iter().all(|mapping| ObjectKey::of(mapping) != key),
         "owned fixture mapping survived its guard"

@@ -363,7 +363,7 @@ fn self_export_fixture(id: ProcessViewId) -> (ProcessView, Vec<MapEntry>, Discov
     let pid = std::process::id();
     let address = self_export_table_address(0);
     let view = ProcessView::open(id, pid).unwrap();
-    let maps = parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
+    let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
     let index = MapIndex::new(&maps).unwrap();
     assert!(
         matches!(index.resolve(address), Resolved::File { inode, permissions, .. }

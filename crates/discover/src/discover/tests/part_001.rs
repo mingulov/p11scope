@@ -20,7 +20,7 @@ fn a_torn_self_maps_snapshot_is_read_again() {
 
 #[test]
 fn a_self_maps_snapshot_torn_on_every_attempt_is_refused() {
-    let err = read_self_maps_with(scripted(vec![TORN_MAPS; SELF_MAPS_ATTEMPTS])).unwrap_err();
+    let err = read_self_maps_with(scripted(vec![TORN_MAPS; scopekit_procfs::maps_read::TORN_MAPS_ATTEMPTS])).unwrap_err();
     assert!(err.contains("unsorted or overlapping"), "{err}");
 }
 

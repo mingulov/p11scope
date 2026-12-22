@@ -794,6 +794,39 @@ fn sharded_maps_sweep_equals_the_serial_sweep_at_ceilings() {
 }
 
 #[test]
+fn a_torn_sweep_listing_is_read_again_and_ends_in_the_sweep_gap() {
+    const LINES: [&str; 2] = [
+        "70000000-70001000 r-xp 00000000 08:01 7 /usr/lib/liba.so\n",
+        "70002000-70003000 r-xp 00000000 08:01 8 /usr/lib/libb.so\n",
+    ];
+    let sweep = |torn: usize| {
+        let opens = std::sync::atomic::AtomicUsize::new(0);
+        let open = |_: u32| {
+            let at = opens.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let [first, second] = LINES;
+            let text = if at < torn { [second, first] } else { [first, second] };
+            Ok(std::io::Cursor::new(text.concat().into_bytes()))
+        };
+        let swept = sweep_process_maps_with(
+            &[1000],
+            &mut CaptureWorkBudget::default(),
+            1,
+            MapsReadLimits::LIVE,
+            &open,
+            &|| Some(0),
+        );
+        (swept.into_selection(), opens.load(std::sync::atomic::Ordering::Relaxed))
+    };
+    let (settled, _) = sweep(0);
+    assert!(settled.1.is_none());
+    assert_eq!(sweep(1), (settled, 2));
+    let ((hints, gap), opens) = sweep(usize::MAX);
+    assert_eq!(opens, scopekit_procfs::maps_read::TORN_MAPS_ATTEMPTS);
+    assert!(hints[0].1.is_empty());
+    assert!(gap.is_some_and(|gap| gap.subject == "process maps sweep"));
+}
+
+#[test]
 fn maps_sweep_distinguishes_successful_eof_from_failed_io() {
     struct FailedRead;
     impl std::io::Read for FailedRead {

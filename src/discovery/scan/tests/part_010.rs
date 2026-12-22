@@ -780,7 +780,7 @@ fn privileged_foreign_mount_namespace_scan_collapses_unopenable_objects() {
 #[test]
 fn one_scan_reads_its_mount_table_once() {
     let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
-    let maps = parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
+    let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps").unwrap();
     let objects = candidate_groups(&maps).len();
     assert!(
         objects >= 3,

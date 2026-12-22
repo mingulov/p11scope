@@ -85,7 +85,7 @@ impl SemanticStopCounts {
         let overflow_refusals = lane.admission_overflow_refusals();
         let (collected, joined, shed, refused) = lane.semantic_stop_call_counts();
         let lost = lane.events_ring_loss_disclosed();
-        let bindings = coordinator.semantic_bindings_mut().len() as u64;
+        let bindings = coordinator.semantic_binding_count() as u64;
         let (hook_misses, eras, instances) = lane.semantic_era_counts();
         let (admitted_reported, admitted_attached) = lane.admitted_mint_counts();
         let (marks_attempted, marks_refused_dup, marks_refused_cap, admission_binding_miss) =

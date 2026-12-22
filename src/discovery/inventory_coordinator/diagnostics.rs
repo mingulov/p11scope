@@ -233,12 +233,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .expect("enabled recorder")
             .record_changed(previous.and_then(|held| held.diagnostic_last_raw), record)
             .unwrap_or(0);
-        if let Some(held) = self.pairs.held_mut(&key) {
-            held.diagnostic_last_raw = Some(count);
-            if count > held.count {
-                held.diagnostic_observation = seq;
-            }
-        }
+        self.pairs.note_diagnosed_count(&key, count, seq);
     }
 
     pub(super) fn diagnostic_recovery_decision(
@@ -490,9 +485,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .as_mut()
             .expect("enabled recorder")
             .record(record);
-        if let Some(held) = self.pairs.held_mut(&key) {
-            held.diagnostic_refusal = Some(state);
-        }
+        self.pairs.note_diagnosed_refusal(&key, state);
     }
 
     pub(super) fn diagnostic_pending_result(

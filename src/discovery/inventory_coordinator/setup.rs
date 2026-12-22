@@ -268,7 +268,18 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         &self.semantic_bindings
     }
 
-    /// Mutable binding-set access for the tick window and tests.
+    /// The bindings one tick serves, from the fair cursor.
+    pub(crate) fn semantic_bindings_for_tick(&mut self) -> &[semantics::SemanticCallerBinding] {
+        self.semantic_bindings.bindings_for_tick()
+    }
+
+    /// Accepted semantic bindings so far.
+    pub(crate) fn semantic_binding_count(&self) -> usize {
+        self.semantic_bindings.len()
+    }
+
+    /// Test-only: direct access to the binding set.
+    #[cfg(test)]
     pub(crate) fn semantic_bindings_mut(&mut self) -> &mut semantics::SemanticBindingSet {
         &mut self.semantic_bindings
     }

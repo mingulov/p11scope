@@ -11,6 +11,8 @@ pub(super) mod reasons;
 mod eligibility;
 #[path = "counts/folded_pairs.rs"]
 mod folded_pairs;
+#[path = "counts/ownership.rs"]
+mod ownership;
 #[path = "counts/pair.rs"]
 mod pair;
 #[path = "counts/pair_recovery.rs"]
@@ -80,17 +82,9 @@ impl PairCounts {
         &self.count_ownership
     }
 
-    pub(crate) fn ownership_mut(&mut self) -> &mut CountOwnership {
-        &mut self.count_ownership
-    }
-
     /// The latest count read for the pair.
     pub(crate) fn held(&self, key: &PairKey) -> Option<&HeldPairCount> {
         self.pair_counts.get(key)
-    }
-
-    pub(crate) fn held_mut(&mut self, key: &PairKey) -> Option<&mut HeldPairCount> {
-        self.pair_counts.get_mut(key)
     }
 
     /// Where the pair's count goes, once decided.
@@ -154,10 +148,6 @@ impl PairRecoveries {
 
     pub(crate) fn of(&self, key: &PairKey) -> Option<&PairRecovery> {
         self.recoveries.get(key)
-    }
-
-    pub(crate) fn of_mut(&mut self, key: &PairKey) -> Option<&mut PairRecovery> {
-        self.recoveries.get_mut(key)
     }
 }
 

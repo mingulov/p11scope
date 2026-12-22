@@ -622,13 +622,13 @@ impl LiveJointMachine {
                 let ticked = match q {
                     Some(q) => io.tick_collected_at_q(
                         lane,
-                        coordinator.semantic_bindings_mut().bindings_for_tick(),
+                        coordinator.semantic_bindings_for_tick(),
                         &mut original.raw,
                         q,
                     ),
                     None => io.tick_collected(
                         lane,
-                        coordinator.semantic_bindings_mut().bindings_for_tick(),
+                        coordinator.semantic_bindings_for_tick(),
                         &mut original.raw,
                     ),
                 };

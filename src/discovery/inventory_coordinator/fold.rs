@@ -512,7 +512,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if self.adapter.forget_caller(id) {
                 self.admission.forget_caller(id);
                 self.semantic_bindings.release_folded_caller(id, handoff);
-                self.pairs.ownership_mut().forget_caller_header(id);
+                self.pairs.forget_folded_caller(id);
                 if let Some(metadata) = self.caller_metadata.as_mut() {
                     metadata.forget(id);
                 }
@@ -805,7 +805,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         // site once they are all gone.
         if let Some(summary_keys) = sizes.summaries.get(&id) {
             for key in summary_keys {
-                self.pairs.ownership_mut().remove_summary(key);
+                self.pairs.forget_summary(key);
             }
         }
         // Joint-terminal contributions, evaluated under the seated

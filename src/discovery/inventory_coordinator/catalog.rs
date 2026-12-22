@@ -390,9 +390,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         now_ns: u64,
     ) {
         use crate::inspect_system::{MemberStatus, ObservationEvidence};
-        self.pairs.ownership_mut().begin_catalog_pass();
+        self.pairs.begin_catalog_pass();
         self.pairs
-            .ownership_mut()
             .invalidate_memberships(self.attach_set.count_revision());
         let mut by_pid: BTreeMap<u32, Vec<(usize, usize)>> = BTreeMap::new();
         for (object_index, object) in catalog.objects.iter().enumerate() {
@@ -469,9 +468,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         .filter(|edge| edge.mapping == MappingState::Mapped)
                         .count();
                     self.semantic_tail.physically_uncertain(caller);
-                    self.pairs
-                        .ownership_mut()
-                        .queue_observation(caller, Vec::new(), None);
+                    self.pairs.observe_unknown_mappings(caller);
                     continue;
                 }
                 // A refused rematch with no sweep-filed per-pid record must
@@ -497,9 +494,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 }
                 self.registry.note_member_unscanned(caller);
                 self.semantic_tail.physically_uncertain(caller);
-                self.pairs
-                    .ownership_mut()
-                    .queue_observation(caller, Vec::new(), None);
+                self.pairs.observe_unknown_mappings(caller);
                 continue;
             }
             let admitted = match self.admit_scanned(caller, process) {
@@ -512,9 +507,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     // image: they neither confirm nor refute this caller's.
                     self.registry.note_member_unscanned(caller);
                     self.semantic_tail.physically_uncertain(caller);
-                    self.pairs
-                        .ownership_mut()
-                        .queue_observation(caller, Vec::new(), None);
+                    self.pairs.observe_unknown_mappings(caller);
                     continue;
                 }
             };
@@ -643,7 +636,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             // This projection's mappings are staged above, unpublished: the
             // observation is judged against the publication that carries
             // them, never against the committed snapshot before it.
-            if !self.pairs.ownership_mut().queue_projected_observation(
+            if !self.pairs.observe_projected_mappings(
                 caller,
                 shown.into_iter().collect(),
                 complete_scan,

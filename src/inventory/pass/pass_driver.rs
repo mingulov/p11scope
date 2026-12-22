@@ -466,7 +466,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
         if !lane.is_live() || lane.is_finished() {
             return;
         }
-        let pins = self.coordinator.semantic_bindings_mut().bindings_for_tick();
+        let pins = self.coordinator.semantic_bindings_for_tick();
         // The borrow ends with the tick: the batch owns its outcomes.
         let staged = match lane.tick(pins) {
             Ok(batch) => {

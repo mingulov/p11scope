@@ -827,7 +827,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if self.stop.is_stopped() {
             return self.stopped_pass_report("an empty pass");
         }
-        self.pairs.ownership_mut().begin_catalog_pass();
+        self.pairs.begin_catalog_pass();
         let mut resolver = AuthorityResolver {
             engine: &mut self.engine,
             owners: &mut self.native_owners,

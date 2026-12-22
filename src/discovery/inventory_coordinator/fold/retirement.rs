@@ -19,7 +19,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if !self.fold.staged_retirements.insert(id) {
             return;
         }
-        self.pairs.ownership_mut().forget_live(id);
+        self.pairs.forget_live_caller(id);
         let reason = self
             .adapter
             .record(id)
@@ -85,126 +85,6 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             || recovery.epoch_pending
             || recovery.fence.is_some()
             || recovery.receipt_refused
-    }
-
-    pub(in crate::discovery::engine::inventory_coordinator) fn remember_retirement_advance(
-        &mut self,
-        key: PairKey,
-        count: PairCount,
-        advanced: bool,
-    ) {
-        let Some(recovery) = self.recovery.of(&key) else {
-            return;
-        };
-        let ownership = self
-            .pairs
-            .ownership()
-            .ordinary_view(recovery.caller, key.object);
-        let sole = match ownership.candidate {
-            Some(CurrentCandidates::Sole { module, epoch, .. }) => Some((module, *epoch)),
-            _ => None,
-        };
-        let deferred = self.pairs.ownership().deferred(recovery.caller, key.object);
-        let changed = sole.is_some_and(|(module, _)| {
-            self.registry.module_id_for(module) != Some(recovery.carrier)
-        });
-        let continuing = sole.is_some_and(|(_, epoch)| recovery.epoch == Some(epoch));
-        let continuity = recovery.ordinary_checkpoint != 0
-            && recovery.ordinary_checkpoint == ownership.sequence
-            && (ownership.startup || sole.is_some() && !changed)
-            && !deferred;
-        let ordinary = !recovery.blocked
-            && !recovery.recovered
-            && continuity
-            && (recovery.epoch.is_none() || recovery.epoch_pending && continuing);
-        let view = self.pairs.ownership().receipt_view(recovery.caller);
-        let scan = if continuing {
-            recovery.scan.clone()
-        } else {
-            self.pairs.ownership().supporting_scan(recovery.caller)
-        };
-        let recovery = self.recovery.of_mut(&key).expect("checked exact pair");
-        let mut work = ReceiptWork::new();
-        // Candidate lookup already visits the caller, index and summary. Charge
-        // the additional failure, checkpoint and publication-interlock guards.
-        work.spend(3);
-        recovery.deferred_count |= deferred || changed || !continuity;
-        let was_refused = recovery.receipt_refused;
-        recovery.normalize_reads(&view, continuing || ordinary, &mut work);
-        if !was_refused && recovery.receipt_refused {
-            if let Some(recorder) = self.diag.recorder() {
-                record_recovery_refusal(
-                    recorder,
-                    &self.adapter,
-                    key,
-                    recovery,
-                    DiagnosticReason::CountInvalid,
-                );
-            }
-            self.registry.record_gap(RegistryGap {
-                caller: Some(recovery.caller), module: None, pid: None,
-                subject: "count retirement earlier read invariant refused".into(),
-                reason: "a late earlier equivalent read contradicts a finalized boundary; history remains immutable and future retirement attribution is refused".into(), budget: None,
-                units: None,
-            });
-        }
-        if recovery.receipt_refused || ordinary {
-            return;
-        }
-        let Some(scan) = scan else { return };
-        // Historical Pending requests retain their observation and generation.
-        // Deferral protects newer reads even when blocked=true and epoch=None.
-        if (continuing && recovery.fence.is_some())
-            || !advanced
-            || !count.retirement_usable
-            || count.count <= recovery.watermark
-            || count.anchor_ns <= scan.finished_ns()
-        {
-            return;
-        }
-        let mut vacant = None;
-        for index in 0..3 {
-            work.visit();
-            match &recovery.pending_reads[index] {
-                Some(tag) if Arc::ptr_eq(&tag.scan, &scan) || tag.scan.equivalent(&scan) => return,
-                None => vacant = Some(index),
-                _ => {}
-            }
-        }
-        work.visit();
-        if let Some(index) = vacant {
-            recovery.pending_reads[index] = Some(TaggedCountRead { scan, read: count });
-        } else {
-            // Three identities are the caller's entire retained receipt view.
-            // A fourth after normalization is an invariant failure, not a spill
-            // queue, an overwritten first read or a successful conservative path.
-            recovery.receipt_refused = true;
-            recovery.deferred_count = true;
-            recovery.withhold_reads();
-            recovery.discarded_through = recovery.discarded_through.max(count.count);
-            if let Some(read) = recovery.fence.take() {
-                recovery.withheld_through = recovery.withheld_through.max(read.count);
-            }
-            recovery.epoch = None;
-            recovery.scan = None;
-            recovery.sighting = None;
-            if let Some(recorder) = self.diag.recorder() {
-                record_recovery_refusal(
-                    recorder,
-                    &self.adapter,
-                    key,
-                    recovery,
-                    DiagnosticReason::BudgetRefused,
-                );
-            }
-            self.registry.record_gap(RegistryGap {
-                caller: Some(recovery.caller), module: None, pid: None,
-                subject: "count retirement receipt invariant refused".into(),
-                reason: "a fourth unresolved current receipt remained after fixed-slot normalization; future retirement attribution is refused".into(),
-                budget: Some(BudgetRefusal { resource: "inventory_count_retirements", limit: 3, requested: 4 }),
-                units: None,
-            });
-        }
     }
 
     pub(in crate::discovery::engine::inventory_coordinator) fn cancel_retirement_candidate(

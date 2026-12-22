@@ -49,8 +49,7 @@ impl ClassicDriver<'_> {
         }
         let pins: Vec<std::sync::Arc<PidPin>> = self
             .coordinator
-            .semantic_bindings_mut()
-            .bindings_for_tick()
+            .semantic_bindings_for_tick()
             .iter()
             .filter(|binding| binding.scope_current())
             .map(|binding| binding.pin())

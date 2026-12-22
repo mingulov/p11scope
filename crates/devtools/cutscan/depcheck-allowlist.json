@@ -44,25 +44,7 @@
       "reason": "test fixture data asserted by tests"
     },
     {
-      "site": "src/cli/tests/part_006.rs",
-      "kind": "include_str",
-      "detail": "../../../README.md",
-      "reason": "documentation text asserted by tests"
-    },
-    {
-      "site": "src/cli/tests/part_006.rs",
-      "kind": "include_str",
-      "detail": "../../../docs/overview.md",
-      "reason": "documentation text asserted by tests"
-    },
-    {
       "site": "src/cli/tests/part_005.rs",
-      "kind": "include_str",
-      "detail": "../../../docs/usage.md",
-      "reason": "documentation text asserted by tests"
-    },
-    {
-      "site": "src/cli/tests/part_006.rs",
       "kind": "include_str",
       "detail": "../../../docs/usage.md",
       "reason": "documentation text asserted by tests"
@@ -71,18 +53,6 @@
       "site": "src/inventory/present_tests/part_004.rs",
       "kind": "include_str",
       "detail": "../../../docs/usage.md",
-      "reason": "documentation text asserted by tests"
-    },
-    {
-      "site": "src/discovery/identity/tests/part_016.rs",
-      "kind": "include_str",
-      "detail": "../../../../docs/known-limitations.md",
-      "reason": "documentation text asserted by tests"
-    },
-    {
-      "site": "src/semantic_capture/tests/custody_chain_tests/joint_audit_fanout/part_029.rs",
-      "kind": "include_str",
-      "detail": "../../../../../docs/known-limitations.md",
       "reason": "documentation text asserted by tests"
     },
     {
@@ -182,18 +152,6 @@
       "reason": "test fixture data asserted by tests"
     },
     {
-      "site": "src/inventory/present_key_ops_tests/part_004.rs",
-      "kind": "include_str",
-      "detail": "../../../docs/schema/inventory-v1.md",
-      "reason": "documentation text asserted by tests"
-    },
-    {
-      "site": "src/inventory/provider_info/tests/part_002.rs",
-      "kind": "include_str",
-      "detail": "../../../../docs/schema/inventory-v1.md",
-      "reason": "documentation text asserted by tests"
-    },
-    {
       "site": "src/inventory/present_tests/part_004.rs",
       "kind": "include_str",
       "detail": "../../../docs/schema/inventory-events-v1.md",
@@ -270,12 +228,6 @@
       "kind": "include_str",
       "detail": "../../../crates/ebpf/native/task_owner.h",
       "reason": "native eBPF support sources asserted by tests"
-    },
-    {
-      "site": "src/s1_tests/resource_probe/part_002.rs:1",
-      "kind": "macro-def",
-      "detail": "pin",
-      "reason": "generates layout pins via stringify!/size_of! only (reviewed: no include/mod expansion)"
     },
     {
       "site": "src/semantics_objects.rs:65",

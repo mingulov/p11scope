@@ -219,10 +219,12 @@ fn every_internal_skip_publishes_a_documented_reason() {
     const TICK: &str = "tick deep-scan quantum exhausted; the tick's remaining views were deferred \
                         to the next tick";
 
-    let schema: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../docs/schema/observed-profile-v3.schema.json"
-    ))
-    .unwrap();
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/docs/schema/observed-profile-v3.schema.json"
+    );
+    let schema: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let names = |pointer: &str| -> Vec<String> {
         schema
             .pointer(pointer)

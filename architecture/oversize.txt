@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 # Files over the size limit that tests/size_limit.rs tolerates: `<max lines> <path>`.
 # The list only shrinks: a row for a file that no longer needs it fails the check.
-1610 build.rs
+1532 build.rs
 1971 src/discovery/scan/bracket.rs
 1349 src/inventory/joint_stop_races_privileged_tests/part_007.rs
 1125 src/inventory/present/rows/snapshot_render.rs

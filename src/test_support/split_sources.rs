@@ -82,6 +82,7 @@ pub(crate) use child_graph::*;
 pub(crate) use chunks::*;
 #[allow(unused_imports)]
 pub(crate) use closure::*;
+#[cfg(test)]
 pub(crate) use explicit_root::*;
 
 /// Cross-check the walked file set for the crate rooted at `crate_rel`
@@ -803,5 +804,6 @@ mod child_graph;
 mod chunks;
 #[path = "split_sources/closure.rs"]
 mod closure;
+#[cfg(test)]
 #[path = "split_sources/explicit_root.rs"]
 mod explicit_root;

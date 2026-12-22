@@ -8,6 +8,13 @@ use super::*;
 /// its first-use row), and every other end is neutral. The table
 /// sets each field alone so a misclassified field fails on its
 /// own row.
+/// The kernel word of one rendered device pair.
+fn kdev(major: u64, minor: u64) -> u64 {
+    scopekit_identity::MapsDev { major, minor }
+        .to_kernel()
+        .word()
+}
+
 #[test]
 fn member_stop_coverage_classifies_every_end() {
     // Attached holds prove coverage.
@@ -196,7 +203,7 @@ fn fuse_devices_come_from_mountinfo() {
     let devices = fuse_devices(mountinfo);
     assert_eq!(
         devices,
-        BTreeSet::from([kernel_dev(0, 45), kernel_dev(0, 46), kernel_dev(7, 3)]),
+        BTreeSet::from([kdev(0, 45), kdev(0, 46), kdev(7, 3)]),
         "fuse, fuse.* and fuseblk only"
     );
 }
@@ -209,7 +216,7 @@ fn fuseblk_subtypes_are_fuse_backed() {
 45 22 7:5 / /mnt/fuseblkish rw shared:25 - fuseblkx /dev/loop5 rw\n";
     assert_eq!(
         fuse_devices(mountinfo),
-        BTreeSet::from([kernel_dev(7, 4)]),
+        BTreeSet::from([kdev(7, 4)]),
         "fuseblk.* only"
     );
 }
@@ -222,10 +229,7 @@ fn fuse_devices_parse_non_utf8_mount_paths() {
     let mut mountinfo = b"46 22 0:48 / /mnt/".to_vec();
     mountinfo.extend_from_slice(&[0xff, 0xfe]);
     mountinfo.extend_from_slice(b" rw shared:26 - fuse.sshfs host:/ rw\n");
-    assert_eq!(
-        fuse_devices(&mountinfo),
-        BTreeSet::from([kernel_dev(0, 48)])
-    );
+    assert_eq!(fuse_devices(&mountinfo), BTreeSet::from([kdev(0, 48)]));
 }
 
 #[test]
@@ -233,10 +237,7 @@ fn overlay_devices_come_from_mountinfo() {
     let mountinfo = b"22 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw\n\
 50 22 0:51 / /merged rw shared:30 - overlay overlay rw,lowerdir=/l,upperdir=/u,workdir=/w\n\
 51 22 0:52 / /mnt/fo rw shared:31 - fuse.fuse-overlayfs fuse-overlayfs rw\n";
-    assert_eq!(
-        overlay_devices(mountinfo),
-        BTreeSet::from([kernel_dev(0, 51)])
-    );
+    assert_eq!(overlay_devices(mountinfo), BTreeSet::from([kdev(0, 51)]));
 }
 
 /// A row at the stopping range on another device stands for the

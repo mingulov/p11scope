@@ -3,6 +3,7 @@
 //! split-from: src/discovery/member_stop.rs
 
 use super::*;
+use scopekit_identity::MapsDev;
 
 /// One executable file row of a member's maps.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,7 +30,12 @@ pub(super) fn mount_types(mountinfo: &[u8]) -> impl Iterator<Item = (&[u8], u64)
         let (major, minor) = device.split_once(':')?;
         Some((
             row.fstype,
-            kernel_dev(major.parse::<u64>().ok()?, minor.parse::<u64>().ok()?),
+            MapsDev {
+                major: major.parse::<u64>().ok()?,
+                minor: minor.parse::<u64>().ok()?,
+            }
+            .to_kernel()
+            .word(),
         ))
     })
 }
@@ -95,11 +101,6 @@ pub(super) fn stop_since(stop: &MemberStop, first_seen: Option<u64>, now_ns: u64
     }
 }
 
-/// Kernel `dev_t` encoding (`MKDEV`: major in the high 12 bits of 32).
-pub(super) fn kernel_dev(major: u64, minor: u64) -> u64 {
-    (major << 20) | minor
-}
-
 /// Executable file rows of one maps snapshot: `x` permission, a nonzero
 /// inode, a path. Malformed rows are skipped (the kernel never emits
 /// them; a skip only means no clearance for that row).
@@ -154,15 +155,13 @@ pub(super) fn exec_rows(maps: &[u8]) -> Vec<ExecRow> {
         else {
             continue;
         };
+        let dev = MapsDev { major, minor }.to_kernel().word();
         rows.push(ExecRow {
             start,
             end,
-            key: MemberFileKey {
-                dev: kernel_dev(major, minor),
-                ino,
-            },
+            key: MemberFileKey { dev, ino },
             maps_ino: ino,
-            maps_dev: kernel_dev(major, minor),
+            maps_dev: dev,
             stopping: false,
             path: path.to_vec(),
         });

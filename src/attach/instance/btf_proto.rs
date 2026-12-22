@@ -270,13 +270,13 @@ pub(in crate::attach) fn maps_keys_for_watch(
     mut raw: Vec<ObjectKey>,
     calib: InstanceFileKey,
 ) -> Vec<ObjectKey> {
-    // Kernel kdev_t decoding (12-bit major at bits 20-31, 20-bit minor):
-    // the hook reports the raw `s_dev`, not a userspace `st_dev`, so
-    // `libc::major`/`libc::minor` would misread it.
+    // The hook reports the raw kernel `s_dev`, not a userspace `st_dev`,
+    // so `libc::major`/`libc::minor` would misread it.
+    let device = scopekit_identity::KernelDev::from_word(calib.dev).decode();
     raw.push(ObjectKey {
         device: Device {
-            major: (calib.dev >> 20) & 0xfff,
-            minor: calib.dev & 0xfffff,
+            major: device.major,
+            minor: device.minor,
         },
         inode: calib.ino,
     });

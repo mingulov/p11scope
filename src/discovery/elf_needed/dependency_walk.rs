@@ -253,7 +253,7 @@ impl ExtensiveState {
         let mut candidates: Vec<(PathBuf, (u64, u64))> = Vec::new();
         for (key, path) in &self.path_cache {
             if path_basename(path).is_some_and(|base| base == name) {
-                let dev = (key.device.major << 20) | (key.device.minor & 0xfffff);
+                let dev = key.device.to_kdev();
                 candidates.push((path.clone(), (dev, key.inode)));
             }
         }

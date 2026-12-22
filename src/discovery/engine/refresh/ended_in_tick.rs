@@ -130,12 +130,15 @@ impl Engine {
     /// Leaves the other processes that ended out of a candidate that only arms
     /// one process's loader. They keep their rows until a tick retires them,
     /// and nothing new is attached for them. One of them would otherwise refuse
-    /// every arm until then.
+    /// every arm until then. A capture that names one process keeps that rule.
     pub(in crate::discovery::engine) fn leave_ended_out_of_arm(
         &mut self,
         candidate: &mut LiveCandidate,
         armed: ProcessViewId,
     ) {
+        if matches!(self.inputs.scope(), Scope::Pid(_)) {
+            return;
+        }
         let ended: BTreeSet<_> = self
             .view_table
             .views()

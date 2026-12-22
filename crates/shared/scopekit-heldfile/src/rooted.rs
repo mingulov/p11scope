@@ -356,7 +356,7 @@ pub fn pin_rooted_regular(
 /// here is the in-tree target-root one
 /// (`opening pinned target-root regular file: …`).
 pub fn reopen_pinned_regular(pinned: &std::fs::File) -> Result<std::fs::File, RootedOpenError> {
-    crate::open::reopen_pinned(pinned, |error| RootedOpenError::target_reopen(error))
+    crate::open::reopen_pinned(pinned, RootedOpenError::target_reopen)
 }
 
 /// [`pin_rooted_regular`] plus the readable reopen: the full confined
@@ -426,7 +426,7 @@ pub fn open_host_regular(path: &Path) -> Result<std::fs::File, RootedOpenError> 
             None,
         ));
     }
-    crate::open::reopen_pinned(&pinned, |error| RootedOpenError::host_reopen(error))
+    crate::open::reopen_pinned(&pinned, RootedOpenError::host_reopen)
 }
 
 fn rooted_error(

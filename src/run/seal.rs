@@ -837,6 +837,7 @@ pub(crate) fn evidence_for(
             .iter()
             .filter(|report| report.module_unresolved)
             .count(),
+        module_unresolved_counted_slots: metrics::counted_without_provider(reports),
         discovery: facts.discovery().clone().with_export_gap(&plan.skipped),
         scheduling,
         stop_quiescence: Default::default(),

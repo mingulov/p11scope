@@ -118,6 +118,25 @@ pub struct SlotReport {
     pub internal_calls: u64,
 }
 
+impl SlotReport {
+    /// Something was counted here and no provider file is proven for it. A
+    /// cell that saw no call withholds nothing from the reader.
+    pub(crate) fn counted_without_provider(&self) -> bool {
+        self.module_unresolved && (self.calls > 0 || self.in_flight > 0 || self.internal_calls > 0)
+    }
+}
+
+/// The rows without a proven provider file that counted anything; `None`
+/// when that is every such row.
+pub(crate) fn counted_without_provider(reports: &[SlotReport]) -> Option<usize> {
+    let unresolved = reports.iter().filter(|report| report.module_unresolved);
+    let counted = unresolved
+        .clone()
+        .filter(|report| report.counted_without_provider())
+        .count();
+    (counted < unresolved.count()).then_some(counted)
+}
+
 pub(crate) fn slot_report(
     plan: &AttachPlan,
     slot: &crate::plan::Slot,

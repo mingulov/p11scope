@@ -780,6 +780,7 @@
         "semantic_unverified_slots": {"type": "integer", "minimum": 0},
         "unprotected_live_windows": {"type": "integer", "minimum": 0},
         "module_unresolved_slots": {"type": "integer", "minimum": 0},
+        "module_unresolved_counted_slots": {"type": "integer", "minimum": 0},
         "gap_classes": {
           "type": "object",
           "additionalProperties": false,

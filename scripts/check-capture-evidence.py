@@ -2716,6 +2716,7 @@ _U64_CEILING_PATHS = (
     ('evidence', 'member_stop_attached'),
     ('evidence', 'member_stop_unattached'),
     ('evidence', 'module_ambiguous'),
+    ('evidence', 'module_unresolved_counted_slots'),
     ('evidence', 'module_unresolved_slots'),
     ('evidence', 'multi_rebuild_gaps'),
     ('evidence', 'nest_suppressed'),
@@ -3750,6 +3751,13 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False, histo
     # 7.10b short-lived splits: additive in every lane that renders
     # them, including the terminal trace EVIDENCE object (which flows
     # through `versioned_evidence` like the profile lane).
+    # Rows without a provider file that counted anything, beside the
+    # number of all such rows, only when the two differ.
+    if not historical and "module_unresolved_counted_slots" in evidence:
+        wanted.add("module_unresolved_counted_slots")
+        counted = evidence["module_unresolved_counted_slots"]
+        require(u64(counted) and counted < evidence["module_unresolved_slots"],
+                f"invalid module_unresolved_counted_slots: {counted!r}")
     if not historical and "gap_exe_hints" in evidence:
         wanted.add("gap_exe_hints")
         exact_static_hint_split(evidence["gap_exe_hints"], "gap_exe_hints")
@@ -5073,7 +5081,9 @@ def expected_gap_classes(evidence):
             ("semantic_unverified_slots", evidence["semantic_unverified_slots"] > 0),
             ("aliased", bool(evidence["aliased"])),
             ("module_ambiguous", evidence["module_ambiguous"] > 0),
-            ("module_unresolved_slots", evidence["module_unresolved_slots"] > 0),
+            ("module_unresolved_slots",
+             evidence.get("module_unresolved_counted_slots",
+                          evidence["module_unresolved_slots"]) > 0),
             ("unregistered_mechanisms", evidence["unregistered_mechanisms"] > 0),
             ("unpublished_mechanisms", evidence["unpublished_mechanisms"] > 0),
             ("discovery_conflicts", evidence["discovery_conflicts"] > 0),

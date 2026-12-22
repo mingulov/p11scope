@@ -180,6 +180,7 @@ fn the_real_renderer_output_satisfies_the_extended_checker_contract() {
         instance_reload_not_excluded: None,
         unprotected_live_windows: 1,
         module_unresolved_slots: 0,
+        module_unresolved_counted_slots: None,
         discovery: DiscoveryEvidence {
             modules: vec![module],
             ..DiscoveryEvidence::default()

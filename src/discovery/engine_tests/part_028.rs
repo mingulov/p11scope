@@ -667,6 +667,7 @@ fn evidence_verdict(
         instance_reload_not_excluded: None,
         unprotected_live_windows: 0,
         module_unresolved_slots: 0,
+        module_unresolved_counted_slots: None,
         provider_changed: false,
         discovery: discovery_evidence(
             plan,

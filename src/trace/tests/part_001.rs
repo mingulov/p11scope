@@ -415,6 +415,7 @@ fn empty_evidence() -> render::Evidence {
         instance_reload_not_excluded: None,
         unprotected_live_windows: 0,
         module_unresolved_slots: 0,
+        module_unresolved_counted_slots: None,
         provider_changed: false,
         scheduling: render::SchedulingEvidence::default(),
         stop_quiescence: Default::default(),

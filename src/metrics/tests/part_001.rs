@@ -818,6 +818,31 @@ fn merge_slot_reports_keeps_sole_and_unattributed_rows_apart() {
     );
 }
 
+/// Only a cell that counted something can withhold a provider name.
+#[test]
+fn a_cell_without_a_provider_counts_only_when_it_saw_a_call() {
+    let cell = |calls, in_flight, internal| {
+        let mut cell = merge_fixture("C_DigestUpdate", 0x1234, 4242, calls, 0, buckets_with(0, 0));
+        cell.module = None;
+        cell.module_unresolved = true;
+        cell.in_flight = in_flight;
+        cell.internal_calls = internal;
+        cell
+    };
+    assert!(!cell(0, 0, 0).counted_without_provider());
+    for counted in [cell(1, 0, 0), cell(0, 1, 0), cell(0, 0, 1)] {
+        assert!(counted.counted_without_provider());
+        let mut owned = counted;
+        owned.module_unresolved = false;
+        assert!(!owned.counted_without_provider());
+    }
+    let (used, unused) = (cell(1, 0, 0), cell(0, 0, 0));
+    assert_eq!(counted_without_provider(&[]), None);
+    assert_eq!(counted_without_provider(std::slice::from_ref(&used)), None);
+    assert_eq!(counted_without_provider(std::slice::from_ref(&unused)), Some(0));
+    assert_eq!(counted_without_provider(&[used, unused]), Some(1));
+}
+
 /// The two unattributed reasons never fold together: an ambiguous
 /// row and an unresolved row disclose different ownership states.
 #[test]

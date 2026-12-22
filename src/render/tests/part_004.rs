@@ -154,6 +154,25 @@ fn withheld_attribution_alone_is_not_a_concrete_gap() {
     assert_eq!(value["module_unresolved_slots"], 2);
 }
 
+/// Rows without a provider file withhold names only when they counted
+/// something; the number of such rows is reported either way.
+#[test]
+fn rows_without_a_provider_that_counted_nothing_do_not_withhold_names() {
+    for (counted, status) in [(None, "withheld"), (Some(1), "withheld"), (Some(0), "attested")] {
+        let mut ev = evidence();
+        ev.module_unresolved_slots = 68;
+        ev.module_unresolved_counted_slots = counted;
+        ev.verdict();
+        let value = serde_json::to_value(&ev).unwrap();
+        assert_eq!(value["gap_classes"]["attribution"]["status"], status);
+        assert_eq!(value["module_unresolved_slots"], 68);
+        assert_eq!(
+            value.get("module_unresolved_counted_slots"),
+            counted.map(serde_json::Value::from).as_ref()
+        );
+    }
+}
+
 /// `gap_classes` names every contributing counter in its one class.
 #[test]
 fn gap_classes_name_every_contributing_counter() {

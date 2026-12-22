@@ -10,6 +10,12 @@ use super::{
 };
 
 impl Evidence {
+    /// Rows that counted something without a proven provider file.
+    pub(super) fn counted_unresolved_slots(&self) -> usize {
+        self.module_unresolved_counted_slots
+            .unwrap_or(self.module_unresolved_slots)
+    }
+
     /// COMPLETE only when nothing was lost: every planned probe attached,
     /// nothing was skipped, no aliasing ambiguity, no call left in flight,
     /// every surface was fully walked with a successful acquisition, no
@@ -245,7 +251,7 @@ impl Evidence {
         cause(
             a,
             "module_unresolved_slots",
-            self.module_unresolved_slots > 0,
+            self.counted_unresolved_slots() > 0,
         );
         cause(
             a,

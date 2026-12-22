@@ -557,7 +557,7 @@ pub(super) fn cause_fragments(
                 "functions claimed by two provider files",
             ),
             "module_unresolved_slots" => count(
-                ev.module_unresolved_slots as u64,
+                ev.counted_unresolved_slots() as u64,
                 "function with no proven provider file",
                 "functions with no proven provider file",
             ),

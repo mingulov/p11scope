@@ -350,8 +350,12 @@ pub struct Evidence {
     /// for privacy — both inputs are already public.
     pub unprotected_live_windows: usize,
     /// Allocated aggregate cells with no accepted sole owner — the count of
-    /// `functions[].module_unresolved` rows. An attribution gate.
+    /// `functions[].module_unresolved` rows.
     pub module_unresolved_slots: usize,
+    /// Those of them that counted anything, `None` when all did. An
+    /// attribution gate: a row that counted nothing withholds no name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub module_unresolved_counted_slots: Option<usize>,
     /// Everything discovery learned, flattened into this object.
     #[serde(flatten)]
     pub discovery: DiscoveryEvidence,

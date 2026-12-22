@@ -1021,6 +1021,10 @@ trace evidence object. Historical documents predate them (see Migration).
   and `pause` other than `sigstop`), and `module_unresolved_slots` (the
   number of `functions[].module_unresolved` rows) are the three verdict
   inputs that were previously unpublished.
+- `module_unresolved_counted_slots` is present if and only if some of those
+  rows counted nothing: it is the number of rows that counted a call or an
+  entry. The `module_unresolved_slots` cause then follows this number, because
+  a row that counted nothing withholds no name.
 - Static detach history uses the existing `skipped` record with name
   `discovery subject` and one of two fixed reasons: `static probe coverage gap
   incomplete` or `static probes detached and exact pairs reattached`. The first

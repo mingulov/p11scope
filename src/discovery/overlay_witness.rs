@@ -14,7 +14,7 @@
 //! ([`WitnessNoFallback`]) refuses every `map_files` proof, so a kernel
 //! run that is unavailable for any reason yields the gap, never an edge.
 
-use crate::discovery::identity::{ExaminedObject, FileIdentity, MappedFile, PinnedObjects};
+use crate::discovery::identity::{ExaminedObject, PinnedObjects};
 use crate::discovery::kernel_identity::{
     AnchorDeny, AnchorPass, ExaminedCustody, IdentitySession, KernelAnchorExclusions,
     KernelMemberProbe, RunFailure,
@@ -25,7 +25,7 @@ use crate::discovery::sweep_attribution::{
     Slot, WitnessNoFallback,
 };
 use scopekit_hostenv::lease::ReservationOwner;
-use scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC;
+use scopekit_identity::file::mapped::MappedFile;
 use scopekit_procfs::maps::ObjectKey;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -179,20 +179,6 @@ pub(crate) const GAP_ANCHOR_BINDING_FAILED: &str =
 fn next_witness_generation(current: u64) -> Option<u64> {
     let next = current.checked_add(1)?;
     (next < u64::from(u32::MAX)).then_some(next)
-}
-
-/// Whether the held file plus the target identity needs the witness: the
-/// held file sits on overlayfs (or its filesystem is unproven, fail
-/// closed) and the target range's `(dev, ino)` equals the held file, so
-/// equality alone cannot tell a stale lower mapping from the fresh
-/// upper one. There is deliberately no kernel-version arm: on older
-/// kernels the stale mapping already separates by `(dev, ino)` (the
-/// legacy refusal, no witness spent) and the fresh one proves like on
-/// newer kernels.
-pub(crate) fn original_file_witness_required(held: &MappedFile, target: &FileIdentity) -> bool {
-    held.fs_magic
-        .is_none_or(|magic| magic == OVERLAYFS_SUPER_MAGIC)
-        && target == &held.identity
 }
 
 /// Why a witness query failed. Internal: the public surface is the gap
@@ -764,7 +750,7 @@ fn prove_original_file_inner(
     let examined = ExaminedObject {
         key,
         identity: held.identity,
-        key_is_identity: held.key_is_identity(key),
+        key_is_identity: held.key_is_identity(p11scope_manifest::identity::maps_file_key(key)),
     };
     if !custody.offer(scan, examined, anchor) {
         return unavailable(offer_failure_stage(custody.deny_for(scan, examined.key)));

@@ -60,7 +60,7 @@ pub(crate) struct WitnessFile {
     /// between the witness start and the pin rewrites ctime — size is
     /// preserved — while the overlay `(dev, ino)` stays stable, so the
     /// proof relies on ctime), and finalize re-checks it.
-    pub pin: crate::discovery::identity::Pin,
+    pub pin: scopekit_identity::file::change::Pin,
     pub key: PwWatchedKey,
 }
 
@@ -95,7 +95,7 @@ impl<B: FinalizeBackend> StartupWitness<B> {
                 // preserved) voids the calibration-time key, so the slot
                 // keeps its window even when the walk was clean.
                 use std::os::unix::io::AsFd as _;
-                let unchanged = crate::discovery::identity::pin_of_fd(file.fd.as_fd())
+                let unchanged = scopekit_identity::file::change::pin_of_fd(file.fd.as_fd())
                     .is_ok_and(|current| current == file.pin);
                 WitnessSlot {
                     verdict: if unchanged {
@@ -294,7 +294,7 @@ pub(crate) fn start_with<B: WitnessBackend>(
         std::os::fd::OwnedFd,
         u64,
         u64,
-        crate::discovery::identity::Pin,
+        scopekit_identity::file::change::Pin,
     )> = Vec::new();
     for path in paths {
         // The pre-open pin: a copy-up landing between open() and the
@@ -305,9 +305,10 @@ pub(crate) fn start_with<B: WitnessBackend>(
         // the recorded state — unless the lower's ctime falls in the
         // same timestamp tick (the granularity limit the known
         // limitations name).
-        let pre = crate::discovery::identity::pin_from_metadata(&std::fs::metadata(path).map_err(
-            |_| Unavailable::Calibration(format!("witness cannot stat {}", path.display())),
-        )?);
+        let pre =
+            scopekit_identity::file::change::pin_from_metadata(&std::fs::metadata(path).map_err(
+                |_| Unavailable::Calibration(format!("witness cannot stat {}", path.display())),
+            )?);
         let file = std::fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC)
@@ -329,7 +330,7 @@ pub(crate) fn start_with<B: WitnessBackend>(
         // The open-time pin condition 4 joins against the pre-arm pin's
         // held baseline: recorded here, and required to equal the
         // pre-open pin, so a copy-up inside the open window refuses.
-        let open_pin = crate::discovery::identity::pin_of(&file)
+        let open_pin = scopekit_identity::file::change::pin_of(&file)
             .map_err(|_| Unavailable::Calibration("witness fstat failed".into()))?;
         if open_pin != pre {
             return Err(Unavailable::Calibration(

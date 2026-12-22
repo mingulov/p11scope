@@ -2,8 +2,8 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Pass-local custody controls. Scripted verdicts do not claim live BPF proof.
 
-use super::super::identity::FileIdentity;
 use super::*;
+use scopekit_identity::file::keys::StatFileId;
 include!("kernel_identity_tests/part_001.rs");
 include!("kernel_identity_tests/part_002.rs");
 include!("kernel_identity_tests/part_003.rs");

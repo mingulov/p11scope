@@ -378,7 +378,7 @@ fn carried_fix3_non_row_coowners_survive_carrier_detach() {
     // Prearm witness.
     let (mut engine, object) = fix3_seed_carrier(938);
     let witness_pin =
-        crate::discovery::identity::pin_of(&File::open("/dev/null").unwrap()).unwrap();
+        scopekit_identity::file::change::pin_of(&File::open("/dev/null").unwrap()).unwrap();
     engine.prearm_watch.prearm_witness = Some(BTreeMap::from([(
         object,
         WitnessProof {

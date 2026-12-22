@@ -17,14 +17,10 @@ pub(crate) trait ConfirmIo {
     }
     /// The `map_files` identity of `[start, end)` in `pid`; `Err` equal to
     /// [`RANGE_NOT_MAPPED`] when no mapping (or no process) is there now.
-    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<FileIdentity, String>;
+    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<StatFileId, String>;
     /// [`Self::mapped_file`] of every range, in order (one result per
     /// range). Production reads them on the proof-stat pool.
-    fn mapped_files(
-        &mut self,
-        pid: u32,
-        ranges: &[(u64, u64)],
-    ) -> Vec<Result<FileIdentity, String>> {
+    fn mapped_files(&mut self, pid: u32, ranges: &[(u64, u64)]) -> Vec<Result<StatFileId, String>> {
         ranges
             .iter()
             .map(|&(start, end)| self.mapped_file(pid, start, end))
@@ -35,7 +31,7 @@ pub(crate) trait ConfirmIo {
         pid: u32,
         ranges: &[(u64, u64)],
         lease: Option<FdLease>,
-    ) -> Vec<Result<FileIdentity, String>> {
+    ) -> Vec<Result<StatFileId, String>> {
         let results = self.mapped_files(pid, ranges);
         drop(lease);
         results

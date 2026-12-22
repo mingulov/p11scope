@@ -11,7 +11,7 @@ use scopekit_identity::file::keys::{MapsFileKey, StatFileId};
 use scopekit_identity::file::map_files::{
     MAP_FILES_NAME_LEN, MapFilesDir, MapFilesRefusal, map_files_entry_file,
     map_files_entry_identity, map_files_fallback_triggered, map_files_identity, restated_fd_key,
-    self_mapped_file, self_mapped_identity, write_map_files_name,
+    self_mapped_file, write_map_files_name,
 };
 use scopekit_identity::file::mapped::{MappedFile, check_same_scanned_file};
 
@@ -273,12 +273,6 @@ mod oracle {
         }
     }
 
-    /// Copy of `self_mapped_identity` (`src/discovery/identity.rs:530`),
-    /// `#[cfg(test)]` kept like the original.
-    #[cfg(test)]
-    pub fn self_mapped_identity(file: &std::fs::File) -> Result<FileIdentity, String> {
-        self_mapped_file(file).map(|mapped| mapped.identity)
-    }
 
     /// Copy of `self_mapped_file` (`src/discovery/identity/file_proofs_keys.rs:318`).
     /// The `crate::caps` paths resolve to this file's no-op stub.

@@ -104,12 +104,6 @@ fn self_mapping_proves_or_refuses_with_the_oracle_message() {
     let mut notes = 0;
     let got = self_mapped_file(&file, &mut || notes += 1);
     let want = oracle::self_mapped_file(&file);
-    // The identity-only twin agrees with its own parent on both sides.
-    let mut twin_notes = 0;
-    assert_eq!(
-        self_mapped_identity(&file, &mut || twin_notes += 1).map(|id| (id.dev.word(), id.ino)),
-        oracle::self_mapped_identity(&file).map(|id| (id.dev, id.ino))
-    );
     match (got, want) {
         (Ok(got), Ok(want)) => {
             assert_eq!(
@@ -254,7 +248,7 @@ fn pin_proof_outcome_matches_oracle_case_by_case() {
             end: 0x2000,
             is_caller: false,
             deleted_marker: false,
-            identity: ok(37, 9),
+            identity: &ok(37, 9),
         }];
         let oracle_proof = [(&entries[0], oracle_ok(37, 9))];
         let mut notes = 0;
@@ -282,7 +276,7 @@ fn pin_proof_outcome_matches_oracle_case_by_case() {
             end: 0x2000,
             is_caller: false,
             deleted_marker: false,
-            identity: ok(47, 9),
+            identity: &ok(47, 9),
         }];
         let oracle_proof = [(&entries[0], oracle_ok(47, 9))];
         let mut notes = 0;
@@ -309,14 +303,14 @@ fn pin_proof_outcome_matches_oracle_case_by_case() {
                 end: 0x2000,
                 is_caller: false,
                 deleted_marker: false,
-                identity: ok(37, 9),
+                identity: &ok(37, 9),
             },
             PinProofRange {
                 start: 0x3000,
                 end: 0x4000,
                 is_caller: false,
                 deleted_marker: false,
-                identity: ok(47, 9),
+                identity: &ok(47, 9),
             },
         ];
         let oracle_proof = [
@@ -358,7 +352,7 @@ fn pin_proof_outcome_matches_oracle_case_by_case() {
             end: 0x2000,
             is_caller: true,
             deleted_marker: false,
-            identity: ok(37, 9),
+            identity: &ok(37, 9),
         }];
         let oracle_proof = [(&entries[0], oracle_ok(37, 9))];
         let mut notes = 0;
@@ -402,7 +396,7 @@ fn pin_proof_outcome_matches_oracle_case_by_case() {
             end: 0x2000,
             is_caller: false,
             deleted_marker: range_deleted,
-            identity: ok(37, 9),
+            identity: &ok(37, 9),
         }];
         let oracle_proof = [(&entries[0], oracle_ok(37, 9))];
         let mut notes = 0;
@@ -453,7 +447,7 @@ fn pin_proof_outcome_matches_oracle_case_by_case() {
             end: 0x2000,
             is_caller: false,
             deleted_marker: false,
-            identity: Err(std::io::Error::from_raw_os_error(libc::EIO)),
+            identity: &Err(std::io::Error::from_raw_os_error(libc::EIO)),
         }];
         let oracle_proof = [(&entries[0], Err(err))];
         assert_eq!(

@@ -296,14 +296,11 @@ fn prefault_read_ranges_chunks_charges_and_skips_failed_ranges() {
 #[test]
 fn prefault_custody_compares_kernel_identities_not_maps_devices() {
     use crate::discovery::engine::getter::prefault::prefault_range_proven_any_with;
-    use crate::discovery::identity::FileIdentity;
+    use scopekit_identity::file::keys::StatFileId;
     // ext4 shape: `st_dev` word makedev(8,1) decodes under the kernel
     // layout as (0,2049), never the maps device (8,1); the old proof
     // dropped every such range.
-    let ext4 = FileIdentity {
-        dev: libc::makedev(8, 1),
-        ino: 42,
-    };
+    let ext4 = StatFileId::from_word(libc::makedev(8, 1), 42);
     assert!(prefault_range_proven_any_with(
         0x1000,
         0x2000,
@@ -312,10 +309,7 @@ fn prefault_custody_compares_kernel_identities_not_maps_devices() {
     ));
     // btrfs shape: one maps device for every subvolume; this file's
     // kernel identity carries its own subvolume device.
-    let btrfs = FileIdentity {
-        dev: libc::makedev(0, 37),
-        ino: 42,
-    };
+    let btrfs = StatFileId::from_word(libc::makedev(0, 37), 42);
     assert!(prefault_range_proven_any_with(
         0x1000,
         0x2000,
@@ -323,10 +317,7 @@ fn prefault_custody_compares_kernel_identities_not_maps_devices() {
         &mut |_, _| Ok(btrfs)
     ));
     // The stranger twin: same inode number, another subvolume.
-    let stranger = FileIdentity {
-        dev: libc::makedev(0, 38),
-        ino: 42,
-    };
+    let stranger = StatFileId::from_word(libc::makedev(0, 38), 42);
     assert!(!prefault_range_proven_any_with(
         0x1000,
         0x2000,

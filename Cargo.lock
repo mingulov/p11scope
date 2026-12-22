@@ -942,6 +942,7 @@ version = "0.0.0"
 dependencies = [
  "libc",
  "p11scope-manifest",
+ "scopekit-credit",
  "scopekit-heldfile",
  "scopekit-procfs",
 ]

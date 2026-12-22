@@ -12,7 +12,7 @@ use super::*;
 #[derive(Debug, Default)]
 pub(crate) struct KernelAnchorExclusions {
     pub(super) keys: BTreeSet<ObjectKey>,
-    pub(super) files: BTreeMap<FileIdentity, Arc<File>>,
+    pub(super) files: BTreeMap<StatFileId, Arc<File>>,
     pub(super) unavailable: bool,
 }
 
@@ -28,10 +28,7 @@ impl KernelAnchorExclusions {
                 Ok(metadata) => {
                     result
                         .files
-                        .entry(FileIdentity {
-                            dev: metadata.dev(),
-                            ino: metadata.ino(),
-                        })
+                        .entry(StatFileId::from_word(metadata.dev(), metadata.ino()))
                         .or_insert(file);
                 }
                 Err(_) => result.unavailable = true,
@@ -45,10 +42,8 @@ impl KernelAnchorExclusions {
             && (self.unavailable
                 || keys.iter().any(|key| self.keys.contains(key))
                 || file.metadata().map_or(true, |metadata| {
-                    self.files.contains_key(&FileIdentity {
-                        dev: metadata.dev(),
-                        ino: metadata.ino(),
-                    })
+                    self.files
+                        .contains_key(&StatFileId::from_word(metadata.dev(), metadata.ino()))
                 }))
     }
 }

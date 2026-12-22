@@ -236,10 +236,10 @@ fn privileged_d4_kernel_positive_population_excludes_anchors() {
                 scan,
                 crate::discovery::identity::ExaminedObject {
                     key: unrelated_key,
-                    identity: crate::discovery::identity::FileIdentity {
-                        dev: unrelated_meta.dev(),
-                        ino: unrelated_meta.ino(),
-                    },
+                    identity: scopekit_identity::file::keys::StatFileId::from_word(
+                        unrelated_meta.dev(),
+                        unrelated_meta.ino()
+                    ),
                     key_is_identity: false,
                 },
                 unrelated_file,

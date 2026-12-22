@@ -5,10 +5,8 @@
 //!
 //! Ports `MapFilesDir`, `map_files_identity`,
 //! `map_files_entry_identity`, `map_files_entry_file`,
-//! `write_map_files_name`, `self_mapped_file`, `self_mapped_identity`
-//! and the `SelfMapping` guard
-//! (`src/discovery/identity/file_proofs_keys.rs`, the test-only
-//! `self_mapped_identity` in `src/discovery/identity.rs`), the two
+//! `write_map_files_name`, `self_mapped_file` and the `SelfMapping`
+//! guard (`src/discovery/identity/file_proofs_keys.rs`), the two
 //! fallback triggers (`map_files_fallback_triggered` in
 //! `src/discovery/scan/witness.rs`, `pin_map_files_fallback_triggered`
 //! in `src/discovery/identity/file_proofs_keys.rs`: identical bodies),
@@ -197,17 +195,6 @@ pub fn map_files_entry_file(entry: &str) -> std::io::Result<MappedFile> {
     Ok(MappedFile { identity, fs_magic })
 }
 
-/// The `vm_file` identity of a held fd, through [`self_mapped_file`].
-///
-/// Unconditional here (the in-tree copy is `#[cfg(test)]`-only), with
-/// the capability callback threaded through like its parent.
-pub fn self_mapped_identity(
-    file: &std::fs::File,
-    note_caps: &mut dyn FnMut(),
-) -> Result<StatFileId, String> {
-    self_mapped_file(file, note_caps).map(|mapped| mapped.identity)
-}
-
 /// The `vm_file` identity of a held fd: mmap one page (`PROT_READ`,
 /// `MAP_PRIVATE`, never `PROT_EXEC`, unmapped on every path) and stat this
 /// process's own `map_files` entry for it. Like-for-like with
@@ -252,17 +239,12 @@ pub fn self_mapped_file(
         // The kernel merged the page into a neighbouring VMA: find the
         // VMA that contains it and stat that entry instead.
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let maps = std::fs::read_to_string("/proc/self/maps").map_err(|e| e.to_string())?;
-            let range = maps
-                .lines()
-                .filter_map(|line| line.split_ascii_whitespace().next())
-                .find(|range| {
-                    range.split_once('-').is_some_and(|(low, high)| {
-                        u64::from_str_radix(low, 16).is_ok_and(|low| low <= start)
-                            && u64::from_str_radix(high, 16).is_ok_and(|high| end <= high)
-                    })
-                })
+            let entry = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps")
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .find(|entry| entry.start <= start && end <= entry.end)
                 .ok_or("the held object's self-mapping was not found")?;
+            let range = format!("{:x}-{:x}", entry.start, entry.end);
             map_files_entry_file(&format!("/proc/self/map_files/{range}"))
                 .map_err(|e| format!("map_files of the held object: {e}"))
         }
@@ -281,9 +263,7 @@ pub fn self_mapped_file(
 /// The served file's own key, re-stated for the exempt-path maps-key
 /// check (the exemption skips the mount-table guard, so the proven file
 /// is bound to the maps key here instead — a fresh read, never a reused
-/// identity). Ports the `ScanIo::restated_fd_key` default: the only
-/// other definition is a scripted-test override, so whole-item
-/// mirroring cannot pin it (see the differential test).
+/// identity). The `ScanIo::restated_fd_key` default calls this.
 pub fn restated_fd_key(file: &std::fs::File) -> std::io::Result<crate::file::keys::MapsFileKey> {
     file.metadata().map(|metadata| {
         crate::file::keys::MapsFileKey::from_stat(

@@ -95,10 +95,7 @@ fn a_dlopen_caller_is_attributed_by_proving_its_executable_ranges_only() {
 /// never read (the production path) or is in hand anyway.
 #[test]
 fn a_collision_on_a_data_range_does_not_cost_an_exec_proven_edge() {
-    let other_subvolume = RangeProof::MapFiles(FileIdentity {
-        dev: 47,
-        ino: PROVIDER,
-    });
+    let other_subvolume = RangeProof::MapFiles(StatFileId::from_word(47, PROVIDER));
     let data: Vec<(u64, u64)> = data_only(0x1000_0000, PROVIDER, PROVIDER_PATH)
         .iter()
         .map(|entry| (entry.start, entry.end))
@@ -154,10 +151,7 @@ fn a_collision_on_a_data_range_does_not_cost_an_exec_proven_edge() {
 fn an_exec_range_that_fails_its_proof_is_not_attributed_with_its_reason() {
     let cases = [
         (
-            Ok(FileIdentity {
-                dev: 47,
-                ino: PROVIDER,
-            }),
+            Ok(StatFileId::from_word(47, PROVIDER)),
             AttributionLoss::IdentityMismatch,
             "the range 10001000-10002000 maps another file",
         ),
@@ -293,7 +287,7 @@ fn a_real_executable_mapping_is_confirmed_and_proved() {
         .clone();
     assert_eq!(&line.permissions, b"r-xp");
     let held =
-        crate::discovery::identity::self_mapped_identity(&std::fs::File::open(&path).unwrap());
+        crate::discovery::identity::self_mapped_file(&std::fs::File::open(&path).unwrap()).map(|mapped| mapped.identity);
     let index = index_binding(
         ObjectKey::of(&line),
         held.clone().unwrap_or(vm_file(line.inode)),
@@ -355,7 +349,7 @@ fn privileged_a_btrfs_collision_on_a_data_range_keeps_the_exec_proven_edge() {
     assert_eq!(a.ino(), b.ino(), "fresh subvolumes repeat inode numbers");
     assert_ne!(a.dev(), b.dev());
     let held =
-        crate::discovery::identity::self_mapped_identity(&std::fs::File::open(&held_path).unwrap())
+        crate::discovery::identity::self_mapped_file(&std::fs::File::open(&held_path).unwrap()).map(|mapped| mapped.identity)
             .expect("map_files is readable as root");
 
     let line_at = |child: &SwapChild, address: u64| {

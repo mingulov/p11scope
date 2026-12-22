@@ -30,7 +30,7 @@ impl InspectedFileKey {
         Self {
             device,
             inode,
-            pin: crate::discovery::identity::pin_from_stat(stat),
+            pin: scopekit_identity::file::change::pin_from_stat(stat),
             fd_dev: stat.st_dev,
         }
     }
@@ -127,7 +127,7 @@ impl PreopenFileKey {
             mount_ns: (mount_ns.device, mount_ns.inode),
             maps_device,
             maps_inode,
-            pin: crate::discovery::identity::pin_from_metadata(target),
+            pin: scopekit_identity::file::change::pin_from_metadata(target),
             fd_dev: target.dev(),
         }
     }
@@ -352,10 +352,7 @@ pub(in crate::discovery::scan) fn preopen_consult(
     match budget.preopen_facts_for(&candidate, now_ns) {
         Some(facts) => {
             let mapped = MappedFile {
-                identity: FileIdentity {
-                    dev: target.dev(),
-                    ino: target.ino(),
-                },
+                identity: StatFileId::from_word(target.dev(), target.ino()),
                 fs_magic: magic,
             };
             #[cfg(test)]

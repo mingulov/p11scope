@@ -560,6 +560,13 @@ mod tests {
             }
         }
         assert!(!sources.is_empty(), "the source walk found files");
+        // The identity owner spells the object-match refusals.
+        for (file, text) in split_sources::source_files("crates/shared/scopekit-identity/src") {
+            if !file.ends_with("_tests.rs") {
+                sources.push_str(&text);
+                sources.push('\n');
+            }
+        }
         for marker in INTERNAL_MISMATCH_MARKERS
             .iter()
             .chain(BUILD_APPLY_GAP_MARKERS.iter())

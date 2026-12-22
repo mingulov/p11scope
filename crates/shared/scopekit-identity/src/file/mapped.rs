@@ -31,9 +31,10 @@ impl MappedFile {
     /// These filesystems preserve the mapping behind a held, unchanged
     /// file. Btrfs is included here because fstat-to-fstat includes the
     /// subvolume device; it still requires every target range's
-    /// map_files proof below. Overlay backing switches, wrapping tmpfs
-    /// inode numbers and unknown filesystems keep the ordinary fresh
-    /// self-mapping probe.
+    /// map_files proof below. Overlay backing switches, wrapping
+    /// (`inode32`) tmpfs inode numbers and unknown filesystems keep the
+    /// ordinary fresh self-mapping probe; a caller that can prove a
+    /// tmpfs mount's inode numbers unique may retain there too.
     pub fn may_retain(&self) -> bool {
         self.fs_magic.is_some_and(|magic| {
             magic == BTRFS_SUPER_MAGIC

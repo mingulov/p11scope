@@ -361,7 +361,7 @@
             assert_eq!(
                 PinOutcome::for_map_files_refusal(
                     "gap".into(),
-                    PinMapFilesRefusal::Unproven(detail.clone())
+                    MapFilesRefusal::Unproven(detail.clone())
                 ),
                 PinOutcome::Wait {
                     cause: WaitCause::ParkRefused,
@@ -374,7 +374,7 @@
         assert_eq!(
             PinOutcome::for_map_files_refusal(
                 "gap".into(),
-                PinMapFilesRefusal::Unproven("VMA identity unreadable: probe".into())
+                MapFilesRefusal::Unproven("VMA identity unreadable: probe".into())
             ),
             PinOutcome::unproven(
                 UnprovenCause::FallbackUnproven,

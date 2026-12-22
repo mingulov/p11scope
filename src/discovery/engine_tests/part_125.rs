@@ -295,7 +295,9 @@ fn handle_table_repeated_wait_leaves_facts_revision_unchanged() {
 /// proving (pinned by the table-level twin and the B2 twin).
 #[test]
 fn handle_table_learned_retry_shares_a_resident_row() {
-    use crate::discovery::identity::{FileIdentity, MappedFile, ProvedEntry};
+    use crate::discovery::identity::ProvedEntry;
+    use scopekit_identity::file::keys::StatFileId;
+    use scopekit_identity::file::mapped::MappedFile;
     let (fixture, _view, _module, seed_pins) = loaded_seed_provider();
     let library = fixture._dir.path().join("seed-provider.so");
     let summary = seed_pins.pinned().next().expect("the seed pins one file");
@@ -342,10 +344,7 @@ fn handle_table_learned_retry_shares_a_resident_row() {
         maps,
         summary.sha256,
         Some(MappedFile {
-            identity: FileIdentity {
-                dev: libc::makedev(major, minor),
-                ino: maps.inode,
-            },
+            identity: StatFileId::from_word(libc::makedev(major, minor), maps.inode),
             fs_magic: Some(0xef53),
         }),
     );

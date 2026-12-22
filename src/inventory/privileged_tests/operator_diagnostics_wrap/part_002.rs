@@ -738,7 +738,7 @@ fn check_native_schedule(workload: &WrapWorkload, schedule: &[(&str, u64)]) -> R
         .collect();
     ensure!(targets.len() == 32 && slots == (4..36).collect() && addresses.len() == 32);
     // The native fixture reports lexical /proc/maps device identity. A
-    // map_files stat (self_mapped_identity) is the separate opened-file domain
+    // map_files stat (`self_mapped_file`) is the separate opened-file domain
     // and can have a different per-subvolume device on Btrfs.
     native_target_files(&targets, workload.dir.path())?;
     let calls: Vec<_> = rows.iter().filter(|row| row["kind"] == "call").collect();

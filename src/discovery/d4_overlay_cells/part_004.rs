@@ -695,9 +695,8 @@ fn k1_production_guard(
     io: &mut crate::discovery::scan::ProcScanIo,
 ) -> Result<(Result<(), String>, u64), String> {
     use crate::discovery::overlay_witness::witness_stats_for_test;
-    use crate::discovery::scan::{
-        GuardOutcome, ScanIo, candidate_groups, mapped_file_guard, witness_join,
-    };
+    use crate::discovery::scan::{ScanIo, candidate_groups, mapped_file_guard, witness_join};
+    use scopekit_identity::file::guard::GuardOutcome;
     use crate::process::{ProcessView, ProcessViewId};
     let view = ProcessView::open(ProcessViewId(pid), pid)
         .map_err(|error| format!("k1 production view {pid}: {error}"))?;

@@ -230,7 +230,7 @@ impl Drop for SegmentPin {
 
 struct SegmentIo<'w> {
     world: &'w BTreeMap<u32, Vec<scopekit_procfs::maps::MapEntry>>,
-    identities: &'w BTreeMap<ObjectKey, FileIdentity>,
+    identities: &'w BTreeMap<ObjectKey, StatFileId>,
     events: Arc<std::sync::Mutex<SegmentEvents>>,
     runs: Arc<std::sync::Mutex<FixtureRunTrace>>,
     owner: ReservationOwner,
@@ -259,7 +259,7 @@ impl ConfirmIo for SegmentIo<'_> {
     fn borrowed_pidfd<'a>(&self, pin: &'a Self::Pin) -> Option<std::os::fd::BorrowedFd<'a>> {
         Some(pin.file.as_fd())
     }
-    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<FileIdentity, String> {
+    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<StatFileId, String> {
         let runs = self.runs.lock().unwrap();
         assert!(
             runs.all_concrete_runs_closed(),

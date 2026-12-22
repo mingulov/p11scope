@@ -7,8 +7,7 @@ use super::confirm_shards::{
     AcceptedBatch, AcceptedKind, AcceptedRequest, SegmentProof, prove_and_finish_prepared,
 };
 use super::identity::{
-    ExaminedObject, FileIdentity, HeldExaminedObject, PinnedObjectId, PinnedObjects,
-    RetainedInventoryTarget,
+    ExaminedObject, HeldExaminedObject, PinnedObjectId, PinnedObjects, RetainedInventoryTarget,
 };
 use super::retained_member::ValidatedMemberSelector;
 use super::scan::CaptureWorkBudget;
@@ -23,6 +22,7 @@ use crate::attach::identity_iter::{
 };
 use scopekit_hostenv::lease::IoResources;
 use scopekit_hostenv::lease::ReservationOwner;
+use scopekit_identity::file::keys::StatFileId;
 use scopekit_procfs::maps::ObjectKey;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};

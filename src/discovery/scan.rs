@@ -11,15 +11,13 @@ use crate::discovery::caller_registry::cold_admit_member;
 use crate::discovery::elf_needed::read_elf_needed;
 use crate::discovery::hooks::HookRegistry;
 use crate::discovery::identity::{
-    ExaminedObject, FileIdentity, MappedFile, Pin, file_inodes_are_unique, forwardable_getter,
-    identity_of, pin_of,
+    ExaminedObject, file_inodes_are_unique, forwardable_getter, identity_of,
 };
 #[cfg(test)]
 use crate::discovery::overlay_witness::GAP_WITNESS_UNAVAILABLE;
 use crate::discovery::overlay_witness::{
     OVERLAY_WITNESS_QUERIES_PER_SCAN, WitnessDiagnosis, WitnessFailure, WitnessOutcome,
-    WitnessStage, WitnessVerdict, original_file_witness_required, prove_original_file_diagnosed,
-    witness_unavailable_refusal,
+    WitnessStage, WitnessVerdict, prove_original_file_diagnosed, witness_unavailable_refusal,
 };
 use crate::discovery::retained_member::RetainedGroupMember;
 use crate::discovery::scan_pass::{
@@ -38,6 +36,12 @@ use pkcs11_module::{
 };
 use scopekit_elf::{ElfAbi, ElfSnapshot, SymbolFact};
 use scopekit_heldfile::open_object;
+use scopekit_identity::file::change::Pin;
+use scopekit_identity::file::change::pin_of;
+use scopekit_identity::file::guard::GuardOutcome;
+use scopekit_identity::file::keys::StatFileId;
+use scopekit_identity::file::map_files::MapFilesRefusal;
+use scopekit_identity::file::mapped::MappedFile;
 use scopekit_procfs::maps::{
     Device, MapEntry, MapIndex, MappedPath, ObjectKey, Resolved, parse_maps,
 };
@@ -64,8 +68,6 @@ pub(crate) use self::budget::*;
 pub(crate) use self::cache::*;
 pub(crate) use self::decode::*;
 pub(crate) use self::witness::*;
-#[cfg(test)]
-use super::identity;
 use super::{kernel_identity, scan_pass};
 
 mod scan_limits;

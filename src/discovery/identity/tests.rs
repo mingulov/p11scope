@@ -2,7 +2,24 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/discovery/identity.rs
 
+use scopekit_identity::file::allowlist::KEY_IS_IDENTITY_FILESYSTEMS;
+use scopekit_identity::file::change::pin_of_fd;
+use scopekit_identity::file::guard::pin_proof_assembly;
+use scopekit_identity::file::map_files::{MAP_FILES_NAME_LEN, MapFilesDir, write_map_files_name};
 use scopekit_procfs::mountinfo::{mount_super_options, mount_super_options_for_tmpfs_device};
+
+/// Unmaps a test mapping on drop.
+struct SelfMapping {
+    base: *mut libc::c_void,
+    len: usize,
+}
+
+impl Drop for SelfMapping {
+    fn drop(&mut self) {
+        // SAFETY: `base` is a live mapping of `len` bytes this test made.
+        unsafe { libc::munmap(self.base, self.len) };
+    }
+}
 
 include!("tests/part_001.rs");
 include!("tests/part_002.rs");

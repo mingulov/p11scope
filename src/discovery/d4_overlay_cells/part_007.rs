@@ -64,7 +64,7 @@ fn copyup_old_file_setup_with(
 fn copyup_old_file_prove(
     pid: u32,
     file: &std::fs::File,
-    held: &crate::discovery::identity::MappedFile,
+    held: &scopekit_identity::file::mapped::MappedFile,
     key: ObjectKey,
     ranges: &[(u64, u64)],
 ) -> Result<
@@ -98,7 +98,7 @@ fn copyup_old_file_prove_retry(
     label: &str,
     pid: u32,
     file: &std::fs::File,
-    held: &crate::discovery::identity::MappedFile,
+    held: &scopekit_identity::file::mapped::MappedFile,
     key: ObjectKey,
     ranges: &[(u64, u64)],
 ) -> Result<
@@ -560,9 +560,8 @@ fn copyup_production_join(
     io: &mut crate::discovery::scan::ProcScanIo,
 ) -> Result<(CopyUpProductionOutcome, u64), String> {
     use crate::discovery::overlay_witness::witness_stats_for_test;
-    use crate::discovery::scan::{
-        GuardOutcome, ScanIo, candidate_groups, mapped_file_guard, witness_join_with_copyup,
-    };
+    use crate::discovery::scan::{ScanIo, candidate_groups, mapped_file_guard, witness_join_with_copyup};
+    use scopekit_identity::file::guard::GuardOutcome;
     use crate::process::{ProcessView, ProcessViewId};
     let view = ProcessView::open(ProcessViewId(pid), pid)
         .map_err(|error| format!("copyup join production view {pid}: {error}"))?;
@@ -745,11 +744,11 @@ fn copyup_join_row(
                     .metadata()
                     .map_err(|error| format!("copyup join lower fstat: {error}"))?;
                 if (metadata.dev(), metadata.ino())
-                    != (proof.mapped.identity.dev, proof.mapped.identity.ino)
+                    != (proof.mapped.identity.dev.word(), proof.mapped.identity.ino)
                 {
                     return Err(format!(
                         "copyup join proof names the wrong file: proof {:?} vs lower {:?}",
-                        (proof.mapped.identity.dev, proof.mapped.identity.ino),
+                        (proof.mapped.identity.dev.word(), proof.mapped.identity.ino),
                         (metadata.dev(), metadata.ino())
                     ));
                 }

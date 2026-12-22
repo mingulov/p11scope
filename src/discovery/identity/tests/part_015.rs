@@ -370,11 +370,8 @@
             device: Device { major: 8, minor: 1 },
             inode: 42,
         };
-        let on = |identity, fs_magic| MappedFile { identity, fs_magic }.key_is_identity(key);
-        let same = FileIdentity {
-            dev: libc::makedev(8, 1),
-            ino: 42,
-        };
+        let on = |identity, fs_magic| MappedFile { identity, fs_magic }.key_is_identity(p11scope_manifest::identity::maps_file_key(key));
+        let same = StatFileId::from_word(libc::makedev(8, 1), 42);
         // ext2/3/4, XFS, squashfs, EROFS: exactly the allowlist.
         for magic in [0xef53, 0x5846_5342, 0x7371_7368, 0xe0f5_e1e2] {
             assert!(on(same, Some(magic)), "{magic:#x}");
@@ -396,12 +393,9 @@
             assert!(!on(same, magic), "{magic:?}");
         }
         // The identity must be the key: another device or inode proves.
-        assert!(!on(FileIdentity { dev: 37, ino: 42 }, Some(0xef53)));
+        assert!(!on(StatFileId::from_word(37, 42), Some(0xef53)));
         assert!(!on(
-            FileIdentity {
-                dev: libc::makedev(8, 1),
-                ino: 43
-            },
+            StatFileId::from_word(libc::makedev(8, 1), 43),
             Some(0xef53)
         ));
     }
@@ -419,7 +413,7 @@
         // from fstat, ensuring reuse returns that proof, not a new identity
         // invented from a path, raw maps key or the lookup metadata.
         let calibrated = MappedFile {
-            identity: FileIdentity { dev: 37, ino: 9 },
+            identity: StatFileId::from_word(37, 9),
             fs_magic: Some(0x9123_683e),
         };
         entry.mapped = Some(calibrated);
@@ -475,7 +469,7 @@
         ] {
             let entry = pins.by_id.get_mut(&id).unwrap();
             entry.mapped = Some(MappedFile {
-                identity: FileIdentity { dev: 37, ino: 9 },
+                identity: StatFileId::from_word(37, 9),
                 fs_magic: magic,
             });
             entry.overlay = overlay;

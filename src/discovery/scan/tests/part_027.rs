@@ -12,7 +12,7 @@ impl CopyUpScriptIo {
             opens: std::collections::BTreeMap::new(),
             opened: Vec::new(),
             held: MappedFile {
-                identity: crate::discovery::identity::FileIdentity { dev: 9, ino: 9 },
+                identity: scopekit_identity::file::keys::StatFileId::from_word(9, 9),
                 fs_magic: None,
             },
         }
@@ -70,7 +70,7 @@ impl ScanIo for CopyUpScriptIo {
         _: u64,
         _: u64,
         _: &mut CaptureWorkBudget,
-    ) -> Result<std::io::Result<crate::discovery::identity::FileIdentity>, String> {
+    ) -> Result<std::io::Result<scopekit_identity::file::keys::StatFileId>, String> {
         panic!("the join never reads range identity")
     }
 
@@ -169,7 +169,7 @@ fn run_copyup_join(io: &mut CopyUpScriptIo, merged: &Path) -> Result<CopyUpJoin,
     let mut budget = CaptureWorkBudget::default();
     let file = std::fs::File::open("/dev/null").unwrap();
     let held = MappedFile {
-        identity: crate::discovery::identity::FileIdentity { dev: 42, ino: 7 },
+        identity: scopekit_identity::file::keys::StatFileId::from_word(42, 7),
         fs_magic: Some(K1_RED_OVERLAY_MAGIC),
     };
     witness_join_with_copyup(
@@ -639,8 +639,8 @@ fn copyup_fallback_unavailable_candidate_carries_diagnosis_note() {
     );
 }
 
-fn k1_red_identity() -> crate::discovery::identity::FileIdentity {
-    crate::discovery::identity::FileIdentity { dev: 42, ino: 7 }
+fn k1_red_identity() -> scopekit_identity::file::keys::StatFileId {
+    scopekit_identity::file::keys::StatFileId::from_word(42, 7)
 }
 
 fn k1_red_key() -> ObjectKey {
@@ -673,7 +673,7 @@ fn k1_red_entry(start: u64, permissions: &[u8; 4]) -> MapEntry {
 /// unproven and never consults the witness itself.
 fn run_k1_guard(
     io: &mut K1RedIo,
-    held: crate::discovery::identity::FileIdentity,
+    held: scopekit_identity::file::keys::StatFileId,
     group: &[&MapEntry],
 ) -> Result<GuardOutcome, String> {
     let view = ProcessView::open(crate::process::ProcessViewId(1), std::process::id()).unwrap();
@@ -690,7 +690,7 @@ fn run_k1_guard(
 /// for a proven outcome, which production never proves.
 fn run_k1_prove(
     io: &mut K1RedIo,
-    held: crate::discovery::identity::FileIdentity,
+    held: scopekit_identity::file::keys::StatFileId,
     outcome: GuardOutcome,
 ) -> Option<String> {
     let GuardOutcome::UnprovenOverlay { range } = outcome else {
@@ -716,7 +716,7 @@ fn k1_guard_marks_unproven_without_spending() {
         .map(|index| k1_red_entry(0x7f00_0000 + index * 0x1000, b"r-xp"))
         .collect();
     let group: Vec<&MapEntry> = entries.iter().collect();
-    let reads: std::collections::BTreeMap<(u64, u64), crate::discovery::identity::FileIdentity> =
+    let reads: std::collections::BTreeMap<(u64, u64), scopekit_identity::file::keys::StatFileId> =
         entries
             .iter()
             .map(|entry| ((entry.start, entry.end), held))
@@ -746,10 +746,10 @@ fn guard_reads_a_group_in_one_batch_and_refuses_a_middle_mismatch() {
         .map(|index| k1_red_entry(0x7f10_0000 + index * 0x1000, b"r-xp"))
         .collect();
     let group: Vec<&MapEntry> = entries.iter().collect();
-    let other = crate::discovery::identity::FileIdentity { dev: 42, ino: 8 };
+    let other = scopekit_identity::file::keys::StatFileId::from_word(42, 8);
     let mut reads: std::collections::BTreeMap<
         (u64, u64),
-        crate::discovery::identity::FileIdentity,
+        scopekit_identity::file::keys::StatFileId,
     > = entries
         .iter()
         .map(|entry| ((entry.start, entry.end), held))
@@ -782,10 +782,10 @@ fn guard_reads_a_group_in_one_batch_and_refuses_a_middle_mismatch() {
 /// identity on success, errno plus kind on refusal. Unprivileged
 /// self reads refuse; parity — not success — is the pin.
 fn identity_verdict_key(
-    verdict: &std::io::Result<crate::discovery::identity::FileIdentity>,
+    verdict: &std::io::Result<scopekit_identity::file::keys::StatFileId>,
 ) -> String {
     match verdict {
-        Ok(identity) => format!("ok:{}:{}", identity.dev, identity.ino),
+        Ok(identity) => format!("ok:{}:{}", identity.dev.word(), identity.ino),
         Err(error) => format!("err:{:?}:{:?}", error.raw_os_error(), error.kind()),
     }
 }
@@ -831,7 +831,7 @@ fn production_batch_matches_sequential_range_reads() {
         "the batch returns one verdict per range"
     );
     let mut sequential_io = ProcScanIo::new();
-    let sequential: Vec<std::io::Result<crate::discovery::identity::FileIdentity>> = ranges
+    let sequential: Vec<std::io::Result<scopekit_identity::file::keys::StatFileId>> = ranges
         .iter()
         .map(|&(start, end)| {
             sequential_io
@@ -861,7 +861,7 @@ fn guard_refuses_a_short_identity_batch() {
         .map(|index| k1_red_entry(0x7f10_0000 + index * 0x1000, b"r-xp"))
         .collect();
     let group: Vec<&MapEntry> = entries.iter().collect();
-    let reads: std::collections::BTreeMap<(u64, u64), crate::discovery::identity::FileIdentity> =
+    let reads: std::collections::BTreeMap<(u64, u64), scopekit_identity::file::keys::StatFileId> =
         entries
             .iter()
             .map(|entry| ((entry.start, entry.end), held))

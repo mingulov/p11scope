@@ -107,7 +107,7 @@ pub(super) fn classify_snapshot<'a>(
 /// with the named loss (a stale overlay mapping keeps the fresh upper
 /// `(dev, ino)`), and so does a ladder refusal marker.
 pub(super) fn prove_match(
-    expected: FileIdentity,
+    expected: StatFileId,
     slots: Option<&BTreeSet<Slot>>,
     group: &[&MapEntry],
     mapped: &MappedIdentities,
@@ -137,9 +137,9 @@ pub(super) fn prove_match(
                          pinned object is st_dev {} st_ino {}): a maps key collision",
                         entry.start,
                         entry.end,
-                        identity.dev,
+                        identity.dev.word(),
                         identity.ino,
-                        expected.dev,
+                        expected.dev.word(),
                         expected.ino
                     ),
                 ));

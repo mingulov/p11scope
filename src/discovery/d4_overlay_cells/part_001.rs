@@ -335,11 +335,8 @@ impl OverlayTruth {
         ObjectKey::of(&entries[0])
     }
 
-    fn map_files_identity(&self) -> FileIdentity {
-        FileIdentity {
-            dev: self.map_files_dev,
-            ino: self.map_files_ino,
-        }
+    fn map_files_identity(&self) -> StatFileId {
+        StatFileId::from_word(self.map_files_dev, self.map_files_ino)
     }
 }
 

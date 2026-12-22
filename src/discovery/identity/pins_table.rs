@@ -4,59 +4,6 @@
 
 use super::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Pin {
-    pub(super) ino: u64,
-    pub(super) size: u64,
-    pub(super) ctime: (i64, i64),
-}
-
-pub(crate) fn pin_of(file: &std::fs::File) -> Result<Pin, String> {
-    #[cfg(test)]
-    provider_metadata_read_test::metadata_read();
-    let md = file
-        .metadata()
-        .map_err(|error| format!("fstat failed: {error}"))?;
-    Ok(pin_from_metadata(&md))
-}
-
-/// `pin_of` for a borrowed descriptor (the pre-arm witness holds
-/// `OwnedFd`s, not `File`s): the same `(ino, size, ctime)` identity
-/// from the same fstat domain.
-pub(crate) fn pin_of_fd(fd: std::os::fd::BorrowedFd<'_>) -> Result<Pin, String> {
-    #[cfg(test)]
-    provider_metadata_read_test::metadata_read();
-    use std::os::unix::io::AsRawFd as _;
-    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
-    // SAFETY: fstat only reads; `fd` is borrowed, hence open.
-    if unsafe { libc::fstat(fd.as_raw_fd(), &mut stat) } != 0 {
-        return Err(format!("fstat failed: {}", std::io::Error::last_os_error()));
-    }
-    Ok(Pin {
-        ino: stat.st_ino,
-        size: stat.st_size as u64,
-        ctime: (stat.st_ctime, stat.st_ctime_nsec),
-    })
-}
-
-/// The pin of one `fstat` result: the same `(ino, size, ctime)` as
-/// [`pin_from_metadata`].
-pub(crate) fn pin_from_stat(stat: &libc::stat) -> Pin {
-    Pin {
-        ino: stat.st_ino,
-        size: stat.st_size as u64,
-        ctime: (stat.st_ctime, stat.st_ctime_nsec),
-    }
-}
-
-pub(crate) fn pin_from_metadata(md: &std::fs::Metadata) -> Pin {
-    Pin {
-        ino: md.ino(),
-        size: md.len(),
-        ctime: (md.ctime(), md.ctime_nsec()),
-    }
-}
-
 /// Capture-local opened-object identity. It has no stable or serialized meaning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PinnedObjectId(pub u32);

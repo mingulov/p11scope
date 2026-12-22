@@ -9,7 +9,7 @@ fn member_stop_drain_first_staging_key_refuses_the_later_hold() {
     let pid = fixture.child.id();
     let library = fixture._dir.path().join("seed-provider.so");
     touch_for_test(&library, 1_000_000);
-    let pin1 = crate::discovery::identity::pin_of(&std::fs::File::open(&library).unwrap()).unwrap();
+    let pin1 = scopekit_identity::file::change::pin_of(&std::fs::File::open(&library).unwrap()).unwrap();
     let mut engine = member_stop_engine();
     let mut session = ScriptedSession::default();
     // The drain stages generation 1 before any member stops.
@@ -48,7 +48,7 @@ fn member_stop_drain_first_staging_key_refuses_the_later_hold() {
     assert!(engine.member_stops_held(), "intake holds the mapper");
     // Churn, then the conflicting observation.
     touch_for_test(&library, 2_000_000);
-    let pin2 = crate::discovery::identity::pin_of(&std::fs::File::open(&library).unwrap()).unwrap();
+    let pin2 = scopekit_identity::file::change::pin_of(&std::fs::File::open(&library).unwrap()).unwrap();
     assert_ne!(pin1, pin2, "the churn step moves the pin");
     let file = std::fs::File::open(&library).unwrap();
     let (dev, ino) = crate::fanotify::file_identity(&file).unwrap();

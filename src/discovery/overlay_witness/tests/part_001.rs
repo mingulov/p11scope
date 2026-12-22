@@ -1,7 +1,7 @@
 
 fn overlay_held() -> MappedFile {
     MappedFile {
-        identity: FileIdentity { dev: 42, ino: 7 },
+        identity: StatFileId::from_word(42, 7),
         fs_magic: Some(OVERLAYFS_SUPER_MAGIC),
     }
 }
@@ -10,7 +10,7 @@ fn overlay_held() -> MappedFile {
 fn predicate_requires_overlay_and_equality() {
     let held = overlay_held();
     assert!(original_file_witness_required(&held, &held.identity));
-    let other = FileIdentity { dev: 42, ino: 9 };
+    let other = StatFileId::from_word(42, 9);
     assert!(!original_file_witness_required(&held, &other));
     let ext4 = MappedFile {
         identity: held.identity,
@@ -23,11 +23,11 @@ fn predicate_requires_overlay_and_equality() {
 #[test]
 fn predicate_fails_closed_on_unproven_filesystem() {
     let held = MappedFile {
-        identity: FileIdentity { dev: 42, ino: 7 },
+        identity: StatFileId::from_word(42, 7),
         fs_magic: None,
     };
     assert!(original_file_witness_required(&held, &held.identity));
-    let other = FileIdentity { dev: 42, ino: 9 };
+    let other = StatFileId::from_word(42, 9);
     assert!(!original_file_witness_required(&held, &other));
 }
 
@@ -243,7 +243,7 @@ fn verdict_is_unavailable_when_any_refused_range_is_unproven() {
 fn verdict_fail_closes_everything_else() {
     let range = (0x7f00_0000, 0x7f00_1000);
     let unavailable = WitnessVerdict::Failed(WitnessFailure::Unavailable);
-    let identity = FileIdentity { dev: 42, ino: 7 };
+    let identity = StatFileId::from_word(42, 7);
     for proof in [
         RangeProof::MapFiles(identity),
         RangeProof::Unavailable("the original-file witness refuses userspace proof".into()),

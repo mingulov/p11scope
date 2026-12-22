@@ -27,6 +27,11 @@ use p11scope_manifest::identity::{
 use p11scope_manifest::manifest::{Manifest, Resolution};
 use scopekit_elf::ElfAbi;
 use scopekit_heldfile::{open_object, open_regular};
+use scopekit_identity::file::allowlist::TMPFS_SUPER_MAGIC;
+use scopekit_identity::file::change::{Pin, pin_from_metadata, pin_of};
+use scopekit_identity::file::keys::StatFileId;
+use scopekit_identity::file::map_files::{MapFilesRefusal, map_files_identity};
+use scopekit_identity::file::mapped::MappedFile;
 use scopekit_identity::file::probe::{
     KernelSelfMappingProbe, SelfMappedFallback, SelfMappingProbe,
 };
@@ -54,7 +59,7 @@ mod scanned_bind;
 mod scanned_bind_modules;
 
 pub(crate) use self::file_proofs_identity::*;
-pub use self::file_proofs_keys::*;
+pub(crate) use self::file_proofs_keys::*;
 use self::file_proofs_mounts::*;
 pub use self::file_proofs_open::*;
 pub use self::manifest_pin::*;
@@ -130,21 +135,6 @@ use crate::process::{
 use crate::semantics_edge::resources::{
     OWNED_ALLOCATION_PADDING, ResourceLease, SemanticResourceRefusal, SemanticResourceReserver,
 };
-
-impl Pin {
-    /// Test-only field access: the `(ino, size, ctime)` the pin pins.
-    #[cfg(test)]
-    pub(crate) fn test_parts(&self) -> (u64, u64, (i64, i64)) {
-        (self.ino, self.size, self.ctime)
-    }
-
-    /// Test-only copy with a replaced ctime: the real copy-up race
-    /// shape (same file, rotated ctime).
-    #[cfg(test)]
-    pub(crate) fn test_with_ctime(&self, ctime: (i64, i64)) -> Pin {
-        Pin { ctime, ..*self }
-    }
-}
 
 #[cfg(test)]
 pub(crate) mod provider_metadata_read_test;
@@ -362,11 +352,7 @@ impl PinnedContentKey {
     #[cfg(test)]
     pub(crate) fn for_test(ino: u64, sha256: &str) -> Self {
         Self {
-            pin: Pin {
-                ino,
-                size: 0,
-                ctime: (0, 0),
-            },
+            pin: Pin::from_parts(ino, 0, (0, 0)),
             sha256: sha256.into(),
         }
     }
@@ -386,11 +372,6 @@ pub(crate) fn inodes_name_one_file(f_type: u64, super_options: Option<&str>) -> 
         return true;
     }
     tmpfs_nonunique_kind(super_options).is_none()
-}
-
-#[cfg(test)]
-pub(crate) fn self_mapped_identity(file: &std::fs::File) -> Result<FileIdentity, String> {
-    self_mapped_file(file).map(|mapped| mapped.identity)
 }
 
 impl PinnedObjects {

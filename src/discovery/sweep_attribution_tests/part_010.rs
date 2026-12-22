@@ -203,7 +203,7 @@ impl D4ZombieObservation {
         snapshot
     }
 
-    fn identity(&self, ready: &D4ZombieReady, name: &str) -> FileIdentity {
+    fn identity(&self, ready: &D4ZombieReady, name: &str) -> StatFileId {
         use std::os::fd::AsRawFd as _;
         self.validate(ready);
         let name = std::ffi::CString::new(name).unwrap();
@@ -227,10 +227,7 @@ impl D4ZombieObservation {
         // SAFETY: successful fstatat initialized stat.
         let stat = unsafe { stat.assume_init() };
         self.validate(ready);
-        FileIdentity {
-            dev: stat.st_dev,
-            ino: stat.st_ino,
-        }
+        StatFileId::from_word(stat.st_dev, stat.st_ino)
     }
 }
 

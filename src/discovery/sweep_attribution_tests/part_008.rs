@@ -8,9 +8,8 @@
 #[test]
 #[ignore = "root Btrfs disk TMPDIR, worker CLONE_FILES unshare and eligible BTF/task_vma identity; actual live-thread parity"]
 fn privileged_d4_btrfs_live_thread_private_files_backend_parity() {
-    use crate::discovery::identity::{
-        PinnedObjects, map_files_identity, test_fixture::real_scan_pin,
-    };
+    use crate::discovery::identity::{PinnedObjects, test_fixture::real_scan_pin};
+    use scopekit_identity::file::map_files::map_files_identity;
     use crate::discovery::kernel_identity::IdentitySession;
     use sha2::{Digest, Sha256};
     use std::os::unix::fs::{FileExt as _, MetadataExt as _};
@@ -43,10 +42,7 @@ fn privileged_d4_btrfs_live_thread_private_files_backend_parity() {
     let b_file = std::fs::File::open(&b_path).unwrap();
     let identity = |file: &std::fs::File| {
         let metadata = file.metadata().unwrap();
-        FileIdentity {
-            dev: metadata.dev(),
-            ino: metadata.ino(),
-        }
+        StatFileId::from_word(metadata.dev(), metadata.ino())
     };
     let a = identity(&a_file);
     let b = identity(&b_file);

@@ -557,7 +557,7 @@ fn preopen_call_site_excluded_name_scan_skips_consult() {
 /// rendering (the mixed-rendering twin pins the single kill).
 #[test]
 fn preopen_call_site_deleted_join_skips_consult() {
-    use crate::discovery::identity::FileIdentity;
+    use scopekit_identity::file::keys::StatFileId;
     use std::os::unix::fs::MetadataExt as _;
     let _force = ForcePreopenConsultGuard::forced();
     let mut fixture = MapFilesFallbackFixture::new();
@@ -583,7 +583,7 @@ fn preopen_call_site_deleted_join_skips_consult() {
         !preopen_group_single_path(group, &parsed_index),
         "premise: the all-deleted group is not single-path"
     );
-    let identity = FileIdentity { dev: 37, ino: 9 };
+    let identity = StatFileId::from_word(37, 9);
     fixture.map_files = MapFilesScript::Serve(File::open(fixture.path.clone()).unwrap());
     fixture.mapped = Some((MapFilesFallbackFixture::scripted_held(identity), identity));
     // The joined consult key: the observer namespace (the fixture
@@ -648,7 +648,7 @@ fn preopen_call_site_deleted_join_skips_consult() {
 /// instead of skipping.
 #[test]
 fn preopen_call_site_mixed_deleted_usable_group_skips_consult() {
-    use crate::discovery::identity::FileIdentity;
+    use scopekit_identity::file::keys::StatFileId;
     use std::os::unix::fs::MetadataExt as _;
     let _force = ForcePreopenConsultGuard::forced();
     let mut fixture = MapFilesFallbackFixture::new();
@@ -676,7 +676,7 @@ fn preopen_call_site_mixed_deleted_usable_group_skips_consult() {
         preopen_group_single_path(group, &parsed_index),
         "premise: the mixed deleted+usable group is single-path"
     );
-    let identity = FileIdentity { dev: 37, ino: 9 };
+    let identity = StatFileId::from_word(37, 9);
     fixture.map_files = MapFilesScript::Serve(File::open(fixture.path.clone()).unwrap());
     fixture.mapped = Some((MapFilesFallbackFixture::scripted_held(identity), identity));
     // The joined consult key: the observer namespace (the fixture

@@ -3,7 +3,8 @@
     use crate::discovery::identity::test_fixture::{
         PATH, SHA, large_owned_object, module, view_pin,
     };
-    use crate::discovery::identity::{FileIdentity, MappedFile};
+    use scopekit_identity::file::keys::StatFileId;
+    use scopekit_identity::file::mapped::MappedFile;
     use crate::discovery::scan::CollectionWork;
     use scopekit_procfs::maps_read::read_maps_or_refuse;
     use crate::discovery::sweep_attribution::{ConfirmIo, Confirmation, ConfirmedRead, MappedIdentities, RangeProof, SegmentPolicy};
@@ -19,17 +20,11 @@
     };
     /// The `vm_file` identities the scripted `map_files` reads return:
     /// one file per inode (a subvolume-style device, never the maps one).
-    const PROVIDER_FILE: FileIdentity = FileIdentity {
-        dev: 37,
-        ino: 4_242,
-    };
-    const LIBC_FILE: FileIdentity = FileIdentity { dev: 37, ino: 11 };
+    const PROVIDER_FILE: StatFileId = StatFileId::from_word(37, 4_242);
+    const LIBC_FILE: StatFileId = StatFileId::from_word(37, 11);
 
-    fn vm_file(entry: &MapEntry) -> FileIdentity {
-        FileIdentity {
-            dev: 37,
-            ino: entry.inode,
-        }
+    fn vm_file(entry: &MapEntry) -> StatFileId {
+        StatFileId::from_word(37, entry.inode)
     }
 
     fn entry(start: u64, perms: &[u8; 4], inode: u64, path: &str) -> MapEntry {

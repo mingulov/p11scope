@@ -59,11 +59,8 @@ fn exe() -> ExeIdentity {
 /// The `vm_file` identity scripted `map_files` reads return by default: one
 /// file per inode on a subvolume-style device (never the maps device, as
 /// on btrfs).
-fn vm_file(inode: u64) -> FileIdentity {
-    FileIdentity {
-        dev: 37,
-        ino: inode,
-    }
+fn vm_file(inode: u64) -> StatFileId {
+    StatFileId::from_word(37, inode)
 }
 
 /// The objects a deep scan of `entries` examined: every caller range's
@@ -89,7 +86,7 @@ struct Checks {
     nonunique: BTreeMap<PinnedObjectId, &'static str>,
     changed: BTreeSet<PinnedObjectId>,
     checked: RefCell<Vec<PinnedObjectId>>,
-    identities: BTreeMap<PinnedObjectId, Result<FileIdentity, String>>,
+    identities: BTreeMap<PinnedObjectId, Result<StatFileId, String>>,
     /// The filesystem magic of an object's self-mapping: absent means an
     /// ordinary non-allowlisted filesystem (tmpfs), so existing keys keep
     /// their per-range proof and userspace fallback; `None` entries script
@@ -684,7 +681,7 @@ struct Io {
     maps: Result<Vec<MapEntry>, String>,
     gone: bool,
     /// `map_files` identity by range start.
-    mapped: BTreeMap<u64, Result<FileIdentity, String>>,
+    mapped: BTreeMap<u64, Result<StatFileId, String>>,
 }
 
 impl Io {
@@ -704,7 +701,7 @@ impl Io {
 impl ConfirmIo for Io {
     type Pin = u64;
 
-    fn mapped_file(&mut self, _: u32, start: u64, _: u64) -> Result<FileIdentity, String> {
+    fn mapped_file(&mut self, _: u32, start: u64, _: u64) -> Result<StatFileId, String> {
         self.mapped
             .get(&start)
             .cloned()
@@ -863,7 +860,7 @@ fn loss_labels_are_stable_and_distinct() {
 
 /// The `map_files` identities of every provider range of `entries` with
 /// `inode`, all reading `identity`.
-fn ranges_reading(entries: &[MapEntry], inode: u64, identity: FileIdentity) -> MappedIdentities {
+fn ranges_reading(entries: &[MapEntry], inode: u64, identity: StatFileId) -> MappedIdentities {
     entries
         .iter()
         .filter(|entry| entry.inode == inode)

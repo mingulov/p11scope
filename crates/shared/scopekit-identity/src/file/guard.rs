@@ -190,7 +190,7 @@ pub fn range_path_is_deleted_marker(raw_path: Option<&[u8]>) -> bool {
 
 /// One pin-proof range: a same-key group member with its fresh
 /// `map_files` identity read.
-pub struct PinProofRange {
+pub struct PinProofRange<'a> {
     /// The range start (for messages).
     pub start: u64,
     /// The range end.
@@ -200,7 +200,7 @@ pub struct PinProofRange {
     /// The caller's [`range_path_is_deleted_marker`] answer.
     pub deleted_marker: bool,
     /// The fresh `map_files` identity read for this range.
-    pub identity: std::io::Result<StatFileId>,
+    pub identity: &'a std::io::Result<StatFileId>,
 }
 
 /// The pinned raw the proof binds: the scanned path's marker bit and
@@ -225,7 +225,7 @@ pub struct PinRaw {
 /// [`range_proof_verdict`].
 pub fn pin_proof_outcome(
     held_file: &MappedFile,
-    proof: &[PinProofRange],
+    proof: &[PinProofRange<'_>],
     opened: usize,
     raw: &PinRaw,
     replaced_reason: &str,
@@ -241,7 +241,7 @@ pub fn pin_proof_outcome(
     let Some(first) = proof.get(opened) else {
         return Err(Unproven("the group has no VMA range to open".into()));
     };
-    let ranged = match &first.identity {
+    let ranged = match first.identity {
         Ok(ranged) => ranged,
         Err(error) => {
             return Err(Unproven(format!("VMA identity unreadable: {error}")));
@@ -264,7 +264,7 @@ pub fn pin_proof_outcome(
         )));
     }
     for range in proof {
-        match range_proof_verdict(held_file, range.is_caller, &range.identity, note_caps) {
+        match range_proof_verdict(held_file, range.is_caller, range.identity, note_caps) {
             RangeProofVerdict::Proven | RangeProofVerdict::Skipped => {}
             RangeProofVerdict::NeedsWitness => {
                 return Err(Unproven(format!(

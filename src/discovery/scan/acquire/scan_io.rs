@@ -96,7 +96,10 @@ pub(crate) trait ScanIo {
     }
     /// The opened object's own `vm_file`, when `map_files` is readable
     /// (`identity::self_mapped_file`).
-    fn held_identity(&mut self, file: &File) -> Option<crate::discovery::identity::MappedFile> {
+    fn held_identity(
+        &mut self,
+        file: &File,
+    ) -> Option<scopekit_identity::file::mapped::MappedFile> {
         crate::discovery::identity::self_mapped_file(file).ok()
     }
     /// A target range's `vm_file` identity, read while the generation holds.
@@ -106,9 +109,9 @@ pub(crate) trait ScanIo {
         start: u64,
         end: u64,
         _budget: &mut CaptureWorkBudget,
-    ) -> Result<std::io::Result<crate::discovery::identity::FileIdentity>, String> {
+    ) -> Result<std::io::Result<scopekit_identity::file::keys::StatFileId>, String> {
         view.run_while_same(|| {
-            crate::discovery::identity::map_files_identity(view.pid(), start, end)
+            scopekit_identity::file::map_files::map_files_identity(view.pid(), start, end)
         })
     }
     /// Every range's `vm_file` identity for one guard group, in input
@@ -120,7 +123,7 @@ pub(crate) trait ScanIo {
         view: &ProcessView,
         ranges: &[(u64, u64)],
         budget: &mut CaptureWorkBudget,
-    ) -> Result<Vec<std::io::Result<crate::discovery::identity::FileIdentity>>, String> {
+    ) -> Result<Vec<std::io::Result<scopekit_identity::file::keys::StatFileId>>, String> {
         ranges
             .iter()
             .map(|&(start, end)| self.range_identity(view, start, end, budget))
@@ -145,13 +148,8 @@ pub(crate) trait ScanIo {
     /// read, never a reused identity). The default stats the live fd;
     /// scripted IOs override it to script the racing-VMA shape.
     fn restated_fd_key(&mut self, file: &File) -> std::io::Result<ObjectKey> {
-        file.metadata().map(|metadata| ObjectKey {
-            device: Device {
-                major: u64::from(libc::major(metadata.dev())),
-                minor: u64::from(libc::minor(metadata.dev())),
-            },
-            inode: metadata.ino(),
-        })
+        scopekit_identity::file::map_files::restated_fd_key(file)
+            .map(p11scope_manifest::identity::maps_object_key)
     }
     /// Stash a cold-minted survivor for this scan: later `open_maps`
     /// and `range_identity` calls route to it. The default drops the
@@ -344,7 +342,7 @@ impl ScanIo for ProcScanIo {
         start: u64,
         end: u64,
         budget: &mut CaptureWorkBudget,
-    ) -> Result<std::io::Result<crate::discovery::identity::FileIdentity>, String> {
+    ) -> Result<std::io::Result<scopekit_identity::file::keys::StatFileId>, String> {
         // One range through the stashed survivor when this scan holds
         // it: sequential cold-scan proofs (zombie scans are rare). The
         // member re-proves birth and liveness itself, which subsumes
@@ -359,10 +357,10 @@ impl ScanIo for ProcScanIo {
                 .mapped_file_metadata(start, end, budget)
                 .map(|metadata| {
                     use std::os::unix::fs::MetadataExt;
-                    crate::discovery::identity::FileIdentity {
-                        dev: metadata.dev(),
-                        ino: metadata.ino(),
-                    }
+                    scopekit_identity::file::keys::StatFileId::from_word(
+                        metadata.dev(),
+                        metadata.ino(),
+                    )
                 }))
         })
     }
@@ -372,7 +370,7 @@ impl ScanIo for ProcScanIo {
         view: &ProcessView,
         ranges: &[(u64, u64)],
         budget: &mut CaptureWorkBudget,
-    ) -> Result<Vec<std::io::Result<crate::discovery::identity::FileIdentity>>, String> {
+    ) -> Result<Vec<std::io::Result<scopekit_identity::file::keys::StatFileId>>, String> {
         // The cold survivor re-proves membership per range; zombie
         // scans are rare, so they keep the sequential reads.
         if self.cold_member_for(view.pid()).is_some() {
@@ -395,10 +393,10 @@ impl ScanIo for ProcScanIo {
                         .mapped_file_metadata(start, end, budget)
                         .map(|metadata| {
                             use std::os::unix::fs::MetadataExt;
-                            crate::discovery::identity::FileIdentity {
-                                dev: metadata.dev(),
-                                ino: metadata.ino(),
-                            }
+                            scopekit_identity::file::keys::StatFileId::from_word(
+                                metadata.dev(),
+                                metadata.ino(),
+                            )
                         })
                 })
                 .collect())

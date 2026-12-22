@@ -650,7 +650,7 @@
             .expect("the key routes the fresh pin");
         assert_eq!(routed, kept, "the sweep routes the kept id");
         assert_eq!(
-            acc.by_id.get(&routed).unwrap().pin.test_parts().2,
+            acc.by_id.get(&routed).unwrap().pin.parts().2,
             (2, 7),
             "generation 2 is kept"
         );

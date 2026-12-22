@@ -167,34 +167,19 @@
         };
         // Healthy: an unreachable root retries, and so does a file the
         // retained root cannot see under a foreign root.
-        assert!(pin_map_files_fallback_triggered(&failure(
-            Some(libc::ESRCH),
-            true
-        )));
-        assert!(pin_map_files_fallback_triggered(&failure(
-            Some(libc::ENOENT),
-            true
-        )));
+        assert!(failure(Some(libc::ESRCH), true).map_files_fallback());
+        assert!(failure(Some(libc::ENOENT), true).map_files_fallback());
         // An unreachable root retries whatever the root comparison
         // says: ESRCH under a live generation pin is a jail, not an
         // exit, even when the roots compare equal.
-        assert!(pin_map_files_fallback_triggered(&failure(
-            Some(libc::ESRCH),
-            false
-        )));
+        assert!(failure(Some(libc::ESRCH), false).map_files_fallback());
         // A genuinely missing file under the observer's own root never
         // retries, and neither does any other errno or a refusal that
         // carries no errno at all.
-        assert!(!pin_map_files_fallback_triggered(&failure(
-            Some(libc::ENOENT),
-            false
-        )));
-        assert!(!pin_map_files_fallback_triggered(&failure(
-            Some(libc::EACCES),
-            true
-        )));
-        assert!(!pin_map_files_fallback_triggered(&failure(None, true)));
-        assert!(!pin_map_files_fallback_triggered(&failure(None, false)));
+        assert!(!failure(Some(libc::ENOENT), false).map_files_fallback());
+        assert!(!failure(Some(libc::EACCES), true).map_files_fallback());
+        assert!(!failure(None, true).map_files_fallback());
+        assert!(!failure(None, false).map_files_fallback());
     }
 
     #[test]
@@ -269,26 +254,20 @@
     }
 
     /// A proven different file beside `held`: another device, another inode.
-    fn pin_stranger(held: FileIdentity) -> FileIdentity {
-        FileIdentity {
-            dev: held.dev + 0x100,
-            ino: held.ino + 1,
-        }
+    fn pin_stranger(held: StatFileId) -> StatFileId {
+        StatFileId::from_word(held.dev.word() + 0x100, held.ino + 1)
     }
 
     /// The scanned raw instance and held identity for the pin-proof
     /// tests: the fixture provider path under an 8:1 key.
-    fn pin_proof_setup() -> (ObjectKey, String, RawObjectInstance, FileIdentity) {
+    fn pin_proof_setup() -> (ObjectKey, String, RawObjectInstance, StatFileId) {
         let key = ObjectKey {
             device: Device { major: 8, minor: 1 },
             inode: INODE,
         };
         let module = module(key);
         let raw = RawObjectInstance::scanned(&module, key, &module.path).unwrap();
-        let held = FileIdentity {
-            dev: 0x801,
-            ino: INODE,
-        };
+        let held = StatFileId::from_word(0x801, INODE);
         (key, module.path, raw, held)
     }
 
@@ -303,7 +282,7 @@
     #[derive(Clone, Copy)]
     enum ScriptedRead {
         /// The range serves this `vm_file` identity.
-        Identity(FileIdentity),
+        Identity(StatFileId),
         /// The read fails `EACCES`: a capability refusal skips best-effort.
         AccessDenied,
         /// The read fails generically: a range unmapped since skips too.
@@ -316,7 +295,7 @@
     fn pin_scripted_proof<'a>(
         selected: &[&'a MapEntry],
         reads: &std::collections::BTreeMap<u64, ScriptedRead>,
-    ) -> Vec<(&'a MapEntry, std::io::Result<FileIdentity>)> {
+    ) -> Vec<(&'a MapEntry, std::io::Result<StatFileId>)> {
         selected
             .iter()
             .map(|entry| {
@@ -357,7 +336,7 @@
         );
         let outcome = pin_proof_outcome(&held_file, &proof, 0, &raw);
         assert!(
-            matches!(&outcome, Err(PinMapFilesRefusal::Unproven(reason)) if reason.contains("needs the original-file witness")),
+            matches!(&outcome, Err(MapFilesRefusal::Unproven(reason)) if reason.contains("needs the original-file witness")),
             "a lone equal overlay caller stays unproven like the scan guard: {outcome:?}"
         );
     }
@@ -379,7 +358,7 @@
         );
         let outcome = pin_proof_outcome(&held_file, &proof, 0, &raw);
         assert!(
-            matches!(&outcome, Err(PinMapFilesRefusal::Unproven(reason)) if reason.contains("needs the original-file witness")),
+            matches!(&outcome, Err(MapFilesRefusal::Unproven(reason)) if reason.contains("needs the original-file witness")),
             "a lone equal caller on an unproven filesystem stays unproven: {outcome:?}"
         );
     }
@@ -406,7 +385,7 @@
         );
         let outcome = pin_proof_outcome(&held_file, &proof, 0, &raw);
         assert!(
-            matches!(&outcome, Err(PinMapFilesRefusal::Unproven(reason)) if reason.contains("needs the original-file witness") && reason.contains("1000-2000")),
+            matches!(&outcome, Err(MapFilesRefusal::Unproven(reason)) if reason.contains("needs the original-file witness") && reason.contains("1000-2000")),
             "the first range meets the same witness rule as a later one: {outcome:?}"
         );
     }
@@ -433,7 +412,7 @@
         );
         let outcome = pin_proof_outcome(&held_file, &proof, 0, &raw);
         assert!(
-            matches!(&outcome, Err(PinMapFilesRefusal::Unproven(reason)) if reason.contains("needs the original-file witness") && reason.contains("1000-2000")),
+            matches!(&outcome, Err(MapFilesRefusal::Unproven(reason)) if reason.contains("needs the original-file witness") && reason.contains("1000-2000")),
             "the first range on an unproven filesystem stays unproven: {outcome:?}"
         );
     }
@@ -462,7 +441,7 @@
         );
         let outcome = pin_proof_outcome(&held_file, &proof, 0, &raw);
         assert!(
-            matches!(&outcome, Err(PinMapFilesRefusal::Unproven(reason)) if reason.contains("needs the original-file witness") && reason.contains("2000-3000")),
+            matches!(&outcome, Err(MapFilesRefusal::Unproven(reason)) if reason.contains("needs the original-file witness") && reason.contains("2000-3000")),
             "a later equal overlay caller stays unproven: {outcome:?}"
         );
     }
@@ -520,7 +499,7 @@
         );
         let outcome = pin_proof_outcome(&held_file, &proof, opened, &raw);
         assert!(
-            matches!(&outcome, Err(PinMapFilesRefusal::Refused(reason)) if reason.contains("names more than one file")),
+            matches!(&outcome, Err(MapFilesRefusal::Refused(reason)) if reason.contains("names more than one file")),
             "a different-path stranger refuses the whole key: {outcome:?}"
         );
     }
@@ -553,7 +532,7 @@
         );
         let outcome = pin_proof_outcome(&held_file, &proof, opened, &raw);
         assert!(
-            matches!(&outcome, Err(PinMapFilesRefusal::Refused(reason)) if reason.contains("names more than one file")),
+            matches!(&outcome, Err(MapFilesRefusal::Refused(reason)) if reason.contains("names more than one file")),
             "an earlier different-path stranger refuses the whole key: {outcome:?}"
         );
     }
@@ -587,7 +566,7 @@
         );
         let outcome = pin_proof_outcome(&held_file, &proof, opened, &raw);
         assert!(
-            matches!(&outcome, Err(PinMapFilesRefusal::Unproven(reason)) if reason.contains("needs the original-file witness") && reason.contains("2000-3000")),
+            matches!(&outcome, Err(MapFilesRefusal::Unproven(reason)) if reason.contains("needs the original-file witness") && reason.contains("2000-3000")),
             "a different-path overlay caller stays unproven: {outcome:?}"
         );
     }
@@ -616,7 +595,7 @@
         );
         let outcome = pin_proof_outcome(&held_file, &proof, 0, &raw);
         assert!(
-            matches!(&outcome, Err(PinMapFilesRefusal::Refused(reason)) if reason.contains("names more than one file")),
+            matches!(&outcome, Err(MapFilesRefusal::Refused(reason)) if reason.contains("names more than one file")),
             "a same-path stranger refuses the whole key: {outcome:?}"
         );
     }
@@ -674,7 +653,7 @@
         );
         let outcome = pin_proof_outcome(&held_file, &proof, 0, &raw);
         assert!(
-            matches!(&outcome, Err(PinMapFilesRefusal::Refused(reason)) if reason.contains("was refused without a proven file")),
+            matches!(&outcome, Err(MapFilesRefusal::Refused(reason)) if reason.contains("was refused without a proven file")),
             "an opened stranger refuses without a proven file: {outcome:?}"
         );
     }
@@ -750,7 +729,7 @@
         ];
         // Healthy control: the same shape with a readable opened
         // range proves, so the refusals below turn on the read error.
-        let healthy: Vec<(&MapEntry, std::io::Result<FileIdentity>)> =
+        let healthy: Vec<(&MapEntry, std::io::Result<StatFileId>)> =
             vec![(&entries[0], Ok(held)), (&entries[1], Ok(held))];
         assert_eq!(
             pin_proof_outcome(&held_file, &healthy, 0, &raw),
@@ -758,13 +737,13 @@
             "a readable equal opened range proves"
         );
         for errno in [libc::EACCES, libc::EPERM, libc::ENOENT] {
-            let proof: Vec<(&MapEntry, std::io::Result<FileIdentity>)> = vec![
+            let proof: Vec<(&MapEntry, std::io::Result<StatFileId>)> = vec![
                 (&entries[0], Err(std::io::Error::from_raw_os_error(errno))),
                 (&entries[1], Ok(held)),
             ];
             let outcome = pin_proof_outcome(&held_file, &proof, 0, &raw);
             assert!(
-                matches!(&outcome, Err(PinMapFilesRefusal::Unproven(reason)) if reason.contains("VMA identity unreadable")),
+                matches!(&outcome, Err(MapFilesRefusal::Unproven(reason)) if reason.contains("VMA identity unreadable")),
                 "an unreadable opened range (errno {errno}) refuses unproven: {outcome:?}"
             );
         }
@@ -817,16 +796,16 @@
             fs_magic: Some(0xef53),
         };
         let entries = [pin_proof_entry(0x1000, key, Some(&deleted), b"r--p")];
-        let proof: Vec<(&MapEntry, std::io::Result<FileIdentity>)> = vec![(&entries[0], Ok(held))];
+        let proof: Vec<(&MapEntry, std::io::Result<StatFileId>)> = vec![(&entries[0], Ok(held))];
         let outcome = pin_proof_outcome(&held_file, &proof, 0, &raw_deleted);
         assert!(
-            matches!(&outcome, Err(PinMapFilesRefusal::Refused(reason)) if reason.contains("replaced on disk while running")),
+            matches!(&outcome, Err(MapFilesRefusal::Refused(reason)) if reason.contains("replaced on disk while running")),
             "a deleted scanned path refuses with the replaced-file gap: {outcome:?}"
         );
         // Healthy twin: the identical shape under the ordinary path
         // proves.
         let live = [pin_proof_entry(0x1000, key, Some(&path), b"r--p")];
-        let proof: Vec<(&MapEntry, std::io::Result<FileIdentity>)> = vec![(&live[0], Ok(held))];
+        let proof: Vec<(&MapEntry, std::io::Result<StatFileId>)> = vec![(&live[0], Ok(held))];
         assert_eq!(
             pin_proof_outcome(&held_file, &proof, 0, &raw),
             Ok(()),
@@ -855,11 +834,11 @@
             2,
             "every same-key sibling stays in the proof set"
         );
-        let proof: Vec<(&MapEntry, std::io::Result<FileIdentity>)> =
+        let proof: Vec<(&MapEntry, std::io::Result<StatFileId>)> =
             vec![(&entries[0], Ok(held)), (&entries[1], Ok(held))];
         let outcome = pin_proof_outcome(&held_file, &proof, 0, &raw);
         assert!(
-            matches!(&outcome, Err(PinMapFilesRefusal::Refused(reason)) if reason.contains("replaced on disk while running")),
+            matches!(&outcome, Err(MapFilesRefusal::Refused(reason)) if reason.contains("replaced on disk while running")),
             "a deleted sibling refuses with the replaced-file gap: {outcome:?}"
         );
     }

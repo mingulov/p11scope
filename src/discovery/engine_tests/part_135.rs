@@ -808,7 +808,7 @@ fn member_stop_committed_supersede_refuses_the_hold() {
     let kept_id = engine.publish.pinned.pinned().next().expect("one pin").id;
     let kept_pin = engine.publish.pinned.pin_for(kept_id).expect("the kept pin");
     let live_pin =
-        crate::discovery::identity::pin_of(&std::fs::File::open(&library).unwrap()).unwrap();
+        scopekit_identity::file::change::pin_of(&std::fs::File::open(&library).unwrap()).unwrap();
     assert_eq!(kept_pin, live_pin, "generation 2 is kept");
     assert!(
         engine.retire.pending_superseded_keys.is_empty(),

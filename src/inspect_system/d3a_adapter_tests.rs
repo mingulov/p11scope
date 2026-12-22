@@ -5,7 +5,7 @@
 use super::with_confirmation_pools;
 use crate::discovery::caller_registry::ExeIdentity;
 use crate::discovery::confirm_shards::{ShardableIo, attribute_unselected_with_policy};
-use crate::discovery::identity::{FileIdentity, MappedFile, PinnedObjectId};
+use crate::discovery::identity::PinnedObjectId;
 use crate::discovery::proof_stats::MIN_PARALLEL_BATCH;
 use crate::discovery::scan::CaptureWorkBudget;
 use crate::discovery::sweep_attribution::{
@@ -13,6 +13,8 @@ use crate::discovery::sweep_attribution::{
 };
 use crate::fixture_guard::DieWithParent as _;
 use scopekit_hostenv::lease::{FdLease, ReservationOwner};
+use scopekit_identity::file::keys::StatFileId;
+use scopekit_identity::file::mapped::MappedFile;
 use scopekit_procfs::maps::{Device, MapEntry, ObjectKey};
 use scopekit_procfs::maps_read::read_maps_or_refuse;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -27,7 +29,7 @@ struct AdapterIo<'p> {
 
 impl ConfirmIo for AdapterIo<'_> {
     type Pin = std::fs::File;
-    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<FileIdentity, String> {
+    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<StatFileId, String> {
         self.os.mapped_file(pid, start, end)
     }
     fn mapped_files_reserved(
@@ -35,7 +37,7 @@ impl ConfirmIo for AdapterIo<'_> {
         pid: u32,
         ranges: &[(u64, u64)],
         lease: Option<FdLease>,
-    ) -> Vec<Result<FileIdentity, String>> {
+    ) -> Vec<Result<StatFileId, String>> {
         let results = self.os.mapped_files_reserved(pid, ranges, lease);
         // The actual OS directory has closed and returned its immediate
         // transient lease before final checks or the next PID can reuse it.
@@ -91,7 +93,7 @@ impl ObjectChecks for Held {
     }
     fn mapped_identity(&self, _: PinnedObjectId) -> Result<MappedFile, String> {
         Ok(MappedFile {
-            identity: FileIdentity { dev: 37, ino: 7001 },
+            identity: StatFileId::from_word(37, 7001),
             fs_magic: Some(0x01021994),
         })
     }

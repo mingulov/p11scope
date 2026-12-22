@@ -652,7 +652,7 @@ fn retained_group_member_map_file_stat_uses_survivor_tid_directory() {
     };
     match member.stat_map_file_with_opener(start, end, &capturing) {
         Ok(identity) => {
-            assert_ne!(identity.dev, 0, "file-backed range has a device");
+            assert_ne!(identity.dev.word(), 0, "file-backed range has a device");
             assert_ne!(identity.ino, 0, "file-backed range has an inode");
         }
         Err(error) => {
@@ -728,7 +728,7 @@ fn retained_group_member_zombie_survivor_serves_tid_map_files() {
         .expect("one file-backed executable range exists");
     match member.stat_map_file(start, end) {
         Ok(identity) => {
-            assert_ne!(identity.dev, 0, "file-backed range has a device");
+            assert_ne!(identity.dev.word(), 0, "file-backed range has a device");
             assert_ne!(identity.ino, 0, "file-backed range has an inode");
             assert_eq!(
                 guard.stat(start, end).expect("guard range stats"),

@@ -60,6 +60,7 @@ unicode-width = { version = "=0.2.2", default-features = false }
 p11scope-model = { version = "0.0.0", path = "crates/model", features = ["test-hook"] }
 scopekit-credit = { version = "0.0.0", path = "crates/shared/scopekit-credit", features = ["test-hook"] }
 scopekit-hostenv = { version = "0.0.0", path = "crates/shared/scopekit-hostenv", features = ["test-hook"] }
+scopekit-identity = { version = "0.0.0", path = "crates/shared/scopekit-identity", features = ["test-hook"] }
 scopekit-procfs = { version = "0.0.0", path = "crates/shared/scopekit-procfs", features = ["test-hook"] }
 jsonschema = { version = "0.60", default-features = false }
 object = { version = "0.39", default-features = false, features = ["read", "std"] }

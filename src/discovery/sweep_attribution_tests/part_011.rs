@@ -46,10 +46,7 @@ fn privileged_d4_btrfs_zombie_leader_single_survivor_backend_parity() {
     let held = std::fs::File::open(&path).unwrap();
     let identity = |file: &std::fs::File| {
         let metadata = file.metadata().unwrap();
-        FileIdentity {
-            dev: metadata.dev(),
-            ino: metadata.ino(),
-        }
+        StatFileId::from_word(metadata.dev(), metadata.ino())
     };
     let physical = identity(&held);
     let (mut child, ready) = D4ZombieChild::spawn(&path);
@@ -101,7 +98,7 @@ fn privileged_d4_btrfs_zombie_leader_single_survivor_backend_parity() {
             observation.validate(&ready);
             assert_eq!(
                 (ready.mapping.dev, ready.mapping.ino),
-                (physical.dev, physical.ino),
+                (physical.dev.word(), physical.ino),
                 "fixture: actual worker fstat matches held file"
             );
             assert_eq!(
@@ -194,7 +191,7 @@ fn privileged_d4_btrfs_zombie_leader_single_survivor_backend_parity() {
             ready.mapping.fd,
             ready.mapping.start,
             ready.mapping.end,
-            physical.dev,
+            physical.dev.word(),
             physical.ino,
             ready.returned_tid,
             ready.parent_tid
@@ -334,10 +331,7 @@ fn privileged_a_data_only_mapper_of_an_identity_key_is_never_attributed_on_ext4(
     let key_k = ObjectKey::of(&line);
     let index = index_binding(
         key_k,
-        FileIdentity {
-            dev: libc::makedev(key_k.device.major as u32, key_k.device.minor as u32),
-            ino: key_k.inode,
-        },
+        StatFileId::from_word(libc::makedev(key_k.device.major as u32, key_k.device.minor as u32), key_k.inode),
         Some(0xef53),
     );
     assert!(
@@ -425,7 +419,7 @@ impl CgroupProofProbe {
 }
 impl ConfirmIo for CgroupProofIo<'_> {
     type Pin = u64;
-    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<FileIdentity, String> {
+    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<StatFileId, String> {
         let answer = self.inner.mapped_file(pid, start, end);
         if self.cancel_first && self.inner.reads.borrow().len() == 1 {
             self.control.cancel();
@@ -562,7 +556,7 @@ impl CgroupOrderedIo {
 impl ConfirmIo for CgroupOrderedIo {
     type Pin = u64;
 
-    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<FileIdentity, String> {
+    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<StatFileId, String> {
         self.mapped_files(pid, &[(start, end)]).remove(0)
     }
 
@@ -570,7 +564,7 @@ impl ConfirmIo for CgroupOrderedIo {
         &mut self,
         pid: u32,
         ranges: &[(u64, u64)],
-    ) -> Vec<Result<FileIdentity, String>> {
+    ) -> Vec<Result<StatFileId, String>> {
         let answer = self.inner.mapped_files(pid, ranges);
         self.returned("proof");
         answer

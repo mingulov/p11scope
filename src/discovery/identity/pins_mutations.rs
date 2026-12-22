@@ -121,7 +121,7 @@ impl PinnedObjects {
         Some(crate::render::PrearmObjectChange {
             last_ok_ns: entry.last_ok_ns.get()?,
             detected_ns: entry.detected_ns.get()?,
-            previous_ino: entry.pin.ino,
+            previous_ino: entry.pin.parts().0,
         })
     }
 
@@ -510,7 +510,7 @@ impl PinnedObjects {
         let newer = self
             .by_id
             .get(&kept_id)
-            .is_some_and(|kept| kept.pin.ctime < entry.pin.ctime);
+            .is_some_and(|kept| kept.pin.parts().2 < entry.pin.parts().2);
         // Both branches carry the incoming proof flags the ordinary
         // merge carries: a collapse stays sticky, and the pin-time maps
         // rendering survives under the same full mapping (checked above).

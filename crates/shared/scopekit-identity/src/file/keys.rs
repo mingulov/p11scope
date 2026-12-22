@@ -44,8 +44,55 @@ use std::os::unix::fs::MetadataExt as _;
 ///
 /// From `fstat`/`statx` (`metadata.dev()`, `metadata.ino()`), and from
 /// `map_files` stats (which render the same domain on both sides of
-/// the 6.8 overlay change). Ports the `FileIdentity::{of,from_metadata}`
-/// constructors. Never compare with [`KernelFileId`] or [`MapsFileKey`].
+/// the 6.8 overlay change). Never compare with [`KernelFileId`] or
+/// [`MapsFileKey`].
+///
+/// The identity of the file the kernel installed in one mapping (the VMA's
+/// `vm_file`), read by following `/proc/<pid>/map_files/<start>-<end>`:
+/// `(st_dev, st_ino)` of exactly that file.
+///
+/// Which identity each side of a C1b comparison uses, and why — this is
+/// the fourth time this project has had to get it right:
+///
+/// - A maps key `(device, inode)` is NOT one file. Maps renders
+///   `i_sb->s_dev`: on btrfs one device for every subvolume, while inode
+///   numbers repeat across subvolumes (observed here: two unrelated files
+///   both rendered `00:23 45598`).
+/// - `fstat` of an opened fd is NOT comparable with maps either (1786658:
+///   btrfs `st_dev` is the subvolume's anonymous device, 0:37, never the
+///   maps device). And since 4.19 (stacked file operations) overlayfs
+///   `mmap` installs the BACKING file in the VMA (in v6.6 `ovl_mmap`
+///   calls `vma_set_file(vma, realfile)` directly; the
+///   `backing_file_mmap` step appears only in v6.8 `fs/backing-file.c`);
+///   what changed around 6.8 is only what procfs renders for maps
+///   lines. Before, maps shows the backing file itself (observed on
+///   6.1 and 6.6, 5498046); from then on it renders the user-visible
+///   overlay file (`file_user_inode` in `show_map_vma`; read in the
+///   6.17 source). `map_files` stat is the overlay identity on BOTH
+///   sides of 6.8, never the backing file: probed on 6.6.157 and
+///   7.0.14 (upper-only, lower-layer and second-mount files,
+///   xino=off), the `map_files` stat always equals `fstat` of the
+///   same path — when the layers are on different filesystems, with
+///   xino=off both even share the layer's pseudo `st_dev` (upper
+///   `(49, *)`, lower `(50, *)` while the mount itself is `0:48` on
+///   6.6), never the backing device maps shows pre-6.8.
+/// - So both sides compare like-for-like by construction: the candidate
+///   side stats the target's `map_files` range; the pinned side mmaps
+///   the held fd itself (one private read-only page, like
+///   `KernelSelfMappingProbe`) and stats `/proc/self/map_files` for
+///   that mapping. That the `map_files` stat equals `fstat` of the
+///   same path is observed (probed on both sides of 6.8) but not
+///   relied on. The same kernel path installs both VMAs and the same
+///   procfs code renders both
+///   (overlay or not, before or after 6.8), so equal identities are the
+///   same kernel file: on btrfs the subvolume's `(anon dev, ino)`, unique;
+///   on overlay both render this mount's view of the file, which is also
+///   why a second mount of the same lower file compares unequal (probed
+///   `(66, 11)` vs `(68, 11)` on 6.6).
+/// - Following a `map_files` link needs `CAP_SYS_ADMIN` or
+///   `CAP_CHECKPOINT_RESTORE` in the initial user namespace (`EPERM`
+///   otherwise), for `/proc/self` too. Without it nothing is proven and
+///   C1b fails closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct StatFileId {
     /// The fstat device word.
@@ -89,7 +136,7 @@ impl StatFileId {
     /// The word-constructor for recorded corpora and for call sites
     /// that already hold the word (never a maps or kernel word: wrap
     /// those in [`KernelDev`] and build a [`KernelFileId`] instead).
-    pub fn from_word(dev: u64, ino: u64) -> Self {
+    pub const fn from_word(dev: u64, ino: u64) -> Self {
         Self {
             dev: StatDev::from_word(dev),
             ino,

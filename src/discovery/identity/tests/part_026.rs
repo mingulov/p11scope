@@ -7,7 +7,7 @@
         let mapping = mapping_file_key(&file).unwrap();
         let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
         let calibrated = MappedFile {
-            identity: FileIdentity { dev: 37, ino: 9 },
+            identity: StatFileId::from_word(37, 9),
             fs_magic: Some(0x9123_683e),
         };
         let mut module = test_fixture::module(object_key(mapping));
@@ -56,7 +56,7 @@
                 Ok(calibrated)
             );
         }
-        module.mapped_identity = Some(FileIdentity { dev: 47, ino: 9 });
+        module.mapped_identity = Some(StatFileId::from_word(47, 9));
         let (refused, skipped) = pin_scanned_view_objects_with(
             &view,
             &[module],
@@ -121,7 +121,7 @@
     fn tmpfs_unique_inode_pin_reuses_mapped_proof_without_reprobing() {
         let (_dir, path) = tmpfs_pinnable_object("libpinned.so");
         let calibrated = MappedFile {
-            identity: FileIdentity { dev: 37, ino: 9 },
+            identity: StatFileId::from_word(37, 9),
             fs_magic: Some(TMPFS_SUPER_MAGIC),
         };
         let (pins, id, module) = file_with_scripted_proof(&path, calibrated);
@@ -161,7 +161,7 @@
     fn tmpfs_pin_change_forces_a_fresh_mapped_probe() {
         let (_dir, path) = tmpfs_pinnable_object("libchanging.so");
         let calibrated = MappedFile {
-            identity: FileIdentity { dev: 37, ino: 9 },
+            identity: StatFileId::from_word(37, 9),
             fs_magic: Some(TMPFS_SUPER_MAGIC),
         };
         let (pins, id, _) = file_with_scripted_proof(&path, calibrated);
@@ -181,7 +181,7 @@
     fn tmpfs_overlay_entry_keeps_fresh_mapped_probes() {
         let (_dir, path) = tmpfs_pinnable_object("liboverlay.so");
         let calibrated = MappedFile {
-            identity: FileIdentity { dev: 37, ino: 9 },
+            identity: StatFileId::from_word(37, 9),
             fs_magic: Some(TMPFS_SUPER_MAGIC),
         };
         let (mut pins, id, _) = file_with_scripted_proof(&path, calibrated);
@@ -194,7 +194,7 @@
     fn unknown_stored_magic_never_reuses_mapped_proof() {
         let (_dir, path) = tmpfs_pinnable_object("lib9p.so");
         let calibrated = MappedFile {
-            identity: FileIdentity { dev: 37, ino: 9 },
+            identity: StatFileId::from_word(37, 9),
             // 9P (V9FS_SUPER_MAGIC): retention needs the proof itself to
             // be tmpfs, not just the fd under it.
             fs_magic: Some(0x0102_1997),
@@ -211,7 +211,7 @@
         let file = std::fs::File::open(&path).unwrap();
         let mapping = mapping_file_key(&file).unwrap();
         let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
-        let read = FileIdentity { dev: 37, ino: 9 };
+        let read = StatFileId::from_word(37, 9);
         let module = |mapped_identity| ScannedModule {
             table_decode_attempted: false,
             key_is_identity: false,
@@ -237,7 +237,7 @@
             tables: Vec::new(),
             interfaces: Vec::new(),
         };
-        let pin = |module: ScannedModule, pinned: Result<FileIdentity, String>| {
+        let pin = |module: ScannedModule, pinned: Result<StatFileId, String>| {
             let mut budget = CaptureWorkBudget::default();
             let (objects, skipped) = pin_scanned_view_objects_with(
                 &view,
@@ -259,7 +259,7 @@
 
         // Same maps key, but the path now resolves to another subvolume's
         // file (btrfs): refused, never pinned as the scanned object.
-        let (count, skipped) = pin(module(Some(read)), Ok(FileIdentity { dev: 47, ino: 9 }));
+        let (count, skipped) = pin(module(Some(read)), Ok(StatFileId::from_word(47, 9)));
         assert_eq!(count, 0);
         assert_eq!(skipped.len(), 1, "{skipped:?}");
         assert!(
@@ -273,7 +273,7 @@
         let (count, skipped) = pin(module(Some(read)), Err("EPERM".into()));
         assert_eq!((count, skipped.len()), (1, 0), "{skipped:?}");
         // No scanned identity (map_files unreadable at scan time): key only.
-        let (count, skipped) = pin(module(None), Ok(FileIdentity { dev: 47, ino: 9 }));
+        let (count, skipped) = pin(module(None), Ok(StatFileId::from_word(47, 9)));
         assert_eq!((count, skipped.len()), (1, 0), "{skipped:?}");
     }
 
@@ -468,7 +468,7 @@
         let held = std::fs::File::open(&path).unwrap();
         let empty_path = dir.path().join("empty.so");
         std::fs::write(&empty_path, b"").unwrap();
-        assert!(self_mapped_identity(&std::fs::File::open(&empty_path).unwrap()).is_err());
+        assert!(self_mapped_file(&std::fs::File::open(&empty_path).unwrap()).map(|mapped| mapped.identity).is_err());
         // An independent mapping of the same file, as a target would hold.
         let other = std::fs::File::open(&path).unwrap();
         // SAFETY: a private read-only page of a valid fd, unmapped below.
@@ -486,7 +486,7 @@
         let _guard = SelfMapping { base, len: 4096 };
         let start = base as u64;
         let target = map_files_identity(std::process::id(), start, start + 4096);
-        match self_mapped_identity(&held) {
+        match self_mapped_file(&held).map(|mapped| mapped.identity) {
             Ok(identity) => {
                 assert_eq!(target.unwrap(), identity, "one file, one vm_file identity");
                 let metadata = held.metadata().unwrap();

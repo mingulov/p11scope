@@ -14,9 +14,15 @@ publish = false
 name = "scopekit_identity"
 path = "src/lib.rs"
 
+[features]
+# The observer's tests count held-file metadata reads through this hook.
+test-hook = ["dep:scopekit-credit", "scopekit-credit/test-hook"]
+
 [dependencies]
 libc = "0.2"
+scopekit-credit = { version = "0.0.0", path = "../scopekit-credit", optional = true }
 scopekit-heldfile = { version = "0.0.0", path = "../scopekit-heldfile" }
+scopekit-procfs = { version = "0.0.0", path = "../scopekit-procfs" }
 
 [dev-dependencies]
 # Temporary differential-test oracle for the kernel-word conversions
@@ -24,4 +30,3 @@ scopekit-heldfile = { version = "0.0.0", path = "../scopekit-heldfile" }
 # differential tests become recorded corpora. Needs its row in
 # architecture/crates.toml (baseline lane) naming that packet.
 p11scope-manifest = { version = "0.0.0", path = "../../manifest", features = ["identify"] }
-scopekit-procfs = { version = "0.0.0", path = "../scopekit-procfs" }

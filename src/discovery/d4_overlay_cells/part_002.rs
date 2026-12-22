@@ -604,7 +604,7 @@ fn overlay_truth_recording_names_maps_and_map_files() {
             inode: 13,
         }
     );
-    assert_eq!(pre.map_files_identity(), FileIdentity { dev: 42, ino: 7 });
+    assert_eq!(pre.map_files_identity(), StatFileId::from_word(42, 7));
     assert!(
         !pre.map_files_backing,
         "plan-default rendering: map_files shows the overlay inode"
@@ -657,7 +657,7 @@ fn overlay_truth_recording_names_maps_and_map_files() {
     );
     assert_ne!(
         backing.map_files_identity(),
-        FileIdentity { dev: 42, ino: 7 },
+        StatFileId::from_word(42, 7),
         "backing rendering differs from the overlay fstat"
     );
     assert_eq!(backing.statfs_magic, 0xef53, "backing file on ext4");

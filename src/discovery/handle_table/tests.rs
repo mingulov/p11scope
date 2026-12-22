@@ -3,7 +3,9 @@
 //! split-from: src/discovery/handle_table.rs
 
 use super::*;
-use crate::discovery::identity::{FileIdentity, MappedFile, ProvedEntry};
+use crate::discovery::identity::ProvedEntry;
+use scopekit_identity::file::keys::StatFileId;
+use scopekit_identity::file::mapped::MappedFile;
 use scopekit_procfs::maps::{Device, ObjectKey};
 use std::os::unix::fs::MetadataExt as _;
 
@@ -28,10 +30,7 @@ fn maps_key_for(path: &std::path::Path) -> ObjectKey {
 fn mapped_proof_for(key: ObjectKey) -> MappedFile {
     let device = libc::makedev(key.device.major as u32, key.device.minor as u32);
     MappedFile {
-        identity: FileIdentity {
-            dev: device,
-            ino: key.inode,
-        },
+        identity: StatFileId::from_word(device, key.inode),
         fs_magic: Some(0xef53),
     }
 }
@@ -235,7 +234,7 @@ fn same_open_file_proofs_merge_to_one_row() {
     .held("first admits");
     assert!(first.inserted);
     let own = MappedFile {
-        identity: FileIdentity { dev: 7, ino: 7 },
+        identity: StatFileId::from_word(7, 7),
         fs_magic: Some(0xef53),
     };
     let second = acquire(

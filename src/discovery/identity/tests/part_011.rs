@@ -92,7 +92,7 @@
         assert!(skipped.is_empty(), "{skipped:?}");
         assert!(acc.by_id.contains_key(&kept), "the id is stable");
         assert_eq!(
-            acc.by_id.get(&kept).unwrap().pin.test_parts().2,
+            acc.by_id.get(&kept).unwrap().pin.parts().2,
             (2, 7),
             "the pin never moves backwards"
         );
@@ -232,7 +232,7 @@
         assert!(acc.supersedes(key), "the rotation is recorded");
         assert!(acc.by_id.contains_key(&kept), "the id is stable");
         assert_eq!(
-            acc.by_id.get(&kept).unwrap().pin.test_parts().2,
+            acc.by_id.get(&kept).unwrap().pin.parts().2,
             (2, 7),
             "generation 2 rotates in"
         );
@@ -308,7 +308,7 @@
         assert!(acc.supersedes(key), "the rotation is recorded");
         assert!(acc.by_id.contains_key(&kept), "the id is stable");
         assert_eq!(
-            acc.by_id.get(&kept).unwrap().pin.test_parts().2,
+            acc.by_id.get(&kept).unwrap().pin.parts().2,
             (2, 7),
             "generation 2 rotates in"
         );

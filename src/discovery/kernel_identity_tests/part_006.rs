@@ -594,7 +594,7 @@ struct MemberPin {
 /// brackets) on the live child; the kernel side stays scripted.
 struct MemberIo {
     entries: Vec<MapEntry>,
-    identity: FileIdentity,
+    identity: StatFileId,
     exe: super::super::caller_registry::ExeIdentity,
     mint: bool,
     member_owner: ReservationOwner,
@@ -606,7 +606,7 @@ struct MemberIo {
 impl MemberIo {
     fn canned(
         entries: Vec<MapEntry>,
-        identity: FileIdentity,
+        identity: StatFileId,
         mint: bool,
         fallback_reads: Rc<RefCell<Vec<(u32, u64, u64)>>>,
     ) -> Self {
@@ -640,7 +640,7 @@ impl super::super::sweep_attribution::ConfirmIo for MemberIo {
         })
     }
 
-    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<FileIdentity, String> {
+    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<StatFileId, String> {
         self.fallback_reads.borrow_mut().push((pid, start, end));
         // A leader-path read for a zombie pid fails like the real kernel
         // (ESRCH): only the member path serves it. Live pids keep the

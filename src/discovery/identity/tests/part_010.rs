@@ -258,7 +258,7 @@
         assert!(skipped.is_empty(), "{skipped:?}");
         assert!(acc.by_id.contains_key(&kept), "the id is stable");
         assert_eq!(
-            acc.by_id.get(&kept).unwrap().pin.test_parts().2,
+            acc.by_id.get(&kept).unwrap().pin.parts().2,
             (2, 7),
             "the pin rotates in place"
         );
@@ -840,7 +840,7 @@
         assert!(acc.absorb(scan).is_empty());
         assert!(acc.supersedes(key), "the pin rotates");
         assert_eq!(
-            acc.by_id.get(&kept).unwrap().pin.test_parts().2,
+            acc.by_id.get(&kept).unwrap().pin.parts().2,
             (2, 7),
             "the rotated pin is kept"
         );

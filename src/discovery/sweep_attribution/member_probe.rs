@@ -34,7 +34,7 @@ impl<Io: ConfirmIo> ConfirmIo for WitnessNoFallback<Io> {
         self.inner.borrowed_pidfd(pin)
     }
 
-    fn mapped_file(&mut self, _pid: u32, _start: u64, _end: u64) -> Result<FileIdentity, String> {
+    fn mapped_file(&mut self, _pid: u32, _start: u64, _end: u64) -> Result<StatFileId, String> {
         Err(WITNESS_NO_USERSPACE_PROOF.to_string())
     }
 

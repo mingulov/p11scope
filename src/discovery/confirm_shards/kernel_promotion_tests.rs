@@ -4,13 +4,15 @@
 
 use super::{AcceptedKind, SegmentProof, attribute_unselected_with_segment_proof};
 use crate::discovery::caller_registry::ExeIdentity;
-use crate::discovery::identity::{ExaminedObject, FileIdentity, MappedFile, PinnedObjectId};
+use crate::discovery::identity::{ExaminedObject, PinnedObjectId};
 use crate::discovery::kernel_identity::{ProofDecision, RunFailure};
 use crate::discovery::scan::CaptureWorkBudget;
 use crate::discovery::sweep_attribution::{
     AttributionLoss, ConfirmIo, KnownKeyIndex, ObjectChecks, RANGE_NOT_MAPPED, SegmentPolicy,
 };
 use scopekit_hostenv::lease::ReservationOwner;
+use scopekit_identity::file::keys::StatFileId;
+use scopekit_identity::file::mapped::MappedFile;
 use scopekit_procfs::maps::{Device, MapEntry, ObjectKey};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::fd::{AsFd as _, AsRawFd as _};
@@ -28,11 +30,8 @@ fn key(inode: u64) -> ObjectKey {
     }
 }
 
-fn vm_file(inode: u64) -> FileIdentity {
-    FileIdentity {
-        dev: 37,
-        ino: inode,
-    }
+fn vm_file(inode: u64) -> StatFileId {
+    StatFileId::from_word(37, inode)
 }
 
 fn entry(start: u64, perms: &[u8; 4], inode: u64, path: &str) -> MapEntry {
@@ -137,7 +136,7 @@ impl ConfirmIo for FakeIo {
         Some(pin.file.as_fd())
     }
 
-    fn mapped_file(&mut self, _pid: u32, start: u64, _end: u64) -> Result<FileIdentity, String> {
+    fn mapped_file(&mut self, _pid: u32, start: u64, _end: u64) -> Result<StatFileId, String> {
         match start >> 28 {
             1 => Ok(vm_file(PROVIDER)),
             _ => Err(RANGE_NOT_MAPPED.into()),

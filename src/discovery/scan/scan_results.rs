@@ -129,10 +129,10 @@ pub struct Skipped {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScannedModule {
     /// The kernel `vm_file` identity of the file this scan opened and read
-    /// (`identity::self_mapped_identity`), when `map_files` was readable:
+    /// (`self_mapped_file`), when `map_files` was readable:
     /// the later pin must reopen exactly this file (a maps key alone is
     /// not one file on btrfs). `None` when unreadable or not scanned.
-    pub mapped_identity: Option<crate::discovery::identity::FileIdentity>,
+    pub mapped_identity: Option<scopekit_identity::file::keys::StatFileId>,
     /// Whether this scan proved the maps key is this file's identity
     /// ([`MappedFile::key_is_identity`]): any range rendered under `key`
     /// in any process is this file, so shape coverage may credit it.

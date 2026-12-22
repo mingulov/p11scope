@@ -328,7 +328,7 @@ impl Drop for AdapterPin {
 
 struct AdapterIo {
     entries: Vec<scopekit_procfs::maps::MapEntry>,
-    identity: FileIdentity,
+    identity: StatFileId,
     trace: Rc<RefCell<AdapterTrace>>,
     exe_reads: Cell<usize>,
     exec_changed: bool,
@@ -349,7 +349,7 @@ impl ConfirmIo for AdapterIo {
             trace: self.trace.clone(),
         })
     }
-    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<FileIdentity, String> {
+    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<StatFileId, String> {
         let mut trace = self.trace.borrow_mut();
         assert!(
             fd_open(trace.pin.unwrap()),
@@ -398,7 +398,7 @@ impl ConfirmIo for AdapterIo {
     }
 }
 
-struct AdapterChecks(FileIdentity, Option<u64>);
+struct AdapterChecks(StatFileId, Option<u64>);
 impl super::super::sweep_attribution::ObjectChecks for AdapterChecks {
     fn nonunique_inodes(&self, _: PinnedObjectId) -> Result<Option<&'static str>, String> {
         Ok(None)
@@ -409,8 +409,8 @@ impl super::super::sweep_attribution::ObjectChecks for AdapterChecks {
     fn mapped_identity(
         &self,
         _: PinnedObjectId,
-    ) -> Result<super::super::identity::MappedFile, String> {
-        Ok(super::super::identity::MappedFile {
+    ) -> Result<scopekit_identity::file::mapped::MappedFile, String> {
+        Ok(scopekit_identity::file::mapped::MappedFile {
             identity: self.0,
             fs_magic: self.1,
         })

@@ -741,7 +741,7 @@ impl ObjectChecks for ControlledObjectChecks<'_> {
     fn mapped_identity(
         &self,
         object: PinnedObjectId,
-    ) -> Result<crate::discovery::identity::MappedFile, String> {
+    ) -> Result<scopekit_identity::file::mapped::MappedFile, String> {
         if !self.work.charge(4) {
             return Err("cgroup object check interrupted".into());
         }

@@ -24,13 +24,13 @@ use crate::discovery::hooks::{HookAbi, HookRegistry};
 use crate::discovery::identity::{
     ClaimAuthority, ConservativePinSelection, ExaminedObject, GraphStep, InstalledModulesBacking,
     InstalledPinsBacking, ManifestPinError, ManifestPinning, ManifestStaleReason,
-    NoteRepresentation, Pin, PinnedConservativeCursor, PinnedObjectId, PinnedObjects,
-    PinnedTimingKey, PrearmPinnedInput, ReconciledModule, RetainedScannedInputs,
-    RetiredFileHandoff, ScannedInputMeasure, ScannedRebindCursor, StaleManifestObject, WaitCause,
-    bind_scanned_modules, bind_scanned_modules_strict, bind_scanned_modules_strict_gated,
-    canonicalize_scanned_overlays, open_view_executable_cached, open_view_rooted_object_cached,
-    opened_file_matches_maps, pin_manifest_objects_deferred_in_views_with_budget_and_filing,
-    pin_manifest_objects_deferred_in_views_with_prior_and_filing, pin_of,
+    NoteRepresentation, PinnedConservativeCursor, PinnedObjectId, PinnedObjects, PinnedTimingKey,
+    PrearmPinnedInput, ReconciledModule, RetainedScannedInputs, RetiredFileHandoff,
+    ScannedInputMeasure, ScannedRebindCursor, StaleManifestObject, WaitCause, bind_scanned_modules,
+    bind_scanned_modules_strict, bind_scanned_modules_strict_gated, canonicalize_scanned_overlays,
+    open_view_executable_cached, open_view_rooted_object_cached, opened_file_matches_maps,
+    pin_manifest_objects_deferred_in_views_with_budget_and_filing,
+    pin_manifest_objects_deferred_in_views_with_prior_and_filing,
     pin_prearm_objects_in_views_with_budget_and_filing, pin_scanned_view_objects_with_filing,
     pin_scanned_view_objects_with_table, preexec_object_key, retained_object_key_cached,
     self_mapped_fallback_detailed, self_mapped_fallback_key, target_paths_equal,
@@ -92,6 +92,8 @@ use p11scope_manifest::manifest::{
 };
 use pkcs11_module::{LinuxLayout, read_function_pointer};
 use scopekit_elf::{ElfAbi, ElfSnapshot, read_bounded_interpreter};
+use scopekit_identity::file::change::Pin;
+use scopekit_identity::file::change::pin_of;
 use scopekit_identity::file::probe::{
     KernelSelfMappingProbe, SelfMappedFallback, SelfMappingProbe,
 };

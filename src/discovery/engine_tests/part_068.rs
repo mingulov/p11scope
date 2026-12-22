@@ -5,7 +5,8 @@
 /// proof kind alone must not suffice for a two-member shape.
 #[test]
 fn fully_examined_shape_covers_same_shape_sharing() {
-    use crate::discovery::identity::{ExaminedObject, FileIdentity};
+    use crate::discovery::identity::ExaminedObject;
+    use scopekit_identity::file::keys::StatFileId;
     fn map_entry(path: &str, inode: u64) -> MapEntry {
         MapEntry {
             start: 0x1000,
@@ -56,7 +57,7 @@ fn fully_examined_shape_covers_same_shape_sharing() {
     let modules = vec![module(ObjectKey::of(&ten_maps[0]), "/tmp/a.so")];
     let examined = vec![ExaminedObject {
         key: ObjectKey::of(&ten_maps[1]),
-        identity: FileIdentity { dev: 0x801, ino: 2 },
+        identity: StatFileId::from_word(0x801, 2),
         key_is_identity: true,
     }];
     let credited = credited_scan_shape(true, &own_shape, &modules, &examined);
@@ -80,7 +81,8 @@ fn fully_examined_shape_covers_same_shape_sharing() {
 /// and PID 20 stays in the counted remainder.
 #[test]
 fn reviewed_unproved_physical_file_must_not_cover_key_collision() {
-    use crate::discovery::identity::{ExaminedObject, FileIdentity};
+    use crate::discovery::identity::ExaminedObject;
+    use scopekit_identity::file::keys::StatFileId;
     fn map_entry(path: &str, inode: u64) -> MapEntry {
         MapEntry {
             start: 0x1000,
@@ -113,10 +115,7 @@ fn reviewed_unproved_physical_file_must_not_cover_key_collision() {
     assert_eq!(own_shape.len(), 1);
     let examined = vec![ExaminedObject {
         key: ObjectKey::of(&sweep[0].1[0]),
-        identity: FileIdentity {
-            dev: 0x100_0001,
-            ino: 1,
-        },
+        identity: StatFileId::from_word(0x100_0001, 1),
         key_is_identity: false,
     }];
     let credited = credited_scan_shape(true, &own_shape, &[], &examined);
@@ -138,7 +137,8 @@ fn reviewed_unproved_physical_file_must_not_cover_key_collision() {
 /// The credit still flows and the unselected process is covered.
 #[test]
 fn reviewed_proved_identity_covers_same_key_sharing() {
-    use crate::discovery::identity::{ExaminedObject, FileIdentity};
+    use crate::discovery::identity::ExaminedObject;
+    use scopekit_identity::file::keys::StatFileId;
     fn map_entry(path: &str, inode: u64) -> MapEntry {
         MapEntry {
             start: 0x1000,
@@ -160,10 +160,7 @@ fn reviewed_proved_identity_covers_same_key_sharing() {
     assert_eq!(own_shape.len(), 1);
     let examined = vec![ExaminedObject {
         key: ObjectKey::of(&sweep[0].1[0]),
-        identity: FileIdentity {
-            dev: 0x80_0001,
-            ino: 1,
-        },
+        identity: StatFileId::from_word(0x80_0001, 1),
         key_is_identity: true,
     }];
     let credited = credited_scan_shape(true, &own_shape, &[], &examined);

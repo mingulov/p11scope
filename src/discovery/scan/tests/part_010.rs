@@ -694,7 +694,7 @@ fn privileged_foreign_mount_namespace_scan_collapses_unopenable_objects() {
             gated.reason
         );
         assert!(
-            map_files_fallback_triggered(&gated),
+            gated.map_files_fallback(),
             "the gated failure must trigger the map_files fallback: {gated:?}"
         );
         Ok::<(), String>(())

@@ -547,12 +547,10 @@
             },
             inode: meta.ino(),
         };
-        assert!(unresolved_fd_matches_maps(
-            &file,
+        assert!(check_unresolved_key(&file,
             fd_key,
             maps_key,
-            &mut budget
-        ));
+            &mut budget).is_ok());
         // The bridge branch, portably: the fd key names the fstat
         // domain while the maps key names the mount-table domain. On
         // btrfs they already differ; elsewhere the scripted device
@@ -567,7 +565,7 @@
         }
         assert_ne!(split_fd_key, maps_key);
         assert!(
-            unresolved_fd_matches_maps(&file, split_fd_key, maps_key, &mut budget),
+            check_unresolved_key(&file, split_fd_key, maps_key, &mut budget).is_ok(),
             "the kernel rendering bridges the split identity"
         );
         // Negative: a foreign fd never stands for this maps key.
@@ -575,7 +573,7 @@
         let foreign_path = second_owned_object(&foreign_dir);
         let foreign = scopekit_heldfile::open_object(&foreign_path).unwrap();
         assert!(
-            !unresolved_fd_matches_maps(&foreign, split_fd_key, maps_key, &mut budget),
+            !check_unresolved_key(&foreign, split_fd_key, maps_key, &mut budget).is_ok(),
             "a foreign fd must refuse"
         );
     }

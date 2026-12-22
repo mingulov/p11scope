@@ -133,12 +133,12 @@ fn d3a_directory_final_drop_fences_immediate_reuse() {
 /// overlay keys by never producing `MapFiles` proofs.
 #[test]
 fn k1_sweep_userspace_identity_equality_joins() {
-    let expected = FileIdentity { dev: 42, ino: 7 };
+    let expected = StatFileId::from_word(42, 7);
     let entry = mapping(0x7f00_0000, b"r-xp", 7, "/opt/prov.so");
     let mapped =
         MappedIdentities::from([((entry.start, entry.end), RangeProof::MapFiles(expected))]);
     prove_match(expected, None, &[&entry], &mapped, false).expect("equal userspace identity joins");
-    let other = FileIdentity { dev: 42, ino: 9 };
+    let other = StatFileId::from_word(42, 9);
     let mapped = MappedIdentities::from([((entry.start, entry.end), RangeProof::MapFiles(other))]);
     let (loss, _) = prove_match(expected, None, &[&entry], &mapped, false)
         .expect_err("unequal identity refuses");
@@ -182,7 +182,7 @@ fn k2_sweep_overlay_userspace_equality_refuses() {
 /// the kernel proof.
 #[test]
 fn k2_prove_match_overlay_refuses_userspace_joins_kernel() {
-    let expected = FileIdentity { dev: 42, ino: 7 };
+    let expected = StatFileId::from_word(42, 7);
     let entry = mapping(0x7f00_0000, b"r-xp", 7, "/opt/prov.so");
     let range = (entry.start, entry.end);
     let mapped = MappedIdentities::from([(range, RangeProof::MapFiles(expected))]);
@@ -213,7 +213,7 @@ fn k2_prove_match_overlay_refuses_userspace_joins_kernel() {
 /// sweep kernel proof, never like userspace identity.
 #[test]
 fn k1_r2_prove_match_witnessed_joins_overlay() {
-    let expected = FileIdentity { dev: 42, ino: 7 };
+    let expected = StatFileId::from_word(42, 7);
     let entry = mapping(0x7f00_0000, b"r-xp", 7, "/opt/prov.so");
     let range = (entry.start, entry.end);
     let mapped = MappedIdentities::from([(range, RangeProof::Witnessed)]);
@@ -338,7 +338,7 @@ fn k1_witness_adapter_refuses_userspace_proof() {
 #[test]
 fn k1_witness_adapter_delegates_everything_else() {
     let mut inner = Io::healthy();
-    inner.mapped.insert(0, Ok(FileIdentity { dev: 1, ino: 2 }));
+    inner.mapped.insert(0, Ok(StatFileId::from_word(1, 2)));
     let mut adapter = WitnessNoFallback::new(inner);
     assert!(
         adapter.mapped_file(10_001, 0, 0x1000).is_err(),

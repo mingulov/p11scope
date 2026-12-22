@@ -365,7 +365,7 @@ fn scripted_started_witness() -> (tempfile::TempDir, super::StartupWitness<Scrip
     std::fs::write(&path, [0x7fu8, b'E', b'L', b'F']).expect("write");
     let meta = std::fs::metadata(&path).expect("fstat");
     let file = std::fs::File::open(&path).expect("open");
-    let pin = crate::discovery::identity::pin_of(&file).expect("pin");
+    let pin = scopekit_identity::file::change::pin_of(&file).expect("pin");
     let raw = file.into_raw_fd();
     // SAFETY: owned fd from an open File.
     let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(raw) };
@@ -422,7 +422,7 @@ fn scripted_started_witness_live() -> (
     std::fs::write(&path, [0x7fu8, b'E', b'L', b'F']).expect("write");
     let meta = std::fs::metadata(&path).expect("fstat");
     let file = std::fs::File::open(&path).expect("open");
-    let pin = crate::discovery::identity::pin_of(&file).expect("pin");
+    let pin = scopekit_identity::file::change::pin_of(&file).expect("pin");
     let raw = file.into_raw_fd();
     // SAFETY: owned fd from an open File.
     let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(raw) };

@@ -50,10 +50,6 @@ pub(crate) fn nonunique_inode_kind(f_type: u64) -> Option<&'static str> {
         .find_map(|(magic, name)| (*magic == f_type).then_some(*name))
 }
 
-/// Tmpfs `f_type`: whether inode numbers name one file depends on the
-/// mount's `inode32`/`inode64` option, read from the mount table.
-pub(crate) const TMPFS_SUPER_MAGIC: u64 = 0x0102_1994;
-
 /// The non-unique-inode kind for a tmpfs mount whose super-options could
 /// not be read: shared with gap renderers so the kind match cannot drift
 /// from the classifier.
@@ -338,31 +334,6 @@ impl scopekit_heldfile::ProbeBudget for BudgetAdapter<'_> {
     }
 }
 
-/// Whether one opened fd may stand for a maps identity when mount
-/// resolution is impossible (neither the target nor the observer table
-/// names the fd's mount): equal keys accept; otherwise the kernel's own
-/// rendering of this exact fd decides. Unlike
-/// [`opened_file_matches_maps`] this consults the probe beyond
-/// overlayfs: a btrfs subvolume file renders its filesystem device in
-/// maps while `fstat` reports the subvolume's anonymous device, and
-/// only the kernel can bridge the two. The caller must have proven the
-/// fd is the VMA's file first (the held-vs-range proof) — this compares
-/// renderings against the maps key, it does not identify files across
-/// subvolumes. An inconclusive probe always refuses.
-pub(crate) fn unresolved_fd_matches_maps(
-    file: &std::fs::File,
-    fd_key: ObjectKey,
-    maps_key: ObjectKey,
-    budget: &mut CaptureWorkBudget,
-) -> bool {
-    scopekit_identity::file::probe::unresolved_fd_matches_maps(
-        file,
-        maps_file_key(fd_key),
-        maps_file_key(maps_key),
-        &mut BudgetAdapter(budget),
-    )
-}
-
 /// Whether one opened fd may stand for a maps identity: equal keys accept
 /// without consulting the probe; a split identity accepts only when the
 /// kernel renders this exact fd at the maps key.
@@ -415,4 +386,74 @@ pub(crate) fn self_mapped_fallback_detailed(
         &mut BudgetAdapter(budget),
         probe,
     )
+}
+
+/// The scan's accept/refuse comparison for one opened fd against its maps
+/// key, under the capture budget (see
+/// [`scopekit_identity::file::guard::check_opened_key`]).
+pub(crate) fn check_opened_key(
+    file: &std::fs::File,
+    actual: ObjectKey,
+    expected: ObjectKey,
+    budget: &mut CaptureWorkBudget,
+) -> Result<(), String> {
+    scopekit_identity::file::guard::check_opened_key(
+        file,
+        maps_file_key(actual),
+        maps_file_key(expected),
+        &mut BudgetAdapter(budget),
+        &KernelSelfMappingProbe,
+    )
+}
+
+/// The same comparison where mount resolution is impossible: the kernel's
+/// rendering decides splits on any filesystem.
+pub(crate) fn check_unresolved_key(
+    file: &std::fs::File,
+    actual: ObjectKey,
+    expected: ObjectKey,
+    budget: &mut CaptureWorkBudget,
+) -> Result<(), String> {
+    scopekit_identity::file::guard::check_unresolved_key(
+        file,
+        maps_file_key(actual),
+        maps_file_key(expected),
+        &mut BudgetAdapter(budget),
+    )
+}
+
+/// Whether `mapped` may be reused for a held, pin-unchanged `file`
+/// without a fresh self-mapping: the [`MappedFile::may_retain`]
+/// filesystems, plus tmpfs mounts with proven-unique inodes. Tmpfs with
+/// `inode64` (the modern default) names one file per number exactly like
+/// the allowlisted filesystems; with `inode32` the 32-bit counter wraps
+/// and two live files can share a number, so retention stays off there.
+/// Both the stored proof and the live fd must agree on tmpfs, and the
+/// mount's uniqueness is re-verified per call (reads only: fstatfs plus
+/// the bounded mount-table lookup, no mapping and no epoch churn); any
+/// classification failure fails closed to a fresh probe. The pin recheck
+/// at the call site still guards content changes. Without this every
+/// sweep pass re-maps every tmpfs object in the multi-threaded observer,
+/// and each of those mappings globalizes the file's instance epoch,
+/// shedding calls stamped before the re-verified observation.
+pub(crate) fn retainable_for(mapped: &MappedFile, file: &std::fs::File) -> bool {
+    use std::os::fd::AsRawFd as _;
+    if mapped.may_retain() {
+        return true;
+    }
+    if mapped.fs_magic != Some(TMPFS_SUPER_MAGIC) {
+        return false;
+    }
+    let mut buf = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: `fstatfs` fills `buf` for a valid fd; only read on success.
+    // `f_type` is signed on glibc and unsigned on musl; the magic fits both.
+    #[allow(clippy::unnecessary_cast)]
+    let current = unsafe {
+        if libc::fstatfs(file.as_raw_fd(), buf.as_mut_ptr()) != 0 {
+            return false;
+        }
+        buf.assume_init().f_type as u64 & 0xffff_ffff
+    };
+    current == TMPFS_SUPER_MAGIC
+        && filesystem_without_unique_inodes(file.as_raw_fd()).is_ok_and(|kind| kind.is_none())
 }

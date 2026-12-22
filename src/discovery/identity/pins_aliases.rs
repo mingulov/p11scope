@@ -370,9 +370,9 @@ impl PinnedObjects {
     /// Total pinned object bytes, saturating: the shared manifest+pre-arm
     /// byte accounting base (packet 6.13, R2-D1-3).
     pub(crate) fn pinned_object_bytes(&self) -> u64 {
-        self.by_id
-            .values()
-            .fold(0u64, |total, entry| total.saturating_add(entry.pin.size))
+        self.by_id.values().fold(0u64, |total, entry| {
+            total.saturating_add(entry.pin.parts().1)
+        })
     }
 
     /// Re-files one manifest alias split by pre-6.8 overlayfs onto its scan pin.

@@ -172,7 +172,7 @@ fn d3c_world_map(
     pids: &[(u32, Vec<usize>)],
 ) -> (
     BTreeMap<u32, Vec<scopekit_procfs::maps::MapEntry>>,
-    BTreeMap<ObjectKey, super::super::identity::FileIdentity>,
+    BTreeMap<ObjectKey, scopekit_identity::file::keys::StatFileId>,
 ) {
     let facts = [world.provider, world.examined];
     let entries = |number: usize| {
@@ -253,7 +253,7 @@ pub(super) fn maybe_expire_pre_member_check(work: &mut TargetWorkDeadline) {
 fn d3c_packet_with(
     hook: &mut impl SegmentProof,
     world_map: &BTreeMap<u32, Vec<scopekit_procfs::maps::MapEntry>>,
-    identities: &BTreeMap<ObjectKey, super::super::identity::FileIdentity>,
+    identities: &BTreeMap<ObjectKey, scopekit_identity::file::keys::StatFileId>,
     events: &Arc<std::sync::Mutex<SegmentEvents>>,
     runs: &Arc<std::sync::Mutex<FixtureRunTrace>>,
     owner: &ReservationOwner,
@@ -288,7 +288,7 @@ fn d3c_packet_with(
 fn d3c_packet(
     hook: &mut impl SegmentProof,
     world_map: &BTreeMap<u32, Vec<scopekit_procfs::maps::MapEntry>>,
-    identities: &BTreeMap<ObjectKey, super::super::identity::FileIdentity>,
+    identities: &BTreeMap<ObjectKey, scopekit_identity::file::keys::StatFileId>,
     events: &Arc<std::sync::Mutex<SegmentEvents>>,
     runs: &Arc<std::sync::Mutex<FixtureRunTrace>>,
     owner: &ReservationOwner,
@@ -719,7 +719,7 @@ impl ConfirmIo for TogglePidfdIo<'_> {
         }
     }
 
-    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<FileIdentity, String> {
+    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<StatFileId, String> {
         self.inner.mapped_file(pid, start, end)
     }
 

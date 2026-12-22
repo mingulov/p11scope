@@ -7,9 +7,8 @@
 #[test]
 #[ignore = "root Btrfs disk TMPDIR, private mount namespaces and eligible BTF/task_vma identity; actual bind alias parity"]
 fn privileged_d4_btrfs_bind_alias_backend_parity() {
-    use crate::discovery::identity::{
-        PinnedObjects, map_files_identity, test_fixture::real_scan_pin,
-    };
+    use crate::discovery::identity::{PinnedObjects, test_fixture::real_scan_pin};
+    use scopekit_identity::file::map_files::map_files_identity;
     use crate::discovery::kernel_identity::IdentitySession;
     use sha2::{Digest, Sha256};
     use std::os::unix::fs::{FileExt as _, MetadataExt as _};
@@ -43,14 +42,8 @@ fn privileged_d4_btrfs_bind_alias_backend_parity() {
     let b_file = std::fs::File::open(&alias_path).unwrap();
     let a = a_file.metadata().unwrap();
     let b = b_file.metadata().unwrap();
-    let a_identity = FileIdentity {
-        dev: a.dev(),
-        ino: a.ino(),
-    };
-    let b_identity = FileIdentity {
-        dev: b.dev(),
-        ino: b.ino(),
-    };
+    let a_identity = StatFileId::from_word(a.dev(), a.ino());
+    let b_identity = StatFileId::from_word(b.dev(), b.ino());
     assert_ne!(
         a_identity, b_identity,
         "parent alias is an actual different physical file"
@@ -75,7 +68,7 @@ fn privileged_d4_btrfs_bind_alias_backend_parity() {
         let current = std::fs::metadata(&alias_path).unwrap();
         assert_eq!(
             (current.dev(), current.ino()),
-            (b_identity.dev, b_identity.ino),
+            (b_identity.dev.word(), b_identity.ino),
             "the parent alias still opens B"
         );
     };
@@ -149,7 +142,7 @@ fn privileged_d4_btrfs_bind_alias_backend_parity() {
     let pinned = pins.file_for(object).unwrap().metadata().unwrap();
     assert_eq!(
         (pinned.dev(), pinned.ino()),
-        (a_identity.dev, a_identity.ino)
+        (a_identity.dev.word(), a_identity.ino)
     );
     let (userspace_index, refused) = KnownKeyIndex::build(
         [(key, Some(object))],
@@ -242,7 +235,7 @@ fn privileged_d4_btrfs_bind_alias_backend_parity() {
         let metadata = file.metadata().unwrap();
         assert_eq!(
             (metadata.dev(), metadata.ino()),
-            (expected.dev, expected.ino)
+            (expected.dev.word(), expected.ino)
         );
         assert_eq!(metadata.len(), bytes.len() as u64);
         let mut held_bytes = vec![0; bytes.len()];
@@ -328,13 +321,10 @@ fn d4_read_thread_ready(
     serde_json::from_slice(&bytes).map_err(std::io::Error::other)
 }
 
-fn d4_thread_fd_identity(path: &std::path::Path) -> std::io::Result<Option<FileIdentity>> {
+fn d4_thread_fd_identity(path: &std::path::Path) -> std::io::Result<Option<StatFileId>> {
     use std::os::unix::fs::MetadataExt as _;
     match std::fs::metadata(path) {
-        Ok(metadata) => Ok(Some(FileIdentity {
-            dev: metadata.dev(),
-            ino: metadata.ino(),
-        })),
+        Ok(metadata) => Ok(Some(StatFileId::from_word(metadata.dev(), metadata.ino()))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
@@ -342,8 +332,8 @@ fn d4_thread_fd_identity(path: &std::path::Path) -> std::io::Result<Option<FileI
 
 fn d4_check_thread_file_table(
     private: bool,
-    worker: FileIdentity,
-    leader: Option<FileIdentity>,
+    worker: StatFileId,
+    leader: Option<StatFileId>,
 ) -> Result<(), &'static str> {
     if private == (leader == Some(worker)) {
         return Err("actual leader/worker FD evidence disagrees with the requested table state");
@@ -417,7 +407,7 @@ impl D4ThreadChild {
         .unwrap()
     }
 
-    fn verify_worker(&self, ready: &D4ThreadReady, expected: FileIdentity, private: bool) -> u64 {
+    fn verify_worker(&self, ready: &D4ThreadReady, expected: StatFileId, private: bool) -> u64 {
         let pid = self.child.id();
         assert_eq!(ready.tgid, pid);
         let start_time = crate::process::process_start_time(pid).expect("owned helper is alive");
@@ -448,10 +438,7 @@ impl D4ThreadChild {
         .expect("worker must hold its opened file");
         assert_eq!(
             worker,
-            FileIdentity {
-                dev: ready.dev,
-                ino: ready.ino
-            }
+            StatFileId::from_word(ready.dev, ready.ino)
         );
         assert_eq!(
             worker, expected,
@@ -658,8 +645,8 @@ fn d4_thread_ready_protocol_rejects_wrong_process_thread_and_ranges() {
 
 #[test]
 fn d4_thread_file_table_oracle_requires_actual_shared_or_private_evidence() {
-    let a = FileIdentity { dev: 37, ino: 123 };
-    let b = FileIdentity { dev: 38, ino: 123 };
+    let a = StatFileId::from_word(37, 123);
+    let b = StatFileId::from_word(38, 123);
     assert_eq!(d4_check_thread_file_table(false, a, Some(a)), Ok(()));
     for other in [None, Some(b)] {
         assert!(d4_check_thread_file_table(false, a, other).is_err());

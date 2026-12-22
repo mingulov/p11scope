@@ -305,10 +305,7 @@ fn census_fallback_custody() -> ExaminedCustody {
         scan,
         ExaminedObject {
             key,
-            identity: crate::discovery::identity::FileIdentity {
-                dev: meta.dev(),
-                ino: meta.ino(),
-            },
+            identity: scopekit_identity::file::keys::StatFileId::from_word(meta.dev(), meta.ino()),
             key_is_identity: false,
         },
         file

@@ -25,11 +25,11 @@ use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::Instant;
 
 use crate::discovery::caller_registry::ExeIdentity;
-use crate::discovery::identity::FileIdentity;
 use crate::discovery::scan::CaptureWorkBudget;
 use crate::discovery::sweep_attribution::{RANGE_NOT_MAPPED, lease_refusal};
 use crate::process::{PidPin, generation_gone, process_start_time};
 use scopekit_hostenv::lease::{FdLease, ReservationOwner};
+use scopekit_identity::file::keys::StatFileId;
 
 /// The discovery work units one mint charges (liveness, two stats, one status).
 const MINT_WORK_UNITS: u64 = 4;
@@ -118,7 +118,7 @@ pub(crate) struct TransientMapFilesDir {
 }
 
 impl TransientMapFilesDir {
-    pub(crate) fn stat(&self, start: u64, end: u64) -> Result<FileIdentity, String> {
+    pub(crate) fn stat(&self, start: u64, end: u64) -> Result<StatFileId, String> {
         let name = CString::new(format!("{start:x}-{end:x}")).map_err(|error| error.to_string())?;
         let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
         // SAFETY: a valid directory fd, a writable stat buffer read only on
@@ -136,10 +136,7 @@ impl TransientMapFilesDir {
         }
         // SAFETY: initialized by the successful `fstatat`.
         let stat = unsafe { stat.assume_init() };
-        Ok(FileIdentity {
-            dev: stat.st_dev,
-            ino: stat.st_ino,
-        })
+        Ok(StatFileId::from_word(stat.st_dev, stat.st_ino))
     }
 }
 
@@ -408,7 +405,7 @@ impl RetainedGroupMember {
 
     /// One range identity through the held map_files directory: the entry is
     /// followed, like `MapFilesDir::identity`.
-    pub(crate) fn stat_map_file(&self, start: u64, end: u64) -> Result<FileIdentity, String> {
+    pub(crate) fn stat_map_file(&self, start: u64, end: u64) -> Result<StatFileId, String> {
         self.stat_map_file_with_opener(start, end, &open_proc_dir)
     }
 
@@ -420,7 +417,7 @@ impl RetainedGroupMember {
         start: u64,
         end: u64,
         open_dir: &dyn Fn(&Path) -> Result<OwnedFd, String>,
-    ) -> Result<FileIdentity, String> {
+    ) -> Result<StatFileId, String> {
         let guard = self.open_map_files_dir_with_opener(open_dir)?;
         self.stat_guarded(&guard, start, end)
     }
@@ -436,7 +433,7 @@ impl RetainedGroupMember {
         guard: &TransientMapFilesDir,
         start: u64,
         end: u64,
-    ) -> Result<FileIdentity, String> {
+    ) -> Result<StatFileId, String> {
         let stated = guard.stat(start, end);
         self.live_identity()?;
         stated
@@ -448,7 +445,7 @@ impl RetainedGroupMember {
         guard: &TransientMapFilesDir,
         start: u64,
         end: u64,
-    ) -> Result<FileIdentity, String> {
+    ) -> Result<StatFileId, String> {
         self.stat_guarded(guard, start, end)
     }
 

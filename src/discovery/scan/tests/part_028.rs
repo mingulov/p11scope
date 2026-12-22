@@ -158,7 +158,7 @@ fn k1_prove_spends_one_query_per_file() {
         .map(|index| k1_red_entry(0x7f00_0000 + index * 0x1000, b"r-xp"))
         .collect();
     let group: Vec<&MapEntry> = entries.iter().collect();
-    let reads: std::collections::BTreeMap<(u64, u64), crate::discovery::identity::FileIdentity> =
+    let reads: std::collections::BTreeMap<(u64, u64), scopekit_identity::file::keys::StatFileId> =
         entries
             .iter()
             .map(|entry| ((entry.start, entry.end), held))
@@ -345,7 +345,7 @@ fn k1_guard_non_overlay_keys_join_without_witness() {
 #[test]
 fn k1_guard_legacy_refusal_needs_no_witness() {
     let held = k1_red_identity();
-    let other = crate::discovery::identity::FileIdentity { dev: 42, ino: 9 };
+    let other = scopekit_identity::file::keys::StatFileId::from_word(42, 9);
     let entry = k1_red_entry(0x7f00_0000, b"r-xp");
     // No script: any witness consultation fails loud.
     let mut io = K1RedIo::overlay(std::collections::BTreeMap::from([(
@@ -437,7 +437,7 @@ impl ScanIo for OverlayPublishFixture {
         _: u64,
         _: u64,
         _: &mut CaptureWorkBudget,
-    ) -> Result<std::io::Result<crate::discovery::identity::FileIdentity>, String> {
+    ) -> Result<std::io::Result<scopekit_identity::file::keys::StatFileId>, String> {
         Ok(Ok(self.held.identity))
     }
 
@@ -500,10 +500,7 @@ fn scan_overlay_provider(
     // `map_files` reports), distinct from the maps key above.
     let meta = std::fs::metadata(&so_path).expect("the fixture provider stats");
     let held = MappedFile {
-        identity: crate::discovery::identity::FileIdentity {
-            dev: meta.dev(),
-            ino: meta.ino(),
-        },
+        identity: scopekit_identity::file::keys::StatFileId::from_word(meta.dev(), meta.ino()),
         fs_magic: Some(K1_RED_OVERLAY_MAGIC),
     };
     let mut fixture = OverlayPublishFixture {
@@ -541,7 +538,7 @@ fn scan_overlay_provider(
 fn cgroup_scoped_unproven_witness_completes_its_decode_cursor() {
     let run = |collection: bool, magic: u64| {
         let mut fixture = BracketFixture::new(8, true);
-        let identity = crate::discovery::identity::FileIdentity { dev: 37, ino: 9 };
+        let identity = scopekit_identity::file::keys::StatFileId::from_word(37, 9);
         fixture.mapped = Some((identity, identity));
         fixture.held_magic = magic;
         let mut budget = CaptureWorkBudget::new(ScanLimits {
@@ -738,8 +735,8 @@ struct MapFilesFallbackFixture {
     /// Scripted `vm_file` identities (held fd with its filesystem
     /// magic, target range).
     mapped: Option<(
-        crate::discovery::identity::MappedFile,
-        crate::discovery::identity::FileIdentity,
+        scopekit_identity::file::mapped::MappedFile,
+        scopekit_identity::file::keys::StatFileId,
     )>,
     /// A held handle to the fixture file after its path was
     /// unlinked: the replaced-on-disk shape (the maps line reads
@@ -826,7 +823,7 @@ impl ScanIo for MapFilesFallbackFixture {
             MapFilesScript::Fail(errno) => Err(std::io::Error::from_raw_os_error(*errno)),
         }
     }
-    fn held_identity(&mut self, file: &File) -> Option<crate::discovery::identity::MappedFile> {
+    fn held_identity(&mut self, file: &File) -> Option<scopekit_identity::file::mapped::MappedFile> {
         match self.mapped {
             Some((held, _)) => Some(held),
             None => crate::discovery::identity::self_mapped_file(file).ok(),
@@ -838,11 +835,11 @@ impl ScanIo for MapFilesFallbackFixture {
         start: u64,
         end: u64,
         _: &mut CaptureWorkBudget,
-    ) -> Result<std::io::Result<crate::discovery::identity::FileIdentity>, String> {
+    ) -> Result<std::io::Result<scopekit_identity::file::keys::StatFileId>, String> {
         match self.mapped {
             Some((_, range)) => Ok(Ok(range)),
             None => view.run_while_same(|| {
-                crate::discovery::identity::map_files_identity(view.pid(), start, end)
+                scopekit_identity::file::map_files::map_files_identity(view.pid(), start, end)
             }),
         }
     }

@@ -426,13 +426,13 @@ fn synthetic_none() -> SweepAttribution {
 
 /// The E3 prototype: the strongest copy-up guard expressible from
 /// already-crossed fields — exact identity, the current join rule.
-fn prototype_copy_up_guard(expected: FileIdentity, mapped: FileIdentity) -> bool {
+fn prototype_copy_up_guard(expected: StatFileId, mapped: StatFileId) -> bool {
     expected == mapped
 }
 
 /// E3 prototype verdict against the Task-5 vectors: the proof boundary
 /// carries (dev, ino) per side; the pin's (size, ctime) never crosses
-/// into FileIdentity or RangeProof; nothing else is captured. The
+/// into StatFileId or RangeProof; nothing else is captured. The
 /// pre-copy-up lower vector (must allow) and the post-copy-up upper
 /// vector (must refuse) render identically through the real accessors,
 /// so refusing breaks the lower edge and allowing keeps the re-edge:

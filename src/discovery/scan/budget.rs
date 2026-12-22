@@ -281,7 +281,7 @@ impl CaptureWorkBudget {
     pub(crate) fn retained_mapped_identity(
         &self,
         file: &File,
-    ) -> Option<crate::discovery::identity::MappedFile> {
+    ) -> Option<scopekit_identity::file::mapped::MappedFile> {
         self.retained_mapped.identity_for(file)
     }
 

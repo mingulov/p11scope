@@ -5,15 +5,17 @@
         // callers on overlayfs (or an unproven filesystem) need the
         // witness, equality proves elsewhere, a proven different file
         // is a stranger, and unreadable ranges skip best-effort.
-        use crate::discovery::scan::{RangeProofVerdict, range_proof_verdict};
+        use crate::discovery::sweep_attribution::is_caller_range;
+        use scopekit_identity::file::guard::{RangeProofVerdict, range_proof_verdict};
+        let range_proof_verdict =
+            |held: &MappedFile, entry: &MapEntry, mapped: &std::io::Result<StatFileId>| {
+                range_proof_verdict(held, is_caller_range(entry), mapped, &mut || {})
+            };
         let key = ObjectKey {
             device: Device { major: 8, minor: 1 },
             inode: INODE,
         };
-        let held = FileIdentity {
-            dev: 0x801,
-            ino: INODE,
-        };
+        let held = StatFileId::from_word(0x801, INODE);
         let caller = pin_proof_entry(0x1000, key, Some("/lib/prov.so"), b"r-xp");
         let data = pin_proof_entry(0x2000, key, Some("/lib/prov.so"), b"r--p");
         let text = pin_proof_entry(0x3000, key, Some("/lib/plain"), b"r-xp");
@@ -29,11 +31,11 @@
             identity: held,
             fs_magic: Some(0xef53),
         };
-        let equal: std::io::Result<FileIdentity> = Ok(held);
-        let stranger: std::io::Result<FileIdentity> = Ok(pin_stranger(held));
-        let denied: std::io::Result<FileIdentity> =
+        let equal: std::io::Result<StatFileId> = Ok(held);
+        let stranger: std::io::Result<StatFileId> = Ok(pin_stranger(held));
+        let denied: std::io::Result<StatFileId> =
             Err(std::io::Error::from_raw_os_error(libc::EACCES));
-        let unmapped: std::io::Result<FileIdentity> = Err(std::io::Error::new(
+        let unmapped: std::io::Result<StatFileId> = Err(std::io::Error::new(
             std::io::ErrorKind::NotFound,
             "scripted unmapped range",
         ));
@@ -92,12 +94,10 @@
         };
         let mut budget = CaptureWorkBudget::default();
         // Equal keys accept without consulting the probe.
-        assert!(unresolved_fd_matches_maps(
-            &file,
+        assert!(check_unresolved_key(&file,
             fd_key,
             fd_key,
-            &mut budget
-        ));
+            &mut budget).is_ok());
         // A maps key the kernel never renders this fd at refuses: the
         // probe runs and reports no match.
         let stranger = ObjectKey {
@@ -107,12 +107,10 @@
             },
             inode: INODE,
         };
-        assert!(!unresolved_fd_matches_maps(
-            &file,
+        assert!(!check_unresolved_key(&file,
             fd_key,
             stranger,
-            &mut budget
-        ));
+            &mut budget).is_ok());
     }
 
     #[test]

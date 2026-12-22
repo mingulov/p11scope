@@ -155,9 +155,9 @@ impl MapFilesFallbackFixture {
     /// Scripted held identities model an ordinary filesystem, like
     /// BracketFixture: the magic is explicit.
     fn scripted_held(
-        identity: crate::discovery::identity::FileIdentity,
-    ) -> crate::discovery::identity::MappedFile {
-        crate::discovery::identity::MappedFile {
+        identity: scopekit_identity::file::keys::StatFileId,
+    ) -> scopekit_identity::file::mapped::MappedFile {
+        scopekit_identity::file::mapped::MappedFile {
             identity,
             fs_magic: Some(0xef53),
         }
@@ -212,9 +212,9 @@ impl MapFilesFallbackFixture {
 /// The object must be examined, with no gap left behind.
 #[test]
 fn map_files_fallback_examines_object_when_target_root_is_unreachable() {
-    use crate::discovery::identity::FileIdentity;
+    use scopekit_identity::file::keys::StatFileId;
     let mut fixture = MapFilesFallbackFixture::new();
-    let identity = FileIdentity { dev: 37, ino: 9 };
+    let identity = StatFileId::from_word(37, 9);
     fixture.root_failure = Some(MapFilesFallbackFixture::unreachable_root());
     fixture.map_files = MapFilesScript::Serve(File::open(fixture.path.clone()).unwrap());
     fixture.mapped = Some((MapFilesFallbackFixture::scripted_held(identity), identity));
@@ -245,9 +245,9 @@ fn map_files_fallback_examines_object_when_target_root_is_unreachable() {
 /// ordinary way; `map_files` stays untouched.
 #[test]
 fn map_files_fallback_keeps_the_root_open_on_a_reachable_target() {
-    use crate::discovery::identity::FileIdentity;
+    use scopekit_identity::file::keys::StatFileId;
     let mut fixture = MapFilesFallbackFixture::new();
-    let identity = FileIdentity { dev: 37, ino: 9 };
+    let identity = StatFileId::from_word(37, 9);
     fixture.root_failure = None;
     fixture.mapped = Some((MapFilesFallbackFixture::scripted_held(identity), identity));
     let (outcome, examined, _, _) = fixture.run(&mut CaptureWorkBudget::default()).unwrap();
@@ -277,13 +277,13 @@ fn map_files_fallback_keeps_the_root_open_on_a_reachable_target() {
 /// with a named gap, never examine the wrong file.
 #[test]
 fn map_files_fallback_refuses_when_the_vma_identity_differs() {
-    use crate::discovery::identity::FileIdentity;
+    use scopekit_identity::file::keys::StatFileId;
     let mut fixture = MapFilesFallbackFixture::new();
     fixture.root_failure = Some(MapFilesFallbackFixture::unreachable_root());
     fixture.map_files = MapFilesScript::Serve(File::open(fixture.path.clone()).unwrap());
     fixture.mapped = Some((
-        MapFilesFallbackFixture::scripted_held(FileIdentity { dev: 37, ino: 9 }),
-        FileIdentity { dev: 37, ino: 10 },
+        MapFilesFallbackFixture::scripted_held(StatFileId::from_word(37, 9)),
+        StatFileId::from_word(37, 10),
     ));
     let (outcome, examined, _, _) = fixture.run(&mut CaptureWorkBudget::default()).unwrap();
     let subject = fixture.path.display().to_string();
@@ -312,9 +312,9 @@ fn map_files_fallback_refuses_when_the_vma_identity_differs() {
 /// the attempt beside it.
 #[test]
 fn map_files_fallback_keeps_a_named_gap_when_map_files_is_unreadable() {
-    use crate::discovery::identity::FileIdentity;
+    use scopekit_identity::file::keys::StatFileId;
     let mut fixture = MapFilesFallbackFixture::new();
-    let identity = FileIdentity { dev: 37, ino: 9 };
+    let identity = StatFileId::from_word(37, 9);
     fixture.root_failure = Some(MapFilesFallbackFixture::unreachable_root());
     fixture.map_files = MapFilesScript::Fail(libc::EPERM);
     fixture.mapped = Some((MapFilesFallbackFixture::scripted_held(identity), identity));
@@ -356,15 +356,13 @@ fn map_files_fallback_keeps_a_named_gap_when_map_files_is_unreadable() {
 /// live exemption honest: proof alone never skips the guard.
 #[test]
 fn map_files_fallback_runs_the_mount_table_guard_when_mountinfo_is_available() {
-    use crate::discovery::identity::{FileIdentity, MappedFile};
+    use scopekit_identity::file::keys::StatFileId;
+    use scopekit_identity::file::mapped::MappedFile;
     let mut fixture = MapFilesFallbackFixture::new();
     fixture.set_arbitrary_key(8, 1, 999, "/libfixture-arbitrary.so");
     fixture.root_failure = Some(MapFilesFallbackFixture::unreachable_root());
     fixture.map_files = MapFilesScript::Serve(File::open(fixture.path.clone()).unwrap());
-    let proven = FileIdentity {
-        dev: libc::makedev(8, 1),
-        ino: 999,
-    };
+    let proven = StatFileId::from_word(libc::makedev(8, 1), 999);
     fixture.mapped = Some((
         MappedFile {
             identity: proven,
@@ -394,15 +392,13 @@ fn map_files_fallback_runs_the_mount_table_guard_when_mountinfo_is_available() {
 /// disabled: the guard then refuses the arbitrary key.
 #[test]
 fn map_files_fallback_examines_proven_object_when_mountinfo_is_empty() {
-    use crate::discovery::identity::{FileIdentity, MappedFile};
+    use scopekit_identity::file::keys::StatFileId;
+    use scopekit_identity::file::mapped::MappedFile;
     let mut fixture = MapFilesFallbackFixture::new();
     fixture.set_arbitrary_key(8, 1, 999, "/libfixture-arbitrary.so");
     fixture.root_failure = Some(MapFilesFallbackFixture::unreachable_root());
     fixture.map_files = MapFilesScript::Serve(File::open(fixture.path.clone()).unwrap());
-    let proven = FileIdentity {
-        dev: libc::makedev(8, 1),
-        ino: 999,
-    };
+    let proven = StatFileId::from_word(libc::makedev(8, 1), 999);
     fixture.mapped = Some((
         MappedFile {
             identity: proven,
@@ -436,15 +432,13 @@ fn map_files_fallback_examines_proven_object_when_mountinfo_is_empty() {
 /// script covers both). Fails if the exemption ignores the table.
 #[test]
 fn map_files_fallback_runs_the_mount_table_guard_when_mountinfo_is_scripted_nonempty() {
-    use crate::discovery::identity::{FileIdentity, MappedFile};
+    use scopekit_identity::file::keys::StatFileId;
+    use scopekit_identity::file::mapped::MappedFile;
     let mut fixture = MapFilesFallbackFixture::new();
     fixture.set_arbitrary_key(8, 1, 999, "/libfixture-arbitrary.so");
     fixture.root_failure = Some(MapFilesFallbackFixture::unreachable_root());
     fixture.map_files = MapFilesScript::Serve(File::open(fixture.path.clone()).unwrap());
-    let proven = FileIdentity {
-        dev: libc::makedev(8, 1),
-        ino: 999,
-    };
+    let proven = StatFileId::from_word(libc::makedev(8, 1), 999);
     fixture.mapped = Some((
         MappedFile {
             identity: proven,
@@ -476,9 +470,9 @@ fn map_files_fallback_runs_the_mount_table_guard_when_mountinfo_is_scripted_none
 /// the end-to-end shape the live sandbox re-check repeats.
 #[test]
 fn map_files_fallback_examines_a_live_key_match_when_mountinfo_is_empty() {
-    use crate::discovery::identity::FileIdentity;
+    use scopekit_identity::file::keys::StatFileId;
     let mut fixture = MapFilesFallbackFixture::new();
-    let identity = FileIdentity { dev: 37, ino: 9 };
+    let identity = StatFileId::from_word(37, 9);
     fixture.root_failure = Some(MapFilesFallbackFixture::unreachable_root());
     fixture.map_files = MapFilesScript::Serve(File::open(fixture.path.clone()).unwrap());
     fixture.mapped = Some((MapFilesFallbackFixture::scripted_held(identity), identity));
@@ -504,15 +498,13 @@ fn map_files_fallback_examines_a_live_key_match_when_mountinfo_is_empty() {
 /// name here, never examine under it.
 #[test]
 fn map_files_fallback_refuses_a_racing_vma_on_the_exempt_path() {
-    use crate::discovery::identity::{FileIdentity, MappedFile};
+    use scopekit_identity::file::keys::StatFileId;
+    use scopekit_identity::file::mapped::MappedFile;
     let mut fixture = MapFilesFallbackFixture::new();
     fixture.set_arbitrary_key(8, 1, 999, "/libfixture-arbitrary.so");
     fixture.root_failure = Some(MapFilesFallbackFixture::unreachable_root());
     fixture.map_files = MapFilesScript::Serve(File::open(fixture.path.clone()).unwrap());
-    let proven = FileIdentity {
-        dev: libc::makedev(8, 1),
-        ino: 999,
-    };
+    let proven = StatFileId::from_word(libc::makedev(8, 1), 999);
     fixture.mapped = Some((
         MappedFile {
             identity: proven,
@@ -546,9 +538,9 @@ fn map_files_fallback_refuses_a_racing_vma_on_the_exempt_path() {
 /// examination under an unchecked key.
 #[test]
 fn map_files_fallback_keeps_the_gap_when_the_exempt_restat_fails() {
-    use crate::discovery::identity::FileIdentity;
+    use scopekit_identity::file::keys::StatFileId;
     let mut fixture = MapFilesFallbackFixture::new();
-    let identity = FileIdentity { dev: 37, ino: 9 };
+    let identity = StatFileId::from_word(37, 9);
     fixture.root_failure = Some(MapFilesFallbackFixture::unreachable_root());
     fixture.map_files = MapFilesScript::Serve(File::open(fixture.path.clone()).unwrap());
     fixture.mapped = Some((MapFilesFallbackFixture::scripted_held(identity), identity));
@@ -591,9 +583,9 @@ fn map_files_fallback_keeps_the_gap_when_the_exempt_restat_fails() {
 /// else refuses with its own named reason.
 #[test]
 fn map_files_fallback_refuses_a_served_non_regular_file() {
-    use crate::discovery::identity::FileIdentity;
+    use scopekit_identity::file::keys::StatFileId;
     let mut fixture = MapFilesFallbackFixture::new();
-    let identity = FileIdentity { dev: 37, ino: 9 };
+    let identity = StatFileId::from_word(37, 9);
     fixture.root_failure = Some(MapFilesFallbackFixture::unreachable_root());
     fixture.map_files = MapFilesScript::Serve(File::open(fixture.path.parent().unwrap()).unwrap());
     fixture.mapped = Some((MapFilesFallbackFixture::scripted_held(identity), identity));
@@ -619,9 +611,9 @@ fn map_files_fallback_refuses_a_served_non_regular_file() {
 /// (demand-paged export check), never refused for its size.
 #[test]
 fn map_files_fallback_examines_a_serve_past_the_old_size_cap() {
-    use crate::discovery::identity::FileIdentity;
+    use scopekit_identity::file::keys::StatFileId;
     let mut fixture = MapFilesFallbackFixture::new();
-    let identity = FileIdentity { dev: 37, ino: 9 };
+    let identity = StatFileId::from_word(37, 9);
     // Extend the fixture file itself (same inode the maps key names):
     // a same-file serve past the old cap must join.
     std::fs::OpenOptions::new()
@@ -655,10 +647,10 @@ fn map_files_fallback_examines_a_serve_past_the_old_size_cap() {
 /// like-for-like, and examines it — the replaced-file gap must go.
 #[test]
 fn map_files_deleted_examines_the_running_copy_of_a_replaced_object() {
-    use crate::discovery::identity::FileIdentity;
+    use scopekit_identity::file::keys::StatFileId;
     let mut fixture = MapFilesFallbackFixture::new();
     fixture.set_deleted_unlinked();
-    let identity = FileIdentity { dev: 37, ino: 9 };
+    let identity = StatFileId::from_word(37, 9);
     fixture.map_files = MapFilesScript::Serve(fixture.deleted_served());
     fixture.mapped = Some((MapFilesFallbackFixture::scripted_held(identity), identity));
     let (outcome, examined, _, _) = fixture.run(&mut CaptureWorkBudget::default()).unwrap();
@@ -692,10 +684,10 @@ fn map_files_deleted_examines_the_running_copy_of_a_replaced_object() {
 /// matched (never a spurious not-mapped gap).
 #[test]
 fn map_files_deleted_hinted_module_keeps_the_replaced_marker_in_its_path() {
-    use crate::discovery::identity::FileIdentity;
+    use scopekit_identity::file::keys::StatFileId;
     let mut fixture = MapFilesFallbackFixture::new();
     fixture.set_deleted_unlinked();
-    let identity = FileIdentity { dev: 37, ino: 9 };
+    let identity = StatFileId::from_word(37, 9);
     fixture.map_files = MapFilesScript::Serve(fixture.deleted_served());
     fixture.mapped = Some((MapFilesFallbackFixture::scripted_held(identity), identity));
     let hint = fixture.path.clone();
@@ -742,13 +734,13 @@ fn map_files_deleted_hinted_module_keeps_the_replaced_marker_in_its_path() {
 /// provable file.)
 #[test]
 fn map_files_deleted_refuses_when_the_vma_identity_differs() {
-    use crate::discovery::identity::FileIdentity;
+    use scopekit_identity::file::keys::StatFileId;
     let mut fixture = MapFilesFallbackFixture::new();
     fixture.set_deleted_suffix();
     fixture.map_files = MapFilesScript::Serve(File::open(fixture.path.clone()).unwrap());
     fixture.mapped = Some((
-        MapFilesFallbackFixture::scripted_held(FileIdentity { dev: 37, ino: 9 }),
-        FileIdentity { dev: 37, ino: 10 },
+        MapFilesFallbackFixture::scripted_held(StatFileId::from_word(37, 9)),
+        StatFileId::from_word(37, 10),
     ));
     let (outcome, examined, _, _) = fixture.run(&mut CaptureWorkBudget::default()).unwrap();
     let subject = format!("{} (deleted)", fixture.path.display());
@@ -777,10 +769,10 @@ fn map_files_deleted_refuses_when_the_vma_identity_differs() {
 /// never a new reason and never silence.
 #[test]
 fn map_files_deleted_keeps_the_verbatim_gap_when_map_files_is_unreadable() {
-    use crate::discovery::identity::FileIdentity;
+    use scopekit_identity::file::keys::StatFileId;
     let mut fixture = MapFilesFallbackFixture::new();
     fixture.set_deleted_suffix();
-    let identity = FileIdentity { dev: 37, ino: 9 };
+    let identity = StatFileId::from_word(37, 9);
     fixture.map_files = MapFilesScript::Fail(libc::EPERM);
     fixture.mapped = Some((MapFilesFallbackFixture::scripted_held(identity), identity));
     let (outcome, examined, _, _) = fixture.run(&mut CaptureWorkBudget::default()).unwrap();
@@ -806,10 +798,10 @@ fn map_files_deleted_keeps_the_verbatim_gap_when_map_files_is_unreadable() {
 /// stays verbatim.
 #[test]
 fn map_files_deleted_ignores_memfd_mappings() {
-    use crate::discovery::identity::FileIdentity;
+    use scopekit_identity::file::keys::StatFileId;
     let mut fixture = MapFilesFallbackFixture::new();
     fixture.render_deleted_maps_with("/memfd:libfixture");
-    let identity = FileIdentity { dev: 37, ino: 9 };
+    let identity = StatFileId::from_word(37, 9);
     fixture.map_files = MapFilesScript::Serve(File::open(fixture.path.clone()).unwrap());
     fixture.mapped = Some((MapFilesFallbackFixture::scripted_held(identity), identity));
     let (outcome, examined, _, _) = fixture.run(&mut CaptureWorkBudget::default()).unwrap();
@@ -843,9 +835,9 @@ fn map_files_deleted_ignores_memfd_mappings() {
 /// and the object joins like the ESRCH shape.
 #[test]
 fn map_files_fallback_examines_object_on_foreign_root_enoent() {
-    use crate::discovery::identity::FileIdentity;
+    use scopekit_identity::file::keys::StatFileId;
     let mut fixture = MapFilesFallbackFixture::new();
-    let identity = FileIdentity { dev: 37, ino: 9 };
+    let identity = StatFileId::from_word(37, 9);
     fixture.root_failure = Some(MapFilesFallbackFixture::foreign_enoent());
     fixture.map_files = MapFilesScript::Serve(File::open(fixture.path.clone()).unwrap());
     fixture.mapped = Some((MapFilesFallbackFixture::scripted_held(identity), identity));

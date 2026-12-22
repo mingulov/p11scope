@@ -121,9 +121,9 @@ fn privileged_sharded_confirmation_equals_the_serial_production_probe() {
         })
         .expect("sleep maps libc text");
     let identity =
-        crate::discovery::identity::map_files_identity(*pid, libc_text.start, libc_text.end)
+        scopekit_identity::file::map_files::map_files_identity(*pid, libc_text.start, libc_text.end)
             .unwrap();
-    struct Held(FileIdentity);
+    struct Held(StatFileId);
     impl ObjectChecks for Held {
         fn nonunique_inodes(&self, _: PinnedObjectId) -> Result<Option<&'static str>, String> {
             Ok(None)
@@ -281,7 +281,7 @@ impl D3aIo<'_> {
 impl ConfirmIo for D3aIo<'_> {
     type Pin = D3aPin;
 
-    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<FileIdentity, String> {
+    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<StatFileId, String> {
         if self.fails(pid, "proof") {
             return Err("scripted proof unavailable".into());
         }

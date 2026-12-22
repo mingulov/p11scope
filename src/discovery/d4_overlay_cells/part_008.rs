@@ -47,7 +47,7 @@ fn privileged_copyup_second_lower_candidate_wins() {
                 let metadata = std::fs::metadata(fixture.low1.join("lib.so"))
                     .unwrap_or_else(|error| panic!("mode {mode:?}: lower fstat: {error}"));
                 assert_eq!(
-                    (proof.mapped.identity.dev, proof.mapped.identity.ino),
+                    (proof.mapped.identity.dev.word(), proof.mapped.identity.ino),
                     (metadata.dev(), metadata.ino()),
                     "mode {mode:?}: the proof must name the second layer's file"
                 );
@@ -224,7 +224,7 @@ fn privileged_copyup_upper_rewrite_keeps_stale_on_lower() {
                 let metadata = std::fs::metadata(setup.fixture.lower_path("lib.so"))
                     .unwrap_or_else(|error| panic!("mode {mode:?}: lower fstat: {error}"));
                 assert_eq!(
-                    (proof.mapped.identity.dev, proof.mapped.identity.ino),
+                    (proof.mapped.identity.dev.word(), proof.mapped.identity.ino),
                     (metadata.dev(), metadata.ino()),
                     "mode {mode:?}: the proof must still name the lower file"
                 );
@@ -521,8 +521,8 @@ fn privileged_witness_copyup_between_start_and_pin_refuses_proof() {
             witness.files[0].pin, baseline,
             "mode {mode:?}: the copy-up rotates the pin"
         );
-        let (_, witness_size, witness_ctime) = witness.files[0].pin.test_parts();
-        let (_, baseline_size, baseline_ctime) = baseline.test_parts();
+        let (_, witness_size, witness_ctime) = witness.files[0].pin.parts();
+        let (_, baseline_size, baseline_ctime) = baseline.parts();
         assert_eq!(
             witness_size, baseline_size,
             "mode {mode:?}: the copy-up preserves size"

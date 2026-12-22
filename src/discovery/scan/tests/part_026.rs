@@ -691,7 +691,7 @@ enum K1RedVerdict {
 }
 
 struct K1RedIo {
-    reads: std::collections::BTreeMap<(u64, u64), crate::discovery::identity::FileIdentity>,
+    reads: std::collections::BTreeMap<(u64, u64), scopekit_identity::file::keys::StatFileId>,
     batch_calls: Vec<Vec<(u64, u64)>>,
     short_batch: bool,
     held_magic: Option<u64>,
@@ -704,7 +704,7 @@ struct K1RedIo {
 
 impl K1RedIo {
     fn overlay(
-        reads: std::collections::BTreeMap<(u64, u64), crate::discovery::identity::FileIdentity>,
+        reads: std::collections::BTreeMap<(u64, u64), scopekit_identity::file::keys::StatFileId>,
     ) -> Self {
         Self {
             reads,
@@ -720,7 +720,7 @@ impl K1RedIo {
     }
 
     fn ext4(
-        reads: std::collections::BTreeMap<(u64, u64), crate::discovery::identity::FileIdentity>,
+        reads: std::collections::BTreeMap<(u64, u64), scopekit_identity::file::keys::StatFileId>,
     ) -> Self {
         Self {
             reads,
@@ -799,7 +799,7 @@ impl ScanIo for K1RedIo {
         start: u64,
         end: u64,
         _: &mut CaptureWorkBudget,
-    ) -> Result<std::io::Result<crate::discovery::identity::FileIdentity>, String> {
+    ) -> Result<std::io::Result<scopekit_identity::file::keys::StatFileId>, String> {
         Ok(self
             .reads
             .get(&(start, end))
@@ -812,9 +812,9 @@ impl ScanIo for K1RedIo {
         view: &ProcessView,
         ranges: &[(u64, u64)],
         budget: &mut CaptureWorkBudget,
-    ) -> Result<Vec<std::io::Result<crate::discovery::identity::FileIdentity>>, String> {
+    ) -> Result<Vec<std::io::Result<scopekit_identity::file::keys::StatFileId>>, String> {
         self.batch_calls.push(ranges.to_vec());
-        let mut verdicts: Vec<std::io::Result<crate::discovery::identity::FileIdentity>> = ranges
+        let mut verdicts: Vec<std::io::Result<scopekit_identity::file::keys::StatFileId>> = ranges
             .iter()
             .map(|&(start, end)| self.range_identity(view, start, end, budget))
             .collect::<Result<_, _>>()?;

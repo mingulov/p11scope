@@ -98,7 +98,7 @@ impl SwapChild {
         held_source: &std::fs::File,
         alias: &std::path::Path,
         executable: bool,
-    ) -> Result<(Self, FileIdentity), BindSetupError> {
+    ) -> Result<(Self, StatFileId), BindSetupError> {
         use std::os::fd::{AsFd as _, AsRawFd as _, FromRawFd as _, OwnedFd};
         use std::os::unix::fs::MetadataExt as _;
         let path = |path: &std::path::Path| {
@@ -319,7 +319,7 @@ impl Drop for SwapChild {
 #[test]
 fn d4_bind_startup_reply_requires_success_and_a_valid_mapping() {
     let healthy = [0, 0, 0x1000, 37, 123];
-    let expected = (0x1000, FileIdentity { dev: 37, ino: 123 });
+    let expected = (0x1000, StatFileId::from_word(37, 123));
     assert_eq!(decode_bind_ready(healthy), Ok(expected));
     assert_eq!(
         decode_bind_ready([1, libc::EPERM as u64, 0, 0, 0]),
@@ -451,7 +451,7 @@ fn d4_bind_mountinfo_requires_one_private_btrfs_alias() {
 /// A synthetic index binding the child's mapping key `key` to `OBJECT`,
 /// as a deep scan that pinned a file under that key would: `identity` is
 /// the pinned file's self-mapped identity; `magic` its filesystem.
-fn index_binding(key: ObjectKey, identity: FileIdentity, magic: Option<u64>) -> KnownKeyIndex {
+fn index_binding(key: ObjectKey, identity: StatFileId, magic: Option<u64>) -> KnownKeyIndex {
     let checks = Checks {
         identities: BTreeMap::from([(OBJECT, Ok(identity))]),
         fs_magic: magic
@@ -523,7 +523,7 @@ fn privileged_a_file_swapped_behind_an_identical_line_is_proved_as_the_new_file(
     assert_eq!(a.ino(), b.ino(), "fresh subvolumes repeat inode numbers");
     assert_ne!(a.dev(), b.dev());
     let held_a =
-        crate::discovery::identity::self_mapped_identity(&std::fs::File::open(&path).unwrap())
+        crate::discovery::identity::self_mapped_file(&std::fs::File::open(&path).unwrap()).map(|mapped| mapped.identity)
             .expect("map_files is readable as root");
 
     let child = SwapChild::spawn(&path);
@@ -567,7 +567,7 @@ fn privileged_a_file_swapped_behind_an_identical_line_is_proved_as_the_new_file(
 #[test]
 #[ignore = "root on a btrfs TMPDIR: creates subvolume pairs until an equal-pin twin is found"]
 fn privileged_btrfs_equal_pin_twins_use_their_own_inspections() {
-    use crate::discovery::identity::pin_of;
+    use scopekit_identity::file::change::pin_of;
     use crate::discovery::scan::{
         CaptureWorkBudget, InspectedFileKey, InventoryDiscoveryLimits, InventoryRetainedLimits,
         InventoryWindowLimits, WindowId,

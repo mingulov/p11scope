@@ -227,7 +227,7 @@ pub(in crate::discovery::scan) fn offer_examined_file(
     examined.push(ExaminedObject {
         key,
         identity: mapped.identity,
-        key_is_identity: mapped.key_is_identity(key),
+        key_is_identity: mapped.key_is_identity(p11scope_manifest::identity::maps_file_key(key)),
     });
     if let Some((custody, scan)) = custody {
         // The census includes this actual File and all current

@@ -512,6 +512,15 @@ pub(crate) struct MappedOpenError {
 }
 
 impl MappedOpenError {
+    /// Whether this failure may retry through the VMA's own `map_files`
+    /// link (see [`scopekit_identity::file::map_files::map_files_fallback_triggered`]).
+    pub(crate) fn map_files_fallback(&self) -> bool {
+        scopekit_identity::file::map_files::map_files_fallback_triggered(
+            self.errno,
+            self.foreign_target_root.is_some(),
+        )
+    }
+
     /// The stored gap reason for this open failure: only a retained-root
     /// open failure gains the target-root suffix that names the foreign
     /// root; a size-cap or precondition refusal keeps its exact wording

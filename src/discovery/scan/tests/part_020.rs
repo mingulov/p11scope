@@ -297,7 +297,7 @@ fn cursor_file_key_admits_each_metadata_read() {
     let magic = unsafe { stat.assume_init().f_type } as u64 & 0xffff_ffff;
     assert_eq!(
         magic,
-        crate::discovery::identity::TMPFS_SUPER_MAGIC,
+        scopekit_identity::file::allowlist::TMPFS_SUPER_MAGIC,
         "/dev/shm is the tmpfs control"
     );
     assert_cursor_key_reads_are_admitted(&held, 1 << 20);

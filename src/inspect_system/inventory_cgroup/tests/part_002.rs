@@ -388,14 +388,11 @@ fn object_confirmation_stop_after_returning_metadata_blocks_next_check() {
         fn mapped_identity(
             &self,
             _: PinnedObjectId,
-        ) -> Result<crate::discovery::identity::MappedFile, String> {
+        ) -> Result<scopekit_identity::file::mapped::MappedFile, String> {
             let metadata = self.file.metadata().map_err(|error| error.to_string())?;
             self.reads.fetch_add(1, Ordering::SeqCst);
-            Ok(crate::discovery::identity::MappedFile {
-                identity: crate::discovery::identity::FileIdentity {
-                    dev: metadata.dev(),
-                    ino: metadata.ino(),
-                },
+            Ok(scopekit_identity::file::mapped::MappedFile {
+                identity: scopekit_identity::file::keys::StatFileId::from_word(metadata.dev(), metadata.ino()),
                 fs_magic: None,
             })
         }

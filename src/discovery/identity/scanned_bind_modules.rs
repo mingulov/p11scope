@@ -3,6 +3,7 @@
 //! split-from: src/discovery/identity.rs
 
 use super::*;
+use scopekit_identity::file::mapped::check_same_scanned_file;
 
 pub(super) fn record_scanned_candidate(
     pinned: &mut PinnedObjects,
@@ -632,7 +633,7 @@ pub fn reconcile_scanned_modules(
 pub(super) fn pin_scanned_object(
     view: &ProcessView,
     raw: RawObjectInstance,
-    scanned: Option<FileIdentity>,
+    scanned: Option<StatFileId>,
     pre_open: Option<u32>,
     pinned_identity: ReadPinnedIdentity<'_>,
     mounts: &mut MountTableCache,
@@ -723,7 +724,7 @@ pub(super) fn pin_scanned_object(
 pub(super) fn pin_scanned_object_inner(
     view: &ProcessView,
     raw: RawObjectInstance,
-    scanned: Option<FileIdentity>,
+    scanned: Option<StatFileId>,
     pre_open: Option<u32>,
     pinned_identity: ReadPinnedIdentity<'_>,
     mounts: &mut MountTableCache,
@@ -786,7 +787,7 @@ pub(super) fn pin_scanned_object_inner(
                         .map_err(|error| PinOutcome::for_view_error(view, error))?;
                     (file, found)
                 }
-                Err(failure) if pin_map_files_fallback_triggered(&failure) => {
+                Err(failure) if failure.map_files_fallback() => {
                     match pin_map_files_fallback(view, &raw, mounts, pinned_identity, budget) {
                         Ok(served) => served,
                         Err(refusal) => {

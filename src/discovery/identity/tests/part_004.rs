@@ -50,7 +50,13 @@
                 }
                 1 => {
                     let mut m = pin_set(&refs, false);
-                    m.by_id.values_mut().next().unwrap().pin.ctime.0 += 1;
+                    let pin = &mut m.by_id.values_mut().next().unwrap().pin;
+                    let (ino, size, (secs, nanos)) = pin.parts();
+                    *pin = scopekit_identity::file::change::Pin::from_parts(
+                        ino,
+                        size,
+                        (secs + 1, nanos),
+                    );
                     m
                 }
                 2 => {

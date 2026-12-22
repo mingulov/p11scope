@@ -165,7 +165,7 @@
         assert_eq!(
             PinOutcome::for_map_files_refusal(
                 "gap".into(),
-                PinMapFilesRefusal::Wait("handles out".into())
+                MapFilesRefusal::Wait("handles out".into())
             ),
             PinOutcome::Wait {
                 cause: WaitCause::HandleExhaustion,
@@ -177,7 +177,7 @@
         assert_eq!(
             PinOutcome::for_map_files_refusal(
                 "gap".into(),
-                PinMapFilesRefusal::Unproven("no range".into())
+                MapFilesRefusal::Unproven("no range".into())
             ),
             PinOutcome::Unproven {
                 cause: UnprovenCause::FallbackUnproven,
@@ -188,7 +188,7 @@
         assert_eq!(
             PinOutcome::for_map_files_refusal(
                 "gap".into(),
-                PinMapFilesRefusal::Refused("two files".into())
+                MapFilesRefusal::Refused("two files".into())
             ),
             PinOutcome::Unproven {
                 cause: UnprovenCause::FallbackRefused,

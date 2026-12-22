@@ -622,7 +622,7 @@ fn resume_after_file_replacement_drops_and_rerequests() {
     let mapped = module
         .scanned
         .mapped_identity
-        .get_or_insert(crate::discovery::identity::FileIdentity { dev: 0, ino: 0 });
+        .get_or_insert(scopekit_identity::file::keys::StatFileId::from_word(0, 0));
     mapped.ino = mapped.ino.wrapping_add(1);
     let arms = engine.loader_arms();
     serve_up_to(&mut engine, GRAPH_STRIDE);

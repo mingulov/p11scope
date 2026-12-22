@@ -473,10 +473,7 @@ fn held_scan_transfers_opened_nonprovider_and_invalidates_failed_brackets() {
     for failure in 0..4 {
         let mut fixture = BracketFixture::new(8, false);
         let meta = std::fs::metadata(&fixture.path).unwrap();
-        let identity = crate::discovery::identity::FileIdentity {
-            dev: meta.dev(),
-            ino: meta.ino(),
-        };
+        let identity = scopekit_identity::file::keys::StatFileId::from_word(meta.dev(), meta.ino());
         fixture.mapped = Some((identity, identity));
         fixture.fail_open_b = failure == 1;
         fixture.fail_read_b = failure == 2;
@@ -601,8 +598,8 @@ struct BracketFixture {
     /// Scripted `vm_file` identities (held fd, every target range); `None`
     /// reads the real ones.
     mapped: Option<(
-        crate::discovery::identity::FileIdentity,
-        crate::discovery::identity::FileIdentity,
+        scopekit_identity::file::keys::StatFileId,
+        scopekit_identity::file::keys::StatFileId,
     )>,
     /// Scripted `/proc/<pid>/exe` target; `None` reads the live link.
     /// Models an exec between passes (same pid and start time, new
@@ -706,12 +703,12 @@ impl ScanIo for BracketFixture {
             crate::attach::monotonic_ns()
         }
     }
-    fn held_identity(&mut self, file: &File) -> Option<crate::discovery::identity::MappedFile> {
+    fn held_identity(&mut self, file: &File) -> Option<scopekit_identity::file::mapped::MappedFile> {
         match self.mapped {
             // Scripted identities model an ordinary filesystem: the
             // magic is explicit (an unproven filesystem would require
             // the original-file witness instead of the legacy join).
-            Some((held, _)) => Some(crate::discovery::identity::MappedFile {
+            Some((held, _)) => Some(scopekit_identity::file::mapped::MappedFile {
                 identity: held,
                 fs_magic: Some(self.held_magic),
             }),
@@ -724,11 +721,11 @@ impl ScanIo for BracketFixture {
         start: u64,
         end: u64,
         _: &mut CaptureWorkBudget,
-    ) -> Result<std::io::Result<crate::discovery::identity::FileIdentity>, String> {
+    ) -> Result<std::io::Result<scopekit_identity::file::keys::StatFileId>, String> {
         match self.mapped {
             Some((_, range)) => Ok(Ok(range)),
             None => view.run_while_same(|| {
-                crate::discovery::identity::map_files_identity(view.pid(), start, end)
+                scopekit_identity::file::map_files::map_files_identity(view.pid(), start, end)
             }),
         }
     }

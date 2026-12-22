@@ -152,7 +152,7 @@ fn prefault_assert_privileged_custody(
     object: PinnedObjectId,
     engine: &Engine,
 ) {
-    let custody = crate::discovery::identity::map_files_identity(
+    let custody = scopekit_identity::file::map_files::map_files_identity(
         std::process::id(),
         addr as u64,
         addr as u64 + len as u64,
@@ -220,7 +220,7 @@ fn prefault_seam_refuses_without_custody() {
     use std::os::unix::fs::MetadataExt as _;
     let (_dir, path, _file) = prefault_fixture_file();
     let (mut engine, view_id, object, addr, len, base) = prefault_fixture_engine(&path);
-    let custody = crate::discovery::identity::map_files_identity(
+    let custody = scopekit_identity::file::map_files::map_files_identity(
         std::process::id(),
         addr as u64,
         addr as u64 + len as u64,

@@ -21,10 +21,7 @@ fn d3b_failed_strict_census_never_reenumerates_or_restores_batch() {
             scan,
             ExaminedObject {
                 key,
-                identity: crate::discovery::identity::FileIdentity {
-                    dev: meta.dev(),
-                    ino: meta.ino(),
-                },
+                identity: scopekit_identity::file::keys::StatFileId::from_word(meta.dev(), meta.ino()),
                 key_is_identity: false,
             },
             file

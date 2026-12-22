@@ -576,7 +576,7 @@ fn retained_group_member_acquire_and_validate_healthy() {
     // fail closed with EPERM while capable runs prove the identity.
     match member.stat_map_file(start, end) {
         Ok(identity) => {
-            assert_ne!(identity.dev, 0, "file-backed range has a device");
+            assert_ne!(identity.dev.word(), 0, "file-backed range has a device");
             assert_ne!(identity.ino, 0, "file-backed range has an inode");
             assert_eq!(
                 map_files.stat(start, end).expect("guard range stats"),

@@ -311,7 +311,7 @@ impl RetainedFileFacts {
     #[cfg(test)]
     pub(crate) fn saturated_resume_history_for_test() -> Self {
         let file = std::fs::File::open("/bin/sh").unwrap();
-        let pin = super::super::identity::pin_of(&file).unwrap();
+        let pin = scopekit_identity::file::change::pin_of(&file).unwrap();
         let key = |pid: u32| DecodeCursorKey {
             pid,
             start_time: 9,

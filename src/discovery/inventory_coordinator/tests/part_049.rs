@@ -825,7 +825,7 @@ fn cgroup_publication_summarizes_resume_progress_without_visiting_cursors() {
             file: crate::discovery::scan::InspectedFileKey {
                 device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
                 inode: 11,
-                pin: crate::discovery::identity::pin_of(&file).unwrap(),
+                pin: scopekit_identity::file::change::pin_of(&file).unwrap(),
                 fd_dev: 7,
             },
             exec: None,

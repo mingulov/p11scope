@@ -398,7 +398,8 @@ pub(super) fn scan_view_examined_mode(
                     first_read_lost = true;
                     continue;
                 }
-                Err(MapFilesRefusal::Unproven(_)) => {}
+                // The scan-side open never waits: only the pin side does.
+                Err(MapFilesRefusal::Unproven(_) | MapFilesRefusal::Wait(_)) => {}
             }
         }
         let Some(usable) = usable else {
@@ -465,7 +466,8 @@ pub(super) fn scan_view_examined_mode(
                         examined.push(ExaminedObject {
                             key,
                             identity: mapped.identity,
-                            key_is_identity: mapped.key_is_identity(key),
+                            key_is_identity: mapped
+                                .key_is_identity(p11scope_manifest::identity::maps_file_key(key)),
                         });
                         continue;
                     }
@@ -779,7 +781,9 @@ pub(super) fn scan_view_examined_mode(
             table_decode_attempted: false,
             // Fix5 F1: key-global proof for shape credit — without it a
             // same-key different file (Btrfs subvolumes) must not credit.
-            key_is_identity: module_mapped.is_some_and(|mapped| mapped.key_is_identity(key)),
+            key_is_identity: module_mapped.is_some_and(|mapped| {
+                mapped.key_is_identity(p11scope_manifest::identity::maps_file_key(key))
+            }),
             module_hint,
             mapped_identity: scanned_identity,
             view: view.id(),

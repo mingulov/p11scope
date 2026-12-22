@@ -54,6 +54,7 @@ impl Pin {
 
 /// The pin of one `File`: [`pin_from_metadata`] of its `fstat`.
 pub fn pin_of(file: &std::fs::File) -> Result<Pin, String> {
+    note_fstat();
     let md = file
         .metadata()
         .map_err(|error| format!("fstat failed: {error}"))?;
@@ -63,6 +64,7 @@ pub fn pin_of(file: &std::fs::File) -> Result<Pin, String> {
 /// `pin_of` for a borrowed descriptor: the same `(ino, size, ctime)`
 /// from the same fstat domain.
 pub fn pin_of_fd(fd: std::os::fd::BorrowedFd<'_>) -> Result<Pin, String> {
+    note_fstat();
     use std::os::unix::io::AsRawFd as _;
     let mut stat: libc::stat = unsafe { std::mem::zeroed() };
     // SAFETY: fstat only reads; `fd` is borrowed, hence open.
@@ -93,6 +95,13 @@ pub fn pin_from_metadata(md: &std::fs::Metadata) -> Pin {
         size: md.len(),
         ctime: (md.ctime(), md.ctime_nsec()),
     }
+}
+
+fn note_fstat() {
+    #[cfg(feature = "test-hook")]
+    scopekit_credit::test_hook::admitted_fd::fire(
+        scopekit_credit::test_hook::admitted_fd::ReadKind::Fstat,
+    );
 }
 
 #[cfg(test)]

@@ -804,7 +804,7 @@ fn member_stop_rejected_staging_key_refuses_the_hold() {
     let library = fixture._dir.path().join("seed-provider.so");
     // Generation 1.
     touch_for_test(&library, 1_000_000);
-    let pin1 = crate::discovery::identity::pin_of(&std::fs::File::open(&library).unwrap()).unwrap();
+    let pin1 = scopekit_identity::file::change::pin_of(&std::fs::File::open(&library).unwrap()).unwrap();
     stop_member_for_test(pid);
     let key = member_exec_key_for_test(pid, &library);
     let mut io = ScriptedMemberStops::default();
@@ -826,7 +826,7 @@ fn member_stop_rejected_staging_key_refuses_the_hold() {
         .and_then(|prearm| prearm.inputs.first().map(|input| input.key));
     // Generation 2: metadata only (bytes identical, ctime stepped).
     touch_for_test(&library, 2_000_000);
-    let pin2 = crate::discovery::identity::pin_of(&std::fs::File::open(&library).unwrap()).unwrap();
+    let pin2 = scopekit_identity::file::change::pin_of(&std::fs::File::open(&library).unwrap()).unwrap();
     assert_ne!(pin1, pin2, "the churn step moves the pin");
     // A second observation (the scan's, live) absorbs and conflicts: the
     // drain would skip the settled identity, so the twin drives the real

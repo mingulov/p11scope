@@ -311,7 +311,7 @@
             bytes[1024] = bytes[1024].wrapping_add(1);
             std::fs::write(&path, &bytes).unwrap();
             let candidate = pin_of(&open_object(&path).unwrap()).unwrap();
-            assert_eq!(candidate.size, file_len, "the rewrite keeps the size");
+            assert_eq!(candidate.parts().1, file_len, "the rewrite keeps the size");
             if candidate != old_pin {
                 new_pin = Some(candidate);
                 break;

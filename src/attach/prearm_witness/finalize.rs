@@ -108,7 +108,7 @@ pub(crate) struct WitnessSlot {
     pub(crate) fd_dev: u64,
     pub(crate) fd_ino: u64,
     /// The witness fd's open-time pin, for the condition-4 baseline join.
-    pub(crate) pin: crate::discovery::identity::Pin,
+    pub(crate) pin: scopekit_identity::file::change::Pin,
 }
 
 /// The driver's finalize product (§6.1): stamps plus one slot per input

@@ -642,7 +642,7 @@ impl ScanIo for LowerProvenScanFixture {
         _: u64,
         _: u64,
         _: &mut CaptureWorkBudget,
-    ) -> Result<std::io::Result<crate::discovery::identity::FileIdentity>, String> {
+    ) -> Result<std::io::Result<scopekit_identity::file::keys::StatFileId>, String> {
         Ok(Ok(self.held.identity))
     }
 
@@ -719,10 +719,7 @@ fn scan_lower_proven_provider(
     );
     let meta = std::fs::metadata(&so_path).expect("the fixture provider stats");
     let held = MappedFile {
-        identity: crate::discovery::identity::FileIdentity {
-            dev: meta.dev(),
-            ino: meta.ino(),
-        },
+        identity: scopekit_identity::file::keys::StatFileId::from_word(meta.dev(), meta.ino()),
         fs_magic: Some(K1_RED_OVERLAY_MAGIC),
     };
     let mut fixture = LowerProvenScanFixture {

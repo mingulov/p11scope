@@ -6,8 +6,9 @@
         attribute_unselected_with_segment_proof_with_witness,
     };
     use crate::discovery::identity::ExaminedObject;
-    use crate::discovery::identity::FileIdentity;
-    use crate::discovery::identity::{MappedFile, PinnedObjectId, PinnedObjects};
+    use scopekit_identity::file::keys::StatFileId;
+    use crate::discovery::identity::{PinnedObjectId, PinnedObjects};
+    use scopekit_identity::file::mapped::MappedFile;
     use crate::discovery::overlay_witness::{
         OVERLAY_SWEEP_WITNESS_QUERIES_PER_PASS, SweepWitness, WitnessFailure, WitnessVerdict,
     };
@@ -34,11 +35,8 @@
         }
     }
 
-    fn vm_file(inode: u64) -> FileIdentity {
-        FileIdentity {
-            dev: 37,
-            ino: inode,
-        }
+    fn vm_file(inode: u64) -> StatFileId {
+        StatFileId::from_word(37, inode)
     }
 
     fn entry(range: (u64, u64), inode: u64, path: &str) -> MapEntry {
@@ -253,7 +251,7 @@
 
     impl ConfirmIo for MixedIo {
         type Pin = std::fs::File;
-        fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<FileIdentity, String> {
+        fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<StatFileId, String> {
             self.reads.lock().unwrap().push((pid, start, end));
             if (start, end) == EXAMINED_RANGE {
                 // The examined mapping vanished between the phase-one

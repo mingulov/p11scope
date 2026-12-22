@@ -563,7 +563,7 @@ fn start_records_open_time_pin_for_condition_4() {
     )
     .expect("clean start succeeds");
     assert_eq!(witnessed.files.len(), 1);
-    let expected = crate::discovery::identity::pin_of(&std::fs::File::open(&path).expect("open"))
+    let expected = scopekit_identity::file::change::pin_of(&std::fs::File::open(&path).expect("open"))
         .expect("pin");
     assert_eq!(witnessed.files[0].pin, expected);
 }

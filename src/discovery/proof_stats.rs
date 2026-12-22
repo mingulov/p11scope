@@ -20,7 +20,7 @@
 //! those ranges itself: serial is always the fallback, never a partial
 //! result.
 
-use crate::discovery::identity::FileIdentity;
+use scopekit_identity::file::keys::StatFileId;
 use std::sync::{Arc, mpsc};
 
 /// The most threads (the calling thread included) one collection uses for
@@ -39,7 +39,7 @@ pub(crate) const MIN_PARALLEL_BATCH: usize = 128;
 const WORKER_STACK_BYTES: usize = 256 << 10;
 
 /// One range's proof read, as the serial path reads it.
-pub(crate) type StatResult = Result<FileIdentity, String>;
+pub(crate) type StatResult = Result<StatFileId, String>;
 
 /// A source of `map_files` identities for one process's ranges, shareable
 /// with the pool's workers.
@@ -255,10 +255,7 @@ mod tests {
             match start % 5 {
                 0 => Err("no mapping (ENOENT)".into()),
                 1 => Err("Operation not permitted (os error 1)".into()),
-                _ => Ok(FileIdentity {
-                    dev: end,
-                    ino: start,
-                }),
+                _ => Ok(StatFileId::from_word(end, start)),
             }
         }
     }

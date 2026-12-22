@@ -686,7 +686,7 @@ impl ZombieProofIo {
         }
     }
 
-    fn identity_for(&self, start: u64, end: u64) -> FileIdentity {
+    fn identity_for(&self, start: u64, end: u64) -> StatFileId {
         self.entries
             .iter()
             .find(|entry| (entry.start, entry.end) == (start, end))
@@ -734,7 +734,7 @@ impl ConfirmIo for ZombieProofIo {
         crate::process::process_is_zombie(pid)
     }
 
-    fn mapped_file(&mut self, _: u32, start: u64, end: u64) -> Result<FileIdentity, String> {
+    fn mapped_file(&mut self, _: u32, start: u64, end: u64) -> Result<StatFileId, String> {
         if self.stashed.is_some() {
             self.member_reads.borrow_mut().push((start, end));
             Ok(self.identity_for(start, end))

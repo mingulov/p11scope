@@ -1,7 +1,8 @@
 
 /// One stale-lower row over a fresh fixture.
 fn k1_stale_row(work: &std::path::Path, mode: XinoMode, lane: OverlayLane) -> Result<(), String> {
-    use crate::discovery::overlay_witness::{GAP_WITNESS_REFUSED, original_file_witness_required};
+    use crate::discovery::overlay_witness::GAP_WITNESS_REFUSED;
+    use scopekit_identity::file::guard::original_file_witness_required;
     eprintln!("K1_DEEP_SCAN start mode={mode:?} row=stale-lower lane={lane:?}");
     let fixture = OverlayFixture::mount(work, mode)?;
     std::fs::write(fixture.lower_path("lib.so"), vec![0xE1u8; 8192])
@@ -154,9 +155,8 @@ fn privileged_k1_deep_scan_fresh_upper_joins() {
 
 /// One fresh-upper row over a fresh fixture.
 fn k1_fresh_row(work: &std::path::Path, mode: XinoMode, lane: OverlayLane) -> Result<(), String> {
-    use crate::discovery::overlay_witness::{
-        original_file_witness_required, witness_unavailable_refusal,
-    };
+    use crate::discovery::overlay_witness::witness_unavailable_refusal;
+    use scopekit_identity::file::guard::original_file_witness_required;
     eprintln!("K1_DEEP_SCAN start mode={mode:?} row=fresh-upper lane={lane:?}");
     let fixture = OverlayFixture::mount(work, mode)?;
     std::fs::write(fixture.lower_path("lib.so"), vec![0xE2u8; 8192])
@@ -277,9 +277,8 @@ fn privileged_k1_witness_budget_exhaustion_refuses() {
 
 /// One budget-exhaustion row over a fresh fixture.
 fn k1_budget_row(work: &std::path::Path, mode: XinoMode, lane: OverlayLane) -> Result<(), String> {
-    use crate::discovery::overlay_witness::{
-        GAP_BUDGET_EXHAUSTED, OVERLAY_WITNESS_QUERIES_PER_SCAN, original_file_witness_required,
-    };
+    use crate::discovery::overlay_witness::{GAP_BUDGET_EXHAUSTED, OVERLAY_WITNESS_QUERIES_PER_SCAN};
+    use scopekit_identity::file::guard::original_file_witness_required;
     eprintln!("K1_DEEP_SCAN start mode={mode:?} row=budget-exhausted lane={lane:?}");
     let fixture = OverlayFixture::mount(work, mode)?;
     std::fs::write(fixture.lower_path("lib.so"), vec![0xE3u8; 8192])

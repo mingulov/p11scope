@@ -743,7 +743,8 @@ fn incomplete_retained_scan_must_not_cover_old_shape() {
 /// the remainder.
 #[test]
 fn preread_churn_must_not_credit_unexamined_shape() {
-    use crate::discovery::identity::{ExaminedObject, FileIdentity};
+    use crate::discovery::identity::ExaminedObject;
+    use scopekit_identity::file::keys::StatFileId;
     fn map_entry(path: &str, inode: u64) -> MapEntry {
         MapEntry {
             start: 0x1000,
@@ -770,7 +771,7 @@ fn preread_churn_must_not_credit_unexamined_shape() {
     assert_eq!(own_shape.len(), 1, "the scan saw exactly B");
     let examined = vec![ExaminedObject {
         key: ObjectKey::of(&scan_maps[0]),
-        identity: FileIdentity { dev: 0x801, ino: 2 },
+        identity: StatFileId::from_word(0x801, 2),
         key_is_identity: true,
     }];
     let credited = credited_scan_shape(true, &own_shape, &[], &examined);

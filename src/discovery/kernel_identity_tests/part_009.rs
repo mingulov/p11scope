@@ -328,8 +328,9 @@ mod partial_kernel_mixed {
     use super::super::{PassBinding, ProofDecision, RunFailure, ValidatedTargetSegment};
     use crate::discovery::caller_registry::ExeIdentity;
     use crate::discovery::confirm_shards::{AcceptedBatch, SegmentProof};
-    use crate::discovery::identity::FileIdentity;
-    use crate::discovery::identity::{MappedFile, PinnedObjectId};
+    use scopekit_identity::file::keys::StatFileId;
+    use crate::discovery::identity::PinnedObjectId;
+    use scopekit_identity::file::mapped::MappedFile;
     use crate::discovery::scan::CaptureWorkBudget;
     use crate::discovery::sweep_attribution::{ConfirmIo, Confirmation, KnownKeyIndex, MappedIdentities, ObjectChecks, RangeProof, SegmentPolicy};
     use scopekit_hostenv::lease::{IoResources, ReservationOwner};
@@ -350,11 +351,8 @@ mod partial_kernel_mixed {
         }
     }
 
-    fn vm_file(inode: u64) -> FileIdentity {
-        FileIdentity {
-            dev: 37,
-            ino: inode,
-        }
+    fn vm_file(inode: u64) -> StatFileId {
+        StatFileId::from_word(37, inode)
     }
 
     fn entry(range: (u64, u64), inode: u64, path: &str) -> MapEntry {
@@ -466,7 +464,7 @@ mod partial_kernel_mixed {
 
     impl ConfirmIo for MixedIo {
         type Pin = std::fs::File;
-        fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<FileIdentity, String> {
+        fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<StatFileId, String> {
             self.reads.lock().unwrap().push((pid, start, end));
             if (start, end) == OVERLAY_RANGE {
                 Ok(vm_file(OVERLAY_INO))

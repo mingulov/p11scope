@@ -25,7 +25,7 @@
 //!   range must have the same kernel `vm_file` as the held object, both
 //!   read through `map_files` — the target's range, read while the pin
 //!   holds, and a self-mapping of the held fd (see
-//!   `identity::FileIdentity` for why each side uses what). A different
+//!   `identity::StatFileId` for why each side uses what). A different
 //!   file is an `identity_mismatch` loss; an unprovable one (no
 //!   `CAP_SYS_ADMIN`/`CAP_CHECKPOINT_RESTORE`) a `map_files_unavailable`
 //!   loss. "Examined" keys need the same proof to count as examined.
@@ -49,9 +49,7 @@
 //! file contents. Paths come only from matched provider mappings.
 
 use crate::discovery::caller_registry::{ColdMint, ExeIdentity};
-use crate::discovery::identity::{
-    ExaminedObject, FileIdentity, MapFilesDir, MappedFile, PinnedObjectId, target_paths_equal,
-};
+use crate::discovery::identity::{ExaminedObject, PinnedObjectId, target_paths_equal};
 use crate::discovery::proof_stats::{ProofStatPool, RangeStat, stat_batch};
 use crate::discovery::retained_member::RetainedGroupMember;
 use crate::discovery::scan::{
@@ -60,6 +58,9 @@ use crate::discovery::scan::{
     is_provider_mapping,
 };
 use scopekit_hostenv::lease::{FdLease, IoResources, ReservationOwner};
+use scopekit_identity::file::keys::StatFileId;
+use scopekit_identity::file::map_files::MapFilesDir;
+use scopekit_identity::file::mapped::MappedFile;
 use scopekit_procfs::maps::{MapEntry, MappedPath, ObjectKey, mapped_path};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Condvar, Mutex};

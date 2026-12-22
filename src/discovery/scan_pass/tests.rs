@@ -411,9 +411,10 @@ fn admission_owner2c_hash_resume_carries_offsets() {
     use scopekit_procfs::maps::Device;
     fn key_for(pin_ctime: (i64, i64), inode: u64) -> InspectedFileKey {
         let file = tempfile::NamedTempFile::new().unwrap();
-        let pin = crate::discovery::identity::pin_of(file.as_file())
+        let (ino, size, _) = scopekit_identity::file::change::pin_of(file.as_file())
             .unwrap()
-            .test_with_ctime(pin_ctime);
+            .parts();
+        let pin = scopekit_identity::file::change::Pin::from_parts(ino, size, pin_ctime);
         InspectedFileKey {
             device: Device { major: 0, minor: 1 },
             inode,
@@ -438,7 +439,7 @@ fn admission_owner2c_hash_resume_carries_offsets() {
     assert_eq!(pass.hash_resume_offset(&key), 0);
     // A changed file carries a new pin, hence a new key: miss.
     let changed = key_for((101, 0), 11);
-    assert_ne!(key.pin.test_parts(), changed.pin.test_parts());
+    assert_ne!(key.pin.parts(), changed.pin.parts());
     pass.note_hash_resume(key, 100);
     assert_eq!(pass.hash_resume_offset(&changed), 0);
     // Past the cap the stalest entry evicts (bounded memory).
@@ -707,7 +708,7 @@ fn decode_cursor_key_debug_redacts_exec_bytes() {
     use crate::discovery::scan::InspectedFileKey;
     use scopekit_procfs::maps::Device;
     let file = tempfile::NamedTempFile::new().unwrap();
-    let pin = crate::discovery::identity::pin_of(file.as_file()).unwrap();
+    let pin = scopekit_identity::file::change::pin_of(file.as_file()).unwrap();
     let secret = b"/private/secret-image";
     let key = super::DecodeCursorKey {
         pid: 7,

@@ -120,7 +120,7 @@ pub(super) fn pin_scanned_view_objects_with(
     let mut wanted = BTreeSet::new();
     // The `vm_file` identity each module's own scan read, where readable:
     // the pin must reopen exactly that file.
-    let mut scanned_files: BTreeMap<RawObjectInstance, FileIdentity> = BTreeMap::new();
+    let mut scanned_files: BTreeMap<RawObjectInstance, StatFileId> = BTreeMap::new();
     // The proven mount-table candidate index per pre-copy-up raw: the pin
     // recomputes the same candidate list and reopens this index instead
     // of the merged path. The candidate path itself is never stored.
@@ -561,23 +561,23 @@ impl PinOutcome {
     /// gap prefix; unproven and refused arms keep their own text. A
     /// named pool park refusal inside an unproven detail waits as the
     /// resource refusal it is instead of filing fallback-unproven.
-    pub(super) fn for_map_files_refusal(gap_reason: String, refusal: PinMapFilesRefusal) -> Self {
+    pub(super) fn for_map_files_refusal(gap_reason: String, refusal: MapFilesRefusal) -> Self {
         match refusal {
-            PinMapFilesRefusal::Wait(detail) => Self::wait(
+            MapFilesRefusal::Wait(detail) => Self::wait(
                 WaitCause::HandleExhaustion,
                 format!("{gap_reason} (map_files fallback: {detail})"),
             ),
-            PinMapFilesRefusal::Unproven(detail) if mountinfo_detail_is_park_refusal(&detail) => {
+            MapFilesRefusal::Unproven(detail) if mountinfo_detail_is_park_refusal(&detail) => {
                 Self::wait(
                     WaitCause::ParkRefused,
                     format!("{gap_reason} (map_files fallback: {detail})"),
                 )
             }
-            PinMapFilesRefusal::Unproven(detail) => Self::unproven(
+            MapFilesRefusal::Unproven(detail) => Self::unproven(
                 UnprovenCause::FallbackUnproven,
                 format!("{gap_reason} (map_files fallback: {detail})"),
             ),
-            PinMapFilesRefusal::Refused(reason) => {
+            MapFilesRefusal::Refused(reason) => {
                 Self::unproven(UnprovenCause::FallbackRefused, reason)
             }
         }

@@ -31,7 +31,7 @@ fn zero_byte_snapshot_of_a_live_group_with_an_exited_member_keeps_the_read_wordi
     );
     let mut fixture = BracketFixture::new(8, false);
     fixture.mem.set_len(0).unwrap();
-    let identity = crate::discovery::identity::FileIdentity { dev: 37, ino: 9 };
+    let identity = scopekit_identity::file::keys::StatFileId::from_word(37, 9);
     fixture.mapped = Some((identity, identity));
     let hooks = HookRegistry::builtin();
     let hints = [fixture.path.clone()];
@@ -133,7 +133,7 @@ fn partial_snapshot_followed_by_a_zero_read_keeps_no_verified_absence_row() {
     f.maps_a = huge_maps.clone();
     f.maps_b = huge_maps;
     f.mem.set_len(0x5000).unwrap();
-    let identity = crate::discovery::identity::FileIdentity { dev: 37, ino: 9 };
+    let identity = scopekit_identity::file::keys::StatFileId::from_word(37, 9);
     f.mapped = Some((identity, identity));
     let outcome = f
         .run(&mut CaptureWorkBudget::default())

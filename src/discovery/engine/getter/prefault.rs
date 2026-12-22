@@ -3,7 +3,7 @@
 //! split-from: src/discovery/engine/getter.rs
 
 use super::*;
-use crate::discovery::identity::FileIdentity;
+use scopekit_identity::file::keys::StatFileId;
 
 /// The gate inputs the prefault pass polls: the monotonic clock and
 /// the budget's deadline verdict. Production polls the real clock
@@ -148,7 +148,7 @@ impl Engine {
             return;
         };
         let mut ranges = prefault_getter_ranges(&maps, &objects, self.publish.pinned());
-        let mut expected: Vec<(PinnedObjectId, FileIdentity)> = Vec::new();
+        let mut expected: Vec<(PinnedObjectId, StatFileId)> = Vec::new();
         for object in &objects {
             if let Ok(mapped) = self.publish.pinned().object_mapped_identity(*object) {
                 expected.push((*object, mapped.identity));
@@ -175,7 +175,7 @@ impl Engine {
                 // One work unit per range where the policy admits
                 // it (see the charge note above); never a gate here.
                 let _ = work.borrow_mut().charge(1);
-                let identities: Vec<FileIdentity> = candidates
+                let identities: Vec<StatFileId> = candidates
                     .iter()
                     .filter_map(|candidate| {
                         expected
@@ -187,7 +187,7 @@ impl Engine {
                 let proven =
                     prefault_range_proven_any_with(*start, *end, &identities, &mut |s, e| {
                         fs.mapped_file_metadata(s, e, &mut work.borrow_mut())
-                            .map(|metadata| FileIdentity::of(&metadata))
+                            .map(|metadata| StatFileId::from_metadata(&metadata))
                     });
                 if !proven {
                     continue;
@@ -257,11 +257,11 @@ pub(crate) fn prefault_getter_ranges(
 pub(crate) fn prefault_range_proven_any_with<F>(
     start: u64,
     end: u64,
-    expected: &[FileIdentity],
+    expected: &[StatFileId],
     identity_of: &mut F,
 ) -> bool
 where
-    F: FnMut(u64, u64) -> std::io::Result<FileIdentity>,
+    F: FnMut(u64, u64) -> std::io::Result<StatFileId>,
 {
     identity_of(start, end).is_ok_and(|candidate| expected.contains(&candidate))
 }

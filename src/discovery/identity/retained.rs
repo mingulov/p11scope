@@ -264,7 +264,7 @@ pub(crate) struct RetainedInventoryTarget {
 /// The key is fstat-to-fstat only, never a maps device or pathname.
 #[derive(Debug, Default)]
 pub(crate) struct RetainedMappedIdentities {
-    pub(super) files: BTreeMap<FileIdentity, RetainedMappedIdentity>,
+    pub(super) files: BTreeMap<StatFileId, RetainedMappedIdentity>,
 }
 
 #[derive(Debug)]
@@ -292,7 +292,7 @@ impl RetainedMappedIdentities {
             };
             result
                 .files
-                .entry(FileIdentity::of(&metadata))
+                .entry(StatFileId::from_metadata(&metadata))
                 .or_insert_with(|| RetainedMappedIdentity {
                     file: entry.file.clone(),
                     pin: entry.pin,
@@ -304,7 +304,7 @@ impl RetainedMappedIdentities {
 
     pub(crate) fn identity_for(&self, file: &std::fs::File) -> Option<MappedFile> {
         let metadata = file.metadata().ok()?;
-        let held = self.files.get(&FileIdentity::of(&metadata))?;
+        let held = self.files.get(&StatFileId::from_metadata(&metadata))?;
         // The held fd prevents inode/device reuse; both it and the freshly
         // opened file must still match the calibrated metadata. Changed or
         // unmatched files go through the normal probe and hash checks.

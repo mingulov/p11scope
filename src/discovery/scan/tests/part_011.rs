@@ -130,7 +130,7 @@ fn opened_file_identity_rejects_same_size_inode_before_hint_matching() {
         "let before = pin_of(file)?;",
         "check_pin_after_read(pin_of(file), &before)?;",
         "identity: mapped.identity,",
-        "key_is_identity: mapped.key_is_identity(key),",
+        "key_is_identity: mapped.key_is_identity(p11scope_manifest::identity::maps_file_key(key)),",
     ] {
         crate::test_support::split_sources::read("src/discovery/scan.rs")
             .lines()
@@ -316,7 +316,7 @@ struct ExitMidScanFixture {
     pid: u32,
     path: PathBuf,
     maps: String,
-    identity: crate::discovery::identity::FileIdentity,
+    identity: scopekit_identity::file::keys::StatFileId,
     killed: std::rc::Rc<std::cell::Cell<bool>>,
     weak_pin: bool,
 }
@@ -402,8 +402,8 @@ impl ScanIo for ExitMidScanFixture {
             weak_pin: self.weak_pin,
         })
     }
-    fn held_identity(&mut self, _file: &File) -> Option<crate::discovery::identity::MappedFile> {
-        Some(crate::discovery::identity::MappedFile {
+    fn held_identity(&mut self, _file: &File) -> Option<scopekit_identity::file::mapped::MappedFile> {
+        Some(scopekit_identity::file::mapped::MappedFile {
             identity: self.identity,
             fs_magic: Some(0xef53),
         })
@@ -414,7 +414,7 @@ impl ScanIo for ExitMidScanFixture {
         _start: u64,
         _end: u64,
         _: &mut CaptureWorkBudget,
-    ) -> Result<std::io::Result<crate::discovery::identity::FileIdentity>, String> {
+    ) -> Result<std::io::Result<scopekit_identity::file::keys::StatFileId>, String> {
         Ok(Ok(self.identity))
     }
     fn final_generation(
@@ -467,7 +467,7 @@ impl ExitMidScanFixture {
                  4000-6000 rw-p 00002000 {identity}\n\
                  7000-8000 r--p 00004000 {identity}\n"
         );
-        let identity = crate::discovery::identity::FileIdentity { dev: 37, ino: 9 };
+        let identity = scopekit_identity::file::keys::StatFileId::from_word(37, 9);
         (
             Self {
                 _dir: dir,
@@ -541,7 +541,7 @@ fn zero_byte_snapshot_of_an_exited_process_names_the_exit_exactly() {
 fn zero_byte_snapshot_of_a_live_process_keeps_the_read_wording() {
     let mut fixture = BracketFixture::new(8, false);
     fixture.mem.set_len(0).unwrap();
-    let identity = crate::discovery::identity::FileIdentity { dev: 37, ino: 9 };
+    let identity = scopekit_identity::file::keys::StatFileId::from_word(37, 9);
     fixture.mapped = Some((identity, identity));
     let outcome = fixture
         .run(&mut CaptureWorkBudget::default())

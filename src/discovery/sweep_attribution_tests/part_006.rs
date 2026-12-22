@@ -8,19 +8,15 @@
 #[test]
 #[ignore = "root Btrfs disk TMPDIR plus eligible BTF/task_vma identity; actual same-line remap parity"]
 fn privileged_d4_btrfs_same_line_remap_backend_parity() {
-    use crate::discovery::identity::{
-        PinnedObjects, map_files_identity, test_fixture::real_scan_pin,
-    };
+    use crate::discovery::identity::{PinnedObjects, test_fixture::real_scan_pin};
+    use scopekit_identity::file::map_files::map_files_identity;
     use crate::discovery::kernel_identity::IdentitySession;
     use sha2::{Digest, Sha256};
     use std::os::unix::fs::{FileExt as _, MetadataExt as _};
 
-    fn file_identity(file: &std::fs::File) -> FileIdentity {
+    fn file_identity(file: &std::fs::File) -> StatFileId {
         let metadata = file.metadata().unwrap();
-        FileIdentity {
-            dev: metadata.dev(),
-            ino: metadata.ino(),
-        }
+        StatFileId::from_word(metadata.dev(), metadata.ino())
     }
 
     fn assert_pair(

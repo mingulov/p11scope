@@ -757,7 +757,7 @@ fn refused_member_exe_with_matching_io_exe_is_not_confirmed() {
     let mut budget = crate::discovery::scan::CaptureWorkBudget::default();
     let mut io = MemberIo::canned(
         vec![],
-        FileIdentity { dev: 1, ino: 2 },
+        StatFileId::from_word(1, 2),
         true,
         Rc::new(RefCell::new(vec![])),
     );
@@ -806,7 +806,7 @@ fn healthy_member_exe_confirms_at_finish() {
     let mut budget = crate::discovery::scan::CaptureWorkBudget::default();
     let mut io = MemberIo::canned(
         vec![],
-        FileIdentity { dev: 1, ino: 2 },
+        StatFileId::from_word(1, 2),
         true,
         Rc::new(RefCell::new(vec![])),
     );
@@ -842,7 +842,7 @@ fn member_original_pidfd_is_leased_on_the_member_owner() {
     let mut budget = crate::discovery::scan::CaptureWorkBudget::default();
     let mut io = MemberIo::canned(
         vec![],
-        FileIdentity { dev: 1, ino: 2 },
+        StatFileId::from_word(1, 2),
         true,
         Rc::new(RefCell::new(vec![])),
     );

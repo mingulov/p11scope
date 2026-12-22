@@ -39,7 +39,8 @@ fn assert_mount_token(mount: &std::path::Path, token: &str) {
 #[test]
 #[ignore = "root mounting tmpfs inode32/inode64: labels, refusal, and control merge"]
 fn privileged_tmpfs_inode32_refuses_while_inode64_merges() {
-    use crate::discovery::identity::{file_inodes_are_unique, pin_of};
+    use crate::discovery::identity::file_inodes_are_unique;
+    use scopekit_identity::file::change::pin_of;
     use crate::discovery::scan::{CaptureWorkBudget, InspectedFileKey};
     use p11scope_manifest::identity::mapping_file_key;
 
@@ -209,10 +210,7 @@ fn privileged_an_unmapped_file_whose_inode_is_reused_is_never_attributed_on_ext4
     let key_k = ObjectKey::of(&line);
     let index = index_binding(
         key_k,
-        FileIdentity {
-            dev: libc::makedev(key_k.device.major as u32, key_k.device.minor as u32),
-            ino: key_k.inode,
-        },
+        StatFileId::from_word(libc::makedev(key_k.device.major as u32, key_k.device.minor as u32), key_k.inode),
         Some(0xef53),
     );
     assert!(
@@ -269,7 +267,7 @@ fn a_held_map_files_directory_is_the_given_processes() {
     let range = (child.address, child.address + 4096);
     match (
         held.identity(range.0, range.1),
-        crate::discovery::identity::map_files_identity(child.pid as u32, range.0, range.1),
+        scopekit_identity::file::map_files::map_files_identity(child.pid as u32, range.0, range.1),
     ) {
         (Ok(by_dir), Ok(by_path)) => {
             assert_eq!(by_dir, by_path);
@@ -430,14 +428,14 @@ fn a_range_gone_inside_the_pin_is_a_mapping_changed_loss() {
 /// entry's `vm_file`, unless scripted as a fault (a stale range, a
 /// refusal, or another file).
 struct SeamStat {
-    files: BTreeMap<(u64, u64), FileIdentity>,
-    faults: BTreeMap<(u64, u64), Result<FileIdentity, String>>,
+    files: BTreeMap<(u64, u64), StatFileId>,
+    faults: BTreeMap<(u64, u64), Result<StatFileId, String>>,
 }
 
 impl SeamStat {
     fn over(
         entries: &[MapEntry],
-        faults: BTreeMap<(u64, u64), Result<FileIdentity, String>>,
+        faults: BTreeMap<(u64, u64), Result<StatFileId, String>>,
     ) -> Arc<Self> {
         Arc::new(Self {
             files: entries
@@ -450,7 +448,7 @@ impl SeamStat {
 }
 
 impl RangeStat for SeamStat {
-    fn stat(&self, start: u64, end: u64) -> Result<FileIdentity, String> {
+    fn stat(&self, start: u64, end: u64) -> Result<StatFileId, String> {
         // Jitter, so workers finish out of order.
         if (start >> 12).is_multiple_of(3) {
             std::thread::yield_now();
@@ -476,11 +474,11 @@ struct PoolIo<'p> {
 impl ConfirmIo for PoolIo<'_> {
     type Pin = u64;
 
-    fn mapped_file(&mut self, _: u32, start: u64, end: u64) -> Result<FileIdentity, String> {
+    fn mapped_file(&mut self, _: u32, start: u64, end: u64) -> Result<StatFileId, String> {
         self.source.stat(start, end)
     }
 
-    fn mapped_files(&mut self, _: u32, ranges: &[(u64, u64)]) -> Vec<Result<FileIdentity, String>> {
+    fn mapped_files(&mut self, _: u32, ranges: &[(u64, u64)]) -> Vec<Result<StatFileId, String>> {
         crate::discovery::proof_stats::stat_batch(self.pool, self.source.clone(), ranges)
     }
 
@@ -552,7 +550,7 @@ fn wide(provider: bool) -> Vec<MapEntry> {
 /// moved the libc refusal and the mismatch from the `r--` headers (no
 /// longer read) to the text ranges; the header faults stay, so they also
 /// show a non-executable range is never read.
-fn faults_of(pid: u32) -> BTreeMap<(u64, u64), Result<FileIdentity, String>> {
+fn faults_of(pid: u32) -> BTreeMap<(u64, u64), Result<StatFileId, String>> {
     let mut faults = BTreeMap::new();
     let text = (0x1000_1000, 0x1000_2000);
     let refused = || Err("Operation not permitted (os error 1)".to_string());
@@ -792,7 +790,7 @@ struct CountingIo<'r> {
 impl ConfirmIo for CountingIo<'_> {
     type Pin = u64;
 
-    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<FileIdentity, String> {
+    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<StatFileId, String> {
         self.reads.borrow_mut().push((pid, (start, end)));
         if let Some(fault) = self.faults.get(&(start, end)) {
             return match fault {

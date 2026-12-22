@@ -24,11 +24,8 @@ fn key(inode: u64) -> ObjectKey {
     }
 }
 
-fn vm_file(inode: u64) -> FileIdentity {
-    FileIdentity {
-        dev: 37,
-        ino: inode,
-    }
+fn vm_file(inode: u64) -> StatFileId {
+    StatFileId::from_word(37, inode)
 }
 
 fn line(start: u64, perms: &str, inode: u64, path: &str) -> String {
@@ -136,7 +133,7 @@ struct FakeIo<'w> {
 impl ConfirmIo for FakeIo<'_> {
     type Pin = u32;
 
-    fn mapped_file(&mut self, pid: u32, start: u64, _end: u64) -> Result<FileIdentity, String> {
+    fn mapped_file(&mut self, pid: u32, start: u64, _end: u64) -> Result<StatFileId, String> {
         self.threads
             .lock()
             .unwrap()

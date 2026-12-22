@@ -189,11 +189,11 @@ impl WrapWorkload {
         })
     }
     fn check_mapping(&self, name: &str) -> Result<()> {
-        use crate::discovery::identity::{map_files_identity, self_mapped_identity};
+        use scopekit_identity::file::map_files::map_files_identity;
         use std::os::unix::ffi::OsStrExt;
         let path = self.dir.path().join(name);
         let file = std::fs::File::open(&path)?;
-        let held = self_mapped_identity(&file).map_err(anyhow::Error::msg)?;
+        let held = self_mapped_file(&file).map(|mapped| mapped.identity).map_err(anyhow::Error::msg)?;
         let maps = scopekit_procfs::maps::parse_maps(&std::fs::read(format!(
             "/proc/{}/maps",
             self.process.pid()

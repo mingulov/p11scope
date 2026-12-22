@@ -16,7 +16,7 @@ pub(crate) struct Slot(pub u32);
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(dead_code)] // D3a is userspace-only; D3c supplies kernel evidence.
 pub(crate) enum RangeProof {
-    MapFiles(FileIdentity),
+    MapFiles(StatFileId),
     Kernel(Slot),
     KernelNone,
     NotMapped,
@@ -33,8 +33,8 @@ pub(crate) enum RangeProof {
     Witnessed,
 }
 
-impl From<Result<FileIdentity, String>> for RangeProof {
-    fn from(result: Result<FileIdentity, String>) -> Self {
+impl From<Result<StatFileId, String>> for RangeProof {
+    fn from(result: Result<StatFileId, String>) -> Self {
         match result {
             Ok(identity) => Self::MapFiles(identity),
             Err(error) if error == RANGE_NOT_MAPPED => Self::NotMapped,

@@ -592,7 +592,7 @@
             pid: u32,
             start: u64,
             _end: u64,
-        ) -> Result<FileIdentity, String> {
+        ) -> Result<StatFileId, String> {
             self.pid.set(pid);
             self.snapshots
                 .get(&pid)

@@ -106,10 +106,7 @@ fn ext4_reuse_kernel_leg_runs_zero_targets() {
         device: Device { major: 7, minor: 2 },
         inode: 13,
     };
-    let identity = FileIdentity {
-        dev: libc::makedev(7, 2),
-        ino: 13,
-    };
+    let identity = StatFileId::from_word(libc::makedev(7, 2), 13);
     let index = index_binding(key, identity, Some(0xef53));
     assert!(
         index.map_files_keys().is_empty(),
@@ -412,10 +409,7 @@ fn ext4_row_proof_classification_matches_index_shape() {
         device: Device { major: 7, minor: 2 },
         inode: 13,
     };
-    let identity = |ino: u64| FileIdentity {
-        dev: libc::makedev(7, 2),
-        ino,
-    };
+    let identity = |ino: u64| StatFileId::from_word(libc::makedev(7, 2), ino);
     // (row, expectation, pinned inode): the recycled shape covers both the
     // recycled and the equal-bytes rows (one shared setup).
     let rows = [

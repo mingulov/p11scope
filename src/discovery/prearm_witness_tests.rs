@@ -585,12 +585,12 @@ fn witness_stale_open_pin_with_matching_fd_identity_keeps_window() {
 
 /// An open-time pin no pin in this engine holds: another file's pin
 /// stands in for the pre-copy-up state the witness recorded.
-fn stale_open_pin(engine: &Engine, object: PinnedObjectId) -> crate::discovery::identity::Pin {
+fn stale_open_pin(engine: &Engine, object: PinnedObjectId) -> scopekit_identity::file::change::Pin {
     let dir = tempfile::tempdir().expect("stale pin dir");
     let other = dir.path().join("other-provider.so");
     std::fs::write(&other, [0x7fu8, b'E', b'L', b'F']).expect("write");
     let file = std::fs::File::open(&other).expect("open");
-    let stale = crate::discovery::identity::pin_of(&file).expect("pin the other file");
+    let stale = scopekit_identity::file::change::pin_of(&file).expect("pin the other file");
     let baseline = engine
         .publish
         .pinned
@@ -608,15 +608,16 @@ fn stale_open_pin(engine: &Engine, object: PinnedObjectId) -> crate::discovery::
 fn stale_open_pin_ctime_only(
     engine: &Engine,
     object: PinnedObjectId,
-) -> crate::discovery::identity::Pin {
+) -> scopekit_identity::file::change::Pin {
     let baseline = engine
         .publish
         .pinned
         .pin_for(object)
         .expect("pin holds a baseline");
-    let (ino, size, (sec, nsec)) = baseline.test_parts();
-    let stale = baseline.test_with_ctime((sec.wrapping_add(1), nsec));
-    let (stale_ino, stale_size, stale_ctime) = stale.test_parts();
+    let (ino, size, (sec, nsec)) = baseline.parts();
+    let stale =
+        scopekit_identity::file::change::Pin::from_parts(ino, size, (sec.wrapping_add(1), nsec));
+    let (stale_ino, stale_size, stale_ctime) = stale.parts();
     assert_eq!(
         (stale_ino, stale_size),
         (ino, size),

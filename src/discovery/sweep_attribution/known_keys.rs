@@ -143,11 +143,11 @@ impl ObjectChecks for crate::discovery::identity::PinnedObjects {
 /// there is no cross-pass state.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct KnownKeyIndex {
-    pub(super) by_key: BTreeMap<ObjectKey, (PinnedObjectId, FileIdentity)>,
+    pub(super) by_key: BTreeMap<ObjectKey, (PinnedObjectId, StatFileId)>,
     pub(super) ineligible: BTreeMap<ObjectKey, AttributionLoss>,
     /// Examined keys with every `vm_file` identity a deep scan examined
     /// under them (a key may name several files).
-    pub(super) examined: BTreeMap<ObjectKey, BTreeSet<FileIdentity>>,
+    pub(super) examined: BTreeMap<ObjectKey, BTreeSet<StatFileId>>,
     /// Matchable or examined keys that are their file's identity on an
     /// allowlisted filesystem: any range under them is that file, so they
     /// skip the per-range `map_files` stat (DR-C1b-3).
@@ -212,7 +212,7 @@ impl KnownKeyIndex {
             }
             match checks.mapped_identity(object) {
                 Ok(mapped) => {
-                    if mapped.key_is_identity(*key) {
+                    if mapped.key_is_identity(p11scope_manifest::identity::maps_file_key(*key)) {
                         index.identity_keys.insert(*key);
                     }
                     if mapped.is_overlay_or_unproven() {
@@ -272,7 +272,7 @@ impl KnownKeyIndex {
             }
             match &mapped {
                 Ok(mapped) => {
-                    if mapped.key_is_identity(key) {
+                    if mapped.key_is_identity(p11scope_manifest::identity::maps_file_key(key)) {
                         index.identity_keys.insert(key);
                     }
                     if mapped.is_overlay_or_unproven() {
@@ -358,17 +358,17 @@ impl KnownKeyIndex {
         &self.overlay_keys
     }
 
-    pub(super) fn match_identity(&self, key: ObjectKey) -> Option<FileIdentity> {
+    pub(super) fn match_identity(&self, key: ObjectKey) -> Option<StatFileId> {
         self.by_key.get(&key).map(|(_, identity)| *identity)
     }
 
     /// The pinned object and expected identity behind a match key, for the
     /// sweep witness (which borrows the held file, never a path reopen).
-    pub(crate) fn match_pin(&self, key: ObjectKey) -> Option<(PinnedObjectId, FileIdentity)> {
+    pub(crate) fn match_pin(&self, key: ObjectKey) -> Option<(PinnedObjectId, StatFileId)> {
         self.by_key.get(&key).copied()
     }
 
-    pub(super) fn examined_identities(&self, key: ObjectKey) -> Option<&BTreeSet<FileIdentity>> {
+    pub(super) fn examined_identities(&self, key: ObjectKey) -> Option<&BTreeSet<StatFileId>> {
         self.examined.get(&key)
     }
 

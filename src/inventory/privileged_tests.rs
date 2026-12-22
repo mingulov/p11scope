@@ -9,6 +9,7 @@
 //! independent stdout ledger; the observer is the production classic path.
 
 use super::*;
+use crate::discovery::identity::self_mapped_file;
 include!("privileged_tests/part_001.rs");
 include!("privileged_tests/part_002.rs");
 

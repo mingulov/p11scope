@@ -9,10 +9,7 @@ fn a_colliding_maps_key_naming_another_file_is_an_identity_mismatch() {
     let sweep = vec![(10_001, provider_caller()), (10_002, provider_caller())];
     let mut probe = Probe::over(&sweep);
     // Same maps key (8:1, PROVIDER); another subvolume's file.
-    let other_subvolume = FileIdentity {
-        dev: 47,
-        ino: PROVIDER,
-    };
+    let other_subvolume = StatFileId::from_word(47, PROVIDER);
     probe.mapped.insert(
         10_001,
         ranges_reading(&provider_caller(), PROVIDER, other_subvolume),
@@ -45,10 +42,7 @@ fn every_range_of_a_matched_group_must_be_the_held_file() {
         10_001,
         MappedIdentities::from([(
             (text.start, text.end),
-            RangeProof::MapFiles(FileIdentity {
-                dev: 47,
-                ino: PROVIDER,
-            }),
+            RangeProof::MapFiles(StatFileId::from_word(47, PROVIDER)),
         )]),
     );
     let attribution = run(&sweep, &BTreeSet::new(), &index, &mut probe);
@@ -67,10 +61,7 @@ fn every_range_of_a_matched_group_must_be_the_held_file() {
 /// the healthy container caller is attributed. `fstat` is never consulted.
 #[test]
 fn a_pre_6_8_overlay_caller_matches_the_self_mapped_backing_file() {
-    let backing = FileIdentity {
-        dev: 0x15,
-        ino: 712_355,
-    };
+    let backing = StatFileId::from_word(0x15, 712_355);
     let checks = Checks {
         identities: BTreeMap::from([(OBJECT, Ok(backing))]),
         ..Checks::default()
@@ -141,7 +132,7 @@ fn an_examined_key_counts_only_when_its_ranges_are_an_examined_file() {
     // privilege. 20_001 reads the examined libc file.
     probe.mapped.insert(
         20_002,
-        ranges_reading(&idle(None), LIBC, FileIdentity { dev: 47, ino: LIBC }),
+        ranges_reading(&idle(None), LIBC, StatFileId::from_word(47, LIBC)),
     );
     probe.denied.insert(20_003);
     let attribution = run(&sweep, &BTreeSet::new(), &index, &mut probe);
@@ -244,7 +235,7 @@ impl OrderedIo {
 impl ConfirmIo for OrderedIo {
     type Pin = u64;
 
-    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<FileIdentity, String> {
+    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<StatFileId, String> {
         self.io.mapped_file(pid, start, end)
     }
 
@@ -252,7 +243,7 @@ impl ConfirmIo for OrderedIo {
         &mut self,
         pid: u32,
         ranges: &[(u64, u64)],
-    ) -> Vec<Result<FileIdentity, String>> {
+    ) -> Vec<Result<StatFileId, String>> {
         self.record("mapped_files");
         self.io.mapped_files(pid, ranges)
     }
@@ -348,11 +339,8 @@ fn a_same_path_different_file_never_matches_beside_a_deep_scanned_rep() {
 }
 
 /// The maps key `8:1` as a `stat` device.
-fn key_device_identity(inode: u64) -> FileIdentity {
-    FileIdentity {
-        dev: libc::makedev(8, 1),
-        ino: inode,
-    }
+fn key_device_identity(inode: u64) -> StatFileId {
+    StatFileId::from_word(libc::makedev(8, 1), inode)
 }
 
 const EXT4_MAGIC: u64 = 0xef53;
@@ -508,7 +496,7 @@ struct BindSetupError {
 
 /// Child-local reply: stage, errno, address, actual opened-file dev and ino.
 /// All words are initialized integers; this is private to one fork's pipe.
-fn decode_bind_ready(words: [u64; 5]) -> Result<(u64, FileIdentity), BindSetupError> {
+fn decode_bind_ready(words: [u64; 5]) -> Result<(u64, StatFileId), BindSetupError> {
     let protocol = || BindSetupError {
         stage: "reply",
         errno: libc::EPROTO,
@@ -538,14 +526,11 @@ fn decode_bind_ready(words: [u64; 5]) -> Result<(u64, FileIdentity), BindSetupEr
     }
     Ok((
         words[2],
-        FileIdentity {
-            dev: words[3],
-            ino: words[4],
-        },
+        StatFileId::from_word(words[3], words[4]),
     ))
 }
 
-fn read_bind_ready(fd: std::os::fd::BorrowedFd<'_>) -> Result<(u64, FileIdentity), BindSetupError> {
+fn read_bind_ready(fd: std::os::fd::BorrowedFd<'_>) -> Result<(u64, StatFileId), BindSetupError> {
     use std::os::fd::AsRawFd as _;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let mut bytes = [0u8; 40];

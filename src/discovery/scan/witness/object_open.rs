@@ -5,6 +5,10 @@
 //! Opening a mapped object and guarding its identity.
 
 use super::*;
+use crate::discovery::identity::{check_opened_key, check_unresolved_key, note_map_files_lacking};
+use p11scope_manifest::identity::maps_file_key;
+use scopekit_identity::file::guard::{GuardRange, mapped_guard_outcome};
+use scopekit_identity::file::map_files::MapFilesRefusal;
 
 /// Cause recorded when a mapping read returns zero bytes. Against a live
 /// pin this is a short file-backed read; against a dead pin the snapshot
@@ -133,33 +137,6 @@ pub(in crate::discovery::scan) struct OpenedMappedObject {
     pub(in crate::discovery::scan) guard_exempt: bool,
 }
 
-/// Whether a target-root open failure retries through the VMA's own
-/// `map_files` link: an unreachable root (`ESRCH` under a live
-/// generation pin — a sandboxed process jailed in a dead helper's
-/// `/proc/<pid>/fdinfo`, not an exit), or a file the retained root
-/// cannot see (`ENOENT` under a foreign root — a chrooted daemon whose
-/// foreign mount namespace correctly refuses the host fallback, not an
-/// exit either). `ENOENT` under the observer's own root is a genuinely
-/// missing file and never retries. In a same-namespace chroot the host
-/// fallback runs first; when it fails the target errno is preserved, so
-/// `map_files` attempts second and the gap stacks both annotations.
-pub(in crate::discovery::scan) fn map_files_fallback_triggered(failure: &MappedOpenError) -> bool {
-    failure.errno == Some(libc::ESRCH)
-        || (failure.errno == Some(libc::ENOENT) && failure.foreign_target_root.is_some())
-}
-
-/// How the `map_files` open-and-prove core failed, before the caller
-/// maps it to its own gap vocabulary: an attempt that never produced
-/// a provable file (the open, the metadata, or either identity
-/// unreadable) keeps the caller's own failure record, while a served
-/// file refused on its own evidence (non-regular, over the shared
-/// size cap, or a proven stranger) refuses with its own reason. The
-/// `Unproven` detail is the `(map_files fallback: …)` text.
-pub(in crate::discovery::scan) enum MapFilesRefusal {
-    Unproven(String),
-    Refused(String),
-}
-
 /// Open the group's first VMA range through
 /// `/proc/<pid>/map_files/<start>-<end>` and prove the served fd
 /// like-for-like (its self-mapped `vm_file` against the range's
@@ -251,9 +228,9 @@ pub(in crate::discovery::scan) fn map_files_open_proven(
             "map_files range {start:x}-{end:x} is another file (st_dev {} st_ino {}) than the \
              opened VMA file (st_dev {} st_ino {}): maps key {}:{} inode {} was refused \
              without a proven file",
-            ranged.dev,
+            ranged.dev.word(),
             ranged.ino,
-            held.dev,
+            held.dev.word(),
             held.ino,
             key.device.major,
             key.device.minor,
@@ -272,7 +249,7 @@ pub(in crate::discovery::scan) fn map_files_open_proven(
 }
 
 /// Open a mapped object whose target-root open failed only because the
-/// root cannot serve it (see [`map_files_fallback_triggered`]): read
+/// root cannot serve it (see [`MappedOpenError::map_files_fallback`]): read
 /// the VMA's own file through `/proc/<pid>/map_files/<start>-<end>`
 /// instead, and prove it like-for-like (the served fd's self-mapped
 /// `vm_file` against the range's `map_files` stat — kernel identities on
@@ -297,7 +274,7 @@ pub(in crate::discovery::scan) fn open_object_with_map_files_fallback(
     budget: &mut CaptureWorkBudget,
     mounts: &mut crate::process::MountTableCache,
 ) -> Result<OpenedMappedObject, MappedOpenError> {
-    if !map_files_fallback_triggered(&failure) {
+    if !failure.map_files_fallback() {
         return Err(failure);
     }
     if group.is_empty() {
@@ -305,11 +282,13 @@ pub(in crate::discovery::scan) fn open_object_with_map_files_fallback(
     }
     match map_files_open_proven(io, view, key, group, budget, mounts) {
         Ok(opened) => Ok(opened),
-        Err(MapFilesRefusal::Unproven(detail)) => Err(MappedOpenError {
-            reason: format!("{} (map_files fallback: {detail})", failure.reason),
-            foreign_target_root: failure.foreign_target_root,
-            errno: failure.errno,
-        }),
+        Err(MapFilesRefusal::Unproven(detail) | MapFilesRefusal::Wait(detail)) => {
+            Err(MappedOpenError {
+                reason: format!("{} (map_files fallback: {detail})", failure.reason),
+                foreign_target_root: failure.foreign_target_root,
+                errno: failure.errno,
+            })
+        }
         Err(MapFilesRefusal::Refused(reason)) => Err(MappedOpenError {
             reason,
             foreign_target_root: None,
@@ -467,109 +446,6 @@ pub(in crate::discovery::scan) fn opened_file_identity_guard(
     }
 }
 
-/// The shared accept/refuse comparison for one opened fd against its maps
-/// key: equal keys accept; a split identity accepts only when the kernel
-/// renders this exact fd at the maps key.
-pub(in crate::discovery::scan) fn check_opened_key(
-    file: &File,
-    actual: ObjectKey,
-    expected: ObjectKey,
-    budget: &mut CaptureWorkBudget,
-) -> Result<(), String> {
-    // On pre-6.8 kernels an overlayfs fd and its mappings legitimately carry
-    // different keys (overlay vs backing device); the self-mapping probe
-    // asks the kernel how it renders this exact fd before refusing.
-    if crate::discovery::identity::opened_file_matches_maps(
-        file,
-        actual,
-        expected,
-        budget,
-        &scopekit_identity::file::probe::KernelSelfMappingProbe,
-    ) {
-        return Ok(());
-    }
-    Err(opened_key_mismatch(actual, expected))
-}
-
-/// The resolution-impossible comparison: the fd's own key against the
-/// maps key, with the kernel's rendering deciding splits on any
-/// filesystem (see `unresolved_fd_matches_maps`). Same refusal wording
-/// as [`check_opened_key`].
-pub(in crate::discovery::scan) fn check_unresolved_key(
-    file: &File,
-    actual: ObjectKey,
-    expected: ObjectKey,
-    budget: &mut CaptureWorkBudget,
-) -> Result<(), String> {
-    if crate::discovery::identity::unresolved_fd_matches_maps(file, actual, expected, budget) {
-        return Ok(());
-    }
-    Err(opened_key_mismatch(actual, expected))
-}
-
-pub(in crate::discovery::scan) fn opened_key_mismatch(
-    actual: ObjectKey,
-    expected: ObjectKey,
-) -> String {
-    format!(
-        "opened object identity {}:{} inode {} does not match mapped object {}:{} inode {}",
-        actual.device.major,
-        actual.device.minor,
-        actual.inode,
-        expected.device.major,
-        expected.device.minor,
-        expected.inode
-    )
-}
-
-/// What one range's `map_files` identity proves against the held
-/// file: the per-range verdict shared by the scan-side
-/// [`mapped_file_guard`] and the pin-side `map_files` fallback, so the
-/// two can never diverge again on witness, stranger or
-/// best-effort-skip handling.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RangeProofVerdict {
-    /// The range is the held file and needs no witness.
-    Proven,
-    /// An equal caller range that still needs the original-file
-    /// witness before it may join.
-    NeedsWitness,
-    /// The range is proven another file.
-    Stranger(FileIdentity),
-    /// The range identity was unreadable (or the capability lacking):
-    /// best effort keeps the path open and key match as the proof.
-    Skipped,
-}
-
-/// One range's verdict against the held file: equality proves, a
-/// proven different file is a stranger, and an unreadable range — or
-/// a refused capability, named once before the proof falls back to
-/// mountinfo — skips best-effort. An equal caller range on overlayfs
-/// (or an unproven filesystem) still needs the original-file witness,
-/// since equality alone cannot tell a stale lower mapping from the
-/// fresh upper file.
-pub(crate) fn range_proof_verdict(
-    held: &MappedFile,
-    entry: &MapEntry,
-    mapped: &std::io::Result<FileIdentity>,
-) -> RangeProofVerdict {
-    match mapped {
-        Ok(identity) if *identity == held.identity => {
-            if is_caller_range(entry) && original_file_witness_required(held, identity) {
-                RangeProofVerdict::NeedsWitness
-            } else {
-                RangeProofVerdict::Proven
-            }
-        }
-        Ok(identity) => RangeProofVerdict::Stranger(*identity),
-        Err(error) if matches!(error.raw_os_error(), Some(libc::EACCES | libc::EPERM)) => {
-            crate::caps::note_lacking(&crate::caps::MAP_FILES_BITS);
-            RangeProofVerdict::Skipped
-        }
-        Err(_) => RangeProofVerdict::Skipped,
-    }
-}
-
 /// Physical proof that the opened path is the mapped file. A maps key is
 /// not one file — on btrfs every subvolume renders the filesystem-wide
 /// device while inode numbers repeat across subvolumes — so
@@ -577,7 +453,7 @@ pub(crate) fn range_proof_verdict(
 /// file with the same key. When `map_files` can be followed (`CAP_SYS_ADMIN`
 /// or `CAP_CHECKPOINT_RESTORE`), every mapped range's `vm_file` must equal
 /// the opened fd's own self-mapped `vm_file` — like for like, never
-/// `fstat` (see `identity::FileIdentity`: pre-6.8 overlayfs maps the
+/// `fstat` (see `StatFileId`: pre-6.8 overlayfs maps the
 /// backing file). Best effort by design: without the privilege, or for a
 /// range unmapped since, the path open and key match stay the proof,
 /// exactly as before; only a proven different file refuses.
@@ -601,8 +477,6 @@ pub(crate) fn mapped_file_guard(
     let Some(held) = held else {
         return Ok(GuardOutcome::Proven);
     };
-    let expected = held.identity;
-    let mut unproven: Option<(u64, u64)> = None;
     // One batched read for the group: production holds a single
     // filesystem proof across it instead of re-proving the view
     // (namespace stat + exit poll, twice) around every range — on a
@@ -620,43 +494,20 @@ pub(crate) fn mapped_file_guard(
             ranges.len()
         ));
     }
-    for (entry, mapped) in group.iter().zip(identities) {
-        match range_proof_verdict(&held, entry, &mapped) {
-            RangeProofVerdict::Proven | RangeProofVerdict::Skipped => {}
-            RangeProofVerdict::NeedsWitness => {
-                if unproven.is_none() {
-                    unproven = Some((entry.start, entry.end));
-                }
-            }
-            RangeProofVerdict::Stranger(identity) => {
-                return Err(format!(
-                    "mapped range {:x}-{:x} is another file (st_dev {} st_ino {}) than the opened \
-                     object (st_dev {} st_ino {}): maps key {}:{} inode {} names more than one file",
-                    entry.start,
-                    entry.end,
-                    identity.dev,
-                    identity.ino,
-                    expected.dev,
-                    expected.ino,
-                    key.device.major,
-                    key.device.minor,
-                    key.inode
-                ));
-            }
-        }
-    }
-    Ok(match unproven {
-        Some(range) => GuardOutcome::UnprovenOverlay { range },
-        None => GuardOutcome::Proven,
-    })
-}
-
-/// What `mapped_file_guard` established for one candidate file: either
-/// the legacy equality proved the join, or an overlay (or unproven
-/// filesystem) caller range matched by `(dev, ino)` and still needs the
-/// kernel witness before a provider row may join it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GuardOutcome {
-    Proven,
-    UnprovenOverlay { range: (u64, u64) },
+    let ranges: Vec<GuardRange> = group
+        .iter()
+        .zip(identities)
+        .map(|(entry, identity)| GuardRange {
+            start: entry.start,
+            end: entry.end,
+            is_caller: is_caller_range(entry),
+            identity,
+        })
+        .collect();
+    mapped_guard_outcome(
+        Some(held),
+        maps_file_key(key),
+        &ranges,
+        &mut note_map_files_lacking,
+    )
 }

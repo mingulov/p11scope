@@ -6,7 +6,11 @@
 //! Inventory pins each pass through a per-pass collector table; the
 //! coordinator engine table and one-shot inspect tables are separate.
 
-use crate::discovery::identity::{EntryMeta, FileIdentity, MappedFile, Pin, pin_of};
+use crate::discovery::identity::{EntryMeta, retainable_for};
+use scopekit_identity::file::change::Pin;
+use scopekit_identity::file::change::pin_of;
+use scopekit_identity::file::keys::StatFileId;
+use scopekit_identity::file::mapped::MappedFile;
 use scopekit_procfs::maps::ObjectKey;
 use std::collections::BTreeMap;
 use std::ops::Deref;
@@ -25,7 +29,7 @@ pub(crate) type HandleId = RowId;
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ProvenKey {
     maps: ObjectKey,
-    file: FileIdentity,
+    file: StatFileId,
     pin: Pin,
     /// Empty iff unhashed; unhashed entries never share.
     sha256: String,
@@ -56,7 +60,7 @@ impl Row {
         self.mapped.filter(|mapped| {
             !self.overlay
                 && !self.collapsed
-                && mapped.retainable_for(live)
+                && retainable_for(mapped, live)
                 && pin_of(live).is_ok_and(|current| current == self.pin)
         })
     }
@@ -316,7 +320,7 @@ impl HandleTable {
             Row {
                 file: Arc::downgrade(existing.arc()),
                 mapped: None,
-                pin: crate::discovery::identity::pin_of(existing.arc())
+                pin: scopekit_identity::file::change::pin_of(existing.arc())
                     .expect("adopt_existing stats a live handle"),
                 overlay: false,
                 collapsed: false,
@@ -486,8 +490,9 @@ impl HandleTable {
                 && !row.overlay
                 && !row.collapsed
                 && row.file.upgrade().is_some_and(|live| {
-                    row.reusable_mapped(&live)
-                        .is_some_and(|lender| lender.key_is_identity(*maps))
+                    row.reusable_mapped(&live).is_some_and(|lender| {
+                        lender.key_is_identity(p11scope_manifest::identity::maps_file_key(*maps))
+                    })
                 })
         })
     }
@@ -498,10 +503,10 @@ impl HandleTable {
     /// on their own row. An unreadable fstat fails closed the same way.
     fn derive_key(&mut self, meta: &EntryMeta, file: &std::fs::File) -> (ProvenKey, bool) {
         use std::os::unix::fs::MetadataExt as _;
-        let identity = file.metadata().ok().map(|metadata| FileIdentity {
-            dev: metadata.dev(),
-            ino: metadata.ino(),
-        });
+        let identity = file
+            .metadata()
+            .ok()
+            .map(|metadata| StatFileId::from_word(metadata.dev(), metadata.ino()));
         let dedupable = identity.is_some()
             && !meta.sha256.is_empty()
             && meta.unique
@@ -516,10 +521,7 @@ impl HandleTable {
         };
         let key = ProvenKey {
             maps: meta.raw.key,
-            file: identity.unwrap_or(FileIdentity {
-                dev: u64::MAX,
-                ino: u64::MAX,
-            }),
+            file: identity.unwrap_or(StatFileId::from_word(u64::MAX, u64::MAX)),
             pin: meta.pin,
             sha256: meta.sha256.clone(),
             unique: meta.unique,
@@ -542,7 +544,7 @@ impl HandleTable {
             let live = row.file.upgrade()?;
             let lender = row.reusable_mapped(&live)?;
             lender
-                .key_is_identity(meta.raw.key)
+                .key_is_identity(p11scope_manifest::identity::maps_file_key(meta.raw.key))
                 .then_some((*id, live, row.mapped))
         })
     }
@@ -588,10 +590,10 @@ impl HandleTable {
     #[cfg(test)]
     fn nonce_key_for(&mut self, file: &Arc<std::fs::File>) -> ProvenKey {
         use std::os::unix::fs::MetadataExt as _;
-        let identity = file.metadata().ok().map(|metadata| FileIdentity {
-            dev: metadata.dev(),
-            ino: metadata.ino(),
-        });
+        let identity = file
+            .metadata()
+            .ok()
+            .map(|metadata| StatFileId::from_word(metadata.dev(), metadata.ino()));
         let nonce = self.next_nonce;
         self.next_nonce = self.next_nonce.wrapping_add(1).max(1);
         ProvenKey {
@@ -599,11 +601,8 @@ impl HandleTable {
                 device: scopekit_procfs::maps::Device { major: 0, minor: 0 },
                 inode: 0,
             },
-            file: identity.unwrap_or(FileIdentity {
-                dev: u64::MAX,
-                ino: u64::MAX,
-            }),
-            pin: crate::discovery::identity::pin_of(file)
+            file: identity.unwrap_or(StatFileId::from_word(u64::MAX, u64::MAX)),
+            pin: scopekit_identity::file::change::pin_of(file)
                 .expect("adopt_existing stats a live handle"),
             sha256: String::new(),
             unique: false,

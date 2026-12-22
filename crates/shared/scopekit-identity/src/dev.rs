@@ -94,7 +94,7 @@ impl KernelDev {
 
 impl StatDev {
     /// Wrap an fstat device word (the glibc `st_dev` layout).
-    pub fn from_word(word: u64) -> Self {
+    pub const fn from_word(word: u64) -> Self {
         Self(word)
     }
 

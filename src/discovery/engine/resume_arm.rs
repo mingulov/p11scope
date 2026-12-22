@@ -11,7 +11,7 @@
 //! the declaring parent.
 
 use super::*;
-use crate::discovery::identity::FileIdentity;
+use scopekit_identity::file::keys::StatFileId;
 use std::ops::Bound;
 
 owned_state! {
@@ -125,7 +125,7 @@ pub(super) fn arm_refreshed_views_with(
 pub(super) struct ResumeModuleSnapshot {
     pub(super) path: String,
     pub(super) key: ObjectKey,
-    pub(super) mapped: Option<FileIdentity>,
+    pub(super) mapped: Option<StatFileId>,
 }
 
 /// Deferred-arm resume intent (option 1): an arm the spent live frame
@@ -138,7 +138,7 @@ pub(super) struct ResumeModuleSnapshot {
 #[derive(Debug, Clone)]
 pub(super) struct ResumeArmIntent {
     admission: ViewAdmission,
-    exe: Option<FileIdentity>,
+    exe: Option<StatFileId>,
     modules: Vec<ResumeModuleSnapshot>,
 }
 
@@ -155,11 +155,11 @@ pub(super) struct ResumeArmState {
 /// Live executable identity of one pid: the file `/proc/<pid>/exe`
 /// names right now. `None` on any error — an unreadable executable
 /// proves nothing, so the serve path fails closed.
-fn live_exe_identity(pid: u32) -> Option<FileIdentity> {
+fn live_exe_identity(pid: u32) -> Option<StatFileId> {
     std::fs::File::open(format!("/proc/{pid}/exe"))
         .ok()
         .and_then(|file| file.metadata().ok())
-        .map(|metadata| FileIdentity::of(&metadata))
+        .map(|metadata| StatFileId::from_metadata(&metadata))
 }
 
 // Forces the resume stride's next export attach on this thread to report

@@ -155,7 +155,7 @@ impl Drop for HeldMapFiles {
 }
 
 impl RangeStat for HeldMapFiles {
-    fn stat(&self, start: u64, end: u64) -> Result<FileIdentity, String> {
+    fn stat(&self, start: u64, end: u64) -> Result<StatFileId, String> {
         #[cfg(test)]
         if let Some((pid, observer)) = &self.observer {
             let thread = std::thread::current();
@@ -277,7 +277,7 @@ impl OsConfirmIo<'_> {
 impl ConfirmIo for OsConfirmIo<'_> {
     type Pin = crate::process::PidPin;
 
-    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<FileIdentity, String> {
+    fn mapped_file(&mut self, pid: u32, start: u64, end: u64) -> Result<StatFileId, String> {
         // One range through the stashed survivor when this pid minted it:
         // sequential, on this thread (zombie confirms are rare; no pool),
         // with the custody refusal dominating any lookup result.
@@ -301,11 +301,7 @@ impl ConfirmIo for OsConfirmIo<'_> {
         result
     }
 
-    fn mapped_files(
-        &mut self,
-        pid: u32,
-        ranges: &[(u64, u64)],
-    ) -> Vec<Result<FileIdentity, String>> {
+    fn mapped_files(&mut self, pid: u32, ranges: &[(u64, u64)]) -> Vec<Result<StatFileId, String>> {
         self.mapped_files_reserved(pid, ranges, None)
     }
 
@@ -314,7 +310,7 @@ impl ConfirmIo for OsConfirmIo<'_> {
         pid: u32,
         ranges: &[(u64, u64)],
         lease: Option<FdLease>,
-    ) -> Vec<Result<FileIdentity, String>> {
+    ) -> Vec<Result<StatFileId, String>> {
         if ranges.is_empty() {
             return Vec::new();
         }

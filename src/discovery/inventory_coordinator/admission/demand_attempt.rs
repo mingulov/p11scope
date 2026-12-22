@@ -46,6 +46,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         probe: &mut dyn MemberProbe,
         deadline: Instant,
     ) -> DemandAttempt {
+        // The record names the process by the kernel's number; `/proc` may
+        // number processes otherwise, and would then show a stranger.
+        if !crate::pidns::numbering().agrees() {
+            return DemandAttempt::Outcome(DemandOutcome::FallbackToPass {
+                pid: entry.pid,
+                slot: entry.slot,
+                calls: entry.calls,
+            });
+        }
         let live = self.adapter.live_id(entry.pid);
         let events = self.adapter.reconcile_one(
             entry.pid,

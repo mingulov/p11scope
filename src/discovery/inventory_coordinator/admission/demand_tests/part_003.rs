@@ -559,7 +559,11 @@ fn demand_verdict_endings_name_expired_calls_once() {
             caller: CallerId(14),
         },
         AttemptedDemand {
+    let lane = lane_for_demand();
+    bind_demand_image(&mut coordinator, &lane, 10, 21);
+    bind_demand_image(&mut coordinator, &lane, 12, 23);
             entry: with_shed(65, 26, 0, 2),
+        lane.domain(),
             caller: CallerId(15),
         },
     ];
@@ -669,6 +673,62 @@ fn demand_exited_caller_names_the_provider_it_called() {
         .registry()
         .gaps()
         .iter()
+
+/// A process that ran another program between the call and the bind is
+/// bound for that other program: the queued calls are named as lost, never
+/// taken for bound.
+#[test]
+fn demand_bound_for_another_program_names_the_calls() {
+    let mut coordinator = coordinator_for_demand();
+    let lane = lane_for_demand();
+    bind_demand_image(&mut coordinator, &lane, 0, 12);
+    let outcomes = coordinator.note_demand_binder_verdicts(
+        lane.domain(),
+        vec![AttemptedDemand {
+            entry: entry_for(50, 11, 0, 1),
+            caller: CallerId(0),
+        }],
+        &[(CallerId(0), DemandBindVerdict::Bound)],
+    );
+    assert!(matches!(
+        outcomes[..],
+        [DemandOutcome::ImageMoved { calls: 2, .. }]
+    ));
+    let rows = demand_loss_rows(&mut coordinator);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, "caller image moved before demand admission");
+    assert_eq!(rows[0].1, Some(50));
+}
+
+/// Under another `/proc` numbering the kernel's pid names a stranger: the
+/// source goes to the pass and no process is admitted.
+#[test]
+fn demand_admission_needs_the_kernels_numbering() {
+    use crate::pidns::test_seam::{nested, with_numbering};
+    let mut coordinator = coordinator_for_demand();
+    let provider = self_mapped_shared_object();
+    let (lane, _) = lane_over_file(&provider, "demand-numbering-test");
+    let pid = std::process::id();
+    let first_call = crate::attach::monotonic_ns().expect("a test clock reads");
+    let raw = RawJointQuantum::scripted_for_test(vec![decoded_record_for_test(
+        pid, 11, 1, SLOT, first_call,
+    )]);
+    let admission = with_numbering(nested(), || {
+        coordinator.admit_demand_sources(
+            &lane,
+            &raw,
+            NOW,
+            &mut detected_now(),
+            &mut allowance(4),
+        )
+    });
+    assert!(admission.attempted.is_empty());
+    assert!(matches!(
+        admission.outcomes[..],
+        [DemandOutcome::FallbackToPass { calls: 1, .. }]
+    ));
+    assert_eq!(coordinator.adapter().live_id(pid), None);
+}
         .filter(|gap| gap.pid == Some(DEAD))
         .map(|gap| (gap.module, gap.caller))
         .collect();

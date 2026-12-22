@@ -288,7 +288,11 @@ fn demand_note_binder_verdicts_maps_every_arm() {
             caller: CallerId(4),
         },
     ];
+    let lane = lane_for_demand();
+    bind_demand_image(&mut coordinator, &lane, 0, 11);
+    bind_demand_image(&mut coordinator, &lane, 1, 12);
     let outcomes = coordinator.note_demand_binder_verdicts(
+        lane.domain(),
         attempted,
         &[
             (CallerId(0), DemandBindVerdict::Bound),
@@ -354,7 +358,7 @@ fn demand_note_prepare_transient_retries_then_falls_back() {
         caller: CallerId(0),
     };
     for attempts in [1u8, 2] {
-        let outcomes = coordinator.note_demand_binder_verdicts(vec![attempted], &verdict);
+        let outcomes = coordinator.note_demand_binder_verdicts(NativeDomainId::mint(), vec![attempted], &verdict);
         assert_eq!(
             outcomes,
             vec![DemandOutcome::Deferred {
@@ -371,7 +375,7 @@ fn demand_note_prepare_transient_retries_then_falls_back() {
             caller: CallerId(0),
         };
     }
-    let outcomes = coordinator.note_demand_binder_verdicts(vec![attempted], &verdict);
+    let outcomes = coordinator.note_demand_binder_verdicts(NativeDomainId::mint(), vec![attempted], &verdict);
     assert_eq!(
         outcomes,
         vec![DemandOutcome::FallbackToPass {

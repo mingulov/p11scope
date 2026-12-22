@@ -709,7 +709,7 @@ fn run_demand_binding_step(
             .or_insert(verdict);
     }
     let verdicts: Vec<(CallerId, DemandBindVerdict)> = verdicts.into_iter().collect();
-    coordinator.note_demand_binder_verdicts(admission.attempted, &verdicts);
+    coordinator.note_demand_binder_verdicts(lane.domain(), admission.attempted, &verdicts);
 }
 
 /// One restricted-rotation pick: the ordinary per-attempt admission

@@ -487,7 +487,9 @@ fn demand_t1b_preproven_caller_flows_to_bound_verdict() {
         picks[0].module.is_some(),
         "the binder finds the demand edge's module"
     );
+    bind_demand_image(&mut coordinator, &lane, caller.0, 11);
     let outcomes = coordinator.note_demand_binder_verdicts(
+        lane.domain(),
         admission.attempted,
         &[(caller, DemandBindVerdict::Bound)],
     );

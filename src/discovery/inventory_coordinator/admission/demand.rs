@@ -353,6 +353,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     ) -> Vec<DemandOutcome> {
         let mut outcomes = Vec::new();
         let mut fallback = 0u64;
+        domain: NativeDomainId,
         for AttemptedDemand { mut entry, caller } in attempted {
             let verdict = verdicts
                 .iter()
@@ -362,6 +363,23 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             if !requeued {
                 // The entry leaves the queue: its already expired
                 // calls are named once (a requeued entry keeps them).
+            // The process was bound, but it runs another program by now:
+            // these calls belong to the one it ran before.
+            if verdict == Some(DemandBindVerdict::Bound)
+                && self
+                    .semantic_bindings
+                    .find_by_image(domain, entry.image)
+                    .is_none()
+            {
+                self.note_demand_moved(&entry);
+                outcomes.push(DemandOutcome::ImageMoved {
+                    pid: entry.pid,
+                    image: (entry.image.task_cookie, entry.image.exec_id),
+                    slot: entry.slot,
+                    calls: entry.calls,
+                });
+                continue;
+            }
                 let ending = match verdict {
                     Some(DemandBindVerdict::Bound) => "bound later",
                     Some(DemandBindVerdict::CustodyRefused) => "custody refused",

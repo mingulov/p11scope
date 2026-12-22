@@ -409,14 +409,21 @@ fn stride_export_skipped_is_requested_when_a_newcomer_goes_stale() {
     session.lose_generations_at_preflight([Some(newcomer.pid())]);
     let additions = tick_with_skipped_stride_export(&mut engine, &mut session);
     assert!(!additions, "the skipped export closed additions");
+    // Only the stale-newcomer return asks for the lost newcomer again.
     assert!(
-        engine
+        engine.refresh_queue.contains_key(&newcomer.pid()),
+        "the pass took the stale-newcomer return: {:?}",
+        engine.publish.counters.object_skips
+    );
+    // It ended without a provider, so no call of it can be missing.
+    assert!(
+        !engine
             .publish
             .counters
             .object_skips
             .iter()
             .any(|skip| skip.subject == "live inventory generation"),
-        "the pass took the stale-newcomer return: {:?}",
+        "an unmissed end is no gap: {:?}",
         engine.publish.counters.object_skips
     );
     assert!(

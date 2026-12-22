@@ -267,7 +267,7 @@ impl Engine {
                     failed_refresh_pids.insert(pid);
                     // A zombie is an exited generation: silent like a reaped
                     // exit instead of an unreadable-member skip.
-                    let gone = process::generation_dead(pid);
+                    let gone = process::scan_failure_gone(false, pid);
                     skipped.extend(self.publish.unreadable_member(
                         pid,
                         gone,

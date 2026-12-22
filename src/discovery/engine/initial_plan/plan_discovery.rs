@@ -327,7 +327,7 @@ pub(in crate::discovery::engine) fn discover_plan(
             Err(error) => {
                 // A zombie is an exited generation: silent like a reaped
                 // exit instead of an unreadable-member skip.
-                let gone = process::generation_dead(*pid);
+                let gone = process::scan_failure_gone(false, *pid);
                 if let Some(skipped) = unreadable_member_skip(
                     *pid,
                     gone,

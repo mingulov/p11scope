@@ -500,6 +500,7 @@ impl Engine {
             changed |= self.settle_stale_admission(
                 &admission.stale_views,
                 new_views,
+                &candidate,
                 &mut failed_refresh_pids,
                 session,
                 additions_allowed,
@@ -848,6 +849,7 @@ impl Engine {
             changed |= self.settle_lost_preflight(
                 admission,
                 new_views,
+                &candidate,
                 &removed,
                 &refreshed_ok,
                 conservative_only,

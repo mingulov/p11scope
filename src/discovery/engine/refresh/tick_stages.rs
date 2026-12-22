@@ -305,6 +305,7 @@ impl Engine {
         &mut self,
         admission: CandidateAdmission,
         new_views: &[InventoryNewView],
+        candidate: &LiveCandidate,
         removed: &BTreeSet<ProcessViewId>,
         refreshed_ok: &BTreeSet<ProcessViewId>,
         conservative_only: bool,
@@ -321,8 +322,12 @@ impl Engine {
             .intersection(&retained_ids)
             .copied()
             .collect();
-        let generation_lost =
-            self.inventory_preflight_lost_generation(&retained_stale, &admission.stale_views);
+        let generation_lost = self.inventory_preflight_lost_generation(
+            &retained_stale,
+            &admission.stale_views,
+            new_views,
+            candidate,
+        );
         let retained_lost = self.retained_generation_lost(&retained_stale);
         for (view, _, _) in new_views.iter() {
             if admission.stale_views.contains(&view.id()) {
@@ -445,6 +450,7 @@ impl Engine {
         &mut self,
         stale_views: &BTreeSet<ProcessViewId>,
         new_views: &[InventoryNewView],
+        candidate: &LiveCandidate,
         failed_refresh_pids: &mut BTreeSet<u32>,
         session: &mut dyn EngineSession,
         additions_allowed: &mut bool,
@@ -456,8 +462,12 @@ impl Engine {
         let retained_ids: BTreeSet<_> = self.view_table.views.iter().map(ProcessView::id).collect();
         let retained_stale: BTreeSet<_> =
             stale_views.intersection(&retained_ids).copied().collect();
-        let generation_lost =
-            self.inventory_preflight_lost_generation(&retained_stale, stale_views);
+        let generation_lost = self.inventory_preflight_lost_generation(
+            &retained_stale,
+            stale_views,
+            new_views,
+            candidate,
+        );
         self.queue_stale_views(&retained_stale, pending_views);
         for (view, _, _) in new_views.iter() {
             if stale_views.contains(&view.id()) {

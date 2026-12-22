@@ -113,8 +113,36 @@ pub(crate) fn generation_dead(pid: u32) -> bool {
 /// so a fresh `generation_dead` read covers the zombie the pin cannot see.
 /// Reuse-safe like `generation_dead`: either verdict only fires when the
 /// original generation is provably dead.
+///
+/// A process in the middle of `do_exit` counts too: it has already dropped
+/// its memory map, so its scan fails, but it is no zombie yet and its pidfd
+/// is not ready.
 pub(crate) fn scan_failure_gone(original_exited: bool, pid: u32) -> bool {
-    original_exited || generation_dead(pid)
+    original_exited || generation_dead(pid) || generation_exiting(pid)
+}
+
+/// Whether `pid` can never run user code again although it is no zombie yet.
+fn generation_exiting(pid: u32) -> bool {
+    let (Ok(first), Ok(second)) = (read_proc_stat(pid), read_proc_stat(pid)) else {
+        return false;
+    };
+    sole_task_exiting(&first, &second)
+}
+
+/// Two reads of one process, both showing its only thread past the start of
+/// `do_exit` (`PF_EXITING` is never cleared). One read is not enough: the
+/// kernel prints the flags after the thread count, so the thread could have
+/// started another one in between. The second count was taken when the thread
+/// was already exiting and could start none.
+pub(super) fn sole_task_exiting(first: &str, second: &str) -> bool {
+    let exiting = |stat: &str| {
+        let fields = parse_stat(stat.as_bytes()).ok()?;
+        let exiting = fields.flags_u32()? & scopekit_procfs::stat::PF_EXITING != 0;
+        (exiting && fields.num_threads? <= 1)
+            .then_some(fields.start_time)
+            .flatten()
+    };
+    matches!((exiting(first), exiting(second)), (Some(one), Some(two)) if one == two)
 }
 
 pub(super) fn gone_from(start_time: io::Result<u64>) -> bool {

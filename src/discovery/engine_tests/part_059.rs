@@ -406,6 +406,44 @@ fn a_foreign_exit_during_arming_requests_the_newcomer_it_left_unarmed() {
     );
 }
 
+/// A process that ends between its scan and the first preflight is a gap only
+/// while a provider it holds still waits for a hook. The same end after the
+/// provider file was hooked, from another process, loses no call.
+#[test]
+fn a_newcomer_that_ends_is_a_gap_only_with_an_unhooked_provider() {
+    let dir = tempfile::tempdir().expect("a fixture directory");
+    let provider = system_scope_build_fixture(dir.path(), "ended-newcomer");
+    let driver = system_scope_build_driver(dir.path());
+    for hooked in [false, true] {
+        let holder = system_scope_spawn_loaded(&driver, &provider);
+        let mut brief = system_scope_spawn_loaded(&driver, &provider);
+        let (mut engine, scope) = u07_engine(&[holder.pid()], std::slice::from_ref(&provider));
+        let mut session = ScriptedSession::default();
+        if hooked {
+            u07_tick(&mut engine, &mut session, &mut true);
+            let (active, _) = u07_provider_slots(&engine, "ended-newcomer.so");
+            assert!(!active.is_empty(), "the holder's provider is hooked");
+        }
+        u07_name_members(scope.path(), &[brief.pid()]);
+        session.lose_generations_at_preflight([Some(brief.pid())]);
+        u07_tick(&mut engine, &mut session, &mut true);
+        // SAFETY: signal 0 only probes whether the pid still exists.
+        brief.live = unsafe { libc::kill(brief.pid() as libc::pid_t, 0) } == 0;
+        assert!(!brief.live, "the scripted preflight ended the process");
+        let gap = engine
+            .publish
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live inventory generation");
+        assert_eq!(
+            gap, !hooked,
+            "hooked={hooked}: {:?}",
+            engine.publish.counters.object_skips
+        );
+    }
+}
+
 /// U-07 fix round 2 (C2). While the tick is still open, the retain before the
 /// arm phase drops the refresh request of every view it refreshed. A
 /// module-owning foreign view that ends while a refreshed view's loader

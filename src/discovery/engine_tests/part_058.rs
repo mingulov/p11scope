@@ -286,14 +286,10 @@ fn refresh_releases_view_ids_when_a_new_generation_ends_before_admission() {
         ticks,
         "every tick returned at its first preflight"
     );
-    assert!(
-        engine.publish.counters.object_skips.contains(&Skipped {
-            subject: "live inventory generation".into(),
-            reason: "an exact retained or newly opened process generation changed during inventory preflight"
-                .into(),
-        }),
-        "the stale exit published its loss: {:?}",
-        engine.publish.counters.object_skips
+    assert_eq!(
+        engine.publish.counters.object_skips,
+        [],
+        "a finished scan found no provider in these processes, so their end loses no call"
     );
     assert!(
         lost.iter()
@@ -356,12 +352,13 @@ fn refresh_releases_view_ids_at_the_post_retirement_preflight_exits() {
         "tick 2 returned at its second preflight"
     );
     assert!(
-        engine.publish.counters.object_skips.contains(&Skipped {
-            subject: "live inventory generation".into(),
-            reason: "an exact retained or newly opened process generation changed during post-retirement preflight"
-                .into(),
-        }),
-        "tick 2: the post-retirement stale exit published its loss: {:?}",
+        !engine
+            .publish
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live inventory generation"),
+        "tick 2: a process without a provider ended, which loses no call: {:?}",
         engine.publish.counters.object_skips
     );
     assert!(

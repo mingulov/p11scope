@@ -402,6 +402,33 @@
         assert!(!process_proven_exited(u32::MAX));
     }
 
+    /// One read showing the only thread in `do_exit` proves nothing: the
+    /// thread count is printed before the flags.
+    #[test]
+    fn an_exiting_process_needs_two_matching_reads() {
+        let stat = |flags: u32, threads: u32, birth: u64| {
+            format!(
+                "7 (a b) R 1 7 7 0 -1 {flags} 0 0 0 0 0 0 0 0 20 0 {threads} 0 {birth} 0 0 0"
+            )
+        };
+        let exiting = scopekit_procfs::stat::PF_EXITING;
+        let sole = stat(exiting, 1, 50);
+        assert!(sole_task_exiting(&sole, &sole));
+        assert!(
+            sole_task_exiting(&sole, &stat(exiting, 0, 50)),
+            "released between the reads"
+        );
+        for other in [
+            stat(0, 1, 50),
+            stat(exiting, 2, 50),
+            stat(exiting, 1, 51),
+            "garbage".to_string(),
+        ] {
+            assert!(!sole_task_exiting(&sole, &other), "{other}");
+            assert!(!sole_task_exiting(&other, &sole), "{other}");
+        }
+    }
+
     #[test]
     fn scan_failure_gone_covers_fallback_pinned_zombie() {
         assert!(

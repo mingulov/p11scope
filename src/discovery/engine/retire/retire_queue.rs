@@ -69,18 +69,37 @@ impl Engine {
     }
 
     /// Whether an inventory preflight's stale views include a generation
-    /// that was *lost*, not one that merely ended. A newly opened view is
-    /// counted as before; a retained view whose original pin proves it exited
-    /// is the process ending, which `queue_retirement` turns into an expected
-    /// removal — and for a named target, the ordinary end of the capture.
+    /// that was *lost*, not one that merely ended. A retained view whose
+    /// original pin proves it exited is the process ending, which
+    /// `queue_retirement` turns into an expected removal — and for a named
+    /// target, the ordinary end of the capture. A newly opened view that
+    /// ended is no loss either when its finished scan proves that every
+    /// provider it held is hooked already ([`Self::newcomer_ended_unmissed`]);
+    /// most processes hold none.
     /// Asked before the retirement drops the view, while the pin is still held.
     pub(in crate::discovery::engine) fn inventory_preflight_lost_generation(
         &self,
         retained_stale: &BTreeSet<ProcessViewId>,
         stale: &BTreeSet<ProcessViewId>,
+        new_views: &[InventoryNewView],
+        candidate: &LiveCandidate,
     ) -> bool {
         self.retained_generation_lost(retained_stale)
-            || stale.iter().any(|view| !retained_stale.contains(view))
+            || stale.iter().any(|stale| {
+                !retained_stale.contains(stale)
+                    && !new_views
+                        .iter()
+                        .find(|(view, _, _)| view.id() == *stale)
+                        .is_some_and(|(view, _, _)| Self::newcomer_ended_unmissed(view, candidate))
+            })
+    }
+
+    /// Whether this newcomer has ended and no call of it went uncounted: its
+    /// scan finished, and no function it decoded still waits for a hook.
+    /// Hooks are per file, so the ones in place saw this process too.
+    fn newcomer_ended_unmissed(view: &ProcessView, candidate: &LiveCandidate) -> bool {
+        process::scan_failure_gone(view.original_exited() == Ok(true), view.pid())
+            && stale_views_own_no_delta_target(&BTreeSet::from([view.id()]), candidate)
     }
 
     /// Whether any of these retained views changed generation other than by
@@ -91,7 +110,7 @@ impl Engine {
     ) -> bool {
         retained_stale
             .iter()
-            .any(|view| !self.original_exited(*view))
+            .any(|view| !self.original_exited(*view) && !self.original_ending(*view))
     }
 
     pub(in crate::discovery::engine) fn queue_inventory_retirements(

@@ -62,7 +62,7 @@ use crate::inspect_identity::{
     begin_application, finish_application,
 };
 use crate::plan::{self, AdmissionPolicy, AdmissionScope};
-use crate::process::{ProcessView, ProcessViewId, generation_dead};
+use crate::process::{ProcessView, ProcessViewId};
 use crate::timing::{StageKind, StageTimings};
 use anyhow::{Context as _, Result, ensure};
 use p11scope_manifest::manifest::Manifest;

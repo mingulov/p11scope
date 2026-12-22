@@ -431,6 +431,7 @@ impl Engine {
             .iter()
             .filter(|view| view.pid() == pid)
             .any(|view| view.original_exited() == Ok(true))
+            || process::scan_failure_gone(false, pid)
     }
 
     /// Whether dispatching this queued record would consume a refresh-request

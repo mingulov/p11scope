@@ -2,8 +2,7 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Differential tests: `scopekit_procfs::{maps, maps_read}` against
 //! frozen copies of the in-tree logic at base `656260c35`
-//! (`crates/manifest/src/maps.rs`, the `scan/acquire.rs` maps readers, and the
-//! manifest self-maps probe reader).
+//! (`crates/manifest/src/maps.rs` and the `scan/acquire.rs` maps readers).
 
 use scopekit_procfs::maps as procfs;
 use scopekit_procfs::maps_read as reads;
@@ -289,60 +288,6 @@ mod oracle {
         }
         bytes.truncate(end);
         Ok(reasons)
-    }
-
-    // oracle-pin: file=crates/manifest/src/identity/mapping.rs item=parse_probed_maps_line hash=6c20c700e672e3e7aa32c256e8f52f2109ddaa311aea12c06e67f566c4603f9a, file=crates/manifest/src/identity/mapping.rs item=split_field hash=efde014b8e2fd191b38665a21ba3ca34de853f3522632558bd335ced2093143f, file=crates/manifest/src/identity/mapping.rs item=parse_hex_field hash=b900cf32acebf8c6df9c67d6ef9775b4bfa0e9e261b764558663ec22749400bd, file=crates/manifest/src/identity/mapping.rs item=parse_decimal_field hash=a9d1595de25d1da7bec34e0f0361d2c9859f61a47f12e385f8bd4914ce391bfc
-    // (with the 771/777/787 helpers).
-    pub fn parse_probed_maps_line(line: &[u8], addr: u64) -> Result<Option<ObjectKey>, ()> {
-        let mut fields = line
-            .split(u8::is_ascii_whitespace)
-            .filter(|field| !field.is_empty());
-        let range = fields.next().ok_or(())?;
-        fields.next().ok_or(())?;
-        fields.next().ok_or(())?;
-        let device = fields.next().ok_or(())?;
-        let inode = fields.next().ok_or(())?;
-        let (start, end) = split_field(range, b'-').ok_or(())?;
-        let (major, minor) = split_field(device, b':').ok_or(())?;
-        let start = parse_hex_field(start).ok_or(())?;
-        let end = parse_hex_field(end).ok_or(())?;
-        if start >= end {
-            return Err(());
-        }
-        let major = parse_hex_field(major).ok_or(())?;
-        let minor = parse_hex_field(minor).ok_or(())?;
-        let inode = parse_decimal_field(inode).ok_or(())?;
-        if start <= addr && addr < end {
-            Ok(Some(ObjectKey {
-                device: Device { major, minor },
-                inode,
-            }))
-        } else {
-            Ok(None)
-        }
-    }
-
-    fn split_field(field: &[u8], separator: u8) -> Option<(&[u8], &[u8])> {
-        let position = field.iter().position(|byte| *byte == separator)?;
-        Some((&field[..position], &field[position + 1..]))
-    }
-
-    fn parse_hex_field(field: &[u8]) -> Option<u64> {
-        if field.is_empty() || !field.iter().all(|byte| byte.is_ascii_hexdigit()) {
-            return None;
-        }
-        std::str::from_utf8(field)
-            .ok()
-            .and_then(|text| u64::from_str_radix(text, 16).ok())
-    }
-
-    fn parse_decimal_field(field: &[u8]) -> Option<u64> {
-        if field.is_empty() || !field.iter().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
-        std::str::from_utf8(field)
-            .ok()
-            .and_then(|text| text.parse().ok())
     }
 }
 
@@ -733,126 +678,6 @@ fn bounded_readers_match_the_oracle_under_scripts() {
             cases += 1;
         }
     }
-}
-
-#[test]
-fn probe_reader_matches_the_line_oracle() {
-    // The line parser is private (as in-tree; line-level parity is
-    // pinned by the in-module differential); each single-line input
-    // goes through the public stop-at-match reader instead, whose
-    // outcome must equal the line oracle's (malformed reads as no
-    // match through the reader's fail-closed rule).
-    let mut inputs: Vec<(Vec<u8>, u64)> = vec![
-        (
-            b"00400000-00452000 r-xp 00000000 08:02 173521".to_vec(),
-            0x401000,
-        ),
-        (
-            b"00400000-00452000 r-xp 00000000 08:02 173521".to_vec(),
-            0x1,
-        ),
-        (b"junk".to_vec(), 0x1),
-    ];
-    let mut rng = Rng(0xaaaa_bbbb_cccc_dddd);
-    for _ in 0..1500 {
-        inputs.push((gen_maps_line(&mut rng), rng.next() % 0x7f00_0000_0000));
-    }
-    for (line, addr) in &inputs {
-        let mut table = line.clone();
-        table.push(b'\n');
-        let mut budget = reads::UnboundedProbeBudget;
-        let reader_out = reads::read_self_maps_key_for_reader(*addr, &mut budget, &mut &table[..]);
-        let oracle_out = oracle::parse_probed_maps_line(line, *addr).ok().flatten();
-        assert_eq!(reader_out, oracle_out, "probe {line:?} @{addr:#x}");
-    }
-    // The strict parser and the probe parser disagree by design on some
-    // inputs (the probe skips perms/offset checks); pin one witness so
-    // the two shapes never silently merge.
-    let lax = b"00400000-00452000 r??p 00000000 08:02 173521\n";
-    assert!(procfs::parse_maps(lax).is_err());
-    let mut budget = reads::UnboundedProbeBudget;
-    assert!(reads::read_self_maps_key_for_reader(0x401000, &mut budget, &mut &lax[..]).is_some());
-}
-
-/// The self-maps reader is sequential, not positional: under an
-/// unbounded budget an always-Interrupted reader must stop at the
-/// consecutive-interrupt bound instead of spinning forever, while a
-/// hundred interrupts still read.
-#[test]
-fn maps_key_reader_caps_consecutive_interrupts() {
-    struct InterruptThenLine {
-        faults: u32,
-        line: &'static [u8],
-        sent: bool,
-    }
-    impl std::io::Read for InterruptThenLine {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            if self.faults > 0 {
-                self.faults -= 1;
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::Interrupted,
-                    "hostile",
-                ));
-            }
-            if self.sent {
-                return Ok(0);
-            }
-            self.sent = true;
-            let count = self.line.len().min(buf.len());
-            buf[..count].copy_from_slice(&self.line[..count]);
-            Ok(count)
-        }
-    }
-    const LINE: &[u8] = b"0000000000001000-0000000000002000 r--p 00000000 08:01 1234 /x\n";
-    let mut budget = reads::UnboundedProbeBudget;
-    let mut storm = InterruptThenLine {
-        faults: reads::MAX_CONSECUTIVE_INTERRUPTED_READS + 1,
-        line: LINE,
-        sent: false,
-    };
-    assert_eq!(
-        reads::read_self_maps_key_for_reader(0x1500, &mut budget, &mut storm),
-        None,
-        "the hundred-first consecutive interrupt refuses"
-    );
-    let mut tolerated = InterruptThenLine {
-        faults: reads::MAX_CONSECUTIVE_INTERRUPTED_READS,
-        line: LINE,
-        sent: false,
-    };
-    assert!(
-        reads::read_self_maps_key_for_reader(0x1500, &mut budget, &mut tolerated).is_some(),
-        "a hundred interrupts still read"
-    );
-}
-
-#[test]
-fn maps_key_reader_clamps_an_over_reporting_reader() {
-    struct OverReport {
-        line: &'static [u8],
-        sent: bool,
-    }
-    impl std::io::Read for OverReport {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            if self.sent {
-                return Ok(0);
-            }
-            self.sent = true;
-            let count = self.line.len().min(buf.len());
-            buf[..count].copy_from_slice(&self.line[..count]);
-            Ok(buf.len() + 10)
-        }
-    }
-    const LINE: &[u8] = b"0000000000001000-0000000000002000 r--p 00000000 08:01 1234 /x\n";
-    let mut budget = reads::UnboundedProbeBudget;
-    let mut lying = OverReport {
-        line: LINE,
-        sent: false,
-    };
-    assert!(
-        reads::read_self_maps_key_for_reader(0x1500, &mut budget, &mut lying).is_some(),
-        "an over-reported count clamps instead of panicking"
-    );
 }
 
 /// The bounded maps-bytes reader clamps an over-reporting reader to

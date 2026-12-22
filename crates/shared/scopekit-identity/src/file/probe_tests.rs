@@ -634,6 +634,20 @@ fn maps_key_reader_clamps_an_over_reporting_reader() {
 }
 
 #[test]
+fn maps_key_reader_refuses_a_megabyte_without_newline() {
+    // A well-formed line past the single-line cap refuses: without the cap
+    // it would parse and match.
+    let mut huge = b"1000-2000 r-xp 0000 08:01 7 /".to_vec();
+    huge.extend(vec![b'p'; 2 * 1024 * 1024]);
+    huge.push(b'\n');
+    let mut budget = UnboundedProbeBudget;
+    assert_eq!(
+        read_self_maps_key_for_reader(0x1000, &mut budget, &mut &huge[..]),
+        None
+    );
+}
+
+#[test]
 fn self_mapped_fallback_reports_inconclusive_on_stat_errors() {
     use std::os::unix::io::FromRawFd as _;
 

@@ -142,6 +142,9 @@ def compare_result_parts(base_path, other_path, label):
                 f"summary {key}: base {base_summary.get(key)!r} != "
                 f"other {other_summary.get(key)!r}"
             )
+    total = base_summary.get("total")
+    if not isinstance(total, int) or total <= 0:
+        problems.append(f"no tests ran: base total {total!r}")
     base_units = unit_map(base)
     other_units = unit_map(other)
     if set(base_units) != set(other_units):

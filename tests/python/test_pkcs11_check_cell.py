@@ -73,6 +73,19 @@ def base_units():
                       passed=106, skipped=4)]
 
 
+class EmptyRunTests(unittest.TestCase):
+    def test_two_runs_of_nothing_do_not_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = results_doc([])
+            empty["summary"] = dict(empty["summary"], total=0, passed=0,
+                                    skipped=0)
+            path = Path(tmp) / "empty.json"
+            path.write_text(json.dumps(empty), encoding="utf-8")
+            ok, detail = _COMPARE.compare_results(path, path, "a-vs-b")
+            self.assertFalse(ok, detail)
+            self.assertIn("no tests ran", detail)
+
+
 def write_results(path, units):
     Path(path).write_text(json.dumps(results_doc(units)), encoding="utf-8")
 

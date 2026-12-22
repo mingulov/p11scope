@@ -171,7 +171,6 @@ pub(crate) const PQC_SETS: [(PqcCode, &str, &str); 18] = [
 /// admission and publication cannot disagree on buckets.
 pub(crate) fn metadata_label(label: crate::semantics_objects::KeyLabel) -> &'static str {
     use crate::semantics_objects::KeyLabel;
-    use crate::semantics_objects::PqcCode;
     use p11scope_ebpf_common::object_policy::SafeCurve;
     match label {
         KeyLabel::Rsa { modulus_bits } => match modulus_bits {

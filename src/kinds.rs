@@ -9,15 +9,22 @@ use p11scope_ebpf_common::object_policy::ObjectCaptureDescriptor;
 use p11scope_ebpf_common::{
     MAX_DESCRIPTORS, SlotSemantics, direct, lifecycle, operation, semantic_flags, transition,
 };
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
+/// Position of a standard function in the pinned catalog. Plan builds ask for
+/// every entry of every mapped provider, so this is an index, not a walk.
 pub fn function_id(name: &str) -> Option<u32> {
-    pkcs11_module::FUNCTION_LIST_FIELDS
-        .iter()
-        .chain(pkcs11_module::FUNCTION_LIST_3_0_EXTRA_FIELDS)
-        .chain(pkcs11_module::FUNCTION_LIST_3_2_EXTRA_FIELDS)
-        .position(|field| field.name == name)
-        .map(|index| index as u32)
+    static INDEX: LazyLock<HashMap<&'static str, u32>> = LazyLock::new(|| {
+        pkcs11_module::FUNCTION_LIST_FIELDS
+            .iter()
+            .chain(pkcs11_module::FUNCTION_LIST_3_0_EXTRA_FIELDS)
+            .chain(pkcs11_module::FUNCTION_LIST_3_2_EXTRA_FIELDS)
+            .zip(0..)
+            .map(|(field, index)| (field.name, index))
+            .collect()
+    });
+    INDEX.get(name).copied()
 }
 
 /// Pure object-policy lookup through the canonical function ID. This does not

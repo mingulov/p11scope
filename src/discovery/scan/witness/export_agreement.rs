@@ -5,6 +5,7 @@
 //! Export tables, agreement and evidence ordering.
 
 use super::*;
+use std::collections::HashMap;
 
 /// Every name in the pinned 104-field PKCS#11 function catalog, in ordinal
 /// order: the `.dynsym` names export linkage reads. Every walkable layout
@@ -17,10 +18,7 @@ pub(crate) fn standard_function_names() -> Vec<&'static str> {
 /// The catalog ordinal of a standard function name, `None` for anything
 /// else (vendor labels, `unknown`).
 pub(crate) fn standard_ordinal(name: &str) -> Option<u16> {
-    (0..)
-        .map_while(|ordinal| function_name(ordinal).map(|known| (ordinal, known)))
-        .find(|(_, known)| *known == name)
-        .and_then(|(ordinal, _)| u16::try_from(ordinal).ok())
+    crate::kinds::function_id(name).and_then(|ordinal| u16::try_from(ordinal).ok())
 }
 
 /// The export-linkage witness for one module's tables: the module object's
@@ -131,21 +129,28 @@ pub(crate) fn export_agreement(
     table: &ScannedTable,
     exports: &ObjectExports<'_>,
 ) -> ExportAgreement {
-    let layout_proven = table.entries.iter().any(|entry| {
-        let mut offsets = exports.offsets_of(entry.name).peekable();
-        if offsets.peek().is_none() {
-            return false;
-        }
-        entry.object == exports.object && offsets.all(|offset| offset == entry.file_offset)
-    });
+    // One index per table: looking every entry up in the symbol list again
+    // costs entries times symbols for each mapped provider of each rebuild.
+    let mut defined: HashMap<&str, Vec<u64>> = HashMap::with_capacity(exports.symbols.len());
+    for (symbol, offset) in exports.symbols {
+        defined.entry(symbol).or_default().push(*offset);
+    }
+    // `None` when the object does not define the name at all.
+    let same_target = |entry: &ScannedEntry| {
+        defined.get(entry.name).map(|offsets| {
+            entry.object == exports.object
+                && offsets.iter().all(|offset| *offset == entry.file_offset)
+        })
+    };
+    let layout_proven = table
+        .entries
+        .iter()
+        .any(|entry| same_target(entry) == Some(true));
     let mut agreement = ExportAgreement::default();
     for entry in &table.entries {
-        let mut offsets = exports.offsets_of(entry.name).peekable();
-        if offsets.peek().is_none() {
+        let Some(same_target) = same_target(entry) else {
             continue;
-        }
-        let same_target =
-            entry.object == exports.object && offsets.all(|offset| offset == entry.file_offset);
+        };
         let interposed_getter =
             forwardable_getter(entry.name) && entry.object != exports.object && layout_proven;
         if same_target || interposed_getter {
@@ -161,7 +166,7 @@ pub(crate) fn export_agreement(
     agreement.disagreeing += table
         .unpinned
         .iter()
-        .filter(|skip| exports.offsets_of(&skip.subject).next().is_some())
+        .filter(|skip| defined.contains_key(skip.subject.as_str()))
         .count();
     agreement
 }

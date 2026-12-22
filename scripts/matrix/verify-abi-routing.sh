@@ -320,9 +320,9 @@ abi_write_merged_source_snapshot() {
     abi_snapshot_phase=$1
     abi_ordinary=$EVIDENCE/source-$abi_snapshot_phase.ordinary.sha256
     abi_merged=$EVIDENCE/source-$abi_snapshot_phase.sha256
-    while IFS= read -r abi_input; do
-        sha256sum "$abi_input" || return 1
-    done <"$ABI_SOURCE_INPUTS" >"$abi_ordinary" || return 1
+    # One sha256sum for many files: one process per source file took most of
+    # the run.
+    xargs -d '\n' -r sha256sum <"$ABI_SOURCE_INPUTS" >"$abi_ordinary" || return 1
     "$P11SCOPE_PREPARED_PYTHON" -I scripts/merge-checksum-ledgers.py \
         "$abi_ordinary" \
         "$ABI_PREPARED_PREFIX.$abi_snapshot_phase.ledger.sha256" \
@@ -333,7 +333,7 @@ abi_main() {
     set -eu
     require_non_root_caller
     [ "$#" -eq 1 ] || { echo "usage: $0 ABSENT_PRIVATE_EVIDENCE_ROOT" >&2; exit 1; }
-    for abi_tool in cmp find gcc grep id python3 readelf readlink realpath rm rustup sed sha256sum sort sudo timeout uname; do
+    for abi_tool in cmp find gcc grep id python3 readelf readlink realpath rm rustup sed sha256sum sort sudo timeout uname xargs; do
         command -v "$abi_tool" >/dev/null || { abi_result NONPASS "reason=missing_tool tool=$abi_tool" >&2; exit 1; }
     done
     [ "$(uname -m)" = x86_64 ] || { abi_result NONPASS reason=host_not_x86_64 >&2; exit 1; }

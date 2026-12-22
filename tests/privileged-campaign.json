@@ -343,18 +343,18 @@
     },
     "inspect_system::privileged_tests::privileged_identity_515_denial_is_disclosed": {
       "ci": "eligible",
-      "status": "pending",
-      "note": "denied on 5.15, eligible elsewhere. Pending until WP-2 records branches."
+      "status": "expected",
+      "note": "denied on 5.15, eligible elsewhere."
     },
     "attach::inventory::capture::privileged_tests::privileged_inventory_capture_multi_pid_scope_excludes_foreign_and_reused_pid_lp64": {
       "ci": "multi",
-      "status": "pending",
-      "note": "multi where pid filter proven, refusal elsewhere. Pending until WP-2."
+      "status": "expected",
+      "note": "multi where pid filter proven, refusal elsewhere."
     },
     "attach::inventory::capture::privileged_tests::privileged_inventory_capture_multi_pid_scope_leader_exit_probe_lp64": {
       "ci": "multi",
-      "status": "pending",
-      "note": "multi where pid filter proven, refusal elsewhere. Pending until WP-2."
+      "status": "expected",
+      "note": "multi where pid filter proven, refusal elsewhere."
     },
     "attach::inventory::activation::privileged_tests::privileged_t7_inventory_n8192_boundary_lp64": {
       "ci": "coverage",

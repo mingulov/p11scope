@@ -853,6 +853,17 @@ def job_body(yml, name):
     return yml[start:end]
 
 
+def branched_results(want, campaign):
+    """PASS lines carrying each expected cell's CI branch."""
+    expectations = campaign.get("branch_expectations", {})
+    lines = []
+    for name in sorted(want):
+        rule = expectations.get(name, {})
+        suffix = f" branch={rule['ci']}" if rule.get("status") == "expected" else ""
+        lines.append(f"PASS {name} rc=0 seconds=1 :: test result: ok. 1 passed{suffix}")
+    return lines
+
+
 def check_floor_and_branches(want, full_lines, campaign):
     """Mirror of the summary's floor and branch step, for fake-result tests.
 
@@ -1434,15 +1445,22 @@ class PrivilegedTestsWorkflowTests(unittest.TestCase):
     def test_floor_green_with_fake_results(self):
         campaign = json.loads(CAMPAIGN.read_text(encoding="utf-8"))
         want = set(campaign["default_cells"])
-        full = [f"PASS {name} rc=0 seconds=1 :: test result: ok. 1 passed" for name in sorted(want)]
+        full = branched_results(want, campaign)
         checked, notes = check_floor_and_branches(want, full, campaign)
-        self.assertEqual(checked, 0)
+        self.assertEqual(checked, 3)
         self.assertTrue(any("floor ok" in note for note in notes))
+
+    def test_a_cell_that_printed_no_branch_fails(self):
+        campaign = json.loads(CAMPAIGN.read_text(encoding="utf-8"))
+        want = set(campaign["default_cells"])
+        full = [f"PASS {name} rc=0 seconds=1 :: test result: ok. 1 passed" for name in sorted(want)]
+        with self.assertRaisesRegex(SystemExit, "did not take the expected"):
+            check_floor_and_branches(want, full, campaign)
 
     def test_branch_pending_is_allowed_absent(self):
         campaign = json.loads(CAMPAIGN.read_text(encoding="utf-8"))
         want = set(campaign["default_cells"])
-        full = [f"PASS {name} rc=0 seconds=1 :: test result: ok. 1 passed" for name in sorted(want)]
+        full = branched_results(want, campaign)
         checked, notes = check_floor_and_branches(want, full, campaign)
         self.assertTrue(any("pending" in note for note in notes))
 

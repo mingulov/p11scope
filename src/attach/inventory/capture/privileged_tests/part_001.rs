@@ -293,6 +293,9 @@ fn privileged_inventory_capture_multi_pid_scope_excludes_foreign_and_reused_pid_
 /// refused=…` and returns true; returns false where it is proven.
 fn multi_pid_refused_where_unproven(tag: &str) -> Result<bool> {
     let Err(reason) = crate::attach::kernel_multi_pid_filter() else {
+        // The positive twin of `pid_filter_refused`: the campaign fails a
+        // run that shows neither.
+        eprintln!("P11SCOPE_CELL_BRANCH=multi");
         return Ok(false);
     };
     let mut target = std::process::Command::new("sleep")

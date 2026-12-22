@@ -49,6 +49,15 @@ pub(in crate::discovery::engine) struct CandidateFallbackProof {
 pub(in crate::discovery::engine) enum NewcomerGapCount {
     /// Its drained exit counted it (or matched an exit that did).
     Exit,
+    /// It ended before its scan did, and a preflight counted it.
+    Unscanned,
     /// The end-of-run sweep counted it while it was still pending.
     Finish,
+}
+
+impl NewcomerGapCount {
+    /// Whether the counted generation has ended, so that nothing waits for it.
+    pub(in crate::discovery::engine) fn has_ended(self) -> bool {
+        matches!(self, Self::Exit | Self::Unscanned)
+    }
 }

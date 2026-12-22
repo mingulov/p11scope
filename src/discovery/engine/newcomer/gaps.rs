@@ -238,6 +238,25 @@ impl Engine {
         }
     }
 
+    /// Counts the end of an arrived process that was never admitted, unless it
+    /// is counted already. `false` when no arrival is known, so nothing counts
+    /// it. The next walk and a late exit record find it counted.
+    pub(in crate::discovery::engine) fn newcomer_end_is_counted(&mut self, pid: u32) -> bool {
+        if !self.admits_generations()
+            || !self.newcomer.newcomer_first_seen.contains_key(&pid)
+            || self.newcomer.known_kernel_threads.contains_key(&pid)
+        {
+            return false;
+        }
+        if !self.newcomer.newcomer_counted.contains_key(&pid) {
+            self.newcomer
+                .newcomer_counted
+                .insert(pid, NewcomerGapCount::Unscanned);
+            self.cgroup.note_descendant_gap();
+        }
+        true
+    }
+
     /// Records one counted pruned generation for late-exit matching. Past
     /// the bound the entry is not kept: a late exit for it may then count
     /// its birth a second time, so the overflow latches PARTIAL once.

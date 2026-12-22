@@ -167,6 +167,7 @@ fn an_unreadable_process_is_a_gap_only_while_it_is_unread() {
         (None, true),
         (Some(NewcomerGapCount::Finish), true),
         (Some(NewcomerGapCount::Exit), false),
+        (Some(NewcomerGapCount::Unscanned), false),
     ] {
         let mut engine = Engine::empty();
         engine.newcomer.newcomer_first_seen.insert(41, Some(1));

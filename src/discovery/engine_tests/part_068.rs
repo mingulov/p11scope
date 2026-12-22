@@ -339,13 +339,14 @@ fn system_scope_spawn_loaded(driver: &Path, provider: &Path) -> SystemScopeChild
 }
 
 /// Package C variant mapping several providers in one process: the driver
-/// loops `drive_dlopened` over every argument and prints one `done`.
+/// loops `drive_dlopened` over every argument and prints one `done`. No
+/// provider is a process that maps none.
 fn system_scope_spawn_loaded_multi(driver: &Path, providers: &[PathBuf]) -> SystemScopeChildGuard {
     use std::io::Read as _;
     use std::os::fd::AsRawFd as _;
     let mut child = SystemScopeChildGuard::new(
         std::process::Command::new(driver)
-            .arg("dlopen")
+            .arg(if providers.is_empty() { "zero-modules" } else { "dlopen" })
             .args(providers)
             .env_clear()
             .env("P11SCOPE_FIXTURE_INTERFACES", "0")

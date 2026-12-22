@@ -409,23 +409,27 @@ fn a_foreign_exit_during_arming_requests_the_newcomer_it_left_unarmed() {
 /// A process that ends between its scan and either preflight of the tick is a
 /// gap while a provider it holds still waits for a hook, and when its scan did
 /// not run to its end. The same end after the provider file was hooked, from
-/// another process, loses no call that the scan could have shown.
+/// another process, loses no call that the scan could have shown. An unfinished
+/// scan that found no provider leaves the end to the count of unseen processes.
 #[test]
 fn a_newcomer_that_ends_is_a_gap_only_with_an_unhooked_provider() {
     let dir = tempfile::tempdir().expect("a fixture directory");
     let provider = system_scope_build_fixture(dir.path(), "ended-newcomer");
     let driver = system_scope_build_driver(dir.path());
-    for (hooked, whole, second) in [
-        (false, true, false),
-        (true, true, false),
-        (true, false, false),
-        (false, true, true),
-        (true, true, true),
-        (true, false, true),
+    for (hooked, whole, second, holds) in [
+        (false, true, false, true),
+        (true, true, false, true),
+        (true, false, false, true),
+        (true, false, false, false),
+        (false, true, true, true),
+        (true, true, true, true),
+        (true, false, true, true),
+        (true, false, true, false),
     ] {
-        let what = format!("hooked={hooked} whole={whole} second={second}");
+        let what = format!("hooked={hooked} whole={whole} second={second} holds={holds}");
         let holder = system_scope_spawn_loaded(&driver, &provider);
-        let mut brief = system_scope_spawn_loaded(&driver, &provider);
+        let held = if holds { std::slice::from_ref(&provider) } else { &[] };
+        let mut brief = system_scope_spawn_loaded_multi(&driver, held);
         let (mut engine, scope) = u07_engine(&[holder.pid()], std::slice::from_ref(&provider));
         let mut session = ScriptedSession::default();
         if hooked {
@@ -437,6 +441,7 @@ fn a_newcomer_that_ends_is_a_gap_only_with_an_unhooked_provider() {
         u07_name_members(scope.path(), &[holder.pid(), brief.pid()]);
         let ends = Some(brief.pid());
         session.lose_generations_at_preflight(if second { [None, ends] } else { [ends, None] });
+        let unseen = engine.pid_descendant_gaps();
         INJECT_SCAN_SKIPS.with(|inject| inject.borrow_mut().clear());
         if !whole {
             inject_mapping_changed_scan();
@@ -454,12 +459,19 @@ fn a_newcomer_that_ends_is_a_gap_only_with_an_unhooked_provider() {
             .filter(|skip| skip.subject == "live inventory generation")
             .map(|skip| skip.reason.contains("post-retirement preflight"))
             .collect();
-        let expected = if hooked && whole { vec![] } else { vec![second] };
+        let expected = if hooked && (whole || !holds) { vec![] } else { vec![second] };
         assert_eq!(
             gaps, expected,
             "{what}: {:?}",
             engine.publish.counters.object_skips
         );
+        if !whole && !holds {
+            assert_eq!(engine.pid_descendant_gaps(), unseen + 1, "{what}: counted at once");
+        }
+        u07_name_members(scope.path(), &[holder.pid()]);
+        u07_tick(&mut engine, &mut session, &mut true);
+        // The holder, too, arrives only now when no tick hooked it before.
+        assert_eq!(engine.pid_descendant_gaps(), unseen + 1 + u64::from(!hooked), "{what}: its end is counted once");
     }
 }
 

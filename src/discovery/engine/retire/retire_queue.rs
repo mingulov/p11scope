@@ -21,6 +21,13 @@ pub(in crate::discovery::engine) const UNCONFIRMED_STALE: [&str; 2] = [
     "a stale generation report was contradicted or unprovable on pin recheck; retirement deferred",
 ];
 
+/// One row covers every way to lose a generation; this names the one.
+fn report_lost_generation(which: &str) {
+    if cfg!(test) || crate::run::capture_diagnostics_on() {
+        eprintln!("p11scope: generation lost: {which}");
+    }
+}
+
 impl Engine {
     /// A retained generation changed under an operation that needed it. Loss —
     /// unless the retained original pin *proves* the process simply ended, the
@@ -94,25 +101,31 @@ impl Engine {
     /// original pin proves it exited is the process ending, which
     /// `queue_retirement` turns into an expected removal — and for a named
     /// target, the ordinary end of the capture. A newly opened view that
-    /// ended is no loss either when its finished scan proves that every
-    /// provider it held is hooked already ([`Self::newcomer_ended_unmissed`]);
-    /// most processes hold none.
+    /// ended is no loss either when every provider its finished scan found is
+    /// hooked already, and has its own count when its scan ended with it
+    /// ([`Self::newcomer_ended_unmissed`]).
     /// Asked before the retirement drops the view, while the pin is still held.
     pub(in crate::discovery::engine) fn inventory_preflight_lost_generation(
-        &self,
+        &mut self,
         retained_stale: &BTreeSet<ProcessViewId>,
         stale: &BTreeSet<ProcessViewId>,
         new_views: &[InventoryNewView],
         candidate: &LiveCandidate,
     ) -> bool {
-        self.retained_generation_lost(retained_stale)
-            || stale.iter().any(|stale| {
-                !retained_stale.contains(stale)
-                    && !new_views
-                        .iter()
-                        .find(|(view, _, _)| view.id() == *stale)
-                        .is_some_and(|(view, _, _)| Self::newcomer_ended_unmissed(view, candidate))
-            })
+        let mut lost = self.retained_generation_lost(retained_stale);
+        if lost {
+            report_lost_generation("a retained process did not end");
+        }
+        for stale in stale.difference(retained_stale) {
+            match new_views.iter().find(|(view, _, _)| view.id() == *stale) {
+                Some(new) => lost |= !self.newcomer_ended_unmissed(new, candidate),
+                None => {
+                    lost = true;
+                    report_lost_generation("the view is not known");
+                }
+            }
+        }
+        lost
     }
 
     /// Whether this newcomer has ended and every provider its scan could see
@@ -120,15 +133,34 @@ impl Engine {
     /// waits for a hook. Hooks are per file, so the ones in place saw this
     /// process too.
     ///
+    /// A scan that was cut short, mostly by that end, proves nothing. When it
+    /// had found no provider, the process is one that nobody scanned:
+    /// `pid_descendant_gaps` counts it, and a row would say it twice.
+    ///
     /// It says nothing about a provider loaded after the scan. No record can:
     /// the exit record names only files that are watched already, and most
     /// captures get none. Such an end is the same loss as that of a process
     /// nobody ever scanned, and `pid_descendant_gaps` counts both, so the
     /// capture stays partial.
-    fn newcomer_ended_unmissed(view: &ProcessView, candidate: &LiveCandidate) -> bool {
-        view.was_scanned_whole()
-            && process::scan_failure_gone(view.original_exited() == Ok(true), view.pid())
-            && stale_views_own_no_delta_target(&BTreeSet::from([view.id()]), candidate)
+    fn newcomer_ended_unmissed(
+        &mut self,
+        (view, modules, _): &InventoryNewView,
+        candidate: &LiveCandidate,
+    ) -> bool {
+        let gone = process::scan_failure_gone(view.original_exited() == Ok(true), view.pid());
+        let whole = view.was_scanned_whole();
+        let hooked = stale_views_own_no_delta_target(&BTreeSet::from([view.id()]), candidate);
+        let counted =
+            gone && !whole && modules.is_empty() && self.newcomer_end_is_counted(view.pid());
+        let unmissed = gone && ((whole && hooked) || counted);
+        if !unmissed {
+            report_lost_generation(&format!(
+                "a new process: ended={gone} scanned_whole={whole} hooked={hooked} \
+                 providers={} counted={counted}",
+                modules.len()
+            ));
+        }
+        unmissed
     }
 
     /// Whether any of these retained views changed generation other than by

@@ -165,8 +165,7 @@ impl Engine {
         // queued refresh waits once, not twice.
         // A mark whose exit already drained is a gone generation, kept only
         // until its pid leaves the scope: it is not pending.
-        let pending_mark =
-            |pid: &u32| self.newcomer.newcomer_counted.get(pid) != Some(&NewcomerGapCount::Exit);
+        let pending_mark = |pid: &u32| !self.newcomer.has_ended(*pid);
         let mut pending = self
             .newcomer
             .newcomer_first_seen

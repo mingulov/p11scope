@@ -186,7 +186,7 @@ fn read_relative(
     if bytes.len() as u64 > limit {
         return Err(());
     }
-    String::from_utf8(bytes).map_err(|_| ())
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// The task fields of one stat record, with its thread count.
@@ -534,7 +534,7 @@ fn read_relative_io(
     if bytes.len() as u64 > limit {
         return Err(io::Error::other("proc member exceeds its bound"));
     }
-    String::from_utf8(bytes).map_err(io::Error::other)
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn open_task_dir(directory: BorrowedFd<'_>, tid: u32) -> Result<Option<OwnedFd>, ()> {

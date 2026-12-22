@@ -21,7 +21,9 @@ pub const STATUS_LIMIT: u64 = 8192;
 /// The largest status text read: `Groups:` alone can reach ~720 KiB.
 pub const STATUS_TEXT_LIMIT: u64 = 1 << 20;
 
-/// One whole status text, at most [`STATUS_TEXT_LIMIT`] bytes.
+/// One whole status text, at most [`STATUS_TEXT_LIMIT`] bytes. `Name:` is
+/// whatever bytes the process chose; a name that is not UTF-8 reads with
+/// replacement characters, never as a failed read.
 pub fn read_status_text<R: Read>(reader: R) -> io::Result<String> {
     let mut bytes = Vec::new();
     reader.take(STATUS_TEXT_LIMIT + 1).read_to_end(&mut bytes)?;
@@ -31,7 +33,7 @@ pub fn read_status_text<R: Read>(reader: R) -> io::Result<String> {
             "status exceeds its bound",
         ));
     }
-    String::from_utf8(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "status utf8"))
+    Ok(crate::stat::lossy(bytes))
 }
 
 /// The status text at `path`, read by [`read_status_text`].
@@ -248,6 +250,12 @@ mod tests {
             None
         );
         assert_eq!(parse_io_bytes("read_bytes: xx\nwrite_bytes: 3\n"), None);
+    }
+
+    #[test]
+    fn a_status_with_a_name_that_is_not_utf8_still_reads() {
+        let text = read_status_text(&b"Name:\t\xff\xfe\nTgid:\t7\n"[..]).unwrap();
+        assert_eq!(status_tgid(&text), Ok(7));
     }
 
     #[test]

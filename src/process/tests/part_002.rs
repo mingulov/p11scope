@@ -112,9 +112,49 @@
         for len in [10, 5000] {
             let mut bad = vec![b'x'; len];
             bad[len - 1] = 0xff;
-            let error = read_stat_bytes(io::Cursor::new(bad)).unwrap_err();
-            assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{len} bytes");
+            let read = read_stat_bytes(io::Cursor::new(bad)).unwrap();
+            assert!(read.ends_with('\u{fffd}'), "{len} bytes");
         }
+    }
+
+    /// A process chooses its own name, and it need not be UTF-8. Such a
+    /// process keeps its start time, liveness, zombie verdict, parent and
+    /// thread group: nothing about it may become unreadable.
+    #[test]
+    fn a_name_that_is_not_utf8_hides_nothing_about_the_process() {
+        use std::os::unix::ffi::OsStrExt as _;
+        use std::os::unix::process::CommandExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join(std::ffi::OsStr::from_bytes(b"sl\xff\xfeep"));
+        std::os::unix::fs::symlink("/bin/sleep", &link).unwrap();
+        // `arg0` keeps a multicall `sleep` dispatching; the kernel takes
+        // comm from the executed path.
+        let mut child = Command::new(&link)
+            .arg0("sleep")
+            .arg("60")
+            .die_with_parent()
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let raw = std::fs::read(format!("/proc/{pid}/stat")).unwrap();
+        assert!(std::str::from_utf8(&raw).is_err(), "fixture name is UTF-8");
+
+        let start = process_start_time(pid).unwrap();
+        assert_eq!(process_stat_pair(pid), (Some(start), Some(std::process::id())));
+        assert!(leader_stat_live(pid));
+        assert!(!process_is_zombie(pid));
+        assert_eq!(tgid_of(pid), Some(pid));
+        let pin = PidPin::open(pid).unwrap();
+        assert_eq!(pin.start_time(), Some(start));
+
+        child.kill().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !process_is_zombie(pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(generation_dead(pid), "the killed child is unreaped");
+        child.wait().unwrap();
+        assert!(generation_dead(pid));
     }
 
     /// A comm holding `)`, spaces and a fake `Z` state field: the state

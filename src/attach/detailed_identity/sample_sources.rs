@@ -49,8 +49,8 @@ pub(super) fn drain_birth(
             return Err(TraceProofUnknown::Budget.into());
         }
     }
-    let text = std::str::from_utf8(&buf[..len]).map_err(|_| TraceProofUnknown::Unreadable)?;
-    scopekit_procfs::stat::start_time_from_stat(text)
+    let text = String::from_utf8_lossy(&buf[..len]);
+    scopekit_procfs::stat::start_time_from_stat(&text)
         .map_err(|_| TraceProofUnknown::Unreadable.into())
 }
 pub(super) struct OsSample<'a> {

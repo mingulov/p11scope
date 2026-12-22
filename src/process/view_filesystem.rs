@@ -183,7 +183,8 @@ fn read_bounded(
         }
         return Err("cold process filesystem metadata is truncated or over budget".into());
     }
-    String::from_utf8(bytes).map_err(|error| error.to_string())
+    // Process names in stat and status need not be UTF-8.
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn text_at(

@@ -33,8 +33,10 @@ pub const PF_EXITING: u32 = 0x0000_0004;
 
 /// The whole `/proc/<pid>/stat` in (almost always) one `read`: the
 /// `read_stat_bytes` loop of `src/process.rs`, over any reader so the
-/// interrupted-read retry stays unit-testable without `/proc`. Same
-/// bytes on success, same `InvalidData` on non-UTF-8.
+/// interrupted-read retry stays unit-testable without `/proc`. The comm
+/// field is whatever bytes the process chose: a name that is not UTF-8
+/// reads with replacement characters, never as a failed read (no field
+/// after comm is affected, and comm itself is never used).
 pub fn read_stat_bytes<R: io::Read>(mut file: R) -> io::Result<String> {
     const STAT_BUF_BYTES: usize = 4096;
     let mut buf = [0u8; STAT_BUF_BYTES];
@@ -55,12 +57,17 @@ pub fn read_stat_bytes<R: io::Read>(mut file: R) -> io::Result<String> {
             // finish with `read_to_string` semantics.
             let mut all = buf.to_vec();
             file.read_to_end(&mut all)?;
-            return String::from_utf8(all)
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "stat utf8"));
+            return Ok(lossy(all));
         }
     }
-    String::from_utf8(buf[..len].to_vec())
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "stat utf8"))
+    Ok(lossy(buf[..len].to_vec()))
+}
+
+/// The record as text; invalid sequences become U+FFFD, which holds no
+/// `)` and no whitespace, so every field keeps its place.
+pub(crate) fn lossy(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
 }
 
 /// The stat record at `path`, read by [`read_stat_bytes`].
@@ -323,6 +330,14 @@ mod tests {
         assert!(!stat_state_live_word("unframed R"));
         assert!(stat_state_is_dead("Z") && stat_state_is_dead("x"));
         assert!(!stat_state_is_dead("R"));
+    }
+
+    #[test]
+    fn a_name_that_is_not_utf8_still_reads() {
+        let line = b"9 (\xff) x) S 1 9 9 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 777 0 0";
+        let text = read_stat_bytes(&line[..]).unwrap();
+        assert_eq!(start_time_from_stat(&text).unwrap(), 777);
+        assert!(stat_state_live_word(&text));
     }
 
     #[test]

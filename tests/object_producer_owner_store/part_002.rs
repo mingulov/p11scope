@@ -14,8 +14,7 @@ fn object_producer_cleanup_result_reaches_exec_exit_fault() {
     // Both roots fault only on 1, before lifecycle bookkeeping, and never
     // return early. The exit root dirties the leader marker row on 2; the
     // exec root leaves 2 silently healthy (the new image is a fresh prefix).
-    let source =
-        std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read BPF lifecycle roots");
+    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     {
         let root = "fn sched_process_exec_impl(_ctx: RawTracePointContext) -> u32 {";
         let body = source_between(&source, root, "pub fn sched_process_exit");

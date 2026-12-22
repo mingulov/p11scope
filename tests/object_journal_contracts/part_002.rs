@@ -332,7 +332,7 @@ fn object_journal_transaction_ordering_matrix() {
 fn object_journal_leaves_are_inactive() {
     for program in ["main.rs", "inventory.rs", "inventory_callers.rs"] {
         let path = format!("crates/ebpf/src/{program}");
-        let source = std::fs::read_to_string(&path).expect("read BPF program");
+        let source = split_sources::read(&path);
         // Pure shared wire types/reason constants carry no native producer.
         // The only root module inclusion is independently private-gated;
         // actual OFF/ON object isolation is checked by the private ELF suite.
@@ -343,7 +343,7 @@ fn object_journal_leaves_are_inactive() {
                 "SHARED_JOURNAL_WIRE",
             )
         } else {
-            source
+            source.to_owned()
         };
         for symbol in [
             "p11_journal_",
@@ -458,7 +458,7 @@ fn object_journal_cleanup_abandoned_code_matches_native() {
         .expect("native abandoned-start code define");
     let literal = line[define.len()..].trim().trim_end_matches('U').trim();
     let native: u32 = literal.parse().expect("native code parses");
-    let source = std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read BPF roots");
+    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     let binding = "const OWNER_CLEANUP_ABANDONED_START: u32 = ";
     let line = source
         .lines()
@@ -726,7 +726,7 @@ fn object_journal_birth_marker_detailed_object_tracks_request() {
 
 #[test]
 fn object_journal_marker_calls_and_declarations_share_the_gate() {
-    let source = std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read BPF roots");
+    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     let lines: Vec<_> = source.lines().collect();
     // Each return implementation is bounded separately: the head (entry
     // roots, native shims, declarations), the entry root (ABI, identity,

@@ -14,8 +14,7 @@ fn object_journal_stop_gate_closed_preserves_custody() {
     use std::os::raw::c_int;
     use std::process::Command;
     use std::sync::atomic::{AtomicU64, Ordering};
-    let common = std::fs::read_to_string("crates/ebpf-common/src/object_journal.rs")
-        .expect("read shared journal contract");
+    let common = split_sources::read("crates/ebpf-common/src/object_journal.rs").to_owned();
     // The shared reservation qualifies its settlement claim: open-gate
     // cleanup settles retained calls, while a closed gate supplies no
     // such witness.
@@ -219,7 +218,7 @@ fn object_journal_stop_gate_closed_preserves_custody() {
 /// must fail it, separately for each of the three roots.
 #[test]
 fn object_journal_lifecycle_roots_gate_cleanup_on_stop() {
-    let main_rs = std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read BPF roots");
+    let main_rs = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     let roots_rs =
         std::fs::read_to_string("crates/ebpf/src/journal_roots.rs").expect("read journal roots");
     /// A root gates its delegated call: the ACTUAL admission

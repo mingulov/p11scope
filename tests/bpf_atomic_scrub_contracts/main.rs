@@ -62,6 +62,8 @@ mod counter_pins_scan;
 mod mention;
 mod red_c;
 mod scope;
+#[path = "../../src/test_support/split_sources.rs"]
+mod split_sources;
 mod start_checks;
 mod start_records;
 mod start_wiring;
@@ -71,8 +73,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn read_source(root: &Path, rel: &str) -> String {
-    let path = root.join(rel);
-    std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {rel}: {err}"))
+    split_sources::load_joined(root, rel).unwrap_or_else(|err| panic!("read {rel}: {err}"))
 }
 
 /// Native sources plus headers as `(short name, text)` pairs.

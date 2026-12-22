@@ -233,7 +233,7 @@ fn object_emission_finalize_always_attempts_removal() {
 }
 
 fn pin_root_refusals_retire() {
-    let source = std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read BPF return root");
+    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     let returned = source_between(
         &source,
         "fn p11_return_impl<const JOURNAL: bool, const LENGTH: bool>(ctx: RetProbeContext) -> u32 {",

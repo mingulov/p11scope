@@ -444,7 +444,7 @@ fn length_relay_dispatch_pins_token_fill_and_return() {
 /// the row lingers until key reuse or stop scrub.
 #[test]
 fn length_object_return_abandons_the_stash_when_unemitted() {
-    const SOURCE: &str = include_str!("../../crates/ebpf/src/main.rs");
+    let source = split_sources::read("crates/ebpf/src/main.rs");
     fn return_body(source: &str) -> Option<&str> {
         source
             .split_once("fn object_return<const JOURNAL: bool, Record: ReturnPayload>(")
@@ -459,16 +459,16 @@ fn length_object_return_abandons_the_stash_when_unemitted() {
             && text.contains("length_return_abandon(&key)")
     }
     assert!(
-        contract(SOURCE),
+        contract(source),
         "object_return must abandon the stash when LENGTH and !emitted"
     );
-    let start = SOURCE
+    let start = source
         .find("fn object_return<const JOURNAL: bool, Record: ReturnPayload>(")
         .unwrap();
     let marker = "if Record::LENGTH && !emitted";
-    let tail = SOURCE[start..].replacen(marker, "REMOVED", 1);
+    let tail = source[start..].replacen(marker, "REMOVED", 1);
     assert!(
-        !contract(&format!("{}{}", &SOURCE[..start], tail)),
+        !contract(&format!("{}{}", &source[..start], tail)),
         "removed {marker}"
     );
 }
@@ -483,7 +483,7 @@ fn length_object_return_abandons_the_stash_when_unemitted() {
 #[test]
 fn length_identity_refusal_abandons_the_stash_on_both_halves() {
     const ROOTS: &str = include_str!("../../crates/ebpf/src/journal_roots.rs");
-    const MAIN: &str = include_str!("../../crates/ebpf/src/main.rs");
+    let main = split_sources::read("crates/ebpf/src/main.rs");
     fn body<'a>(source: &'a str, marker: &str, end: &str) -> Option<&'a str> {
         source
             .split_once(marker)
@@ -525,7 +525,7 @@ fn length_identity_refusal_abandons_the_stash_on_both_halves() {
         "ordinary_return must abandon the stash in its identity-refusal arm"
     );
     assert!(
-        modeled_contract(MAIN),
+        modeled_contract(main),
         "object_return must abandon the stash in its identity-refusal arm"
     );
     // Non-vacuity: removing the identity-arm abandon breaks the

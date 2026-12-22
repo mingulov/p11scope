@@ -108,7 +108,7 @@ fn object_producer_missing_side_state_faults_before_return() {
     // must stay out of the drain. (Slice D moves the retire after
     // emission; the pre-read fault arms keep their position ahead of
     // every target read.)
-    let source = std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read BPF return root");
+    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     let returned = source_between(
         &source,
         "fn p11_return_impl<const JOURNAL: bool, const LENGTH: bool>(ctx: RetProbeContext) -> u32 {",
@@ -239,7 +239,7 @@ fn object_producer_scalar_scope_flags_preserve_authority_discriminant() {
         FLAG_POLICY_AGGREGATE, FLAG_POLICY_ALLOWLISTED, FLAG_POLICY_UNSAFE_UNVALIDATED_METADATA,
         FLAG_SYSTEM_FILTER, FLAG_TRACK_SHORT_LIVED, valid_config,
     };
-    let source = std::fs::read_to_string("crates/ebpf/src/main.rs").expect("BPF scope source");
+    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     let word = source_between(&source, "fn scope_flags_word() -> u64 {", "\n}\n");
     let option = source_between(&source, "fn scope_flags() -> Option<u64> {", "\n}\n");
     assert_eq!(
@@ -372,7 +372,7 @@ fn main() {
 
 #[test]
 fn object_producer_return_branches_preserve_owned_lifetimes() {
-    let source = std::fs::read_to_string("crates/ebpf/src/main.rs").expect("BPF return source");
+    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     let dispatch = source_between(
         &source,
         "fn p11_return_impl<const JOURNAL: bool, const LENGTH: bool>(ctx: RetProbeContext) -> u32 {",
@@ -550,7 +550,7 @@ fn object_producer_return_branches_preserve_owned_lifetimes() {
 /// tradeoff the split resolves.
 #[test]
 fn object_return_copies_keep_shared_skeleton_and_documented_differences() {
-    let source = std::fs::read_to_string("crates/ebpf/src/main.rs").expect("BPF return source");
+    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     let object_ordinary = source_between(
         &source,
         "fn object_return_ordinary(",

@@ -193,7 +193,7 @@ fn assert_retirement_pin_is_nonvacuous(end_marker: &str) {
 #[test]
 fn guest_returns_ordinary_retirement_failure_is_still_unmatched() {
     assert_retirement_pin_is_nonvacuous("let tail =");
-    let source = std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read BPF roots");
+    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     let (_, ordinary) = source
         .split_once("fn object_return_ordinary(")
         .expect("ordinary object half");
@@ -210,7 +210,7 @@ fn guest_returns_ordinary_retirement_failure_is_still_unmatched() {
 #[test]
 fn guest_returns_generic_retirement_failure_is_still_unmatched() {
     assert_retirement_pin_is_nonvacuous("let tail =");
-    let source = std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read BPF roots");
+    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     let (_, object) = source
         .split_once("fn object_return<const JOURNAL: bool, Record: ReturnPayload>(")
         .expect("object half");

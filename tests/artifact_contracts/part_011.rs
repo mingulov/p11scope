@@ -41,7 +41,7 @@ fn descriptor_cookie_and_consumers_source_guard_rejects_contract_regressions() {
     let attach_targets_body = split_sources::item_inner("src/attach.rs", "Session::attach_targets");
     let ebpf = read("crates/ebpf/src/main.rs");
     let owner = read("crates/ebpf/native/task_owner.c");
-    let flow = read("crates/ebpf-common/src/object_flow.rs");
+    let flow = split_sources::read("crates/ebpf-common/src/object_flow.rs");
 
     assert_static_descriptor_cookie_contract(
         ordinary,
@@ -50,7 +50,7 @@ fn descriptor_cookie_and_consumers_source_guard_rejects_contract_regressions() {
         attach_targets_body,
         &ebpf,
         &owner,
-        &flow,
+        flow,
     )
     .unwrap();
     let return_attach = "attach(slot_return, slot, slot_attach_point(slot))";
@@ -77,7 +77,7 @@ fn descriptor_cookie_and_consumers_source_guard_rejects_contract_regressions() {
             attach_targets_body,
             &ebpf,
             &owner,
-            &flow,
+            flow,
         )
         .expect_err("the actual scheduler mutation must violate its contract");
         assert!(error.contains(reason), "{reason}: {error}");
@@ -136,7 +136,7 @@ fn descriptor_cookie_and_consumers_source_guard_rejects_contract_regressions() {
                 attach_targets_body,
                 &ebpf,
                 &changed_owner,
-                &flow,
+                flow,
             )
             .is_err(),
             "native START remover must reject {reason}"
@@ -176,7 +176,7 @@ fn descriptor_cookie_and_consumers_source_guard_rejects_contract_regressions() {
                 attach_targets_body,
                 &ebpf,
                 &changed_owner,
-                &flow,
+                flow,
             )
             .expect_err("bypassed or swapped START forwarding must fail");
             assert!(error.contains(contract), "{contract}: {error}");
@@ -195,7 +195,7 @@ fn descriptor_cookie_and_consumers_source_guard_rejects_contract_regressions() {
             attach_targets_body,
             &ebpf,
             &owner,
-            &flow,
+            flow,
         )
         .is_err(),
         "the return attach site must carry the descriptor word"
@@ -218,7 +218,7 @@ fn descriptor_cookie_and_consumers_source_guard_rejects_contract_regressions() {
             attach_targets_body,
             &overwrite,
             &owner,
-            &flow,
+            flow,
         )
         .is_err(),
         "an RV_COUNTS create that may overwrite a concurrent row must be rejected"
@@ -236,7 +236,7 @@ fn descriptor_cookie_and_consumers_source_guard_rejects_contract_regressions() {
             attach_targets_body,
             &high_word_stats,
             &owner,
-            &flow,
+            flow,
         )
         .is_err(),
         "a slot consumer must not use the descriptor word"
@@ -252,7 +252,7 @@ fn descriptor_cookie_and_consumers_source_guard_rejects_contract_regressions() {
             attach_targets_body,
             &no_count_only_fallback,
             &owner,
-            &flow,
+            flow,
         )
         .is_err(),
         "a missing descriptor must remain count-only"
@@ -301,7 +301,7 @@ fn descriptor_cookie_and_consumers_source_guard_rejects_contract_regressions() {
                 attach_targets_body,
                 &template_second_high_word_slot,
                 &owner,
-                &flow,
+                flow,
             )
             .is_err(),
             assert_static_descriptor_cookie_contract(
@@ -311,7 +311,7 @@ fn descriptor_cookie_and_consumers_source_guard_rejects_contract_regressions() {
                 attach_targets_body,
                 &bypassed_primary_semantics,
                 &owner,
-                &flow,
+                flow,
             )
             .is_err(),
         ],

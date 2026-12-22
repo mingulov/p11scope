@@ -28,7 +28,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use super::{RUST_BPF_FILES, repo_root};
+use super::{RUST_BPF_FILES, read_source, repo_root, split_sources};
 
 pub(crate) const BPF_SRC_DIR: &str = "crates/ebpf/src";
 pub(crate) const BPF_ROOT: &str = "crates/ebpf/src/main.rs";
@@ -401,13 +401,32 @@ fn read_rs_tree(root: &Path, dir: &str, rel: &str, out: &mut BTreeMap<String, St
     }
 }
 
+/// Put every generated `include!("<dir>/part_NNN.rs");` part back into
+/// the file that includes it and drop the part's own entry: a part is
+/// text of its includer, so the rules see the file as it reads unsplit.
+/// Any other `include!` stays, and a part nothing includes stays as an
+/// entry of its own (an orphan).
+fn join_generated_parts(root: &Path, files: &mut BTreeMap<String, String>) {
+    let mut included: BTreeSet<String> = BTreeSet::new();
+    for (path, text) in files.iter() {
+        for target in text.lines().filter_map(split_sources::part_include_target) {
+            included.insert(format!("{}/{target}", dir_of(path)));
+        }
+    }
+    files.retain(|path, _| !included.contains(path));
+    for (path, text) in files.iter_mut() {
+        *text = read_source(root, path);
+    }
+}
+
 /// Every `.rs` file under the BPF source directory (recursive), raw
-/// text, no module resolution or include expansion: the lexical
+/// text with generated parts in place, no module resolution or include expansion: the lexical
 /// confinement checker's whole world. Orphan files are included on
 /// purpose (a file outside the tree can become compiled later).
 pub(crate) fn all_bpf_sources(root: &Path) -> BTreeMap<String, String> {
     let mut files = BTreeMap::new();
     read_rs_tree(root, BPF_SRC_DIR, "", &mut files);
+    join_generated_parts(root, &mut files);
     files
 }
 
@@ -434,6 +453,7 @@ pub(crate) fn expanded_bpf_sources(root: &Path) -> BTreeMap<String, String> {
 pub(crate) fn scope_files(root: &Path) -> (BTreeMap<String, String>, Vec<String>) {
     let mut files = BTreeMap::new();
     read_rs_tree(root, BPF_SRC_DIR, "", &mut files);
+    join_generated_parts(root, &mut files);
     let outcome = collect_module_tree(&files, BPF_ROOT);
     let mut problems = outcome.problems;
     let mut known: BTreeSet<String> = outcome.tree.iter().cloned().collect();

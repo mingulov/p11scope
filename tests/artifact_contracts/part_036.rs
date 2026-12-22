@@ -127,7 +127,8 @@ fn keymeta_task2_length_capture_off_mode_identity_and_routing() {
     );
     // The shared evidence vocabulary pins the grown cell count.
     assert!(
-        read("crates/ebpf-common/src/lib.rs").contains("pub const EVIDENCE_CELLS: u32 = 13;"),
+        split_sources::read("crates/ebpf-common/src/lib.rs")
+            .contains("pub const EVIDENCE_CELLS: u32 = 13;"),
         "EVIDENCE_CELLS pins the two length cells plus the two v081 nesting cells"
     );
 }

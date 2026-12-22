@@ -12,5 +12,7 @@
 #[path = "../build_support/clang_resolve.rs"]
 #[allow(dead_code)]
 mod clang_resolve;
+#[path = "../src/test_support/split_sources.rs"]
+mod split_sources;
 include!("loader_gate_standalone/part_001.rs");
 include!("loader_gate_standalone/part_002.rs");

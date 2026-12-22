@@ -32,8 +32,7 @@ fn entry_stores_the_count_only_bit_for_the_return() {
             _ => false,
         }
     }
-    let source =
-        std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read Detailed BPF source");
+    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     let body = fn_body(&source, "fn p11_entry_impl");
     assert!(
         contract(&body),
@@ -85,8 +84,7 @@ fn return_uses_the_entry_stored_bit_never_a_re_read() {
         body.contains("semantics.lifecycle == lifecycle::OPEN_SESSION")
             && body.contains("async_get_id_fact(")
     }
-    let source =
-        std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read Detailed BPF source");
+    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     let body = fn_body(&source, "fn capture_return_facts");
     assert!(
         contract(&body),
@@ -314,8 +312,7 @@ fn entry_gates_the_switch_read_behind_the_armed_bit() {
         };
         gate < read
     }
-    let source =
-        std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read Detailed BPF source");
+    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     let body = fn_body(&source, "fn p11_entry_impl");
     assert!(
         contract(&body),
@@ -380,8 +377,7 @@ fn template_continuation_uses_the_entry_stored_bit() {
         }
         body.contains("switched_at_entry(start.capture)")
     }
-    let source =
-        std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read Detailed BPF source");
+    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     let body = fn_body(&source, "fn p11_entry_template_second_impl");
     assert!(
         contract(&body),

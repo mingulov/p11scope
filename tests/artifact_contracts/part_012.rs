@@ -1,7 +1,7 @@
 
 #[test]
 fn selection_transport_never_carries_name_bytes() {
-    let common = read("crates/ebpf-common/src/lib.rs");
+    let common = split_sources::read("crates/ebpf-common/src/lib.rs");
     let source = read("crates/ebpf/src/main.rs");
     let owner = read("crates/ebpf/native/task_owner.c");
     assert_discovery_owner_seam(&source, &owner).unwrap();

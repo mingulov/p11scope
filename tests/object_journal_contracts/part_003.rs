@@ -12,7 +12,7 @@
 #[test]
 fn object_journal_marker_drop_arms_call_the_gap() {
     const GAP: &str = "p11_instance_scope_gap();";
-    let source = std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read BPF roots");
+    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     // The release selector is checked independently for every marker call.
     // Keep the original local-arm bound after omitting only that selector.
     let lines: Vec<&str> = source
@@ -193,7 +193,7 @@ fn refused_base_ring_loss_is_fault_covered(object: &str, fault: &str, output: &s
 fn object_journal_refused_base_loss_stays_fault_covered() {
     use p11scope_ebpf_common::object_flow::{RefusedBaseOutcome, preserve_refused_base};
 
-    let source = std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read BPF roots");
+    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     let (_, object_ordinary) = source
         .split_once("fn object_return_ordinary(")
         .expect("ordinary object half");
@@ -311,7 +311,7 @@ fn ring_loss_gap_guard_holds(body: &[&str], guard: &str) -> bool {
 /// guard, dropped gap) fail the check.
 #[test]
 fn object_journal_object_ring_loss_gap_requires_settled_guard() {
-    let source = std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read BPF roots");
+    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     let lines: Vec<&str> = source.lines().collect();
     let object_ordinary_at = lines
         .iter()

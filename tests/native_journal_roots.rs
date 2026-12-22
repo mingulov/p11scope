@@ -8,5 +8,7 @@ mod native;
 mod records;
 #[path = "../crates/ebpf/src/journal_roots.rs"]
 mod root_writers;
+#[path = "../src/test_support/split_sources.rs"]
+mod split_sources;
 include!("native_journal_roots/part_001.rs");
 include!("native_journal_roots/part_002.rs");

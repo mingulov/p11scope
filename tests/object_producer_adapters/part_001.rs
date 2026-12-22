@@ -90,7 +90,7 @@ fn object_producer_adapters_symbol_match_is_exact() {
 
 #[test]
 fn object_producer_adapters_entry_fill_shape() {
-    let source = std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read BPF entry root");
+    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     // Adapter helpers are outlined like the marker/ABI helpers: one
     // rounding quantum per level, never inlined into the hot root frame.
     for helper in [
@@ -164,7 +164,7 @@ fn object_producer_adapters_entry_fill_shape() {
 
 #[test]
 fn object_producer_adapters_return_fill_shape() {
-    let source = std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read BPF return root");
+    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     // The split ordinary copy carries the same shape under its concrete
     // record type; the generic copy below is the journal-bearing one.
     let ordinary_copy = source_between(
@@ -401,7 +401,7 @@ fn derive_harness() -> (
 }
 
 fn pin_derive_guard_precedes_arg5() {
-    let source = std::fs::read_to_string("crates/ebpf/src/main.rs").expect("read BPF entry root");
+    let source = split_sources::read("crates/ebpf/src/main.rs").to_owned();
     // Delegation: the BPF wrapper binds readers and calls the shared
     // adapter the harness executes — no second inline copy.
     let wrapper = source_between(
@@ -420,8 +420,7 @@ fn pin_derive_guard_precedes_arg5() {
     );
     // Executed order: inside the shared adapter, membership
     // classification precedes the single arg-5 fetch.
-    let flow = std::fs::read_to_string("crates/ebpf-common/src/object_flow.rs")
-        .expect("read shared adapter flow");
+    let flow = split_sources::read("crates/ebpf-common/src/object_flow.rs").to_owned();
     let derive = source_between(&flow, "pub fn adapter_derive_entry(", "fn slot_gate(");
     let guard = derive
         .find("classify_derive_mechanism")

@@ -13,6 +13,8 @@ use std::process::Command;
 
 #[path = "support/object_owner_fixture.rs"]
 mod owner_fixture;
+#[path = "../src/test_support/split_sources.rs"]
+mod split_sources;
 include!("object_producer_owner_store/part_001.rs");
 include!("object_producer_owner_store/part_002.rs");
 include!("object_producer_owner_store/part_003.rs");

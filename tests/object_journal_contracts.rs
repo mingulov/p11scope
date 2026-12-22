@@ -13,6 +13,8 @@ use p11scope_ebpf_common::instance;
 #[allow(dead_code)]
 #[path = "../crates/ebpf/src/journal_roots.rs"]
 mod root_writers;
+#[path = "../src/test_support/split_sources.rs"]
+mod split_sources;
 include!("object_journal_contracts/part_001.rs");
 include!("object_journal_contracts/part_002.rs");
 include!("object_journal_contracts/part_003.rs");

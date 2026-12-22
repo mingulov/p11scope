@@ -138,9 +138,7 @@ fn llvm_function_insns(disassembly: &str, name: &str) -> Option<usize> {
 /// cfg-on root enters the later verifier lane before activation.
 #[test]
 fn cfgon_producer_selects_path_before_reserving() {
-    let manifest = env!("CARGO_MANIFEST_DIR");
-    let source = std::fs::read_to_string(format!("{manifest}/crates/ebpf/src/main.rs"))
-        .expect("BPF producer source must exist");
+    let source = split_sources::read("crates/ebpf/src/main.rs");
     let marker = "fn dl_debug_state_impl(ctx: ProbeContext) -> u32 {";
     let mut occurrences = source.match_indices(marker);
     let (start, _) = occurrences.next().expect("producer impl must exist");

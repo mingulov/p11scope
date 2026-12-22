@@ -261,7 +261,7 @@ fn length_stash_acquires_only_through_the_shared_masked_call() {
 /// this pin locks the structure.
 #[test]
 fn length_acquisition_binds_each_guard_to_its_literal_index() {
-    const SOURCE: &str = include_str!("../../crates/ebpf-common/src/object_flow.rs");
+    let source = split_sources::read("crates/ebpf-common/src/object_flow.rs");
     fn acquire_body(source: &str) -> Option<&str> {
         source
             .split_once("macro_rules! acquire_length_entry_args")
@@ -290,50 +290,50 @@ fn length_acquisition_binds_each_guard_to_its_literal_index() {
             })
     }
     assert!(
-        contract(SOURCE),
+        contract(source),
         "acquire_length_entry_args must fetch each literal index 1..=6 exactly once, each under its own mask bit"
     );
-    let start = SOURCE
+    let start = source
         .find("macro_rules! acquire_length_entry_args")
         .unwrap();
     // Swapped guard bits 1/2: the descriptor-35 shape (C_Decrypt,
     // authorized [2]) would acquire index 1 instead.
-    let tail = SOURCE[start..]
+    let tail = source[start..]
         .replacen("if $mask & 0x02 != 0", "if $mask & 0xZZ != 0", 1)
         .replacen("if $mask & 0x04 != 0", "if $mask & 0x02 != 0", 1)
         .replacen("if $mask & 0xZZ != 0", "if $mask & 0x04 != 0", 1);
     assert!(
-        !contract(&format!("{}{}", &SOURCE[..start], tail)),
+        !contract(&format!("{}{}", &source[..start], tail)),
         "swapped guard bits must fail the contract"
     );
     // An extra seventh-argument fetch: the descriptor-31 shape
     // (C_Encrypt, authorized [3, 4]) would acquire [3, 4, 6].
-    let tail = SOURCE[start..].replacen(
+    let tail = source[start..].replacen(
         "$present |= 0x40;\n            }\n        }",
         "$present |= 0x40;\n            }\n        }\n        let _ = $fetch($ctx, 6, $layout);",
         1,
     );
     assert!(
-        !contract(&format!("{}{}", &SOURCE[..start], tail)),
+        !contract(&format!("{}{}", &source[..start], tail)),
         "an extra fetch must fail the contract"
     );
-    let tail = SOURCE[start..].replacen("$fetch($ctx, 3, $layout)", "REMOVED", 1);
+    let tail = source[start..].replacen("$fetch($ctx, 3, $layout)", "REMOVED", 1);
     assert!(
-        !contract(&format!("{}{}", &SOURCE[..start], tail)),
+        !contract(&format!("{}{}", &source[..start], tail)),
         "a removed fetch must fail the contract"
     );
-    let tail = SOURCE[start..].replacen(
+    let tail = source[start..].replacen(
         "$fetch($ctx, 3, $layout)",
         "$fetch($ctx, index, $layout)",
         1,
     );
     assert!(
-        !contract(&format!("{}{}", &SOURCE[..start], tail)),
+        !contract(&format!("{}{}", &source[..start], tail)),
         "a dynamic fetch index must fail the contract"
     );
-    let tail = SOURCE[start..].replacen("$fetch($ctx, 3, $layout)", "$fetch($ctx, 0, $layout)", 1);
+    let tail = source[start..].replacen("$fetch($ctx, 3, $layout)", "$fetch($ctx, 0, $layout)", 1);
     assert!(
-        !contract(&format!("{}{}", &SOURCE[..start], tail)),
+        !contract(&format!("{}{}", &source[..start], tail)),
         "an index-0 fetch must fail the contract"
     );
 }
@@ -633,7 +633,7 @@ bump_produced(PRODUCED_EVENTS);
 /// `descriptor` local.
 #[test]
 fn length_end_stamps_the_cookie_derived_function_on_the_modeled_path() {
-    const SOURCE: &str = include_str!("../../crates/ebpf/src/main.rs");
+    let source = split_sources::read("crates/ebpf/src/main.rs");
     fn return_body(source: &str) -> Option<&str> {
         source
             .split_once("fn object_return<const JOURNAL: bool, Record: ReturnPayload>(")
@@ -649,19 +649,19 @@ fn length_end_stamps_the_cookie_derived_function_on_the_modeled_path() {
             && text.contains("base.event.target_function).write(descriptor - 1)")
     }
     assert!(
-        contract(SOURCE),
+        contract(source),
         "object_return must derive the descriptor from the cookie and stamp the cookie-derived function on the 648 path"
     );
-    let start = SOURCE
+    let start = source
         .find("fn object_return<const JOURNAL: bool, Record: ReturnPayload>(")
         .unwrap();
     for marker in [
         "let descriptor = cookie_descriptor(cookie_of(ctx));",
         "base.event.target_function).write(descriptor - 1)",
     ] {
-        let tail = SOURCE[start..].replacen(marker, "REMOVED", 1);
+        let tail = source[start..].replacen(marker, "REMOVED", 1);
         assert!(
-            !contract(&format!("{}{}", &SOURCE[..start], tail)),
+            !contract(&format!("{}{}", &source[..start], tail)),
             "removed {marker}"
         );
     }
@@ -676,7 +676,7 @@ fn length_end_stamps_the_cookie_derived_function_on_the_modeled_path() {
 /// descriptor wrong and must reduce the exact count.
 #[test]
 fn object_return_ordinary_derives_the_descriptor_from_the_cookie_twice() {
-    const SOURCE: &str = include_str!("../../crates/ebpf/src/main.rs");
+    let source = split_sources::read("crates/ebpf/src/main.rs");
     const SIGNATURE: &str = "fn object_return_ordinary(";
     const DERIVATION: &str = "let descriptor = cookie_descriptor(cookie_of(ctx));";
     fn return_body(source: &str) -> Option<&str> {
@@ -685,7 +685,7 @@ fn object_return_ordinary_derives_the_descriptor_from_the_cookie_twice() {
             .map(|(_, tail)| tail)
             .and_then(|tail| tail.split_once("\n}\n").map(|(text, _)| text))
     }
-    let Some(text) = return_body(SOURCE) else {
+    let Some(text) = return_body(source) else {
         panic!("object_return_ordinary must exist");
     };
     assert_eq!(
@@ -693,9 +693,9 @@ fn object_return_ordinary_derives_the_descriptor_from_the_cookie_twice() {
         2,
         "both object_return_ordinary descriptor uses must decode the cookie exactly"
     );
-    let body_start = SOURCE.find(SIGNATURE).unwrap() + SIGNATURE.len();
+    let body_start = source.find(SIGNATURE).unwrap() + SIGNATURE.len();
     let at = body_start + text.find(DERIVATION).unwrap();
-    let mut mutant = SOURCE.to_string();
+    let mut mutant = source.to_string();
     mutant.replace_range(at..at + DERIVATION.len(), "REMOVED");
     assert_eq!(
         return_body(&mutant).unwrap().matches(DERIVATION).count(),

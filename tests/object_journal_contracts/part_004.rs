@@ -30,13 +30,13 @@ fn object_journal_every_reason_has_an_emitter_or_a_reservation() {
         "the finite reason set is exactly 1..=9"
     );
     let read = |path: &str| std::fs::read_to_string(path).unwrap_or_else(|_| panic!("read {path}"));
-    let main_rs = read("crates/ebpf/src/main.rs");
+    let main_rs = split_sources::read("crates/ebpf/src/main.rs");
     let roots_rs = read("crates/ebpf/src/journal_roots.rs");
     let owner_c = read("crates/ebpf/native/task_owner.c");
     let owner_h = read("crates/ebpf/native/task_owner.h");
     let journal_c = read("crates/ebpf/native/object_journal.c");
     let fixture_c = read("tests/fixtures/object-journal/journal_owner_tests.c");
-    let common = read("crates/ebpf-common/src/object_journal.rs");
+    let common = split_sources::read("crates/ebpf-common/src/object_journal.rs");
     for (define, expected) in [
         (
             "#define P11_OWNER_START_REASON_COLLISION",
@@ -346,7 +346,7 @@ fn object_journal_every_reason_has_an_emitter_or_a_reservation() {
     );
     assert!(
         !executable_sites(
-            &main_rs,
+            main_rs,
             "JOURNAL_REASON_INSERT_FAILED",
             &["start_remove_for::<JOURNAL>("]
         )
@@ -355,7 +355,7 @@ fn object_journal_every_reason_has_an_emitter_or_a_reservation() {
     );
     assert!(
         !executable_sites(
-            &main_rs,
+            main_rs,
             "JOURNAL_REASON_SCOPE_LOST",
             &["start_remove_rc_for::<JOURNAL>("]
         )
@@ -364,7 +364,7 @@ fn object_journal_every_reason_has_an_emitter_or_a_reservation() {
     );
     assert!(
         !executable_sites(
-            &main_rs,
+            main_rs,
             "JOURNAL_REASON_ABI_REFUSED",
             &[
                 "start_remove_for::<JOURNAL>(",
@@ -376,7 +376,7 @@ fn object_journal_every_reason_has_an_emitter_or_a_reservation() {
     );
     assert!(
         !executable_sites(
-            &main_rs,
+            main_rs,
             "JOURNAL_REASON_IDENTITY_REFUSED",
             &["start_remove_for::<JOURNAL>("]
         )
@@ -403,7 +403,7 @@ fn object_journal_every_reason_has_an_emitter_or_a_reservation() {
     );
     assert!(
         !executable_sites(
-            &main_rs,
+            main_rs,
             "JOURNAL_REASON_SYNC_RETURN_RESULT_LOST",
             &["start_remove_for::<JOURNAL>("]
         )

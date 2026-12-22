@@ -301,7 +301,7 @@ fn deferred_arms_count_on_the_attribution_ledger() {
     for pair in [&pins, &denied] {
         assert!(
             lines.iter().any(|line| line.contains(pair.reason.as_str())
-                && line.contains("loader_arm_outcome.rs:")
+                && line.contains("loader_arm/outcome.rs:")
                 && line.contains(" x")),
             "the ledger counts {:?} with its site: {lines:#?}",
             pair.reason
@@ -316,11 +316,11 @@ fn deferred_arms_count_on_the_attribution_ledger() {
         lines
             .iter()
             .find(|line| {
-                line.contains(pair.reason.as_str()) && line.contains("loader_arm_outcome.rs:")
+                line.contains(pair.reason.as_str()) && line.contains("loader_arm/outcome.rs:")
             })
             .and_then(|line| {
                 line.split(", ")
-                    .find(|segment| segment.contains("loader_arm_outcome.rs:"))
+                    .find(|segment| segment.contains("loader_arm/outcome.rs:"))
                     .and_then(|segment| {
                         segment
                             .split(" :: ")

@@ -168,7 +168,7 @@ fn teardown_spawn_until_window_hit(id: ProcessViewId) -> (TeardownChild, u32, Pr
         // as a miss and retry rather than failing.
         let pidfd_unready = view.original_exited() == Ok(false);
         let kill_succeeds = !crate::process::process_proven_exited(pid);
-        let census_unproven = !crate::process::whole_group_proven_exited(&view);
+        let census_unproven = !crate::process::whole_group_proven_exited(&view, None);
         let still_window = crate::process::leader_exiting_not_zombie(&view);
         let fresh = killed_at.elapsed() < std::time::Duration::from_millis(50);
         if pidfd_unready && kill_succeeds && census_unproven && still_window && fresh {
@@ -230,7 +230,7 @@ fn teardown_large_child_scan_during_exit_holds_refusals_until_proven() {
             "kill still succeeds during teardown"
         );
         assert!(
-            !crate::process::whole_group_proven_exited(&view),
+            !crate::process::whole_group_proven_exited(&view, None),
             "the census is unproven before the zombie (control)"
         );
         // The exact refusal a real scan files when its initial maps read races
@@ -286,7 +286,7 @@ fn teardown_large_child_scan_during_exit_holds_refusals_until_proven() {
         }
         teardown_wait_zombie(pid);
         assert!(
-            crate::process::whole_group_proven_exited(&view) || view.original_exited() == Ok(true),
+            crate::process::whole_group_proven_exited(&view, None) || view.original_exited() == Ok(true),
             "the zombie proves the exit by the verdict"
         );
         holder.child.inner_mut().wait().unwrap();
@@ -602,7 +602,7 @@ fn teardown_deferral_keeps_zombie_leader_with_live_member_loud() {
         "the pin proves the group alive"
     );
     assert!(
-        !crate::process::whole_group_proven_exited(&view),
+        !crate::process::whole_group_proven_exited(&view, None),
         "a live member keeps the group unproven"
     );
     let refusal = Skipped {
@@ -782,7 +782,7 @@ fn teardown_shared_budget_caps_total_wait_and_keeps_later_loud() {
     let (mut holder2, pid2, counters2, second_elapsed) = 'second: {
         for _ in 1..=3 {
             let (mut holder, pid, view) = teardown_spawn_until_window_hit(ProcessViewId(9104));
-            if !crate::process::leader_exiting_not_zombie(&view) || view.final_exit_in_progress() {
+            if !crate::process::leader_exiting_not_zombie(&view) || view.final_exit_in_progress(None) {
                 teardown_wait_zombie(pid);
                 holder.child.inner_mut().wait().unwrap();
                 continue;

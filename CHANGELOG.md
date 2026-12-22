@@ -18,6 +18,9 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- On a busy machine a process that ends during a look-up is
+  recognised as ending when p11scope itself loses the CPU: the proof
+  counts its own CPU time and no longer only the time that passes.
 - Functions of a library that loaded while p11scope was closing its
   search for new code are hooked again once the search reopens, and
   each one that is never hooked again is reported as a coverage gap

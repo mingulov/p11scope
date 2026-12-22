@@ -198,14 +198,14 @@ pub(crate) fn process_proven_exited(pid: u32) -> bool {
 /// re-read alone: a zombie-leader group shows empty TGID maps while
 /// alive, and a leader running `exit_mm` empties its TGID maps while
 /// members keep the mm — either would drop gaps for a live group.
-pub(crate) fn whole_group_proven_exited(view: &ProcessView) -> bool {
+pub(crate) fn whole_group_proven_exited(view: &ProcessView, until_ns: Option<u64>) -> bool {
     // Pidfd authority only: without it a mismatch is pid reuse.
     if view.retained_pin().pidfd().is_ok() && view.original_exited() == Ok(true) {
         return true;
     }
     // Leader and every member past user mode. Pidfd only inside: a
     // fallback pin never qualifies, and an exhausted budget is false.
-    if view.final_exit_in_progress() {
+    if view.final_exit_in_progress(until_ns) {
         return true;
     }
     process_proven_exited(view.pid())

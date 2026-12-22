@@ -20,6 +20,83 @@ pub(crate) enum LeaderExitObservation {
 pub(crate) struct LeaderExitReadBudget {
     remaining: u32,
     deadline: Instant,
+    /// The thread CPU time at which the work ends, when that is the limit.
+    cpu_deadline: Option<Duration>,
+    /// The caller's own deadline (`CLOCK_MONOTONIC` ns), for a further proof.
+    until_ns: Option<u64>,
+    clock: Clock,
+}
+
+/// The work of one final-exit proof, in CPU time of the calling thread: a
+/// busy machine takes the CPU away for longer than the proof needs.
+const FINAL_EXIT_CPU: Duration = Duration::from_millis(20);
+/// The wall time every proof has, however late it starts.
+const FINAL_EXIT_WALL: Duration = Duration::from_millis(20);
+/// The end of a proof whose reads block, which costs no CPU time.
+const FINAL_EXIT_BACKSTOP: Duration = Duration::from_millis(250);
+
+/// Many final-exit proofs in a row without a deadline of their own. Each
+/// has [`FINAL_EXIT_WALL`]; the time beyond it is shared, so blocked reads
+/// cannot add up to a stall.
+pub(crate) struct FinalExitSeries {
+    extra: Duration,
+    clock: Clock,
+}
+
+impl FinalExitSeries {
+    pub(crate) fn new() -> Self {
+        Self::with_clock(Clock::Os)
+    }
+
+    fn with_clock(clock: Clock) -> Self {
+        Self {
+            extra: FINAL_EXIT_BACKSTOP - FINAL_EXIT_WALL,
+            clock,
+        }
+    }
+
+    /// Run one proof, which is told how much wall time it has.
+    pub(crate) fn prove(&mut self, proof: impl FnOnce(Duration) -> bool) -> bool {
+        let start = self.clock.wall();
+        let proven = proof(FINAL_EXIT_WALL + self.extra);
+        let over = (self.clock.wall() - start).saturating_sub(FINAL_EXIT_WALL);
+        self.extra = self.extra.saturating_sub(over);
+        proven
+    }
+}
+
+/// The wall clock and this thread's CPU clock.
+enum Clock {
+    Os,
+    #[cfg(test)]
+    Scripted(std::rc::Rc<std::cell::Cell<(Instant, Duration)>>),
+}
+
+impl Clock {
+    fn wall(&self) -> Instant {
+        match self {
+            Self::Os => Instant::now(),
+            #[cfg(test)]
+            Self::Scripted(at) => at.get().0,
+        }
+    }
+
+    fn thread_cpu(&self) -> Option<Duration> {
+        match self {
+            Self::Os => {
+                let mut at = libc::timespec {
+                    tv_sec: 0,
+                    tv_nsec: 0,
+                };
+                // SAFETY: an owned, writable timespec.
+                let read =
+                    unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut at) } == 0;
+                read.then(|| Duration::new(at.tv_sec as u64, at.tv_nsec as u32))
+            }
+            #[cfg(test)]
+            Self::Scripted(at) => Some(at.get().1),
+        }
+    }
 }
 
 impl LeaderExitReadBudget {
@@ -28,20 +105,52 @@ impl LeaderExitReadBudget {
     }
 
     /// One final-exit proof after a failed per-process operation: rare
-    /// (failures only), so it may walk a few hundred task entries.
-    pub(crate) fn for_final_exit_proof() -> Self {
-        Self::new(1024, Instant::now() + Duration::from_millis(20))
+    /// (failures only), so it may walk a few hundred task entries. `until_ns`
+    /// is the caller's own deadline (`CLOCK_MONOTONIC`): the proof ends there
+    /// when that comes before the backstop, but a late one still has
+    /// [`FINAL_EXIT_WALL`].
+    pub(crate) fn for_final_exit_proof(until_ns: Option<u64>) -> Self {
+        let left = until_ns.map_or(FINAL_EXIT_BACKSTOP, |until| {
+            let now = crate::attach::monotonic_ns().unwrap_or(u64::MAX);
+            Duration::from_nanos(until.saturating_sub(now))
+        });
+        Self::final_exit_proof_with(Clock::Os, left, until_ns)
+    }
+
+    fn final_exit_proof_with(clock: Clock, left: Duration, until_ns: Option<u64>) -> Self {
+        Self {
+            remaining: 1024,
+            deadline: clock.wall() + left.clamp(FINAL_EXIT_WALL, FINAL_EXIT_BACKSTOP),
+            // An unreadable clock leaves no work.
+            cpu_deadline: Some(
+                clock
+                    .thread_cpu()
+                    .map_or(Duration::ZERO, |at| at + FINAL_EXIT_CPU),
+            ),
+            until_ns,
+            clock,
+        }
+    }
+
+    pub(crate) fn until_ns(&self) -> Option<u64> {
+        self.until_ns
     }
 
     fn new(remaining: u32, deadline: Instant) -> Self {
         Self {
             remaining,
             deadline,
+            cpu_deadline: None,
+            until_ns: None,
+            clock: Clock::Os,
         }
     }
 
     pub(crate) fn spend(&mut self, units: u32) -> bool {
-        if Instant::now() >= self.deadline || units > self.remaining {
+        let cpu_spent = self
+            .cpu_deadline
+            .is_some_and(|end| self.clock.thread_cpu().is_none_or(|at| at >= end));
+        if cpu_spent || self.clock.wall() >= self.deadline || units > self.remaining {
             return false;
         }
         self.remaining -= units;

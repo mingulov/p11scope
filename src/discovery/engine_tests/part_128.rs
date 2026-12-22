@@ -689,7 +689,7 @@ fn mid_scan_exit_race_with_fallback_pinned_zombie_leader_stays_loud() {
     );
     assert_eq!(
         view.retained_pin()
-            .leader_exit_observation(&mut LeaderExitReadBudget::for_final_exit_proof()),
+            .leader_exit_observation(&mut LeaderExitReadBudget::for_final_exit_proof(None)),
         LeaderExitObservation::Unresolved,
         "a fallback pin never resolves the member walk"
     );
@@ -699,7 +699,7 @@ fn mid_scan_exit_race_with_fallback_pinned_zombie_leader_stays_loud() {
         "the zombie still matches its retained start time"
     );
     assert!(
-        !mid_scan_exit_proven(&view),
+        !mid_scan_exit_proven(&view, None),
         "no positive proof fires on a live group"
     );
     let counters = scan_view_with_outcome_skips(&view, mid_scan_exit_race_skips(), || {}, true);
@@ -755,7 +755,7 @@ fn mid_scan_exit_race_with_pidfd_pinned_zombie_leader_stays_loud() {
     );
     assert_eq!(
         view.retained_pin()
-            .leader_exit_observation(&mut LeaderExitReadBudget::for_final_exit_proof()),
+            .leader_exit_observation(&mut LeaderExitReadBudget::for_final_exit_proof(None)),
         LeaderExitObservation::LiveNonleader,
         "the member walk proves the group alive"
     );
@@ -765,7 +765,7 @@ fn mid_scan_exit_race_with_pidfd_pinned_zombie_leader_stays_loud() {
         "the pidfd generation still runs"
     );
     assert!(
-        !view.final_exit_in_progress(),
+        !view.final_exit_in_progress(None),
         "a live member fails the final-exit walk"
     );
     assert!(
@@ -773,7 +773,7 @@ fn mid_scan_exit_race_with_pidfd_pinned_zombie_leader_stays_loud() {
         "a zombie leader answers kill"
     );
     assert!(
-        !mid_scan_exit_proven(&view),
+        !mid_scan_exit_proven(&view, None),
         "no positive proof fires on a live group"
     );
     let counters = scan_view_with_outcome_skips(&view, mid_scan_exit_race_skips(), || {}, true);

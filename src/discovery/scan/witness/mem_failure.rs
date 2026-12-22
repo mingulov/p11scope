@@ -103,17 +103,18 @@ pub(in crate::discovery::scan) fn mem_open_exited_for_view(
     view: &ProcessView,
     pid: u32,
     error: &std::io::Error,
+    until_ns: Option<u64>,
 ) -> bool {
     if error.raw_os_error() == Some(libc::ESRCH) {
-        return crate::process::whole_group_proven_exited(view);
+        return crate::process::whole_group_proven_exited(view, until_ns);
     }
     if error.raw_os_error() == Some(libc::ENOENT) {
-        return crate::process::whole_group_proven_exited(view);
+        return crate::process::whole_group_proven_exited(view, until_ns);
     }
     if error.raw_os_error().is_none() {
         return cold_exit_churn_message(&error.to_string()) && mem_open_exited(pid, error);
     }
-    crate::process::whole_group_proven_exited(view)
+    crate::process::whole_group_proven_exited(view, until_ns)
 }
 
 /// The scan-level exited outcome: the engine proves the end through the

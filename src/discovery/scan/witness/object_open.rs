@@ -49,11 +49,14 @@ pub(in crate::discovery::scan) fn target_maps_now_empty(pid: u32) -> bool {
 /// Whether a zero-length mapping read names the exit exactly, against
 /// the live maps re-read and a fresh exit-proof budget. A proven exit
 /// names without touching the maps at all.
-pub(in crate::discovery::scan) fn zero_read_names_exit(view: &ProcessView) -> bool {
+pub(in crate::discovery::scan) fn zero_read_names_exit(
+    view: &ProcessView,
+    until_ns: Option<u64>,
+) -> bool {
     zero_read_names_exit_with(
         view,
         || target_maps_now_empty(view.pid()),
-        &mut LeaderExitReadBudget::for_final_exit_proof(),
+        &mut LeaderExitReadBudget::for_final_exit_proof(until_ns),
     )
 }
 
@@ -81,7 +84,7 @@ pub(in crate::discovery::scan) fn zero_read_names_exit_with(
     maps_now_empty: impl FnOnce() -> bool,
     work: &mut LeaderExitReadBudget,
 ) -> bool {
-    if crate::process::whole_group_proven_exited(view) {
+    if crate::process::whole_group_proven_exited(view, work.until_ns()) {
         return true;
     }
     // The second walk runs only for a zero-byte read against empty maps

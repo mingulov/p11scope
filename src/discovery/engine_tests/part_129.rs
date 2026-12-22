@@ -28,7 +28,7 @@ fn mid_scan_exit_race_with_live_leader_and_member_stays_loud() {
     );
     assert_eq!(
         view.retained_pin()
-            .leader_exit_observation(&mut LeaderExitReadBudget::for_final_exit_proof()),
+            .leader_exit_observation(&mut LeaderExitReadBudget::for_final_exit_proof(None)),
         LeaderExitObservation::Unresolved,
         "a non-zombie leader never resolves the member walk"
     );
@@ -38,7 +38,7 @@ fn mid_scan_exit_race_with_live_leader_and_member_stays_loud() {
         "the live group proves nothing exited"
     );
     assert!(
-        !view.final_exit_in_progress(),
+        !view.final_exit_in_progress(None),
         "a running leader fails the final-exit walk"
     );
     assert!(
@@ -46,7 +46,7 @@ fn mid_scan_exit_race_with_live_leader_and_member_stays_loud() {
         "a live group answers kill"
     );
     assert!(
-        !mid_scan_exit_proven(&view),
+        !mid_scan_exit_proven(&view, None),
         "no positive proof fires on a live group"
     );
     let counters = scan_view_with_outcome_skips(&view, mid_scan_exit_race_skips(), || {}, true);
@@ -102,7 +102,7 @@ fn mid_scan_exit_proof_exhausted_budget_proves_nothing() {
         "the reaped group is gone by its pidfd"
     );
     assert!(
-        view.final_exit_in_progress_within(&mut LeaderExitReadBudget::for_final_exit_proof()),
+        view.final_exit_in_progress_within(&mut LeaderExitReadBudget::for_final_exit_proof(None)),
         "a fresh budget proves the reaped exit (control)"
     );
     assert!(
@@ -119,7 +119,7 @@ fn mid_scan_exit_proof_exhausted_budget_proves_nothing() {
         "an exhausted budget reads unproven on a live group"
     );
     assert!(
-        !mid_scan_exit_proven(&live_view),
+        !mid_scan_exit_proven(&live_view, None),
         "no positive proof fires on a live group"
     );
     live.close();
@@ -166,7 +166,7 @@ fn mid_scan_exit_race_with_unreaped_exit_goes_silent_but_counted() {
         "pidfd: a zombie with no live members is a gone group"
     );
     assert!(
-        view.final_exit_in_progress(),
+        view.final_exit_in_progress(None),
         "leader and sole member past user mode prove the final exit"
     );
     for reason in mid_scan_exit_race_reasons() {

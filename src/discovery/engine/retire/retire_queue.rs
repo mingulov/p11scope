@@ -133,7 +133,9 @@ impl Engine {
         pending_views: &mut PendingViewRetirements,
     ) {
         // One final-exit read budget for the whole batch.
-        let mut work = crate::process::leader_exit::LeaderExitReadBudget::for_final_exit_proof();
+        let mut work = crate::process::leader_exit::LeaderExitReadBudget::for_final_exit_proof(
+            self.frame.deadline(),
+        );
         for view in retirement_views {
             let cause = if stale.contains(view) {
                 RetirementCause::GenerationLost
@@ -179,7 +181,9 @@ impl Engine {
             view,
             cause,
             pending_views,
-            &mut crate::process::leader_exit::LeaderExitReadBudget::for_final_exit_proof(),
+            &mut crate::process::leader_exit::LeaderExitReadBudget::for_final_exit_proof(
+                self.frame.deadline(),
+            ),
         );
     }
 
@@ -336,7 +340,9 @@ impl Engine {
     pub(in crate::discovery::engine) fn original_ending(&self, view: ProcessViewId) -> bool {
         self.original_ending_within(
             view,
-            &mut crate::process::leader_exit::LeaderExitReadBudget::for_final_exit_proof(),
+            &mut crate::process::leader_exit::LeaderExitReadBudget::for_final_exit_proof(
+                self.frame.deadline(),
+            ),
         )
     }
 
@@ -383,7 +389,9 @@ impl Engine {
         self.postpones_only_ending_cleanup_within(
             no_new_views,
             no_refreshed_views,
-            &mut crate::process::leader_exit::LeaderExitReadBudget::for_final_exit_proof(),
+            &mut crate::process::leader_exit::LeaderExitReadBudget::for_final_exit_proof(
+                self.frame.deadline(),
+            ),
         )
     }
 

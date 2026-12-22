@@ -715,7 +715,7 @@ fn zero_byte_snapshot_of_an_exiting_leader_with_a_live_member_keeps_the_read_wor
         !zero_read_names_exit_with(
             &view,
             || true,
-            &mut LeaderExitReadBudget::for_final_exit_proof()
+            &mut LeaderExitReadBudget::for_final_exit_proof(None)
         ),
         "an exiting leader with a live member keeps the read wording"
     );
@@ -787,7 +787,7 @@ fn zero_byte_snapshot_of_a_pidfd_pinned_reaped_process_names_the_exit() {
         Ok(true),
         "fixture precondition: the pin proves the original exited"
     );
-    assert!(zero_read_names_exit(&view), "a proven reap names the exit");
+    assert!(zero_read_names_exit(&view, None), "a proven reap names the exit");
 }
 
 /// Equivalence: a reaped pid under a fallback pin names the exit
@@ -816,7 +816,7 @@ fn zero_byte_snapshot_of_a_fallback_pinned_reaped_process_names_the_exit() {
         Ok(true),
         "fixture precondition: the pin reads the reap as exited"
     );
-    assert!(zero_read_names_exit(&view), "a proven reap names the exit");
+    assert!(zero_read_names_exit(&view, None), "a proven reap names the exit");
 }
 
 /// Tier-3 review I2: pid reuse (a start-time mismatch) is NOT an
@@ -837,7 +837,7 @@ fn zero_byte_snapshot_of_a_reused_pid_keeps_the_read_wording() {
         "the current occupant is live"
     );
     assert!(
-        !zero_read_names_exit(&view),
+        !zero_read_names_exit(&view, None),
         "a reused pid never names an exit"
     );
 }

@@ -24,7 +24,7 @@ fn teardown_pre_latched_stop_skips_wait_and_stays_loud() {
     // The helper selected this attempt on the window shape; re-assert it
     // here so the test fails, not the helper, if the shape regresses.
     assert!(
-        crate::process::leader_exiting_not_zombie(&view) && !view.final_exit_in_progress(),
+        crate::process::leader_exiting_not_zombie(&view) && !view.final_exit_in_progress(None),
         "the scan starts in the teardown window"
     );
     let mut counters = DiscoveryCounters::default();

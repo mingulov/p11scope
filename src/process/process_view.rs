@@ -397,9 +397,10 @@ impl ProcessView {
 
     /// Whether this view's original thread group has exited or can never
     /// run user code again (see `PidPin::final_exit_in_progress`).
-    pub(crate) fn final_exit_in_progress(&self) -> bool {
+    /// `until_ns` is the caller's own deadline.
+    pub(crate) fn final_exit_in_progress(&self, until_ns: Option<u64>) -> bool {
         self.final_exit_in_progress_within(
-            &mut leader_exit::LeaderExitReadBudget::for_final_exit_proof(),
+            &mut leader_exit::LeaderExitReadBudget::for_final_exit_proof(until_ns),
         )
     }
 

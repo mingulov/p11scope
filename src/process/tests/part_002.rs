@@ -295,13 +295,13 @@
         use crate::process::cold_view_tests::ColdLeaderSubject;
         let live = std::process::id();
         let pidfd_live = ProcessView::open(ProcessViewId(90), live).unwrap();
-        assert!(!whole_group_proven_exited(&pidfd_live));
+        assert!(!whole_group_proven_exited(&pidfd_live, None));
         let fallback_live =
             start_time_pinned_process_view_for_test(ProcessViewId(91), live).unwrap();
-        assert!(!whole_group_proven_exited(&fallback_live));
+        assert!(!whole_group_proven_exited(&fallback_live, None));
         let reused = reused_process_view_for_test(ProcessViewId(92), live).unwrap();
         assert!(
-            !whole_group_proven_exited(&reused),
+            !whole_group_proven_exited(&reused, None),
             "pid reuse is not an exit"
         );
 
@@ -311,13 +311,13 @@
         assert!(process_is_zombie(zombie));
         let pidfd_zombie = ProcessView::open(ProcessViewId(93), zombie).unwrap();
         assert!(
-            !whole_group_proven_exited(&pidfd_zombie),
+            !whole_group_proven_exited(&pidfd_zombie, None),
             "a live member keeps the group unproven"
         );
         let fallback_zombie =
             start_time_pinned_process_view_for_test(ProcessViewId(94), zombie).unwrap();
         assert!(
-            !whole_group_proven_exited(&fallback_zombie),
+            !whole_group_proven_exited(&fallback_zombie, None),
             "a fallback pin cannot prove past a zombie leader"
         );
         group.call_three();
@@ -338,7 +338,7 @@
             child.wait().unwrap();
             assert!(process_proven_exited(pid), "the pid names no process");
             assert!(
-                whole_group_proven_exited(&view),
+                whole_group_proven_exited(&view, None),
                 "a reaped pid proves the end (fallback: {weak})"
             );
         }

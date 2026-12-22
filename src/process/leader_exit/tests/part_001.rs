@@ -339,6 +339,102 @@
             );
         }
     }
+    type ScriptedClock = std::rc::Rc<std::cell::Cell<(Instant, Duration)>>;
+
+    /// A dying group whose every leader read takes `wall` and `cpu`.
+    struct SlowFinalExit {
+        group: ScriptedFinalExit,
+        clock: ScriptedClock,
+        wall: Duration,
+        cpu: Duration,
+    }
+    impl FinalExitIo for SlowFinalExit {
+        type Tasks = std::vec::IntoIter<Result<u32, ()>>;
+        type Member = u32;
+        fn group_exited(&mut self) -> Result<bool, ()> {
+            self.group.group_exited()
+        }
+        fn leader(&mut self) -> Result<ExitingTask, ()> {
+            let (wall, cpu) = self.clock.get();
+            self.clock.set((wall + self.wall, cpu + self.cpu));
+            self.group.leader()
+        }
+        fn tasks(&mut self) -> Result<Self::Tasks, ()> {
+            self.group.tasks()
+        }
+        fn open_member(&mut self, tid: u32) -> Result<Option<Self::Member>, ()> {
+            self.group.open_member(tid)
+        }
+        fn member(&mut self, member: &Self::Member) -> Result<ExitingTask, ()> {
+            self.group.member(member)
+        }
+        fn task_tgid(&mut self, member: &Self::Member) -> Result<u32, ()> {
+            self.group.task_tgid(member)
+        }
+    }
+    fn scripted_clock() -> ScriptedClock {
+        ScriptedClock::new(std::cell::Cell::new((
+            Instant::now(),
+            Duration::from_millis(5),
+        )))
+    }
+    /// The verdict when a leader read takes `wall_ms` and `cpu_ms`, for a
+    /// caller whose own deadline is `left_ms` away.
+    fn slow_final_exit(wall_ms: u64, cpu_ms: u64, left_ms: u64) -> bool {
+        slow_final_exit_at(&scripted_clock(), wall_ms, cpu_ms, Duration::from_millis(left_ms))
+    }
+    fn slow_final_exit_at(clock: &ScriptedClock, wall_ms: u64, cpu_ms: u64, left: Duration) -> bool {
+        let mut work = LeaderExitReadBudget::final_exit_proof_with(
+            Clock::Scripted(clock.clone()),
+            left,
+            None,
+        );
+        final_exit_with(
+            &mut SlowFinalExit {
+                group: dying_group(),
+                clock: clock.clone(),
+                wall: Duration::from_millis(wall_ms),
+                cpu: Duration::from_millis(cpu_ms),
+            },
+            7,
+            500,
+            &mut work,
+        )
+    }
+    #[test]
+    fn a_lost_cpu_does_not_end_the_proof_but_work_and_blocked_reads_do() {
+        const NO_DEADLINE: u64 = 60_000;
+        assert!(slow_final_exit(0, 0, NO_DEADLINE));
+        assert!(slow_final_exit(100, 0, NO_DEADLINE), "the CPU was away");
+        assert!(!slow_final_exit(20, 20, NO_DEADLINE), "20 ms of work");
+        assert!(!slow_final_exit(250, 0, NO_DEADLINE), "a blocked read");
+        assert!(!slow_final_exit(100, 0, 100), "the caller's deadline");
+    }
+    #[test]
+    fn a_proof_past_its_callers_deadline_still_has_its_own_time() {
+        assert!(slow_final_exit(9, 0, 0), "18 ms after the deadline");
+        assert!(!slow_final_exit(20, 0, 0));
+    }
+    #[test]
+    fn a_slow_record_spends_only_the_shared_time_of_a_series() {
+        let clock = scripted_clock();
+        let mut series = FinalExitSeries::with_clock(Clock::Scripted(clock.clone()));
+        let mut prove =
+            |wall_ms| series.prove(|left| slow_final_exit_at(&clock, wall_ms, 0, left));
+        assert!(prove(100), "the first lost the CPU and is proven");
+        assert!(!prove(250), "a blocked read spends the rest");
+        for _ in 0..5 {
+            assert!(prove(9), "a later record keeps its own 20 ms");
+        }
+        assert!(!prove(20), "and has no more than that");
+    }
+    #[test]
+    fn a_final_exit_proof_keeps_its_unit_limit() {
+        let mut work = LeaderExitReadBudget::for_final_exit_proof(None);
+        assert!(!work.spend(1025));
+        assert!(work.spend(1024));
+        assert!(!work.spend(1));
+    }
     #[test]
     fn pending_sigkill_alone_and_late_threads_never_prove_final_exit() {
         // A task that only has a fatal signal pending is still in user

@@ -42,7 +42,7 @@ impl Engine {
         &mut self,
         owner: &ProcessView,
     ) {
-        let proven = process::whole_group_proven_exited(owner);
+        let proven = process::whole_group_proven_exited(owner, self.frame.deadline());
         self.budget.exit_rescans_mut().settle_retired(
             owner.id(),
             owner.pid(),
@@ -58,6 +58,7 @@ impl Engine {
     /// retained start time. Unproven, the latch stays.
     pub(crate) fn finalize_exit_rescans(&mut self, tallies: Vec<crate::history::ExitCallTally>) {
         let views = self.view_table.views();
+        let mut series = process::leader_exit::FinalExitSeries::new();
         self.budget.exit_rescans_mut().settle_unretired(|record| {
             // The record's own view only: an unreleased id of the same
             // pid and start time (a released id may name another process).
@@ -67,7 +68,11 @@ impl Engine {
                     && view.pid() == record.pid
                     && view.start_time() == record.start_time
             }) {
-                Some(view) => process::whole_group_proven_exited(view),
+                Some(view) => series.prove(|left| {
+                    let until_ns = crate::attach::monotonic_ns()
+                        .map(|now| now.saturating_add(left.as_nanos() as u64));
+                    process::whole_group_proven_exited(view, until_ns)
+                }),
                 None => record.start_time.is_some_and(|start_time| {
                     process::pid_generation_ended(record.pid, start_time)
                 }),

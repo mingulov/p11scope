@@ -398,7 +398,7 @@ impl ExitRescanLedger {
 
     /// Capture end: decides every record still pending with one final
     /// exit proof (`prove`); unproven, it keeps the capture-wide latch.
-    pub(crate) fn settle_unretired(&mut self, prove: impl Fn(&ExitRescan) -> bool) {
+    pub(crate) fn settle_unretired(&mut self, mut prove: impl FnMut(&ExitRescan) -> bool) {
         for record in &mut self.records {
             if record.proof == ExitProof::Pending {
                 record.proof = if prove(record) {

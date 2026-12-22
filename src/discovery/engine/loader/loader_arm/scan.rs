@@ -112,8 +112,11 @@ pub(in crate::discovery::engine) fn skip_is_mid_scan_exit_refusal(skip: &Skipped
 /// an unprovable pin all read false and stay loud. Empty `/proc` maps
 /// never prove an exit here: a zombie leader shows empty maps while its
 /// members are alive.
-pub(in crate::discovery::engine) fn mid_scan_exit_proven(view: &ProcessView) -> bool {
-    process::whole_group_proven_exited(view)
+pub(in crate::discovery::engine) fn mid_scan_exit_proven(
+    view: &ProcessView,
+    until_ns: Option<u64>,
+) -> bool {
+    process::whole_group_proven_exited(view, until_ns)
 }
 /// A teardown in flight: the leader is `PF_EXITING`-not-zombie, so the
 /// census is unproven now but will prove once the page teardown lands.
@@ -141,7 +144,7 @@ pub(in crate::discovery::engine) fn teardown_wait_and_reprove(
     // the proof once unproven — loud as before.
     let allowed = teardown.remaining();
     if allowed.is_zero() {
-        return process::whole_group_proven_exited(view);
+        return process::whole_group_proven_exited(view, budget.effective_deadline_ns());
     }
     // A stop already set, or a budget already stopped, before the wait:
     // skip it (the excuse will be false anyway, so the wait would only
@@ -149,7 +152,7 @@ pub(in crate::discovery::engine) fn teardown_wait_and_reprove(
     if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
         || budget.stopped_reason().is_some()
     {
-        return process::whole_group_proven_exited(view);
+        return process::whole_group_proven_exited(view, budget.effective_deadline_ns());
     }
     let start = Instant::now();
     let deadline = start + allowed;
@@ -199,7 +202,7 @@ pub(in crate::discovery::engine) fn teardown_wait_and_reprove(
         }
     }
     teardown.consume(start.elapsed());
-    process::whole_group_proven_exited(view)
+    process::whole_group_proven_exited(view, budget.effective_deadline_ns())
 }
 /// One scan plus its pins plus its shape proof: the modules, the pins,
 /// the completeness verdict, the negative examined-file evidence, and

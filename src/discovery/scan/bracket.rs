@@ -186,7 +186,7 @@ pub(super) fn scan_view_examined_mode(
         // fail a never-mapped cell, while a live group's refusal stays
         // loud (the pin proves the group, never just its leader).
         if let Err(error) = &mem
-            && mem_open_exited_for_view(view, pid, error)
+            && mem_open_exited_for_view(view, pid, error, budget.effective_deadline_ns())
         {
             return Err(exited_before_discovery(pid));
         }
@@ -1235,7 +1235,7 @@ pub(super) fn scan_view_examined_mode(
                 Some(reason)
                     if !exhausted
                         && reason.contains(ZERO_READ_CAUSE)
-                        && zero_read_names_exit(view) =>
+                        && zero_read_names_exit(view, budget.effective_deadline_ns()) =>
                 {
                     Some(reason.replace(ZERO_READ_CAUSE, ZERO_READ_EXIT_CAUSE))
                 }

@@ -245,7 +245,7 @@ fn mem_enoent_after_reap_takes_the_exited_path() {
         "fixture precondition: the pin proves the original exited"
     );
     assert!(
-        mem_open_exited_for_view(&view, pid, &std::io::Error::from_raw_os_error(libc::ENOENT)),
+        mem_open_exited_for_view(&view, pid, &std::io::Error::from_raw_os_error(libc::ENOENT), None),
         "ENOENT after a proven reap takes the exited path"
     );
 }
@@ -279,7 +279,7 @@ fn mem_enoent_on_a_fallback_pinned_reaped_pid_takes_the_exited_path() {
         "fixture precondition: the pin reads the reap as exited"
     );
     assert!(
-        mem_open_exited_for_view(&view, pid, &std::io::Error::from_raw_os_error(libc::ENOENT)),
+        mem_open_exited_for_view(&view, pid, &std::io::Error::from_raw_os_error(libc::ENOENT), None),
         "ENOENT after a proven reap takes the exited path"
     );
 }
@@ -297,7 +297,7 @@ fn mem_enoent_on_a_fallback_pinned_live_process_stays_unavailable() {
         "fixture precondition: the pin proves the process alive"
     );
     assert!(
-        !mem_open_exited_for_view(&view, pid, &std::io::Error::from_raw_os_error(libc::ENOENT)),
+        !mem_open_exited_for_view(&view, pid, &std::io::Error::from_raw_os_error(libc::ENOENT), None),
         "ENOENT on a live fallback view stays loud"
     );
 }
@@ -326,7 +326,7 @@ fn mem_eacces_on_a_fallback_pinned_reaped_pid_takes_the_exited_path() {
         "fixture precondition: the pid names no process"
     );
     assert!(
-        mem_open_exited_for_view(&view, pid, &std::io::Error::from_raw_os_error(libc::EACCES)),
+        mem_open_exited_for_view(&view, pid, &std::io::Error::from_raw_os_error(libc::EACCES), None),
         "EACCES after a proven reap takes the exited path"
     );
 }
@@ -348,7 +348,7 @@ fn mem_enoent_on_a_reused_pid_stays_unavailable() {
         "the current occupant is live"
     );
     assert!(
-        !mem_open_exited_for_view(&view, pid, &std::io::Error::from_raw_os_error(libc::ENOENT)),
+        !mem_open_exited_for_view(&view, pid, &std::io::Error::from_raw_os_error(libc::ENOENT), None),
         "ENOENT on a reused pid stays loud"
     );
 }
@@ -383,11 +383,11 @@ fn mem_esrch_on_dead_leader_with_live_member_stays_unavailable() {
         "a pidfd-backed pin, not the fallback"
     );
     assert!(
-        !crate::process::whole_group_proven_exited(&view),
+        !crate::process::whole_group_proven_exited(&view, None),
         "a live member keeps the group unproven"
     );
     assert!(
-        !mem_open_exited_for_view(&view, pid, &std::io::Error::from_raw_os_error(libc::ESRCH)),
+        !mem_open_exited_for_view(&view, pid, &std::io::Error::from_raw_os_error(libc::ESRCH), None),
         "ESRCH on a dead-leader/live-member group stays loud"
     );
     group.call_three();
@@ -677,7 +677,7 @@ fn hold_traced_group_in_proven_final_exit(
         "an unreaped worker keeps the pidfd unready"
     );
     assert!(
-        crate::process::whole_group_proven_exited(&view),
+        crate::process::whole_group_proven_exited(&view, None),
         "the /proc walk proves the final exit before the pidfd is ready"
     );
     assert!(

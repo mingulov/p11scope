@@ -37,7 +37,7 @@ fn teardown_cancel_guard_needles() {
     assert!(skip_if < start, "the pre-set skip must precede the wait");
     let skip_ret = skip_if
         + wait[skip_if..]
-            .find("return process::whole_group_proven_exited(view);")
+            .find("return process::whole_group_proven_exited(view, budget.effective_deadline_ns());")
             .expect("pre-set skip return");
     assert!(
         skip_ret < start,

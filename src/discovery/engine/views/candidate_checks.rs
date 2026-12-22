@@ -130,7 +130,9 @@ impl Engine {
         self.queue_stale_views_within(
             stale,
             pending_views,
-            &mut crate::process::leader_exit::LeaderExitReadBudget::for_final_exit_proof(),
+            &mut crate::process::leader_exit::LeaderExitReadBudget::for_final_exit_proof(
+                self.frame.deadline(),
+            ),
         );
     }
 

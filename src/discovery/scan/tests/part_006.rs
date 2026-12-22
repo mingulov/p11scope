@@ -242,11 +242,11 @@ fn final_exit_without_pidfd_ready_renames_zero_reads_and_silences_mem_refusals()
         "an unreaped worker keeps the pidfd unready"
     );
     assert!(
-        crate::process::whole_group_proven_exited(&view),
+        crate::process::whole_group_proven_exited(&view, None),
         "the /proc walk proves the final exit before the pidfd is ready"
     );
     assert!(
-        zero_read_names_exit(&view),
+        zero_read_names_exit(&view, None),
         "a proven final exit names the exit"
     );
     for (name, errno) in [
@@ -255,7 +255,7 @@ fn final_exit_without_pidfd_ready_renames_zero_reads_and_silences_mem_refusals()
         ("ESRCH", libc::ESRCH),
     ] {
         assert!(
-            mem_open_exited_for_view(&view, pid, &std::io::Error::from_raw_os_error(errno)),
+            mem_open_exited_for_view(&view, pid, &std::io::Error::from_raw_os_error(errno), None),
             "{name} in proven final exit takes the exited path"
         );
     }

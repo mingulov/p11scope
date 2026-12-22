@@ -102,7 +102,7 @@ fn zero_byte_snapshot_of_an_unprovable_live_process_keeps_the_read_wording() {
         "the live process stays mapped"
     );
     assert!(
-        !zero_read_names_exit(&view),
+        !zero_read_names_exit(&view, None),
         "an unproven pin never names an exit without maps proof"
     );
 }

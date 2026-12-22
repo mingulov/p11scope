@@ -63,6 +63,7 @@ mod conservative_drain;
 mod conservative_measure;
 mod conservative_model;
 mod conservative_replicate;
+mod distinct_scans;
 mod merge;
 mod model_policy;
 mod model_scope;
@@ -75,6 +76,8 @@ mod plan_shed;
 mod plan_slots;
 mod plan_state;
 mod plan_validate;
+#[cfg(test)]
+mod reclaim_visits;
 mod refusal_admission;
 mod refusal_kinds;
 
@@ -84,6 +87,7 @@ pub use self::build_manifest::*;
 pub use self::build_pieces::*;
 pub(crate) use self::conservative_budget::*;
 pub(crate) use self::conservative_model::*;
+use self::distinct_scans::*;
 use self::merge::*;
 pub use self::model_policy::*;
 pub use self::model_scope::*;

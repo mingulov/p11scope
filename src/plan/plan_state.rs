@@ -461,6 +461,9 @@ pub(super) fn migration_matches(
     old_identity == new_identity && old_identity.sha256.is_some() && new_identity.sha256.is_some()
 }
 
+/// See [`RetiredMemory::cross_index`].
+pub(super) type RetiredIndex<'a> = BTreeMap<(u64, &'a str), Vec<(AttachKey, bool)>>;
+
 /// Retired-slot memory borrowed from a plan (or from merge's
 /// [`ExistingAllocation`]) for reclaim decisions.
 pub(super) struct RetiredMemory<'a> {
@@ -525,10 +528,11 @@ impl RetiredMemory<'_> {
 
     /// Retired generations by `(file offset, path)` for cross-ID candidate
     /// lookup without scanning every revivable key once per new target.
+    /// Merge builds it once and reads it for every provider.
     /// Each entry names its old key and shape; callers match exact-shape
     /// candidates before flip candidates.
-    pub(super) fn cross_index(&self) -> BTreeMap<(u64, &str), Vec<(AttachKey, bool)>> {
-        let mut index: BTreeMap<(u64, &str), Vec<(AttachKey, bool)>> = BTreeMap::new();
+    pub(super) fn cross_index(&self) -> RetiredIndex<'_> {
+        let mut index = RetiredIndex::new();
         for old_key in self.revivable.keys() {
             for semantic in [true, false] {
                 let Some(facts) = self.facts(old_key, semantic) else {
@@ -576,62 +580,42 @@ pub(super) fn target_object_from_summary(
 /// construction. A key a second group also targets is charged only when
 /// `reclaim_tickets` proved every claiming group would build the same
 /// count-only shape on its own, so no admission subset can change it.
-pub(super) fn predicted_reclaim_shape<'a>(
+struct PredictedShape<'a> {
+    name: &'a str,
+    path: &'a str,
+    authorized: bool,
+    /// Every target of the key so far agrees and none carries an alias.
+    robust: bool,
+}
+
+/// Every key of `group` with its predicted shape, in key order. One pass over
+/// the targets: a rescan lists the same provider once per process that maps
+/// it, so looking each key up in all targets would cost keys times targets.
+fn predicted_reclaim_shapes<'a>(
     group: &'a [Discovered<'a>],
-    key: &AttachKey,
-    policy: AdmissionPolicy,
-) -> Option<(&'a str, &'a str, u32, bool)> {
-    let mut name: Option<&str> = None;
-    let mut path: Option<&str> = None;
-    let mut authorized: Option<bool> = None;
-    let mut seen = false;
-    for module in group {
-        for target in &module.targets {
-            if target.object != key.object || target.file_offset != key.file_offset {
-                continue;
-            }
-            seen = true;
-            if !target.aliases.is_empty() {
-                return None;
-            }
-            let presented = presented_name(target.name_authorized, target.name);
-            if let Some(known) = name {
-                if known != presented {
-                    return None;
-                }
-            } else {
-                name = Some(presented);
-            }
-            if let Some(known) = path {
-                if known != target.object_path {
-                    return None;
-                }
-            } else {
-                path = Some(target.object_path);
-            }
-            if let Some(known) = authorized {
-                if known != target.semantic_authorized {
-                    return None;
-                }
-            } else {
-                authorized = Some(target.semantic_authorized);
-            }
-        }
+) -> BTreeMap<AttachKey, PredictedShape<'a>> {
+    let mut shapes: BTreeMap<AttachKey, PredictedShape<'a>> = BTreeMap::new();
+    for target in group.iter().flat_map(|module| &module.targets) {
+        #[cfg(test)]
+        reclaim_visits::note();
+        let name = presented_name(target.name_authorized, target.name);
+        let shape = shapes
+            .entry(AttachKey {
+                object: target.object,
+                file_offset: target.file_offset,
+            })
+            .or_insert(PredictedShape {
+                name,
+                path: target.object_path,
+                authorized: target.semantic_authorized,
+                robust: true,
+            });
+        shape.robust &= target.aliases.is_empty()
+            && shape.name == name
+            && shape.path == target.object_path
+            && shape.authorized == target.semantic_authorized;
     }
-    if !seen {
-        return None;
-    }
-    let name = name?;
-    let path = path?;
-    let authorized = authorized.unwrap_or(false);
-    let names = [name.to_string()];
-    let (descriptor, _) = crate::kinds::descriptor_index(&names);
-    let descriptor = if policy.forces_count_only() || !authorized {
-        0
-    } else {
-        descriptor
-    };
-    Some((name, path, descriptor, authorized))
+    shapes
 }
 
 /// Merge's reclaim accounting: each new key of `group` eligible for one
@@ -651,6 +635,7 @@ pub(super) fn predicted_reclaim_shape<'a>(
 pub(super) fn reclaim_tickets(
     group: &[Discovered<'_>],
     memory: &RetiredMemory<'_>,
+    index: &RetiredIndex<'_>,
     new_identities: &BTreeMap<PinnedObjectId, TargetObject>,
     existing: &BTreeMap<AttachKey, usize>,
     claimed: &BTreeSet<AttachKey>,
@@ -658,19 +643,22 @@ pub(super) fn reclaim_tickets(
     policy: AdmissionPolicy,
     shared_unstable: &BTreeSet<AttachKey>,
 ) -> BTreeMap<AttachKey, usize> {
-    let index = memory.cross_index();
-    let mut keys = BTreeSet::new();
-    for module in group {
-        for target in &module.targets {
-            keys.insert(AttachKey {
-                object: target.object,
-                file_offset: target.file_offset,
-            });
-        }
+    #[cfg(test)]
+    if reclaim_visits::uses_reference() {
+        return super::tests::reference_reclaim_tickets(
+            group,
+            memory,
+            new_identities,
+            existing,
+            claimed,
+            claimed_positions,
+            policy,
+            shared_unstable,
+        );
     }
     let mut tickets = BTreeMap::new();
     let mut claimed_here = BTreeSet::new();
-    for key in keys {
+    for (key, shape) in predicted_reclaim_shapes(group) {
         if existing.contains_key(&key) || claimed.contains(&key) {
             continue;
         }
@@ -683,12 +671,17 @@ pub(super) fn reclaim_tickets(
         if shared_unstable.contains(&key) {
             continue;
         }
-        let Some((name, path, descriptor, semantic_authorized)) =
-            predicted_reclaim_shape(group, &key, policy)
-        else {
+        if !shape.robust {
             continue;
+        }
+        let path = shape.path;
+        let semantic_authorized = shape.authorized;
+        let names = [shape.name.to_string()];
+        let descriptor = if policy.forces_count_only() || !semantic_authorized {
+            0
+        } else {
+            crate::kinds::descriptor_index(&names).0
         };
-        let names = [name.to_string()];
         let target = ReclaimTarget {
             key,
             path,

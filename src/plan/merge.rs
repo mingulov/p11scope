@@ -33,6 +33,7 @@ pub(super) fn merge(
         slots: allocated.prior_slots,
         identities: allocated.prior_identities,
     };
+    let retired_index = memory.cross_index();
     let mut claimed_positions: BTreeSet<usize> = BTreeSet::new();
     let mut reclaimed: BTreeMap<AttachKey, usize> = BTreeMap::new();
     let mut groups: Vec<Vec<Discovered<'_>>> = Vec::new();
@@ -417,6 +418,7 @@ pub(super) fn merge(
             reclaim_tickets(
                 group,
                 &memory,
+                &retired_index,
                 new_identities,
                 existing_slots,
                 &claimed,

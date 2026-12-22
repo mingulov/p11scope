@@ -565,7 +565,10 @@ pub(super) fn build_from_sources_with(
     admission_scope: AdmissionScope,
     counter_hint: bool,
 ) -> AttachPlan {
-    let mut discovered: Vec<Discovered<'_>> = scanned.iter().map(lower_scanned).collect();
+    let mut discovered: Vec<Discovered<'_>> = distinct_scans(scanned)
+        .into_iter()
+        .map(lower_scanned)
+        .collect();
     let mut orphaned = Vec::new();
     for manifest in manifests {
         let (module, skipped) = lower_manifest(manifest, &mut pinned_id, &mut compatible);

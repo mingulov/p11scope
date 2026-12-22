@@ -49,3 +49,7 @@ impl PartialOrd for PendingLoaderScanKey {
         Some(self.cmp(other))
     }
 }
+
+/// glibc's `r_debug.r_state` values, as a loader record announces them.
+pub(super) const RT_ADD: u32 = 1;
+pub(super) const RT_DELETE: u32 = 2;

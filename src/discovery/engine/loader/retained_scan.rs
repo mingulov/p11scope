@@ -278,8 +278,6 @@ impl Engine {
         found: &[ScannedModule],
         found_complete: bool,
     ) {
-        const RT_ADD: u32 = 1;
-        const RT_DELETE: u32 = 2;
         if !found_complete {
             return;
         }

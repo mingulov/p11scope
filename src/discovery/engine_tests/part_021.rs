@@ -265,7 +265,7 @@ fn max_scan_pids_bounds_initial_scan_and_refresh() {
             // path: `usize::MAX` would return the under-cap identity (all pids),
             // not the representative-plus-individual candidate count.
             let candidates =
-                select_deep_scan_candidates(&sweep, sweep.len().saturating_sub(1)).len();
+                select_scan_candidates(&sweep, sweep.len().saturating_sub(1), ScanPreference::LowestPid).len();
             let agrees = capped.views.len() == cap.min(candidates);
             attempt = Some((capped, candidates));
             if agrees {

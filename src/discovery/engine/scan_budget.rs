@@ -47,9 +47,9 @@ pub(crate) fn select_excluding_given(
         .cloned()
         .collect();
     if tiers.examined.is_empty() && tiers.retry.is_empty() && tiers.demoted.is_empty() {
-        select_deep_scan_candidates(&eligible, cap)
+        select_scan_candidates(&eligible, cap, ScanPreference::LowestPid)
     } else {
-        select_fresh_first_candidates(&eligible, cap, tiers)
+        select_scan_candidates(&eligible, cap, ScanPreference::Tiers(tiers))
     }
 }
 

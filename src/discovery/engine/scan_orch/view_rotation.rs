@@ -785,7 +785,7 @@ impl Engine {
             .filter(|(pid, _)| !known.contains(pid) && !self.scheduler.cooling_down(*pid))
             .collect();
         let stale: BTreeSet<u32> = self.scheduler.stale_pids().into_iter().collect();
-        select_rotation_candidates(&pool, free_slots, &stale)
+        select_scan_candidates(&pool, free_slots, ScanPreference::NotStale(&stale))
     }
 
     /// Sentinel view ID for probationary scans (Lane-A P3): never

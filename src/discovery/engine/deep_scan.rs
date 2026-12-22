@@ -4,65 +4,6 @@
 
 use super::*;
 
-/// Phase 2 of the two-phase scan: choose which swept pids earn a deep scan.
-/// Under the cap this is the identity (all pids ascending — today's exact
-/// order); over the cap each provider group sends its lowest pid, rarest
-/// providers first, and pids with no provider mapping trail as individuals.
-/// Phase-2 selection, shared with `inspect --system` so one implementation
-/// decides which swept pids earn a deep scan.
-pub(crate) fn select_deep_scan_candidates(
-    sweep: &[(u32, Vec<MapEntry>)],
-    max_pids: usize,
-) -> Vec<u32> {
-    if sweep.len() <= max_pids {
-        let mut pids: Vec<u32> = sweep.iter().map(|(pid, _)| *pid).collect();
-        pids.sort_unstable();
-        return pids;
-    }
-    let mut groups: BTreeMap<BTreeSet<ObjectKey>, Vec<u32>> = BTreeMap::new();
-    let mut unmapped: Vec<u32> = Vec::new();
-    for (pid, entries) in sweep {
-        let key: BTreeSet<ObjectKey> = entries
-            .iter()
-            .filter(|entry| is_provider_mapping(entry))
-            .map(ObjectKey::of)
-            .collect();
-        if key.is_empty() {
-            unmapped.push(*pid);
-        } else {
-            groups.entry(key).or_default().push(*pid);
-        }
-    }
-    // File-level rarity: over the whole sweep, how many pids map each file.
-    // Each group member maps the group's whole key set, so every member adds
-    // one to each of its keys.
-    let mut census: BTreeMap<ObjectKey, usize> = BTreeMap::new();
-    for (key, members) in &groups {
-        for file in key {
-            *census.entry(*file).or_default() += members.len();
-        }
-    }
-    let mut ordered: Vec<(BTreeSet<ObjectKey>, Vec<u32>)> = groups.into_iter().collect();
-    for (_, members) in &mut ordered {
-        members.sort_unstable();
-    }
-    ordered.sort_by_key(|(key, members)| {
-        let min_global = key
-            .iter()
-            .map(|file| census[file])
-            .min()
-            .unwrap_or(usize::MAX);
-        (min_global, members.len(), members[0])
-    });
-    unmapped.sort_unstable();
-    ordered
-        .into_iter()
-        .map(|(_, members)| members[0])
-        .chain(unmapped)
-        .take(max_pids)
-        .collect()
-}
-
 /// True when a scan's pins filed the handle-exhaustion wait gap (fix6
 /// A3): at least one library open waits for the next tick, so the view
 /// must defer whole instead of admitting partially. Matches the fixed

@@ -165,7 +165,6 @@ pub(super) fn held_record_key(record: &DiscoveryRecord) -> (u64, u64, u8) {
 /// RT_ADD precedes the mapping, RT_CONSISTENT follows it, and an
 /// unreadable state proves neither).
 pub(super) fn loader_record_may_map(record: &DiscoveryRecord) -> bool {
-    const RT_DELETE: u32 = 2;
     record.kind == DISCOVERY_KIND_LOADER && record.announced_count != RT_DELETE
 }
 

@@ -151,6 +151,7 @@ mod views;
 mod apply_outcome;
 mod batch_work;
 mod candidate;
+mod candidate_order;
 mod collected_graph;
 mod decoded_occurrence;
 mod deep_scan;
@@ -231,6 +232,7 @@ use self::attach_debt::{
 };
 use self::batch_work::*;
 pub(crate) use self::candidate::*;
+pub(crate) use self::candidate_order::{ScanPreference, select_scan_candidates};
 use self::collected_graph::*;
 use self::decoded_occurrence::*;
 pub(crate) use self::deep_scan::*;

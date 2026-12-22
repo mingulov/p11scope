@@ -686,7 +686,7 @@ fn maps_sweep_initial_failure_keeps_unknown_candidates_and_reports_the_gap() {
     assert!(matches!(sweep.snapshots[1].1, MapsSnapshot::Unavailable));
 
     let (hints, skipped) = sweep.into_selection();
-    assert_eq!(select_deep_scan_candidates(&hints, 2), pids);
+    assert_eq!(select_scan_candidates(&hints, 2, ScanPreference::LowestPid), pids);
     let skipped = skipped.expect("unavailable initial maps need their own evidence");
     assert!(skipped.reason.contains("1 of 2 attempted processes"));
     assert_eq!(

@@ -258,7 +258,7 @@ fn default_deep_scan_cap_is_1024_by_guard_round() {
             )
         })
         .collect();
-    let selected = select_deep_scan_candidates(&sweep, MAX_SCAN_PIDS);
+    let selected = select_scan_candidates(&sweep, MAX_SCAN_PIDS, ScanPreference::LowestPid);
     assert_eq!(selected.len(), MAX_SCAN_PIDS);
 }
 
@@ -448,8 +448,8 @@ fn rotation_selection_tiers_fresh_before_stale_within_rarity() {
     let empty: BTreeSet<u32> = BTreeSet::new();
     // No stale pids: exact agreement with plain selection.
     assert_eq!(
-        select_rotation_candidates(&sweep, 3, &empty),
-        select_deep_scan_candidates(&sweep, 3),
+        select_scan_candidates(&sweep, 3, ScanPreference::NotStale(&empty)),
+        select_scan_candidates(&sweep, 3, ScanPreference::LowestPid),
         "fresh-only rotation matches plain rarity selection"
     );
     // One class's lowest member is stale: the representative moves to the
@@ -458,12 +458,12 @@ fn rotation_selection_tiers_fresh_before_stale_within_rarity() {
     // only members.
     let stale: BTreeSet<u32> = [30, 40, 90].into_iter().collect();
     assert_eq!(
-        select_rotation_candidates(&sweep, 2, &stale),
+        select_scan_candidates(&sweep, 2, ScanPreference::NotStale(&stale)),
         vec![41, 31],
         "group representatives skip stale members for fresh ones"
     );
     assert_eq!(
-        select_rotation_candidates(&sweep, 4, &stale),
+        select_scan_candidates(&sweep, 4, ScanPreference::NotStale(&stale)),
         vec![41, 31, 91, 90],
         "unmapped pids trail fresh-first, then stale"
     );
@@ -477,7 +477,7 @@ fn rotation_selection_tiers_fresh_before_stale_within_rarity() {
     ];
     let stale_rare: BTreeSet<u32> = [7].into_iter().collect();
     assert_eq!(
-        select_rotation_candidates(&rare, 1, &stale_rare),
+        select_scan_candidates(&rare, 1, ScanPreference::NotStale(&stale_rare)),
         vec![7],
         "global rarity beats freshness across groups"
     );
@@ -520,7 +520,7 @@ fn globally_rare_file_sorts_before_common_singletons() {
     // High-pid singleton mapping one globally-unique file.
     sweep.push((9001, vec![map_entry("/tmp/uniq-p11.so", 3)]));
     assert_eq!(sweep.len(), 257);
-    let selected = select_deep_scan_candidates(&sweep, 256);
+    let selected = select_scan_candidates(&sweep, 256, ScanPreference::LowestPid);
     assert_eq!(&selected[..2], &[9001, 7]);
 }
 
@@ -553,7 +553,7 @@ fn tie_break_stays_len_then_lowest_pid() {
         ),
         (42, vec![map_entry("/usr/lib/libc.so", 13)]),
     ];
-    assert_eq!(select_deep_scan_candidates(&sweep, 4), vec![40, 41, 42, 30]);
+    assert_eq!(select_scan_candidates(&sweep, 4, ScanPreference::LowestPid), vec![40, 41, 42, 30]);
 }
 
 /// A4 Task 1: the under-cap identity path is untouched — pids ascending.
@@ -574,8 +574,8 @@ fn under_cap_order_unchanged() {
         (9001, vec![map_entry("/tmp/uniq-p11.so", 10)]),
         (7, vec![map_entry("/usr/lib/libp11-kit.so", 9)]),
     ];
-    assert_eq!(select_deep_scan_candidates(&sweep, 2), vec![7, 9001]);
-    assert_eq!(select_deep_scan_candidates(&sweep, 256), vec![7, 9001]);
+    assert_eq!(select_scan_candidates(&sweep, 2, ScanPreference::LowestPid), vec![7, 9001]);
+    assert_eq!(select_scan_candidates(&sweep, 256, ScanPreference::LowestPid), vec![7, 9001]);
 }
 
 /// View-collapse fix1c (stable): over the cap, unselected processes
@@ -617,7 +617,7 @@ fn deep_scan_shape_covered_counts_same_shape_sharing() {
         (21, vec![map_entry("/usr/lib/libcommon.so", 2)]),
         (22, vec![map_entry("/usr/lib/libcommon.so", 2)]),
     ];
-    let selected = select_deep_scan_candidates(&sweep, 2);
+    let selected = select_scan_candidates(&sweep, 2, ScanPreference::LowestPid);
     assert_eq!(selected, vec![10, 20]);
     let excluded = BTreeSet::new();
     assert_eq!(
@@ -637,7 +637,7 @@ fn deep_scan_shape_covered_counts_same_shape_sharing() {
         (20, vec![map_entry("/tmp/b.so", 2)]),
         (30, vec![map_entry("/tmp/c.so", 3)]),
     ];
-    let selected = select_deep_scan_candidates(&truncated, 2);
+    let selected = select_scan_candidates(&truncated, 2, ScanPreference::LowestPid);
     assert_eq!(selected, vec![10, 20]);
     assert_eq!(
         deep_scan_shape_covered(
@@ -656,7 +656,7 @@ fn deep_scan_shape_covered_counts_same_shape_sharing() {
         (20, vec![]),
         (21, vec![]),
     ];
-    let selected = select_deep_scan_candidates(&unmapped, 2);
+    let selected = select_scan_candidates(&unmapped, 2, ScanPreference::LowestPid);
     assert_eq!(selected, vec![10, 20]);
     assert_eq!(
         deep_scan_shape_covered(

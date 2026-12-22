@@ -378,7 +378,11 @@ while [ "$i" -le "$N_DRIVERS" ]; do
 done
 OBS_EXIT=0
 wait_for_later_pass "$dir/observer.stderr" "$PASS_TIMEOUT_S" ||
-    say "judging without a scan pass after the last driver"
+    {
+        reclaim_root_output "$dir/observer.stderr" 2>/dev/null || true
+        cp "$dir/observer.stderr" "$OUTDIR/observer.stderr" 2>/dev/null || true
+        die "no scan pass after the last driver"
+    }
 signal_observer TERM || true
 obs_end=$(($(date +%s) + OBSERVER_TIMEOUT_S))
 while pid_alive "$OBSERVER_PID" && [ "$(date +%s)" -lt "$obs_end" ]; do

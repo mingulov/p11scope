@@ -483,7 +483,7 @@ fn cgroup_departure_is_journaled_before_fallible_retirement() {
     );
     assert!(
         refresh.find("self.queue_inventory_retirements(").unwrap()
-            < refresh.find("self.retire_loader_contexts(").unwrap()
+            < refresh.find("self.retire_tick_contexts(").unwrap()
     );
 }
 

@@ -438,7 +438,7 @@ fn stride_export_retry_has_one_caller_gated_on_the_tail() {
     assert!(outer.contains(&gated), "the call is gated on the tail flag");
     let inner = crate::test_support::split_sources::item_body(
         "src/discovery/engine.rs",
-        "Engine::refresh_inventory_inner",
+        "Engine::arm_tick_views",
     );
     assert_eq!(inner.matches("*tail_settled = true;").count(), 1);
     assert!(inner.contains("*tail_settled = true;\n        if !*additions_allowed {\n"));

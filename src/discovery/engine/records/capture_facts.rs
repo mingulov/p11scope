@@ -96,7 +96,7 @@ impl Engine {
             active_slots: self.publish.plan().active_slot_count(),
             attach_gap_ms: if self.intake.physical_gap().open
                 || self.intake.physical_gap().unknown
-                || self.timings.invalidated
+                || self.timings.is_invalidated()
             {
                 None
             } else {

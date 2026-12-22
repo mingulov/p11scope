@@ -370,7 +370,7 @@ pub(in crate::discovery::engine) fn discover_plan(
         // proves no absence (pre-relocation bytes under the freeze).
         discovered
             .budget
-            .set_scan_view_held(discovered.member_stops.held.contains_key(&view.pid()));
+            .set_scan_view_held(discovered.member_stops.is_held(view.pid()));
         let scan_result = scan_and_pin_with_proof(
             &view,
             &a.modules,

@@ -97,11 +97,7 @@ impl Engine {
                 (self.intake.physical_gap().episodes == 0
                     && !self.intake.physical_gap().open
                     && !self.intake.physical_gap().unknown)
-                    || self
-                        .timings
-                        .modules
-                        .get(*module)
-                        .is_none_or(|timing| timing.attach_complete_ns.is_none())
+                    || !self.timings.is_complete(module)
             })
             .cloned()
             .collect();

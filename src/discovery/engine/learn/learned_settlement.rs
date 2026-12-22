@@ -459,7 +459,7 @@ impl Engine {
                 if !(candidate.run_learned
                     && candidate.proving_retained
                     && scan_covered.contains_key(&input.key))
-                    && !self.member_stops.stop_staged.contains(&identity)
+                    && !self.member_stops.staged_by_stop(&identity)
                 {
                     row_owed = true;
                 }

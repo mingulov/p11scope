@@ -59,7 +59,7 @@ impl Engine {
         let cancel = self.inputs.cancel_flag().map(Arc::as_ref);
         // The scan takes this mark on entry (see the initial scan).
         self.budget
-            .set_scan_view_held(self.member_stops.held.contains_key(&pid));
+            .set_scan_view_held(self.member_stops.is_held(pid));
         let (scan_result, scan_counters) = Self::scan_retained_view(
             &view,
             self.inputs.module_hints(),

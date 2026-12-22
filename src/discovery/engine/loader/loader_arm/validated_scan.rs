@@ -48,7 +48,7 @@ impl Engine {
         // The scan takes this mark on entry (see the initial scan above).
         let held_pid = self.view_table.views()[position].pid();
         self.budget
-            .set_scan_view_held(self.member_stops.held.contains_key(&held_pid));
+            .set_scan_view_held(self.member_stops.is_held(held_pid));
         let (scan_result, scan_counters) = match mode {
             LoaderScanMode::Memory => Self::scan_retained_view(
                 &self.view_table.views()[position],

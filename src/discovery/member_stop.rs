@@ -110,61 +110,73 @@ pub(crate) struct HeldMember {
     providers: Vec<(u64, u64)>,
     since_ns: u64,
 }
-/// Engine-side state of the first-map stop.
-#[derive(Default)]
-pub(crate) struct MemberStopState {
-    pub(crate) held: BTreeMap<u32, HeldMember>,
-    /// Kernel identities already cleared this capture.
-    cleared: BTreeSet<MemberFileKey>,
-    /// Pinned identities staged by a stop: their staging owes no
-    /// first-use row while the stopped mapper still waits.
-    pub(crate) stop_staged: BTreeSet<(u64, u64)>,
-    /// The maps key each staged identity pinned under, so a later key
-    /// rejection refuses the holds on it: no slot ever builds under a
-    /// rejected key, so the hold's attach is impossible (never at the
-    /// bound). One entry per staged identity, held or not (only held
-    /// identities are ever consulted); bounded like the staged set, past
-    /// the cap an identity goes unrecorded and its hold keeps the bound
-    /// backstop.
-    staged_keys: BTreeMap<(u64, u64), ObjectKey>,
-    /// Rows left in place for a retry (counted once as stopped), with
-    /// the stop instant their bound runs from.
-    retrying: BTreeMap<u32, u64>,
-    /// The watchdog was lost: no further stops are made, and every pass
-    /// only resumes whatever rows remain.
-    disabled: bool,
-    /// Pinned identities whose staging was refused (cap, replaced file,
-    /// pin budget, nothing pinnable): settled, but never attached.
-    refused: BTreeSet<(u64, u64)>,
-    /// The release's grace-period wait was not proven: each member's maps
-    /// are read before its resume, and the capture-end table is scanned
-    /// again.
-    unsettled: bool,
-    /// Test override of [`MEMBER_STOP_INTAKE_PER_PASS`].
-    #[cfg(test)]
-    pub(crate) intake_cap: Option<usize>,
-    /// Test override of [`MEMBER_STOP_PASS_BUDGET`].
-    #[cfg(test)]
-    pub(crate) pass_budget: Option<std::time::Duration>,
-    /// Test override of [`MEMBER_STOP_MEMBER_BUDGET`].
-    #[cfg(test)]
-    pub(crate) member_budget: Option<std::time::Duration>,
-    /// Tgids whose pin open fails (descriptor or `/proc` pressure), for
-    /// the tests.
-    #[cfg(test)]
-    pub(crate) pin_fail: BTreeSet<u32>,
-    /// Tgids whose maps read fails, for the tests.
-    #[cfg(test)]
-    pub(crate) maps_fail: BTreeSet<u32>,
-    /// Devices (kernel encoding) the tests declare FUSE-backed.
-    #[cfg(test)]
-    pub(crate) fuse_devs: Option<BTreeSet<u64>>,
-    /// Devices (kernel encoding) the tests declare overlay mounts.
-    #[cfg(test)]
-    pub(crate) overlay_devs: Option<BTreeSet<u64>>,
-    pub(crate) stats: MemberStopStats,
+owned_state! {
+    /// Engine-side state of the first-map stop.
+    #[derive(Default)]
+    pub(crate) struct MemberStopState {
+        held: BTreeMap<u32, HeldMember>,
+        /// Kernel identities already cleared this capture.
+        cleared: BTreeSet<MemberFileKey>,
+        /// Pinned identities staged by a stop: their staging owes no
+        /// first-use row while the stopped mapper still waits.
+        stop_staged: BTreeSet<(u64, u64)>,
+        /// The maps key each staged identity pinned under, so a later key
+        /// rejection refuses the holds on it: no slot ever builds under a
+        /// rejected key, so the hold's attach is impossible (never at the
+        /// bound). One entry per staged identity, held or not (only held
+        /// identities are ever consulted); bounded like the staged set, past
+        /// the cap an identity goes unrecorded and its hold keeps the bound
+        /// backstop.
+        staged_keys: BTreeMap<(u64, u64), ObjectKey>,
+        /// Rows left in place for a retry (counted once as stopped), with
+        /// the stop instant their bound runs from.
+        retrying: BTreeMap<u32, u64>,
+        /// The watchdog was lost: no further stops are made, and every pass
+        /// only resumes whatever rows remain.
+        disabled: bool,
+        /// Pinned identities whose staging was refused (cap, replaced file,
+        /// pin budget, nothing pinnable): settled, but never attached.
+        refused: BTreeSet<(u64, u64)>,
+        /// The release's grace-period wait was not proven: each member's maps
+        /// are read before its resume, and the capture-end table is scanned
+        /// again.
+        unsettled: bool,
+        /// Test override of [`MEMBER_STOP_INTAKE_PER_PASS`].
+        #[cfg(test)]
+        intake_cap: Option<usize>,
+        /// Test override of [`MEMBER_STOP_PASS_BUDGET`].
+        #[cfg(test)]
+        pass_budget: Option<std::time::Duration>,
+        /// Test override of [`MEMBER_STOP_MEMBER_BUDGET`].
+        #[cfg(test)]
+        member_budget: Option<std::time::Duration>,
+        /// Tgids whose pin open fails (descriptor or `/proc` pressure), for
+        /// the tests.
+        #[cfg(test)]
+        pin_fail: BTreeSet<u32>,
+        /// Tgids whose maps read fails, for the tests.
+        #[cfg(test)]
+        maps_fail: BTreeSet<u32>,
+        /// Devices (kernel encoding) the tests declare FUSE-backed.
+        #[cfg(test)]
+        fuse_devs: Option<BTreeSet<u64>>,
+        /// Devices (kernel encoding) the tests declare overlay mounts.
+        #[cfg(test)]
+        overlay_devs: Option<BTreeSet<u64>>,
+        stats: MemberStopStats,
+    }
 }
 impl MemberStopState {
+    /// A member of this tgid is stopped and waits for its provider's hooks.
+    pub(crate) fn is_held(&self, tgid: u32) -> bool {
+        self.held.contains_key(&tgid)
+    }
+
+    /// A stop staged this pinned identity.
+    pub(crate) fn staged_by_stop(&self, identity: &(u64, u64)) -> bool {
+        self.stop_staged.contains(identity)
+    }
+
     /// Records a provider identity staged by a stop, bounded: past the
     /// cap an identity is not retained and the overflow counts. Its
     /// staging then files the first-use row (one redundant row at worst,

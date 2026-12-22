@@ -11,7 +11,7 @@
 /// simultaneous teardowns must not stall discovery N x 1 s.
 #[derive(Debug, Clone)]
 pub(crate) struct TeardownDeferralBudget {
-    pub(super) remaining: std::time::Duration,
+    remaining: std::time::Duration,
 }
 
 /// Total teardown waiting one window may spend, across all its scans.

@@ -37,14 +37,28 @@ pub(in crate::discovery::engine) struct ModuleTiming {
     pub(in crate::discovery::engine) lost: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(in crate::discovery::engine) struct CausalTimings {
-    pub(in crate::discovery::engine) modules: BTreeMap<PinnedTimingKey, ModuleTiming>,
-    pub(in crate::discovery::engine) invalidated: bool,
+owned_state! {
+    #[derive(Debug, Clone, Default, PartialEq, Eq)]
+    pub(in crate::discovery::engine) struct CausalTimings {
+        modules: BTreeMap<PinnedTimingKey, ModuleTiming>,
+        invalidated: bool,
+    }
 }
 
 impl CausalTimings {
-    pub(in crate::discovery::engine) fn clear(timing: &mut ModuleTiming) {
+    /// The discovery ring lost a record: no module's timing is known any more.
+    pub(in crate::discovery::engine) fn is_invalidated(&self) -> bool {
+        self.invalidated
+    }
+
+    /// Every hook of the module's first attach has its completion time.
+    pub(in crate::discovery::engine) fn is_complete(&self, module: &PinnedTimingKey) -> bool {
+        self.modules
+            .get(module)
+            .is_some_and(|timing| timing.attach_complete_ns.is_some())
+    }
+
+    fn clear(timing: &mut ModuleTiming) {
         timing.lost = true;
         timing.first_causal_ns = None;
         timing.attach_complete_ns = None;

@@ -247,18 +247,22 @@ impl Engine {
         if !keys.is_empty() || retirements.is_empty() {
             return BTreeSet::new();
         }
-        let live: BTreeSet<ProcessViewId> = self
-            .view_table
-            .views()
-            .iter()
-            .map(ProcessView::id)
-            .collect();
         let proven: BTreeSet<ProcessViewId> = retirements
             .iter()
             .copied()
-            .filter(|view| self.retire.exit_proven_views.contains(view) && !live.contains(view))
+            .filter(|view| self.exit_proven_and_released(*view))
             .collect();
         self.zero_mapper_modules(&proven)
+    }
+
+    /// Whether this view was dropped because its original process was proven
+    /// to have exited, and its number was not given to another one since.
+    pub(in crate::discovery::engine) fn exit_proven_and_released(
+        &self,
+        view: ProcessViewId,
+    ) -> bool {
+        self.retire.exit_proven_views.contains(&view)
+            && !self.view_table.views().iter().any(|live| live.id() == view)
     }
 
     /// Committed modules whose every committed mapper is one of

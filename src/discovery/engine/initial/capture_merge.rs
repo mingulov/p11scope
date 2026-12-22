@@ -683,7 +683,7 @@ impl CaptureFacts {
         Ok(())
     }
 
-    pub(in crate::discovery::engine) fn apply_to_plan(&self, plan: &mut plan::AttachPlan) {
+    pub(in crate::discovery::engine) fn apply_to_plan(&mut self, plan: &mut plan::AttachPlan) {
         let history = self.visible_history();
         plan.entries_seen = history.decoded.len();
         plan.surfaces = history.surfaces.values().cloned().collect();
@@ -693,8 +693,6 @@ impl CaptureFacts {
             .chain(history.losses.values())
             .cloned()
             .collect();
-        report_new_gaps(&plan.skipped, &skipped);
-        plan.skipped = skipped;
         plan.modules_skipped = history
             .refusals
             .values()
@@ -705,6 +703,8 @@ impl CaptureFacts {
         if !history.interface_list.is_empty() {
             plan.interface_list.clone_from(&history.interface_list);
         }
+        report_new_gaps(&mut self.told_gaps, &skipped);
+        plan.skipped = skipped;
     }
 }
 

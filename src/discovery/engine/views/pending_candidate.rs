@@ -460,7 +460,9 @@ impl Engine {
                 &pinned,
                 &exited_views,
                 &module.key,
-            ) {
+            ) || (pinned.raw_owner_views(&module.key).is_empty()
+                && self.last_users_proven_gone(module, &exited_views))
+            {
                 continue;
             }
             let skip = Skipped {

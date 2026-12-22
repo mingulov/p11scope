@@ -21,6 +21,9 @@ pub(in crate::discovery::engine) struct CaptureFacts {
     pub(in crate::discovery::engine) staged_omissions: Option<Vec<PinOmissionWindow>>,
     /// Omissions proven healed at capture end, published as notes.
     pub(in crate::discovery::engine) settled_pin_omission_notes: Vec<render::PinOmissionNote>,
+    /// The gaps the operator was told of. The skips of a plan are no record
+    /// of that: every rebuild starts them anew.
+    pub(in crate::discovery::engine) told_gaps: BTreeSet<(String, String)>,
 }
 
 /// One observed post-omission pinning: when a committed-state

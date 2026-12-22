@@ -203,6 +203,33 @@ impl Engine {
             && !self.carried.last_selection_deferred_any
     }
 
+    /// Whether every process that used a committed module's file is proven to
+    /// be gone, so that its row leaves the plan without a loss. Either each
+    /// process that the committed rows name ended (its own generation, never a
+    /// pid missing from a list), or the row was carried past them and a
+    /// finished scan of every member shows that nobody maps the file.
+    pub(super) fn last_users_proven_gone(
+        &self,
+        module: &plan::ModuleSummary,
+        exited_views: &BTreeSet<ProcessViewId>,
+    ) -> bool {
+        let users: BTreeSet<_> = self
+            .publish
+            .modules()
+            .iter()
+            .filter(|row| row.object == module.object)
+            .map(|row| row.scanned.view)
+            .collect();
+        !users.is_empty()
+            && users.iter().all(|user| {
+                if *user == Self::CARRIED_VIEW_ID {
+                    self.carried_absence_proven()
+                } else {
+                    exited_views.contains(user) || self.exit_proven_and_released(*user)
+                }
+            })
+    }
+
     /// True when a committed carried row would drop on a full rebuild:
     /// live rows preserve everything it supplies (redundant), or no
     /// live row maps its object while absence is proven (unmapped).

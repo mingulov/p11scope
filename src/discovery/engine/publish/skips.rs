@@ -9,21 +9,35 @@ use super::*;
 /// The report folds many steps into one row; the explicit diagnostics switch
 /// says which step filed a new one. With `-v` the operator is told of those
 /// the report can call only "discovery unavailable": their texts can name a
-/// path or a process, so they go to the operator's own stderr alone.
-pub(in crate::discovery::engine) fn report_new_gaps(before: &[Skipped], now: &[Skipped]) {
+/// path or a process, so they go to the operator's own stderr alone. Each gap
+/// is told once in a capture.
+pub(in crate::discovery::engine) fn report_new_gaps(
+    told: &mut BTreeSet<(String, String)>,
+    now: &[Skipped],
+) {
     let all = crate::run::capture_diagnostics_env_on();
     if !all && !crate::run::capture_diagnostics_on() {
         return;
     }
     let unnamed =
         |skip: &Skipped| crate::render::capture_skipped_out(skip).reason == "discovery unavailable";
-    for skip in now.iter().filter(|skip| !before.contains(skip)) {
+    for skip in untold_gaps(told, now) {
         if all || unnamed(skip) {
             let text = format!("{}: {}", skip.subject, skip.reason);
             let text = crate::render::escape_controls(&text);
             let _ = crate::sink::try_stderr_line(&format!("p11scope: gap filed: {text}"));
         }
     }
+}
+
+/// The gaps of `now` that were not told yet; they are told from here on.
+pub(in crate::discovery::engine) fn untold_gaps<'a>(
+    told: &mut BTreeSet<(String, String)>,
+    now: &'a [Skipped],
+) -> Vec<&'a Skipped> {
+    now.iter()
+        .filter(|skip| told.insert(scan_gap_key(skip)))
+        .collect()
 }
 
 impl PublishState {
@@ -117,7 +131,7 @@ impl PublishState {
             &self.counters.object_skips,
             &mut self.capture_facts.visible_history_mut().scan_gap_tombstones,
         );
-        report_new_gaps(&before, &self.plan.skipped);
+        report_new_gaps(&mut self.capture_facts.told_gaps, &self.plan.skipped);
         self.plan.skipped != before
     }
 

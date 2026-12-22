@@ -795,7 +795,9 @@ fn a_discovery_record_is_reserved_before_its_hook_time_is_read() {
             if path.extension().is_none_or(|extension| extension != "rs") {
                 continue;
             }
-            let source = read(path.to_str().expect("utf-8 path"));
+            // Each file's own text: `read` would join a parent's split
+            // children, and the walk visits those too.
+            let source = fs::read_to_string(&path).expect("read BPF source");
             let lines: Vec<&str> = source.lines().collect();
             for (index, line) in lines.iter().enumerate() {
                 if line.contains("DISCOVERY.reserve") {

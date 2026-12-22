@@ -42,7 +42,7 @@ fn joint_loss_window_resource_deferral_accumulates_capacity() {
     assert!(refused > 1, "the batch delayed its offers: {refused}");
     assert_eq!(
         staged_deferred_losses(coordinator),
-        ["joint_birth_deferred_resource_capacity"],
+        ["joint_birth_deferred_resource_capacity: 1 calls of 1 processes"],
         "the delay keeps its counted gap"
     );
     assert!(
@@ -184,7 +184,7 @@ fn joint_loss_window_registration_storage_deferral_accumulates() {
     };
     assert_eq!(
         probe(0),
-        "joint_birth_deferred_resource_capacity",
+        "joint_birth_deferred_resource_capacity: 1 calls of 1 processes",
         "no room fails the early reserve"
     );
     assert!(
@@ -194,11 +194,11 @@ fn joint_loss_window_registration_storage_deferral_accumulates() {
     // Bisect the first room past the early reserve: the plan's
     // own reserve must fail there with Storage.
     let (mut lo, mut hi) = (0usize, 1usize << 20);
-    assert_eq!(probe(lo), "joint_birth_deferred_resource_capacity");
+    assert_eq!(probe(lo), "joint_birth_deferred_resource_capacity: 1 calls of 1 processes");
     assert!(probe(hi).is_empty());
     while hi - lo > 1 {
         let mid = lo + (hi - lo) / 2;
-        if probe(mid) == "joint_birth_deferred_resource_capacity" {
+        if probe(mid) == "joint_birth_deferred_resource_capacity: 1 calls of 1 processes" {
             lo = mid;
         } else {
             hi = mid;
@@ -206,7 +206,7 @@ fn joint_loss_window_registration_storage_deferral_accumulates() {
     }
     assert_eq!(
         probe(hi),
-        "joint_birth_deferred_registration_Storage",
+        "joint_birth_deferred_registration_Storage: 1 calls of 1 processes",
         "the first room past the early reserve fails the plan"
     );
     // The twin proper: that boundary room drives the exit against
@@ -321,7 +321,7 @@ fn joint_loss_window_registration_refusal_accumulates_final_count() {
     );
     assert_eq!(
         staged_birth_refusals(coordinator),
-        ["joint_birth_registration_SubjectMismatch"],
+        ["joint_birth_registration_SubjectMismatch: 1 calls of 1 processes"],
         "the verdict keeps its counted gap"
     );
     let (passes, refused) = coordinator.joint_loss_window_pending_for_test();
@@ -481,7 +481,7 @@ fn joint_machine_births_refusal_terminates_and_advances() {
     assert!(
         staged
             .iter()
-            .any(|reason| reason == "joint_birth_terminal_Admission"),
+            .any(|reason| reason.starts_with("joint_birth_terminal_Admission")),
         "the terminal gap row names the refusal: {staged:?}"
     );
     assert_eq!(
@@ -697,7 +697,7 @@ fn joint_births_preamble_refusal_terminalizes_through_wrapper() {
     assert!(
         staged
             .iter()
-            .any(|reason| reason == "joint_birth_terminal_Admission"),
+            .any(|reason| reason.starts_with("joint_birth_terminal_Admission")),
         "the terminal gap row names the refusal: {staged:?}"
     );
     assert_eq!(
@@ -765,7 +765,7 @@ fn joint_births_duplicate_refusal_terminalizes_through_wrapper() {
     assert!(
         staged
             .iter()
-            .any(|reason| reason == "joint_birth_terminal_Admission"),
+            .any(|reason| reason.starts_with("joint_birth_terminal_Admission")),
         "the terminal gap row names the refusal: {staged:?}"
     );
     assert_eq!(
@@ -833,7 +833,7 @@ fn joint_births_capacity_count_refusal_terminalizes_through_wrapper() {
     assert!(
         staged
             .iter()
-            .any(|reason| reason == "joint_birth_terminal_Capacity"),
+            .any(|reason| reason.starts_with("joint_birth_terminal_Capacity")),
         "the terminal gap row names the refusal: {staged:?}"
     );
     assert_eq!(

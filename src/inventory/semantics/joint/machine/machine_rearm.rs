@@ -169,7 +169,7 @@ impl LiveJointMachine {
         // for retry; without provenance every feed that staged this
         // quantum is the stuck session. An unapplied abandon staged
         // nothing, so this discards zero there.
-        let (stuck_feeds, discarded_calls, discarded_feeds) = if proven_stuck.is_empty() {
+        let (stuck_feeds, _, _) = if proven_stuck.is_empty() {
             coordinator.discard_stuck_session_staged()
         } else {
             coordinator.discard_proven_stuck_session(&proven_stuck)
@@ -222,15 +222,13 @@ impl LiveJointMachine {
         self.rearm.record(now);
         // The re-arm consumed the latch; a later stop must not show its code.
         self.latch.clear_audit_refusal();
-        let call_word = if discarded_calls == 1 {
-            "call"
-        } else {
-            "calls"
-        };
-        let feed_word = if discarded_feeds == 1 {
-            "feed"
-        } else {
-            "feeds"
+        let discarded = match coordinator.disclose_abandoned_calls() {
+            (0, _) => "the stuck session held no assigned calls".to_string(),
+            (calls, processes) => format!(
+                "{calls} assigned calls of {processes} processes were discarded with the stuck session, see \
+                 \"{}\"",
+                crate::discovery::engine::inventory_coordinator::CALLS_WITHOUT_DETAILS_SUBJECT
+            ),
         };
         let staging_suffix = staging_cause.map_or(String::new(), |detail| {
             format!("; staging refused at {detail}")
@@ -238,7 +236,7 @@ impl LiveJointMachine {
         coordinator.note_scope_gap(
             RUNNING_REARM_SUBJECT.to_string(),
             format!(
-                "{reason}; discarded {discarded_calls} staged {call_word} from {discarded_feeds} {feed_word} of the stuck session; per-key attribution unknown for those calls; healthy sessions keep staged proof and continue exact; processes started later are tracked{staging_suffix}"
+                "{reason}; {discarded}; healthy sessions keep staged proof and continue exact; processes started later are tracked{staging_suffix}"
             ),
         );
         Some(published)

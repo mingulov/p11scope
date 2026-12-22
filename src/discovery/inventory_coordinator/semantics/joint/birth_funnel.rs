@@ -200,6 +200,7 @@ impl BirthRefusal {
             Self::Registration(refusal) => {
                 format!("joint_birth_deferred_registration_{refusal:?}")
             }
+            Self::Native(reason) => format!("joint_birth_deferred_native_{reason:?}"),
             _ => self.reason(),
         }
     }
@@ -231,12 +232,13 @@ impl BirthRefusal {
 pub(super) fn disclose_s1_birth_refusal(
     registry: &mut CallerRegistry,
     caller: Option<CallerId>,
+    pid: Option<u32>,
     reason: String,
 ) {
     registry.record_gap(RegistryGap {
         caller,
         module: None,
-        pid: None,
+        pid,
         subject: crate::inventory_present::JOINT_BIRTH_UNAVAILABLE_SUBJECT.into(),
         reason,
         budget: None,
@@ -250,12 +252,13 @@ pub(super) fn disclose_s1_birth_refusal(
 pub(super) fn disclose_s1_birth_deferred(
     registry: &mut CallerRegistry,
     caller: Option<CallerId>,
+    pid: Option<u32>,
     reason: String,
 ) {
     registry.record_gap(RegistryGap {
         caller,
         module: None,
-        pid: None,
+        pid,
         subject: crate::inventory_present::JOINT_BIRTH_DEFERRED_SUBJECT.into(),
         reason,
         budget: None,

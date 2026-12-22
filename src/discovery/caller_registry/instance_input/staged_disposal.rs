@@ -15,6 +15,10 @@ owned_state! {
         /// and consumed (taken) by the re-arm. A latch blocks the next
         /// demand until re-arm or hold, so no stale read is possible.
         quantum_touched_feeds: std::collections::BTreeSet<RegistryInstanceId>,
+        /// Calls of this quantum that were assigned to a process and then
+        /// lost their details. Named, one row per process, when the quantum
+        /// is published or given up. Bounded like the touched set.
+        quantum_lost_calls: std::collections::BTreeMap<RegistryInstanceId, LostCalls>,
         /// Clean passes published since the last stuck-session abandon
         /// (the reseed health gate): every running re-arm discard trips
         /// it to zero, each publish-complete ticks it up, saturating at
@@ -34,10 +38,20 @@ owned_state! {
     }
 }
 
+/// Calls of one process at one provider that are counted, but whose key
+/// details are gone.
+#[derive(Clone, Copy)]
+pub(crate) struct LostCalls {
+    pub(crate) caller: CallerId,
+    pub(crate) module: ModuleId,
+    pub(crate) calls: u64,
+}
+
 impl StagedDisposalState {
     pub(crate) fn new() -> Self {
         Self {
             quantum_touched_feeds: std::collections::BTreeSet::new(),
+            quantum_lost_calls: std::collections::BTreeMap::new(),
             passes_since_session_abandon: crate::semantics_key_use::RESEED_HEALTH_CLEAN_PASSES,
             staged_disposal: None,
             #[cfg(test)]
@@ -109,6 +123,48 @@ impl CallerRegistry {
     /// nothing and touch nothing.
     pub(super) fn note_quantum_touch(&mut self, id: RegistryInstanceId) {
         self.disposal.quantum_touched_feeds.insert(id);
+    }
+
+    /// Calls this quantum assigned that still wait for their key details,
+    /// and the processes that made them.
+    pub(crate) fn waiting_calls(&self) -> (usize, usize) {
+        let mut callers = BTreeSet::new();
+        let mut calls = 0usize;
+        for id in &self.disposal.quantum_touched_feeds {
+            let depth = self
+                .instance_state
+                .semantics
+                .get(id)
+                .map_or(0, |record| record.feed.staged_len());
+            if depth > 0 {
+                calls = calls.saturating_add(depth);
+                callers.extend(self.instance_state.records.get(id).map(|row| row.caller));
+            }
+        }
+        (calls, callers.len())
+    }
+
+    /// Calls assigned to `id` whose key details are gone.
+    pub(super) fn note_lost_calls(&mut self, id: RegistryInstanceId, calls: u64) {
+        let Some(record) = self.instance_state.records.get(&id) else {
+            return;
+        };
+        let lost = self
+            .disposal
+            .quantum_lost_calls
+            .entry(id)
+            .or_insert(LostCalls {
+                caller: record.caller,
+                module: record.module,
+                calls: 0,
+            });
+        lost.calls = lost.calls.saturating_add(calls);
+    }
+
+    /// The calls that lost their details since the last publish, per
+    /// process and provider, for the row that names them.
+    pub(crate) fn take_lost_calls(&mut self) -> impl Iterator<Item = LostCalls> + use<> {
+        std::mem::take(&mut self.disposal.quantum_lost_calls).into_values()
     }
 
     /// Take and clear the per-quantum touched set (running re-arm
@@ -209,6 +265,7 @@ impl CallerRegistry {
             // The discard drained staging on a possibly-ended feed:
             // reseed arms may have opened while the tick visit lags.
             self.note_feed_changed(*id);
+            self.note_lost_calls(*id, depth as u64);
             calls = calls.saturating_add(depth as u64);
             feeds = feeds.saturating_add(1);
             stuck.push(*id);

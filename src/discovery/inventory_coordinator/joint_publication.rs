@@ -392,6 +392,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             Some(clause) => format!("{reason}; {clause}"),
             None => reason,
         };
+        let (calls, processes) = self.registry.waiting_calls();
+        let reason = match calls {
+            0 => reason,
+            _ => format!("{reason}; {calls} assigned calls of {processes} processes waited for it"),
+        };
         self.note_scope_gap("unfinished joint publication abandoned".to_string(), reason);
         debug_assert!(
             !self.publication_pending(),

@@ -760,7 +760,7 @@ fn joint_birth_batch_deferral_skips_healthy_joint_feeds() {
             );
             assert_eq!(
                 deferred,
-                ["joint_birth_deferred_resource_capacity"],
+                ["joint_birth_deferred_resource_capacity: 1 calls of 1 processes"],
                 "the association-storage delay is a counted gap"
             );
         }

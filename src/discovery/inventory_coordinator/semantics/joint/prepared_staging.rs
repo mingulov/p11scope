@@ -429,6 +429,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             disclose_s1_birth_refusal(
                 &mut self.registry,
                 caller,
+                caller
+                    .and_then(|caller| self.adapter.record(caller))
+                    .map(|record| record.pid),
                 BirthRefusal::Claim(Some(refusal)).reason(),
             );
         }

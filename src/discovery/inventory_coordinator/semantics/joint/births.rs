@@ -67,6 +67,48 @@ pub(super) fn index_batch_entries(
     by_binding
 }
 
+/// One provider instance of one process image.
+type InstanceOf = (u64, u64, crate::discovery::instances::InstanceId);
+
+fn instance_of(entry: &PreparedAdmission) -> Option<InstanceOf> {
+    let Some(Ok(input)) = &entry.input else {
+        return None;
+    };
+    let (_, image, router, _) = input.journal_binding();
+    Some((image.task_cookie, image.exec_id, router))
+}
+
+/// The calls of each instance in the batch.
+fn calls_per_instance(batch: &PreparedSemanticBatch) -> BTreeMap<InstanceOf, usize> {
+    let mut calls = BTreeMap::new();
+    for instance in batch.entries.iter().filter_map(instance_of) {
+        *calls.entry(instance).or_insert(0) += 1;
+    }
+    calls
+}
+
+/// How much a refusal of the whole batch concerns: the calls of the
+/// processes whose birth it held, and how many processes those are.
+fn batch_extent(batch: &PreparedSemanticBatch) -> String {
+    let images: BTreeSet<(u64, u64)> = batch
+        .current
+        .iter()
+        .filter(|receipt| receipt.birth_quantum().is_some())
+        .map(|receipt| (receipt.image().task_cookie, receipt.image().exec_id))
+        .collect();
+    let calls = batch
+        .entries
+        .iter()
+        .filter(|entry| {
+            matches!(&entry.input, Some(Ok(input)) if {
+                let image = input.journal_binding().1;
+                images.contains(&(image.task_cookie, image.exec_id))
+            })
+        })
+        .count();
+    format!("{calls} calls of {} processes", images.len())
+}
+
 pub(super) fn deferred_disposition(
     registry: &mut CallerRegistry,
     batch: &PreparedSemanticBatch,
@@ -91,7 +133,8 @@ pub(super) fn deferred_disposition(
         // feed: nothing was delayed, so no delay is disclosed.
         return reoffers;
     }
-    disclose_s1_birth_deferred(registry, None, deferred_reason);
+    let extent = batch_extent(batch);
+    disclose_s1_birth_deferred(registry, None, None, format!("{deferred_reason}: {extent}"));
     reoffers
 }
 
@@ -433,7 +476,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     ));
                 }
                 let reason = refusal.reason();
-                disclose_s1_birth_refusal(&mut self.registry, None, reason.clone());
+                disclose_s1_birth_refusal(
+                    &mut self.registry,
+                    None,
+                    None,
+                    format!("{reason}: {}", batch_extent(batch)),
+                );
                 let domain = batch.domain;
                 return Ok(PreparedBirthDisposition {
                     installed: 0,
@@ -705,14 +753,34 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             causes: refused_causes,
         };
         let mut reoffers = Vec::new();
+        let mut calls = None;
         for link in &association {
             if let Some((caller, refusal)) = link.refusal {
+                let pid = caller
+                    .and_then(|caller| self.adapter.record(caller))
+                    .map(|record| record.pid);
                 match &link.deferred {
                     Some(deferred) => {
                         disclose_s1_birth_deferred(
                             &mut self.registry,
                             caller,
-                            refusal.deferred_reason(),
+                            pid,
+                            match refusal {
+                                BirthRefusal::Native(_) => format!(
+                                    "{}: {} calls so far without key details",
+                                    refusal.deferred_reason(),
+                                    link.entry
+                                        .and_then(|entry| instance_of(&batch.entries[entry]))
+                                        .and_then(|instance| {
+                                            calls
+                                                .get_or_insert_with(|| calls_per_instance(batch))
+                                                .get(&instance)
+                                                .copied()
+                                        })
+                                        .unwrap_or(0)
+                                ),
+                                _ => refusal.deferred_reason(),
+                            },
                         );
                         reoffers.push(BirthReoffer {
                             caller,
@@ -723,7 +791,12 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                         });
                     }
                     _ => {
-                        disclose_s1_birth_refusal(&mut self.registry, caller, refusal.reason());
+                        disclose_s1_birth_refusal(
+                            &mut self.registry,
+                            caller,
+                            pid,
+                            refusal.reason(),
+                        );
                     }
                 }
             }
@@ -789,7 +862,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 // overflow, but birth-bearing receipts are always
                 // countable. No pending batch means no prepared
                 // births (affected zero, nothing to mark decided).
-                let (domain, affected) = match self
+                let (domain, affected, extent) = match self
                     .semantic_finalizer
                     .as_mut()
                     .and_then(|state| state.pending_semantic.as_mut())
@@ -801,11 +874,16 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                             .filter(|receipt| receipt.birth_quantum().is_some())
                             .count();
                         batch.births_decided = true;
-                        (batch.domain, affected)
+                        (batch.domain, affected, batch_extent(batch))
                     }
-                    _ => (producers.native_domain(), 0),
+                    _ => (producers.native_domain(), 0, "no batch was held".into()),
                 };
-                disclose_s1_birth_refusal(&mut self.registry, None, reason.clone());
+                disclose_s1_birth_refusal(
+                    &mut self.registry,
+                    None,
+                    None,
+                    format!("{reason}: {extent}"),
+                );
                 PreparedBirthDisposition {
                     installed: 0,
                     reoffers: Vec::new(),

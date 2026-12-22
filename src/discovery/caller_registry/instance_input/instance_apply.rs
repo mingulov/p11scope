@@ -465,6 +465,7 @@ impl CallerRegistry {
         // delay here. One branch when the diagnostic is off.
         self.settlement_latency
             .call_applied(input.facts.ts_ns, super::now_ns);
+        let retired = record.state == InstanceLifecycle::Retired;
         let state = &self.instance_state.semantics[&id];
         let historical = if self.instance_state.negative_exhausted {
             Some(InstanceReason::NegativeStateCapacity)
@@ -503,6 +504,9 @@ impl CallerRegistry {
             state.historical_only_returns = state.historical_only_returns.saturating_add(1);
             state.reasons.insert(reason);
             state.lossy = true;
+            if retired {
+                self.note_lost_calls(id, 1);
+            }
             return;
         }
         let downgrade = if !input.facts.authorized {

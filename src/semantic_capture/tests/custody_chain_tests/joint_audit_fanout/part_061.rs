@@ -469,7 +469,7 @@ fn joint_birth_per_key_resource_skips_healthy_joint_duplicate() {
     );
     assert_eq!(
         empty_fresh.deferred,
-        ["joint_birth_deferred_resource_capacity"],
+        ["joint_birth_deferred_resource_capacity: 1 calls of 1 processes"],
         "batch fresh: counted delay gap"
     );
     assert_eq!(

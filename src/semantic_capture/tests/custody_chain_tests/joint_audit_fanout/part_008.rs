@@ -433,7 +433,8 @@ fn joint_machine_abandon_finishes_applied_phases_without_their_frame() {
         (
             false,
             RegistryJointPhase::AppliedBound,
-            "test abandon; its frame was not retained",
+            "test abandon; its frame was not retained; \
+             3 assigned calls of 1 processes waited for it",
         ),
     ] {
         let mut fixture = applied_publication_scene(pressure);

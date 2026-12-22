@@ -406,6 +406,14 @@ const PINNED: &[&str] = &[
 /// check 1 then scans). Walk verbs are listed here so check 2
 /// stays a name-closure check; check 1 polices the verbs.
 const ALLOW_NAMES: &[&str] = &[
+    // One pass over the batch, and only when a birth is refused or late:
+    // it counts the calls the gap row tells.
+    "batch_extent",
+    "calls_per_instance",
+    "instance_of",
+    // One indexed read of the caller's own record.
+    "caller_pid",
+    "record",
     // Walk verbs: policed by check 1 (collection-qualified),
     // not by name here.
     // verb, see check 1.

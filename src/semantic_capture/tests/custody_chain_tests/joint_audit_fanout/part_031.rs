@@ -572,9 +572,17 @@ fn joint_machine_post_apply_refusal_rearms_and_next_quantum_publishes() {
     );
     let reasons = watchdog_rearm_gap_reasons(&fixture);
     assert!(
-        reasons.iter().any(|reason| reason.contains("stuck session")
-            && reason.contains("discarded 3 staged calls from 1 feed of")),
-        "the re-arm gap counts the stuck session's discard: {reasons:?}"
+        reasons
+            .iter()
+            .any(|reason| reason.contains("3 assigned calls of 1 processes were discarded")),
+        "the re-arm gap counts the discarded calls: {reasons:?}"
+    );
+    let named = watchdog_named_losses(&fixture);
+    assert_eq!(named.len(), 1, "one row per process: {named:?}");
+    assert_eq!(named[0].0, Some(pid));
+    assert!(
+        named[0].1.starts_with("3 calls: "),
+        "{named:?}"
     );
     assert_eq!(
         fixture.machine.disposition_reason(),

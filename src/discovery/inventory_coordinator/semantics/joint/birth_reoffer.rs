@@ -197,6 +197,11 @@ pub(super) fn birth_reoffer_keys(
 
 #[cfg_attr(not(test), allow(dead_code))] // Staged ports; no Joint lane uses them yet.
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// The process of a caller, also after it ended.
+    fn caller_pid(&self, caller: Option<CallerId>) -> Option<u32> {
+        self.adapter.record(caller?).map(|record| record.pid)
+    }
+
     /// A deferred birth whose re-offer could not run (budget
     /// spent, or no live capture to re-mint on) lands its
     /// original refusal here, exactly once, under the permanent
@@ -208,7 +213,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .joint_birth_funnel
             .reoffer_exhausted
             .saturating_add(1);
-        disclose_s1_birth_refusal(&mut self.registry, reoffer.caller, reoffer.reason.clone());
+        let pid = self.caller_pid(reoffer.caller);
+        disclose_s1_birth_refusal(
+            &mut self.registry,
+            reoffer.caller,
+            pid,
+            reoffer.reason.clone(),
+        );
     }
 
     /// Count one armed deferred re-offer beside its delay gap. Only
@@ -467,9 +478,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .joint_birth_funnel
             .reoffer_oversized
             .saturating_add(1);
+        let pid = self.caller_pid(reoffer.caller);
         disclose_s1_birth_refusal(
             &mut self.registry,
             reoffer.caller,
+            pid,
             format!("{} reoffer_oversized", reoffer.reason),
         );
     }
@@ -594,9 +607,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// [`Self::execute_birth_reoffer`] calls this.
     fn note_reoffer_no_evict(&mut self, caller: Option<CallerId>, reason: &str) {
         if self.registry.note_evict_unsafe_once(reason) {
+            let pid = self.caller_pid(caller);
             disclose_s1_birth_refusal(
                 &mut self.registry,
                 caller,
+                pid,
                 format!("joint_birth_reoffer_no_evict {reason}"),
             );
         }
@@ -612,7 +627,13 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .joint_birth_funnel
             .reoffer_declined
             .saturating_add(1);
-        disclose_s1_birth_refusal(&mut self.registry, reoffer.caller, reoffer.reason.clone());
+        let pid = self.caller_pid(reoffer.caller);
+        disclose_s1_birth_refusal(
+            &mut self.registry,
+            reoffer.caller,
+            pid,
+            reoffer.reason.clone(),
+        );
     }
 
     /// A deferred birth re-offered past the attempt cap (r17 s4):

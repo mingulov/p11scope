@@ -52,7 +52,7 @@ fn joint_births_capacity_bytes_refusal_terminalizes_through_wrapper() {
     assert!(
         staged
             .iter()
-            .any(|reason| reason == "joint_birth_terminal_Capacity"),
+            .any(|reason| reason.starts_with("joint_birth_terminal_Capacity")),
         "the terminal gap row names the refusal: {staged:?}"
     );
     assert_eq!(
@@ -113,7 +113,7 @@ fn joint_births_unstaged_refusal_terminalizes_with_zero_affected() {
     assert!(
         staged
             .iter()
-            .any(|reason| reason == "joint_birth_terminal_Admission"),
+            .any(|reason| reason.starts_with("joint_birth_terminal_Admission")),
         "the terminal gap row names the refusal: {staged:?}"
     );
     assert_eq!(
@@ -432,7 +432,7 @@ fn joint_birth_batch_deferral_reoffers_mixed_partition_receipt() {
         .collect();
     assert_eq!(
         deferred,
-        ["joint_birth_deferred_resource_capacity"],
+        ["joint_birth_deferred_resource_capacity: 2 calls of 1 processes"],
         "the association-storage delay is a counted gap"
     );
 }

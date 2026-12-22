@@ -580,6 +580,13 @@ impl RefreshQueue {
         }
     }
 
+    /// `pid` was attempted: its kept-fresh priority is spent.
+    pub(crate) fn note_attempted(&mut self, pid: u32) {
+        if let Some(request) = self.queue.get_mut(&pid) {
+            request.deferred_fresh = false;
+        }
+    }
+
     /// `pid` was not attempted: it keeps fresh priority for one more
     /// tick, unless it already had that tick.
     pub(crate) fn keep_fresh(&mut self, pid: u32) {
@@ -587,6 +594,17 @@ impl RefreshQueue {
             && !request.fresh_carry_spent
         {
             request.deferred_fresh = true;
+        }
+    }
+
+    /// A classification used the extra fresh tick `pid` was kept for: it
+    /// cannot earn another.
+    pub(crate) fn spend_fresh_carry(&mut self, pid: u32) {
+        if let Some(request) = self.queue.get_mut(&pid)
+            && request.deferred_fresh
+        {
+            request.deferred_fresh = false;
+            request.fresh_carry_spent = true;
         }
     }
 
@@ -629,6 +647,8 @@ impl RefreshQueue {
         self.queue.get(pid)
     }
 
+    /// Test-only staging of a queued request. Never in release bytes.
+    #[cfg(test)]
     pub(crate) fn get_mut(&mut self, pid: &u32) -> Option<&mut RefreshRequest> {
         self.queue.get_mut(pid)
     }

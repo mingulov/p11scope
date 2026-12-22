@@ -181,22 +181,13 @@ impl Engine {
             // whose carry-over was not already spent (genuinely new
             // arrivals), never for this tick's carry-over spenders.
             for pid in fresh.iter() {
-                if let Some(request) = self.refresh_queue.get_mut(pid)
-                    && request.deferred_fresh
-                {
-                    request.deferred_fresh = false;
-                    request.fresh_carry_spent = true;
-                }
+                self.refresh_queue.spend_fresh_carry(*pid);
             }
             // A fresh pid the window itself deferred was never attempted:
             // it keeps fresh priority next tick instead of demoting by age.
             let fresh_set: BTreeSet<u32> = fresh.iter().copied().collect();
             for pid in deferred.iter().filter(|pid| fresh_set.contains(pid)) {
-                if let Some(request) = self.refresh_queue.get_mut(pid)
-                    && !request.fresh_carry_spent
-                {
-                    request.deferred_fresh = true;
-                }
+                self.refresh_queue.keep_fresh(*pid);
             }
             let backlog: BTreeSet<u32> = backlog_pids.into_iter().collect();
             let rotation_set: BTreeSet<u32> = rotation.into_iter().collect();

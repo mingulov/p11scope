@@ -183,9 +183,7 @@ impl Engine {
                             _ => self.scheduler.note_newcomer_attempt(pid),
                         }
                         // Attempted at last: kept-fresh priority is spent.
-                        if let Some(request) = self.refresh_queue.get_mut(&pid) {
-                            request.deferred_fresh = false;
-                        }
+                        self.refresh_queue.note_attempted(pid);
                         if provider_free {
                             self.newcomer.settle_arrival(pid);
                             self.turnover.note_probation_completed();
@@ -240,9 +238,7 @@ impl Engine {
                 _ => self.scheduler.note_newcomer_attempt(pid),
             }
             // Attempted at last: kept-fresh priority is spent.
-            if let Some(request) = self.refresh_queue.get_mut(&pid) {
-                request.deferred_fresh = false;
-            }
+            self.refresh_queue.note_attempted(pid);
             let open_start = crate::attach::monotonic_ns();
             let opened = ProcessView::open_with_budget(id, pid, &mut self.budget);
             self.stage_timings.span(

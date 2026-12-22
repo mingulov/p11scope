@@ -412,5 +412,57 @@ class IntermittentBoundsTests(unittest.TestCase):
         self.assertIn("cannot read", result.stderr)
 
 
+class CurrentRunTests(unittest.TestCase):
+    """This run's own rows judge it; other branches never do."""
+
+    def judge(self, legs, earlier=(), window=3):
+        with tempfile.TemporaryDirectory() as tmp:
+            for kernel, rows in legs.items():
+                cells = Path(tmp) / "current" / f"run-tree-{kernel}" / "cells"
+                cells.mkdir(parents=True)
+                (cells / "results.jsonl").write_text(
+                    "".join(json.dumps(item) + "\n" for item in rows))
+            path = Path(tmp) / "history.json"
+            path.write_text(json.dumps(history(list(earlier))))
+            return subprocess.run(
+                [sys.executable, "-I", str(SCRIPT),
+                 "--history-json", str(path), "--window", str(window),
+                 "--kernel", "host", "--kernel", "v6.6.157",
+                 "--ref", "test/x", "--current-run-id", "9",
+                 "--current-results", str(Path(tmp) / "current"),
+                 "--cell", f"{CELL}=task/fix"],
+                capture_output=True, text=True, timeout=30)
+
+    def test_a_run_with_no_results_fails_despite_old_passes(self):
+        green = run_entry(1, host_rows=[row(CELL, True)],
+                          guest_rows=[row(CELL, True)])
+        for legs in ({}, {"host": [], "v6.6.157": []},
+                     {"host": [row(OTHER, True)],
+                      "v6.6.157": [row(OTHER, True)]}):
+            result = self.judge(legs, [green])
+            self.assertEqual(1, result.returncode, result.stdout)
+
+    def test_no_pass_on_any_leg_of_this_run_fails(self):
+        bad = [row(CELL, False, "expected-failure")]
+        green = run_entry(1, host_rows=[row(CELL, True)],
+                          guest_rows=[row(CELL, True)])
+        result = self.judge({"host": bad, "v6.6.157": bad}, [green])
+        self.assertEqual(1, result.returncode, result.stdout)
+        self.assertIn("passed on no kernel leg of this run", result.stderr)
+        result = self.judge({"host": bad, "v6.6.157": [row(CELL, True)]})
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("not yet applied", result.stdout)
+
+    def test_passes_on_other_branches_do_not_hold_the_bound(self):
+        bad = [row(CELL, False, "expected-failure")]
+        own = [run_entry(i, host_rows=bad, guest_rows=[row(CELL, True)])
+               for i in (2, 1)]
+        other = run_entry(3, branch="main", host_rows=[row(CELL, True)])
+        result = self.judge({"host": bad, "v6.6.157": [row(CELL, True)]},
+                            [other, *own])
+        self.assertEqual(1, result.returncode, result.stdout)
+        self.assertIn(f"{CELL} on host went 3 runs", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

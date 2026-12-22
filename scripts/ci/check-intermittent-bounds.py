@@ -11,6 +11,13 @@ listed cell must show at least one passing row on every listed kernel
 leg. A (cell, kernel) pair with no pass in the window fails naming
 the cell, its owning lanes and the window's run ids.
 
+With --current-results the gate judges this run's own rows and the
+history of --ref only: the current run heads the window, every leg
+must have produced the listed cells, a cell that passed on no leg of
+this run fails, and the N-run bound applies once the ref has N runs
+(a shorter history is printed as not yet bounded, never borrowed
+from another branch).
+
 History comes from the workflow's own uploaded run-tree artifacts
 (results.jsonl, 7-day retention): the newest completed runs across
 branches, so the gate needs no ordering behind the current run-tree
@@ -84,8 +91,9 @@ def gh(args, timeout=120):
     return proc.stdout
 
 
-def list_runs(repo, workflow, limit):
+def list_runs(repo, workflow, limit, ref=None):
     out = gh(["run", "list", "--repo", repo, "--workflow", workflow,
+              *([] if ref is None else ["--branch", ref]),
               "--limit", str(limit), "--json",
               "databaseId,headBranch,conclusion,createdAt"])
     try:
@@ -113,20 +121,8 @@ def run_artifacts(repo, run_id):
     return found
 
 
-def artifact_results(url):
-    # Returns (rows, note): rows is None when the artifact carries
-    # no usable evidence. An artifact with any schema-invalid row
-    # is unusable as a whole (its source run already went red):
-    # corrupt evidence never counts as a pass or a miss.
-    blob = gh(["api", url])
-    try:
-        with zipfile.ZipFile(io.BytesIO(blob)) as archive:
-            try:
-                raw = archive.read(RESULTS_PATH).decode("utf-8")
-            except KeyError:
-                return None, "results file absent"
-    except zipfile.BadZipFile:
-        raise RuntimeError("artifact zip is unparseable")
+def parse_rows(raw):
+    """(rows, note): rows is None when any line is unusable."""
     rows = []
     for number, line in enumerate(raw.splitlines(), 1):
         if not line.strip():
@@ -145,10 +141,71 @@ def artifact_results(url):
     return rows, ""
 
 
-def fetch_history(repo, workflow, window, kernels):
+def artifact_results(url):
+    # Returns (rows, note): rows is None when the artifact carries
+    # no usable evidence. An artifact with any schema-invalid row
+    # is unusable as a whole (its source run already went red):
+    # corrupt evidence never counts as a pass or a miss.
+    blob = gh(["api", url])
+    try:
+        with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+            try:
+                raw = archive.read(RESULTS_PATH).decode("utf-8")
+            except KeyError:
+                return None, "results file absent"
+    except zipfile.BadZipFile:
+        raise RuntimeError("artifact zip is unparseable")
+    return parse_rows(raw)
+
+
+def current_entry(directory, run_id, ref, kernels):
+    """This run's own rows, from its downloaded run-tree artifacts.
+
+    DIRECTORY/run-tree-<kernel>/cells/results.jsonl per leg; an absent
+    or unusable leg is None.
+    """
+    results = {}
+    for kernel in kernels:
+        path = Path(directory) / (ARTIFACT_PREFIX + kernel) / RESULTS_PATH
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            results[kernel] = None
+            continue
+        rows, note = parse_rows(text)
+        if rows is None:
+            print(f"check-intermittent-bounds: unusable current result "
+                  f"{kernel}: {note}", file=sys.stderr)
+        results[kernel] = rows
+    return {"id": run_id, "branch": ref, "results": results}
+
+
+def judge_current(current, cells, kernels):
+    """Failures of this run alone."""
+    failures = []
+    missing = [kernel for kernel in kernels
+               if not current["results"].get(kernel)]
+    for kernel in missing:
+        failures.append(f"this run has no run-tree results on {kernel}")
+    for cell, _lane in cells:
+        passed = []
+        for kernel in kernels:
+            rows = current["results"].get(kernel)
+            if not rows:
+                continue
+            found = [row for row in rows if row.get("cell") == cell]
+            if not found:
+                failures.append(f"{cell} did not run on {kernel} in this run")
+            passed.extend(is_positive(row) for row in found)
+        if not any(passed):
+            failures.append(f"{cell} passed on no kernel leg of this run")
+    return failures
+
+
+def fetch_history(repo, workflow, window, kernels, ref=None, skip=None):
     history = []
     try:
-        runs = list_runs(repo, workflow, window + LIST_SLACK)
+        runs = list_runs(repo, workflow, window + LIST_SLACK, ref)
     except RuntimeError as error:
         return None, str(error)
     for run in runs:
@@ -157,7 +214,7 @@ def fetch_history(repo, workflow, window, kernels):
         if run.get("conclusion") not in ("success", "failure"):
             continue
         run_id = run.get("databaseId")
-        if not isinstance(run_id, int):
+        if not isinstance(run_id, int) or run_id == skip:
             continue
         try:
             artifacts = run_artifacts(repo, run_id)
@@ -237,7 +294,7 @@ def is_positive(row):
     )
 
 
-def judge(history, cells, kernels, window):
+def judge(history, cells, kernels, window, current=None):
     # Precondition: every row already passed the shared schema
     # validation at load (fetch_history skips corrupt artifacts
     # loudly; load_history_json refuses corrupt input). The judge
@@ -250,11 +307,17 @@ def judge(history, cells, kernels, window):
               "artifacts in scope: cannot bound anything; refusing "
               "to pass on no evidence", file=sys.stderr)
         return 1
+    failures = []
+    if current is not None:
+        failures = judge_current(current, cells, kernels)
     window_runs = history[:window]
+    bounded = current is None or len(window_runs) >= window
     print("check-intermittent-bounds: window: %s" % ", ".join(
         f"{run.get('id')} ({run.get('branch')})" for run in window_runs))
-    failures = []
-    for cell in sorted(lanes):
+    if not bounded:
+        print(f"check-intermittent-bounds: {len(window_runs)} of {window} "
+              f"runs on this ref: the run bound is not yet applied")
+    for cell in sorted(lanes) if bounded else ():
         for kernel in kernels:
             observed = []
             last_pass = None
@@ -307,7 +370,14 @@ def main(argv=None):
     parser.add_argument("--kernel", action="append", default=[],
                         help="kernel leg (default: all run-tree legs)")
     parser.add_argument("--history-json", default=None)
+    parser.add_argument("--ref", default=None,
+                        help="branch whose history is judged")
+    parser.add_argument("--current-results", default=None,
+                        help="directory of this run's run-tree artifacts")
+    parser.add_argument("--current-run-id", type=int, default=0)
     args = parser.parse_args(argv)
+    if args.current_results is not None and not args.ref:
+        return fail("--current-results needs --ref")
     if args.window < 1:
         return fail("--window must be at least 1")
     cells = []
@@ -327,11 +397,18 @@ def main(argv=None):
         if not args.repo:
             return fail("--repo is required without --history-json")
         history, error = fetch_history(args.repo, args.workflow,
-                                       args.window, kernels)
+                                       args.window, kernels, args.ref,
+                                       args.current_run_id)
         if history is None:
             print(f"check-intermittent-bounds: {error}", file=sys.stderr)
             return 2
-    return judge(history, cells, kernels, args.window)
+    current = None
+    if args.current_results is not None:
+        current = current_entry(args.current_results, args.current_run_id,
+                                args.ref, kernels)
+        history = [current] + [run for run in history
+                               if run.get("branch") == args.ref]
+    return judge(history, cells, kernels, args.window, current)
 
 
 if __name__ == "__main__":

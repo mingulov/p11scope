@@ -2263,15 +2263,16 @@ jobs:
           retention-days: 7
   # Intermittent bounds: an --intermittent-failure declaration may land
   # as a known-signature failure on any single run, but a cell that has
-  # gone 10 completed runs without passing on a kernel leg fails this
-  # gate (owning lanes are named on the run-tree job's flags, mirrored
-  # below; a renamed cell breaks loudly here). Reads the workflow's own
-  # run-tree artifacts (7-day retention), newest completed runs first,
-  # so it needs no ordering behind the current matrix and judges with
-  # one run of lag. Needs actions:read for the artifacts API.
+  # gone 10 runs of this ref without passing on a kernel leg fails this
+  # gate, and so does a cell that passed on no leg of this run (owning
+  # lanes are named on the run-tree job's flags, mirrored below; a
+  # renamed cell breaks loudly here). Reads this run's run-tree
+  # artifacts and the same ref's earlier ones (7-day retention). Needs
+  # actions:read for the artifacts API.
   run-tree-intermittent-bounds:
+    needs: run-tree
     runs-on: ubuntu-26.04
-    if: github.event_name != 'schedule'
+    if: ${{ !cancelled() && github.event_name != 'schedule' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -2280,13 +2281,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-      - name: Bound the intermittent cells over recent runs
+      - name: Take this run's run-tree results
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: run-tree-*
+          path: ${{ runner.temp }}/current-run-tree
+      - name: Bound the intermittent cells over this ref's runs
         env:
           GH_TOKEN: ${{ github.token }}
+          REF_NAME: ${{ github.head_ref || github.ref_name }}
         run: |
           set -euo pipefail
           python3 -I scripts/ci/check-intermittent-bounds.py \
             --repo "${{ github.repository }}" --window 10 \
+            --ref "$REF_NAME" --current-run-id "${{ github.run_id }}" \
+            --current-results "$RUNNER_TEMP/current-run-tree" \
             --cell privileged_run_tree_unprearmed_shortlived_descendants_reach_high_coverage=task/v080-replace-inplace \
             --cell privileged_run_tree_arming_exhaustion_still_stages_and_counts=task/v080-replace-inplace
   # Real browsers: Firefox and Chromium started through Playwright with

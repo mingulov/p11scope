@@ -49,7 +49,6 @@
     "test_mt_system_barrier.py": 8,
     "test_multi_host_refusal.py": 8,
     "test_nullable_sweep.py": 11,
-    "test_object_journal_qualification.py": 13,
     "test_operator_output_qualification.py": 24,
     "test_package_preview.py": 38,
     "test_prepared_dependency_evidence.py": 5,

@@ -524,6 +524,17 @@ fn stat_read_loop_matches_the_oracle() {
                 io_outcome(&procfs::read_stat_bytes(&mut reader))
             }
         };
+        // The one deliberate difference: a process name that is not
+        // UTF-8 reads with replacement characters instead of failing
+        // the whole record.
+        if name == "bad-utf8" {
+            assert_eq!(outcome(true).2, "InvalidData:stat utf8");
+            assert_eq!(
+                outcome(false),
+                (true, "\u{fffd}\u{fffd}".to_string(), String::new())
+            );
+            continue;
+        }
         assert_eq!(outcome(false), outcome(true), "script {name}");
     }
     // Live read equivalence (stable fields only: comm + starttime).

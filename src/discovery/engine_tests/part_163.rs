@@ -6,7 +6,7 @@
 fn a_process_that_ends_while_the_plan_is_built_does_not_hold_the_others_up() {
     // Not in a preflight, but after the last one.
     const AT_APPLY: usize = usize::MAX;
-    for (which, preflight) in [("plain", 0), ("plain", 1), ("provider", 0), ("provider", 1), ("retained", 0), ("retained", 1), ("plain", AT_APPLY), ("retained", AT_APPLY), ("retained provider", AT_APPLY), ("retained provider", 0), ("retained provider", 1)] {
+    for (which, preflight) in [("plain", 0), ("plain", 1), ("provider", 0), ("provider", 1), ("provider", AT_APPLY), ("retained", 0), ("retained", 1), ("plain", AT_APPLY), ("retained", AT_APPLY), ("retained provider", AT_APPLY), ("retained provider", 0), ("retained provider", 1)] {
         let what = format!("{which}, preflight {preflight}");
         let dir = tempfile::tempdir().expect("a fixture directory");
         let provider = system_scope_build_fixture(dir.path(), "ends-in-tick");
@@ -43,6 +43,13 @@ fn a_process_that_ends_while_the_plan_is_built_does_not_hold_the_others_up() {
                 .all(|skip| skip.subject != "live discovery generation"),
             "{what}: no refused candidate"
         );
+        let named = engine
+            .publish
+            .counters
+            .object_skips
+            .iter()
+            .any(|skip| skip.subject == "live inventory generation");
+        assert_eq!(named, which == "provider", "{what}: the provider nobody hooked is named");
         let view = engine
             .view_table
             .views
@@ -86,7 +93,9 @@ fn a_process_that_ends_while_the_plan_is_built_does_not_hold_the_others_up() {
 fn newcomers_are_hooked_in_every_tick_although_one_process_ends_in_each() {
     // How many candidates each tick judges when no process ends.
     let mut quiet = Vec::new();
-    for ends_with in [None, Some(false), Some(true)] {
+    for (ends_with, at_apply) in
+        [(None, false), (Some(false), false), (Some(true), false), (Some(true), true)]
+    {
         let provider_ends = ends_with == Some(true);
         let dir = tempfile::tempdir().expect("a fixture directory");
         let driver = system_scope_build_driver(dir.path());
@@ -101,7 +110,7 @@ fn newcomers_are_hooked_in_every_tick_although_one_process_ends_in_each() {
         let (mut holders, mut ended) = (Vec::new(), Vec::new());
         let mut living: Vec<u32> = Vec::new();
         for (tick, name) in names.iter().enumerate() {
-            let what = format!("ended process with a provider: {ends_with:?}, tick {tick}");
+            let what = format!("ended process with a provider: {ends_with:?}, at the apply: {at_apply}, tick {tick}");
             let holder = system_scope_spawn_loaded(&driver, &providers[tick]);
             living.push(holder.pid());
             holders.push(holder);
@@ -116,7 +125,11 @@ fn newcomers_are_hooked_in_every_tick_although_one_process_ends_in_each() {
             };
             u07_name_members(scope.path(), &living.iter().copied().chain(ends).collect::<Vec<_>>());
             let before = session.preflight_targets.borrow().len();
-            session.lose_generations_at_preflight([None, ends]);
+            if at_apply {
+                engine.apply_knobs.end_pid_at_next_apply_for_test = ends;
+            } else {
+                session.lose_generations_at_preflight([None, ends]);
+            }
             u07_tick(&mut engine, &mut session, &mut true);
             let judged = session.preflight_targets.borrow().len() - before;
             match ends_with {

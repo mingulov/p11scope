@@ -181,6 +181,11 @@ impl Engine {
             targets_ok,
         );
         // The tick made this check a moment ago.
+        if preflighted && self.an_ended_newcomer_brought_rows(&candidate, &admission, extra_views) {
+            self.teach_owned_run(&mut candidate, extra_views);
+            outcome.given_back = Some(Box::new((candidate, admission)));
+            return Ok(outcome);
+        }
         if preflighted {
             outcome.left_newcomers =
                 self.leave_ended_out(&mut candidate, &mut admission, None, extra_views);

@@ -64,6 +64,16 @@ pub(super) struct LiveCandidate {
 }
 
 impl LiveCandidate {
+    /// The processes whose new hooks after an exec this candidate completes.
+    pub(super) fn completed_rearms(&self) -> BTreeSet<(ProcessViewId, u64)> {
+        self.exec_completions
+            .iter()
+            .map(|prepared| (prepared.view, prepared.serial))
+            .collect()
+    }
+}
+
+impl LiveCandidate {
     /// Hooks that a rebuild derives were cut out of this candidate to be tried
     /// again. Its commit must not count as a proved rebuild, even when it
     /// repeats an equally cut plan: then nothing would try them again.
@@ -131,6 +141,9 @@ pub(super) struct ApplyOutcome {
     /// Inventory newcomers that ended before this apply and had no provider.
     /// They are part of `unpublished_views`.
     pub(super) left_newcomers: BTreeSet<ProcessViewId>,
+    /// A newcomer that brought a provider ended before this apply. Nothing was
+    /// done: the caller leaves it out and builds the plan again.
+    pub(super) given_back: Option<Box<(LiveCandidate, CandidateAdmission)>>,
     /// Inventory newcomers whose modules and links this apply committed. The
     /// caller must retain their views, whatever the disposition is.
     pub(super) published_newcomers: BTreeSet<ProcessViewId>,

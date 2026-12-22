@@ -360,6 +360,48 @@ impl Engine {
         Ok(changed)
     }
 
+    /// Consumes the markers of the processes that were hooked anew after an
+    /// exec, once the tick's apply did its work.
+    pub(in crate::discovery::engine) fn settle_tick_rearms(
+        &mut self,
+        session: &dyn EngineSession,
+        (lowered, completed): (Vec<(ProcessViewId, u64)>, BTreeSet<(ProcessViewId, u64)>),
+        outcome: &ApplyOutcome,
+    ) {
+        let _ = &session; // only read by the diagnostic feature
+        // The apply completed: forced PID slots detached/replaced, or were
+        // deactivated for a `delta.new` retry, and global markers settled
+        // with the context/ordinary-delta refresh, so their markers are
+        // consumed. A refusal mutated nothing — like the stale-view and
+        // preflight exits above — and keeps every marker for the retry
+        // the retained request owns.
+        crate::attach::reexec_diagnostic::observe!(session, |diag| {
+            diag.note(
+                DiagnosticPhase::SettleMarker,
+                DiagnosticOutcome::Begin,
+                [
+                    Some(lowered.len() as u64),
+                    Some(self.view_table.exec_rearm_views().len() as u64),
+                    None,
+                    None,
+                ],
+            );
+        });
+        self.settle_applied_exec_rearms(lowered, &completed, outcome);
+        crate::attach::reexec_diagnostic::observe!(session, |diag| {
+            diag.note(
+                DiagnosticPhase::SettleMarker,
+                DiagnosticOutcome::Ok,
+                [
+                    Some(self.view_table.exec_rearm_views().len() as u64),
+                    Some(self.refresh_queue.len() as u64),
+                    None,
+                    None,
+                ],
+            );
+        });
+    }
+
     /// Lets go of every view this tick removed, and of the scan inputs of the
     /// removed and refreshed ones.
     pub(in crate::discovery::engine) fn release_removed_views(

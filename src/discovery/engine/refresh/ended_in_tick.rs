@@ -127,6 +127,23 @@ impl Engine {
         Some(left)
     }
 
+    /// Whether a newcomer that ended gave the candidate rows, so that only a
+    /// new build gets them out. Never in a capture that names one process.
+    pub(in crate::discovery::engine) fn an_ended_newcomer_brought_rows(
+        &self,
+        candidate: &LiveCandidate,
+        admission: &CandidateAdmission,
+        extra_views: &[&ProcessView],
+    ) -> bool {
+        !matches!(self.inputs.scope(), Scope::Pid(_))
+            && extra_views.iter().any(|view| {
+                let mut rows = candidate.modules.iter();
+                admission.stale_views.contains(&view.id())
+                    && rows.any(|module| module.scanned.view == view.id())
+                    && view.original_exited() == Ok(true)
+            })
+    }
+
     /// Leaves the processes that ended out of a candidate that is about to be
     /// applied: nothing new is attached for them. A retained one keeps its
     /// rows until a tick retires it. A newcomer without a provider is not

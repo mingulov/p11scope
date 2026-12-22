@@ -146,7 +146,8 @@ def gate1_kernels(bpf_text):
 def deb_matches_kernel(deb, kernel):
     """True when a vng deb filename belongs to a matrix kernel tag.
 
-    Stable tags match by substring (v7.3.1 ships 7.3.1 debs).
+    A final release without a patch number (v7.4) ships X.Y.0 debs
+    with no rc marker. Stable tags match by substring (v7.3.1 ships 7.3.1 debs).
     Release candidates ship the dotted triplet instead (v7.4-rc1 ships
     7.4.0-070400rc1 debs), so the triplet prefix plus the same rc
     marker must match, never another rc number (mirrors
@@ -155,6 +156,9 @@ def deb_matches_kernel(deb, kernel):
     occurrence carries no digit tail. Shared vectors in
     tests/fixtures/rc-match-vectors.json pin the agreement."""
     numeric = kernel[1:] if kernel.startswith("v") else kernel
+    if re.fullmatch(r"[0-9]+\.[0-9]+", numeric):
+        return (re.search(rf"(?<![0-9.]){re.escape(numeric)}\.0-", deb)
+                is not None and re.search(r"rc[0-9]", deb) is None)
     if numeric in deb:
         return True
     base, sep, tag = numeric.partition("-rc")

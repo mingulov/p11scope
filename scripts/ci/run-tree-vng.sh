@@ -57,7 +57,7 @@ set -u
 TESTBIN=$(realpath -e -- "$1") || exit 2
 OUT=$2
 KERNEL=$3
-case "$KERNEL" in v[0-9]*.[0-9]*.[0-9]*) ;; *)
+case "$KERNEL" in v[0-9]*.[0-9]*.[0-9]*|v[0-9].[0-9]|v[0-9].[0-9][0-9]) ;; *)
     echo "run-tree-vng.sh: use an explicit stock kernel release: $KERNEL" >&2; exit 2;;
 esac
 command -v vng >/dev/null || { echo "run-tree-vng.sh: vng not on PATH" >&2; exit 77; }
@@ -69,6 +69,8 @@ if [ "${RUN_TREE_VNG_TEST:-0}" != 1 ]; then
     esac
 fi
 HERE=$(cd "$(dirname "$0")" && pwd) || exit 2
+# shellcheck source=scripts/bpf-guest-release.sh
+. "$HERE/../bpf-guest-release.sh" || exit 2
 STAGER="$HERE/guest-stage-local.sh"
 [ -x "$STAGER" ] || { echo "run-tree-vng.sh: guest stager missing: $STAGER" >&2; exit 2; }
 # The observer the test binary drives is its build-time CARGO_BIN_EXE
@@ -182,15 +184,12 @@ if [ ! -f "$OUT/uname.txt" ]; then
     exit 2
 fi
 release=$(cat "$OUT/uname.txt")
-case "$release" in
-    "${KERNEL#v}"|"${KERNEL#v}-"*)
-        echo "# guest release $release (expected $KERNEL)"
-        ;;
-    *)
-        echo "run-tree-vng.sh: guest booted $release, expected $KERNEL" >&2
-        exit 2
-        ;;
-esac
+if release_ok "$KERNEL" "$release"; then
+    echo "# guest release $release (expected $KERNEL)"
+else
+    echo "run-tree-vng.sh: guest booted $release, expected $KERNEL" >&2
+    exit 2
+fi
 case "$runtree_exit" in
     0|1) ;;
     *)

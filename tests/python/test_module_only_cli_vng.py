@@ -58,6 +58,7 @@ release="${kernel#v}"
 [ "$mode" = "wrong-kernel" ] && release="9.9.9"
 [ "$mode" = "rc-triplet" ] && release="7.4.0-070400rc1-generic"
 [ "$mode" = "rc-mismatch" ] && release="7.4.0-070400rc2-generic"
+[ "$mode" = "final-triplet" ] && release="7.4.0-070400-generic"
 echo "$release" > "$out/uname.txt"
 if [ "$mode" != "no-results" ]; then
     mkdir -p "$out/cells"
@@ -420,9 +421,20 @@ class ModuleOnlyCliScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("expected v7.4-rc1", result.stderr)
 
+    def test_final_tag_without_patch_accepts_its_triplet_only(self):
+        config = "CONFIG_LTO_NONE=y\n"
+        cache = {"v7.4/amd64/boot/config-7.4.0-070400-generic": config}
+        result, _ = self.run_script_with_cache(
+            "v7.4", cache, mode="final-triplet")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result, _ = self.run_script_with_cache(
+            "v7.4", cache, mode="rc-triplet")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("expected v7.4", result.stderr)
+
     def test_partial_release_tags_stay_rejected(self):
         out = self.work / "out"
-        for tag in ("v7.4", "7.4-rc1", "v7.4-rc"):
+        for tag in ("v7", "7.4-rc1", "v7.4-rc"):
             with self.subTest(tag=tag):
                 result = subprocess.run(
                     [str(SCRIPT), str(self.testbin), str(out), tag],

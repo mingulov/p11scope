@@ -73,6 +73,8 @@ if [ "${LIB_CELLS_VNG_TEST:-0}" != 1 ]; then
 fi
 umask 022; mkdir -p "$OUT" && chmod 755 "$OUT"; OUT=$(realpath -e -- "$OUT") || exit 2
 HERE=$(cd "$(dirname "$0")" && pwd) || exit 2
+# shellcheck source=scripts/bpf-guest-release.sh
+. "$HERE/../bpf-guest-release.sh" || exit 2
 WATCH="$HERE/vng-boot-watch.sh"
 [ -x "$WATCH" ] || { echo "lib-cells-vng.sh: boot watch missing: $WATCH" >&2; exit 2; }
 
@@ -104,7 +106,7 @@ FAILED=0
 HARNESS_FAILED=0
 
 for KERNEL in "$@"; do
-    case "$KERNEL" in v[0-9]*.[0-9]*.[0-9]*) ;; *)
+    case "$KERNEL" in v[0-9]*.[0-9]*.[0-9]*|v[0-9].[0-9]|v[0-9].[0-9][0-9]) ;; *)
         echo "lib-cells-vng.sh: use an explicit stock kernel release: $KERNEL" >&2; exit 2;;
     esac
     KOUT="$OUT/$KERNEL"
@@ -169,16 +171,13 @@ INNER_EOF
         continue
     fi
     release=$(cat "$KOUT/uname.txt")
-    case "$release" in
-        "${KERNEL#v}"|"${KERNEL#v}-"*)
-            echo "# guest release $release (expected $KERNEL)"
-            ;;
-        *)
-            echo "lib-cells-vng.sh: guest booted $release, expected $KERNEL" >&2
-            HARNESS_FAILED=1
-            continue
-            ;;
-    esac
+    if release_ok "$KERNEL" "$release"; then
+        echo "# guest release $release (expected $KERNEL)"
+    else
+        echo "lib-cells-vng.sh: guest booted $release, expected $KERNEL" >&2
+        HARNESS_FAILED=1
+        continue
+    fi
     if [ ! -f "$KOUT/status.txt" ] || [ "$(wc -l < "$KOUT/status.txt")" -ne "${#CELLS[@]}" ]; then
         echo "lib-cells-vng.sh: status.txt incomplete on $KERNEL" >&2
         HARNESS_FAILED=1

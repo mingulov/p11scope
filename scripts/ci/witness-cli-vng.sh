@@ -45,7 +45,7 @@ set -u
 TESTBIN=$(realpath -e -- "$1") || exit 2
 OUT=$2
 KERNEL=$3
-case "$KERNEL" in v[0-9]*.[0-9]*.[0-9]*|v[0-9]*.[0-9]*-rc[0-9]*) ;; *)
+case "$KERNEL" in v[0-9]*.[0-9]*.[0-9]*|v[0-9]*.[0-9]*-rc[0-9]*|v[0-9].[0-9]|v[0-9].[0-9][0-9]) ;; *)
     echo "witness-cli-vng.sh: use an explicit stock kernel release: $KERNEL" >&2; exit 2;;
 esac
 command -v vng >/dev/null || { echo "witness-cli-vng.sh: vng not on PATH" >&2; exit 77; }

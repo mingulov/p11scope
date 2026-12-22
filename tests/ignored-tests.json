@@ -333,6 +333,18 @@
     },
     {
       "file": "src/attach/instance_tests.rs",
+      "path": "attach::instance_tests::privileged_observer_mapping_on_overlayfs_keeps_calls_in_flight",
+      "reason": "privileged: overlay mount, loads BPF, attaches fentry hooks and uprobes",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/attach/instance_tests.rs",
+      "path": "attach::instance_tests::privileged_foreign_or_shared_writable_mapping_moves_the_epoch",
+      "reason": "privileged: loads BPF, attaches fentry hooks and uprobes",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/attach/instance_tests.rs",
       "path": "attach::instance_tests::privileged_object_continuity_refusal_preserves_s1_base",
       "reason": "privileged: default FULL LP64, working uprobe_multi/native instance hooks; Session-owned INSTANCE_START deletion at a held object call, healthy 608/refused 368 S1 conservation twins",
       "cell": "privileged"

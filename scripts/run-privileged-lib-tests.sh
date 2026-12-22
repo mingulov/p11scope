@@ -310,6 +310,8 @@ attach::instance_tests::privileged_journal_ready_exec_after_closure_publishes_re
 # mutation control; distinguish ordinary scans from System identity anchors.
 attach::instance_tests::privileged_inventory_worker_scan_preserves_watched_instance
 attach::instance_tests::privileged_system_identity_anchor_preserves_watched_instance
+attach::instance_tests::privileged_observer_mapping_on_overlayfs_keeps_calls_in_flight
+attach::instance_tests::privileged_foreign_or_shared_writable_mapping_moves_the_epoch
 # DR-CLASSIC-PID0: classic --pid sessions (auto, singles, forced multi)
 # keep a foreign process and a PID reuser out at the kernel boundary (BPF
 # run statistics flat while they call) and in counts and call events; they

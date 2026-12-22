@@ -1,5 +1,6 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! split-from: src/run.rs
 //! The steps the profile and trace capture loops share: opening the
 //! capture, the loader-readiness report, the loop end, the quiesce and
 //! detach helpers, and the terminal discovery and evidence steps.
@@ -190,7 +191,7 @@ pub(super) fn report_loop_end(
 
 /// One quiesce poll over the discovery ring: items stage in order until
 /// the shared allowance is full; the first record past the cap stays unread
-/// and later polls stop draining discovery.
+/// and sets `overflow`, after which the caller stops polling discovery.
 pub(super) fn stage_quiesced_from_ring(
     discovery_drain: &mut crate::events::OwnedDiscoveryDrain,
     records: &mut Vec<p11scope_ebpf_common::DiscoveryRecord>,
@@ -198,9 +199,6 @@ pub(super) fn stage_quiesced_from_ring(
     cap: usize,
     overflow: &mut bool,
 ) {
-    if *overflow {
-        return;
-    }
     stage_quiesced_discovery_items(
         discovery_drain,
         |drain| drain.dequeue(),

@@ -571,6 +571,9 @@ pub(super) fn capture_trace(
                     }),
                     |discovery_drain: &mut crate::events::OwnedDiscoveryDrain| {
                         poll_terminal_cancellation();
+                        if quiesce_overflow {
+                            return;
+                        }
                         stage_quiesced_from_ring(
                             discovery_drain,
                             &mut staged_records,

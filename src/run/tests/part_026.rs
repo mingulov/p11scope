@@ -112,8 +112,8 @@ fn discovery_backlog_service_keeps_frame_cadence() {
     // quantum, schedule a zero sleep only on progressed remainder, hand
     // the dispatch flag to the existing resync branch, and touch no
     // maps, snapshot, render or frame count.
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
-    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
+    let trace = crate::test_support::capture_text::body("fn capture_trace");
     for (function, tick) in [("capture_profile", profile), ("capture_trace", trace)] {
         let arm = tick
             .split_once("DiscoveryPass::Backlog =>")
@@ -379,8 +379,8 @@ fn quiescence_discovery_storage_is_bounded_in_both_modes() {
     // Both modes stage through the shared helper: exactly one call per
     // loop, the per-poll overflow guard plus the report guard, exactly
     // one failure report, and the shared-allowance cap computation.
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
-    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
+    let trace = crate::test_support::capture_text::body("fn capture_trace");
     for (function, tick) in [("capture_profile", profile), ("capture_trace", trace)] {
         assert_eq!(
             tick.matches("stage_quiesced_discovery_items(").count(),

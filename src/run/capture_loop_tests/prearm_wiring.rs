@@ -50,17 +50,20 @@ impl<'ast> Visit<'ast> for Inputs {
     }
 }
 
-fn inputs(item: &str) -> Vec<Input> {
-    let source = crate::test_support::split_sources::item_body("src/run.rs", item);
+/// The seal inputs of the named functions, in the order given.
+fn inputs(items: &[&str]) -> Vec<Input> {
     let mut inputs = Inputs(Vec::new());
-    inputs.visit_item_fn(&syn::parse_str(source).unwrap());
+    for item in items {
+        let source = crate::test_support::split_sources::item_body("src/run.rs", item);
+        inputs.visit_item_fn(&syn::parse_str(source).unwrap());
+    }
     inputs.0
 }
 
 #[test]
 fn prearm_profile_uses_the_sealed_snapshot() {
     assert_eq!(
-        inputs("fn capture_profile"),
+        inputs(&["fn capture_profile", "fn run_terminal"]),
         [
             Snapshot(parse_quote!(seal_terminal_snapshot(last_good, acquired))),
             Close(parse_quote!(metrics::PrearmRead::from_snapshot(Some(
@@ -73,7 +76,7 @@ fn prearm_profile_uses_the_sealed_snapshot() {
 #[test]
 fn prearm_owned_profile_keeps_the_optional_read() {
     assert_eq!(
-        inputs("fn seal_owned_handoff_profile"),
+        inputs(&["fn seal_owned_handoff_profile"]),
         [
             Handoff(parse_quote!(metrics::PrearmRead::from_snapshot(
                 snapshot_opt.as_ref()
@@ -86,7 +89,7 @@ fn prearm_owned_profile_keeps_the_optional_read() {
 #[test]
 fn prearm_trace_keeps_strict_counts_and_distinct_health_samples() {
     assert_eq!(
-        inputs("fn capture_trace"),
+        inputs(&["fn capture_trace", "fn seal_trace_terminal"]),
         [
             Reports(parse_quote!(metrics::read(context.1, context.0.plan()))),
             Kernel(parse_quote!(prearm_terminal_kernel(context.1))),
@@ -102,7 +105,7 @@ fn prearm_trace_keeps_strict_counts_and_distinct_health_samples() {
 #[test]
 fn prearm_owned_trace_keeps_both_strict_reads() {
     assert_eq!(
-        inputs("fn seal_owned_handoff_trace"),
+        inputs(&["fn seal_owned_handoff_trace"]),
         [
             Reports(parse_quote!(metrics::read(
                 context.session,

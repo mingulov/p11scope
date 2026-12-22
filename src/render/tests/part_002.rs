@@ -738,8 +738,8 @@ fn profile_carries_object_capture_status() {
         assert_eq!(document["evidence"]["object_capture"], expected);
     }
     use crate::test_support::split_sources as ss;
-    let profile = ss::item_body("src/run.rs", "fn capture_profile");
-    let trace = ss::item_body("src/run.rs", "fn capture_trace");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
+    let trace = crate::test_support::capture_text::body("fn capture_trace");
     let document = ss::item_body("src/run/root_fence_runtime.rs", "fn document");
     assert!(
         profile.contains("session.object_capture_evidence()")

@@ -288,8 +288,8 @@ fn a_pending_pause_stop_is_due_on_the_next_tick_at_any_drain_interval() {
 /// `terminal_capture_modes_wire_shared_finish_and_drain_helpers`.
 #[test]
 fn capture_loops_idle_on_readiness() {
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
-    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
+    let trace = crate::test_support::capture_text::body("fn capture_trace");
     for (function, body) in [("capture_profile", profile), ("capture_trace", trace)] {
         assert_eq!(
             body.matches("wait_until_ready(").count(),
@@ -327,14 +327,8 @@ fn capture_loops_service_a_pending_stop_between_frames() {
             .unwrap()
             .0
     };
-    let profile = tick_of(crate::test_support::split_sources::item_body(
-        "src/run.rs",
-        "fn capture_profile",
-    ));
-    let trace = tick_of(crate::test_support::split_sources::item_body(
-        "src/run.rs",
-        "fn capture_trace",
-    ));
+    let profile = tick_of(crate::test_support::capture_text::body("fn capture_profile"));
+    let trace = tick_of(crate::test_support::capture_text::body("fn capture_trace"));
     for (function, tick) in [("capture_profile", profile), ("capture_trace", trace)] {
         assert_eq!(
             tick.matches("discovery_due(").count(),
@@ -427,14 +421,8 @@ fn capture_loops_request_immediate_round_on_handles_freed() {
             .unwrap()
             .0
     };
-    let profile = tick_of(crate::test_support::split_sources::item_body(
-        "src/run.rs",
-        "fn capture_profile",
-    ));
-    let trace = tick_of(crate::test_support::split_sources::item_body(
-        "src/run.rs",
-        "fn capture_trace",
-    ));
+    let profile = tick_of(crate::test_support::capture_text::body("fn capture_profile"));
+    let trace = tick_of(crate::test_support::capture_text::body("fn capture_trace"));
     for (function, tick) in [("capture_profile", profile), ("capture_trace", trace)] {
         assert_eq!(
             tick.matches("take_handles_freed_frame()").count(),

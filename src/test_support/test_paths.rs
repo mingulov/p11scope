@@ -58,6 +58,7 @@ const LIST: &[&str] = &[
     "src/run/capture_loop_tests_terminal_seal.rs",
     "src/run/root_fence_runtime.rs",
     "src/test_alloc.rs",
+    "src/test_support/capture_text.rs",
     "src/test_support/fn_prefix.rs",
     "src/test_support/isolation.rs",
     "src/test_support/item_pins.rs",

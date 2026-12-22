@@ -513,7 +513,7 @@ fn startup_hook_recount_line_names_ms_or_na() {
 #[test]
 fn both_capture_loops_bracket_the_hook_recount_with_a_marker() {
     for item in ["fn capture_profile", "fn capture_trace"] {
-        let body = crate::test_support::split_sources::item_body("src/run.rs", item);
+        let body = crate::test_support::capture_text::body(item);
         let call = "engine.active_loader_hook_count(session)";
         assert_eq!(
             body.matches(call).count(),
@@ -528,14 +528,14 @@ fn both_capture_loops_bracket_the_hook_recount_with_a_marker() {
     }
     absent_elsewhere(
         "engine.active_loader_hook_count(session)",
-        &["fn capture_profile", "fn capture_trace"],
+        &["fn report_loader_readiness"],
         "the profile and trace loops each recount once",
     );
     let _ =
         crate::test_support::split_sources::item_body("src/run.rs", "fn startup_hook_recount_line");
     absent_elsewhere(
         "startup_hook_recount_line(",
-        &["fn capture_profile", "fn capture_trace"],
+        &["fn report_loader_readiness"],
         "each recount carries its marker",
     );
 }
@@ -570,7 +570,7 @@ fn seal_value_bytes_gated_on_capture_diagnostics() {
 /// the rescue ran. Ledger-style per-lane slice.
 #[test]
 fn sealed_size_is_assigned_before_publication_errors() {
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
     let mut rest = profile;
     for lane in ["profile", "metrics"] {
         let after_publish = rest
@@ -611,8 +611,8 @@ fn seal_writer_names_the_inner_flush_as_a_write() {
 /// the order is pinned statically.
 #[test]
 fn both_capture_loops_emit_readiness_after_the_ready_line() {
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
-    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
+    let trace = crate::test_support::capture_text::body("fn capture_trace");
     for (name, body) in [("profile", profile), ("trace", trace)] {
         let mut pos = 0;
         for marker in [
@@ -645,8 +645,8 @@ fn both_capture_loops_emit_readiness_after_the_ready_line() {
 /// is pinned statically; the acceptance transcripts prove it runs.
 #[test]
 fn capture_loops_arm_before_ready_for_pid_and_owned_run_and_after_for_wide_scopes() {
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
-    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
+    let trace = crate::test_support::capture_text::body("fn capture_trace");
     for body in [profile, trace] {
         assert_eq!(
             body.matches("complete_initial_arming(").count(),

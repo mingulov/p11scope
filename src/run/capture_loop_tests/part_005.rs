@@ -8,7 +8,7 @@
 #[test]
 fn degraded_terminal_publishes_before_failing_with_terminal_error() {
     let terminal =
-        crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+        crate::test_support::capture_text::body("fn capture_profile");
     assert_eq!(
         terminal
             .matches("terminal_seal_errors(snapshot_error, &snapshot, pinned_error)")
@@ -27,7 +27,7 @@ fn degraded_terminal_publishes_before_failing_with_terminal_error() {
         .find("commit_streamed_report(out_file)")
         .expect("run_terminal publishes the -o report");
     let failure = terminal
-        .rfind("if let Some(error) = terminal_error {\n            return Err(error);")
+        .rfind("if let Some(error) = terminal_error {\n        return Err(error);")
         .expect("run_terminal fails with the stored seal errors");
     assert!(
         union < commit && commit < failure,
@@ -51,7 +51,7 @@ fn degraded_terminal_publishes_before_failing_with_terminal_error() {
 #[test]
 fn both_streamed_sinks_commit_through_the_recovery_aware_helper() {
     let terminal =
-        crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+        crate::test_support::capture_text::body("fn capture_profile");
     assert_eq!(
         terminal.matches("commit_streamed_report(out_file)").count(),
         2,
@@ -519,8 +519,8 @@ fn trace_quiesce_error_with_degraded_stdout_names_both_failures() {
 /// the deferred failure and exits nonzero.
 #[test]
 fn terminal_drain_and_stdout_degradations_are_wired_at_both_capture_paths() {
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
-    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
+    let trace = crate::test_support::capture_text::body("fn capture_trace");
     for (function, body, deferred) in [("capture_profile", profile, 2), ("capture_trace", trace, 2)]
     {
         for site in [
@@ -542,8 +542,8 @@ fn terminal_drain_and_stdout_degradations_are_wired_at_both_capture_paths() {
 /// bracketing the trace map read — degrades through the shared helper.
 #[test]
 fn terminal_identity_degradation_is_wired_at_every_revalidation_site() {
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
-    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
+    let trace = crate::test_support::capture_text::body("fn capture_trace");
     assert_eq!(
         profile.matches("terminal_identity_or_gap(").count(),
         1,
@@ -561,7 +561,7 @@ fn terminal_identity_degradation_is_wired_at_every_revalidation_site() {
 /// early return that discards the sealed report (data-always).
 #[test]
 fn terminal_pinned_check_degrades_to_a_gap_in_profile() {
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
     let terminal = profile.split_once("fn run_terminal(").unwrap().1;
     assert_eq!(
         terminal.matches("terminal_identity_or_gap(").count(),
@@ -585,7 +585,7 @@ fn terminal_pinned_check_degrades_to_a_gap_in_profile() {
 /// pin sweep, which fails the tick (sealed with a loop gap), not the seal.
 #[test]
 fn terminal_pinned_and_prearm_checks_degrade_to_gaps_in_trace() {
-    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
+    let trace = crate::test_support::capture_text::body("fn capture_trace");
     let terminal = trace.split_once("drain_capture_terminal_with(").unwrap().1;
     assert_eq!(
         terminal.matches("terminal_identity_or_gap(").count(),
@@ -803,7 +803,7 @@ fn terminal_errors_combine_keeping_every_layer() {
 /// ever acquired, never return early without a report (data-always).
 #[test]
 fn terminal_without_last_good_seals_events_only_in_profile() {
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
     let terminal = profile.split_once("fn run_terminal(").unwrap().1;
     assert!(
         terminal.contains("seal_terminal_snapshot(last_good, acquired)"),
@@ -821,7 +821,7 @@ fn terminal_without_last_good_seals_events_only_in_profile() {
 /// pinned/prearm pins.
 #[test]
 fn terminal_trace_loss_degrades_to_a_gap_in_trace() {
-    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
+    let trace = crate::test_support::capture_text::body("fn capture_trace");
     let terminal = trace.split_once("drain_capture_terminal_with(").unwrap().1;
     assert!(
         terminal.contains("loss_error"),

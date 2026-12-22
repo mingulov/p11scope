@@ -286,7 +286,7 @@ fn run_loop_forwards_endpoint_selection_to_capture_profile() {
         !call.contains("None"),
         "no None literal in the forwarded positions"
     );
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
     assert!(
         profile.contains("run_metrics_selection_stage("),
         "capture_profile must resolve the selection before the loop"
@@ -409,11 +409,11 @@ fn run_loop_forwards_endpoint_selection_to_capture_profile() {
 /// variable and share the format helper.
 #[test]
 fn k0_debug_line_prints_on_the_terminal_failure_path() {
-    // `run_terminal` nests inside `capture_profile`, so the item read
-    // is the profile fn and the gate span is its balanced nested fn:
+    // The loop text ends with `run_terminal`, so the item read is the
+    // profile loop and the gate span is that balanced fn:
     // a dead gate plus a compensating occurrence in another file can
     // no longer satisfy the count.
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
     let terminal_fn = nested_fn_body(profile, "fn run_terminal(");
     assert_eq!(
         terminal_fn.matches("var_os(\"P11SCOPE_K0_DEBUG\")").count(),
@@ -428,7 +428,7 @@ fn k0_debug_line_prints_on_the_terminal_failure_path() {
     let _ = crate::test_support::split_sources::item_body("src/run.rs", "fn format_k0_debug_line");
     absent_elsewhere(
         "format_k0_debug_line(",
-        &["fn capture_profile"],
+        &["fn run_terminal"],
         "the format helper keeps its definition and its two terminal call sites",
     );
 }

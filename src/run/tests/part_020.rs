@@ -140,8 +140,8 @@ fn every_events_poll_takes_its_bound_from_the_session() {
 /// like the shared finish helpers below.
 #[test]
 fn both_capture_loops_sync_identity_health_from_the_control_read() {
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
-    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
+    let trace = crate::test_support::capture_text::body("fn capture_trace");
     for (function, body) in [("capture_profile", profile), ("capture_trace", trace)] {
         assert_eq!(
             body.matches("metrics::kernel_control(session)").count(),
@@ -166,8 +166,8 @@ fn both_capture_loops_sync_identity_health_from_the_control_read() {
 /// of reporting clean. Pinned statically like the final sync above.
 #[test]
 fn both_capture_loops_keep_a_last_good_identity_sample_per_tick() {
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
-    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
+    let trace = crate::test_support::capture_text::body("fn capture_trace");
     assert_eq!(
         profile
             .matches("scheduling.sync_identity_evidence(&kernel_evidence)")
@@ -190,8 +190,8 @@ fn both_capture_loops_keep_a_last_good_identity_sample_per_tick() {
 
 #[test]
 fn terminal_capture_modes_wire_shared_finish_and_drain_helpers() {
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
-    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
+    let trace = crate::test_support::capture_text::body("fn capture_trace");
     for (function, body, consumer_mode) in [
         ("capture_profile", profile, "tracer: None,"),
         ("capture_trace", trace, "tracer: Some(&mut tracer),"),
@@ -241,13 +241,13 @@ fn terminal_capture_modes_wire_shared_finish_and_drain_helpers() {
         );
         let terminal = &tail[terminal..];
         let discovery = terminal
-            .find("let outcome = match match quiesced {")
+            .find("let drained = match quiesced {")
             .expect("quiescence-aware terminal discovery");
         let plan = terminal
             .find("Ok(TerminalDiscoveryOutcome {")
             .expect("actual engine plan handoff");
         let discovery = &terminal[discovery..plan];
-        let (_, after_match) = discovery.split_once("match match quiesced {").unwrap();
+        let (_, after_match) = discovery.split_once("match quiesced {").unwrap();
         let (proven, after_none) = after_match.split_once("None =>").unwrap();
         assert!(proven.contains("Some(q) =>"));
         assert!(proven.contains("drain_discovery_terminal_to_position("));
@@ -409,8 +409,8 @@ fn quiescence_unproven_line_names_waited_and_in_flight() {
 /// like the shared finish helpers above.
 #[test]
 fn quiesce_blocks_report_unproven_quiescence() {
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
-    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
+    let trace = crate::test_support::capture_text::body("fn capture_trace");
     for (function, body) in [("capture_profile", profile), ("capture_trace", trace)] {
         assert_eq!(
             body.matches("report_quiescence_unproven(waited, session.stop_gate().in_flight())")
@@ -429,8 +429,8 @@ fn quiesce_blocks_report_unproven_quiescence() {
 /// by `an_injected_post_q_write_keeps_the_terminal_document_partial`.
 #[test]
 fn terminal_paths_seal_the_verdict_from_the_stop_gate_outcome() {
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
-    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
+    let trace = crate::test_support::capture_text::body("fn capture_trace");
     for (function, body) in [("capture_profile", profile), ("capture_trace", trace)] {
         // Indentation is the formatter's domain (the trace body
         // sits one scope deeper than the profile body): compare
@@ -493,7 +493,7 @@ fn terminal_paths_seal_the_verdict_from_the_stop_gate_outcome() {
 // `trace_truncated` cause and can never seal COMPLETE.
 #[test]
 fn the_trace_terminal_seals_its_truncation_into_the_verdict() {
-    let trace = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_trace");
+    let trace = crate::test_support::capture_text::body("fn capture_trace");
     // Wrapping is the formatter's domain (the overlong
     // derivation wraps since the scope reindent): compare token
     // order, not line breaks.
@@ -593,7 +593,7 @@ fn every_profile_frame_goes_through_the_live_display() {
         &["LiveDisplay::frame_bytes"],
         "the clear-screen escape lives in the frame renderer",
     );
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
     assert_eq!(profile.matches("live_display.frame_bytes(").count(), 2);
     let seal = crate::test_support::split_sources::item_body(
         "src/run.rs",
@@ -602,7 +602,11 @@ fn every_profile_frame_goes_through_the_live_display() {
     assert_eq!(seal.matches("live_display.frame_bytes(").count(), 1);
     absent_elsewhere(
         "live_display.frame_bytes(",
-        &["fn capture_profile", "fn seal_owned_handoff_profile"],
+        &[
+            "fn capture_profile",
+            "fn run_terminal",
+            "fn seal_owned_handoff_profile",
+        ],
         "every profile frame goes through the live display",
     );
 }
@@ -635,7 +639,7 @@ fn capture_diagnostics_never_use_blocking_stderr_writes() {
         ("capture_profile", "fn capture_profile"),
         ("capture_trace", "fn capture_trace"),
     ] {
-        let body = crate::test_support::split_sources::item_body("src/run.rs", item);
+        let body = crate::test_support::capture_text::body(item);
         assert!(
             body.contains("emit_capture_diagnostic("),
             "{region} lost its bounded diagnostic emission"

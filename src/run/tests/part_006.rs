@@ -101,7 +101,7 @@ fn both_terminal_seals_reap_an_exited_handoff_before_evidence() {
         ("profile", "fn capture_profile"),
         ("trace", "fn capture_trace"),
     ] {
-        let body = crate::test_support::split_sources::item_body("src/run.rs", item);
+        let body = crate::test_support::capture_text::body(item);
         assert_eq!(
             body.matches(hook).count(),
             1,
@@ -113,7 +113,11 @@ fn both_terminal_seals_reap_an_exited_handoff_before_evidence() {
         let seal = body[at..]
             .find("evidence_for(")
             .unwrap_or_else(|| panic!("{mode} terminal seal after the reap moved"));
-        let between = &body[at..at + seal];
+        // Comments between the two may say anything.
+        let between: String = body[at..at + seal]
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect();
         assert!(
             !between.contains("fn ") && between.matches(';').count() <= 2,
             "{mode}: the pre-seal reap must sit immediately before evidence_for"
@@ -125,8 +129,13 @@ fn both_terminal_seals_reap_an_exited_handoff_before_evidence() {
     );
     absent_elsewhere(
         hook,
-        &["fn capture_profile", "fn capture_trace"],
-        "one definition and exactly the two terminal seal call sites",
+        &["fn reap_staged_child_before_seal"],
+        "one definition and one call, in the shared pre-seal step",
+    );
+    absent_elsewhere(
+        "reap_staged_child_before_seal(",
+        &["fn run_terminal", "fn seal_trace_terminal"],
+        "exactly the two terminal seals reap before sealing",
     );
 }
 
@@ -140,7 +149,7 @@ fn every_report_write_routes_through_recovery() {
     // per pinned item; each window ends at the next site, so a
     // removed call cannot hide behind its neighbor's.
     for item in ["fn capture_profile", "fn seal_owned_handoff_profile"] {
-        let body = crate::test_support::split_sources::item_body("src/run.rs", item);
+        let body = crate::test_support::capture_text::body(item);
         let mut offsets: Vec<usize> = body
             .match_indices("write_streamed_report_with_recovery(")
             .map(|(offset, _)| offset)
@@ -166,7 +175,7 @@ fn every_report_write_routes_through_recovery() {
     }
     absent_elsewhere(
         "write_streamed_report_with_recovery(",
-        &["fn capture_profile", "fn seal_owned_handoff_profile"],
+        &["fn run_terminal", "fn seal_owned_handoff_profile"],
         "the streamed routine keeps its definition and its four call sites",
     );
     // The routine itself writes through the temp handle and recovers.
@@ -203,7 +212,7 @@ fn every_report_write_routes_through_recovery() {
         "a trace sink bypasses the scope function",
     );
     for item in ["fn capture_trace", "fn seal_owned_handoff_trace"] {
-        let scope = crate::test_support::split_sources::item_body("src/run.rs", item);
+        let scope = crate::test_support::capture_text::body(item);
         assert_eq!(
             scope.matches("with_trace_file_sink(").count(),
             1,
@@ -238,8 +247,7 @@ fn every_report_write_routes_through_recovery() {
     // Buffered report sites call the shared saver directly.
     for (file, site) in [
         ("inventory/dashboard_run.rs", "finish_output"),
-        ("inventory/cbom/mod.rs", "write_sink"),
-        ("inventory/diff/mod.rs", "write_report"),
+        ("inventory/offline.rs", "write_output"),
     ] {
         let text = crate::test_support::split_sources::production(&format!("src/{file}"));
         assert!(

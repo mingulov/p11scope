@@ -851,7 +851,7 @@ fn capture_profile_discloses_the_loader_ring_resolver() {
         concat!("ring_bytes: resolve_", "ring_bytes("),
         "no disclosure through the per-call default",
     );
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
     assert!(
         profile.contains(disclosure),
         "the disclosure sits in capture_profile"

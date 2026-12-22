@@ -1,7 +1,7 @@
 
 #[test]
 fn profile_counter_consumers_share_collection_at_both_terminal_paths() {
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
     assert_eq!(
         profile
             .matches("metrics::CaptureCollection::new(counter_inputs)")

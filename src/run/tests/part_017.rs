@@ -246,7 +246,7 @@ fn trace_pending_stop_passes_shift_neither_the_clock_nor_the_cadence() {
 /// `capture_loops_idle_on_readiness`.
 #[test]
 fn the_profile_loop_decides_each_frame_from_one_clock_read() {
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
     for (marker, decision) in [
         (
             "let tick_frame = profile_frame_decisions(|| last_frame.elapsed(), drain);",
@@ -299,7 +299,7 @@ fn the_profile_loop_decides_each_frame_from_one_clock_read() {
 /// still fails; the `if` count pins the call against an `if false` guard.
 #[test]
 fn rendered_profile_frames_finish_through_the_reclaiming_helper() {
-    let profile = crate::test_support::split_sources::item_body("src/run.rs", "fn capture_profile");
+    let profile = crate::test_support::capture_text::body("fn capture_profile");
     let render = profile
         .split_once("if tick_frame.render {")
         .unwrap()
@@ -497,7 +497,7 @@ fn capture_loops_stage_discovery_every_tick() {
         ("profile", "fn capture_profile"),
         ("trace", "fn capture_trace"),
     ] {
-        let body = crate::test_support::split_sources::item_body("src/run.rs", item);
+        let body = crate::test_support::capture_text::body(item);
         // Comment decoys must not satisfy the finds: strip `//` tails
         // so only code positions order the staging before the wait.
         let code = body

@@ -183,20 +183,25 @@ fn every_handoff_settlement_prints_the_stored_note_once() {
         "no site reads the stored note directly",
     );
     for item in ["fn capture_profile", "fn capture_trace"] {
-        let body = crate::test_support::split_sources::item_body("src/run.rs", item);
+        let body = crate::test_support::capture_text::body(item);
         let mut quiesce_sites = 0;
         for call in body.split("finish_quiesce_error(").skip(1) {
             if call.starts_with("\n") {
                 quiesce_sites += 1;
                 let head: String = call.chars().take(700).collect();
                 assert!(
-                    head.contains("emit_stored_handoff_note(owned)"),
+                    head.contains("settle_after_quiesce_error("),
                     "a quiesce-error settle closure must name its survivor: {head}"
                 );
             }
         }
         assert_eq!(quiesce_sites, 1, "profile and trace quiesce-error sites");
     }
+    assert!(
+        crate::test_support::split_sources::item_body("src/run.rs", "fn settle_after_quiesce_error")
+            .contains("emit_stored_handoff_note(owned)"),
+        "the shared quiesce-error settlement must name its survivor"
+    );
     let settle_loop =
         crate::test_support::split_sources::item_body("src/run.rs", "fn finish_capture_loop");
     assert!(

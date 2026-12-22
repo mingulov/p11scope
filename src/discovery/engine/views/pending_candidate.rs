@@ -213,7 +213,6 @@ impl Engine {
         // newly appeared ones — live interval state is never reset).
         let declared = plan::operator_target_keys(self.inputs.manifests(), &prearm_pieces, &pinned);
         self.prearm_watch
-            .watches_mut()
             .create_watches(&rebuilt.modules, &declared, &pinned);
         let binding_losses = self.publish.number_modules(
             &mut rebuilt,

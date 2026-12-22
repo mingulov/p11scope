@@ -31,11 +31,38 @@ impl EnginePrearmState {
         &self.prearm
     }
 
-    /// The pre-arm watches, to report an event to them.
-    pub(in crate::discovery::engine) fn watches_mut(
+    /// The capture's scope started at this instant.
+    pub(in crate::discovery::engine) fn set_scope_start_ns(&mut self, scope_start_ns: Option<u64>) {
+        self.prearm.set_scope_start_ns(scope_start_ns);
+    }
+
+    /// The module objects of the initial build: a module absent here at
+    /// assembly was discovered late.
+    pub(in crate::discovery::engine) fn record_initial_modules(
         &mut self,
-    ) -> &mut crate::prearm_module::PrearmState {
-        &mut self.prearm
+        objects: impl IntoIterator<Item = PinnedObjectId>,
+    ) {
+        self.prearm.record_initial_modules(objects);
+    }
+
+    /// A plan was built: each pre-armed module in it gets its watch.
+    pub(in crate::discovery::engine) fn create_watches(
+        &mut self,
+        modules: &[plan::ModuleSummary],
+        declared: &BTreeMap<PinnedObjectId, BTreeSet<AttachKey>>,
+        pinned: &PinnedObjects,
+    ) {
+        self.prearm.create_watches(modules, declared, pinned);
+    }
+
+    /// The ended `--pid` original's retirement deactivated a declared slot:
+    /// its attach instant stays a fact.
+    pub(in crate::discovery::engine) fn note_ended_pid_deactivation(
+        &mut self,
+        key: AttachKey,
+        stamp: u64,
+    ) {
+        self.prearm.note_ended_pid_deactivation(key, stamp);
     }
 
     /// The finished witness has a verdict on `object`.

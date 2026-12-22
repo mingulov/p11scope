@@ -109,7 +109,7 @@ impl Engine {
         let prearm_pieces = resolve_prearm_pieces(self.inputs.prearm_input(), &candidate_pins);
         let declared =
             plan::operator_target_keys(self.inputs.manifests(), &prearm_pieces, &candidate_pins);
-        self.prearm_watch.watches_mut().create_watches(
+        self.prearm_watch.create_watches(
             &self.publish.plan().modules,
             &declared,
             &candidate_pins,

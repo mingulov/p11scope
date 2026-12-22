@@ -564,7 +564,6 @@ impl Engine {
                         && let Some(stamp) = session.slot_attached_at(index)
                     {
                         self.prearm_watch
-                            .watches_mut()
                             .note_ended_pid_deactivation(plan::AttachKey::of(slot), stamp);
                     }
                     candidate.plan.deactivate(index);

@@ -230,7 +230,6 @@ pub(super) fn finish_discovered_plan(discovered: &mut Engine) -> Result<()> {
     // re-mark the set).
     discovered
         .prearm_watch
-        .watches_mut()
         .record_initial_modules(
             discovered
                 .publish

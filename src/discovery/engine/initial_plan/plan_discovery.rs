@@ -60,7 +60,6 @@ pub(in crate::discovery::engine) fn discover_plan(
     // instant once it knows it.)
     discovered
         .prearm_watch
-        .watches_mut()
         .set_scope_start_ns(crate::attach::monotonic_ns());
     // The witness records the stamp it precedes (condition 3).
     if let Some(witness) = prearm_witness_live.as_mut() {

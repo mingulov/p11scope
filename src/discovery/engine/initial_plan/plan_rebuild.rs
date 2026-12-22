@@ -563,7 +563,6 @@ pub(in crate::discovery::engine) fn rebuild_discovered(discovered: &mut Engine) 
     let declared = plan::operator_target_keys(&accepted, &prearm_pieces, &pinned);
     discovered
         .prearm_watch
-        .watches_mut()
         .create_watches(&plan.modules, &declared, &pinned);
     discovered.stage_timings.span(
         crate::timing::StageKind::Plan,

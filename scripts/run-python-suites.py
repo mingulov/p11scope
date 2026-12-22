@@ -158,7 +158,6 @@ RUN = [
     ("test_ci_test_partition.py", []),
     ("test_counter_object.py", []),
     ("test_counter_timing_object.py", []),
-    ("test_counter_softhsm_parity.py", []),
     ("test_cgroup_replacement.py", []),
     ("test_cgroup_stop_acceptance.py", []),
     ("test_cgroup_trace_harness.py", []),

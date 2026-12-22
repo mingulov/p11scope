@@ -91,8 +91,8 @@ fn init_token(dir: &Path) -> PathBuf {
 /// GO-gated SoftHSM workload. Usage:
 /// `workload MODULE GO_FILE LEDGER_FILE ITERATIONS [HOLD]`.
 /// Prints `WAITING pid=N`, blocks until `GO_FILE` appears, then dlopens
-/// the module and issues the scripted sequence (counter-softhsm-workload
-/// pattern), writing one `LEDGER name=count ...` line to the ledger file
+/// the module and issues a scripted sequence, writing one
+/// `LEDGER name=count ...` line to the ledger file
 /// and stdout. With `HOLD`, sleeps 300 s afterwards (twin); otherwise
 /// exits 0 (3 on any call-count drift or setup failure).
 const WORKLOAD_C: &str = r#"

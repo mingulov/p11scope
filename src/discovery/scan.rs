@@ -191,7 +191,7 @@ pub struct CaptureWorkBudget {
     /// Over-cap ELF header-table refusals by file identity: a repeat
     /// scan of the unchanged file reuses the named refusal with zero
     /// reads instead of re-probing its header every pass.
-    table_cap_refusals: BTreeMap<InspectedFileKey, String>,
+    table_cap_refusals: BTreeMap<InspectedFileKey, (u64, String)>,
     /// Dynamic loader facts one completed loader arm read and revalidated.
     /// A later arm of the same unchanged loader file reuses them instead of
     /// re-reading the whole loader for its locator, snapshot and both
@@ -282,6 +282,8 @@ pub struct CaptureWorkBudget {
     /// stays off (no BPF load) and refused overlay ranges keep a named
     /// reason instead of proving.
     explicit_userspace: bool,
+    #[cfg(test)]
+    file_facts_clock_ahead_ns: u64,
     /// Whether the view this scan examines is currently member-stop-held
     /// (frozen by this capture's first-map stop, likely mid-loader): an
     /// empty table decode under a freeze proves no absence, so completion

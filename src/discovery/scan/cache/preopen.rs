@@ -80,17 +80,6 @@ pub(crate) fn preopen_consult_eligible(fs_magic: Option<u64>, read_only: bool) -
     })
 }
 
-/// How long one pre-open entry stays valid: 60 s, the NFS attribute-cache
-/// worst case, so a stale-underlay hit can never outlive the staleness
-/// the open-first flow already accepts there. Fresh mounts (9p default,
-/// local disks) never notice it; entries simply re-prove once a minute.
-pub(crate) const PREOPEN_ENTRY_TTL_NS: u64 = 60_000_000_000;
-
-/// Whether an entry stored at `stored_ns` is still fresh at `now_ns`.
-pub(crate) fn preopen_entry_fresh(stored_ns: u64, now_ns: u64) -> bool {
-    now_ns.saturating_sub(stored_ns) <= PREOPEN_ENTRY_TTL_NS
-}
-
 /// One retained pre-open entry: proven facts plus the monotonic instant
 /// they were stored, for the TTL bound.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -268,7 +257,8 @@ pub(in crate::discovery::scan) fn preopen_call_site_eligible(
 }
 
 /// Whether the pre-open consult stores proven facts: a Miss key, a
-/// cleanly guarded examination, and a readable clock. Unproven-overlay
+/// cleanly guarded examination, and a readable clock (`now_ns` is when the
+/// facts were read). Unproven-overlay
 /// files resolve later via the witness and never store.
 pub(in crate::discovery::scan) fn preopen_should_store(
     preopen_key: Option<PreopenFileKey>,
@@ -346,10 +336,7 @@ pub(in crate::discovery::scan) fn preopen_consult(
     }
     let candidate =
         PreopenFileKey::for_target(view.mount_namespace(), key.device, key.inode, &target);
-    let Some(now_ns) = crate::attach::monotonic_ns() else {
-        return PreopenConsult::Skip;
-    };
-    match budget.preopen_facts_for(&candidate, now_ns) {
+    match budget.preopen_facts_for(&candidate, budget.file_facts_now()) {
         Some(facts) => {
             let mapped = MappedFile {
                 identity: StatFileId::from_word(target.dev(), target.ino()),

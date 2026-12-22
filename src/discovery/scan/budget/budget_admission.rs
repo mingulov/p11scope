@@ -212,7 +212,12 @@ impl CaptureWorkBudget {
         &mut self,
         key: &InspectedFileKey,
     ) -> Option<ElfExportFacts> {
-        let value = self.elf_export_facts.get(key).cloned();
+        let now = self.file_facts_now();
+        let value = self
+            .elf_export_facts
+            .get(key)
+            .filter(|facts| file_facts_fresh(facts.read_ns, now, key.fd_dev, key.inode))
+            .cloned();
         if value.is_some() {
             self.touched_inspected_files.insert(*key);
         }
@@ -234,10 +239,10 @@ impl CaptureWorkBudget {
         if self.getter_objects.contains(&(key.fd_dev, key.inode)) {
             return None;
         }
-        let facts = self
-            .elf_export_facts
-            .get(key)
-            .filter(|facts| facts.plain != Plain::No)?;
+        let now = self.file_facts_now();
+        let facts = self.elf_export_facts.get(key).filter(|facts| {
+            facts.plain != Plain::No && file_facts_fresh(facts.read_ns, now, key.fd_dev, key.inode)
+        })?;
         self.touched_inspected_files.insert(*key);
         Some(facts)
     }
@@ -257,7 +262,12 @@ impl CaptureWorkBudget {
     }
 
     pub(crate) fn table_cap_refusal_for(&mut self, key: &InspectedFileKey) -> Option<String> {
-        let value = self.table_cap_refusals.get(key).cloned();
+        let now = self.file_facts_now();
+        let value = self
+            .table_cap_refusals
+            .get(key)
+            .filter(|(read_ns, _)| file_facts_fresh(*read_ns, now, key.fd_dev, key.inode))
+            .map(|(_, reason)| reason.clone());
         if value.is_some() {
             self.touched_inspected_files.insert(*key);
         }
@@ -274,6 +284,7 @@ impl CaptureWorkBudget {
         if !self.may_mutate_retained_state() {
             return false;
         }
+        let now = self.file_facts_now();
         let bytes = table_refusal_cache_bytes(&key, &reason);
         let entry_limit = self
             .pass
@@ -296,9 +307,9 @@ impl CaptureWorkBudget {
                 previous: &self.previous_touched_inspected_files,
             },
             key,
-            reason,
+            (now, reason),
             bytes,
-            |key, value: &String| table_refusal_cache_bytes(key, value),
+            |key, value: &(u64, String)| table_refusal_cache_bytes(key, &value.1),
         )
     }
 
@@ -353,7 +364,7 @@ impl CaptureWorkBudget {
         now_ns: u64,
     ) -> Option<ElfExportFacts> {
         let entry = self.preopen_file_facts.get(key)?;
-        if !preopen_entry_fresh(entry.stored_ns, now_ns) {
+        if !file_facts_fresh(entry.stored_ns, now_ns, key.fd_dev, key.maps_inode) {
             return None;
         }
         self.touched_preopen_files.insert(*key);

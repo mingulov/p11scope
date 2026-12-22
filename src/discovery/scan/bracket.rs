@@ -11,6 +11,8 @@ mod stop_reasons;
 mod view_entry;
 pub(in crate::discovery::scan) use self::closing_generation::*;
 pub(crate) use self::exclusion::*;
+#[cfg(test)]
+pub(in crate::discovery::scan) use self::known_plain::plain_rule;
 use self::known_plain::{known_plain_files, note_plain_file};
 pub(crate) use self::stop_reasons::*;
 pub(crate) use self::view_entry::*;
@@ -630,14 +632,14 @@ pub(super) fn scan_view_examined_mode(
             // the witness, so only cleanly guarded examinations store;
             // hook-bearing files never store (their hits fall through to
             // a fresh proof below).
-            if let Some((candidate, now_ns)) =
-                preopen_should_store(preopen_key, guarded, crate::attach::monotonic_ns())
+            let read_ns = (facts.read_ns != 0).then_some(facts.read_ns);
+            if let Some((candidate, read_ns)) = preopen_should_store(preopen_key, guarded, read_ns)
             {
                 budget.note_preopen_facts(
                     candidate,
                     PreopenEntry {
                         facts: facts.clone(),
-                        stored_ns: now_ns,
+                        stored_ns: read_ns,
                     },
                 );
             }
@@ -788,6 +790,7 @@ pub(super) fn scan_view_examined_mode(
             witness_fault,
             excluded_anchor_ranges,
             plain: _,
+            read_ns: _,
         } = facts;
         let layout = target_layout(abi);
         // The operator-named signal is the narrowing's own attribution: the

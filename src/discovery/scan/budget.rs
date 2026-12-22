@@ -162,6 +162,8 @@ impl CaptureWorkBudget {
             forwarding: Vec::new(),
             getter_objects: Vec::new(),
             explicit_userspace: false,
+            #[cfg(test)]
+            file_facts_clock_ahead_ns: 0,
             scan_view_held: false,
             progress: None,
         }
@@ -252,6 +254,21 @@ impl CaptureWorkBudget {
             && file
                 .metadata()
                 .is_ok_and(|meta| self.getter_objects.contains(&(meta.dev(), meta.ino())))
+    }
+
+    /// The monotonic time that ages the cached file facts, 0 when the clock
+    /// cannot be read.
+    pub(in crate::discovery::scan) fn file_facts_now(&self) -> u64 {
+        let now = crate::attach::monotonic_ns().unwrap_or(0);
+        #[cfg(test)]
+        let now = now.saturating_add(self.file_facts_clock_ahead_ns);
+        now
+    }
+
+    /// Lets the cached file facts grow older by `by`.
+    #[cfg(test)]
+    pub(crate) fn age_file_facts_for_test(&mut self, by: std::time::Duration) {
+        self.file_facts_clock_ahead_ns += u64::try_from(by.as_nanos()).unwrap();
     }
 
     pub(crate) fn excludes(&self) -> &[PathBuf] {

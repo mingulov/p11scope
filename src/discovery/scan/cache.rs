@@ -5,10 +5,12 @@
 use super::*;
 use {scopekit_elf::ProofMeter, scopekit_procfs::metered};
 
+mod expiry;
 mod preopen;
 mod resume_cursors;
 mod retained_facts;
 mod table_replay;
+pub(crate) use self::expiry::*;
 pub(crate) use self::preopen::*;
 pub(in crate::discovery::scan) use self::resume_cursors::*;
 pub(crate) use self::retained_facts::*;
@@ -80,6 +82,8 @@ pub(super) fn read_raw_scan_facts_budgeted(
     wanted: &[&str],
     budget: &mut CaptureWorkBudget,
 ) -> Result<ElfExportFacts, String> {
+    // Before the read: the facts are at least this old.
+    let read_ns = budget.file_facts_now();
     let (facts, work_rest) = if budget.retained_mapped_identity(file).is_some() {
         let snapshot = read_elf_snapshot(file, budget)?;
         proof_charge::snapshot_raw_scan_facts(&snapshot, wanted, budget)?
@@ -148,6 +152,7 @@ pub(super) fn read_raw_scan_facts_budgeted(
         witness_fault: facts.witness_fault,
         excluded_anchor_ranges: facts.excluded_anchor_ranges,
         plain: Plain::No,
+        read_ns,
     })
 }
 

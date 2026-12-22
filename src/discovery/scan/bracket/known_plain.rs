@@ -4,7 +4,8 @@
 //!
 //! Mapped files that an earlier scan of this capture proved not to be
 //! providers. Most processes map only such files; opening and proving each of
-//! them again costs a scan far more than reading the maps.
+//! them again costs a scan far more than reading the maps. A file is known no
+//! longer than the facts of it are used (see `file_facts_fresh`).
 
 use super::*;
 
@@ -94,19 +95,34 @@ pub(in crate::discovery::scan) fn note_plain_file(
     guarded: GuardOutcome,
     budget: &mut CaptureWorkBudget,
 ) {
-    let plain = if held.key_is_identity(p11scope_manifest::identity::maps_file_key(key)) {
-        Plain::ByKey
-    } else if held.fs_magic == Some(scopekit_identity::file::allowlist::BTRFS_SUPER_MAGIC) {
-        Plain::ByEveryRange
-    } else {
-        return;
-    };
-    if !facts.witness_fault
+    let plain = plain_rule(key, held);
+    if plain != Plain::No
+        && !facts.witness_fault
         && matches!(guarded, GuardOutcome::Proven)
         && let Ok(pin) = pin_of(file)
         && pin.is_settled(std::time::SystemTime::now())
         && let Ok(inspected) = InspectedFileKey::for_open_file(file, key.device, key.inode, pin)
     {
         budget.note_plain_file(&inspected, plain);
+    }
+}
+
+/// A squashfs or EROFS image brings its own inode numbers and change times, so
+/// another image on the same device can repeat both for another file.
+const IMAGE_FILESYSTEMS: [u64; 2] = [0x7371_7368, 0xe0f5_e1e2];
+
+/// How a later scan could recognise the file, if at all.
+pub(in crate::discovery::scan) fn plain_rule(key: ObjectKey, held: &MappedFile) -> Plain {
+    if held
+        .fs_magic
+        .is_some_and(|magic| IMAGE_FILESYSTEMS.contains(&magic))
+    {
+        Plain::No
+    } else if held.key_is_identity(p11scope_manifest::identity::maps_file_key(key)) {
+        Plain::ByKey
+    } else if held.fs_magic == Some(scopekit_identity::file::allowlist::BTRFS_SUPER_MAGIC) {
+        Plain::ByEveryRange
+    } else {
+        Plain::No
     }
 }

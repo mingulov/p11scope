@@ -22,6 +22,9 @@ pub(crate) struct ElfExportFacts {
     pub(crate) excluded_anchor_ranges: Vec<(u64, u64)>,
     /// Whether a later scan need not open the file.
     pub(crate) plain: Plain,
+    /// When the file's bytes were read, on the monotonic clock: what every
+    /// cache of these facts ages them by.
+    pub(crate) read_ns: u64,
 }
 
 /// Whether a scan proved a file to be the mapped one and to hold no hooked
@@ -210,7 +213,7 @@ pub(in crate::discovery::scan) fn preopen_cache_bytes(
 pub(crate) struct RetainedFileFacts {
     pub(in crate::discovery::scan) inspected_files: BTreeMap<InspectedFileKey, InspectedFile>,
     pub(in crate::discovery::scan) elf_export_facts: BTreeMap<InspectedFileKey, ElfExportFacts>,
-    pub(in crate::discovery::scan) table_cap_refusals: BTreeMap<InspectedFileKey, String>,
+    pub(in crate::discovery::scan) table_cap_refusals: BTreeMap<InspectedFileKey, (u64, String)>,
     pub(in crate::discovery::scan) loader_elf_facts: BTreeMap<LoaderFactsKey, LoaderElfFacts>,
     pub(in crate::discovery::scan) preopen_file_facts: BTreeMap<PreopenFileKey, PreopenEntry>,
     /// Resumable per-object decode cursors: unfinished work continues
@@ -234,7 +237,7 @@ pub(crate) struct RetainedFileFacts {
 pub(in crate::discovery::scan) fn file_fact_bytes(
     inspected_files: &BTreeMap<InspectedFileKey, InspectedFile>,
     elf_export_facts: &BTreeMap<InspectedFileKey, ElfExportFacts>,
-    table_cap_refusals: &BTreeMap<InspectedFileKey, String>,
+    table_cap_refusals: &BTreeMap<InspectedFileKey, (u64, String)>,
     loader_elf_facts: &BTreeMap<LoaderFactsKey, LoaderElfFacts>,
     preopen_file_facts: &BTreeMap<PreopenFileKey, PreopenEntry>,
 ) -> u64 {
@@ -245,7 +248,7 @@ pub(in crate::discovery::scan) fn file_fact_bytes(
         bytes.saturating_add(export_cache_bytes(key, value))
     });
     let refusals = table_cap_refusals.iter().fold(0u64, |bytes, (key, value)| {
-        bytes.saturating_add(table_refusal_cache_bytes(key, value))
+        bytes.saturating_add(table_refusal_cache_bytes(key, &value.1))
     });
     let loaders = loader_elf_facts.iter().fold(0u64, |bytes, (key, value)| {
         bytes.saturating_add(loader_cache_bytes(key, value))

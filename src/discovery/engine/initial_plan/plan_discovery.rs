@@ -25,6 +25,8 @@ pub(in crate::discovery::engine) fn discover_plan(
     discovered
         .budget
         .set_forwarding(a.forwarding_modules.clone());
+    // Only the program objects that manifests name here are read as getter
+    // objects: a getter that a hook sees later adds no file.
     discovered
         .budget
         .set_getter_objects(getter_manifest_objects(&a.manifests));

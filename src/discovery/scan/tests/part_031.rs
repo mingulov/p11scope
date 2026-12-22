@@ -333,3 +333,114 @@ fn a_known_btrfs_file_answers_only_for_its_own_mappings() {
     fixture.second = Some(File::open(&other).unwrap());
     assert_eq!(fixture.scan(&[], &mut budget).0, 1, "another file, same key");
 }
+
+/// A write through a shared mapping that is already writable moves no ctime,
+/// so the mark and the cached facts both stand. The file is read again when
+/// its facts are old.
+#[test]
+fn a_provider_written_through_a_shared_mapping_is_found_once_the_facts_are_old() {
+    use std::os::fd::AsRawFd as _;
+    let provider = ElfExportFactsFixture::new_provider();
+    let mut provider = std::fs::read(&provider.path).unwrap();
+    let mut fixture = PlainFileFixture::new(ElfExportFactsFixture::new());
+    let mut budget = CaptureWorkBudget::default();
+
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&fixture.inner.path)
+        .unwrap();
+    let size = usize::try_from(file.metadata().unwrap().len()).unwrap();
+    assert!(provider.len() <= size, "the provider fits");
+    provider.resize(size, 0);
+    // SAFETY: a new shared mapping of the whole file, at an address that the
+    // kernel chooses.
+    let map = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            size,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_SHARED,
+            file.as_raw_fd(),
+            0,
+        )
+    };
+    assert_ne!(map, libc::MAP_FAILED);
+    // SAFETY: `map` is `size` writable bytes that nothing else borrows.
+    let bytes = unsafe { std::slice::from_raw_parts_mut(map.cast::<u8>(), size) };
+    // The first write to a page stamps the file; later ones do not.
+    for at in (0..size).step_by(4096) {
+        // SAFETY: in bounds; volatile so that the write is made.
+        unsafe { std::ptr::write_volatile(&mut bytes[at], bytes[at]) };
+    }
+
+    fixture.settle();
+    fixture.scan(&[], &mut budget);
+    assert_eq!(fixture.scan(&[], &mut budget), (0, "plain"), "known");
+
+    let pin = pin_of(&fixture.mapped).unwrap();
+    bytes.copy_from_slice(&provider);
+    assert_eq!(pin_of(&fixture.mapped).unwrap(), pin, "nothing to see");
+    assert_eq!(fixture.scan(&[], &mut budget), (0, "plain"), "still known");
+
+    budget.age_file_facts_for_test(std::time::Duration::from_nanos(FILE_FACTS_TTL_NS));
+    assert_eq!(fixture.scan(&[], &mut budget), (1, "provider"));
+    // SAFETY: the mapping made above; `bytes` is not used again.
+    assert_eq!(unsafe { libc::munmap(map, size) }, 0);
+}
+
+/// Files that are read together are not all read again together, none is used
+/// for longer than the longest lifetime, and a refusal ages like the facts.
+#[test]
+fn file_facts_expire_spread_over_a_quarter_of_the_longest_lifetime() {
+    let second = 1_000_000_000;
+    let mut per_second = BTreeMap::<u64, usize>::new();
+    for inode in 1_000..2_500 {
+        let lifetime = file_facts_lifetime_ns(7, inode);
+        assert!(lifetime <= FILE_FACTS_TTL_NS);
+        assert!(lifetime > FILE_FACTS_TTL_NS - FILE_FACTS_SPREAD_NS);
+        *per_second.entry((lifetime - 1) / second).or_default() += 1;
+    }
+    assert_eq!(per_second.len() as u64, FILE_FACTS_SPREAD_NS / second);
+    assert!(
+        per_second.values().all(|files| (50..=150).contains(files)),
+        "about 100 of 1500 files in each second: {per_second:?}"
+    );
+
+    let lifetime = file_facts_lifetime_ns(7, 9);
+    assert!(file_facts_fresh(5, 5 + lifetime, 7, 9));
+    assert!(!file_facts_fresh(5, 6 + lifetime, 7, 9));
+    assert!(!file_facts_fresh(0, 1, 7, 9), "read time unknown");
+    assert!(!file_facts_fresh(1, 0, 7, 9), "time unknown");
+
+    let pin = pin_of(&File::open("/bin/sh").unwrap()).unwrap();
+    let key = InspectedFileKey {
+        device: Device { major: 8, minor: 1 },
+        inode: 9,
+        pin,
+        fd_dev: 7,
+    };
+    let mut budget = CaptureWorkBudget::default();
+    assert!(budget.note_table_cap_refusal(key, "too many".into()));
+    assert!(budget.table_cap_refusal_for(&key).is_some());
+    budget.age_file_facts_for_test(std::time::Duration::from_nanos(FILE_FACTS_TTL_NS));
+    assert!(budget.table_cap_refusal_for(&key).is_none());
+}
+
+/// The numbers and change times of a squashfs or EROFS file come from the
+/// image, so its key and pin are not marked.
+#[test]
+fn a_file_of_a_squashfs_or_erofs_image_is_not_marked() {
+    let key = ObjectKey {
+        device: Device { major: 8, minor: 1 },
+        inode: 5,
+    };
+    let held = |magic| MappedFile {
+        identity: StatFileId::from_word(libc::makedev(8, 1), 5),
+        fs_magic: Some(magic),
+    };
+    assert_eq!(bracket::plain_rule(key, &held(0xEF53)), Plain::ByKey);
+    for magic in [0x7371_7368, 0xE0F5_E1E2] {
+        assert_eq!(bracket::plain_rule(key, &held(magic)), Plain::No, "{magic:x}");
+    }
+}

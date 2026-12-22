@@ -17,6 +17,7 @@ fn elf_export_facts(abi: ElfAbi, exports: Vec<(String, u64)>) -> ElfExportFacts 
         witness_fault: false,
         excluded_anchor_ranges: Vec::new(),
         plain: Plain::No,
+        read_ns: crate::attach::monotonic_ns().expect("monotonic clock reads"),
     }
 }
 /// The scheduling latch match is exact membership, never a substring

@@ -237,6 +237,7 @@ fn preopen_facts_lookup_misses_after_ttl_expiry() {
     let facts = elf_export_facts(ElfAbi::Lp64, Vec::new());
     let mut budget = CaptureWorkBudget::default();
     let stored_ns = 1_000u64;
+    let lifetime = file_facts_lifetime_ns(key.fd_dev, key.maps_inode);
     assert!(
         budget.note_preopen_facts(
             key,
@@ -248,12 +249,12 @@ fn preopen_facts_lookup_misses_after_ttl_expiry() {
         "the entry stores"
     );
     assert_eq!(
-        budget.preopen_facts_for(&key, stored_ns + PREOPEN_ENTRY_TTL_NS),
+        budget.preopen_facts_for(&key, stored_ns + lifetime),
         Some(facts.clone()),
-        "the TTL boundary still hits"
+        "the last instant of its lifetime still hits"
     );
     assert_eq!(
-        budget.preopen_facts_for(&key, stored_ns + PREOPEN_ENTRY_TTL_NS + 1),
+        budget.preopen_facts_for(&key, stored_ns + lifetime + 1),
         None,
         "an expired entry misses and re-proves"
     );

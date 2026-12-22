@@ -789,21 +789,6 @@ fn preopen_consult_gate_admits_overlay_and_nine_p_read_only() {
         );
     }
 }
-/// Pre-open entries expire after the TTL: a stale generation misses and
-/// re-proves instead of serving old facts past a slow underlay.
-#[test]
-fn preopen_entry_expires_after_ttl() {
-    use crate::discovery::scan::{PREOPEN_ENTRY_TTL_NS, preopen_entry_fresh};
-    assert!(preopen_entry_fresh(1_000, 1_000));
-    assert!(preopen_entry_fresh(1_000, 1_000 + PREOPEN_ENTRY_TTL_NS));
-    assert!(!preopen_entry_fresh(
-        1_000,
-        1_000 + PREOPEN_ENTRY_TTL_NS + 1
-    ));
-    // A backwards clock reads fresh (saturating age zero); the monotonic
-    // source never goes backwards, and a failed read misses outright.
-    assert!(preopen_entry_fresh(2_000, 1_000));
-}
 /// Pre-open keys never cross mount namespaces: the same file examined
 /// from two namespaces binds two entries, so a bind-mounted alias can
 /// never serve another namespace's facts.

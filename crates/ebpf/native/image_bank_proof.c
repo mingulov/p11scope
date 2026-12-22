@@ -7,7 +7,7 @@
  * the A and B cores are textual duplicates compared by the checker and
  * behaviorally by the twin cells. Proof-only; never selected by the
  * observer. Field offsets into CallStart are pinned by static asserts in
- * the Rust proof module and by check-image-bank-object.py. */
+ * the Rust proof module. */
 #include "image_identity.h"
 #include "image_identity_query.h"
 

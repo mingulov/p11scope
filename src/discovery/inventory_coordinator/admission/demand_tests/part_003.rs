@@ -759,3 +759,150 @@ fn demand_admission_needs_the_kernels_numbering() {
     ));
     assert_eq!(coordinator.adapter().live_id(pid), None);
 }
+
+/// The row of a process that ran exec after 2 calls first made at 2_000. Its
+/// caller was scanned from 900 on, admitted at 1_000 and ended by an exec.
+fn moved_row(
+    records: Vec<p11scope_ebpf_common::DiscoveryRecord>,
+    through_ns: u64,
+    first_call_ns: u64,
+    lost: bool,
+) -> (CallerId, Option<CallerId>, String) {
+    let mut coordinator = coordinator_for_demand();
+    let pid = std::process::id();
+    let events = coordinator.adapter_mut().reconcile_one(
+        pid,
+        None,
+        &mut |_| ImageAuthority::ScanPinned,
+        900,
+        &mut || Some(1_000),
+        SuccessorAdmission::Unrestricted,
+    );
+    coordinator.apply_reconcile_events(&events, 900);
+    let old = coordinator
+        .adapter()
+        .live_id(pid)
+        .expect("the harness pid mints");
+    let events = coordinator.adapter_mut().exec_transition_scoped(old, 9_000);
+    coordinator.apply_reconcile_events(&events, 9_000);
+    let domain = NativeDomainId::mint();
+    read_lifecycle(&mut coordinator, domain, records, through_ns);
+    if lost {
+        coordinator.exec_stash.exec_loss_domains.insert(domain);
+    }
+    let entry = DemandEntry {
+        first_call_ns,
+        ..entry_for(pid, 11, 0, 1)
+    };
+    coordinator.note_demand_moved(&entry, Instant::now());
+    coordinator.registry_mut().publish();
+    let rows: Vec<_> = coordinator
+        .registry()
+        .gaps()
+        .iter()
+        .filter(|gap| gap.subject == LOST_CALL_SUBJECTS[1])
+        .collect();
+    assert_eq!(rows.len(), 1);
+    (old, rows[0].caller, rows[0].reason.clone())
+}
+
+/// Calls made before an exec belong to the caller that was admitted before
+/// them, when the exec records leave no room for another program.
+#[test]
+fn demand_calls_before_an_exec_keep_their_caller() {
+    let pid = std::process::id();
+    let (old, caller, reason) = moved_row(
+        vec![
+            lifecycle_record(EXEC, pid + 1, 500, (8, 7)),
+            lifecycle_record(EXEC, pid, 3_000, (8, 2)),
+        ],
+        3_500,
+        2_000,
+        false,
+    );
+    assert_eq!(caller, Some(old));
+    assert_eq!(
+        reason,
+        format!(
+            "pid {pid} now proves another image (staged 11/1); 2 calls made by this caller \
+             before its exec, without details"
+        )
+    );
+}
+
+/// Without that proof the row names no caller, and never the later program.
+#[test]
+fn demand_calls_before_an_exec_name_no_unproven_caller() {
+    let pid = std::process::id();
+    let exec = |at, file| lifecycle_record(EXEC, pid, at, file);
+    let start = lifecycle_record(EXEC, pid + 1, 500, (8, 7));
+    let plain = "2 calls unattributed";
+    let first = "2 calls unattributed; exe 8:1";
+    for (case, records, through_ns, first_call_ns, lost, ending) in [
+        (
+            "an exec between the admission and the calls",
+            vec![start, exec(1_500, (8, 1)), exec(3_000, (8, 2))],
+            3_500,
+            2_000,
+            false,
+            first,
+        ),
+        (
+            "an exec while the caller was scanned",
+            vec![start, exec(950, (8, 1)), exec(3_000, (8, 2))],
+            3_500,
+            2_000,
+            false,
+            first,
+        ),
+        (
+            "an exec in between is no longer kept",
+            vec![
+                start,
+                exec(1_500, (8, 1)),
+                exec(3_000, (8, 2)),
+                exec(4_000, (8, 3)),
+            ],
+            4_500,
+            2_000,
+            false,
+            plain,
+        ),
+        (
+            "recording may have started after the scan",
+            vec![exec(3_000, (8, 2))],
+            3_500,
+            2_000,
+            false,
+            plain,
+        ),
+        (
+            "records before the calls are still unread",
+            vec![start, exec(3_000, (8, 2))],
+            1_900,
+            2_000,
+            false,
+            plain,
+        ),
+        (
+            "the calls came before the admission",
+            vec![start, exec(3_000, (8, 2))],
+            3_500,
+            990,
+            false,
+            plain,
+        ),
+        (
+            "a record was lost",
+            vec![start, exec(3_000, (8, 2))],
+            3_500,
+            2_000,
+            true,
+            plain,
+        ),
+    ] {
+        let (_, caller, reason) = moved_row(records, through_ns, first_call_ns, lost);
+        assert_eq!(caller, None, "{case}");
+        assert!(reason.ends_with(ending), "{case}: {reason}");
+    }
+}

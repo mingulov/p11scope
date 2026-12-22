@@ -371,7 +371,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     .find_by_image(domain, entry.image)
                     .is_none()
             {
-                self.note_demand_moved(&entry);
+                self.note_demand_moved(&entry, Instant::now() + DEMAND_DEADLINE);
                 outcomes.push(DemandOutcome::ImageMoved {
                     pid: entry.pid,
                     image: (entry.image.task_cookie, entry.image.exec_id),

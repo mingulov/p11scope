@@ -555,8 +555,27 @@ fn demand_exited_caller_without_a_path_keeps_the_file() {
     );
 }
 
-/// Whatever leaves the calling program unproven leaves it unnamed. The first
-/// case is the plain one: program A calls, runs B by exec, and B ends.
+/// Program A calls, runs B by exec, and B ends: the calls are A's.
+#[test]
+fn demand_exited_caller_keeps_the_program_before_its_exec() {
+    let dead = u32::MAX - 4;
+    let exec = |at, file| lifecycle_record(EXEC, dead, at, file);
+    let mut coordinator = coordinator_for_demand();
+    read_lifecycle(
+        &mut coordinator,
+        NativeDomainId::mint(),
+        vec![
+            exec(50, (8, 1)),
+            exec(120, (8, 2)),
+            lifecycle_record(LEADER_EXIT, dead, 150, (0, 0)),
+        ],
+        200,
+    );
+    let (exe, _) = exited_row(&mut coordinator, &entry_for(dead, 17, 1, NOW));
+    assert_eq!(exe.map(|exe| (exe.dev, exe.ino)), Some((8, 1)));
+}
+
+/// Whatever leaves the calling program unproven leaves it unnamed.
 #[test]
 fn demand_exited_caller_never_gets_another_programs_name() {
     let dead = u32::MAX - 2;
@@ -565,8 +584,13 @@ fn demand_exited_caller_never_gets_another_programs_name() {
     // The calls started at 100.
     for (case, records, through_ns) in [
         (
-            "the calling program ran another one",
-            vec![exec(50, (8, 1)), exec(120, (8, 2)), exit(150)],
+            "the calling program's record is no longer kept",
+            vec![
+                exec(50, (8, 1)),
+                exec(120, (8, 2)),
+                exec(130, (8, 3)),
+                exit(150),
+            ],
             200,
         ),
         ("only the later program is known", vec![exec(120, (8, 2))], 200),

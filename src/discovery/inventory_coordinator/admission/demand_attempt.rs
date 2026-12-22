@@ -109,7 +109,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             });
         };
         if self.exec_moved_after_call(&entry) {
-            self.note_demand_moved(&entry);
+            self.note_demand_moved(&entry, deadline);
             return DemandAttempt::Outcome(DemandOutcome::ImageMoved {
                 pid: entry.pid,
                 image: (entry.image.task_cookie, entry.image.exec_id),
@@ -123,7 +123,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 .and_then(|record| record.start_time),
             entry.first_call_ns,
         ) {
-            self.note_demand_moved(&entry);
+            self.note_demand_moved(&entry, deadline);
             return DemandAttempt::Outcome(DemandOutcome::ImageMoved {
                 pid: entry.pid,
                 image: (entry.image.task_cookie, entry.image.exec_id),
@@ -246,7 +246,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if exe_after != exe_before
             && !(attribution.exited.contains(&entry.pid) && exe_after.is_none())
         {
-            self.note_demand_moved(entry);
+            self.note_demand_moved(entry, deadline);
             return EdgeOutcome::Outcome(DemandOutcome::ImageMoved {
                 pid: entry.pid,
                 image: (entry.image.task_cookie, entry.image.exec_id),

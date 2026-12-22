@@ -41,6 +41,36 @@ fn assert_quiet_twins_except(
     assert_quiet_twins_except_stopped(coordinator, tag, exempt, &[], &[])
 }
 
+/// Calls `pid` made before its exec belong to the caller that exec ended: a
+/// row that names them names that caller, never the later program.
+fn ensure_moved_calls_name_the_first_caller(
+    coordinator: &InventoryCoordinator<OsProcessSource>,
+    pid: u32,
+) -> Result<()> {
+    let first = coordinator
+        .adapter()
+        .records()
+        .find(|record| record.pid == pid && record.incarnation == 0)
+        .map(|record| record.id);
+    let gaps = coordinator.registry().gaps();
+    let rows: Vec<_> = gaps
+        .iter()
+        .filter(|gap| {
+            gap.pid == Some(pid) && gap.subject == "caller image moved before demand admission"
+        })
+        .collect();
+    eprintln!("JOINT_R16 moved rows={} first={first:?}", rows.len());
+    for gap in rows {
+        ensure!(
+            first.is_some() && gap.caller == first,
+            "calls before the exec carry their caller {first:?}: {:?} {}",
+            gap.caller,
+            gap.reason
+        );
+    }
+    Ok(())
+}
+
 /// [`assert_quiet_twins_except`] plus edges whose lane the cell stopped on
 /// purpose ([`StoppedEdge`]) and edges whose calls shed through a
 /// disclosed fault-era shed the cell proved exact ([`ShedEdge`]): each
@@ -83,8 +113,9 @@ fn assert_quiet_twins_except_stopped(
             continue;
         }
         ensure!(
-            !crate::discovery::engine::inventory_coordinator::LOST_CALL_SUBJECTS
-                .contains(&gap.subject.as_str()),
+            gap.caller.is_some()
+                || !crate::discovery::engine::inventory_coordinator::LOST_CALL_SUBJECTS
+                    .contains(&gap.subject.as_str()),
             "{tag}: calls without a process: {}: {} (pid={:?} module={:?})",
             gap.subject,
             gap.reason,

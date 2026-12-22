@@ -29,6 +29,16 @@ pub(crate) const LOST_CALL_SUBJECTS: [&str; 5] = [
     UNATTRIBUTED_CALLS_SUBJECT,
 ];
 
+/// Append the proven program, if any.
+fn name_program(reason: &mut String, exe: Option<&DepartedExe>) {
+    use std::fmt::Write as _;
+    let Some(exe) = exe else { return };
+    let _ = write!(reason, "; exe {}:{}", exe.dev, exe.ino);
+    if let Some(path) = &exe.path {
+        let _ = write!(reason, " ({path})");
+    }
+}
+
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
     /// The process ended before it could be admitted. Its calls keep their
     /// provider and their count, and get no caller row or key details.
@@ -49,13 +59,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             "pid {} exited before demand admission; {} calls unattributed",
             entry.pid, entry.calls,
         );
-        if let Some(exe) = &exe {
-            use std::fmt::Write as _;
-            let _ = write!(reason, "; exe {}:{}", exe.dev, exe.ino);
-            if let Some(path) = &exe.path {
-                let _ = write!(reason, " ({path})");
-            }
-        }
+        name_program(&mut reason, exe.as_ref());
         self.registry.record_gap(RegistryGap {
             caller: None,
             module: entry.provider,
@@ -80,16 +84,34 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .map(|module| module.id)
     }
 
-    pub(super) fn note_demand_moved(&mut self, entry: &DemandEntry) {
+    /// The process ran another program after these calls. They get no key
+    /// details, and never the later program's name: the row carries the
+    /// caller that made them when that is proven, else the file its exec
+    /// record names, else neither.
+    pub(super) fn note_demand_moved(&mut self, entry: &DemandEntry, deadline: Instant) {
+        let caller = self.caller_before_exec(entry.pid, entry.first_call_ns);
+        let mut reason = format!(
+            "pid {} now proves another image (staged {}/{}); {} calls {}",
+            entry.pid,
+            entry.image.task_cookie,
+            entry.image.exec_id,
+            entry.calls,
+            if caller.is_some() {
+                "made by this caller before its exec, without details"
+            } else {
+                "unattributed"
+            },
+        );
+        if caller.is_none() {
+            let exe = self.program_at(entry.pid, entry.first_call_ns, deadline);
+            name_program(&mut reason, exe.as_ref());
+        }
         self.registry.record_gap(RegistryGap {
-            caller: None,
+            caller,
             module: entry.provider,
             pid: Some(entry.pid),
             subject: MOVED_SUBJECT.into(),
-            reason: format!(
-                "pid {} now proves another image (staged {}/{}); {} calls unattributed",
-                entry.pid, entry.image.task_cookie, entry.image.exec_id, entry.calls,
-            ),
+            reason,
             budget: None,
             units: None,
         });

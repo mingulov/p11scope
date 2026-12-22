@@ -7,7 +7,7 @@
 //! comparable with these. The kernel pid and the kernel clock are common to
 //! both, so the answer is a pid at an instant: the last exec of that pid
 //! before the call, if no leader of that pid exited in between and every
-//! earlier record has been read.
+//! earlier record has been read. A later exec does not change that answer.
 
 use super::*;
 
@@ -21,9 +21,9 @@ pub(crate) struct DepartedExe {
     pub path: Option<String>,
 }
 
-/// One pid's last known exec, by the kernel's own numbering.
+/// One exec of a pid, by the kernel's own numbering.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Program {
+struct Program {
     dev: u64,
     ino: u64,
     since_ns: u64,
@@ -32,13 +32,50 @@ pub(crate) struct Program {
     until_ns: Option<u64>,
 }
 
+/// A pid's last exec and the one before it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PidPrograms {
+    last: Program,
+    before: Option<Program>,
+    /// The latest exec of this pid that is no longer kept.
+    forgotten_ns: u64,
+}
+
+impl PidPrograms {
+    fn take(&mut self, program: Program) {
+        let older = if program.since_ns >= self.last.since_ns {
+            std::mem::replace(&mut self.last, program)
+        } else {
+            program
+        };
+        let dropped = match self.before {
+            Some(before) if before.since_ns > older.since_ns => older,
+            before => {
+                self.before = Some(older);
+                let Some(before) = before else { return };
+                before
+            }
+        };
+        self.forgotten_ns = self.forgotten_ns.max(dropped.since_ns);
+    }
+
+    fn execs(&self) -> impl Iterator<Item = &Program> {
+        std::iter::once(&self.last).chain(&self.before)
+    }
+}
+
 owned_state! {
     /// The programs of the processes the lifecycle records describe.
     #[derive(Default)]
     pub(crate) struct Programs {
-        by_pid: HashMap<u32, Program>,
+        by_pid: HashMap<u32, PidPrograms>,
         /// The capture these records come from.
         domain: Option<NativeDomainId>,
+        /// The first exec record: execs are recorded since then at the
+        /// latest.
+        recorded_from_ns: Option<u64>,
+        /// The latest exec of any pid that is not kept at all.
+        forgotten_ns: u64,
         /// Every record committed before this instant has been read.
         read_through_ns: u64,
     }
@@ -70,10 +107,10 @@ impl Programs {
                     },
                 ),
                 DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS => {
-                    if let Some(program) = self.by_pid.get_mut(&pid)
-                        && at_ns >= program.since_ns
+                    if let Some(known) = self.by_pid.get_mut(&pid)
+                        && at_ns >= known.last.since_ns
                     {
-                        program.until_ns.get_or_insert(at_ns);
+                        known.last.until_ns.get_or_insert(at_ns);
                     }
                 }
                 _ => {}
@@ -85,39 +122,72 @@ impl Programs {
     }
 
     fn note_exec(&mut self, pid: u32, program: Program) {
-        if let Some(known) = self.by_pid.get(&pid) {
-            if known.since_ns > program.since_ns {
-                return;
-            }
-        } else if self.by_pid.len() >= MAX_PROGRAMS {
-            let now_ns = program.since_ns;
+        let at_ns = program.since_ns;
+        self.recorded_from_ns = Some(self.recorded_from_ns.map_or(at_ns, |from| from.min(at_ns)));
+        if let Some(known) = self.by_pid.get_mut(&pid) {
+            known.take(program);
+            return;
+        }
+        if self.by_pid.len() >= MAX_PROGRAMS {
+            let forgotten_ns = &mut self.forgotten_ns;
             self.by_pid.retain(|_, known| {
-                known
+                let kept = known
+                    .last
                     .until_ns
-                    .is_none_or(|until| now_ns.saturating_sub(until) < EXEC_STATE_GRACE_NS)
+                    .is_none_or(|until| at_ns.saturating_sub(until) < EXEC_STATE_GRACE_NS);
+                if !kept {
+                    *forgotten_ns = (*forgotten_ns).max(known.last.since_ns);
+                }
+                kept
             });
             // Still full: this pid stays unknown.
             if self.by_pid.len() >= MAX_PROGRAMS {
+                self.forgotten_ns = self.forgotten_ns.max(at_ns);
                 return;
             }
         }
-        self.by_pid.insert(pid, program);
+        self.by_pid.insert(
+            pid,
+            PidPrograms {
+                last: program,
+                before: None,
+                forgotten_ns: 0,
+            },
+        );
     }
 
     /// Whether the pid is known to have run exec after that instant.
     pub(crate) fn exec_after(&self, pid: u32, at_ns: u64) -> bool {
         self.by_pid
             .get(&pid)
-            .is_some_and(|program| program.since_ns > at_ns)
+            .is_some_and(|known| known.last.since_ns > at_ns)
+    }
+
+    /// Whether the records prove that the pid ran no exec after `from_ns`
+    /// and up to `to_ns`. The caller answers for lost records and for
+    /// comparable clocks.
+    fn no_exec_between(&self, pid: u32, from_ns: u64, to_ns: u64) -> bool {
+        self.recorded_from_ns.is_some_and(|from| from <= from_ns)
+            && self.forgotten_ns <= from_ns
+            && self.read_through_ns >= to_ns
+            && self.by_pid.get(&pid).is_none_or(|known| {
+                known.forgotten_ns <= from_ns
+                    && known
+                        .execs()
+                        .all(|exec| exec.since_ns <= from_ns || exec.since_ns > to_ns)
+            })
     }
 
     /// The exec record of the program `pid` ran at that instant. The caller
     /// answers for lost records and for comparable clocks.
     fn at(&self, pid: u32, at_ns: u64) -> Option<StashedExec> {
-        let program = self.by_pid.get(&pid)?;
-        let ran = program.since_ns <= at_ns
-            && program.until_ns.is_none_or(|until| until > at_ns)
-            && self.read_through_ns >= at_ns;
+        let program = self
+            .by_pid
+            .get(&pid)?
+            .execs()
+            .find(|program| program.since_ns <= at_ns)?;
+        let ran =
+            program.until_ns.is_none_or(|until| until > at_ns) && self.read_through_ns >= at_ns;
         (ran && (program.dev, program.ino) != (0, 0)).then_some(StashedExec {
             dev: program.dev,
             ino: program.ino,
@@ -131,13 +201,41 @@ impl Programs {
     pub(crate) fn retention(&self) -> crate::memory_counters::CounterRow {
         crate::memory_counters::counter_row(
             self.by_pid.len(),
-            std::mem::size_of::<(u32, Program)>(),
+            std::mem::size_of::<(u32, PidPrograms)>(),
             crate::memory_counters::HEAP_MAP_ENTRY,
         )
     }
 }
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// The caller that made a call at `at_ns` and then ran another program:
+    /// it was admitted before the call, its pin held until the exec that
+    /// ended it, and no exec lies between the start of its scan and the
+    /// call. `None` when any of this is not proven.
+    pub(super) fn caller_before_exec(&self, pid: u32, at_ns: u64) -> Option<CallerId> {
+        let domain = self.programs.domain?;
+        if self.exec_evidence_lost(domain) || !self.leader_exit.clocks_comparable() {
+            return None;
+        }
+        self.adapter
+            .records()
+            .filter(|record| {
+                record.pid == pid
+                    && record.lifecycle == CallerLifecycle::ExecRetired
+                    && record.admitted_ns != 0
+                    && record.admitted_ns <= at_ns
+            })
+            .max_by_key(|record| record.admitted_ns)
+            .filter(|record| {
+                self.programs.no_exec_between(
+                    pid,
+                    record.first_seen_ns.min(record.admitted_ns),
+                    at_ns,
+                )
+            })
+            .map(|record| record.id)
+    }
+
     /// The program that made a call at `at_ns`, or `None` when that is not
     /// proven. The path is best effort: a file two paths name keeps only
     /// its identity, and past `deadline` no file is probed.

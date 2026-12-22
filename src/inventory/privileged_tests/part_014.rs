@@ -497,7 +497,8 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
     // Gen 0's mini probe (Initialize, GetSlotList, Finalize) never
     // emits CALLS, but its 3 entered calls shed at conversion (its
     // image is retired) and the lane counts them: they join E's
-    // entered side. The probe runs exactly once per schedule.
+    // entered side. It runs exactly once; a row names its own caller.
+    ensure_moved_calls_name_the_first_caller(&coordinator, process_e.pid())?;
     let gen0_probes = std::fs::read_to_string(&process_e.out)?
         .lines()
         .filter(|line| line.starts_with("GEN0DONE "))
@@ -510,10 +511,9 @@ fn privileged_joint_absence_and_s1only_siblings_lp64() -> Result<()> {
         "JOINT_R16 r16b-q2-gen0 probes={gen0_probes} unledgered_shed={}",
         3 * gen0_probes
     );
-    // Uniform reconciliation (release-path §4.3): every entered call
-    // of E-post, C and H is attributed, slot-refused or
-    // disclosed-shed (S contributes nothing: its entries predate
-    // attach and it fired no post-attach event). Subsumes strict
+    // Uniform reconciliation (release-path §4.3): every entered call of
+    // E-post, C and H is attributed, slot-refused or disclosed-shed (S
+    // contributes nothing: it fired no post-attach event). Subsumes strict
     // per-owner exactness when nothing sheds.
     let api_e = edge_e.api_returns.unwrap_or(0);
     let api_c = edge_c.api_returns.unwrap_or(0);

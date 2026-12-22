@@ -21,6 +21,9 @@ versioned separately and are opaque, exact dispatch keys.
 - A process that maps memory while its list of mappings is read is
   examined all the same: a torn list is read again, up to eight times,
   before it is reported as a gap.
+- **Calls made just before a process runs another program name their
+  process.** They were counted without one. The row now carries the caller
+  that made them when the exec records prove it, or else the program file.
 - On a busy machine a process that ends during a look-up is
   recognised as ending when p11scope itself loses the CPU: the proof
   counts its own CPU time and no longer only the time that passes.

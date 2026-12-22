@@ -444,10 +444,10 @@ mod joint_ledger_parse_tests {
     #[test]
     fn quiet_twins_ignore_file_path_subjects_but_keep_loss_labels() -> anyhow::Result<()> {
         use crate::discovery::caller_registry::{CallerId, RegistryGap};
-        let check = |subject: &str, reason: &str| -> anyhow::Result<()> {
+        let check_for = |caller: Option<CallerId>, subject: &str, reason: &str| {
             let mut coordinator = system_joint_coordinator(&[])?;
             coordinator.registry_mut().record_gap(RegistryGap {
-                caller: Some(CallerId(0)),
+                caller,
                 module: None,
                 pid: Some(1),
                 subject: subject.into(),
@@ -457,6 +457,9 @@ mod joint_ledger_parse_tests {
             });
             coordinator.registry_mut().publish();
             assert_quiet_twins_except_stopped(&coordinator, "t", &[], &[], &[])
+        };
+        let check = |subject: &str, reason: &str| -> anyhow::Result<()> {
+            check_for(Some(CallerId(0)), subject, reason)
         };
         assert!(
             check(
@@ -472,8 +475,12 @@ mod joint_ledger_parse_tests {
         );
         for subject in crate::discovery::engine::inventory_coordinator::LOST_CALL_SUBJECTS {
             assert!(
-                check(subject, "pid 1: 2 calls").is_err(),
+                check_for(None, subject, "pid 1: 2 calls").is_err(),
                 "{subject}: calls without a process fail a quiet cell"
+            );
+            assert!(
+                check(subject, "pid 1: 2 calls").is_ok(),
+                "{subject}: calls with their caller do not"
             );
         }
         assert!(

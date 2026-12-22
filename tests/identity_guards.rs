@@ -110,7 +110,7 @@ fn learner_gate_check_rejects_gate_outside_learner() {
     write_fixture_file(
         &dir,
         "src/fx.rs",
-        "struct Engine;\n\nimpl Engine {\n    fn start_file_learning(&mut self) {\n    }\n\n    fn innocent_later_item(&mut self) {\n        if !matches!(self.scope, Scope::System) {\n            return;\n        }\n        FileLearner::start();\n    }\n}\n",
+        "struct Engine;\n\nimpl Engine {\n    fn start_file_learning(&mut self) {\n    }\n\n    fn innocent_later_item(&mut self) {\n        if !matches!(self.inputs.scope(), Scope::System) {\n            return;\n        }\n        FileLearner::start();\n    }\n}\n",
     );
     let body = split_sources::item_inner_at(dir.path(), "src/fx.rs", "Engine::start_file_learning");
     assert!(!gate_returns_before_arm(&body));
@@ -280,7 +280,7 @@ fn arming_verdict_rejects_a_call_outside_the_pinned_function() {
 /// scope check and returns before any arming step. `return` must be the
 /// keyword, not part of a longer identifier.
 fn gate_returns_before_arm(body: &str) -> bool {
-    const GATE: &str = "!matches!(self.scope, Scope::System)";
+    const GATE: &str = "!matches!(self.inputs.scope(), Scope::System)";
     const ARM_MARKERS: [&str; 4] = [
         "FileLearner::start",
         "file_learner = Some",
@@ -673,21 +673,21 @@ fn scan_machinery_finds_enclosing_fn() {
 
 #[test]
 fn arming_gate_predicate_fires_only_on_gated_bodies() {
-    let gated = "fn start_file_learning(&mut self) {\n    if !matches!(self.scope, Scope::System) {\n        return;\n    }\n    \
+    let gated = "fn start_file_learning(&mut self) {\n    if !matches!(self.inputs.scope(), Scope::System) {\n        return;\n    }\n    \
          match FileLearner::start() {\n        Ok((learner, rx)) => {\n            self.file_learner = Some(learner);\n        }\n    }\n}\n";
     assert!(gate_returns_before_arm(gated), "the gated shape passes");
     // Negative controls: no gate, a gate after the arming step, and a
     // `return` that is only part of an identifier.
     let ungated = gated.replace(
-        "    if !matches!(self.scope, Scope::System) {\n        return;\n    }\n",
+        "    if !matches!(self.inputs.scope(), Scope::System) {\n        return;\n    }\n",
         "",
     );
     assert_ne!(ungated, gated, "the control really removes the gate");
     assert!(!gate_returns_before_arm(&ungated), "a gate-less body fails");
     let late_gate = "fn start_file_learning(&mut self) {\n    self.file_learner = Some(learner);\n    \
-         if !matches!(self.scope, Scope::System) {\n        return;\n    }\n}\n";
+         if !matches!(self.inputs.scope(), Scope::System) {\n        return;\n    }\n}\n";
     assert!(!gate_returns_before_arm(late_gate), "a late gate fails");
-    let fake_return = "fn start_file_learning(&mut self) {\n    if !matches!(self.scope, Scope::System) {\n        self.return_probe_flag = true;\n    }\n    \
+    let fake_return = "fn start_file_learning(&mut self) {\n    if !matches!(self.inputs.scope(), Scope::System) {\n        self.return_probe_flag = true;\n    }\n    \
          self.file_learner = Some(learner);\n}\n";
     assert!(
         !gate_returns_before_arm(fake_return),

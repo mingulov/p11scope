@@ -773,6 +773,44 @@ fn index_keeps_an_unchanged_tree() {
     assert_eq!((resolver.index_builds(), resolver.index_len()), (2, 2));
 }
 
+/// A rebuild takes a bounded piece per call. Until it is complete the older
+/// index answers, and then the new one replaces it whole.
+#[test]
+fn index_rebuild_never_holds_the_caller() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: String| std::fs::write(dir.path().join(name), b"tool").unwrap();
+    for file in 0..300 {
+        write(format!("old-{file:03}"));
+    }
+    let mut resolver = ExeResolver::new();
+    resolver.set_index_dirs(vec![dir.path().to_path_buf()]);
+    resolver.set_rebuild_slice(Duration::ZERO, Duration::ZERO);
+    resolver.set_now(1_000_000_000);
+    resolver.refresh_index_if_stale();
+    assert_eq!(resolver.index_len(), 300, "the first build runs to its end");
+    for file in 0..300 {
+        write(format!("new-{file:03}"));
+    }
+    resolver.set_now(1_000_000_000 + 2 * INDEX_REFRESH_WINDOW_NS);
+    let mut calls = 0;
+    while resolver.index_len() == 300 {
+        resolver.refresh_index_if_stale();
+        calls += 1;
+        assert!(calls < 100, "the rebuild ends");
+    }
+    assert_eq!((resolver.index_len(), resolver.index_builds()), (600, 2));
+    // 600 names listed and indexed, 64 a call.
+    assert!(calls >= 18, "{calls} calls");
+    // Between two slices the caller is left alone.
+    write("one-more".into());
+    resolver.set_rebuild_slice(Duration::ZERO, Duration::from_secs(3_600));
+    resolver.set_now(1_000_000_000 + 4 * INDEX_REFRESH_WINDOW_NS);
+    for _ in 0..100 {
+        resolver.refresh_index_if_stale();
+    }
+    assert_eq!((resolver.index_len(), resolver.index_builds()), (600, 3));
+}
+
 /// The walk reads directories only: a file whose inode cannot be read
 /// (a listable directory that refuses lookups) is indexed all the same.
 #[test]

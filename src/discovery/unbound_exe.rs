@@ -15,11 +15,15 @@
 //! stat alone. No argv, environ, key, PIN, or payload is ever read.
 
 use crate::discovery::caller_registry::{ExeIdentity, ExeResolution, UnboundExe};
-use scopekit_procfs::mountinfo::{self, UnboundedMountTableBudget};
+use scopekit_procfs::mountinfo;
 use std::collections::HashMap;
 use std::os::unix::fs::{DirEntryExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
+
+#[path = "unbound_exe/index_build.rs"]
+mod index_build;
+use index_build::{Index, IndexBuild, read_mounts};
 
 /// Fixed system binary dirs for source (c): never the user's PATH
 /// or environment. `/usr/libexec` is additionally indexed one level
@@ -45,6 +49,11 @@ pub(crate) const DEFAULT_MAX_SYSTEM_INDEX_ENTRIES: usize = 65_536;
 
 /// The index rebuilds at most this often.
 const INDEX_REFRESH_WINDOW_NS: u64 = 5_000_000_000;
+
+/// A rebuild holds the caller this long at a time, then leaves it alone this
+/// long. The index it replaces answers meanwhile.
+const REBUILD_SLICE: Duration = Duration::from_millis(if cfg!(test) { 10_000 } else { 5 });
+const REBUILD_REST: Duration = Duration::from_millis(45);
 
 /// Live-process reads for source (a): exactly the pid's start time
 /// and exe identity, nothing else.
@@ -232,19 +241,12 @@ fn is_overlay(dir: &Path) -> bool {
 /// Lazy system-binary index plus resolution.
 pub(crate) struct ExeResolver {
     cap: usize,
-    /// Candidates by ino (walk order per bucket): the lookup
-    /// confirms each candidate's mapped `(dev, ino)`, so a host
-    /// whose stat and mapped devices differ still resolves.
-    entries: HashMap<u64, Vec<String>>,
-    /// Indexed paths (the unit the cap bounds).
-    paths: usize,
+    /// The last complete walk.
+    index: Index,
     built_at: Option<u64>,
-    /// Every directory the walk listed with its change time just before,
-    /// so an unchanged tree is not walked again.
-    walked: Vec<(PathBuf, Option<SystemTime>)>,
-    /// The mounts inside the indexed roots when the walk began; `None` when
-    /// the mount table could not be read.
-    mounts: Option<Vec<(u64, PathBuf)>>,
+    /// The walk that will replace it, and when its last slice ended.
+    building: Option<(IndexBuild, Option<Instant>)>,
+    slice: (Duration, Duration),
     /// Builds so far (test-observed; production keeps the count so
     /// the lazy-build policy stays measurable).
     #[allow(dead_code)]
@@ -266,11 +268,10 @@ impl ExeResolver {
     pub(crate) fn new() -> Self {
         Self {
             cap: DEFAULT_MAX_SYSTEM_INDEX_ENTRIES,
-            entries: HashMap::new(),
-            paths: 0,
+            index: Index::default(),
             built_at: None,
-            walked: Vec::new(),
-            mounts: None,
+            building: None,
+            slice: (REBUILD_SLICE, REBUILD_REST),
             builds: 0,
             shed: 0,
             clock: crate::attach::monotonic_ns,
@@ -432,7 +433,7 @@ impl ExeResolver {
     /// by canonical path, sorted.
     fn system_index_hits(&mut self, dev: u64, ino: u64) -> Vec<String> {
         self.refresh_index_if_stale();
-        let Some(candidates) = self.entries.get(&ino) else {
+        let Some(candidates) = self.index.entries.get(&ino) else {
             return Vec::new();
         };
         let verified: Vec<String> = candidates
@@ -459,56 +460,54 @@ impl ExeResolver {
 
     /// Build the index on the first miss, then again only when a listed
     /// directory changed, checked at most every few seconds. Without a
-    /// clock the cache is kept, never rebuild-looped.
+    /// clock the cache is kept, never rebuild-looped. A rebuild takes one
+    /// slice per call; only the first build, with nothing to answer from,
+    /// runs to its end.
     fn refresh_index_if_stale(&mut self) {
-        if self.built_at.is_some() {
-            match (self.built_at, self.now_ns()) {
-                (Some(built), Some(now)) if now.saturating_sub(built) < INDEX_REFRESH_WINDOW_NS => {
+        if self.building.is_none() {
+            if let Some(built) = self.built_at {
+                let Some(now) = self.now_ns() else {
+                    return;
+                };
+                if now.saturating_sub(built) < INDEX_REFRESH_WINDOW_NS {
                     return;
                 }
-                (_, None) => return,
-                (_, now) if self.tree_unchanged() => {
-                    self.built_at = now;
+                if self.tree_unchanged() {
+                    self.built_at = Some(now);
                     return;
                 }
-                _ => {}
             }
+            self.builds += 1;
+            self.building = Some((IndexBuild::new(self.index_dirs(), self.cap), None));
         }
-        self.rebuild();
+        let first = self.built_at.is_none();
+        let (work, rest) = self.slice;
+        let Some((build, last)) = &mut self.building else {
+            return;
+        };
+        if !first && last.is_some_and(|last| last.elapsed() < rest) {
+            return;
+        }
+        let complete = build.advance((!first).then(|| Instant::now() + work));
+        *last = Some(Instant::now());
+        if complete && let Some((build, _)) = self.building.take() {
+            self.index = build.finish();
+            self.shed = self.shed.saturating_add(self.index.shed);
+            self.built_at = Some(self.now_ns().unwrap_or(0));
+        }
     }
 
     /// Adding, removing or replacing a file changes its directory, and
     /// mounting over one changes the mount table. What cannot be read
     /// proves nothing.
     fn tree_unchanged(&self) -> bool {
-        self.mounts.is_some()
-            && self.mounts == self.read_mounts()
+        self.index.mounts.is_some()
             && self
+                .index
                 .walked
                 .iter()
                 .all(|(dir, stamp)| stamp.is_some() && *stamp == change_time(dir))
-    }
-
-    /// The calling thread's mounts inside the indexed roots.
-    fn read_mounts(&self) -> Option<Vec<(u64, PathBuf)>> {
-        let table = std::fs::File::open("/proc/thread-self/mountinfo").ok()?;
-        let table =
-            mountinfo::read_mountinfo(table, &mut UnboundedMountTableBudget::default()).ok()?;
-        let roots: Vec<PathBuf> = self
-            .index_dirs()
-            .iter()
-            .filter_map(|dir| dir.canonicalize().ok())
-            .collect();
-        Some(
-            mountinfo::rows(table.as_bytes())
-                .filter_map(|row| {
-                    let id = std::str::from_utf8(row.mount_id).ok()?.parse().ok()?;
-                    let point = std::str::from_utf8(row.mount_point).ok()?;
-                    Some((id, mountinfo::unescape_octal(point)))
-                })
-                .filter(|(_, point)| roots.iter().any(|root| point.starts_with(root)))
-                .collect(),
-        )
+            && self.index.mounts == read_mounts(&self.index_dirs())
     }
 
     fn now_ns(&self) -> Option<u64> {
@@ -517,87 +516,6 @@ impl ExeResolver {
             return Some(now);
         }
         (self.clock)()
-    }
-
-    /// Walk the fixed roots (sorted, so same-ino candidates keep
-    /// walk order), skipping final-component symlinks and
-    /// non-files, bounded by the cap. Unreadable roots shed
-    /// silently: the index is a hint, and a miss degrades to
-    /// unknown, never to an error.
-    fn rebuild(&mut self) {
-        self.builds += 1;
-        self.entries.clear();
-        self.paths = 0;
-        self.walked.clear();
-        self.mounts = self.read_mounts();
-        for dir in self.index_dirs() {
-            if self.paths >= self.cap {
-                break;
-            }
-            self.index_dir(&dir, 0);
-        }
-        self.built_at = Some(self.now_ns().unwrap_or(0));
-    }
-
-    /// The names, inode numbers and types come from the directory itself. A
-    /// stat per entry would read thousands of inodes on the thread that also
-    /// admits callers, and hold it for as long as a slow file system needs:
-    /// calls of a process that ends meanwhile stay unattributed. Only where
-    /// the directory can name another inode than the one that runs is the
-    /// file itself asked too: under a mount, and on overlayfs with layers on
-    /// different file systems, where a copied-up file is listed with its
-    /// upper inode. Kernels disagree there on which of the two a mapping
-    /// shows, so both are indexed; every hit is confirmed by mapping.
-    fn index_dir(&mut self, dir: &Path, depth: usize) {
-        self.walked.push((dir.to_path_buf(), change_time(dir)));
-        let mut entries: Vec<std::fs::DirEntry> = match std::fs::read_dir(dir) {
-            Ok(read) => read.filter_map(Result::ok).collect(),
-            Err(_) => return,
-        };
-        entries.sort_by_key(std::fs::DirEntry::file_name);
-        let real_dir = dir.canonicalize().ok().filter(|dir| !is_overlay(dir));
-        let listed_inode_runs = |entry: &std::fs::DirEntry| match (&real_dir, &self.mounts) {
-            (Some(dir), Some(mounts)) => {
-                let path = dir.join(entry.file_name());
-                !mounts.iter().any(|(_, point)| *point == path)
-            }
-            _ => false,
-        };
-        for entry in &entries {
-            // Symlinks are never indexed: the confirmation probe opens
-            // with O_NOFOLLOW and would refuse them, so indexing them only
-            // spends cap and probes on dead candidates.
-            if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
-                continue;
-            }
-            if self.paths >= self.cap {
-                self.shed = self.shed.saturating_add(1);
-                continue;
-            }
-            self.paths += 1;
-            let listed = entry.ino();
-            let own = (!listed_inode_runs(entry))
-                .then(|| entry.metadata().ok().map(|meta| meta.ino()))
-                .flatten()
-                .filter(|own| *own != listed);
-            let path = entry.path().to_string_lossy().into_owned();
-            for ino in own.into_iter().chain([listed]) {
-                self.entries.entry(ino).or_default().push(path.clone());
-            }
-        }
-        if depth == 0 && dir == Path::new(LIBEXEC_SUBDIR_ROOT) {
-            for entry in &entries {
-                if self.paths >= self.cap {
-                    break;
-                }
-                let is_dir = entry.file_type().is_ok_and(|kind| {
-                    kind.is_dir() || (kind.is_symlink() && entry.path().is_dir())
-                });
-                if is_dir {
-                    self.index_dir(&entry.path(), 1);
-                }
-            }
-        }
     }
 
     fn index_dirs(&self) -> Vec<PathBuf> {
@@ -613,6 +531,12 @@ impl ExeResolver {
     #[cfg(test)]
     pub(crate) fn set_index_dirs(&mut self, dirs: Vec<PathBuf>) {
         self.index_dirs = Some(dirs);
+    }
+
+    /// Test-only: how long a rebuild works per call, and rests after.
+    #[cfg(test)]
+    pub(crate) fn set_rebuild_slice(&mut self, work: Duration, rest: Duration) {
+        self.slice = (work, rest);
     }
 
     /// Test-only index entry cap.
@@ -644,7 +568,7 @@ impl ExeResolver {
     /// Indexed entries.
     #[cfg(test)]
     pub(crate) fn index_len(&self) -> usize {
-        self.paths
+        self.index.paths
     }
 
     /// Entries shed past the cap, sticky.

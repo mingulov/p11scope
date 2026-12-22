@@ -2,7 +2,16 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Parsers of the small `/proc` files that describe the host or this
 //! process as a whole: `uptime`, `meminfo`, `smaps_rollup` and
-//! `timens_offsets`. The caller reads the file.
+//! `timens_offsets`, which the caller reads, and the reader of this
+//! process's LSM attribute.
+
+/// This process's LSM attribute text: the AppArmor file first, the generic
+/// one behind it.
+pub fn read_own_lsm_attr() -> Option<String> {
+    std::fs::read_to_string("/proc/self/attr/apparmor/current")
+        .or_else(|_| std::fs::read_to_string("/proc/self/attr/current"))
+        .ok()
+}
 
 /// Seconds since boot: the first field of `/proc/uptime`.
 pub fn parse_uptime_secs(uptime: &str) -> Option<f64> {

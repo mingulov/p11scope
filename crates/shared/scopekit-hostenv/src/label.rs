@@ -32,10 +32,7 @@ pub fn is_unconfined(label: &str) -> bool {
 /// The observer's own AppArmor label, if it has one: the AppArmor attr file
 /// first, the generic LSM attr file behind it.
 pub fn own_label() -> Option<String> {
-    let text = std::fs::read_to_string("/proc/self/attr/apparmor/current")
-        .or_else(|_| std::fs::read_to_string("/proc/self/attr/current"))
-        .ok()?;
-    parse_label(&text)
+    parse_label(&scopekit_procfs::host::read_own_lsm_attr()?)
 }
 
 #[cfg(test)]

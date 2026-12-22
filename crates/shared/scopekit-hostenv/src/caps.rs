@@ -91,7 +91,7 @@ fn join_cap_words(low: u32, high: u32) -> u64 {
 /// This process's effective capabilities, from `/proc/self/status`
 /// `CapEff`; `None` when unreadable or unparsable.
 pub fn read_effective() -> Option<u64> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let status = scopekit_procfs::status::read_status_path("/proc/self/status").ok()?;
     scopekit_procfs::status::status_cap_eff(&status)
 }
 

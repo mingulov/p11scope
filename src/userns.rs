@@ -19,8 +19,9 @@
 //! not a user namespace link → unknown, which every caller treats as
 //! unproven (the old diagnostics stand, never the userns cause).
 
-use scopekit_hostenv::userns::{UserNsLinkOutcome, classify_outcome, read_own_userns_link};
+use scopekit_hostenv::userns::{UserNsLinkOutcome, classify_outcome};
 use scopekit_procfs::ns::parse_user_ns_link;
+use scopekit_procfs::ns::read_own_user_ns_link;
 use std::sync::OnceLock;
 
 pub use scopekit_hostenv::userns::{INIT_USER_NS_INODE, ObserverUserNs};
@@ -69,7 +70,7 @@ pub fn classify(link: std::io::Result<String>) -> ObserverUserNs {
 /// changes for the task itself, so one read serves the whole process.
 pub fn observer() -> &'static ObserverUserNs {
     static OBSERVER: OnceLock<ObserverUserNs> = OnceLock::new();
-    OBSERVER.get_or_init(|| classify(read_own_userns_link()))
+    OBSERVER.get_or_init(|| classify(read_own_user_ns_link()))
 }
 
 /// Whether this process runs in the initial user namespace; `None` when

@@ -8,6 +8,12 @@
 //! exact and the other kinds (`mnt`, `net`, …) share the shape instead
 //! of growing a second copy.
 
+/// This process's user namespace link. `/proc/self` always names the reading
+/// task, whichever procfs instance serves it.
+pub fn read_own_user_ns_link() -> std::io::Result<String> {
+    std::fs::read_link("/proc/self/ns/user").map(|link| link.to_string_lossy().into_owned())
+}
+
 /// Parse a namespace link target (`pid:[4026531836]`) into its kind and
 /// inode. Any other shape — including an empty or non-digit inode, or a
 /// `stat` that silently resolved elsewhere — is `None`: the link text

@@ -58,8 +58,8 @@ impl ObserverUserNs {
 
 /// The read + parse outcome the verdict builds on. The application (and,
 /// at wave 3 step 0, hostenv's own observer query) produces this from
-/// [`read_own_userns_link`] plus the procfs `user:[N]` grammar; hostenv
-/// owns everything from here to the verdict.
+/// `scopekit_procfs::ns::read_own_user_ns_link` plus the procfs `user:[N]`
+/// grammar; hostenv owns everything from here to the verdict.
 ///
 /// Coherence contract: `Malformed.escaped_link` must be the link text
 /// that produced the `None` parse, escaped exactly as the evidence
@@ -95,12 +95,6 @@ pub fn classify_outcome(outcome: UserNsLinkOutcome<'_>) -> ObserverUserNs {
     }
 }
 
-/// Reads this process's user namespace link. `/proc/self` always names the
-/// reading task, whichever procfs instance serves it.
-pub fn read_own_userns_link() -> std::io::Result<String> {
-    std::fs::read_link("/proc/self/ns/user").map(|link| link.to_string_lossy().into_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,7 +123,7 @@ mod tests {
         // The grammar itself belongs to scopekit-procfs; this only pins
         // that the port's read still yields the `user:[<inode>]` shape
         // the verdict compares against.
-        let link = read_own_userns_link().expect("/proc/self/ns/user reads");
+        let link = scopekit_procfs::ns::read_own_user_ns_link().expect("/proc/self/ns/user reads");
         assert!(
             link.starts_with("user:[") && link.ends_with(']'),
             "unexpected live link shape: {link:?}"

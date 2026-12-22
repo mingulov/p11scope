@@ -16,6 +16,8 @@ mod attach_debt_targets;
 mod cancellation;
 #[path = "carried_fix3_tests.rs"]
 mod carried_fix3;
+#[path = "engine_tests/distinct_capture_facts.rs"]
+mod distinct_capture_facts;
 #[path = "engine_tests/exe_generation_tail.rs"]
 mod exe_generation_tail;
 #[path = "exit_proof_tests.rs"]
@@ -178,7 +180,6 @@ include!("engine_tests/part_159.rs");
 include!("engine_tests/part_160.rs");
 include!("engine_tests/part_161.rs");
 include!("engine_tests/part_162.rs");
-include!("engine_tests/distinct_capture_facts.rs");
 include!("engine_tests/part_163.rs");
 include!("engine_tests/part_134.rs");
 include!("engine_tests/part_135.rs");

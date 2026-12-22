@@ -1,4 +1,8 @@
-// The capture facts count a repeated scan of one provider file once.
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! The capture facts count a repeated scan of one provider file once.
+
+use super::*;
 
 /// One more process's scan of `known`: elsewhere in memory, sometimes with
 /// one fact that differs, so that it is not a repeat.
@@ -58,8 +62,7 @@ fn another_scan(
 
 #[test]
 fn capture_facts_of_distinct_scans_equal_the_facts_of_every_scan() {
-    const TEST: &str =
-        "discovery::engine::tests::capture_facts_of_distinct_scans_equal_the_facts_of_every_scan";
+    const TEST: &str = "discovery::engine::tests::distinct_capture_facts::capture_facts_of_distinct_scans_equal_the_facts_of_every_scan";
     if !crate::test_support::isolation::enter(TEST, "distinct-scan-facts") {
         return;
     }

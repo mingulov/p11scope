@@ -23,6 +23,9 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import splitsources
+
 HELPER = ROOT / "scripts/ci/guest-stage-local.sh"
 
 FAKE_MOUNT = """#!/bin/sh
@@ -173,7 +176,7 @@ class GuestStageTests(unittest.TestCase):
         helper = HELPER.read_text()
         block = helper[helper.index("SOFTHSM_CANDIDATES=("):]
         block = block[:block.index(")\n")]
-        rust = (ROOT / "tests/run_tree.rs").read_text()
+        rust = splitsources.join_parts(ROOT, "tests/run_tree.rs")
         fn = rust[rust.index("fn softhsm_path()"):]
         fn = fn[:fn.index("panic!")]
         self.assertEqual(paths(block), paths(fn))

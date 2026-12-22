@@ -19,14 +19,19 @@ import pathlib
 import re
 import runpy
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import splitsources
+
 HELPER = ROOT / "tests/python/fake_sudo.py"
 LIB_SH = ROOT / "scripts/lib.sh"
 SELF = Path(__file__).resolve()
+_PART_NAME = re.compile(r"part_\d+\.rs")
 
 # Operand-matching spellings forbidden outside the helper (quoted
 # commands, shell case arms and comparisons; bare method calls like
@@ -376,7 +381,16 @@ class FakeSudoContract(unittest.TestCase):
                     continue
                 if path.resolve() in (HELPER.resolve(), SELF):
                     continue
+                # A generated part is read in place, inside the file that includes it.
+                if _PART_NAME.fullmatch(path.name):
+                    continue
                 yield path
+
+    @staticmethod
+    def _lines(path):
+        if path.suffix == ".rs":
+            return splitsources.join_parts(ROOT, str(path.relative_to(ROOT))).splitlines()
+        return path.read_text(encoding="utf-8").splitlines()
 
     def test_every_sudo_fake_is_listed(self):
         for rel, digest in PINNED_FIXTURES.items():
@@ -394,7 +408,7 @@ class FakeSudoContract(unittest.TestCase):
                     problems.append(f"{rel}: filename-flagged with no row")
                 continue
             try:
-                lines = path.read_text(encoding="utf-8").splitlines()
+                lines = self._lines(path)
             except (OSError, UnicodeDecodeError):
                 continue
             rows = by_path.get(rel, [])
@@ -447,7 +461,7 @@ class FakeSudoContract(unittest.TestCase):
             if path.resolve() == LIB_SH.resolve():
                 continue
             try:
-                lines = path.read_text(encoding="utf-8").splitlines()
+                lines = self._lines(path)
             except (OSError, UnicodeDecodeError):
                 continue
             for index, line in enumerate(lines):

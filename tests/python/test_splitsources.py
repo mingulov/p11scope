@@ -272,7 +272,9 @@ class SplitsourcesTests(unittest.TestCase):
         # Same exact-span contract as the Rust `real_doctor_span` test.
         span = splitsources.item_body("src/doctor.rs", "capability_tier")
         self.assertTrue(
-            span.startswith("fn capability_tier(checks: &[Check]) -> CapabilityTierResult {"),
+            span.startswith(
+                "pub(super) fn capability_tier(checks: &[Check]) -> CapabilityTierResult {"
+            ),
             span[:100],
         )
         self.assertTrue(span.endswith("}"))

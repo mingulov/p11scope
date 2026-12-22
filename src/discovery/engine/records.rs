@@ -975,7 +975,7 @@ impl Engine {
         Ok(outcome)
     }
 }
-#[cfg(test)]
+
 mod apply_candidate;
 mod apply_stages;
 mod batch_inner;

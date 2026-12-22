@@ -16,7 +16,7 @@ Final affected-object acceptance, not H7-relative parity. Base
   `tests/python/test_stopped_canary_capture.py` (G23's first proposed test).
 - ia32: `scripts/matrix/verify-ia32-compat.sh`,
   `scripts/matrix/ia32-compat-harness.c`,
-  `scripts/matrix/ia32-compat-trace-exec.c`, `test_ia32_automatic_exec.py`,
+  `scripts/matrix/ia32-compat-trace-exec.c`,
   `test_ia32_lifecycle.py`.
 - Release matrix: `scripts/qualify-release-matrix.sh` (+ `--self-test`,
   `--preflight`, `--dry-run`), `scripts/release-matrix-contract.py`,

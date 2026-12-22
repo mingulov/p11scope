@@ -137,7 +137,7 @@ fn cgroup_runtime_precommit_exec_witness_invalidates_original_job_and_retires_ol
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     coordinator

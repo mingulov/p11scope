@@ -387,7 +387,7 @@ pub(in crate::inventory) fn start_semantic_lane(
     backend: crate::attach::BackendSelection,
     key_operations: bool,
     scan_subset: bool,
-    run_control: Option<&crate::scope::inventory_cgroup::CollectionControl>,
+    run_control: Option<&scopekit_cgroup::walk::CollectionControl>,
 ) -> Option<crate::inventory_semantics::AttestedSemanticLane> {
     // Late-stop admission (F1): a stop latching after hook entry
     // still forbids new capture work (the coordinator's no-new-start

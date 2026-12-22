@@ -856,7 +856,7 @@ fn cgroup_native_owner_cancellation_after_gate_suspends_nobody() {
     assert_eq!(
         completion.outcome,
         ScopedCollectionOutcome::Cancelled(
-            crate::scope::inventory_cgroup::CollectionStop::OperatorStop
+            scopekit_cgroup::walk::CollectionStop::OperatorStop
         )
     );
     assert_eq!(

@@ -168,7 +168,7 @@ fn cgroup_finish_pass_operator_stop_must_not_start_new_seal() {
             for _ in 1..attempts {
                 driver.coordinator.pose_cgroup_completion_for_test(
                     crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::Cancelled(
-                        crate::scope::inventory_cgroup::CollectionStop::OperatorStop,
+                        scopekit_cgroup::walk::CollectionStop::OperatorStop,
                     ),
                 );
                 driver.finish_pass(&mut report).expect("finish consumes");
@@ -178,7 +178,7 @@ fn cgroup_finish_pass_operator_stop_must_not_start_new_seal() {
             source.store(1, Ordering::SeqCst);
             driver.coordinator.pose_cgroup_completion_for_test(
                 crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::Cancelled(
-                    crate::scope::inventory_cgroup::CollectionStop::OperatorStop,
+                    scopekit_cgroup::walk::CollectionStop::OperatorStop,
                 ),
             );
             driver.finish_pass(&mut report).expect("finish consumes");
@@ -306,7 +306,7 @@ fn cgroup_finish_pass_stopped_completed_must_not_start_new_seal() {
 fn review_stop_during_settle_must_not_start() {
     use super::promotion_driver_tests::{driver_with_display, headless_display};
     use crate::discovery::identity::PinnedObjectId;
-    use crate::scope::inventory_cgroup::CollectionStop;
+    use scopekit_cgroup::walk::CollectionStop;
     use std::collections::BTreeSet;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -419,7 +419,7 @@ fn review_stop_during_settle_must_not_start() {
 fn review_deadline_during_settle_must_not_start() {
     use super::promotion_driver_tests::{driver_with_display, headless_display};
     use crate::discovery::identity::PinnedObjectId;
-    use crate::scope::inventory_cgroup::{
+    use scopekit_cgroup::walk::{
         CgroupWalkLimits, CgroupWalkState, CollectionControl, CollectionStop,
     };
     use std::collections::BTreeSet;
@@ -540,7 +540,7 @@ fn review_deadline_during_settle_must_not_start() {
 fn review_stop_during_journal_start_must_not_retry() {
     use super::promotion_driver_tests::{driver_with_display, headless_display};
     use crate::discovery::identity::PinnedObjectId;
-    use crate::scope::inventory_cgroup::CollectionStop;
+    use scopekit_cgroup::walk::CollectionStop;
     use std::collections::BTreeSet;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};

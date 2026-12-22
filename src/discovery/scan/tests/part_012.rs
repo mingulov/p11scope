@@ -246,7 +246,7 @@ fn exact_table_addresses_keep_non_null_fields_in_canonical_order() {
 
 #[test]
 fn cgroup_shared_control_stops_actual_scan_charge() {
-    let control = crate::scope::inventory_cgroup::CollectionControl::new(None);
+    let control = scopekit_cgroup::walk::CollectionControl::new(None);
     let checked = control.clone();
     let mut budget = CaptureWorkBudget::default();
     budget.set_collection_work(CollectionWork::new(move |_| checked.check().is_ok()));
@@ -260,13 +260,13 @@ fn cgroup_shared_control_stops_actual_scan_charge() {
 
 #[test]
 fn cgroup_shared_control_stops_actual_scan_and_maps_reads() {
-    let control = crate::scope::inventory_cgroup::CollectionControl::new(None);
+    let control = scopekit_cgroup::walk::CollectionControl::new(None);
     let checked = control.clone();
     let mut budget = CaptureWorkBudget::default();
     budget.set_collection_work(CollectionWork::new(move |_| checked.check().is_ok()));
     assert_eq!(budget.allowed_io(0, 10), 10);
     struct StopAfterRead {
-        control: crate::scope::inventory_cgroup::CollectionControl,
+        control: scopekit_cgroup::walk::CollectionControl,
         reads: Arc<std::sync::atomic::AtomicUsize>,
         bytes: std::io::Cursor<Vec<u8>>,
     }

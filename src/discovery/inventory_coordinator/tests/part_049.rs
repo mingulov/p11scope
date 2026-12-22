@@ -27,7 +27,7 @@ fn complete_collection_below_the_prune_cost_stays_complete() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     assert_eq!(collection.outcome(), ScopedCollectionOutcome::Complete);
@@ -103,7 +103,7 @@ fn incomplete_collections_own_stop_survives_a_refused_prune_charge() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     collection.preparation_incomplete();
@@ -217,7 +217,7 @@ fn direct_prune_fixture(
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     if incomplete {
@@ -464,7 +464,7 @@ fn cancelled_walk_prunes_no_cursors() {
             CgroupWalkLimits::default(),
             control.clone(),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     control.cancel();
@@ -584,7 +584,7 @@ fn walk_cut_short_while_resuming_is_counted_until_a_complete_walk() {
             limits,
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     coordinator
@@ -600,7 +600,7 @@ fn walk_cut_short_while_resuming_is_counted_until_a_complete_walk() {
         completion.outcome,
         ScopedCollectionOutcome::Incomplete(
             crate::inspect_system::inventory_cgroup::ScopedCollectionGap::Membership(
-                crate::scope::inventory_cgroup::CgroupIncomplete::WorkLimit
+                scopekit_cgroup::walk::CgroupIncomplete::WorkLimit
             )
         ),
         "setup: the translated walk-limit shape"
@@ -637,7 +637,7 @@ fn walk_cut_short_while_resuming_is_counted_until_a_complete_walk() {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap()();
         coordinator
@@ -777,7 +777,7 @@ fn cgroup_history_refusal_survives_worker_custody_and_discard() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap();
     expect(refused(&coordinator), "custody");
@@ -794,7 +794,7 @@ fn cgroup_history_refusal_survives_worker_custody_and_discard() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     coordinator
@@ -868,7 +868,7 @@ fn cgroup_publication_summarizes_resume_progress_without_visiting_cursors() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     coordinator

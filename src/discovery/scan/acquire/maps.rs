@@ -302,7 +302,7 @@ pub(crate) struct MapsShadowBudget {
     /// publish per returned read, so a slow-but-progressing sharded sweep
     /// keeps the outer wait alive past the deadline. `None` when no
     /// inventory collector installed one (engine/inspect/probe budgets).
-    pub(crate) progress: Option<crate::scope::inventory_cgroup::CollectionProgress>,
+    pub(crate) progress: Option<scopekit_cgroup::walk::CollectionProgress>,
 }
 
 impl MapsReadBudget for MapsShadowBudget {

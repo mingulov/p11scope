@@ -538,7 +538,7 @@ fn cgroup_pass(
             limits,
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     coordinator

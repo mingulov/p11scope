@@ -76,9 +76,9 @@ impl SnapshotResumeLedger {
 }
 
 pub(in crate::inventory) struct CgroupDriverState {
-    pub(in crate::inventory) continuation: Option<crate::scope::inventory_cgroup::CgroupWalkState>,
-    pub(in crate::inventory) limits: crate::scope::inventory_cgroup::CgroupWalkLimits,
-    pub(in crate::inventory) control: crate::scope::inventory_cgroup::CollectionControl,
+    pub(in crate::inventory) continuation: Option<scopekit_cgroup::walk::CgroupWalkState>,
+    pub(in crate::inventory) limits: scopekit_cgroup::walk::CgroupWalkLimits,
+    pub(in crate::inventory) control: scopekit_cgroup::walk::CollectionControl,
     pub(in crate::inventory) deadline: Option<Instant>,
     pub(in crate::inventory) observer: Option<crate::cgroup_stop_acceptance::Observer>,
     /// The last completion's outcome: the snapshot resume decision
@@ -95,14 +95,14 @@ impl CgroupDriverState {
         deadline: Option<Instant>,
         source: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
     ) -> Result<Self> {
-        let control = crate::scope::inventory_cgroup::CollectionControl::new(deadline);
+        let control = scopekit_cgroup::walk::CollectionControl::new(deadline);
         let control = match source {
             Some(source) => control.with_operator_stop_source(source),
             None => control,
         };
         Ok(Self {
-            continuation: Some(crate::scope::inventory_cgroup::CgroupWalkState::default()),
-            limits: crate::scope::inventory_cgroup::CgroupWalkLimits::default(),
+            continuation: Some(scopekit_cgroup::walk::CgroupWalkState::default()),
+            limits: scopekit_cgroup::walk::CgroupWalkLimits::default(),
             control,
             deadline,
             observer: crate::cgroup_stop_acceptance::Observer::from_environment()?,

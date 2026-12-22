@@ -387,13 +387,13 @@ fn a_caller_range_is_any_executable_shared_object_mapping() {
 // queued; it does not claim to interrupt an in-flight kernel operation.
 struct CgroupProofProbe {
     inner: CountingProbe,
-    control: crate::scope::inventory_cgroup::CollectionControl,
+    control: scopekit_cgroup::walk::CollectionControl,
     cancel_first: bool,
     opens: RefCell<Vec<u32>>,
 }
 struct CgroupProofIo<'a> {
     inner: CountingIo<'a>,
-    control: &'a crate::scope::inventory_cgroup::CollectionControl,
+    control: &'a scopekit_cgroup::walk::CollectionControl,
     cancel_first: bool,
     opens: &'a RefCell<Vec<u32>>,
 }
@@ -401,7 +401,7 @@ impl CgroupProofProbe {
     fn new(sweep: &[(u32, Vec<MapEntry>)], cancel_first: bool) -> Self {
         Self {
             inner: CountingProbe::over(sweep),
-            control: crate::scope::inventory_cgroup::CollectionControl::new(None),
+            control: scopekit_cgroup::walk::CollectionControl::new(None),
             cancel_first,
             opens: RefCell::new(Vec::new()),
         }
@@ -547,7 +547,7 @@ fn cgroup_review_confirmation_without_stop_preserves_both_members() {
 /// scoped collector's cancellation fence, including the live finish checks.
 struct CgroupOrderedIo {
     inner: OrderedIo,
-    control: crate::scope::inventory_cgroup::CollectionControl,
+    control: scopekit_cgroup::walk::CollectionControl,
     stop_after: &'static str,
 }
 
@@ -630,7 +630,7 @@ fn d3a_cgroup_stop_checks_each_confirmation_boundary() {
         ("after", 5),
         ("same", 6),
     ] {
-        let control = crate::scope::inventory_cgroup::CollectionControl::new(None);
+        let control = scopekit_cgroup::walk::CollectionControl::new(None);
         let checked = control.clone();
         let mut budget = CaptureWorkBudget::default();
         budget.set_collection_work(crate::discovery::scan::CollectionWork::new(move |_| {

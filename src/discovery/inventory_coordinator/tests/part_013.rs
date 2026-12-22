@@ -38,7 +38,7 @@ fn cgroup_operator_stop_mid_collection_publishes_scanned_member() {
         observer: None,
         count_manifests: coordinator.count_manifests.clone(),
         prearm_prior: coordinator.prearm_watch.prearm_prior,
-        progress: crate::scope::inventory_cgroup::CollectionProgress::new(),
+        progress: scopekit_cgroup::walk::CollectionProgress::new(),
         scripted_member_gaps: Vec::new(),
         scripted_member_gaps_only: None,
     };
@@ -59,7 +59,7 @@ fn cgroup_operator_stop_mid_collection_publishes_scanned_member() {
     assert_eq!(
         collection.outcome(),
         ScopedCollectionOutcome::Cancelled(
-            crate::scope::inventory_cgroup::CollectionStop::OperatorStop
+            scopekit_cgroup::walk::CollectionStop::OperatorStop
         )
     );
     coordinator
@@ -90,7 +90,7 @@ fn cgroup_operator_stop_mid_collection_publishes_scanned_member() {
     assert_eq!(
         completion.outcome,
         ScopedCollectionOutcome::Cancelled(
-            crate::scope::inventory_cgroup::CollectionStop::OperatorStop
+            scopekit_cgroup::walk::CollectionStop::OperatorStop
         )
     );
     assert_eq!(completion.admitted, 1);
@@ -110,7 +110,7 @@ fn cgroup_operator_stop_before_any_scan_stays_honest_empty() {
             CgroupWalkLimits::default(),
             control.clone(),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     assert_eq!(
@@ -148,7 +148,7 @@ fn cgroup_operator_stop_before_any_scan_stays_honest_empty() {
     assert_eq!(
         completion.outcome,
         ScopedCollectionOutcome::Cancelled(
-            crate::scope::inventory_cgroup::CollectionStop::OperatorStop
+            scopekit_cgroup::walk::CollectionStop::OperatorStop
         )
     );
     assert_eq!(completion.admitted, 0);
@@ -166,7 +166,7 @@ fn cgroup_tiny_remaining_budget_stops_before_provider_preparation() {
             limits,
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     assert!(collection.preparation(child.id()).is_some());
@@ -205,7 +205,7 @@ fn cgroup_exhausted_exec_fence_never_wraps_or_reads_provider_inputs() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     assert!(old.preparation(child.id()).is_some());
@@ -235,7 +235,7 @@ fn cgroup_exhausted_exec_fence_never_wraps_or_reads_provider_inputs() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     assert_eq!(fresh.member_pids().count(), 0);
@@ -308,7 +308,7 @@ fn hinted_cgroup_rescan_keeps_healthy_members_proven_beside_a_replaced_member() 
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     coordinator.apply_cgroup_collection(first, 1_000).unwrap();
@@ -355,7 +355,7 @@ fn hinted_cgroup_rescan_keeps_healthy_members_proven_beside_a_replaced_member() 
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     coordinator.apply_cgroup_collection(second, 2_000).unwrap();
@@ -414,7 +414,7 @@ fn cgroup_admission_waits_for_true_commit_and_releases_original_after_publish() 
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     let original = collection
@@ -460,7 +460,7 @@ fn cgroup_final_sample_occurs_after_apply_and_prevents_moved_member_admission() 
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     assert_eq!(
@@ -494,7 +494,7 @@ fn cgroup_stop_after_apply_publishes_scan_only_without_complete_receipt() {
             CgroupWalkLimits::default(),
             control.clone(),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     let original = collection.original_weak(child.id()).unwrap();
@@ -523,7 +523,7 @@ fn cgroup_stop_after_apply_publishes_scan_only_without_complete_receipt() {
     assert_eq!(
         coordinator.take_cgroup_completion().unwrap().outcome,
         ScopedCollectionOutcome::Cancelled(
-            crate::scope::inventory_cgroup::CollectionStop::OperatorStop
+            scopekit_cgroup::walk::CollectionStop::OperatorStop
         )
     );
 }
@@ -537,7 +537,7 @@ fn cgroup_generation_exit_after_preparation_never_mints_a_caller() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     assert_eq!(
@@ -573,7 +573,7 @@ fn cgroup_same_image_reentry_keeps_the_original_caller_id() {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap()();
         coordinator
@@ -620,7 +620,7 @@ fn cgroup_partial_candidate_passes_eventually_admit_a_later_member() {
                 limits,
                 CollectionControl::new(None),
                 Some(1),
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap()();
         coordinator
@@ -653,7 +653,7 @@ fn cgroup_wrong_root_and_legacy_catalog_jobs_cannot_supply_authority() {
         coordinator.collector(
             InventoryScope::System,
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new()
+            scopekit_cgroup::walk::CollectionProgress::new()
         )()
         .is_err()
     );
@@ -664,7 +664,7 @@ fn cgroup_wrong_root_and_legacy_catalog_jobs_cannot_supply_authority() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     assert!(
@@ -735,7 +735,7 @@ fn cgroup_native_exec_invalidates_pending_transaction_even_with_unchanged_scalar
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     assert!(

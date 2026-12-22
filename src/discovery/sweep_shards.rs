@@ -248,7 +248,7 @@ fn read_shards<R, O, C>(
     limits: MapsReadLimits,
     open: &O,
     now: &C,
-    progress: Option<crate::scope::inventory_cgroup::CollectionProgress>,
+    progress: Option<scopekit_cgroup::walk::CollectionProgress>,
 ) -> Vec<Vec<ShardRead>>
 where
     R: Read,

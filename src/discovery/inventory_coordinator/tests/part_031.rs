@@ -350,7 +350,7 @@ fn handoff_commit_uses_the_verified_generation_without_post_sample_reads() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     // The pre-sample preparation: the walk shows the live member and

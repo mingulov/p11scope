@@ -30,7 +30,7 @@ fn cgroup_review_exec_between_collect_and_apply_invalidates_stale_job() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     assert!(
@@ -92,7 +92,7 @@ fn cgroup_review_exec_between_collect_and_apply_invalidates_stale_job() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     native

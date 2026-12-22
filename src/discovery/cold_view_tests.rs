@@ -367,7 +367,7 @@ fn cold_initial_and_reconcile_expiry_preserve_unknown_without_metadata_io() {
 
 #[test]
 fn live_maps_sweep_publishes_completed_reads() {
-    use crate::scope::inventory_cgroup::CollectionProgress;
+    use scopekit_cgroup::walk::CollectionProgress;
     let progress = CollectionProgress::new();
     let mut budget = CaptureWorkBudget::default();
     budget.set_progress(progress.clone());

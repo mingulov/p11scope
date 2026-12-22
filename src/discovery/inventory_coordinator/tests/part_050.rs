@@ -22,7 +22,7 @@ fn walk_bound_terminal_history_has_no_stale_progress_and_single_verdicts() {
                 limits,
                 CollectionControl::new(None),
                 None,
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap()();
         coordinator
@@ -95,7 +95,7 @@ fn tight_walk_allowance_converges_across_resumed_passes() {
                 limits,
                 CollectionControl::new(None),
                 None,
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap()();
         coordinator

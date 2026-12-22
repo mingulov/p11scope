@@ -104,7 +104,7 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
                     CgroupWalkLimits::default(),
                     control.clone(),
                     None,
-                    crate::scope::inventory_cgroup::CollectionProgress::new(),
+                    scopekit_cgroup::walk::CollectionProgress::new(),
                 )
                 .unwrap()()
         };
@@ -451,7 +451,7 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap();
         drop(other);
@@ -509,7 +509,7 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap()();
         native.scene.coordinator.stop();
@@ -562,7 +562,7 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
                 CgroupWalkLimits::default(),
                 control.clone(),
                 None,
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap()();
         native
@@ -576,7 +576,7 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
         assert_eq!(
             completion.outcome,
             ScopedCollectionOutcome::Cancelled(
-                crate::scope::inventory_cgroup::CollectionStop::OperatorStop
+                scopekit_cgroup::walk::CollectionStop::OperatorStop
             )
         );
         assert_eq!(completion.admitted, 0);
@@ -723,7 +723,7 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap()();
         coordinator
@@ -782,7 +782,7 @@ fn automatic_exec_cgroup_successor_requires_fresh_end_permit() {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap()();
         mint_os_handoff(&mut coordinator, caller, pid, "stale");

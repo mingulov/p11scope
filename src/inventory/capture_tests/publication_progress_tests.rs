@@ -244,7 +244,7 @@ impl PassDriver<Pin> for Driver {
         self.collected_ptr = catalog.processes.as_ptr() as usize;
         CollectJob::Legacy {
             job: Box::new(move || Ok(catalog)),
-            progress: crate::scope::inventory_cgroup::CollectionProgress::new(),
+            progress: scopekit_cgroup::walk::CollectionProgress::new(),
         }
     }
     fn collection_control(&self) -> Option<CollectionControl> {

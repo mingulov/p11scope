@@ -33,7 +33,7 @@ fn cgroup_scoped_worker_wedge_abandons_after_an_operator_stop() {
             &|| true,
             std::time::Duration::from_millis(50),
             std::time::Duration::from_millis(50),
-            &crate::scope::inventory_cgroup::CollectionProgress::new(),
+            &scopekit_cgroup::walk::CollectionProgress::new(),
         );
         let _ = done_tx.send(outcome);
     });

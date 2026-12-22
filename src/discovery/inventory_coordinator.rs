@@ -77,10 +77,10 @@ use crate::inventory_diagnostics::{
 };
 use crate::inventory_semantics::{AttestedSemanticLane, AttestedSubset, SemanticBatch};
 use crate::process::PidPin;
-use crate::scope::inventory_cgroup::{CgroupWalkLimits, CgroupWalkState, CollectionControl};
 use p11scope_ebpf_common::DISCOVERY_KIND_LEADER_EXIT;
 use p11scope_ebpf_common::DISCOVERY_KIND_LEADER_EXIT_MAPPINGS;
 use p11scope_ebpf_common::inventory_callers::CallerEvidence;
+use scopekit_cgroup::walk::{CgroupWalkLimits, CgroupWalkState, CollectionControl};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;

@@ -512,7 +512,7 @@ fn native_semantic_physical_gap_cut_failure_ends_domain_authority() {
 
 use crate::discovery::engine::inventory_coordinator::tests::cgroup_provider_scene;
 use crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome;
-use crate::scope::inventory_cgroup::{CgroupWalkLimits, CgroupWalkState, CollectionControl};
+use scopekit_cgroup::walk::{CgroupWalkLimits, CgroupWalkState, CollectionControl};
 
 struct CgroupScene {
     dir: tempfile::TempDir,
@@ -621,7 +621,7 @@ impl CgroupScene {
                 limits,
                 CollectionControl::new(None),
                 None,
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap()();
         coordinator

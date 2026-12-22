@@ -55,6 +55,15 @@ pub struct MemberLocator {
 }
 
 impl MemberLocator {
+    #[cfg(test)]
+    pub(crate) fn for_test(relative: PathBuf, device: u64, inode: u64) -> Self {
+        Self {
+            relative,
+            device,
+            inode,
+        }
+    }
+
     pub(crate) fn key(&self) -> (u64, u64) {
         (self.device, self.inode)
     }

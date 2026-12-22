@@ -18,8 +18,10 @@ pub mod limits;
 pub mod outcome;
 pub mod sample;
 mod stream;
+#[cfg(test)]
+mod tests;
 
-pub use control::{CollectionControl, CollectionStop};
+pub use control::{CollectionControl, CollectionProgress, CollectionStop};
 pub use discover::{CgroupWalkState, next_candidates};
 pub use limits::{CandidateQuota, CgroupWalkBudget, CgroupWalkLimits, CgroupWork};
 pub use outcome::{

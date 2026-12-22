@@ -1,4 +1,4 @@
-use crate::scope::inventory_cgroup::{
+use scopekit_cgroup::walk::{
     CgroupWalkLimits, CgroupWalkState, CollectionControl, CollectionStop,
 };
 use std::cell::RefCell;

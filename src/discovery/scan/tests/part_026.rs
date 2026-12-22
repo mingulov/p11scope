@@ -168,10 +168,10 @@ fn inventory_pandoc_sized_spans_admit_under_production_collection_allowance() {
     let retained = InventoryRetainedLimits::new(8192, 32768, 8192, 128, 128, 16 << 20).unwrap();
     let limits = InventoryDiscoveryLimits::new(8 << 20, window, retained).unwrap();
     let mut budget = CaptureWorkBudget::for_inventory(limits);
-    let control = crate::scope::inventory_cgroup::CollectionControl::new(None);
+    let control = scopekit_cgroup::walk::CollectionControl::new(None);
     let shared = std::sync::Arc::new(std::sync::Mutex::new(
-        crate::scope::inventory_cgroup::CgroupWalkBudget::new(
-            crate::scope::inventory_cgroup::CgroupWalkLimits::default(),
+        scopekit_cgroup::walk::CgroupWalkBudget::new(
+            scopekit_cgroup::walk::CgroupWalkLimits::default(),
         ),
     ));
     let checked = control.clone();

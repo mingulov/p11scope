@@ -651,7 +651,7 @@ fn count_manifest_partial_rows_preserve_the_complete_count_only_union() {
     let catalog = coordinator.collector(
         InventoryScope::Pid(fixture.child.0.id()),
         None,
-        crate::scope::inventory_cgroup::CollectionProgress::new(),
+        scopekit_cgroup::walk::CollectionProgress::new(),
     )()
     .unwrap();
     let plan = &catalog.lowering.as_ref().unwrap().plan;
@@ -693,7 +693,7 @@ fn count_manifest_cgroup_final_member_cut_controls_the_same_plan() {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap()();
         collection.sample_end(&BTreeSet::from([pid]));

@@ -655,7 +655,7 @@ fn sharded_sweep_equals_serial_at_a_legacy_io_ceiling_with_a_deadline() {
 /// per-layer counts are pinned below; this one pins the equivalence.
 #[test]
 fn sharded_sweep_publishes_shard_completions_without_changing_results() {
-    use crate::scope::inventory_cgroup::CollectionProgress;
+    use scopekit_cgroup::walk::CollectionProgress;
     let world = world(&pids(30));
     let plain = run(
         &world,
@@ -685,7 +685,7 @@ fn sharded_sweep_publishes_shard_completions_without_changing_results() {
 /// the counter at zero and fails this test.
 #[test]
 fn shard_reads_publish_per_returned_read_without_replay() {
-    use crate::scope::inventory_cgroup::CollectionProgress;
+    use scopekit_cgroup::walk::CollectionProgress;
     let pids = pids(10);
     let world: BTreeMap<u32, Maps> = pids
         .iter()
@@ -755,7 +755,7 @@ fn shard_reads_publish_per_returned_read_without_replay() {
 /// zero and fails this test.
 #[test]
 fn finished_shards_publish_once_with_no_reads_to_replay() {
-    use crate::scope::inventory_cgroup::CollectionProgress;
+    use scopekit_cgroup::walk::CollectionProgress;
     let pids = pids(10);
     let world: BTreeMap<u32, Maps> = pids.iter().map(|&pid| (pid, Maps::Missing)).collect();
     let served: &'static AtomicU64 = Box::leak(Box::new(AtomicU64::new(0)));
@@ -808,7 +808,7 @@ fn finished_shards_publish_once_with_no_reads_to_replay() {
 #[test]
 fn slow_sharded_maps_reads_are_progress_not_a_stall() {
     use crate::inventory_capture::{CollectionOutcome, collect_off_thread_with_deadline};
-    use crate::scope::inventory_cgroup::CollectionProgress;
+    use scopekit_cgroup::walk::CollectionProgress;
     use std::time::{Duration, Instant};
 
     struct SleepReader {
@@ -946,7 +946,7 @@ fn sweep_with_a_known_stop_opens_no_pid() {
 /// The serial sweep publishes through the budget's own read records.
 #[test]
 fn serial_sweep_publishes_reads_through_the_budget_sink() {
-    use crate::scope::inventory_cgroup::CollectionProgress;
+    use scopekit_cgroup::walk::CollectionProgress;
     let world = world(&pids(10));
     let progress = CollectionProgress::new();
     let make = || {

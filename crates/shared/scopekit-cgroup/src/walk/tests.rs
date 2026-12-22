@@ -1,10 +1,13 @@
 //! SPDX-License-Identifier: GPL-3.0-or-later
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-//! split-from: src/scope/inventory_cgroup.rs
 
 use super::*;
+use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::fs::File;
+use std::os::unix::fs::{MetadataExt, symlink};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -547,11 +550,11 @@ fn leaf_revalidation_is_a_current_sample_after_migration() {
 #[test]
 fn many_absent_requests_charge_work_during_eof_materialization() {
     let (_dir, root) = tree();
-    let member = MemberLocator {
-        relative: PathBuf::new(),
-        device: root.metadata().unwrap().dev(),
-        inode: root.metadata().unwrap().ino(),
-    };
+    let member = MemberLocator::for_test(
+        PathBuf::new(),
+        root.metadata().unwrap().dev(),
+        root.metadata().unwrap().ino(),
+    );
     let requests = (1..=256).map(|pid| (pid, member.clone())).collect();
     // Grouping and the tiny empty-file sample fit. Finalizing all 256
     // absent answers must spend additional work from the same allowance.
@@ -573,11 +576,11 @@ fn many_absent_requests_charge_work_during_eof_materialization() {
 #[test]
 fn many_absent_requests_poll_deadline_during_eof_materialization() {
     let (dir, root) = tree();
-    let member = MemberLocator {
-        relative: PathBuf::new(),
-        device: root.metadata().unwrap().dev(),
-        inode: root.metadata().unwrap().ino(),
-    };
+    let member = MemberLocator::for_test(
+        PathBuf::new(),
+        root.metadata().unwrap().dev(),
+        root.metadata().unwrap().ino(),
+    );
     let requests = (1..=256).map(|pid| (pid, member.clone())).collect();
     let fixture = dir.path().to_path_buf();
     let post_open_checks = AtomicUsize::new(0);

@@ -317,7 +317,7 @@ pub struct CaptureWorkBudget {
     /// the collector constructors only), completed bounded steps bump it
     /// (`record_io`, per-member and per-shard completions). Engine, inspect
     /// and probe budgets keep `None` and behave exactly as before.
-    progress: Option<crate::scope::inventory_cgroup::CollectionProgress>,
+    progress: Option<scopekit_cgroup::walk::CollectionProgress>,
 }
 
 /// Retained-cache entry counts plus accounted bytes on a live

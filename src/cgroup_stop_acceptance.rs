@@ -6,8 +6,8 @@
 //! work. A release message can resume a healthy gate, never cancel a pass.
 
 use crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome;
-use crate::scope::inventory_cgroup::{CollectionControl, CollectionStop};
 use anyhow::{Context, Result, bail};
+use scopekit_cgroup::walk::{CollectionControl, CollectionStop};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;

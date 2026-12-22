@@ -22,12 +22,10 @@ pub(super) fn publication_stop_cause(
         return Some(cause);
     }
     control.and_then(|control| match control.check() {
-        Err(crate::scope::inventory_cgroup::CollectionStop::OperatorStop) => {
+        Err(scopekit_cgroup::walk::CollectionStop::OperatorStop) => {
             Some(ZeroPassCause::OperatorStop)
         }
-        Err(crate::scope::inventory_cgroup::CollectionStop::Deadline) => {
-            Some(ZeroPassCause::Deadline)
-        }
+        Err(scopekit_cgroup::walk::CollectionStop::Deadline) => Some(ZeroPassCause::Deadline),
         Ok(()) => None,
     })
 }
@@ -185,10 +183,10 @@ where
                 {
                     if passes == 0 {
                         let reason = match control.check() {
-                            Err(crate::scope::inventory_cgroup::CollectionStop::OperatorStop) => {
+                            Err(scopekit_cgroup::walk::CollectionStop::OperatorStop) => {
                                 "operator stop"
                             }
-                            Err(crate::scope::inventory_cgroup::CollectionStop::Deadline) => {
+                            Err(scopekit_cgroup::walk::CollectionStop::Deadline) => {
                                 "collection deadline"
                             }
                             Ok(()) => unreachable!("collection cancellation is sticky"),
@@ -447,7 +445,7 @@ where
                         CollectedPass::Cgroup(Ok(collection))
                             if collection.outcome()
                                 == crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::Cancelled(
-                                    crate::scope::inventory_cgroup::CollectionStop::OperatorStop,
+                                    scopekit_cgroup::walk::CollectionStop::OperatorStop,
                                 )
                                 && !collection.scan_only_observed().is_empty()
                     )
@@ -809,12 +807,10 @@ where
         {
             Some(ZeroPassStop {
                 cause: match stop {
-                    crate::scope::inventory_cgroup::CollectionStop::OperatorStop => {
+                    scopekit_cgroup::walk::CollectionStop::OperatorStop => {
                         ZeroPassCause::OperatorStop
                     }
-                    crate::scope::inventory_cgroup::CollectionStop::Deadline => {
-                        ZeroPassCause::Deadline
-                    }
+                    scopekit_cgroup::walk::CollectionStop::Deadline => ZeroPassCause::Deadline,
                 },
                 discarded: discarded_collections,
                 elapsed,

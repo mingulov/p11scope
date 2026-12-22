@@ -401,7 +401,7 @@ fn cgroup_returning_liveness_control(
             CgroupWalkLimits::default(),
             control,
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     assert!(
@@ -443,7 +443,7 @@ fn cgroup_returning_liveness_control(
         assert_eq!(
             completion.outcome,
             ScopedCollectionOutcome::Cancelled(
-                crate::scope::inventory_cgroup::CollectionStop::OperatorStop
+                scopekit_cgroup::walk::CollectionStop::OperatorStop
             )
         );
     } else {
@@ -492,7 +492,7 @@ fn cgroup_original_signal_retention_control(stop_on_return: bool) {
             CgroupWalkLimits::default(),
             control,
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     assert!(
@@ -532,7 +532,7 @@ fn cgroup_original_signal_retention_control(stop_on_return: bool) {
         assert_eq!(
             completion.outcome,
             ScopedCollectionOutcome::Cancelled(
-                crate::scope::inventory_cgroup::CollectionStop::OperatorStop
+                scopekit_cgroup::walk::CollectionStop::OperatorStop
             )
         );
     } else {
@@ -562,7 +562,7 @@ fn cgroup_review_provider_transaction_admits_after_retention_and_final_sample() 
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     assert!(
@@ -602,7 +602,7 @@ fn cgroup_review_movement_during_retention_prevents_admission_and_targets() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     assert!(
@@ -655,7 +655,7 @@ fn cgroup_review_mixed_retention_move_keeps_the_other_valid_member() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     assert!(
@@ -718,7 +718,7 @@ fn cgroup_review_stop_during_retention_prevents_admission_and_targets() {
             CgroupWalkLimits::default(),
             control.clone(),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     assert!(
@@ -757,7 +757,7 @@ fn cgroup_review_stop_during_retention_prevents_admission_and_targets() {
     assert_eq!(
         coordinator.take_cgroup_completion().unwrap().outcome,
         ScopedCollectionOutcome::Cancelled(
-            crate::scope::inventory_cgroup::CollectionStop::OperatorStop
+            scopekit_cgroup::walk::CollectionStop::OperatorStop
         )
     );
 }
@@ -777,7 +777,7 @@ fn cgroup_operator_stop_after_scan_publishes_partial_pass0() {
             CgroupWalkLimits::default(),
             control.clone(),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     assert!(
@@ -819,7 +819,7 @@ fn cgroup_operator_stop_after_scan_publishes_partial_pass0() {
     assert_eq!(
         completion.outcome,
         ScopedCollectionOutcome::Cancelled(
-            crate::scope::inventory_cgroup::CollectionStop::OperatorStop
+            scopekit_cgroup::walk::CollectionStop::OperatorStop
         )
     );
     assert_eq!(completion.admitted, 1);

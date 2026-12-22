@@ -405,7 +405,7 @@ fn recorded_priors_pair_every_swept_pid_with_its_generation() {
 #[test]
 fn member_collection_publishes_completed_members() {
     use super::{CaptureWorkBudget, HookRegistry, StageTimings, collect_members_identity};
-    let progress = crate::scope::inventory_cgroup::CollectionProgress::new();
+    let progress = scopekit_cgroup::walk::CollectionProgress::new();
     let mut budget = CaptureWorkBudget::default();
     budget.set_progress(progress.clone());
     let scanned = crate::discovery::scan_pass::MemberTiers::default();
@@ -444,7 +444,7 @@ fn member_collection_publishes_completed_members() {
 fn member_collection_without_reads_publishes_members_and_shards() {
     use super::{CaptureWorkBudget, HookRegistry, StageTimings, collect_members_identity};
     use crate::discovery::sweep_shards;
-    let progress = crate::scope::inventory_cgroup::CollectionProgress::new();
+    let progress = scopekit_cgroup::walk::CollectionProgress::new();
     let mut budget = CaptureWorkBudget::default();
     budget.set_progress(progress.clone());
     // Long past: every maps read refuses at the deadline check
@@ -494,7 +494,7 @@ fn member_collection_without_reads_publishes_members_and_shards() {
 #[test]
 fn system_collection_publishes_collection_phases() {
     use super::{CaptureWorkBudget, HookRegistry, collect_with_count_manifests};
-    let progress = crate::scope::inventory_cgroup::CollectionProgress::new();
+    let progress = scopekit_cgroup::walk::CollectionProgress::new();
     let mut budget = CaptureWorkBudget::default();
     budget.set_progress(progress.clone());
     let policy = super::AdmissionPolicy::Inventory(
@@ -540,7 +540,7 @@ fn system_collection_without_reads_publishes_boundaries() {
     use crate::discovery::sweep_shards;
     // Probe: the member-collection share of this pid set, with the
     // same cap and the same refused reads as the pipeline run.
-    let probe_progress = crate::scope::inventory_cgroup::CollectionProgress::new();
+    let probe_progress = scopekit_cgroup::walk::CollectionProgress::new();
     let mut probe_budget = CaptureWorkBudget::default();
     probe_budget.set_progress(probe_progress.clone());
     probe_budget.set_deadline(Some(1));
@@ -580,7 +580,7 @@ fn system_collection_without_reads_publishes_boundaries() {
         "the probe pins the non-boundary share: members plus shard completions"
     );
     // Pipeline: the same refused reads through bind and confirm.
-    let progress = crate::scope::inventory_cgroup::CollectionProgress::new();
+    let progress = scopekit_cgroup::walk::CollectionProgress::new();
     let mut budget = CaptureWorkBudget::default();
     budget.set_progress(progress.clone());
     budget.set_deadline(Some(1));
@@ -632,7 +632,7 @@ fn identity_system_collection_without_reads_publishes_boundaries() {
     // Probe: the member-collection share of this pid set, with the
     // same cap, refused reads, identity scans and anchor custody as
     // the pipeline run below.
-    let probe_progress = crate::scope::inventory_cgroup::CollectionProgress::new();
+    let probe_progress = scopekit_cgroup::walk::CollectionProgress::new();
     let mut probe_budget = CaptureWorkBudget::default();
     probe_budget.set_progress(probe_progress.clone());
     probe_budget.set_deadline(Some(1));
@@ -677,7 +677,7 @@ fn identity_system_collection_without_reads_publishes_boundaries() {
     let shared: IdentityShared = std::sync::Arc::new(std::sync::Mutex::new(
         IdentityRunShared::new(selection, Box::new(checks)),
     ));
-    let progress = crate::scope::inventory_cgroup::CollectionProgress::new();
+    let progress = scopekit_cgroup::walk::CollectionProgress::new();
     let mut budget = CaptureWorkBudget::default();
     budget.set_progress(progress.clone());
     budget.set_deadline(Some(1));

@@ -65,8 +65,8 @@ use crate::discovery::native_binding::{BoundImage, NativeIdentity, ScanOnlyIdent
 use crate::inspect_system::Catalog;
 use crate::inspect_system::inventory_cgroup::CgroupCollection;
 use crate::process::PidPin;
-use crate::scope::inventory_cgroup::{CollectionControl, CollectionProgress};
 use anyhow::{Result, anyhow};
+use scopekit_cgroup::walk::{CollectionControl, CollectionProgress};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 

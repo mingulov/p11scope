@@ -6,7 +6,7 @@
 use super::*;
 use crate::discovery::engine::sweep_process_maps_with;
 use crate::discovery::scan::{CollectionWork, MapsReadLimits};
-use crate::scope::inventory_cgroup::{
+use scopekit_cgroup::walk::{
     CandidateBatch, CandidateQuota, CgroupIncomplete, CgroupWalkBudget, CgroupWalkLimits,
     CgroupWalkState, CollectionControl, CollectionOutcome, CollectionStop, MemberLocator,
     MembershipOutcome, MembershipSamples, next_candidates, sample_members,
@@ -218,7 +218,7 @@ impl SharedCollectionWork {
     /// the prune-refusal twins: drain to just under the prune cost).
     #[cfg(test)]
     pub(crate) fn remaining_work_for_test(&self) -> usize {
-        self.budget.lock().unwrap().remaining_work_for_test()
+        self.budget.lock().unwrap().remaining_work()
     }
     fn hook(&self) -> CollectionWork {
         let shared = self.clone();
@@ -314,7 +314,7 @@ pub(crate) struct CgroupCollectRequest {
     /// Stall-detection sink: installed on the walk budget so charged
     /// work units bump it and a past-deadline wait can tell a
     /// progressing walk from a wedged one.
-    pub(crate) progress: crate::scope::inventory_cgroup::CollectionProgress,
+    pub(crate) progress: scopekit_cgroup::walk::CollectionProgress,
     /// Test seam: one gap per reason, appended to every scanned
     /// member, so call-site tests can drive the transaction fold
     /// through the real collect path. Always empty in production.

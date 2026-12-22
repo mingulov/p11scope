@@ -5,8 +5,35 @@
 //! Port of the control section of `src/scope/inventory_cgroup.rs`.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
+
+/// Units of collection work completed, published by the worker for stall
+/// detection: past the run deadline the collection wait continues while
+/// this advances and abandons only after a no-progress window. Bump after
+/// each completed bounded step (a returned read, a scanned member, a
+/// charged work unit) — never before the step, so a wedged step publishes
+/// nothing and a slow-but-progressing worker keeps its evidence.
+#[derive(Clone, Debug, Default)]
+pub struct CollectionProgress {
+    completed: Arc<AtomicU64>,
+}
+
+impl CollectionProgress {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Records one more completed bounded step.
+    pub fn bump(&self) {
+        self.completed.fetch_add(1, Ordering::Release);
+    }
+
+    /// Units completed so far (monotonic per collection).
+    pub fn get(&self) -> u64 {
+        self.completed.load(Ordering::Acquire)
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CollectionStop {

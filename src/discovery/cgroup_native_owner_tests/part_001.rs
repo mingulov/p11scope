@@ -138,7 +138,7 @@ impl ScopedNativeScene {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap()();
         assert!(collection.preparation(child.id()).unwrap().check());
@@ -530,7 +530,7 @@ impl ScopedNativeScene {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap()();
         let preparation = collection.preparation(pid).unwrap();

@@ -31,7 +31,7 @@ fn discarded_worker_keeps_the_last_progress_summary() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap();
     assert!(
@@ -60,7 +60,7 @@ fn work_stop_without_progress_keeps_its_raw_refusal() {
         outcome,
         ScopedCollectionOutcome::Incomplete(
             crate::inspect_system::inventory_cgroup::ScopedCollectionGap::Membership(
-                crate::scope::inventory_cgroup::CgroupIncomplete::WorkLimit
+                scopekit_cgroup::walk::CgroupIncomplete::WorkLimit
             )
         ),
         "the walk must stop on shared work (setup pin)"
@@ -398,7 +398,7 @@ fn cgroup_commit_stashes_scan_mint_sources_when_requested() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     coordinator
@@ -434,7 +434,7 @@ fn cgroup_incomplete_or_empty_scan_never_keeps_the_departed_provider() {
                 limits,
                 CollectionControl::new(None),
                 Some(1),
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap()();
         coordinator
@@ -506,7 +506,7 @@ fn cgroup_commit_stashes_no_scan_mint_sources_without_request() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     coordinator

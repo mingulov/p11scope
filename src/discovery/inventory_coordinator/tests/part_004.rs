@@ -10,7 +10,7 @@ fn pass_transients_reach_the_reclaim_worker() {
     let mut catalog = applied.collector(
         InventoryScope::Pid(pid),
         None,
-        crate::scope::inventory_cgroup::CollectionProgress::new(),
+        scopekit_cgroup::walk::CollectionProgress::new(),
     )()
     .unwrap();
     catalog.lowering = None;
@@ -190,7 +190,7 @@ fn direct_catalog_owner_scan_gets_fresh_teardown_budget_after_spent() {
     let catalog = coordinator.collector(
         InventoryScope::Pid(pid),
         None,
-        crate::scope::inventory_cgroup::CollectionProgress::new(),
+        scopekit_cgroup::walk::CollectionProgress::new(),
     )()
     .unwrap();
     coordinator.engine.teardown_deferral =
@@ -217,7 +217,7 @@ fn direct_catalog_owner_scan_gets_fresh_teardown_budget_after_spent() {
 fn pid_collection_job_publishes_worker_progress() {
     let coordinator = coordinator();
     let pid = std::process::id();
-    let progress = crate::scope::inventory_cgroup::CollectionProgress::new();
+    let progress = scopekit_cgroup::walk::CollectionProgress::new();
     let catalog =
         coordinator.collector(InventoryScope::Pid(pid), None, progress.clone())().unwrap();
     assert!(!catalog.processes.is_empty());
@@ -241,7 +241,7 @@ fn identity_system_collection_job_publishes_worker_progress() {
             Box::new(checks),
         ),
     ));
-    let progress = crate::scope::inventory_cgroup::CollectionProgress::new();
+    let progress = scopekit_cgroup::walk::CollectionProgress::new();
     let catalog = coordinator.collector_with_identity(
         InventoryScope::System,
         Some(1),

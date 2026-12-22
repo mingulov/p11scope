@@ -245,7 +245,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         let catalog = self.collector(
             *scope,
             max_scan_pids,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )()?;
         Ok(self.apply_catalog(catalog, guard, identity, deadline_ns, now_ns))
     }
@@ -695,7 +695,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         &self,
         scope: InventoryScope,
         max_scan_pids: Option<usize>,
-        progress: crate::scope::inventory_cgroup::CollectionProgress,
+        progress: scopekit_cgroup::walk::CollectionProgress,
     ) -> impl FnOnce() -> Result<crate::inspect_system::Catalog> + Send + 'static {
         // The catalog lowers its admission under the Inventory policy and
         // budget the attach set enforces, never the Detailed slot ceiling
@@ -755,7 +755,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         max_scan_pids: Option<usize>,
         shared: crate::inspect_system::IdentityShared,
         semantic_capture_live: bool,
-        progress: crate::scope::inventory_cgroup::CollectionProgress,
+        progress: scopekit_cgroup::walk::CollectionProgress,
     ) -> impl FnOnce() -> Result<crate::inspect_system::Catalog> + Send + 'static {
         let cgroup_requires_transaction = matches!(self.engine.scope, Scope::Cgroup { .. });
         let policy = crate::plan::AdmissionPolicy::Inventory(self.attach_set.budget());

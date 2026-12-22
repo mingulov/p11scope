@@ -122,7 +122,7 @@ impl CgroupCompletion {
             (
                 ScopedCollectionOutcome::Incomplete(
                     crate::inspect_system::inventory_cgroup::ScopedCollectionGap::Membership(
-                        crate::scope::inventory_cgroup::CgroupIncomplete::WorkLimit,
+                        scopekit_cgroup::walk::CgroupIncomplete::WorkLimit,
                     ),
                 ),
                 Some((done, total, tables)),
@@ -345,7 +345,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         limits: CgroupWalkLimits,
         control: CollectionControl,
         max_scan_pids: Option<usize>,
-        progress: crate::scope::inventory_cgroup::CollectionProgress,
+        progress: scopekit_cgroup::walk::CollectionProgress,
     ) -> Result<impl FnOnce() -> CgroupCollection + Send + 'static> {
         self.cgroup_collector_observed(state, limits, control, max_scan_pids, None, progress)
     }
@@ -464,7 +464,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         control: CollectionControl,
         max_scan_pids: Option<usize>,
         observer: Option<crate::cgroup_stop_acceptance::Observer>,
-        progress: crate::scope::inventory_cgroup::CollectionProgress,
+        progress: scopekit_cgroup::walk::CollectionProgress,
     ) -> Result<impl FnOnce() -> CgroupCollection + Send + 'static> {
         let Scope::Cgroup { dir, .. } = &self.engine.scope else {
             bail!("scoped cgroup collection requires a retained cgroup root");

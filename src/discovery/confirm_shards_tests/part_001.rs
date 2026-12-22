@@ -332,7 +332,7 @@ fn the_scripted_world_reaches_every_outcome() {
 /// journal's sink wiring changes it, so this kills that wiring.
 #[test]
 fn confirmation_publishes_journaled_reads_through_the_sink() {
-    use crate::scope::inventory_cgroup::CollectionProgress;
+    use scopekit_cgroup::walk::CollectionProgress;
     let world = world(120);
     for shards in [1, 4] {
         let progress = CollectionProgress::new();

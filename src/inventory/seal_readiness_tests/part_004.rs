@@ -125,7 +125,7 @@ fn startup_with_stop(
     let control = match channel {
         StopChannel::Coordinator => None,
         StopChannel::RunControl => Some(
-            crate::scope::inventory_cgroup::CollectionControl::new(None)
+            scopekit_cgroup::walk::CollectionControl::new(None)
                 .with_operator_stop_source(Arc::clone(&source)),
         ),
     };
@@ -532,7 +532,7 @@ fn deadline_gaps(
     coordinator.set_stop_source(Arc::new(AtomicUsize::new(0)));
     let base = Instant::now();
     let now_ns = Arc::new(AtomicU64::new(0));
-    let control = crate::scope::inventory_cgroup::CollectionControl::with_clock(
+    let control = scopekit_cgroup::walk::CollectionControl::with_clock(
         Some(base + Duration::from_secs(60)),
         {
             let now_ns = Arc::clone(&now_ns);

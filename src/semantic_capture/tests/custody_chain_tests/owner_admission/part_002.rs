@@ -514,7 +514,7 @@ impl AdmissionScene {
                     CgroupWalkLimits::default(),
                     self.control.clone(),
                     None,
-                    crate::scope::inventory_cgroup::CollectionProgress::new(),
+                    scopekit_cgroup::walk::CollectionProgress::new(),
                 )
                 .unwrap()();
             CollectedPass::Cgroup(Ok(Box::new(collection)))
@@ -525,7 +525,7 @@ impl AdmissionScene {
                 self.coordinator.collector(
                     InventoryScope::Pid(self.child.id()),
                     None,
-                    crate::scope::inventory_cgroup::CollectionProgress::new(),
+                    scopekit_cgroup::walk::CollectionProgress::new(),
                 )()
                 .map(Box::new),
             )
@@ -799,7 +799,7 @@ fn owner_admission_system_late_attested_caller_survives_unrelated_provider_catal
         let catalog = scene.coordinator.collector(
             InventoryScope::Pid(pid),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )()
         .unwrap();
         scene.coordinator.apply_catalog(

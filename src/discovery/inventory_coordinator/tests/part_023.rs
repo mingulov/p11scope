@@ -441,7 +441,7 @@ fn cgroup_prepared_absorb_preserves_counts_for_unnamed_slots() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     coordinator

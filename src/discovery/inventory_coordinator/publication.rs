@@ -74,7 +74,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             let scan_only_observed = collection.scan_only_observed();
             let scan_only = collection.outcome()
                 == ScopedCollectionOutcome::Cancelled(
-                    crate::scope::inventory_cgroup::CollectionStop::OperatorStop,
+                    scopekit_cgroup::walk::CollectionStop::OperatorStop,
                 )
                 && self.scan_pass.number() == 1
                 && self.adapter.len() == 0
@@ -671,7 +671,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     outcome,
                     ScopedCollectionOutcome::Incomplete(
                         crate::inspect_system::inventory_cgroup::ScopedCollectionGap::Membership(
-                            crate::scope::inventory_cgroup::CgroupIncomplete::WorkLimit
+                            scopekit_cgroup::walk::CgroupIncomplete::WorkLimit
                         )
                     )
                 ) && self

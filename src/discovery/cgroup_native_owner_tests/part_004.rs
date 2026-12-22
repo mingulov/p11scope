@@ -792,7 +792,7 @@ impl ScopedNativeScene {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap()();
         collection.sample_end(&BTreeSet::from([pid]));

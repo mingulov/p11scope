@@ -534,7 +534,7 @@ fn accepted_empty_bundle_return_clears_the_stashed_scan_progress() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap();
     assert!(
@@ -627,7 +627,7 @@ fn one_cgroup_pass(
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     if incomplete {
@@ -794,7 +794,7 @@ fn refused_prune_charge_leaves_a_complete_collection_complete() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     assert_eq!(collection.outcome(), ScopedCollectionOutcome::Complete);
@@ -843,7 +843,7 @@ fn refused_probe_charge_keeps_an_incomplete_collections_witness() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     collection.preparation_incomplete();

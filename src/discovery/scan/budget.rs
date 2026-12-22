@@ -172,18 +172,13 @@ impl CaptureWorkBudget {
     /// Installs the stall-detection sink (inventory collector
     /// constructors only): completed bounded steps then bump it so a
     /// past-deadline wait can tell a progressing worker from a wedged one.
-    pub(crate) fn set_progress(
-        &mut self,
-        progress: crate::scope::inventory_cgroup::CollectionProgress,
-    ) {
+    pub(crate) fn set_progress(&mut self, progress: scopekit_cgroup::walk::CollectionProgress) {
         self.progress = Some(progress);
     }
 
     /// A clone of the installed sink, if any, for shard-work closures
     /// that cannot borrow this budget.
-    pub(crate) fn progress_handle(
-        &self,
-    ) -> Option<crate::scope::inventory_cgroup::CollectionProgress> {
+    pub(crate) fn progress_handle(&self) -> Option<scopekit_cgroup::walk::CollectionProgress> {
         self.progress.clone()
     }
 
@@ -707,7 +702,7 @@ impl ConfirmMark {
 mod collection_progress_tests {
     use super::*;
     use crate::discovery::scan::ScanLimits;
-    use crate::scope::inventory_cgroup::CollectionProgress;
+    use scopekit_cgroup::walk::CollectionProgress;
 
     fn fresh_budget() -> CaptureWorkBudget {
         CaptureWorkBudget::new(ScanLimits {

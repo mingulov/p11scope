@@ -704,7 +704,7 @@ fn cgroup_collection_exec_refuses_mismatch_with_invalidations_only() {
             CgroupWalkLimits::default(),
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     assert!(

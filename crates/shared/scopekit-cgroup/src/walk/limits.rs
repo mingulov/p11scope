@@ -10,7 +10,7 @@
 //! discovery slice stay here. The base of this lane has no credit crate, so
 //! the budget is a local transcription of the in-app owner.
 
-use super::control::CollectionControl;
+use super::control::{CollectionControl, CollectionProgress};
 use super::outcome::{CgroupIncomplete, CollectionOutcome, checkpoint, incomplete};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -84,6 +84,10 @@ pub struct CgroupWalkBudget {
     candidate_pids: BTreeSet<u32>,
     pub(crate) retained_fds: usize,
     slice_end: Option<usize>,
+    /// Stall-detection sink, installed by the cgroup collector only:
+    /// each successful charge then bumps it once, so a past-deadline wait
+    /// can tell a progressing walk from a wedged one.
+    progress: Option<CollectionProgress>,
 }
 
 impl CgroupWalkBudget {
@@ -95,7 +99,13 @@ impl CgroupWalkBudget {
             candidate_pids: BTreeSet::new(),
             retained_fds: 0,
             slice_end: None,
+            progress: None,
         }
+    }
+
+    /// Installs the stall-detection sink (cgroup collector only).
+    pub fn set_progress(&mut self, progress: CollectionProgress) {
+        self.progress = Some(progress);
     }
 
     pub fn charge_work(
@@ -114,13 +124,19 @@ impl CgroupWalkBudget {
             return Err(incomplete(CgroupIncomplete::DiscoverySlice));
         }
         self.used.units += units;
+        // A successful charge is a completed bounded step for stall
+        // detection (no-op unless the cgroup collector installed the
+        // sink): one heartbeat per charge call, not per unit. Only
+        // successful charges bump: refused work never ran.
+        if let Some(progress) = &self.progress {
+            progress.bump();
+        }
         Ok(())
     }
 
     /// Units still chargeable under the work allowance and the
     /// discovery slice, mirroring [`Self::charge_work`]'s two bounds.
-    #[cfg(test)]
-    pub(crate) fn remaining_work_for_test(&self) -> usize {
+    pub fn remaining_work(&self) -> usize {
         let end = self.slice_end.map_or(self.limits.work_units, |end| {
             end.min(self.limits.work_units)
         });
@@ -227,12 +243,12 @@ mod tests {
             work_units: 10,
             ..CgroupWalkLimits::default()
         });
-        assert_eq!(budget.remaining_work_for_test(), 10);
+        assert_eq!(budget.remaining_work(), 10);
         budget.charge_work(&control, 3).expect("charge fits");
-        assert_eq!(budget.remaining_work_for_test(), 7);
+        assert_eq!(budget.remaining_work(), 7);
         budget.set_slice_end(Some(5));
-        assert_eq!(budget.remaining_work_for_test(), 2);
+        assert_eq!(budget.remaining_work(), 2);
         budget.set_slice_end(None);
-        assert_eq!(budget.remaining_work_for_test(), 7);
+        assert_eq!(budget.remaining_work(), 7);
     }
 }

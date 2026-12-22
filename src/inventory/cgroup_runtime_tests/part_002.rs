@@ -566,7 +566,7 @@ fn pass_resume(driver: &mut ClassicDriver<'_>, last: PosedResumePosition) -> boo
 #[test]
 fn cgroup_snapshot_settle_grant_is_single_use_across_churn() {
     use crate::inspect_system::inventory_cgroup::{ScopedCollectionGap, ScopedCollectionOutcome};
-    use crate::scope::inventory_cgroup::CgroupIncomplete;
+    use scopekit_cgroup::walk::CgroupIncomplete;
     let work_limit = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::Membership(
         CgroupIncomplete::WorkLimit,
     ));
@@ -607,7 +607,7 @@ fn cgroup_snapshot_settle_grant_is_single_use_across_churn() {
 #[test]
 fn cgroup_snapshot_resume_rule_answers_posed_states() {
     use crate::inspect_system::inventory_cgroup::{ScopedCollectionGap, ScopedCollectionOutcome};
-    use crate::scope::inventory_cgroup::CgroupIncomplete;
+    use scopekit_cgroup::walk::CgroupIncomplete;
     let work_limit = || {
         ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::Membership(
             CgroupIncomplete::WorkLimit,
@@ -801,7 +801,7 @@ fn cgroup_snapshot_resume_rule_answers_posed_states() {
 #[test]
 fn cgroup_snapshot_resume_refuses_overlapping_cursor_cycles() {
     use crate::inspect_system::inventory_cgroup::{ScopedCollectionGap, ScopedCollectionOutcome};
-    use crate::scope::inventory_cgroup::CgroupIncomplete;
+    use scopekit_cgroup::walk::CgroupIncomplete;
     let work_limit = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::Membership(
         CgroupIncomplete::WorkLimit,
     ));
@@ -847,7 +847,7 @@ fn cgroup_snapshot_resume_refuses_overlapping_cursor_cycles() {
 #[test]
 fn cgroup_snapshot_resume_retains_high_water_across_disappearance() {
     use crate::inspect_system::inventory_cgroup::{ScopedCollectionGap, ScopedCollectionOutcome};
-    use crate::scope::inventory_cgroup::CgroupIncomplete;
+    use scopekit_cgroup::walk::CgroupIncomplete;
     let work_limit = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::Membership(
         CgroupIncomplete::WorkLimit,
     ));

@@ -61,7 +61,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
     }
 
     fn collector(&mut self) -> crate::inventory_capture::CollectJob {
-        use crate::scope::inventory_cgroup::CollectionProgress;
+        use scopekit_cgroup::walk::CollectionProgress;
         if let Some(cgroup) = &mut self.cgroup {
             // Owner rule 2026-11-09: pass 0 completes like a sync
             // collection while it progresses, even past the run deadline,
@@ -144,14 +144,14 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
                 CollectJob::Legacy { job, progress }
             }
             None => CollectJob::Cgroup {
-                control: crate::scope::inventory_cgroup::CollectionControl::new(self.deadline),
+                control: scopekit_cgroup::walk::CollectionControl::new(self.deadline),
                 task: Err(CgroupJobFailure::Preparation),
                 progress: CollectionProgress::new(),
             },
         }
     }
 
-    fn collection_control(&self) -> Option<crate::scope::inventory_cgroup::CollectionControl> {
+    fn collection_control(&self) -> Option<scopekit_cgroup::walk::CollectionControl> {
         self.cgroup.as_ref().map(|cgroup| cgroup.control.clone())
     }
 
@@ -295,7 +295,7 @@ impl PassDriver<PidPin> for ClassicDriver<'_> {
             == Some(
                 crate::inspect_system::inventory_cgroup::ScopedCollectionOutcome::Incomplete(
                     crate::inspect_system::inventory_cgroup::ScopedCollectionGap::Membership(
-                        crate::scope::inventory_cgroup::CgroupIncomplete::WorkLimit,
+                        scopekit_cgroup::walk::CgroupIncomplete::WorkLimit,
                     ),
                 ),
             );

@@ -496,23 +496,23 @@ pub(super) const KEY_OPERATIONS_RETRY_SKIPPED_SUBJECT: &str = "key operations re
 /// `--duration` deadline reads as its own cause), else the operator
 /// signal the coordinator counter saw.
 pub(super) fn stop_cause(
-    run_control: Option<&crate::scope::inventory_cgroup::CollectionControl>,
-) -> Option<crate::scope::inventory_cgroup::CollectionStop> {
+    run_control: Option<&scopekit_cgroup::walk::CollectionControl>,
+) -> Option<scopekit_cgroup::walk::CollectionStop> {
     run_control.and_then(|control| control.check().err())
 }
 
 pub(super) fn stop_cause_word(
-    cause: Option<crate::scope::inventory_cgroup::CollectionStop>,
+    cause: Option<scopekit_cgroup::walk::CollectionStop>,
 ) -> &'static str {
     match cause {
-        Some(crate::scope::inventory_cgroup::CollectionStop::Deadline) => "run duration ended",
+        Some(scopekit_cgroup::walk::CollectionStop::Deadline) => "run duration ended",
         _ => "stop requested",
     }
 }
 
 pub(super) fn sizes_retry_skipped_reason(
     reason: &str,
-    cause: Option<crate::scope::inventory_cgroup::CollectionStop>,
+    cause: Option<scopekit_cgroup::walk::CollectionStop>,
 ) -> String {
     format!(
         "{}; the key-sizes journal start was refused ({reason}), so neither the sizes-off nor \
@@ -523,7 +523,7 @@ pub(super) fn sizes_retry_skipped_reason(
 
 pub(super) fn ordinary_retry_skipped_reason(
     reason: &str,
-    cause: Option<crate::scope::inventory_cgroup::CollectionStop>,
+    cause: Option<scopekit_cgroup::walk::CollectionStop>,
 ) -> String {
     format!(
         "{}; the key-operations journal start was refused ({reason}), so the ordinary retry \
@@ -561,7 +561,7 @@ pub(super) fn note_retry_skipped_on_stop(
     coordinator: &mut InventoryCoordinator<OsProcessSource>,
     key_sizes: bool,
     refusal: &crate::inventory_semantics::SemanticRefusal,
-    cause: Option<crate::scope::inventory_cgroup::CollectionStop>,
+    cause: Option<scopekit_cgroup::walk::CollectionStop>,
 ) {
     let reason = key_operations_refusal_reason(refusal);
     if key_sizes {

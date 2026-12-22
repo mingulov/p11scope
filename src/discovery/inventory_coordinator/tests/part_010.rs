@@ -177,7 +177,7 @@ impl CgroupTableScene {
                 limits,
                 CollectionControl::new(None),
                 None,
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap()();
         let pass = CgroupTablePass {
@@ -275,7 +275,7 @@ fn collect_with_window(
         observer: None,
         count_manifests,
         prearm_prior,
-        progress: crate::scope::inventory_cgroup::CollectionProgress::new(),
+        progress: scopekit_cgroup::walk::CollectionProgress::new(),
         scripted_member_gaps: Vec::new(),
         scripted_member_gaps_only: None,
     };
@@ -741,7 +741,7 @@ fn continued_cgroup_pass(
             limits,
             CollectionControl::new(None),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     let pass = CgroupTablePass {
@@ -814,7 +814,7 @@ fn partial_cgroup_pass_projects_continuation_not_terminal_exhaustion() {
         outcome,
         ScopedCollectionOutcome::Incomplete(
             crate::inspect_system::inventory_cgroup::ScopedCollectionGap::Membership(
-                crate::scope::inventory_cgroup::CgroupIncomplete::WorkLimit
+                scopekit_cgroup::walk::CgroupIncomplete::WorkLimit
             )
         ),
         "pass two must stop on shared work (setup pin)"

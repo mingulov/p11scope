@@ -6,7 +6,7 @@
 #[test]
 fn cgroup_snapshot_resume_converges_across_healthy_multi_pass_advance() {
     use crate::inspect_system::inventory_cgroup::{ScopedCollectionGap, ScopedCollectionOutcome};
-    use crate::scope::inventory_cgroup::CgroupIncomplete;
+    use scopekit_cgroup::walk::CgroupIncomplete;
     let work_limit = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::Membership(
         CgroupIncomplete::WorkLimit,
     ));
@@ -85,7 +85,7 @@ fn cgroup_snapshot_resume_converges_across_healthy_multi_pass_advance() {
 #[test]
 fn cgroup_snapshot_resume_refuses_recurring_layout_cycles() {
     use crate::inspect_system::inventory_cgroup::{ScopedCollectionGap, ScopedCollectionOutcome};
-    use crate::scope::inventory_cgroup::CgroupIncomplete;
+    use scopekit_cgroup::walk::CgroupIncomplete;
     let work_limit = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::Membership(
         CgroupIncomplete::WorkLimit,
     ));
@@ -140,7 +140,7 @@ fn cgroup_snapshot_resume_refuses_recurring_layout_cycles() {
 #[test]
 fn cgroup_snapshot_resume_admits_advancing_work_past_completed_history() {
     use crate::inspect_system::inventory_cgroup::{ScopedCollectionGap, ScopedCollectionOutcome};
-    use crate::scope::inventory_cgroup::CgroupIncomplete;
+    use scopekit_cgroup::walk::CgroupIncomplete;
     let work_limit = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::Membership(
         CgroupIncomplete::WorkLimit,
     ));
@@ -277,7 +277,7 @@ fn cgroup_snapshot_resume_admits_advancing_work_past_completed_history() {
 #[test]
 fn cgroup_snapshot_resume_keeps_evicted_completions_covered() {
     use crate::inspect_system::inventory_cgroup::{ScopedCollectionGap, ScopedCollectionOutcome};
-    use crate::scope::inventory_cgroup::CgroupIncomplete;
+    use scopekit_cgroup::walk::CgroupIncomplete;
     let work_limit = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::Membership(
         CgroupIncomplete::WorkLimit,
     ));
@@ -368,7 +368,7 @@ fn cgroup_snapshot_resume_keeps_evicted_completions_covered() {
 #[test]
 fn cgroup_snapshot_resume_keeps_direct_completion_arrivals_covered() {
     use crate::inspect_system::inventory_cgroup::{ScopedCollectionGap, ScopedCollectionOutcome};
-    use crate::scope::inventory_cgroup::CgroupIncomplete;
+    use scopekit_cgroup::walk::CgroupIncomplete;
     let work_limit = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::Membership(
         CgroupIncomplete::WorkLimit,
     ));
@@ -444,7 +444,7 @@ fn cgroup_snapshot_resume_keeps_direct_completion_arrivals_covered() {
 #[test]
 fn cgroup_snapshot_resume_refuses_admission_when_completions_cannot_be_kept() {
     use crate::inspect_system::inventory_cgroup::{ScopedCollectionGap, ScopedCollectionOutcome};
-    use crate::scope::inventory_cgroup::CgroupIncomplete;
+    use scopekit_cgroup::walk::CgroupIncomplete;
     let work_limit = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::Membership(
         CgroupIncomplete::WorkLimit,
     ));
@@ -511,7 +511,7 @@ fn cgroup_snapshot_resume_refuses_admission_when_completions_cannot_be_kept() {
 #[test]
 fn cgroup_snapshot_resume_keeps_completed_sweeps_covered_across_settle() {
     use crate::inspect_system::inventory_cgroup::{ScopedCollectionGap, ScopedCollectionOutcome};
-    use crate::scope::inventory_cgroup::CgroupIncomplete;
+    use scopekit_cgroup::walk::CgroupIncomplete;
     let work_limit = ScopedCollectionOutcome::Incomplete(ScopedCollectionGap::Membership(
         CgroupIncomplete::WorkLimit,
     ));

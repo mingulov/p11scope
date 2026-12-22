@@ -808,7 +808,7 @@ impl PassDriver<Pin> for Scene {
                 }
                 Ok(catalog)
             }),
-            progress: crate::scope::inventory_cgroup::CollectionProgress::new(),
+            progress: scopekit_cgroup::walk::CollectionProgress::new(),
         }
     }
 

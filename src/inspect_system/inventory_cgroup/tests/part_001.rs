@@ -36,7 +36,7 @@ fn cgroup_stop_acceptance_stage_child() {
         &|| false,
         std::time::Duration::from_secs(1),
         std::time::Duration::from_secs(1),
-        &crate::scope::inventory_cgroup::CollectionProgress::new(),
+        &scopekit_cgroup::walk::CollectionProgress::new(),
     ) {
         crate::inventory_capture::CollectionOutcome::Completed(result) => result.unwrap(),
         crate::inventory_capture::CollectionOutcome::Abandoned(_) => {
@@ -392,7 +392,7 @@ fn request(root: Arc<File>) -> CgroupCollectRequest {
         observer: None,
         count_manifests: Vec::new(),
         prearm_prior: (0, 0),
-        progress: crate::scope::inventory_cgroup::CollectionProgress::new(),
+        progress: scopekit_cgroup::walk::CollectionProgress::new(),
         scripted_member_gaps: Vec::new(),
         scripted_member_gaps_only: None,
     }
@@ -418,7 +418,7 @@ fn cgroup_collect_publishes_charged_work() {
         crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild::new();
     let pid = child.id();
     let (_fixture, root) = fixture(pid);
-    let progress = crate::scope::inventory_cgroup::CollectionProgress::new();
+    let progress = scopekit_cgroup::walk::CollectionProgress::new();
     let mut req = request(root);
     req.progress = progress.clone();
     let collection = collect(req, &[], &HookRegistry::default(), policy());
@@ -877,7 +877,7 @@ fn cgroup_wedged_worker_abandons_after_an_operator_stop() {
             &|| true,
             std::time::Duration::from_millis(50),
             std::time::Duration::from_millis(50),
-            &crate::scope::inventory_cgroup::CollectionProgress::new(),
+            &scopekit_cgroup::walk::CollectionProgress::new(),
         );
         let _ = done_tx.send(outcome);
     });

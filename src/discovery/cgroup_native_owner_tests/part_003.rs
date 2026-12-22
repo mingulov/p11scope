@@ -21,7 +21,7 @@ impl ScopedNativeScene {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap()();
         let preparation = collection.preparation(pid).unwrap();
@@ -174,7 +174,7 @@ impl ScopedNativeScene {
                 CgroupWalkLimits::default(),
                 control,
                 None,
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap()();
         let preparation = collection.preparation(pid).unwrap();
@@ -219,7 +219,7 @@ impl ScopedNativeScene {
                 CgroupWalkLimits::default(),
                 CollectionControl::new(None),
                 None,
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )
             .unwrap()();
         self.coordinator

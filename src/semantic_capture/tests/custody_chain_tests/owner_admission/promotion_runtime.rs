@@ -20,7 +20,7 @@ fn promotion_runtime_scoped_preparation_reuses_original_inventory_pin() {
             CgroupWalkLimits::default(),
             scene.control.clone(),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     let preparation = collection.preparation(scene.child.id()).unwrap();
@@ -72,7 +72,7 @@ fn promotion_runtime_new_scoped_caller_moves_prepared_original_pin() {
             CgroupWalkLimits::default(),
             scene.control.clone(),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )
         .unwrap()();
     let preparation = collection.preparation(scene.child.id()).unwrap();

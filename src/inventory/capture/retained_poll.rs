@@ -435,10 +435,10 @@ where
                         .as_ref()
                         .and_then(|control| control.check().err())
                     {
-                        Some(crate::scope::inventory_cgroup::CollectionStop::OperatorStop) => {
+                        Some(scopekit_cgroup::walk::CollectionStop::OperatorStop) => {
                             "operator stop"
                         }
-                        Some(crate::scope::inventory_cgroup::CollectionStop::Deadline) => {
+                        Some(scopekit_cgroup::walk::CollectionStop::Deadline) => {
                             "collection deadline"
                         }
                         None => {

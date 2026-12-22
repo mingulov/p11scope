@@ -596,6 +596,8 @@ fn login_user_type_capture_uses_full_width_finite_policy() {
 /// 11 parts, and the lexer keeps that line's newline. Nothing else changed.
 /// 165,942 B with the single-word loader gate: a slot is acknowledged by its
 /// owner only, and each gate transition is one compare-and-swap.
+/// 165,899 B without the image-bank prototype: its `mod` line and the cfg
+/// and comment above it are gone; no other stripped line changed.
 #[test]
 fn strip_rust_prose_real_bpf_source_dump_stable() {
     use sha2::{Digest as _, Sha256};
@@ -605,8 +607,8 @@ fn strip_rust_prose_real_bpf_source_dump_stable() {
     assert_eq!(
         (stripped.len(), hex.as_str()),
         (
-            165942,
-            "2e68cb39924389e44e46816dbcc5ac871d67d3d13cde8f2c9987db4b7be32c00"
+            165899,
+            "731472e588b739680c81f4006b0077f0a0491c1484e4643592c92f2f757c517c"
         ),
         "stripped BPF dump must stay byte-identical"
     );

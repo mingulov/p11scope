@@ -36,7 +36,7 @@
 #
 # Self-test-only knobs (production runs leave them unset): KEYOPS_SELFTEST_*
 # (fixture/gated/gencalls binaries, oracle paths, discover stub, scenario
-# control). Suite: tests/python/test_key_operations_system.py.
+# control).
 set -eu
 cd "$(dirname "$0")/../.."
 REPO=$PWD

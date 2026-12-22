@@ -48,8 +48,6 @@
 #
 # Self-test-only knobs (production runs leave them unset): KEYOPS_SELFTEST_*
 # (fixture/gated binaries, oracle paths, discover stub, scenario control).
-# The self-test suite tests/python/test_key_operations_linked_control.py
-# drives the whole script through fakes with these knobs.
 set -eu
 cd "$(dirname "$0")/../.."
 REPO=$PWD

@@ -4,9 +4,8 @@
 """Shared document checks for the key-operations CI cells.
 
 Both scripts/ci/key-operations-linked-control.sh and
-scripts/ci/key-operations-system.sh call this helper; the Python suites
-import it and feed it fake or mutated documents for the non-vacuity
-pairs. It never runs an observer and needs no privilege.
+scripts/ci/key-operations-system.sh call this helper. It never runs an
+observer and needs no privilege.
 
 Checks (each prints one human-readable detail line):
   ring-loss DOC     observation.lifecycle.ring_loss == 0 (exit 0/1)

@@ -65,9 +65,8 @@ def _restore_hup_int_quit():
     signal back: the driver's `trap 'exit 129' HUP` would stay dead and the
     self-HUP cases would fall through to the wrong exit status. The drivers
     trap HUP and INT, so the subtree needs the default disposition; QUIT is
-    restored for backgrounded-launcher parity, as in
-    test_key_operations_linked_control.py. Foreground CI steps already have
-    it; this only repairs ignoring launchers.
+    restored for backgrounded-launcher parity. Foreground CI steps already
+    have it; this only repairs ignoring launchers.
     """
     signal.signal(signal.SIGHUP, signal.SIG_DFL)
     signal.signal(signal.SIGINT, signal.SIG_DFL)

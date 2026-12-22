@@ -789,6 +789,12 @@
       "cell": "privileged"
     },
     {
+      "file": "src/discovery/inventory_coordinator/admission/demand_tests.rs",
+      "path": "discovery::engine::inventory_coordinator::admission::demand_tests::demand_t1a_mapped_provider_admits_with_edge",
+      "reason": "root (map_files): proves a live caller's mapping on its first call",
+      "cell": "privileged"
+    },
+    {
       "file": "src/discovery/confirm_shards_tests.rs",
       "path": "discovery::confirm_shards::tests::privileged_sharded_confirmation_equals_the_serial_production_probe",
       "reason": "root (map_files): proves real children's ranges",

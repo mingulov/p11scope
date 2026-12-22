@@ -608,5 +608,207 @@ class CheckHelperTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     checks.expectations(doc, "/w/driver", "/w/p.so")
 
+
+class AttributionTests(unittest.TestCase):
+    """check_attributed: the shaped row must see unattributed use.
+
+    Each case starts from one fully attributed two-driver doc (both
+    departed, each completing its own LEDGER share) and adds exactly
+    one typed record of unattributed use; the judge must fail it. The
+    recorded twin-A runs passed both rows while publishing these
+    records (demand loss rows, key-unknown operations), so every case
+    here is a former false green.
+    """
+
+    DRIVER, PROVIDER = "/w/driver", "/w/p.so"
+
+    @staticmethod
+    def _rows(instance, recover=3, verify=6):
+        return [
+            {"instance": instance, "category": "verify_recover",
+             "completed": recover,
+             "inferred_size": {"status": "unknown", "detail": None,
+                               "completions": 0}},
+            {"instance": instance, "category": "verify", "completed": verify,
+             "inferred_size": {"status": "inferred",
+                               "detail": {"kind": "rsa", "size_class": 2048},
+                               "completions": verify}},
+        ]
+
+    def _doc(self):
+        return {
+            "callers": [],
+            "instances": [],
+            "gaps": [],
+            "modules": [{
+                "id": "m0", "paths": [self.PROVIDER],
+                "departed_use": {
+                    "identities": [
+                        {"caller": "c0", "pid": 100,
+                         "exe": {"path": self.DRIVER}, "lifecycle": "exited"},
+                        {"caller": "c1", "pid": 101,
+                         "exe": {"path": self.DRIVER}, "lifecycle": "exited"},
+                    ],
+                    "folded_instances": [
+                        {"id": "i0", "caller": "c0"},
+                        {"id": "i1", "caller": "c1"},
+                    ],
+                },
+            }],
+            "object_observations": {
+                "status": "partial", "reason": "proof_refused_fallback",
+                "key_operations": self._rows("i0") + self._rows("i1"),
+                "unattributed": [], "unknown_key_operations": [],
+            },
+        }
+
+    def _judge(self, doc):
+        exp = checks.expectations(doc, self.DRIVER, self.PROVIDER)
+        shaped = checks.check_shaped(exp, 6, 2)
+        self.assertTrue(shaped[0], shaped[1])
+        return checks.check_attributed(exp, 6, 12, 2)
+
+    def test_fully_attributed_passes(self):
+        passed, detail = self._judge(self._doc())
+        self.assertTrue(passed, detail)
+        self.assertEqual(detail, "attributed: per-driver exact, witness-only images 0")
+
+    def test_each_demand_loss_subject_fails(self):
+        for subject in sorted(checks.DEMAND_LOSS_SUBJECTS):
+            with self.subTest(subject=subject):
+                doc = self._doc()
+                doc["gaps"].append({"subject": subject, "pid": 100,
+                                    "reason": "pid 100: 1 calls"})
+                passed, detail = self._judge(doc)
+                self.assertFalse(passed)
+                self.assertIn("1 demand-admission loss row(s)", detail)
+                self.assertIn(subject, detail)
+        # The five subjects the product files for demand loss (pinned
+        # verbatim; a renamed product subject must fail this pin).
+        self.assertEqual(checks.DEMAND_LOSS_SUBJECTS, {
+            "caller exited before it could be identified",
+            "caller image moved before demand admission",
+            "demand maps attribution failed",
+            "calls expired before demand admission",
+            "demand skipped at finish",
+        })
+
+    def test_other_gap_subjects_do_not_fail(self):
+        doc = self._doc()
+        doc["gaps"] += [
+            {"subject": "demand fallback to pass", "pid": None,
+             "reason": "1 sources handed to the pass path"},
+            {"subject": "caller admission failed", "pid": 7,
+             "reason": "cannot pin caller pid 7"},
+        ]
+        self.assertTrue(self._judge(doc)[0])
+
+    def test_unattributed_calls_fail(self):
+        doc = self._doc()
+        doc["object_observations"]["unattributed"] = [
+            {"count": 60, "reason": "proof_refused_fallback"}]
+        passed, detail = self._judge(doc)
+        self.assertFalse(passed)
+        self.assertEqual(detail, "60 unattributed key operation call(s)")
+
+    def test_key_unknown_operations_fail(self):
+        doc = self._doc()
+        doc["object_observations"]["unknown_key_operations"] = [
+            {"category": "verify", "completed": 12, "reason": "unbound"}]
+        passed, detail = self._judge(doc)
+        self.assertFalse(passed)
+        self.assertIn("12 key operation(s) completed with no key", detail)
+
+    def test_per_driver_shares_must_be_exact(self):
+        # Totals match (6 recover, 12 verify) but one driver holds
+        # another's completions: per-driver accounting must refuse.
+        doc = self._doc()
+        doc["object_observations"]["key_operations"] = (
+            self._rows("i0", recover=2, verify=6)
+            + self._rows("i1", recover=4, verify=6))
+        passed, detail = self._judge(doc)
+        self.assertFalse(passed)
+        self.assertEqual(
+            detail, "caller c0: verify_recover 2/3, verify 6 (drivers: [6])")
+        doc["object_observations"]["key_operations"] = (
+            self._rows("i0", recover=3, verify=4)
+            + self._rows("i1", recover=3, verify=8))
+        passed, detail = self._judge(doc)
+        self.assertFalse(passed)
+        self.assertEqual(
+            detail, "caller c0: verify_recover 3/3, verify 4 (drivers: [4, 8])")
+
+    def test_uneven_ledgers_refuse(self):
+        exp = checks.expectations(self._doc(), self.DRIVER, self.PROVIDER)
+        passed, detail = checks.check_attributed(exp, 7, 12, 2)
+        self.assertFalse(passed)
+        self.assertIn("do not split evenly", detail)
+
+    def _unbound(self, doc, pid, reasons):
+        doc["modules"][0]["unbound_use"] = {
+            "entries": 48, "reasons": reasons, "rows": 1,
+            "pids": [{"first_call_ns": 1, "pid_host": pid}]}
+        return doc
+
+    def test_witness_only_image_of_an_attributed_driver_is_allowed(self):
+        for reason in sorted(checks.WITNESS_ONLY_REASONS):
+            with self.subTest(reason=reason):
+                doc = self._unbound(self._doc(), 101, {reason: 1})
+                passed, detail = self._judge(doc)
+                self.assertTrue(passed, detail)
+                self.assertEqual(
+                    detail, "attributed: per-driver exact, witness-only images 1")
+
+    def test_witness_image_without_attribution_fails(self):
+        for label, pid, reasons in [
+            ("unknown-pid", 999, {"no_live_caller": 1}),
+            ("other-reason", 101, {"exec_record_lost": 1}),
+        ]:
+            with self.subTest(label=label):
+                doc = self._unbound(self._doc(), pid, reasons)
+                passed, detail = self._judge(doc)
+                self.assertFalse(passed)
+                self.assertIn("used the provider unattributed", detail)
+        # A driver with no rows of its own is not attributed: its
+        # witness image fails even with a DR-05 reason.
+        doc = self._unbound(self._doc(), 101, {"caller_exited": 1})
+        doc["object_observations"]["key_operations"] = (
+            self._rows("i0", recover=6, verify=12))
+        exp = checks.expectations(doc, self.DRIVER, self.PROVIDER)
+        self.assertFalse(checks.check_attributed(exp, 6, 12, 2)[0])
+
+    def test_bad_attribution_fields_refuse(self):
+        for label, mutate in [
+            ("gaps", lambda doc: doc.update(gaps={})),
+            ("unattributed", lambda doc: doc["object_observations"].update(
+                unattributed=[{"count": "x"}])),
+            ("unknown", lambda doc: doc["object_observations"].update(
+                unknown_key_operations=[{"completed": -1}])),
+            ("unbound", lambda doc: doc["modules"][0].update(unbound_use=[])),
+        ]:
+            with self.subTest(label=label):
+                doc = self._doc()
+                mutate(doc)
+                with self.assertRaises(ValueError):
+                    checks.expectations(doc, self.DRIVER, self.PROVIDER)
+
+    def test_judge_main_fails_shaped_on_unattributed_use(self):
+        # End to end through main(): a doc whose totals all match but
+        # which discloses a demand loss row fails the shaped row and
+        # leaves the relayed row passing.
+        doc = self._doc()
+        doc["gaps"].append({"subject": "caller exited before it could be identified",
+                            "pid": 100, "reason": "pid 100 exited; 1 calls unattributed"})
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out.json"
+            out.write_text(json.dumps(doc), encoding="utf-8")
+            printed = subprocess.run(
+                [sys.executable, "-I", str(ROOT / "scripts/ci/nest_verify_keysize_checks.py"),
+                 "--judge", str(out), self.DRIVER, self.PROVIDER, "2", "0", "0", "6", "12"],
+                check=True, capture_output=True, text=True).stdout.splitlines()
+        self.assertEqual(printed[0], "0")
+        self.assertIn("1 demand-admission loss row(s)", printed[1])
+        self.assertEqual(printed[2], "1")
+
 if __name__ == "__main__":
     unittest.main()

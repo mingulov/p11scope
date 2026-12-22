@@ -19,6 +19,14 @@ JSON:
   RSA-2048, the size completions are exactly that total, and no
   verify_recover row carries a size.
 
+The shaped row also requires complete attribution (check_attributed):
+no demand-admission loss row, no unattributed or key-unknown key
+operation, every driver's own instances completing exactly its own
+LEDGER share, and witness-only `unbound_use` images allowed only for
+drivers the key-operations lane attributed (DR-05, see the function).
+Matching totals alone never pass: a run whose output also discloses
+unattributed use is not "every call attributed".
+
 The relayed row pins both halves of the nested shape (the Firefox
 NSS shape, reproduced without a browser): each same-provider inner
 is suppressed (count-once: a doubled completion total would mean an
@@ -39,6 +47,26 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gate_counts import is_nonnegative_int  # noqa: E402
 
 LIVE_OBSERVATION_STATUSES = ("populated", "partial")
+
+# Gap subjects of the demand-admission loss rows
+# (src/discovery/inventory_coordinator/demand_admission.rs): each names
+# calls of a caller the key-operations lane could not attribute. The
+# cell's lane requires only the fixture provider, so any such row is
+# fixture use. Exact subject equality, never text search.
+DEMAND_LOSS_SUBJECTS = frozenset((
+    "caller exited before it could be identified",
+    "caller image moved before demand admission",
+    "demand maps attribution failed",
+    "calls expired before demand admission",
+    "demand skipped at finish",
+))
+
+# Witness (CALLER_USE counter) reasons a module-level `unbound_use`
+# image may carry for a driver the key-operations lane attributed:
+# the per-pass witness poll missed the exited driver (DR-05,
+# docs/known-limitations.md). Any other reason, or such an image for
+# a pid the key-operations lane did not attribute, is unattributed use.
+WITNESS_ONLY_REASONS = frozenset(("caller_exited", "no_live_caller"))
 
 
 def is_rsa2048_verify_row(row):
@@ -183,6 +211,12 @@ def expectations(doc, driver_path, provider_path):
     departed_callers, departed_instances = _departed_fixture_callers(
         doc, subset, driver_path)
     fixtures |= departed_instances
+    instance_caller = {
+        instance.get("id"): instance.get("caller")
+        for instance in doc["instances"]
+        if isinstance(instance, dict) and instance.get("id") in fixtures
+    }
+    instance_caller.update(_departed_instance_callers(doc, subset))
     rows = [row for row in key_operations
             if isinstance(row, dict) and row.get("instance") in fixtures]
     verify_rows = [row for row in rows if row.get("category") == "verify"]
@@ -197,12 +231,22 @@ def expectations(doc, driver_path, provider_path):
     sized_recover = [row for row in rows
                      if row.get("category") == "verify_recover"
                      and _carries_size(row)]
+    per_caller = {}
+    for row in rows:
+        owner = instance_caller.get(row.get("instance"))
+        tally = per_caller.setdefault(owner, {"verify_recover": 0, "verify": 0})
+        if row.get("category") in tally:
+            tally[row["category"]] += _completed(
+                row, f"{row['category']} completed")
     exp = {"D": 0, "D_retired": 0, "status": observations.get("status"),
            "reason": observations.get("reason"), "verify_rows": verify_rows,
            "sized": sized, "outer_completed": outer_completed,
            "verify_completed": verify_completed,
            "size_completions": size_completions,
            "sized_recover": sized_recover}
+    exp.update(_attribution_facts(
+        doc, observations, subset, driver_path, departed_callers,
+        callers, per_caller))
     for record in callers.values():
         if record["fixture"]:
             exp["D"] += 1
@@ -213,6 +257,152 @@ def expectations(doc, driver_path, provider_path):
     exp["D"] += len(folded_only)
     exp["D_retired"] += len(folded_only)
     return exp
+
+
+def _departed_instance_callers(doc, subset):
+    """Folded instance -> caller for the subset modules' departed_use."""
+    owners = {}
+    for module in doc["modules"]:
+        if not isinstance(module, dict) or module.get("id") not in subset:
+            continue
+        departed = module.get("departed_use")
+        if not isinstance(departed, dict):
+            continue
+        for entry in departed.get("folded_instances", []):
+            if isinstance(entry, dict):
+                owners[entry.get("id")] = entry.get("caller")
+    return owners
+
+
+def _list_field(container, key, where):
+    """A list field that may be absent (no rows); anything else but a
+    list refuses."""
+    value = container.get(key, [])
+    if not isinstance(value, list):
+        raise ValueError(f"missing or unparsable observer doc: {where}")
+    return value
+
+
+def _attribution_facts(doc, observations, subset, driver_path,
+                       departed_callers, callers, per_caller):
+    """The typed attribution records the shaped row judges: demand
+    loss rows, unattributed and key-unknown key operations, the
+    fixture callers' pids and per-caller tallies, and the subset
+    modules' witness-only unbound images."""
+    demand_loss = [
+        (gap.get("subject"), gap.get("pid"), gap.get("reason"))
+        for gap in _list_field(doc, "gaps", "'gaps'")
+        if isinstance(gap, dict) and gap.get("subject") in DEMAND_LOSS_SUBJECTS
+    ]
+    unattributed = 0
+    for entry in _list_field(observations, "unattributed", "'unattributed'"):
+        if not isinstance(entry, dict) or not is_nonnegative_int(
+                entry.get("count")):
+            raise ValueError("missing or unparsable observer doc: 'unattributed'")
+        unattributed += entry["count"]
+    unknown_key = 0
+    for row in _list_field(observations, "unknown_key_operations",
+                           "'unknown_key_operations'"):
+        if not isinstance(row, dict):
+            raise ValueError(
+                "missing or unparsable observer doc: 'unknown_key_operations'")
+        unknown_key += _completed(row, "unknown_key_operations completed")
+    fixture_pids = {}
+    for caller in doc["callers"]:
+        if (isinstance(caller, dict) and caller.get("id") in callers
+                and callers[caller["id"]]["fixture"]):
+            fixture_pids[caller["id"]] = caller.get("pid")
+    for module in doc["modules"]:
+        if not isinstance(module, dict) or module.get("id") not in subset:
+            continue
+        departed = module.get("departed_use")
+        if not isinstance(departed, dict):
+            continue
+        for identity in departed.get("identities", []):
+            if (isinstance(identity, dict)
+                    and identity.get("caller") in departed_callers):
+                fixture_pids.setdefault(identity["caller"], identity.get("pid"))
+    attributed_pids = {
+        pid for caller, pid in fixture_pids.items()
+        if pid is not None and any(per_caller.get(caller, {}).values())
+    }
+    witness_only, witness_unattributed = [], []
+    for module in doc["modules"]:
+        if not isinstance(module, dict) or module.get("id") not in subset:
+            continue
+        unbound = module.get("unbound_use")
+        if unbound is None:
+            continue
+        if not isinstance(unbound, dict):
+            raise ValueError("missing or unparsable observer doc: 'unbound_use'")
+        reasons = unbound.get("reasons", {})
+        if not isinstance(reasons, dict):
+            raise ValueError("missing or unparsable observer doc: 'unbound_use'")
+        stray = sorted(set(reasons) - WITNESS_ONLY_REASONS)
+        for entry in _list_field(unbound, "pids", "'unbound_use'"):
+            if not isinstance(entry, dict):
+                raise ValueError(
+                    "missing or unparsable observer doc: 'unbound_use'")
+            pid = entry.get("pid_host")
+            if pid in attributed_pids and not stray:
+                witness_only.append(pid)
+            else:
+                witness_unattributed.append((pid, stray))
+        if stray and not unbound.get("pids"):
+            witness_unattributed.append((None, stray))
+    return {"demand_loss": demand_loss, "unattributed": unattributed,
+            "unknown_key_completed": unknown_key,
+            "per_caller": {caller: per_caller.get(caller, {
+                "verify_recover": 0, "verify": 0})
+                for caller in fixture_pids},
+            "witness_only": witness_only,
+            "witness_unattributed": witness_unattributed}
+
+
+def check_attributed(exp, expected, expected_sig, spawned):
+    """Every fixture call attributed, from the typed records only: no
+    demand-admission loss row, no unattributed or key-unknown key
+    operation, each driver's own instances completing exactly its own
+    verify_recover LEDGER share and the same verify count as every
+    other driver (the drivers run identical batches; the verify total
+    itself is the relayed row's), and witness-only
+    unbound images only for drivers this lane attributed. The witness
+    allowance is DR-05 (docs/known-limitations.md): the per-pass
+    CALLER_USE poll misses a driver that exits between polls, so its
+    module-level counter reads "used by an unidentified caller image"
+    although every call is attributed here; such an image for a pid
+    this lane did not attribute fails."""
+    if exp["demand_loss"]:
+        subject, pid, reason = exp["demand_loss"][0]
+        return False, (
+            f"{len(exp['demand_loss'])} demand-admission loss row(s); "
+            f"first: {subject} (pid {pid}): {reason}")
+    if exp["unattributed"]:
+        return False, f"{exp['unattributed']} unattributed key operation call(s)"
+    if exp["unknown_key_completed"]:
+        return False, (
+            f"{exp['unknown_key_completed']} key operation(s) completed "
+            f"with no key (unknown_key_operations)")
+    if spawned < 1 or expected % spawned or expected_sig % spawned:
+        return False, (
+            f"LEDGER totals {expected}/{expected_sig} do not split evenly "
+            f"over {spawned} driver(s)")
+    share = expected // spawned
+    verify_counts = {tally["verify"] for tally in exp["per_caller"].values()}
+    for caller, tally in sorted(exp["per_caller"].items(), key=str):
+        if tally["verify_recover"] != share or len(verify_counts) > 1:
+            return False, (
+                f"caller {caller}: verify_recover {tally['verify_recover']}"
+                f"/{share}, verify {tally['verify']} "
+                f"(drivers: {sorted(verify_counts)})")
+    if exp["witness_unattributed"]:
+        pid, stray = exp["witness_unattributed"][0]
+        return False, (
+            f"{len(exp['witness_unattributed'])} witness image(s) used the "
+            f"provider unattributed; first: pid {pid} reasons {stray}")
+    return True, (
+        f"attributed: per-driver exact, witness-only images "
+        f"{len(exp['witness_only'])}")
 
 
 def check_shaped(exp, expected, spawned):
@@ -316,8 +506,13 @@ def main(argv):
         shaped = (False, f"bad EXPECTED {expected_raw!r}")
     else:
         try:
-            shaped = check_shaped(expectations(doc, driver, provider),
-                                  expected, int(spawned))
+            exp = expectations(doc, driver, provider)
+            shaped = check_shaped(exp, expected, int(spawned))
+            if shaped[0]:
+                attributed = check_attributed(
+                    exp, expected, expected_sig, int(spawned))
+                if not attributed[0]:
+                    shaped = attributed
         except ValueError as exc:
             shaped = (False, str(exc))
     if doc is None:

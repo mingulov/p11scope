@@ -405,7 +405,8 @@ fn preopen_call_site_narrowed_group_skips_consult() {
 #[test]
 fn preopen_call_site_custody_scan_skips_consult() {
     use crate::discovery::kernel_identity::ExaminedCustody;
-    use crate::discovery::sweep_attribution::{ReservationOwner, SegmentPolicy};
+    use crate::discovery::sweep_attribution::{SegmentPolicy};
+    use scopekit_hostenv::lease::{ReservationOwner};
     use crate::inspect_system::demotion_retirement_producer_tests::OwnedStoppedChild;
     let _force = ForcePreopenConsultGuard::forced();
     let child = OwnedStoppedChild::new();

@@ -43,7 +43,7 @@ fn d3a_segment_replay_preview_is_uncommitted() {
             2
         );
         assert!(events.pins.is_empty());
-        assert_eq!(owner.state_for_test().0, [0; 4]);
+        assert_eq!(owner.snapshot().used, [0; 4]);
     }
 }
 
@@ -88,7 +88,7 @@ fn d3a_idle_candidates_fix_the_pid_prefix_and_boundary_promotions() {
             ]
         );
         assert!(events.pins.is_empty());
-        assert_eq!(owner.state_for_test().0, [0; 4]);
+        assert_eq!(owner.snapshot().used, [0; 4]);
     }
 }
 
@@ -134,8 +134,8 @@ fn d3a_oversized_pid_is_one_immediate_segment() {
         2
     );
     assert!(events.pins.is_empty());
-    assert_eq!(owner.state_for_test().0, [0; 4]);
-    assert_eq!(owner.state_for_test().1[2], 1); // immediate pin was actually used
+    assert_eq!(owner.snapshot().used, [0; 4]);
+    assert_eq!(owner.snapshot().peak[2], 1); // immediate pin was actually used
 }
 
 #[test]
@@ -160,7 +160,7 @@ fn d3a_prepare_prove_finish_failures_release_every_handle() {
                 "H={headroom} stage={stage}"
             );
             assert!(events.lock().unwrap().pins.is_empty());
-            assert_eq!(owner.state_for_test().0, [0; 4]);
+            assert_eq!(owner.snapshot().used, [0; 4]);
         }
     }
 }
@@ -186,7 +186,7 @@ fn d3a_cancellation_joins_tail_and_stops_new_dispatch() {
         let events = events.lock().unwrap();
         assert!(events.pins.is_empty());
         assert!(!events.events.iter().any(|(pid, _)| *pid >= 1003));
-        assert_eq!(owner.state_for_test().0, [0; 4]);
+        assert_eq!(owner.snapshot().used, [0; 4]);
     }
 }
 
@@ -409,7 +409,7 @@ fn d3a_replay_mark_rejection_releases_before_reread() {
         );
         assert!(events.pins.is_empty());
         assert!(events.peak_pins <= policy.retained);
-        assert_eq!(owner.state_for_test().0, [0; 4]);
+        assert_eq!(owner.snapshot().used, [0; 4]);
     }
 }
 
@@ -461,8 +461,8 @@ fn d3a_phase_d_helper_releases_immediate_resources() {
             other => panic!("{stage}: {other:?}"),
         }
         assert!(events.lock().unwrap().pins.is_empty());
-        assert_eq!(owner.state_for_test().0, [0; 4]);
-        assert!(owner.state_for_test().2 <= 3);
+        assert_eq!(owner.snapshot().used, [0; 4]);
+        assert!(owner.snapshot().peak_total <= 3);
     }
     for stage in ["maps", "proof", "after"] {
         let events = std::sync::Arc::new(Mutex::new(D3aEvents::default()));
@@ -489,7 +489,7 @@ fn d3a_phase_d_helper_releases_immediate_resources() {
         }));
         assert!(result.is_err());
         assert!(events.lock().unwrap().pins.is_empty());
-        assert_eq!(owner.state_for_test().0, [0; 4]);
+        assert_eq!(owner.snapshot().used, [0; 4]);
     }
 }
 
@@ -519,8 +519,8 @@ fn d3a_r1_one_worker_stays_on_caller() {
         "one-worker proof must stay on the caller"
     );
     assert!(events.pins.is_empty());
-    assert_eq!(owner.state_for_test().0, [0; 4]);
-    assert_eq!(owner.state_for_test().1[0], 1);
+    assert_eq!(owner.snapshot().used, [0; 4]);
+    assert_eq!(owner.snapshot().peak[0], 1);
 }
 
 #[test]
@@ -580,10 +580,10 @@ fn d3a_r1_caller_queue_stops_after_later_record_panics() {
     );
     assert!(events.requests.is_empty());
     assert!(events.pins.is_empty());
-    assert_eq!(owner.state_for_test().0, [0; 4]);
-    assert!(owner.state_for_test().1[0] <= policy.retained);
-    assert!(owner.state_for_test().1[1] <= 2 * policy.workers);
-    assert!(owner.state_for_test().2 <= policy.headroom);
+    assert_eq!(owner.snapshot().used, [0; 4]);
+    assert!(owner.snapshot().peak[0] <= policy.retained);
+    assert!(owner.snapshot().peak[1] <= 2 * policy.workers);
+    assert!(owner.snapshot().peak_total <= policy.headroom);
 }
 
 /// Run each phase independently so pthread calls2/3 refuse respectively its
@@ -742,10 +742,10 @@ fn d3a_r1_spawn_refusal_phase(preparation: bool) {
         );
         assert!(threads.contains(&std::thread::current().id()));
     }
-    assert_eq!(owner.state_for_test().0, [0; 4]);
-    assert!(owner.state_for_test().1[0] <= policy.retained);
-    assert!(owner.state_for_test().1[1] <= 2 * policy.workers);
-    assert!(owner.state_for_test().2 <= policy.headroom);
+    assert_eq!(owner.snapshot().used, [0; 4]);
+    assert!(owner.snapshot().peak[0] <= policy.retained);
+    assert!(owner.snapshot().peak[1] <= 2 * policy.workers);
+    assert!(owner.snapshot().peak_total <= policy.headroom);
 }
 
 #[test]

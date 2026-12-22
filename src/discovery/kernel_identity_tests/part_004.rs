@@ -269,7 +269,7 @@ fn d3c_packet_with(
         runs: runs.clone(),
         owner: owner.clone(),
         exe_reads: Cell::new(0),
-        imm_base: owner.state_for_test().0[3],
+        imm_base: owner.snapshot().used[3],
     };
     let prepared = super::super::sweep_attribution::prepare_confirmation(
         &mut segio,
@@ -374,7 +374,7 @@ fn d3c_three_target_attempts_include_phase_d() {
         runs: pass.runs.clone(),
         owner: pass.owner.clone(),
         exe_reads: Cell::new(0),
-        imm_base: pass.owner.state_for_test().0[3],
+        imm_base: pass.owner.snapshot().used[3],
     };
     let mut budget = CaptureWorkBudget::default();
     let mut probe = KernelMemberProbe::new(&mut installed, make_seg(), deadline);
@@ -557,7 +557,7 @@ fn d3c_phase_d_borrows_original_pidfd() {
             runs: pass.runs.clone(),
             owner: pass.owner.clone(),
             exe_reads: Cell::new(0),
-            imm_base: pass.owner.state_for_test().0[3],
+            imm_base: pass.owner.snapshot().used[3],
         },
         deadline,
     );
@@ -616,7 +616,7 @@ fn d3c_phase_d_borrows_original_pidfd() {
             runs: pass.runs.clone(),
             owner: pass.owner.clone(),
             exe_reads: Cell::new(0),
-            imm_base: pass.owner.state_for_test().0[3],
+            imm_base: pass.owner.snapshot().used[3],
         },
         deadline,
     );
@@ -673,7 +673,7 @@ fn d3c_phase_d_borrows_original_pidfd() {
             runs: pass.runs.clone(),
             owner: pass.owner.clone(),
             exe_reads: Cell::new(0),
-            imm_base: pass.owner.state_for_test().0[3],
+            imm_base: pass.owner.snapshot().used[3],
         },
         deadline,
     );
@@ -812,7 +812,7 @@ fn numbered_pidfd_cell(
             runs: pass.runs.clone(),
             owner: pass.owner.clone(),
             exe_reads: Cell::new(0),
-            imm_base: pass.owner.state_for_test().0[3],
+            imm_base: pass.owner.snapshot().used[3],
         },
         deadline,
     );
@@ -825,7 +825,7 @@ fn numbered_pidfd_cell(
             runs: pass.runs.clone(),
             owner: pass.owner.clone(),
             exe_reads: Cell::new(0),
-            imm_base: pass.owner.state_for_test().0[3],
+            imm_base: pass.owner.snapshot().used[3],
         },
         offer_pidfd,
     };

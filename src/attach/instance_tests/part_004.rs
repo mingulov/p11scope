@@ -4,7 +4,8 @@
 fn privileged_system_identity_anchor_preserves_watched_instance() -> Result<()> {
     use crate::discovery::identity::ExaminedObject;
     use crate::discovery::kernel_identity::{AnchorPass, ExaminedCustody, KernelAnchorExclusions};
-    use crate::discovery::sweep_attribution::{ReservationOwner, SegmentPolicy};
+    use crate::discovery::sweep_attribution::{SegmentPolicy};
+    use scopekit_hostenv::lease::{ReservationOwner};
 
     let CmdSetup {
         _directory,
@@ -137,7 +138,10 @@ fn privileged_system_identity_anchor_preserves_watched_instance() -> Result<()> 
                         "unrelated custody refused without failing"
                     );
                     ensure!(
-                        custody.owner.examined_for_test() == (0, 0),
+                        (
+                            custody.owner.snapshot().examined,
+                            custody.owner.snapshot().peak_examined
+                        ) == (0, 0),
                         "refused custody holds examined leases"
                     );
                     return Ok((std::thread::current().id(), false));

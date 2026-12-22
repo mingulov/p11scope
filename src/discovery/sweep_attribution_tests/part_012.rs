@@ -69,13 +69,13 @@ fn d3b_census_reconciliation_requires_quiescence_and_counts_holds_once() {
     let transient = batch.transient().unwrap();
     let immediate_pin = immediate.pin().unwrap();
     let immediate_io = immediate.transient().unwrap();
-    assert_eq!(owner.state_for_test().0, [1, 2, 1, 2]);
-    assert_eq!(owner.examined_for_test().0, 1);
+    assert_eq!(owner.snapshot().used, [1, 2, 1, 2]);
+    assert_eq!(owner.snapshot().examined, 1);
     drop((pin, transient, immediate_pin, immediate_io));
     drop(held_file);
     drop(hold);
-    assert_eq!(owner.state_for_test().0, [0; 4]);
-    assert_eq!(owner.examined_for_test().0, 0);
+    assert_eq!(owner.snapshot().used, [0; 4]);
+    assert_eq!(owner.snapshot().examined, 0);
 }
 
 /// A delivered reply does not release the worker's source Arc. The observer
@@ -114,17 +114,17 @@ fn d3a_directory_final_drop_fences_immediate_reuse() {
                 .directory_metadata()
                 .is_ok()
         );
-        assert_eq!(owner.state_for_test().0, [0, 0, 0, 2]);
+        assert_eq!(owner.snapshot().used, [0, 0, 0, 2]);
         assert!(resources.transient().is_err());
         assert!(!*observer.0.0.lock().unwrap());
         release.wait();
         observer.wait();
         assert!(weak.upgrade().is_none());
-        assert_eq!(owner.state_for_test().0, [0; 4]);
+        assert_eq!(owner.snapshot().used, [0; 4]);
         let next = resources.transient().unwrap();
         drop(next);
     });
-    assert_eq!(owner.state_for_test().0, [0; 4]);
+    assert_eq!(owner.snapshot().used, [0; 4]);
 }
 
 /// Characterization (pins today's sweep rule): a userspace `map_files`

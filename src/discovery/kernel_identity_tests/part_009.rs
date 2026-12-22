@@ -51,7 +51,10 @@ fn auto_kernel_custody_holds_anchors_to_cap() {
         assert_eq!(refused, EXAMINED_ANCHOR_CAP + 10);
         assert_eq!(calls, 0, "refused offers took {calls} strict censuses");
         assert!(custody.candidates.is_empty());
-        assert_eq!(owner.examined_for_test(), (0, 0));
+        assert_eq!(
+        (owner.snapshot().examined, owner.snapshot().peak_examined),
+        (0, 0)
+    );
         assert!(custody.failed(), "a capacity refusal reopened custody");
         println!(
             "auto_kernel_custody outcome: creation census refused, \
@@ -108,7 +111,7 @@ fn auto_kernel_custody_holds_anchors_to_cap() {
             "the gate refusal kept anchors"
         );
         assert_eq!(
-            owner.examined_for_test().0,
+            owner.snapshot().examined,
             0,
             "the gate refusal leaked examined leases"
         );
@@ -121,7 +124,10 @@ fn auto_kernel_custody_holds_anchors_to_cap() {
     }
     assert_eq!(held, cap, "full custody held {held} of {cap}");
     assert_eq!(custody.candidates.len(), cap);
-    assert_eq!(owner.examined_for_test(), (cap, cap));
+    assert_eq!(
+        (owner.snapshot().examined, owner.snapshot().peak_examined),
+        (cap, cap)
+    );
     assert!(calls >= 1, "no offer took the gate census");
     // Late zero-count offers always lose once the cap fills with
     // hundred-count anchors; on hosts whose capacity reaches the full
@@ -225,8 +231,8 @@ fn empty_and_full_custody_confirm_identically() {
     );
     assert!(empty.candidates.is_empty());
     assert_eq!(full.candidates.len(), 40);
-    assert_eq!(empty.owner.examined_for_test().0, 0);
-    assert_eq!(full.owner.examined_for_test().0, 40);
+    assert_eq!(empty.owner.snapshot().examined, 0);
+    assert_eq!(full.owner.snapshot().examined, 40);
     empty.reconcile_census(Ok(policy)).unwrap();
     full.reconcile_census(Ok(policy)).unwrap();
     let drain = |owner: &ReservationOwner| {
@@ -308,7 +314,10 @@ fn custody_worst_candidate_costs_one_rank_per_offer() {
         actual, wanted,
         "the maintained worst changed the replacement order"
     );
-    assert_eq!(owner.examined_for_test(), (8, 8));
+    assert_eq!(
+        (owner.snapshot().examined, owner.snapshot().peak_examined),
+        (8, 8)
+    );
 }
 
 /// Finding #1 RED: a partial Kernel answer (overlay ranges only) inside a
@@ -322,10 +331,8 @@ mod partial_kernel_mixed {
     use crate::discovery::identity::FileIdentity;
     use crate::discovery::identity::{MappedFile, PinnedObjectId};
     use crate::discovery::scan::CaptureWorkBudget;
-    use crate::discovery::sweep_attribution::{
-        ConfirmIo, Confirmation, IoResources, KnownKeyIndex, MappedIdentities, ObjectChecks,
-        RangeProof, ReservationOwner, SegmentPolicy,
-    };
+    use crate::discovery::sweep_attribution::{ConfirmIo, Confirmation, KnownKeyIndex, MappedIdentities, ObjectChecks, RangeProof, SegmentPolicy};
+    use scopekit_hostenv::lease::{IoResources, ReservationOwner};
     use p11scope_manifest::maps::{Device, MapEntry, ObjectKey};
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::{Arc, Mutex};

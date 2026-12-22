@@ -98,10 +98,10 @@ pub(super) fn record<Io: ShardableIo, F: Fn() -> Io>(
             let mut io = make_io();
             let prepared = (|| {
                 let transient = resources.transient().map_err(|error| {
-                    Confirmation::Lost(AttributionLoss::ConfirmUnreadable, error)
+                    Confirmation::Lost(AttributionLoss::ConfirmUnreadable, lease_refusal(error))
                 })?;
                 let lease = resources.pin().map_err(|error| {
-                    Confirmation::Lost(AttributionLoss::ConfirmUnreadable, error)
+                    Confirmation::Lost(AttributionLoss::ConfirmUnreadable, lease_refusal(error))
                 })?;
                 let pin = io
                     .open(pid)
@@ -224,7 +224,10 @@ pub(super) fn preview<Io: ShardableIo>(
                         Ok(_lease) => {
                             lost_with(&io, pid, AttributionLoss::ConfirmUnreadable, reason)
                         }
-                        Err(error) => Confirmation::Lost(AttributionLoss::ConfirmUnreadable, error),
+                        Err(error) => Confirmation::Lost(
+                            AttributionLoss::ConfirmUnreadable,
+                            lease_refusal(error),
+                        ),
                     }
                 }),
                 Ok(entries) => {

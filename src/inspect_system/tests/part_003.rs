@@ -40,7 +40,7 @@ fn d3b_failed_strict_census_never_reenumerates_or_restores_batch() {
             (3, 0, 0)
         );
         assert!(custody.failed());
-        assert_eq!(owner.examined_for_test().0, 0);
+        assert_eq!(owner.snapshot().examined, 0);
         let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
         // SAFETY: fstat observes a possibly closed descriptor; matching
         // metadata only guards against FD-number reuse by other tests.

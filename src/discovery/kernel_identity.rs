@@ -12,16 +12,18 @@ use super::identity::{
 };
 use super::retained_member::ValidatedMemberSelector;
 use super::scan::CaptureWorkBudget;
-use super::sweep_attribution::{CensusError, ReservationOwner, SegmentPolicy, Slot};
+use super::sweep_attribution::{CensusError, SegmentPolicy, Slot, lease_refusal};
 use super::sweep_attribution::{
-    ConfirmIo, Confirmation, IoResources, KnownKeyIndex, MappedIdentities, MemberProbe,
-    prepare_confirmation, stat_unpinned_reserved,
+    ConfirmIo, Confirmation, KnownKeyIndex, MappedIdentities, MemberProbe, prepare_confirmation,
+    stat_unpinned_reserved,
 };
 use crate::attach::identity_iter::{
     AnchorArena, Expect, OwnedRunError, ProbeError, RunKind, RunMode, ScopeBitmap, StrictIdentity,
     consume_owned_run, encode_tid_selector, iter_create, link_create_task_vma_tid_encoded, parse,
 };
 use p11scope_manifest::maps::ObjectKey;
+use scopekit_hostenv::lease::IoResources;
+use scopekit_hostenv::lease::ReservationOwner;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;

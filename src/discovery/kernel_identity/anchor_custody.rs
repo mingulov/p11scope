@@ -358,7 +358,7 @@ impl ExaminedCustody {
     pub(crate) fn reconcile(&mut self, policy: SegmentPolicy) -> Result<(), String> {
         if let Err(error) = self.owner.reconcile(policy) {
             self.fail();
-            return Err(error);
+            return Err(lease_refusal(error));
         }
         Ok(())
     }

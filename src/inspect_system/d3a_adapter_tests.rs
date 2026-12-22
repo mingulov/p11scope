@@ -9,11 +9,11 @@ use crate::discovery::identity::{FileIdentity, MappedFile, PinnedObjectId};
 use crate::discovery::proof_stats::MIN_PARALLEL_BATCH;
 use crate::discovery::scan::{CaptureWorkBudget, read_maps_or_refuse};
 use crate::discovery::sweep_attribution::{
-    AttributionLoss, ConfirmIo, FdLease, KnownKeyIndex, ObjectChecks, OsConfirmIo, ProofTrace,
-    ReservationOwner, SegmentPolicy,
+    AttributionLoss, ConfirmIo, KnownKeyIndex, ObjectChecks, OsConfirmIo, ProofTrace, SegmentPolicy,
 };
 use crate::fixture_guard::DieWithParent as _;
 use p11scope_manifest::maps::{Device, MapEntry, ObjectKey};
+use scopekit_hostenv::lease::{FdLease, ReservationOwner};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -38,7 +38,7 @@ impl ConfirmIo for AdapterIo<'_> {
         let results = self.os.mapped_files_reserved(pid, ranges, lease);
         // The actual OS directory has closed and returned its immediate
         // transient lease before final checks or the next PID can reuse it.
-        assert_eq!(self.owner.state_for_test().0[3], 0);
+        assert_eq!(self.owner.snapshot().used[3], 0);
         let trace = self.trace.lock().unwrap();
         assert_eq!(trace.opened, trace.closed);
         results
@@ -169,7 +169,7 @@ fn d3a_r2_immediate_adapter_preserves_proof_pool() {
                     }
                     let make_io = || {
                         assert_eq!(
-                            owner.state_for_test().0,
+                            owner.snapshot().used,
                             [0; 4],
                             "previous immediate envelope still held"
                         );
@@ -249,10 +249,10 @@ fn d3a_r2_immediate_adapter_preserves_proof_pool() {
                 } else {
                     assert_eq!(threads, HashSet::from([std::thread::current().id()]));
                 }
-                assert_eq!(owner.state_for_test().0, [0; 4]);
-                assert_eq!(owner.state_for_test().1[2], 1);
-                assert_eq!(owner.state_for_test().1[3], 2);
-                assert_eq!(owner.state_for_test().2, 3);
+                assert_eq!(owner.snapshot().used, [0; 4]);
+                assert_eq!(owner.snapshot().peak[2], 1);
+                assert_eq!(owner.snapshot().peak[3], 2);
+                assert_eq!(owner.snapshot().peak_total, 3);
             }
         }
     }

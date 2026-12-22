@@ -266,7 +266,7 @@ impl ConfirmIo for SegmentIo<'_> {
             "userspace worker started before an iterator/link closed"
         );
         assert_eq!(
-            self.owner.state_for_test().0[3],
+            self.owner.snapshot().used[3],
             self.imm_base,
             "iterator envelope remained leased during fallback"
         );
@@ -515,7 +515,7 @@ fn segment_cell_with_deadline(
         runs: runs.clone(),
         owner: owner.clone(),
         exe_reads: Cell::new(0),
-        imm_base: owner.state_for_test().0[3],
+        imm_base: owner.snapshot().used[3],
     };
     let mut probe = KernelMemberProbe::new(&mut installed, make_io(), deadline);
     if let Some(threshold) = threshold {
@@ -542,7 +542,7 @@ fn segment_cell_with_deadline(
     );
     drop(probe);
     assert!(fd_open(held_fd));
-    assert_eq!(owner.state_for_test().0, [0; 4]);
+    assert_eq!(owner.snapshot().used, [0; 4]);
     let state = events.lock().unwrap();
     assert!(state.pins.is_empty());
     for (pid, _) in pids {
@@ -573,7 +573,7 @@ fn segment_cell_with_deadline(
     let failed_target = installed.failed_target;
     drop(installed);
     assert!(!fd_open(held_fd));
-    assert_eq!(owner.examined_for_test().0, 0);
+    assert_eq!(owner.snapshot().examined, 0);
     // The guard drop rolls the pass into the session ledger, so the totals
     // below include this cell's complete pass.
     let fallback = session.fallback.totals();

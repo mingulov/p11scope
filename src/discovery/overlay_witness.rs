@@ -21,11 +21,12 @@ use crate::discovery::kernel_identity::{
 };
 use crate::discovery::scan::CaptureWorkBudget;
 use crate::discovery::sweep_attribution::{
-    CensusError, Confirmation, KnownKeyIndex, MemberProbe, OsConfirmIo, RangeProof,
-    ReservationOwner, SegmentPolicy, Slot, WitnessNoFallback,
+    CensusError, Confirmation, KnownKeyIndex, MemberProbe, OsConfirmIo, RangeProof, SegmentPolicy,
+    Slot, WitnessNoFallback,
 };
 use p11scope_manifest::identity::OVERLAYFS_SUPER_MAGIC;
 use p11scope_manifest::maps::ObjectKey;
+use scopekit_hostenv::lease::ReservationOwner;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::sync::atomic::{AtomicU64, Ordering};

@@ -15,7 +15,7 @@ fn d3b_invalid_scan_and_census_failure_close_owned_files() {
     custody.discard_scan(one);
     assert!(!fd_open(first_fd));
     assert!(fd_open(second_fd));
-    assert_eq!(owner.examined_for_test().0, 1);
+    assert_eq!(owner.snapshot().examined, 1);
     let transient = owner.immediate().transient().unwrap();
     assert!(
         custody
@@ -23,9 +23,9 @@ fn d3b_invalid_scan_and_census_failure_close_owned_files() {
             .is_err()
     );
     assert!(!fd_open(second_fd));
-    assert_eq!(owner.examined_for_test().0, 0);
+    assert_eq!(owner.snapshot().examined, 0);
     drop(transient);
-    assert_eq!(owner.state_for_test().0, [0; 4]);
+    assert_eq!(owner.snapshot().used, [0; 4]);
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn d3b_partial_anchor_install_and_failed_target_close_all_custody() {
     drop(installed);
     assert!(!anchor_mapping_held(&arena_mapping));
     assert!(fds.iter().all(|fd| !fd_open(*fd)));
-    assert_eq!(owner.examined_for_test().0, 0);
+    assert_eq!(owner.snapshot().examined, 0);
     assert!(session.binding.is_none() && !session.scope.ready());
 }
 
@@ -528,7 +528,7 @@ fn adapter_cell(cell: AdapterCell) -> AdapterObservation {
         _ => unreachable!(),
     };
     let charges = budget.work_units_count();
-    assert_eq!(owner.state_for_test().0, [0; 4]);
+    assert_eq!(owner.snapshot().used, [0; 4]);
     let trace_state = trace.borrow();
     assert_eq!((trace_state.opens, trace_state.closes), (1, 1));
     assert!(trace_state.pin_closed.as_ref().unwrap().was_closed());

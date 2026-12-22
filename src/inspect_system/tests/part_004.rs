@@ -5,10 +5,8 @@
     };
     use crate::discovery::identity::{FileIdentity, MappedFile};
     use crate::discovery::scan::{CollectionWork, read_maps_or_refuse};
-    use crate::discovery::sweep_attribution::{
-        ConfirmIo, Confirmation, ConfirmedRead, MappedIdentities, RangeProof, ReservationOwner,
-        SegmentPolicy,
-    };
+    use crate::discovery::sweep_attribution::{ConfirmIo, Confirmation, ConfirmedRead, MappedIdentities, RangeProof, SegmentPolicy};
+    use scopekit_hostenv::lease::{ReservationOwner};
     use p11scope_manifest::maps::{Device, ObjectKey};
     use std::cell::Cell;
     use std::collections::HashMap;

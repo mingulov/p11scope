@@ -467,7 +467,8 @@ fn bare_module_name_narrows_no_mapped_file_in() {
 #[test]
 fn held_scan_transfers_opened_nonprovider_and_invalidates_failed_brackets() {
     use crate::discovery::kernel_identity::ExaminedCustody;
-    use crate::discovery::sweep_attribution::{ReservationOwner, SegmentPolicy};
+    use crate::discovery::sweep_attribution::{SegmentPolicy};
+    use scopekit_hostenv::lease::{ReservationOwner};
     use std::os::fd::AsRawFd;
     for failure in 0..4 {
         let mut fixture = BracketFixture::new(8, false);
@@ -506,7 +507,7 @@ fn held_scan_transfers_opened_nonprovider_and_invalidates_failed_brackets() {
             assert!(outcome.mapping_scan_completed());
             assert_eq!(examined.len(), 1);
             assert_eq!(
-                owner.examined_for_test().0,
+                owner.snapshot().examined,
                 1,
                 "scan returned metadata without its exact File"
             );
@@ -523,7 +524,7 @@ fn held_scan_transfers_opened_nonprovider_and_invalidates_failed_brackets() {
             assert!(!outcome.mapping_scan_completed());
             assert!(examined.is_empty());
             assert_eq!(
-                owner.examined_for_test().0,
+                owner.snapshot().examined,
                 0,
                 "failed scan retained file custody"
             );

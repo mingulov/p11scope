@@ -95,7 +95,7 @@ pub(crate) fn read_ranges_reserved<Io: ConfirmIo>(
         Err(error) => {
             return ranges
                 .iter()
-                .map(|&range| (range, RangeProof::Unavailable(error.clone())))
+                .map(|&range| (range, RangeProof::Unavailable(lease_refusal(error))))
                 .collect();
         }
     };
@@ -224,11 +224,15 @@ pub(crate) fn prepare_confirmation<Io: ConfirmIo>(
     let transient = resources
         .map(IoResources::transient)
         .transpose()
-        .map_err(|error| Confirmation::Lost(AttributionLoss::ConfirmUnreadable, error))?;
+        .map_err(|error| {
+            Confirmation::Lost(AttributionLoss::ConfirmUnreadable, lease_refusal(error))
+        })?;
     let lease = resources
         .map(IoResources::pin)
         .transpose()
-        .map_err(|error| Confirmation::Lost(AttributionLoss::ConfirmUnreadable, error))?;
+        .map_err(|error| {
+            Confirmation::Lost(AttributionLoss::ConfirmUnreadable, lease_refusal(error))
+        })?;
     let pin = io
         .open(pid)
         .map(|pin| ReservedPin { pin, _lease: lease })
@@ -298,7 +302,9 @@ pub(crate) fn finish_confirmation<Io: ConfirmIo>(
     }
     let _transient = match resources.map(IoResources::transient).transpose() {
         Ok(lease) => lease,
-        Err(error) => return Confirmation::Lost(AttributionLoss::ConfirmUnreadable, error),
+        Err(error) => {
+            return Confirmation::Lost(AttributionLoss::ConfirmUnreadable, lease_refusal(error));
+        }
     };
     // The member exe re-read serves zombie leaders, whose own exe link
     // is unreadable; live confirms see the ordinary read unchanged. A

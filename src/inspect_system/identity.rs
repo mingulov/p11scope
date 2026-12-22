@@ -211,7 +211,7 @@ pub(super) fn identity_confirmation_policy(
             crate::discovery::sweep_attribution::FD_CENSUS_REASON
         );
         let policy = SegmentPolicy::fallback_proving();
-        held.owner.reconcile(policy)?;
+        held.owner.reconcile(policy).map_err(lease_refusal)?;
         Ok(policy)
     }
 }

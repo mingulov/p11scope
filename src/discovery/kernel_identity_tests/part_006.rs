@@ -58,7 +58,7 @@ fn d3c_no_attempt_preserves_deadline_streak() {
                 runs: pass.runs.clone(),
                 owner: pass.owner.clone(),
                 exe_reads: Cell::new(0),
-                imm_base: pass.owner.state_for_test().0[3],
+                imm_base: pass.owner.snapshot().used[3],
             },
             deadline,
         );
@@ -92,7 +92,7 @@ fn d3c_no_attempt_preserves_deadline_streak() {
                     runs: pass.runs.clone(),
                     owner: pass.owner.clone(),
                     exe_reads: Cell::new(0),
-                    imm_base: pass.owner.state_for_test().0[3],
+                    imm_base: pass.owner.snapshot().used[3],
                 };
                 let resources = pass.owner.batch();
                 let prepared = super::super::sweep_attribution::prepare_confirmation(
@@ -446,7 +446,7 @@ fn d3c_forced_kernel_obeys_resource_and_run_caps() {
             runs: pass.runs.clone(),
             owner: pass.owner.clone(),
             exe_reads: Cell::new(0),
-            imm_base: pass.owner.state_for_test().0[3],
+            imm_base: pass.owner.snapshot().used[3],
         },
         deadline,
     );
@@ -703,7 +703,12 @@ impl super::super::sweep_attribution::ConfirmIo for MemberIo {
             .member_owner
             .batch()
             .pin()
-            .map_err(|error| Confirmation::Lost(AttributionLoss::MapFilesUnavailable, error))?;
+            .map_err(|error| {
+                Confirmation::Lost(
+                    AttributionLoss::MapFilesUnavailable,
+                    crate::discovery::sweep_attribution::lease_refusal(error),
+                )
+            })?;
         let original =
             Arc::new(held.try_clone().map_err(|error| {
                 Confirmation::Lost(AttributionLoss::MapFilesUnavailable, error)

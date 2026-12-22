@@ -321,7 +321,7 @@ fn custody_many_offers_in_one_scan_take_constant_censuses() {
             "the gate refusal kept candidates"
         );
         assert_eq!(
-            custody.owner.examined_for_test().0,
+            custody.owner.snapshot().examined,
             0,
             "the gate refusal leaked examined leases"
         );
@@ -378,7 +378,7 @@ fn custody_census_cache_survives_scan_boundaries() {
             "the gate refusal kept candidates"
         );
         assert_eq!(
-            custody.owner.examined_for_test().0,
+            custody.owner.snapshot().examined,
             0,
             "the gate refusal leaked examined leases"
         );
@@ -497,7 +497,7 @@ fn custody_recensus_failure_still_closes_custody() {
     assert_eq!(calls.get(), 2);
     assert!(custody.failed());
     assert!(custody.candidates.is_empty());
-    assert_eq!(owner.examined_for_test().0, 0);
+    assert_eq!(owner.snapshot().examined, 0);
     assert!(
         !fd_open(first_fd),
         "failed custody leaked its examined file"
@@ -552,7 +552,10 @@ fn custody_cached_census_keeps_rank_replacement_order() {
         actual, wanted,
         "cached census changed the replacement order"
     );
-    assert_eq!(owner.examined_for_test(), (2, 2));
+    assert_eq!(
+        (owner.snapshot().examined, owner.snapshot().peak_examined),
+        (2, 2)
+    );
 }
 
 #[test]
@@ -587,7 +590,7 @@ fn custody_discarded_scan_returns_ledger_headroom() {
     );
     assert_eq!(calls.get(), 2, "the 46th consecutive offer did not re-take");
     custody.discard_scan(scan);
-    assert_eq!(owner.examined_for_test().0, 0);
+    assert_eq!(owner.snapshot().examined, 0);
     // Freed anchors return ledger headroom: the saturating growth term
     // only makes the post-discard estimate pessimistic, so an offer in
     // the same scan takes without a census.
@@ -606,7 +609,7 @@ fn custody_discarded_scan_returns_ledger_headroom() {
         Ok(SegmentPolicy::from_headroom(64, 0, 0))
     }));
     assert_eq!(calls.get(), 3, "fresh scan trusted the discarded census");
-    assert_eq!(owner.examined_for_test().0, 2);
+    assert_eq!(owner.snapshot().examined, 2);
 }
 
 // Per-scan census invalidation, explicit-userspace custody skip, and the
@@ -655,7 +658,7 @@ fn custody_scan_boundary_recounts_pins_before_ledger_take() {
             "the gate refusal kept candidates"
         );
         assert_eq!(
-            custody.owner.examined_for_test().0,
+            custody.owner.snapshot().examined,
             0,
             "the gate refusal leaked examined leases"
         );
@@ -699,7 +702,7 @@ fn custody_scan_boundary_recounts_pins_before_ledger_take() {
             "the gate refusal kept candidates"
         );
         assert_eq!(
-            custody.owner.examined_for_test().0,
+            custody.owner.snapshot().examined,
             0,
             "the gate refusal leaked examined leases"
         );
@@ -751,7 +754,7 @@ fn custody_scan_boundary_recounts_pins_before_ledger_take() {
             "the gate refusal kept candidates"
         );
         assert_eq!(
-            custody.owner.examined_for_test().0,
+            custody.owner.snapshot().examined,
             0,
             "the gate refusal leaked examined leases"
         );
@@ -841,7 +844,10 @@ fn explicit_userspace_custody_holds_no_anchors() {
     assert_eq!(refused, 25);
     assert_eq!(calls, 0, "refused offers took {calls} strict censuses");
     assert!(custody.candidates.is_empty());
-    assert_eq!(owner.examined_for_test(), (0, 0));
+    assert_eq!(
+        (owner.snapshot().examined, owner.snapshot().peak_examined),
+        (0, 0)
+    );
     assert_eq!(
         custody.failed(),
         created_failed,

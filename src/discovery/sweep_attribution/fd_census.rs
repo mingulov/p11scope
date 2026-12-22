@@ -228,10 +228,4 @@ impl SegmentPolicy {
             None => Self::from_headroom(IMMEDIATE_FDS, 0, candidates),
         }
     }
-
-    pub(super) fn reserved(self) -> usize {
-        usize::from(self.headroom >= IMMEDIATE_FDS) * IMMEDIATE_FDS
-            + self.retained
-            + 2 * self.workers
-    }
 }

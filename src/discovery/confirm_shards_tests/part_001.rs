@@ -269,7 +269,7 @@ fn run(
         shards,
         &make_io,
     );
-    assert_eq!(owner.state_for_test().0, [0; 4]);
+    assert_eq!(owner.snapshot().used, [0; 4]);
     let threads = threads.lock().unwrap().len();
     Outcome {
         attribution,
@@ -526,7 +526,7 @@ fn collection_stop_counts_the_tail(policy: SegmentPolicy) {
         0,
         0,
     );
-    assert_eq!(owner.state_for_test().0, [0; 4]);
+    assert_eq!(owner.snapshot().used, [0; 4]);
     assert_eq!(witness.calls, 0, "no overlay keys, no queries");
     assert_eq!(refused, 0, "no overlay candidates");
     // The stop lands between pids, never straddling a journal: no

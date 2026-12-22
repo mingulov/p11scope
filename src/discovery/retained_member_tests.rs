@@ -7,9 +7,10 @@
 use super::{RetainedGroupMember, ValidatedMemberSelector};
 use crate::discovery::caller_registry;
 use crate::discovery::scan::{CaptureWorkBudget, WORK_CEILING_REASON};
-use crate::discovery::sweep_attribution::{FD_RESOURCE_REASON, ReservationOwner, SegmentPolicy};
+use crate::discovery::sweep_attribution::{FD_RESOURCE_REASON, SegmentPolicy};
 use crate::fixture_guard::DieWithParent as _;
 use crate::process::{PidPin, generation_gone, process_is_zombie};
+use scopekit_hostenv::lease::ReservationOwner;
 use std::cell::RefCell;
 use std::io::Read as _;
 use std::os::fd::OwnedFd;

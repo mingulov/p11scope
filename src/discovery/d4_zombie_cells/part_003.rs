@@ -154,7 +154,7 @@ fn zombie_survivor_segment_fallback_routes_range_proofs_through_member() {
     );
     drop(io);
     assert_eq!(
-        owner.state_for_test().0,
+        owner.snapshot().used,
         [0; 4],
         "member fallback leaves no shared lease"
     );

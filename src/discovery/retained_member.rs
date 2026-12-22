@@ -27,8 +27,9 @@ use std::time::Instant;
 use crate::discovery::caller_registry::ExeIdentity;
 use crate::discovery::identity::FileIdentity;
 use crate::discovery::scan::CaptureWorkBudget;
-use crate::discovery::sweep_attribution::{FdLease, RANGE_NOT_MAPPED, ReservationOwner};
+use crate::discovery::sweep_attribution::{RANGE_NOT_MAPPED, lease_refusal};
 use crate::process::{PidPin, generation_gone, process_start_time};
+use scopekit_hostenv::lease::{FdLease, ReservationOwner};
 
 /// The discovery work units one mint charges (liveness, two stats, one status).
 const MINT_WORK_UNITS: u64 = 4;
@@ -175,8 +176,8 @@ impl RetainedGroupMember {
             .pidfd()
             .map_err(|_| "retained member mint requires the original pidfd".to_string())?;
         let resources = fd_owner.batch();
-        let retained = resources.pin()?;
-        let transient = resources.transient()?;
+        let retained = resources.pin().map_err(lease_refusal)?;
+        let transient = resources.transient().map_err(lease_refusal)?;
         let tgid = original.pid();
         if generation_gone(tgid) || !original.still_the_same() {
             return Err("original process exited before member mint".to_string());
@@ -269,7 +270,7 @@ impl RetainedGroupMember {
         if Instant::now() >= deadline {
             return Err("retained member validation: deadline exhausted".to_string());
         }
-        let _transient = self.fd_owner.batch().transient()?;
+        let _transient = self.fd_owner.batch().transient().map_err(lease_refusal)?;
         match process_start_time(self.tgid) {
             Ok(birth) if birth == self.leader_birth => {}
             Ok(_) => {
@@ -315,7 +316,7 @@ impl RetainedGroupMember {
     /// Holds a transient lease for the proof I/O like every sibling read,
     /// so FD exhaustion refuses here instead of succeeding unleased.
     pub(crate) fn selector(&self) -> Result<ValidatedMemberSelector<'_>, String> {
-        let _transient = self.fd_owner.batch().transient()?;
+        let _transient = self.fd_owner.batch().transient().map_err(lease_refusal)?;
         self.live_identity()?;
         Ok(ValidatedMemberSelector { member: self })
     }
@@ -346,7 +347,7 @@ impl RetainedGroupMember {
             .fd_owner
             .batch()
             .transient()
-            .map_err(std::io::Error::other)?;
+            .map_err(|error| std::io::Error::other(lease_refusal(error)))?;
         self.live_identity().map_err(std::io::Error::other)?;
         open_relative(self.member_dir.as_fd(), c"maps", false)
             .map(std::fs::File::from)
@@ -373,7 +374,7 @@ impl RetainedGroupMember {
         &self,
         open_dir: &dyn Fn(&Path) -> Result<OwnedFd, String>,
     ) -> Result<TransientMapFilesDir, String> {
-        let lease = self.fd_owner.batch().transient()?;
+        let lease = self.fd_owner.batch().transient().map_err(lease_refusal)?;
         self.live_identity()?;
         let proc = open_dir(&tid_proc_path(self.tid))?;
         // Bind through the same dirfd: a TID reuse between the pre-open

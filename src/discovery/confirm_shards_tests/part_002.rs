@@ -743,9 +743,9 @@ fn d3a_headroom_zero_one_and_multiple_workers() {
             d3a_policy_run(&world, policy, 1, u64::MAX, None, None, None);
         let events = events.lock().unwrap();
         assert!(events.pins.is_empty());
-        assert_eq!(owner.state_for_test().0, [0; 4]);
-        assert!(owner.state_for_test().2 <= headroom);
-        assert!(owner.state_for_test().3 <= headroom);
+        assert_eq!(owner.snapshot().used, [0; 4]);
+        assert!(owner.snapshot().peak_total <= headroom);
+        assert!(owner.snapshot().peak_allowance <= headroom);
         if headroom < 3 {
             assert!(events.events.is_empty());
             assert!(serial.members.is_empty());
@@ -776,7 +776,7 @@ fn d3a_headroom_zero_one_and_multiple_workers() {
             d3a_policy_run(&world, policy, 4, u64::MAX, None, None, None);
         assert_eq!(parallel, serial, "H={headroom}");
         assert_eq!(parallel_state, state, "H={headroom}");
-        assert_eq!(owner.state_for_test().0, [0; 4]);
+        assert_eq!(owner.snapshot().used, [0; 4]);
     }
     let world = d3a_caller_world(&[1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008]);
     let policy = SegmentPolicy::from_headroom(20, 4, world.len());
@@ -788,9 +788,9 @@ fn d3a_headroom_zero_one_and_multiple_workers() {
     );
     assert!(events.peak_pins <= policy.retained);
     assert!(events.pins.is_empty());
-    assert_eq!(owner.state_for_test().0, [0; 4]);
-    assert!(owner.state_for_test().1[0] <= policy.retained);
-    assert!(owner.state_for_test().1[1] <= 2 * policy.workers);
+    assert_eq!(owner.snapshot().used, [0; 4]);
+    assert!(owner.snapshot().peak[0] <= policy.retained);
+    assert!(owner.snapshot().peak[1] <= 2 * policy.workers);
 }
 
 #[test]
@@ -860,6 +860,6 @@ fn d3a_zero_headroom_preserves_settled_facts() {
     );
     assert_eq!(budget.confirm_state_for_test().0.attempted_io_bytes, 0);
     assert_eq!(budget.confirm_state_for_test().1, 1);
-    assert_eq!(owner.state_for_test().0, [0; 4]);
-    assert_eq!(owner.state_for_test().2, 0);
+    assert_eq!(owner.snapshot().used, [0; 4]);
+    assert_eq!(owner.snapshot().peak_total, 0);
 }

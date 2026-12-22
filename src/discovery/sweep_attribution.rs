@@ -60,6 +60,7 @@ use crate::discovery::scan::{
     is_provider_mapping,
 };
 use p11scope_manifest::maps::{MapEntry, MappedPath, ObjectKey, mapped_path};
+use scopekit_hostenv::lease::{FdLease, IoResources, ReservationOwner};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};

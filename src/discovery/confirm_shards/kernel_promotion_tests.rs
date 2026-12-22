@@ -8,10 +8,10 @@ use crate::discovery::identity::{ExaminedObject, FileIdentity, MappedFile, Pinne
 use crate::discovery::kernel_identity::{ProofDecision, RunFailure};
 use crate::discovery::scan::CaptureWorkBudget;
 use crate::discovery::sweep_attribution::{
-    AttributionLoss, ConfirmIo, KnownKeyIndex, ObjectChecks, RANGE_NOT_MAPPED, ReservationOwner,
-    SegmentPolicy,
+    AttributionLoss, ConfirmIo, KnownKeyIndex, ObjectChecks, RANGE_NOT_MAPPED, SegmentPolicy,
 };
 use p11scope_manifest::maps::{Device, MapEntry, ObjectKey};
+use scopekit_hostenv::lease::ReservationOwner;
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::fd::{AsFd as _, AsRawFd as _};
 use std::sync::{Arc, Mutex};
@@ -224,7 +224,7 @@ impl SegmentProof for ScriptedHook {
         &'r mut self,
         batch: &super::AcceptedBatch<'_>,
         _budget: &mut CaptureWorkBudget,
-        _resources: &crate::discovery::sweep_attribution::IoResources,
+        _resources: &scopekit_hostenv::lease::IoResources,
     ) -> ProofDecision<'r> {
         let decision = ProofDecision::Userspace(self.reason);
         let mut call = HookCall {

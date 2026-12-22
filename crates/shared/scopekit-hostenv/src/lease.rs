@@ -123,7 +123,8 @@ pub struct ReservationOwner {
 }
 
 impl ReservationOwner {
-    pub fn new(policy: LeasePolicy) -> Self {
+    pub fn new(policy: impl Into<LeasePolicy>) -> Self {
+        let policy = policy.into();
         assert!(policy.reserved() <= policy.headroom);
         Self {
             state: Arc::new(Mutex::new(ReservationState {
@@ -142,7 +143,8 @@ impl ReservationOwner {
 
     /// The deep-scan phase reserves custody without starting confirmation
     /// workers. Its immediate envelope remains available for scan I/O.
-    pub fn for_examined(policy: LeasePolicy, cap: usize) -> Self {
+    pub fn for_examined(policy: impl Into<LeasePolicy>, cap: usize) -> Self {
+        let policy = policy.into();
         assert_eq!((policy.workers, policy.retained), (0, 0));
         let owner = Self::new(policy);
         let mut state = owner.state.lock().unwrap();
@@ -183,7 +185,8 @@ impl ReservationOwner {
     /// The new census already counts all live custody, admitted and session
     /// FDs. Only additional confirmation handles spend its new allowance.
     /// No active worker/pin may cross this phase boundary.
-    pub fn reconcile(&self, policy: LeasePolicy) -> Result<(), LeaseError> {
+    pub fn reconcile(&self, policy: impl Into<LeasePolicy>) -> Result<(), LeaseError> {
+        let policy = policy.into();
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         if state.census_complete || state.used != [0; 4] || policy.reserved() > policy.headroom {
             return Err(LeaseError::BoundaryNotQuiescent);

@@ -48,11 +48,13 @@ use crate::discovery::scan::{
     ScannedModule, Skipped, scan_process_view_examined, scan_skip_truncates, scan_stop_kind,
 };
 use crate::discovery::sweep_attribution::{
-    AttributionLoss, IoResources, KnownKeyIndex, MatchedObject, ObjectChecks, OsConfirmIo,
-    PreparationKind, ProofPools, RefusedObject, ReservationOwner, SegmentPolicy, SweepAttribution,
-    SweptMember, is_caller_range, preparation_kind, retain_unchanged,
+    AttributionLoss, KnownKeyIndex, MatchedObject, ObjectChecks, OsConfirmIo, PreparationKind,
+    ProofPools, RefusedObject, SegmentPolicy, SweepAttribution, SweptMember, is_caller_range,
+    preparation_kind, retain_unchanged,
 };
-use crate::discovery::sweep_attribution::{MemberProbe, OsMemberProbe, attribute_unselected};
+use crate::discovery::sweep_attribution::{
+    MemberProbe, OsMemberProbe, attribute_unselected, lease_refusal,
+};
 use crate::discovery::sweep_shards::{shard_count, shard_threads};
 use crate::inspect_identity::{
     InspectApplicationResult, InspectIdentityUnknown, InspectImageReader, ProcessViewImageReader,
@@ -65,6 +67,7 @@ use crate::timing::{StageKind, StageTimings};
 use anyhow::{Context as _, Result, ensure};
 use p11scope_manifest::manifest::Manifest;
 use p11scope_manifest::maps::{MapEntry, ObjectKey};
+use scopekit_hostenv::lease::{IoResources, ReservationOwner};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

@@ -85,7 +85,7 @@ pub(crate) struct HeldExaminedObject {
     pub ordinal: u64,
     pub examined: ExaminedObject,
     pub file: std::fs::File,
-    pub _lease: crate::discovery::sweep_attribution::FdLease,
+    pub _lease: scopekit_hostenv::lease::FdLease,
 }
 
 /// Filesystems on which a maps key is one file: one superblock renders one

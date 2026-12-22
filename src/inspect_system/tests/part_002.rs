@@ -510,7 +510,8 @@ fn assert_capture_exclusion_selection(missing_anchor: bool) {
     use crate::discovery::kernel_identity::{
         AnchorPass, ExaminedCustody, KernelAnchorExclusions,
     };
-    use crate::discovery::sweep_attribution::{ReservationOwner, SegmentPolicy};
+    use crate::discovery::sweep_attribution::{SegmentPolicy};
+    use scopekit_hostenv::lease::{ReservationOwner};
     use std::collections::BTreeMap;
 
     let dir = tempfile::tempdir().unwrap();
@@ -739,7 +740,7 @@ fn witness_rotation_stays_when_no_witness_runs() {
     let mut collection = empty_collection();
     let bound = super::bind_collection(&mut collection);
     let policy = crate::discovery::sweep_attribution::SegmentPolicy::from_headroom(16, 1, 1);
-    let reservations = crate::discovery::sweep_attribution::ReservationOwner::new(policy);
+    let reservations = scopekit_hostenv::lease::ReservationOwner::new(policy);
     let custody = crate::discovery::kernel_identity::ExaminedCustody::new(
         reservations.clone(),
         std::collections::BTreeMap::new(),

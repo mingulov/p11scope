@@ -14,15 +14,15 @@ use crate::discovery::scan::{
     CaptureWorkBudget, ConfirmMark, MapsReadBudget, MapsReadBuffers, MapsReadLimits,
 };
 use crate::discovery::sweep_attribution::{
-    AttributeGate, AttributionLoss, ConfirmIo, Confirmation, FD_RESOURCE_REASON, FdLease,
-    IoResources, KnownKeyIndex, MappedIdentities, MemberProbe, PreparationKind,
-    PreparedConfirmation, RangeProof, ReservationOwner, ReservedPin, SegmentPolicy,
-    SweepAttribution, attribute_one, budget_refusal, confirm_with_resources, finish_confirmation,
-    idle_needs_promotion, lost_with, preparation_kind, prepare_confirmation, proof_ranges,
-    read_ranges_reserved, unreached_confirmation,
+    AttributeGate, AttributionLoss, ConfirmIo, Confirmation, FD_RESOURCE_REASON, KnownKeyIndex,
+    MappedIdentities, MemberProbe, PreparationKind, PreparedConfirmation, RangeProof, ReservedPin,
+    SegmentPolicy, SweepAttribution, attribute_one, budget_refusal, confirm_with_resources,
+    finish_confirmation, idle_needs_promotion, lease_refusal, lost_with, preparation_kind,
+    prepare_confirmation, proof_ranges, read_ranges_reserved, unreached_confirmation,
 };
 use crate::discovery::sweep_shards::{Transcript, record_read, replay_one};
 use p11scope_manifest::maps::{MapEntry, ObjectKey};
+use scopekit_hostenv::lease::{FdLease, IoResources, ReservationOwner};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Read;
 use std::sync::Arc;

@@ -213,7 +213,7 @@ fn nested_multi_confirm_without_pidfd_fails_closed_without_target_run() {
             runs: pass.runs.clone(),
             owner: pass.owner.clone(),
             exe_reads: Cell::new(0),
-            imm_base: pass.owner.state_for_test().0[3],
+            imm_base: pass.owner.snapshot().used[3],
         },
         deadline,
     );
@@ -226,7 +226,7 @@ fn nested_multi_confirm_without_pidfd_fails_closed_without_target_run() {
             runs: pass.runs.clone(),
             owner: pass.owner.clone(),
             exe_reads: Cell::new(0),
-            imm_base: pass.owner.state_for_test().0[3],
+            imm_base: pass.owner.snapshot().used[3],
         },
         offer_pidfd: false,
     };
@@ -360,7 +360,7 @@ fn d3c_wrong_batch_or_pass_cannot_reuse_verdict() {
             runs: pass.runs.clone(),
             owner: pass.owner.clone(),
             exe_reads: Cell::new(0),
-            imm_base: pass.owner.state_for_test().0[3],
+            imm_base: pass.owner.snapshot().used[3],
         },
         deadline,
     );
@@ -406,7 +406,7 @@ fn d3c_wrong_batch_or_pass_cannot_reuse_verdict() {
             runs: pass.runs.clone(),
             owner: pass.owner.clone(),
             exe_reads: Cell::new(0),
-            imm_base: pass.owner.state_for_test().0[3],
+            imm_base: pass.owner.snapshot().used[3],
         },
         deadline,
     );
@@ -474,7 +474,7 @@ fn d3c_invalid_stream_sticks_across_passes() {
             runs: runs.clone(),
             owner: pass.owner.clone(),
             exe_reads: Cell::new(0),
-            imm_base: pass.owner.state_for_test().0[3],
+            imm_base: pass.owner.snapshot().used[3],
         },
         deadline,
     );
@@ -525,7 +525,7 @@ fn d3c_invalid_stream_sticks_across_passes() {
             runs: runs.clone(),
             owner: pass.owner.clone(),
             exe_reads: Cell::new(0),
-            imm_base: pass.owner.state_for_test().0[3],
+            imm_base: pass.owner.snapshot().used[3],
         },
         deadline,
     );
@@ -603,7 +603,7 @@ fn d3c_three_attempted_deadlines_become_sticky() {
                 runs: pass.runs.clone(),
                 owner: pass.owner.clone(),
                 exe_reads: Cell::new(0),
-                imm_base: pass.owner.state_for_test().0[3],
+                imm_base: pass.owner.snapshot().used[3],
             },
             deadline,
         );
@@ -661,7 +661,7 @@ fn d3c_three_attempted_deadlines_become_sticky() {
             runs: pass.runs.clone(),
             owner: pass.owner.clone(),
             exe_reads: Cell::new(0),
-            imm_base: pass.owner.state_for_test().0[3],
+            imm_base: pass.owner.snapshot().used[3],
         },
         deadline,
     );
@@ -755,7 +755,7 @@ fn witness_three_overdue_then_proves() {
                 runs: pass.runs.clone(),
                 owner: pass.owner.clone(),
                 exe_reads: Cell::new(0),
-                imm_base: pass.owner.state_for_test().0[3],
+                imm_base: pass.owner.snapshot().used[3],
             },
             deadline,
         );
@@ -805,7 +805,7 @@ fn witness_three_overdue_then_proves() {
             runs: pass.runs.clone(),
             owner: pass.owner.clone(),
             exe_reads: Cell::new(0),
-            imm_base: pass.owner.state_for_test().0[3],
+            imm_base: pass.owner.snapshot().used[3],
         },
         deadline,
     );

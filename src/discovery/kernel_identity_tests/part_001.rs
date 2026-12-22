@@ -570,7 +570,7 @@ fn d3b_offer_census_is_bounded_sticky_and_sees_admitted_growth() {
         )))
     );
     assert!(!fd_open(fd));
-    assert_eq!(owner.examined_for_test().0, 0);
+    assert_eq!(owner.snapshot().examined, 0);
     let (file, later) = opened(dir.path(), "later.so");
     assert!(!custody.offer_with_census(scan, later, file, || panic!("census failure was retried")));
     let pins = PinnedObjects::empty();
@@ -862,7 +862,10 @@ fn d3b_global_overflow_ranking_is_deterministic() {
     let mut wanted = expected[..2].to_vec();
     wanted.sort_unstable();
     assert_eq!(actual, wanted, "global cap or rank multiplied per member");
-    assert_eq!(owner.examined_for_test(), (2, 2));
+    assert_eq!(
+        (owner.snapshot().examined, owner.snapshot().peak_examined),
+        (2, 2)
+    );
     let pins = PinnedObjects::empty();
     let pass = AnchorPass::prepare(&pins, [], custody);
     assert_eq!(pass.candidates.len(), 2);
@@ -871,7 +874,7 @@ fn d3b_global_overflow_ranking_is_deterministic() {
         expected[2..].iter().copied().collect()
     );
     drop(pass);
-    assert_eq!(owner.examined_for_test().0, 0);
+    assert_eq!(owner.snapshot().examined, 0);
 }
 
 #[test]

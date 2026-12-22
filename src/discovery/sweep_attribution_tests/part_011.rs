@@ -664,7 +664,7 @@ fn d3a_cgroup_stop_checks_each_confirmation_boundary() {
             "{stop_after}"
         );
         assert!(budget.stopped_reason().is_some(), "{stop_after}");
-        assert_eq!(owner.state_for_test().0, [0; 4], "{stop_after}");
+        assert_eq!(owner.snapshot().used, [0; 4], "{stop_after}");
     }
 }
 
@@ -806,14 +806,14 @@ fn d3a_global_reservations_enforce_each_envelope() {
         }
         assert!(immediate.pin().is_err());
         assert!(immediate.transient().is_err());
-        assert!(owner.state_for_test().2 <= headroom);
-        assert!(owner.state_for_test().3 <= headroom);
+        assert!(owner.snapshot().peak_total <= headroom);
+        assert!(owner.snapshot().peak_allowance <= headroom);
         drop((pins, workers, immediate_pin, immediate_io));
-        assert_eq!(owner.state_for_test().0, [0; 4]);
+        assert_eq!(owner.snapshot().used, [0; 4]);
     }
     let policy = SegmentPolicy::from_headroom(usize::MAX, usize::MAX, 2);
     assert_eq!((policy.workers, policy.retained), (2, 2));
-    assert_eq!(ReservationOwner::new(policy).state_for_test().3, 9);
+    assert_eq!(ReservationOwner::new(policy).snapshot().peak_allowance, 9);
 }
 
 #[test]
@@ -830,12 +830,15 @@ fn d3b_examined_holds_use_one_global_allowance() {
     let immediate = owner.immediate();
     let pin = immediate.pin().unwrap();
     let io = immediate.transient().unwrap();
-    assert_eq!(owner.examined_for_test(), (2, 2));
-    assert!(owner.state_for_test().2 <= policy.headroom);
+    assert_eq!(
+        (owner.snapshot().examined, owner.snapshot().peak_examined),
+        (2, 2)
+    );
+    assert!(owner.snapshot().peak_total <= policy.headroom);
     drop((first_file, second_file));
     drop((first, second, pin, io));
-    assert_eq!(owner.examined_for_test().0, 0);
-    assert_eq!(owner.state_for_test().0, [0; 4]);
+    assert_eq!(owner.snapshot().examined, 0);
+    assert_eq!(owner.snapshot().used, [0; 4]);
 }
 
 #[test]

@@ -211,7 +211,7 @@ fn member_confirm_leaves_shared_census_quiescent() {
     );
     drop(prepared);
     assert_eq!(
-        owner.state_for_test().0,
+        owner.snapshot().used,
         [0; 4],
         "a dropped member leaves no shared lease"
     );
@@ -767,7 +767,12 @@ impl ConfirmIo for ZombieProofIo {
             .member_owner
             .batch()
             .pin()
-            .map_err(|error| Confirmation::Lost(AttributionLoss::MapFilesUnavailable, error))?;
+            .map_err(|error| {
+                Confirmation::Lost(
+                    AttributionLoss::MapFilesUnavailable,
+                    crate::discovery::sweep_attribution::lease_refusal(error),
+                )
+            })?;
         let original =
             std::sync::Arc::new(held.try_clone().map_err(|error| {
                 Confirmation::Lost(AttributionLoss::MapFilesUnavailable, error)

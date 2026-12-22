@@ -853,7 +853,7 @@ fn member_original_pidfd_is_leased_on_the_member_owner() {
         "the preparation carries its member"
     );
     assert!(io.minter.is_some(), "mint stashes its original");
-    let (used, _, _, _) = io.member_owner.state_for_test();
+    let used = io.member_owner.snapshot().used;
     assert_eq!(
         used,
         [2, 0, 0, 0],

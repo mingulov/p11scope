@@ -12,10 +12,8 @@
         OVERLAY_SWEEP_WITNESS_QUERIES_PER_PASS, SweepWitness, WitnessFailure, WitnessVerdict,
     };
     use crate::discovery::scan::CaptureWorkBudget;
-    use crate::discovery::sweep_attribution::{
-        ConfirmIo, KnownKeyIndex, MappedIdentities, ObjectChecks, RangeProof, ReservationOwner,
-        SegmentPolicy,
-    };
+    use crate::discovery::sweep_attribution::{ConfirmIo, KnownKeyIndex, MappedIdentities, ObjectChecks, RangeProof, SegmentPolicy};
+    use scopekit_hostenv::lease::{ReservationOwner};
     use p11scope_manifest::maps::{Device, MapEntry, ObjectKey};
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::{Arc, Mutex};
@@ -107,7 +105,7 @@
             &'r mut self,
             batch: &AcceptedBatch<'_>,
             _budget: &mut CaptureWorkBudget,
-            _resources: &crate::discovery::sweep_attribution::IoResources,
+            _resources: &scopekit_hostenv::lease::IoResources,
         ) -> super::ProofDecision<'r> {
             let mut answers = Vec::new();
             for request in batch.requests() {
@@ -134,7 +132,7 @@
             &'r mut self,
             batch: &AcceptedBatch<'_>,
             _budget: &mut CaptureWorkBudget,
-            _resources: &crate::discovery::sweep_attribution::IoResources,
+            _resources: &scopekit_hostenv::lease::IoResources,
         ) -> super::ProofDecision<'r> {
             let mut refused = Vec::new();
             for request in batch.requests() {
@@ -162,7 +160,7 @@
             &'r mut self,
             batch: &AcceptedBatch<'_>,
             _budget: &mut CaptureWorkBudget,
-            _resources: &crate::discovery::sweep_attribution::IoResources,
+            _resources: &scopekit_hostenv::lease::IoResources,
         ) -> super::ProofDecision<'r> {
             let mut refused = Vec::new();
             for request in batch.requests() {

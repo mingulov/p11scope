@@ -38,7 +38,7 @@ pub(super) fn merge(
     let mut reclaimed: BTreeMap<AttachKey, usize> = BTreeMap::new();
     let mut groups: Vec<Vec<Discovered<'_>>> = Vec::new();
     let mut group_positions: BTreeMap<PinnedObjectId, usize> = BTreeMap::new();
-    for module in discovered {
+    for module in without_guesses_beside_proven(discovered) {
         let position = *group_positions.entry(module.object).or_insert_with(|| {
             let position = groups.len();
             groups.push(Vec::new());

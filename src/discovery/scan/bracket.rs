@@ -498,7 +498,7 @@ pub(super) fn scan_view_examined_mode(
         let sub_open = Instant::now();
         // A joined replaced file is already open and proven above; every
         // other group opens in the target root (with the fallback).
-        let (file, guard_exempt) = match deleted_open {
+        let (mut file, guard_exempt) = match deleted_open {
             Some(opened) => (opened.file, opened.guard_exempt),
             None => match io.open_mapped_object(view, &path, budget) {
                 Ok(file) => (file, false),
@@ -779,6 +779,7 @@ pub(super) fn scan_view_examined_mode(
                     scanned_identity = Some(proof.mapped.identity);
                     module_mapped = Some(proof.mapped);
                     pre_copy_up = Some(proof.candidate);
+                    file = proof.file;
                 }
             }
         }
@@ -1248,23 +1249,7 @@ pub(super) fn scan_view_examined_mode(
             };
             let (bytes, short, exhausted) =
                 read_mapping_from(mem, entry, read_start, budget, &mut operation_bytes);
-            // A zero-length read against a provably exited group names
-            // the exit exactly: the mapping vanished with its process.
-            // The byte counts stay — they say how much went
-            // unexamined. The proof is whole-group only (see
-            // `zero_read_names_exit`): an unproven group — a fallback
-            // pin, a live member, an exhausted proof budget, a reused
-            // pid — keeps the read wording.
-            let short = match short {
-                Some(reason)
-                    if !exhausted
-                        && reason.contains(ZERO_READ_CAUSE)
-                        && zero_read_names_exit(view, budget.effective_deadline_ns()) =>
-                {
-                    Some(reason.replace(ZERO_READ_CAUSE, ZERO_READ_EXIT_CAUSE))
-                }
-                short => short,
-            };
+            let short = name_zero_read_exit(short, exhausted, view, budget);
             // Bytes past a failed read were never examined; saying nothing here would
             // present a partial decode as a complete one.
             let short_here = short.is_some();
@@ -1274,8 +1259,7 @@ pub(super) fn scan_view_examined_mode(
             if let Some(reason) = short {
                 skipped.push(scan_skip(&module.path, reason));
             }
-            // A stop already reported elsewhere still truncates this
-            // snapshot: only bytes actually read were examined.
+            // A stop reported elsewhere truncates too: unread is unexamined.
             let truncated = short_here || exhausted;
             let base = entry.start.saturating_add(read_start as u64);
             snapshots.push(DataSnapshot {
@@ -1294,6 +1278,9 @@ pub(super) fn scan_view_examined_mode(
         let sub_tables = Instant::now();
         let mut new_tables = Vec::new();
         let mut swept_tables = 0u64;
+        let mut unfinished = false;
+        let loader_work =
+            LoaderWork::complete(&file, key, layout, &mut snapshots, &map_index, budget);
         for shot in &snapshots {
             // Fully table-swept on earlier passes (read for the
             // interface sweep): skip without charges.
@@ -1321,7 +1308,7 @@ pub(super) fn scan_view_examined_mode(
             } else {
                 0
             };
-            let (tables, exhausted) = detect_tables_with_clock(
+            let (mut tables, exhausted) = detect_tables_with_clock(
                 layout,
                 &shot.bytes,
                 shot.base,
@@ -1353,6 +1340,10 @@ pub(super) fn scan_view_examined_mode(
                     frontier_tables.word = start_word.saturating_add(swept);
                 }
             }
+            if loader_work.leaves_open(&tables, shot, layout) {
+                unfinished = true;
+                tables.clear();
+            }
             dependency.retain_tables(&tables, &shot.bytes, shot.base, layout, &map_index, budget);
             // A resumed frontier word is re-examined (breaks exclude
             // it), so a repeat of a cached table decodes again: dedup
@@ -1373,6 +1364,10 @@ pub(super) fn scan_view_examined_mode(
             if budget.scan_stopped() {
                 break;
             }
+        }
+        unfinished |= new_tables.is_empty() && loader_work.proves_no_absence(&snapshots, layout);
+        if unfinished {
+            new_tables.clear();
         }
         module.interfaces = std::mem::take(&mut cached_ifaces);
         module.tables = merge_resumed_module_tables(
@@ -1414,7 +1409,9 @@ pub(super) fn scan_view_examined_mode(
         if tables_reproving.is_some() {
             staged_tables = progress_tables;
         }
-        let tables_reprove_below = if !module.tables.is_empty()
+        let tables_reprove_below = if unfinished {
+            Some(staged_tables)
+        } else if !module.tables.is_empty()
             && tables_reproving.is_none_or(|target| frontier_tables >= target)
         {
             None
@@ -1441,7 +1438,7 @@ pub(super) fn scan_view_examined_mode(
         };
         let withhold_complete =
             budget.resume_armed() && (view_held || tables_reprove_below.is_some());
-        let row_suppressed = view_held || withhold_complete;
+        let row_suppressed = (view_held || withhold_complete) && !unfinished;
         if budget.scan_stopped() {
             // Stage before leaving: the stop is exactly what the next
             // pass resumes from (no new interfaces: their sweep never
@@ -1618,11 +1615,8 @@ pub(super) fn scan_view_examined_mode(
         for (index, interface) in module.interfaces.iter_mut().enumerate() {
             interface.index = index;
         }
-        // A module that yielded nothing is owed an answer, whoever decided it was a
-        // provider: an operator who named it with `--module`, or this scan itself,
-        // which classified it by its exports and will report it in `discovery[]` and
-        // `capture.modules[]` as a module the capture observed. Without this the
-        // gap has nothing to show — no entry to skip, no attach to fail, no counter.
+        // A module that yielded nothing is owed an answer, whoever took it for
+        // a provider: without this row the gap has nothing to show.
         // A ceiling-refused file gets the plain ceiling row instead: no
         // disappearance is proven, and the no-table manifest remedy cannot
         // help a ceiling. The row stays even when mapping reads exhausted
@@ -1663,7 +1657,12 @@ pub(super) fn scan_view_examined_mode(
                 // table, and an unreturned getter names its own cause.
                 skipped.push(Skipped {
                     subject: module.path.clone(),
-                    reason: no_table_found_reason(&module.path, hinted),
+                    reason: if unfinished {
+                        module.interfaces.clear();
+                        unfinished_tables_reason()
+                    } else {
+                        no_table_found_reason(&module.path, hinted)
+                    },
                 });
             }
         }
@@ -1679,7 +1678,8 @@ pub(super) fn scan_view_examined_mode(
             && budget.refusal_counts() == refusals_before_module
             && stop_before_module.is_none()
             && budget.stopped_reason().is_none();
-        module.tables_scan_finished = decode_finished && !witness_unproven && !withhold_complete;
+        module.tables_scan_finished =
+            decode_finished && !witness_unproven && !withhold_complete && !unfinished;
         // The table-gap backstop's exclusion verdict: the pre-withhold
         // stop above. An unproven (held, re-prove-debt) decode leaves it
         // clear — only a stop, exhaustion, short read or refusal sets
@@ -1719,7 +1719,7 @@ pub(super) fn scan_view_examined_mode(
             swept_tables,
             swept_ifaces,
             data_len: data.len(),
-            complete: decode_finished && !withhold_complete,
+            complete: decode_finished && !withhold_complete && !unfinished,
             unlinked: unlinked_remaining,
         });
         if module_refused_undecoded(&module, refusals_before_module, budget.refusal_counts()) {

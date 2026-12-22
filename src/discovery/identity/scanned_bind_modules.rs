@@ -498,7 +498,9 @@ pub(super) fn bind_scanned_modules_inner(
                         // offset) or a proven function start (any
                         // `STT_FUNC` definition or `.eh_frame_hdr` FDE
                         // start at that offset). Anything else is refused
-                        // (see `bind_scanned_modules_strict`). The proof
+                        // (see `bind_scanned_modules_strict`). A provider's
+                        // guessed table has no business in a program: there
+                        // only an export of the same name counts. The proof
                         // lookups run only when the cheap strictness and
                         // corroboration gates already passed, so the
                         // default bind pays nothing here.
@@ -531,10 +533,11 @@ pub(super) fn bind_scanned_modules_inner(
                             } else {
                                 let fresh = pinned.exports_for(id).iter().any(|(name, offset)| {
                                     name == entry.name && *offset == entry.file_offset
-                                }) || pinned
+                                }) || (pinned
                                     .function_starts_for(id)
                                     .binary_search(&entry.file_offset)
-                                    .is_ok();
+                                    .is_ok()
+                                    && (id == object || !pinned.is_program(id)));
                                 if fresh {
                                     pinned.proven_targets.insert((id, entry.file_offset));
                                 }

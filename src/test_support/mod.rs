@@ -12,6 +12,8 @@ pub(crate) mod capture_text;
 #[cfg(test)]
 pub(crate) mod fn_prefix;
 #[cfg(test)]
+pub(crate) mod half_loaded;
+#[cfg(test)]
 pub(crate) mod isolation;
 #[cfg(test)]
 pub(crate) mod item_pins;

@@ -524,6 +524,58 @@
     }
 
     #[test]
+    fn a_guessed_entry_in_a_program_needs_an_export_of_its_name() {
+        // A table that only looks like one can hold a number that is a
+        // function of the main program. A function start alone is enough in
+        // a library; in a program the name must match too.
+        const OFFSET: u64 = 0xebe0;
+        let provider = overlay(220);
+        let dependency = ObjectKey {
+            inode: provider.inode + 1,
+            ..provider
+        };
+        let mut scanned = module(provider);
+        scanned.tables[0].entries = vec![ScannedEntry {
+            name: "C_Login",
+            object: dependency,
+            object_path: PATH.into(),
+            file_offset: OFFSET,
+        }];
+        let binds = |file: &std::path::Path, export: &str| {
+            let mut pinned = view_pin(&scanned, 1, SHA, 1, false);
+            let mut dependency_module = scanned.clone();
+            dependency_module.key = dependency;
+            assert!(
+                pinned
+                    .absorb(view_pin(&dependency_module, 2, SHA, 1, false))
+                    .is_empty()
+            );
+            own_all_raws(&mut pinned);
+            let target = pinned
+                .id_for_scanned(&dependency_module, dependency, &dependency_module.path)
+                .expect("the dependency is pinned");
+            let entry = pinned.by_id.get_mut(&target).unwrap();
+            entry.file = TableHandle::for_test(Arc::new(std::fs::File::open(file).unwrap()));
+            entry.function_starts = Arc::from(vec![OFFSET]);
+            entry.exports = Arc::from(vec![(export.to_string(), OFFSET)]);
+            let (bound, _) = bind_scanned_modules_strict(&[scanned.clone()], &mut pinned);
+            bound[0].scanned.tables[0].entries.len()
+        };
+        let program = std::env::current_exe().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("lib.so");
+        let built = std::process::Command::new("cc")
+            .args(["-shared", "-nostdlib", "-xc", "/dev/null", "-o"])
+            .arg(&library)
+            .status()
+            .unwrap();
+        assert!(built.success());
+        assert_eq!(binds(&library, "C_Logout"), 1);
+        assert_eq!(binds(&program, "C_Logout"), 0);
+        assert_eq!(binds(&program, "C_Login"), 1);
+    }
+
+    #[test]
     fn bind_carries_proven_offsets_through_retention_and_refuses_never_proven() {
         // Retention re-binds retained modules through the strict path: an
         // offset the pin set proved when first bound carries that proof

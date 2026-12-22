@@ -122,6 +122,15 @@ pub fn read_bounded_interpreter(
     Ok((interpreter, abi))
 }
 
+/// Whether the file is a program: linked for one fixed address, or a
+/// position-independent file that names its own loader.
+pub fn is_program_file(file: &std::fs::File) -> Result<bool, String> {
+    let size = file.metadata().map_err(|error| error.to_string())?.len();
+    let mut kind = [0u8; 2];
+    read_exact_at(file, &mut kind, 16)?;
+    Ok(le_u16(&kind) == 2 || read_bounded_interpreter(file, size)?.0.is_some())
+}
+
 /// Little-endian fields of exactly-sized slices.
 fn le_u16(bytes: &[u8]) -> u16 {
     u16::from_le_bytes(bytes.try_into().expect("a two-byte ELF field"))

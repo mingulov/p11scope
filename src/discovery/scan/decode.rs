@@ -6,10 +6,12 @@ use super::*;
 
 mod candidate;
 mod interfaces;
+mod readiness;
 mod table_identity;
 mod tables;
 pub(crate) use self::candidate::*;
 pub(in crate::discovery::scan) use self::interfaces::*;
+pub(in crate::discovery::scan) use self::readiness::*;
 pub(crate) use self::table_identity::*;
 pub(in crate::discovery::scan) use self::tables::*;
 

@@ -274,3 +274,26 @@ pub(in crate::discovery::scan) fn read_mapping_from(
     });
     (bytes, short, exhausted)
 }
+
+/// A zero-length read against a provably exited group names the exit
+/// exactly: the mapping vanished with its process. The byte counts stay:
+/// they say how much went unexamined. The proof is whole-group only (see
+/// `zero_read_names_exit`): an unproven group (a fallback pin, a live
+/// member, an exhausted proof budget, a reused pid) keeps the read wording.
+pub(in crate::discovery::scan) fn name_zero_read_exit(
+    short: Option<String>,
+    exhausted: bool,
+    view: &ProcessView,
+    budget: &CaptureWorkBudget,
+) -> Option<String> {
+    short.map(|reason| {
+        if !exhausted
+            && reason.contains(ZERO_READ_CAUSE)
+            && zero_read_names_exit(view, budget.effective_deadline_ns())
+        {
+            reason.replace(ZERO_READ_CAUSE, ZERO_READ_EXIT_CAUSE)
+        } else {
+            reason
+        }
+    })
+}

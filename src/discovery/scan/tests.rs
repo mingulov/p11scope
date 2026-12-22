@@ -22,6 +22,7 @@ use scopekit_procfs::mountinfo::{
 mod mountinfo_interrupt;
 mod proof_meter;
 mod resume_matrix;
+mod unfinished_tables;
 include!("tests/part_001.rs");
 include!("tests/part_002.rs");
 include!("tests/part_003.rs");

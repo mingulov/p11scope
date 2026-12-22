@@ -356,3 +356,63 @@ fn a_rebuild_visits_each_distinct_target_once_however_many_processes_map_it() {
     let quadratic = reclaim_visits::with_reference(|| visits(100, 4, true));
     assert_eq!(quadratic, 100 * 100 * 4);
 }
+
+/// One proven list and beside it a table nothing but its shape speaks for.
+fn proven_and_guess(change: impl Fn(&mut ScannedEntry)) -> ReconciledModule {
+    let mut module = sole_complete_module();
+    let mut guess = module.scanned.tables[0].clone();
+    guess.address += 0x1_0000;
+    guess.file_offset = Some(0x1_0000);
+    for entry in &mut guess.entries {
+        entry.file_offset += 0x10_0000;
+        change(entry);
+    }
+    let ids = module.entry_objects[0].clone();
+    let verified = module.forward_verified[0].clone();
+    module.scanned.tables.push(guess);
+    module.entry_objects.push(ids);
+    module.forward_verified.push(verified);
+    module
+}
+
+fn named_guesses(plan: &AttachPlan) -> usize {
+    (plan.skipped.iter())
+        .filter(|skip| skip.reason.contains("possible second function table"))
+        .count()
+}
+
+#[test]
+fn a_guessed_table_beside_a_proven_one_is_named_and_not_attached() {
+    let module = proven_and_guess(|_| {});
+    let plan = build_from_reconciled_modules(std::slice::from_ref(&module));
+    assert!(plan.slots.iter().all(|slot| slot.file_offset < 0x10_0000));
+    assert_eq!(plan.slots.len(), 68);
+    assert_eq!(named_guesses(&plan), 1);
+    // Alone, the same table is all there is to go by.
+    let mut alone = module;
+    alone.scanned.tables.remove(0);
+    alone.entry_objects.remove(0);
+    alone.forward_verified.remove(0);
+    let plan = build_from_reconciled_modules(&[alone]);
+    assert_eq!((plan.slots.len(), named_guesses(&plan)), (68, 0));
+}
+
+#[test]
+fn a_second_table_tied_to_the_provider_stays_attached() {
+    // It shares one function with the proven list at the same position, or
+    // its getter position holds a getter that the provider exports.
+    let shared = proven_and_guess(|entry| {
+        if entry.name == "C_Sign" {
+            entry.file_offset -= 0x10_0000;
+        }
+    });
+    let mut own_getter = proven_and_guess(|_| {});
+    let getter = 0x10_0000 + 0x1000 + 3 * 8;
+    let mut exports = own_getter.exports.to_vec();
+    exports.push(("FC_GetFunctionList".into(), getter));
+    own_getter.exports = exports.into();
+    for (module, slots) in [(shared, 68 + 67), (own_getter, 68 + 68)] {
+        let plan = build_from_reconciled_modules(&[module]);
+        assert_eq!((plan.slots.len(), named_guesses(&plan)), (slots, 0));
+    }
+}

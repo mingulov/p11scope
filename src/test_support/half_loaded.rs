@@ -1,0 +1,179 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! A process caught while the program loader works on a provider. It maps a
+//! real provider file the way the loader does and fills it in only when
+//! told. Other code sits where the provider's link-time numbers point, as a
+//! program at a low fixed address does.
+use std::io::{BufRead as _, Write as _};
+use std::path::{Path, PathBuf};
+
+const PROVIDER: &str = r#"
+#define F(n) static unsigned long f##n(void) { return n; }
+#define TEN(M, n) M(n##0) M(n##1) M(n##2) M(n##3) M(n##4) M(n##5) M(n##6) M(n##7) M(n##8) M(n##9)
+TEN(F, 1) TEN(F, 2) TEN(F, 3) TEN(F, 4) TEN(F, 5) TEN(F, 6) F(70) F(71) F(72) F(73) F(74) F(75) F(76)
+struct list { unsigned long version; void *slots[68]; };
+extern struct list table;
+unsigned long C_GetFunctionList(struct list **out) { *out = &table; return 0; }
+#define P(n) (void *)f##n,
+struct list table __attribute__((visibility("hidden"))) = { 0x2802, {
+  (void *)f70, (void *)f71, (void *)f72, (void *)C_GetFunctionList, (void *)f73, (void *)f74, (void *)f75, (void *)f76,
+  TEN(P, 1) TEN(P, 2) TEN(P, 3) TEN(P, 4) TEN(P, 5) TEN(P, 6) } };
+"#;
+
+/// Maps argv[1] unfilled and argv[2]'s code at its link-time numbers; each
+/// input line fills in the next half of the relocations.
+const LOADER: &str = r#"
+#define _GNU_SOURCE
+#include <elf.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#define UP(x) (((x) + 4095) & ~4095ul)
+int main(int argc, char **argv) {
+  int fd = open(argv[1], O_RDONLY), other = open(argv[2], O_RDONLY);
+  Elf64_Ehdr eh; Elf64_Phdr ph[32]; struct stat st; (void)argc;
+  if (fd < 0 || other < 0 || pread(fd, &eh, sizeof eh, 0) != sizeof eh || eh.e_phnum > 32) return 2;
+  if (pread(fd, ph, eh.e_phnum * sizeof *ph, eh.e_phoff) < 0 || fstat(other, &st)) return 2;
+  unsigned long low = ~0ul, high = 0; Elf64_Dyn *dyn = 0;
+  for (int i = 0; i < eh.e_phnum; i++) if (ph[i].p_type == PT_LOAD) {
+    if (ph[i].p_vaddr < low) low = ph[i].p_vaddr;
+    if (ph[i].p_vaddr + ph[i].p_memsz > high) high = ph[i].p_vaddr + ph[i].p_memsz;
+  }
+  low &= ~4095ul;
+  char *base = mmap(0, UP(high - low), PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  long bias = (long)base - (long)low;
+  for (int i = 0; i < eh.e_phnum; i++) {
+    if (ph[i].p_type == PT_DYNAMIC) dyn = (void *)(bias + ph[i].p_vaddr);
+    if (ph[i].p_type != PT_LOAD || !ph[i].p_filesz) continue;
+    int prot = (ph[i].p_flags & PF_R ? PROT_READ : 0) | (ph[i].p_flags & PF_W ? PROT_WRITE : 0)
+             | (ph[i].p_flags & PF_X ? PROT_EXEC : 0);
+    unsigned long at = ph[i].p_vaddr & ~4095ul, skew = ph[i].p_vaddr - at;
+    if (mmap((void *)(bias + at), ph[i].p_filesz + skew, prot, MAP_PRIVATE | MAP_FIXED, fd,
+             ph[i].p_offset - skew) == MAP_FAILED) return 3;
+  }
+  if (mmap((void *)low, st.st_size, PROT_READ | PROT_EXEC, MAP_PRIVATE | MAP_FIXED_NOREPLACE, other, 0) == MAP_FAILED) return 4;
+  Elf64_Rela *rela = 0; Elf64_Sym *sym = 0; unsigned long count = 0;
+  for (; dyn->d_tag; dyn++) {
+    if (dyn->d_tag == DT_RELA) rela = (void *)(bias + dyn->d_un.d_ptr);
+    if (dyn->d_tag == DT_SYMTAB) sym = (void *)(bias + dyn->d_un.d_ptr);
+    if (dyn->d_tag == DT_RELASZ) count = dyn->d_un.d_val / sizeof *rela;
+  }
+  puts("mapped"); fflush(stdout);
+  char line[16];
+  for (int half = 0; half < 2 && fgets(line, sizeof line, stdin); half++) {
+    for (unsigned long i = half ? count / 2 : 0; i < (half ? count : count / 2); i++) {
+      unsigned long type = ELF64_R_TYPE(rela[i].r_info), at = 0;
+      if (type == R_X86_64_64) at = sym[ELF64_R_SYM(rela[i].r_info)].st_value;
+      if (type == R_X86_64_RELATIVE || at)
+        *(unsigned long *)(bias + rela[i].r_offset) = bias + at + rela[i].r_addend;
+    }
+    puts("filled"); fflush(stdout);
+  }
+  while (fgets(line, sizeof line, stdin)) ;
+  return 0;
+}
+"#;
+
+fn compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf {
+    let input = dir.join(format!("{name}.c"));
+    std::fs::write(&input, source).unwrap();
+    let output = dir.join(name);
+    let built = std::process::Command::new("cc")
+        .args(["-O1", "-o"])
+        .arg(&output)
+        .arg(&input)
+        .args(flags)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    output
+}
+
+/// The provider file, the other code's file and the program that maps them.
+pub(crate) struct HalfLoadable {
+    _dir: tempfile::TempDir,
+    pub(crate) provider: PathBuf,
+    other: PathBuf,
+    loader: PathBuf,
+}
+
+impl HalfLoadable {
+    /// With `symbolic`, one table entry is a symbol only the loader resolves.
+    pub(crate) fn new(symbolic: bool) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let mut flags = vec![
+            "-shared",
+            "-fPIC",
+            "-Wl,-Ttext-segment=0x10000000,-z,nopack-relative-relocs",
+        ];
+        if !symbolic {
+            flags.push("-Wl,-Bsymbolic");
+        }
+        let provider = compile(dir.path(), "libprov.so", PROVIDER, &flags);
+        let other = dir.path().join("libother.so");
+        std::fs::copy(&provider, &other).unwrap();
+        let loader = compile(dir.path(), "loader", LOADER, &[]);
+        Self {
+            _dir: dir,
+            provider,
+            other,
+            loader,
+        }
+    }
+
+    /// A process that has mapped the provider and filled in nothing.
+    pub(crate) fn start(&self) -> HalfLoaded {
+        let mut child = std::process::Command::new(&self.loader)
+            .args([&self.provider, &self.other])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take();
+        let output = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut loaded = HalfLoaded {
+            child,
+            input,
+            output,
+        };
+        loaded.wait_for("mapped");
+        loaded
+    }
+}
+
+pub(crate) struct HalfLoaded {
+    child: std::process::Child,
+    input: Option<std::process::ChildStdin>,
+    output: std::io::BufReader<std::process::ChildStdout>,
+}
+
+impl HalfLoaded {
+    pub(crate) fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// Fills in the next half: twice, and the provider is loaded.
+    pub(crate) fn fill_half(&mut self) {
+        self.input.as_mut().unwrap().write_all(b"\n").unwrap();
+        self.wait_for("filled");
+    }
+
+    fn wait_for(&mut self, wanted: &str) {
+        let mut line = String::new();
+        self.output.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), wanted);
+    }
+}
+
+impl Drop for HalfLoaded {
+    fn drop(&mut self) {
+        drop(self.input.take());
+        let _ = self.child.wait();
+    }
+}

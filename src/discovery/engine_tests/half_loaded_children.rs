@@ -1,0 +1,58 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
+//! Children of a run that load the same provider one after another, each
+//! first seen while the program loader still works on it.
+use super::*;
+use crate::test_support::half_loaded::HalfLoadable;
+
+/// Watches `child`, scans it once and returns (still watched, learned
+/// tables).
+fn scan(engine: &mut Engine, cgroup: &std::path::Path, child: u32, now: u64) -> (bool, usize) {
+    let me = std::process::id();
+    std::fs::write(cgroup.join("cgroup.procs"), format!("{me}\n{child}\n")).unwrap();
+    engine.owned_tree_watch(Some(now));
+    let tables = (engine.learn.run_learned_modules.iter())
+        .map(|module| module.tables.len())
+        .sum();
+    (
+        engine.owned_watch.owned_watch_unproven.contains_key(&child),
+        tables,
+    )
+}
+
+#[test]
+fn a_file_is_not_learned_from_children_whose_loader_is_still_at_work() {
+    let files = HalfLoadable::new(true);
+    let first = files.start();
+    let (dir, mut engine) = watch_engine_with_member(first.pid());
+    let mut now = 1_000;
+    let mut scan = |child: u32| {
+        now += 1_000_000_000;
+        scan(&mut engine, dir.path(), child, now)
+    };
+    // The first child ends unfinished: nothing is learned from it.
+    assert_eq!(scan(first.pid()), (true, 0));
+    drop(first);
+    // The second is read again until its loader is done.
+    let mut second = files.start();
+    assert_eq!(scan(second.pid()), (true, 0));
+    second.fill_half();
+    assert_eq!(scan(second.pid()), (true, 0));
+    second.fill_half();
+    assert_eq!(scan(second.pid()), (false, 1));
+    drop(second);
+    // Later children find the file learned, whatever their own state is.
+    let third = files.start();
+    assert_eq!(scan(third.pid()).1, 1);
+}
+
+#[test]
+fn a_file_the_scan_can_complete_is_learned_from_the_first_child() {
+    let files = HalfLoadable::new(false);
+    let first = files.start();
+    let (dir, mut engine) = watch_engine_with_member(first.pid());
+    assert_eq!(
+        scan(&mut engine, dir.path(), first.pid(), 2_000),
+        (false, 1)
+    );
+}

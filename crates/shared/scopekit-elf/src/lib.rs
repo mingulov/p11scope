@@ -17,6 +17,7 @@ mod elf_rawscan;
 mod elf_snapshot;
 mod elf_tables;
 mod interp;
+mod loader_filled;
 mod loader_view;
 mod ranged;
 mod ranged_walk;
@@ -52,7 +53,8 @@ pub(crate) use crate::elf_snapshot::parse;
 pub use crate::elf_snapshot::{
     classified_object, classified_validated_object, validated_segment_ranges,
 };
-pub use crate::interp::read_bounded_interpreter;
+pub use crate::interp::{is_program_file, read_bounded_interpreter};
+pub use crate::loader_filled::{Extent, LoaderFilledSpan, read_loader_filled_span};
 pub use crate::loader_view::{LoadSegment, LoaderView};
 pub use crate::ranged::{RangedElf, RangedProof, fetch_ranged_elf_with_proof};
 pub use crate::ranged_walk::ranged_exports_authoritative;

@@ -232,6 +232,66 @@ fn child_gate_violations(sources: &[(String, String)]) -> Vec<String> {
     violations
 }
 
+/// The shipped files that may make the raw `bpf(2)` call.
+const BPF_SYSCALL_OWNERS: &[&str] = &[
+    "crates/shared/scopekit-uprobe-multi/src/lib.rs",
+    "src/attach/bpf_sys.rs",
+];
+
+/// Lines outside the owners that name the `bpf(2)` syscall number. Files that
+/// compile only for tests are the ones `test_paths` lists (`tests/`
+/// directories, `src/attach/image_bank_proof.rs`, which is declared under
+/// `cfg(all(test, ..))`, and so on); `examples/` is not shipped and not read.
+fn bpf_syscall_violations(sources: &[(String, String)]) -> Vec<String> {
+    let needle = concat!("SYS_", "bpf");
+    sources
+        .iter()
+        .filter(|(path, _)| {
+            !test_paths::is_test_path(path) && !BPF_SYSCALL_OWNERS.contains(&path.as_str())
+        })
+        .flat_map(|(path, text)| {
+            text.lines()
+                .enumerate()
+                .filter(|(_, line)| !line.trim_start().starts_with("//") && line.contains(needle))
+                .map(move |(index, _)| format!("{path}:{}", index + 1))
+        })
+        .collect()
+}
+
+#[test]
+fn only_the_bpf_syscall_owners_name_it() {
+    let mut sources = rust_sources("src");
+    sources.extend(rust_sources("crates"));
+    // Developer tools built on their own leave generated files behind.
+    sources.retain(|(path, _)| !path.contains("/target/"));
+    let build = std::fs::read_to_string("build.rs").expect("read build.rs");
+    sources.push(("build.rs".to_string(), build));
+    for owner in BPF_SYSCALL_OWNERS {
+        assert!(
+            sources
+                .iter()
+                .any(|(path, text)| path == owner && text.contains(concat!("SYS_", "bpf"))),
+            "{owner} no longer makes the call: drop it from the owners"
+        );
+    }
+    let violations = bpf_syscall_violations(&sources);
+    assert!(
+        violations.is_empty(),
+        "raw bpf(2) belongs to src/attach/bpf_sys.rs and scopekit-uprobe-multi:\n{}",
+        violations.join("\n")
+    );
+
+    // One more use, in any other shipped file, fails.
+    sources.push((
+        "src/attach/another.rs".to_string(),
+        concat!("fn f() { libc::syscall(libc::SYS_", "bpf, 0); }\n").to_string(),
+    ));
+    assert_eq!(
+        bpf_syscall_violations(&sources),
+        vec!["src/attach/another.rs:1".to_string()]
+    );
+}
+
 #[test]
 fn raw_fd_limit_guards_stay_in_the_shared_helper() {
     let sources = rust_sources("src");

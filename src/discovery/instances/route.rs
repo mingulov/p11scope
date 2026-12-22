@@ -116,11 +116,7 @@ impl InstanceRouter {
                 Route::Pending
             }
             Route::Joined(_) => {
-                self.counters.joined += 1;
-                if tainted {
-                    self.counters.joined_across_global =
-                        self.counters.joined_across_global.saturating_add(1);
-                }
+                self.counts.call_joined(tainted);
                 route
             }
             Route::Unknown(reason) => self.unknown(reason),
@@ -143,14 +139,8 @@ impl InstanceRouter {
         if RetirementLedger::index(facts.image.task_cookie).is_none() {
             return (Route::Unknown(U::InvalidImage), false);
         }
-        if self.authority_failed {
-            return (Route::Unknown(U::AuthorityExhausted), false);
-        }
-        if self.image_failed {
-            return (Route::Unknown(U::CoverageFault), false);
-        }
-        if self.sticky != 0 {
-            return (Route::Unknown(U::Sticky), false);
+        if let Some(reason) = self.standing.refusal() {
+            return (Route::Unknown(reason), false);
         }
         if entry.flags & instance::STAMP_VALID == 0 || entry.flags & instance::STAMP_NO_TASK != 0 {
             return (Route::Unknown(U::Unstamped), false);
@@ -176,7 +166,7 @@ impl InstanceRouter {
         // The miss latch is consulted here, not plumbed per call: stamps
         // carry no miss count, so a miss increase between the call's entry
         // and its routing can only surface as a latched era at audit time.
-        if entry.fault != self.fault as u32 || self.miss_latched {
+        if !self.standing.stamp_in_era(entry.fault) {
             return (Route::Unknown(U::FaultEra), false);
         }
         let image = ImageKey::from(facts.image);
@@ -185,15 +175,15 @@ impl InstanceRouter {
         }
         let file = u32::from(entry.file_slot_plus1) - 1;
         let key = (image, file);
-        if self.faulted.contains(&key) {
+        if self.standing.is_discredited(&key) {
             return (Route::Unknown(U::CoverageFault), false);
         }
-        if self.faulted_overflowed && !self.observed.contains_key(&key) {
+        if self.standing.forgot_a_discredited_key() && !self.observations.holds(&key) {
             // P2-1: the overflow latch refuses unknown keys at route time
             // too, so an evicted tombstone can never re-join.
             return (Route::Unknown(U::CoverageFault), false);
         }
-        let Some(list) = self.observed.get(&key) else {
+        let Some(list) = self.observations.of(&key) else {
             return if may_wait {
                 (Route::Pending, false)
             } else {
@@ -240,11 +230,7 @@ impl InstanceRouter {
             match self.decide(&call.facts, true) {
                 (Route::Pending, _) => kept.push_back(call),
                 (Route::Joined(id), tainted) => {
-                    self.counters.joined += 1;
-                    if tainted {
-                        self.counters.joined_across_global =
-                            self.counters.joined_across_global.saturating_add(1);
-                    }
+                    self.counts.call_joined(tainted);
                     resolved.push((call.facts.token, Route::Joined(id)));
                 }
                 (Route::Unknown(reason), _) => {

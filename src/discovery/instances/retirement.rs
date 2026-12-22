@@ -131,14 +131,13 @@ impl InstanceRouter {
         // tell an admitted key from a never-observed one.
         #[cfg(test)]
         self.meter_router_visits(
-            self.observed
-                .range((key, u32::MIN)..=(key, u32::MAX))
+            self.observations
+                .files_between(key, u32::MIN, u32::MAX)
                 .count(),
         );
         let admitted: BTreeSet<u32> = self
-            .observed
-            .range((key, u32::MIN)..=(key, u32::MAX))
-            .map(|((_, file), _)| *file)
+            .observations
+            .files_between(key, u32::MIN, u32::MAX)
             .collect();
         self.retire_image_state(key);
         self.fail_pending(
@@ -158,42 +157,31 @@ impl InstanceRouter {
         if self.limits.retired_cookies == 0 {
             self.retiring.retirement.retire_image(key);
         } else {
-            if let Some(evicted) = evict_for_insert(
+            if let Some((evicted, count)) = evict_for_insert(
                 &mut self.retiring.retired,
                 &key,
                 self.limits.retired_cookies,
-                &mut self.counters.retired_evictions,
             ) {
+                self.counts.retired_evicted(count);
                 self.retiring.retirement.retire_image(evicted);
             }
             self.retiring.retired.insert(key);
         }
-        // Range-collect one owner's keys per table, then drop
-        // exactly those: the same entries the whole-map sweeps
-        // removed, without walking other owners' rows.
-        let owned = (key, u32::MIN)..=(key, u32::MAX);
-        #[cfg(test)]
-        self.meter_router_visits(self.observed.range(owned.clone()).count());
-        let keys: Vec<_> = self
-            .observed
-            .range(owned.clone())
-            .map(|(key, _)| *key)
+        // Exactly this owner's keys, without walking other owners' rows.
+        let files: Vec<u32> = self
+            .observations
+            .files_between(key, u32::MIN, u32::MAX)
             .collect();
-        for key in keys {
-            if let Some(list) = self.observed.remove(&key) {
-                self.ranges -= list.iter().map(|o| o.ranges.len()).sum::<usize>();
-            }
-        }
-        let absent: Vec<_> = self.absent.range(owned).copied().collect();
-        for key in &absent {
-            self.absent.remove(key);
+        #[cfg(test)]
+        self.meter_router_visits(files.len());
+        for file in files {
+            self.observations.drop_key(&(key, file));
         }
         let _dropped = self.retries.image_retired(key);
         // The retry and re-offer walks count themselves (their tables
         // meter every yielded row); the bump covers the rest.
         #[cfg(test)]
-        self.meter_router_visits(absent.len().saturating_add(_dropped));
-        self.debug_check_absent_subset();
+        self.meter_router_visits(_dropped);
     }
 
     #[cfg(test)]
@@ -215,9 +203,9 @@ impl InstanceRouter {
         // below run after the drop, when the predicate could no longer
         // tell an admitted key from a never-observed one.
         #[cfg(test)]
-        self.meter_router_visits(self.observed.len());
+        self.meter_router_visits(self.observations.key_count());
         let admitted: BTreeSet<(ImageKey, u32)> = self
-            .observed
+            .observations
             .keys()
             .filter(|(owner, _)| owner.cookie == cookie)
             .copied()
@@ -238,23 +226,20 @@ impl InstanceRouter {
             UnknownReason::Retired,
         );
         #[cfg(test)]
-        self.meter_router_visits(self.observed.len());
+        self.meter_router_visits(self.observations.key_count());
         let keys: Vec<_> = self
-            .observed
+            .observations
             .keys()
             .filter(|(owner, _)| owner.cookie == cookie)
             .copied()
             .collect();
         for key in keys {
-            if let Some(list) = self.observed.remove(&key) {
-                self.ranges -= list.iter().map(|o| o.ranges.len()).sum::<usize>();
-            }
+            self.observations.drop_key(&key);
         }
-        // Six sibling sweeps below: one hoisted bump over the plain
+        // The sibling sweeps below: one hoisted bump over the plain
         // sets; the retry and re-offer tables meter their own sweeps.
         #[cfg(test)]
-        self.meter_router_visits(self.absent.len().saturating_add(self.retries.plain_rows()));
-        self.absent.retain(|(owner, _)| owner.cookie != cookie);
+        self.meter_router_visits(self.retries.plain_rows());
         self.retries.task_retired(cookie);
         resolved.extend(self.fail_pending(
             |call| {
@@ -263,7 +248,6 @@ impl InstanceRouter {
             },
             UnknownReason::Retired,
         ));
-        self.debug_check_absent_subset();
         resolved
     }
 }

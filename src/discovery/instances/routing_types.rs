@@ -171,7 +171,7 @@ pub(crate) enum ObserveOutcome {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct EpochKey {
+pub(crate) struct EpochKey {
     pub(super) local: u64,
     pub(super) global: u64,
     pub(super) fault: u64,
@@ -262,7 +262,7 @@ impl fmt::Debug for BirthPartitionStanding {
 
 /// Partitions of one stable observation, keyed by load base.
 #[derive(Clone, Debug)]
-pub(super) struct Observed {
+pub(crate) struct Observed {
     pub(super) epochs: EpochKey,
     pub(super) ranges: Vec<MapRange>,
     /// Load bases (offset-0 range starts, private) with minted IDs, ascending.
@@ -286,7 +286,7 @@ pub(super) struct Observed {
 
 /// A private load-base address.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Base(pub(super) u64);
+pub(crate) struct Base(pub(super) u64);
 
 impl fmt::Debug for Base {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

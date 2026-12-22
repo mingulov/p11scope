@@ -356,10 +356,21 @@ const PINNED: &[&str] = &[
     "src/discovery/caller_registry/instance_input/staged_disposal.rs|StagedDisposalState::session_healthy",
     "src/discovery/caller_registry/registry_intake.rs|RegistryIntake::stage",
     "src/discovery/caller_registry/registry_intake.rs|RegistryIntake::staged",
+    "src/discovery/instances.rs|minted_ids",
+    "src/discovery/instances.rs|add",
     "src/discovery/caller_registry/registry_records.rs|RegistryRecords::edge",
     "src/discovery/caller_registry/registry_records.rs|RegistryRecords::module_id",
-    "src/discovery/instances.rs|InstanceRouter::drop_carry",
-    "src/discovery/instances.rs|InstanceRouter::debug_check_absent_subset",
+    "src/discovery/instances.rs|held_ranges",
+    "src/discovery/instances.rs|Observations::of",
+    "src/discovery/instances.rs|Observations::newest",
+    "src/discovery/instances.rs|Observations::holds",
+    "src/discovery/instances.rs|Observations::files_between",
+    "src/discovery/instances.rs|Observations::evict",
+    "src/discovery/instances.rs|Observations::drop_key",
+    "src/discovery/instances.rs|Observations::take_carried",
+    "src/discovery/instances.rs|RouterStanding::is_discredited",
+    "src/discovery/instances.rs|RouterCounts::observed_evicted",
+    "src/discovery/instances.rs|RouterCounts::retry_unarmed_at_cap",
     // Test-only oracles named from production text inside
     // cfg(test) debug assertions (differential, never on the
     // shipped Births path).
@@ -662,21 +673,9 @@ const ALLOW_VERBS: &[(&str, &str, &str, &str)] = &[
     // (pinned by the machine-driven and live-capture tail twins).
     (
         "src/discovery/instances.rs",
-        "InstanceRouter::open_rearm",
+        "Observations::files_between",
         "observed.range",
-        "edge probe: one next_back over the image's own rows",
-    ),
-    (
-        "src/discovery/instances.rs",
-        "InstanceRouter::rearm_image_slice",
-        "observed.range",
-        "one owner's rows, take(limit + 1); limit is the tail's units left",
-    ),
-    (
-        "src/discovery/instances.rs",
-        "InstanceRouter::rearm_image_slice",
-        "files.into_iter",
-        "the slice collected above, take(limit)",
+        "one owner's rows: an edge probe, or take(limit + 1) with the tail's units left",
     ),
     (
         "src/discovery/instances.rs",
@@ -699,15 +698,9 @@ const ALLOW_VERBS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "src/discovery/instances.rs",
-        "InstanceRouter::evict_for_birth_reoffer",
+        "minted_ids",
         "partitions.iter",
         "the eviction: the evicted key's current partitions, one tail unit each",
-    ),
-    (
-        "src/discovery/instances.rs",
-        "InstanceRouter::evict_for_birth_reoffer",
-        "evicted.iter",
-        "the evicted key's retained observations, at most KEYS_PER_PROCESS_FILE (4)",
     ),
     (
         "src/discovery/caller_registry/instance_input/joint_feeds.rs",

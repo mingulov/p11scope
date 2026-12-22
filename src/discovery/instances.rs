@@ -77,12 +77,15 @@ use std::fmt;
 
 mod birth_retry;
 mod coverage;
+mod observations;
 mod observe;
 mod ranges;
 mod retirement;
 mod route;
+mod router_counts;
 mod routing_types;
 mod scan;
+mod standing;
 
 pub(crate) use self::birth_retry::*;
 use self::observe::*;
@@ -116,86 +119,12 @@ pub(crate) const MAX_RETIRED_COOKIES: usize = 4_096;
 pub(crate) struct InstanceRouter {
     domain: NativeDomainId,
     limits: RouterLimits,
-    /// (full image, file slot) -> retained observations, oldest first.
-    observed: BTreeMap<(ImageKey, u32), VecDeque<Observed>>,
-    faulted: BTreeSet<(ImageKey, u32)>,
-    /// P2-1: a coverage-fault tombstone was evicted under capacity pressure.
-    /// The router can no longer name the discredited key, so every unknown
-    /// key (no retained observation) is refused with `CoverageFault` — fail
-    /// closed. Capture-sticky: set once, never cleared (a fault-era advance
-    /// clears observations, not the fault registry). Retained keys keep
-    /// continuity; only unknown keys pay the availability cost — until a
-    /// fault-era change clears all observations, after which every key is
-    /// unknown and every observation and route is refused until the router
-    /// is recreated. That total refusal is conservative and sound (the
-    /// forgotten tombstones could be any of the cleared keys), and it is
-    /// the documented price of bounding the fault registry.
-    faulted_overflowed: bool,
-    next_id: u64,
-    minted: usize,
-    ranges: usize,
-    /// Current scan pass's `INSTANCE_COUNT.storage_null` snapshot, set by
-    /// the capture loop once per pass. `None` until the first snapshot
-    /// (legacy backends never set it) keeps the legacy continuity rule.
-    storage_snapshot: Option<u64>,
-    /// B17 W1: identities newly qualified by a global-only continuation,
-    /// drained by the owning adapter for the
-    /// [`RELOAD_NOT_EXCLUDED_LABEL`] disclosure. Each entry is pushed once
-    /// per identity, so the queue shares the retained-history bound.
-    reload_not_excluded: Vec<ReloadNotExcluded>,
+    observations: observations::Observations,
+    standing: standing::RouterStanding,
     retries: birth_retry::BirthRetryState,
-    /// (image, file) keys whose latest scan proved the module unmapped.
-    /// The flag breaks continuity: the next observation for the key
-    /// mints instead of continuing, even over an unchanged mapping with
-    /// an unchanged local epoch. Any successful observation for the key
-    /// consumes the flag; retained observations stay, so late calls
-    /// stamped at the old epochs still join the old ID.
-    absent: BTreeSet<(ImageKey, u32)>,
-    /// Backstop for a proven absence that could not be recorded
-    /// because the flag table was full. Unreachable while flags record
-    /// only for observed keys: flagged keys stay a subset of the
-    /// observed keys under the same cap. If ever latched, the next
-    /// observation that would otherwise continue mints instead and
-    /// consumes the latch — a best-effort split that cannot target
-    /// the dropped key: it splits whichever key would continue next,
-    /// not the key whose flag was dropped. Same-epoch scans neither
-    /// mint nor consume (identical stamps cannot route calls apart).
-    /// Cleared by every era reset beside `absent`. Bounded: one bit,
-    /// no allocation past the cap.
-    absence_overflowed: bool,
-    authority_failed: bool,
-    image_failed: bool,
-    /// Original publication fence; checked advance or permanent refusal.
-    fence: u64,
-    fault: u64,
-    sticky: u64,
-    /// Last audited hook-program `recursion_misses` total. Any change the
-    /// capture loop has not covered with a fault raise latches `miss_latched`.
-    misses: u64,
-    /// A miss arrived without a fault raise: no joins and no observations
-    /// until the fault generation moves. Clearing alone would be unsound — a
-    /// skipped relevant bump leaves stale epochs under changed ranges, which
-    /// a fresh scan would accept as a new incarnation — so the latch holds
-    /// until a kernel fault raise re-coheres the era.
-    miss_latched: bool,
-    /// Exact current partitions lost at the actual observation eviction.
-    /// Nonempty entries contain unique minted IDs, so the lifetime bound is
-    /// MAX_INSTANCES even when an adapter has not drained them yet.
-    observation_losses: Vec<ObservationLoss>,
-    /// The next fault move was raised for a hook-program miss (set by
-    /// [`Self::note_hook_miss_era`], consumed by the next audit).
-    miss_era_pending: bool,
-    /// The newest observation of each key from before the last hook-miss
-    /// eras, for the first re-proof in a later era: a matching load and
-    /// local epoch reuse its instance instead of minting, so IDs stay
-    /// bounded by distinct loads, not by eras. Bounded by the same
-    /// observed-key and range ceilings as `observed`; any non-miss era,
-    /// coverage failure, proven absence or retirement drops it.
-    era_carry: BTreeMap<(ImageKey, u32), Observed>,
-    carry_ranges: usize,
     retiring: retirement::RetirementState,
     routing: route::RoutingState,
-    counters: RouterCounters,
+    counts: router_counts::RouterCounts,
     /// Test-only router visit meter: rows examined by
     /// router-map iterations (observed scans, retain sweeps,
     /// retirement clears) on any path. Atomic: the router is
@@ -210,20 +139,19 @@ impl fmt::Debug for InstanceRouter {
         formatter
             .debug_struct("InstanceRouter")
             .field("limits", &self.limits)
-            .field("observed_keys", &self.observed.len())
-            .field("faulted_keys", &self.faulted.len())
-            .field("faulted_overflowed", &self.faulted_overflowed)
+            .field("observed_keys", &self.observations.key_count())
+            .field("absent_keys", &self.observations.absence_count())
+            .field(
+                "absence_overflowed",
+                &self.observations.absence_overflowed(),
+            )
+            .field("minted", &self.observations.minted())
+            .field("ranges", &self.observations.ranges())
+            .field("standing", &self.standing)
             .field("retired_cookies", &self.retiring.named())
             .field("pending", &self.routing.waiting())
-            .field("sticky", &self.sticky)
-            .field("absent_keys", &self.absent.len())
-            .field("absence_overflowed", &self.absence_overflowed)
-            .field("misses", &self.misses)
-            .field("miss_latched", &self.miss_latched)
-            .field("minted", &self.minted)
-            .field("ranges", &self.ranges)
             .field("unknown", self.routing.unknown())
-            .field("counters", &self.counters)
+            .field("counters", &self.counts.totals())
             .finish_non_exhaustive()
     }
 }
@@ -233,31 +161,12 @@ impl InstanceRouter {
         Self {
             domain,
             limits,
-            observed: BTreeMap::new(),
-            faulted: BTreeSet::new(),
-            faulted_overflowed: false,
-            next_id: 1,
-            minted: 0,
-            ranges: 0,
-            storage_snapshot: None,
-            reload_not_excluded: Vec::new(),
+            observations: observations::Observations::new(limits),
+            standing: standing::RouterStanding::new(limits.faulted_keys),
             retries: birth_retry::BirthRetryState::new(),
-            absent: BTreeSet::new(),
-            absence_overflowed: false,
-            authority_failed: false,
-            image_failed: false,
-            fence: 0,
-            fault: 0,
-            sticky: 0,
-            misses: 0,
-            miss_latched: false,
-            observation_losses: Vec::new(),
-            miss_era_pending: false,
-            era_carry: BTreeMap::new(),
-            carry_ranges: 0,
             retiring: retirement::RetirementState::new(),
             routing: route::RoutingState::new(),
-            counters: RouterCounters::default(),
+            counts: router_counts::RouterCounts::default(),
             #[cfg(test)]
             test_router_visits: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -307,7 +216,7 @@ impl InstanceRouter {
     }
 
     pub(crate) fn instances_minted(&self) -> usize {
-        self.minted
+        self.observations.minted()
     }
 
     pub(crate) fn domain(&self) -> NativeDomainId {
@@ -317,11 +226,11 @@ impl InstanceRouter {
     /// The current publication fence for full-image sealing. Read before
     /// the scan starts; the consumer checks this exact original value again.
     pub(crate) fn fence(&self) -> u64 {
-        self.fence
+        self.standing.fence()
     }
 
     pub(crate) fn counters(&self) -> RouterCounters {
-        self.counters
+        self.counts.totals()
     }
 }
 

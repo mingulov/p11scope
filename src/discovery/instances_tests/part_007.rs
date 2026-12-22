@@ -243,7 +243,7 @@ mod births_tables_meter {
             } else {
                 let cookie = 1 + (seed >> 8) % 5;
                 let key = image(cookie, 1);
-                if !r.observed.contains_key(&(ImageKey::from(key), FILE)) {
+                if !r.observations.observed.contains_key(&(ImageKey::from(key), FILE)) {
                     observe_file(&mut r, key, FILE);
                 }
                 let spent = model.get(&cookie).copied().unwrap_or(0);
@@ -508,23 +508,23 @@ mod births_tables_meter {
             }),
             // The audit's four observation-dropping arms, one each.
             ("audit authority failure", |r| {
-                let _ = r.audit(u64::from(u32::MAX) + 1, 0, r.misses);
-                assert!(r.authority_failed);
+                let _ = r.audit(u64::from(u32::MAX) + 1, 0, r.standing.misses);
+                assert!(r.standing.authority_failed);
             }),
             ("audit fence overflow", |r| {
-                r.fence = u64::MAX;
-                let _ = r.audit(r.fault + 1, 0, r.misses);
-                assert!(r.authority_failed);
+                r.standing.fence = u64::MAX;
+                let _ = r.audit(r.standing.fault + 1, 0, r.standing.misses);
+                assert!(r.standing.authority_failed);
             }),
             ("audit fault era", |r| {
-                let eras = r.counters.eras;
-                let _ = r.audit(r.fault + 1, 0, r.misses);
-                assert!(!r.authority_failed && r.counters.eras == eras + 1);
+                let eras = r.counters().eras;
+                let _ = r.audit(r.standing.fault + 1, 0, r.standing.misses);
+                assert!(!r.standing.authority_failed && r.counters().eras == eras + 1);
             }),
             ("audit miss era", |r| {
-                let miss_eras = r.counters.miss_eras;
-                let _ = r.audit(r.fault, 0, r.misses + 1);
-                assert_eq!(r.counters.miss_eras, miss_eras + 1);
+                let miss_eras = r.counters().miss_eras;
+                let _ = r.audit(r.standing.fault, 0, r.standing.misses + 1);
+                assert_eq!(r.counters().miss_eras, miss_eras + 1);
             }),
         ];
         for (path, drop_observations) in paths {
@@ -573,7 +573,7 @@ mod births_tables_meter {
         let cursor = r.open_rearm(old).expect("observed image opens");
         let _ = r.retire_image(image(1, 2));
         assert!(
-            r.observed.contains_key(&(ImageKey::from(old), 0)),
+            r.observations.observed.contains_key(&(ImageKey::from(old), 0)),
             "the old rows linger"
         );
         r.reset_router_visits_for_test();

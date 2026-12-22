@@ -8,35 +8,39 @@ pub(super) fn stamp_file(facts: &CallFacts) -> Option<u32> {
     u32::from(facts.entry.file_slot_plus1).checked_sub(1)
 }
 
-/// Makes room for `key` in a bounded key set: evicts the smallest key first
-/// with a saturating counter. A key already present needs no room.
-pub(super) fn evict_for_insert<K: Ord + Clone>(
+/// Makes room for `key` in a bounded key set, smallest first. A key already
+/// present needs no room. Returns the greatest key evicted and how many went.
+pub(super) fn evict_for_insert<K: Ord>(
     set: &mut BTreeSet<K>,
     key: &K,
     limit: usize,
-    evictions: &mut u64,
-) -> Option<K> {
+) -> Option<(K, u64)> {
     let mut evicted = None;
+    let mut count = 0;
     while set.len() >= limit && !set.contains(key) {
         let Some(first) = set.pop_first() else {
             break;
         };
         // Pops run smallest-first, so the last pop is the greatest evicted.
-        evicted = Some(first);
-        *evictions = evictions.saturating_add(1);
+        count += 1;
+        evicted = Some((first, count));
     }
     evicted
 }
 
 impl InstanceRouter {
     pub(crate) fn ranges_retained(&self) -> usize {
-        self.ranges
+        self.observations.ranges()
     }
 
     /// Retained observed keys and the hook-miss carry (keys, ranges).
     #[cfg(test)]
     pub(crate) fn retained_keys_and_carry(&self) -> (usize, usize, usize) {
-        (self.observed.len(), self.era_carry.len(), self.carry_ranges)
+        (
+            self.observations.key_count(),
+            self.observations.carry_count(),
+            self.observations.carry_ranges(),
+        )
     }
 
     /// Current partition IDs only, for the owning adapter's exact prior-ID
@@ -50,9 +54,8 @@ impl InstanceRouter {
         if domain != self.domain {
             return Vec::new();
         }
-        self.observed
-            .get(&(image.into(), file))
-            .and_then(|list| list.back())
+        self.observations
+            .newest(&(image.into(), file))
             .map(|observation| {
                 #[cfg(test)]
                 self.meter_router_visits(observation.partitions.len());
@@ -84,14 +87,9 @@ impl InstanceRouter {
         if domain != self.domain
             || RetirementLedger::index(image.cookie).is_none()
             || file >= instance::FILE_SLOTS
-            || self.authority_failed
-            || self.image_failed
-            || self.sticky != 0
-            || self.miss_latched
+            || !self.standing.accepts_scan(fence, epochs.fault)
             || self.image_retired(image)
-            || self.faulted.contains(&(image, file))
-            || fence != self.fence
-            || epochs.fault != self.fault
+            || self.standing.is_discredited(&(image, file))
             || epochs.sticky != 0
             || epochs.record_flags != 0
             || [epochs.local, epochs.global, epochs.fault]
@@ -101,11 +99,7 @@ impl InstanceRouter {
         {
             return BirthPartitionStanding::Broken;
         }
-        let Some(current) = self
-            .observed
-            .get(&(image, file))
-            .and_then(|list| list.back())
-        else {
+        let Some(current) = self.observations.newest(&(image, file)) else {
             return BirthPartitionStanding::Broken;
         };
         if !current
@@ -157,9 +151,8 @@ impl InstanceRouter {
             return None;
         }
         let image = ImageKey::from(image);
-        self.observed
-            .get(&(image, file))
-            .and_then(|list| list.back())
+        self.observations
+            .newest(&(image, file))
             .map(|back| (back.continued_across_global, back.continued_across_miss))
     }
 
@@ -178,14 +171,9 @@ impl InstanceRouter {
         if domain != self.domain
             || RetirementLedger::index(image.cookie).is_none()
             || file >= instance::FILE_SLOTS
-            || self.authority_failed
-            || self.image_failed
-            || self.sticky != 0
-            || self.miss_latched
+            || !self.standing.accepts_scan(fence, epochs.fault)
             || self.image_retired(image)
-            || self.faulted.contains(&(image, file))
-            || fence != self.fence
-            || epochs.fault != self.fault
+            || self.standing.is_discredited(&(image, file))
             || epochs.sticky != 0
             || epochs.record_flags != 0
             || [epochs.local, epochs.global, epochs.fault]
@@ -195,9 +183,8 @@ impl InstanceRouter {
         {
             return false;
         }
-        self.observed
-            .get(&(image, file))
-            .and_then(|list| list.back())
+        self.observations
+            .newest(&(image, file))
             .is_some_and(|current| {
                 current.epochs
                     == EpochKey {
@@ -216,7 +203,7 @@ impl InstanceRouter {
     /// Drains the identities newly qualified since the last drain. Draining
     /// reports the qualification; it never clears the sticky entry taint.
     pub(crate) fn take_reload_not_excluded(&mut self) -> Vec<ReloadNotExcluded> {
-        std::mem::take(&mut self.reload_not_excluded)
+        self.observations.take_reload_not_excluded()
     }
 
     /// Records one stable observation and resolves pending calls that it
@@ -259,7 +246,7 @@ impl InstanceRouter {
     pub(crate) fn observe_work_bound(&self, proof: &ImageScanProof) -> usize {
         let key = (ImageKey::from(proof.image()), proof.file_slot());
         let fresh = proof.ranges().len();
-        let list = self.observed.get(&key);
+        let list = self.observations.of(&key);
         let entries = list.map_or(0, VecDeque::len);
         let widest = list
             .into_iter()
@@ -273,8 +260,8 @@ impl InstanceRouter {
             .and_then(VecDeque::back)
             .map_or(0, |observed| observed.ranges.len());
         let carried = self
-            .era_carry
-            .get(&key)
+            .observations
+            .carried(&key)
             .map_or(0, |observed| observed.ranges.len());
         let log = |n: usize| n.max(2).ilog2() as usize;
         let sort = |n: usize| n.saturating_mul(2 + log(n));
@@ -317,38 +304,18 @@ impl InstanceRouter {
         if RetirementLedger::index(key.cookie).is_some() && file < instance::FILE_SLOTS {
             // A proven absence ends the carried load too: a later re-proof
             // mints, as it would within one era.
-            self.drop_carry(&(key, file));
+            self.observations.take_carried(&(key, file));
         }
         if RetirementLedger::index(key.cookie).is_none()
             || file >= instance::FILE_SLOTS
             || self.image_retired(key)
-            || self.faulted.contains(&(key, file))
-            || !self.observed.contains_key(&(key, file))
+            || self.standing.is_discredited(&(key, file))
         {
             return;
         }
-        if self.absent.contains(&(key, file)) {
-            return;
+        if !self.observations.proved_absent((key, file)) {
+            self.counts.absence_dropped();
         }
-        if self.absent.len() < self.limits.observed_keys {
-            self.absent.insert((key, file));
-        } else {
-            self.absence_overflowed = true;
-            self.counters.absence_overflows = self.counters.absence_overflows.saturating_add(1);
-        }
-        self.debug_check_absent_subset();
-    }
-
-    /// Debug-only subset check: every flagged key holds a retained
-    /// observation. Both sets share the `observed_keys` cap, so the
-    /// flag table cannot overflow while this holds.
-    pub(super) fn debug_check_absent_subset(&self) {
-        debug_assert!(
-            self.absent
-                .iter()
-                .all(|key| self.observed.contains_key(key)),
-            "absence flags stay a subset of observed keys"
-        );
     }
 
     /// Records the scan pass's `INSTANCE_COUNT.storage_null` counter. The
@@ -357,7 +324,7 @@ impl InstanceRouter {
     /// closed on a possibly unattributed mapping change). `None` keeps
     /// the legacy rule for backends that cannot read the counter.
     pub(crate) fn note_storage_null(&mut self, snapshot: Option<u64>) {
-        self.storage_snapshot = snapshot;
+        self.observations.scan_pass_read_storage(snapshot);
     }
 
     fn observe_reading(
@@ -369,12 +336,9 @@ impl InstanceRouter {
         if RetirementLedger::index(image.cookie).is_none() || file >= instance::FILE_SLOTS {
             return (ObserveOutcome::InvalidImage, Vec::new());
         }
-        if self.authority_failed
-            || self.image_failed
-            || self.sticky != 0
-            || observation.fence != self.fence
-            || observation.reading.fault != self.fault
-            || self.miss_latched
+        if !self
+            .standing
+            .accepts_scan(observation.fence, observation.reading.fault)
         {
             return (ObserveOutcome::StaleEra, Vec::new());
         }
@@ -393,25 +357,26 @@ impl InstanceRouter {
             return (ObserveOutcome::StaleEra, Vec::new());
         }
         if observation.reading.sticky != 0 {
-            let resolved = self.audit(self.fault, observation.reading.sticky, self.misses);
+            let audited = self.standing.audit_sticky(observation.reading.sticky);
+            let resolved = self.apply_audit(audited);
             return (ObserveOutcome::StaleEra, resolved);
         }
-        self.counters.observations += 1;
-        let storage_snapshot = self.storage_snapshot;
+        self.counts.observation();
+        let storage_snapshot = self.observations.storage_snapshot();
         let epochs = EpochKey::of(&observation.reading);
         let key = (image, file);
-        if self.faulted.contains(&key) {
+        if self.standing.is_discredited(&key) {
             return (ObserveOutcome::CoverageFault, Vec::new());
         }
-        if self.faulted_overflowed && !self.observed.contains_key(&key) {
+        if self.standing.forgot_a_discredited_key() && !self.observations.holds(&key) {
             // P2-1: a tombstone was evicted, so this unknown key may be a
             // discredited one: refuse, never accept as a new incarnation.
             // Keys with a retained observation keep continuity below.
             return (ObserveOutcome::CoverageFault, Vec::new());
         }
         let existing = self
-            .observed
-            .get(&key)
+            .observations
+            .of(&key)
             .and_then(|list| list.iter().find(|o| o.epochs == epochs))
             .map(|o| o.ranges.clone());
         let outcome = match existing {
@@ -423,28 +388,14 @@ impl InstanceRouter {
                     .iter()
                     .any(|range| ranges.binary_search(range).is_err());
                 if appeared {
-                    self.counters.coverage_faults += 1;
-                    let evictions = self.counters.faulted_evictions;
-                    let _ = evict_for_insert(
-                        &mut self.faulted,
-                        &key,
-                        self.limits.faulted_keys,
-                        &mut self.counters.faulted_evictions,
-                    );
-                    if self.counters.faulted_evictions != evictions {
-                        // P2-1: capacity pressure evicted a discredited key
-                        // the router can no longer name: latch refusal for
-                        // every unknown key (fail closed; retained keys
-                        // keep continuity). Capture-sticky, like the faults.
-                        self.faulted_overflowed = true;
-                    }
-                    self.faulted.insert(key);
-                    self.absent.remove(&key);
+                    // Capacity pressure may evict a discredited key the
+                    // router can then no longer name: the standing refuses
+                    // every unknown key from there on (fail closed;
+                    // retained keys keep continuity).
+                    let evicted = self.standing.discredit(key);
+                    self.counts.coverage_fault(evicted);
                     self.retries.disarm(&key);
-                    if let Some(list) = self.observed.remove(&key) {
-                        self.ranges -= list.iter().map(|o| o.ranges.len()).sum::<usize>();
-                    }
-                    self.debug_check_absent_subset();
+                    self.observations.drop_key(&key);
                     let resolved = self.fail_pending(
                         |call| {
                             ImageKey::from(call.facts.image) == image
@@ -458,16 +409,9 @@ impl InstanceRouter {
                 // window without minting: at identical stamps a mint could
                 // not route calls apart (the router joins the first match),
                 // so continuing is the only useful behavior.
-                self.absent.remove(&key);
-                // The scan re-observed these epochs now: refresh the
-                // entry's storage reference, so only a LATER counter
-                // move breaks continuity.
-                if let Some(list) = self.observed.get_mut(&key)
-                    && let Some(found) = list.iter_mut().find(|o| o.epochs == epochs)
-                {
-                    found.storage_seen = storage_snapshot;
-                }
-                self.counters.continued += 1;
+                self.observations.end_absence(&key);
+                self.observations.seen_again(&key, epochs);
+                self.counts.continued();
                 self.continued_outcome(key)
             }
             None => {
@@ -475,16 +419,12 @@ impl InstanceRouter {
                 // consumes its carried observation whether or not it
                 // matches. Carried entries count against the same private
                 // range limit as live ones and give way first.
-                let carried = if self.observed.contains_key(&key) {
+                let carried = if self.observations.holds(&key) {
                     None
                 } else {
-                    self.drop_carry(&key)
+                    self.observations.take_carried(&key)
                 };
-                while self.ranges + self.carry_ranges + observation.ranges.len()
-                    > self.limits.ranges
-                    && self.evict_one_carry()
-                {}
-                if self.ranges + observation.ranges.len() > self.limits.ranges {
+                if !self.observations.fits(observation.ranges.len()) {
                     let resolved = self.fail_pending(
                         |call| {
                             ImageKey::from(call.facts.image) == image
@@ -508,7 +448,7 @@ impl InstanceRouter {
                 // unchanged epochs. The merged comparison below folds
                 // split/merge artifacts; a real remap, unmap, permission
                 // change, exec or new incarnation still mints.
-                let broken = self.absent.remove(&key);
+                let broken = self.observations.end_absence(&key);
                 // A load whose ranges and local epoch match the carried
                 // observation reuses its instance (and registry row), so a
                 // miss storm never uses up the instance ceiling. A
@@ -523,48 +463,33 @@ impl InstanceRouter {
                         && previous.epochs.local == epochs.local
                         && same_mapping(&previous.ranges, &observation.ranges)
                 }) {
-                    self.counters.continued += 1;
-                    self.counters.continued_across_miss_era =
-                        self.counters.continued_across_miss_era.saturating_add(1);
+                    self.counts.continued_across_miss_era();
                     if !previous.continued_across_miss {
-                        let ids: Vec<InstanceId> = previous
-                            .partitions
-                            .iter()
-                            .filter_map(|(_, id)| *id)
-                            .collect();
-                        if !ids.is_empty() {
-                            self.reload_not_excluded.push(ReloadNotExcluded {
-                                image: ImageIdentity {
-                                    task_cookie: image.cookie,
-                                    exec_id: image.exec,
-                                },
-                                file_slot: file,
-                                ids,
-                            });
-                        }
+                        self.observations.reload_possible(key, &previous.partitions);
                     }
                     self.make_room_for(key);
-                    self.ranges += observation.ranges.len();
                     // A reuse that also crosses a global-epoch move carries
                     // the global taint, as a global-only continuation does.
                     let across_global =
                         previous.continued_across_global || previous.epochs.global != epochs.global;
-                    self.observed.entry(key).or_default().push_back(Observed {
-                        epochs,
-                        ranges: observation.ranges,
-                        partitions: previous.partitions,
-                        storage_seen: storage_snapshot,
-                        continued_across_global: across_global,
-                        continued_across_miss: true,
-                    });
+                    self.observations.record(
+                        key,
+                        Observed {
+                            epochs,
+                            ranges: observation.ranges,
+                            partitions: previous.partitions,
+                            storage_seen: storage_snapshot,
+                            continued_across_global: across_global,
+                            continued_across_miss: true,
+                        },
+                    );
                     let resolved = self.resolve_pending(image, file);
                     let outcome = self.continued_outcome((image, file));
                     return (outcome, resolved);
                 }
                 let mut continued = self
-                    .observed
-                    .get(&key)
-                    .and_then(|list| list.back())
+                    .observations
+                    .newest(&key)
                     .filter(|current| {
                         // The triple is new against every retained entry
                         // while local matches the back and fault matches
@@ -583,77 +508,54 @@ impl InstanceRouter {
                             current.continued_across_miss,
                         )
                     });
-                if continued.is_some() && self.absence_overflowed {
+                if continued.is_some() && self.observations.take_dropped_absence() {
                     // The flag table dropped a proven absence earlier, so
                     // some key's break is missing: split (mint) instead of
                     // joining, and consume the latch so one dropped flag
                     // costs at most one spurious split. Observations that
                     // mint for their own reasons leave the latch set.
-                    self.absence_overflowed = false;
                     continued = None;
                 }
                 if let Some((partitions, back_tainted, back_miss)) = continued {
-                    self.counters.continued += 1;
-                    self.counters.continued_across_global =
-                        self.counters.continued_across_global.saturating_add(1);
+                    self.counts.continued_across_global();
                     if !back_tainted {
                         // First tainted continuation of this identity: queue
                         // it once for the disclosure drain. Later
                         // continuations inherit the taint without re-queueing.
-                        let ids: Vec<InstanceId> =
-                            partitions.iter().filter_map(|(_, id)| *id).collect();
-                        if !ids.is_empty() {
-                            self.reload_not_excluded.push(ReloadNotExcluded {
-                                image: ImageIdentity {
-                                    task_cookie: image.cookie,
-                                    exec_id: image.exec,
-                                },
-                                file_slot: file,
-                                ids,
-                            });
-                        }
+                        self.observations.reload_possible(key, &partitions);
                     }
-                    self.ranges += observation.ranges.len();
-                    let list = self.observed.entry(key).or_default();
-                    list.push_back(Observed {
-                        epochs,
-                        ranges: observation.ranges,
-                        partitions,
-                        storage_seen: storage_snapshot,
-                        continued_across_global: true,
-                        continued_across_miss: back_miss,
-                    });
-                    while list.len() > KEYS_PER_PROCESS_FILE {
-                        if let Some(old) = list.pop_front() {
-                            self.ranges -= old.ranges.len();
-                        }
-                    }
+                    self.observations.record(
+                        key,
+                        Observed {
+                            epochs,
+                            ranges: observation.ranges,
+                            partitions,
+                            storage_seen: storage_snapshot,
+                            continued_across_global: true,
+                            continued_across_miss: back_miss,
+                        },
+                    );
                     self.continued_outcome(key)
                 } else {
                     let partitions = observation
                         .ranges
                         .iter()
                         .filter(|range| range.file_offset == 0)
-                        .map(|range| (Base(range.start), self.mint()))
+                        .map(|range| (Base(range.start), self.observations.mint()))
                         .collect();
-                    self.ranges += observation.ranges.len();
                     self.make_room_for(key);
-                    self.debug_check_absent_subset();
-                    let list = self.observed.entry(key).or_default();
-                    list.push_back(Observed {
-                        epochs,
-                        ranges: observation.ranges,
-                        partitions,
-                        storage_seen: storage_snapshot,
-                        continued_across_global: false,
-                        continued_across_miss: false,
-                    });
-                    while list.len() > KEYS_PER_PROCESS_FILE {
-                        if let Some(old) = list.pop_front() {
-                            self.ranges -= old.ranges.len();
-                        }
-                    }
-                    let first_sighting = list.len() == 1;
+                    let retained = self.observations.record(
+                        key,
+                        Observed {
+                            epochs,
+                            ranges: observation.ranges,
+                            partitions,
+                            storage_seen: storage_snapshot,
+                            continued_across_global: false,
+                            continued_across_miss: false,
+                        },
+                    );
+                    let first_sighting = retained == 1;
                     if first_sighting {
                         self.leave_sighted_retry_to_open_walk(key);
                     }
@@ -670,19 +572,8 @@ impl InstanceRouter {
     /// the key holds any observation. Test seam for the Q1(b) reference.
     #[cfg(test)]
     pub(crate) fn storage_seen_for(&self, image: ImageIdentity, file: u32) -> Option<u64> {
-        self.observed
-            .get(&(ImageKey::from(image), file))
-            .and_then(|list| list.back())
+        self.observations
+            .newest(&(ImageKey::from(image), file))
             .and_then(|back| back.storage_seen)
-    }
-
-    pub(super) fn mint(&mut self) -> Option<InstanceId> {
-        if self.minted >= self.limits.instances || self.next_id == 0 {
-            return None;
-        }
-        let id = InstanceId(self.next_id);
-        self.next_id = self.next_id.checked_add(1)?;
-        self.minted += 1;
-        Some(id)
     }
 }

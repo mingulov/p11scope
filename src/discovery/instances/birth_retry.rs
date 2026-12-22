@@ -242,7 +242,7 @@ impl InstanceRouter {
     /// and past the union cap (both fail closed to the old
     /// behavior: no quantum, no poison).
     pub(crate) fn mark_admitted(&mut self, image: ImageIdentity, file: u32) {
-        self.counters.marks_attempted = self.counters.marks_attempted.saturating_add(1);
+        self.counts.mark_attempted();
         let key = (ImageKey::from(image), file);
         // The retry stays armed across admission: the offer consumes
         // it (see `note_birth_offer`), so a call-less admission
@@ -251,12 +251,12 @@ impl InstanceRouter {
         if self.retries.admitted_minted.contains(&key)
             || self.retries.admitted_pending.contains(&key)
         {
-            self.counters.marks_refused_dup = self.counters.marks_refused_dup.saturating_add(1);
+            self.counts.mark_refused_duplicate();
             return;
         }
         let marked = self.retries.admitted_pending.len() + self.retries.admitted_minted.len();
         if marked >= self.limits.observed_keys {
-            self.counters.marks_refused_cap = self.counters.marks_refused_cap.saturating_add(1);
+            self.counts.mark_refused_at_cap();
             return;
         }
         self.retries.admitted_pending.insert(key);
@@ -265,8 +265,7 @@ impl InstanceRouter {
     /// Count coordinator admissions that found no binding for their
     /// image (diagnostic-only funnel beside the mark counts).
     pub(crate) fn note_admission_binding_misses(&mut self, misses: u64) {
-        self.counters.admission_binding_miss =
-            self.counters.admission_binding_miss.saturating_add(misses);
+        self.counts.admissions_without_binding(misses);
     }
 
     /// Whether this key's continued observation still carries a birth:
@@ -276,7 +275,7 @@ impl InstanceRouter {
     #[cfg(test)]
     pub(crate) fn birth_retry_armed(&self, image: ImageIdentity, file: u32) -> bool {
         let key = (ImageKey::from(image), file);
-        self.retries.birth_retry.contains_key(&key) && self.observed.contains_key(&key)
+        self.retries.birth_retry.contains_key(&key) && self.observations.holds(&key)
     }
 
     /// Whether this key's `New` or `AdmittedFirst` sighting may
@@ -288,7 +287,7 @@ impl InstanceRouter {
     #[cfg(test)]
     pub(crate) fn birth_sighting_may_offer(&self, image: ImageIdentity, file: u32) -> bool {
         let key = (ImageKey::from(image), file);
-        self.observed.contains_key(&key)
+        self.observations.holds(&key)
             && self
                 .retries
                 .birth_retry
@@ -307,7 +306,7 @@ impl InstanceRouter {
         quantum: crate::semantics_objects::journal::joint_driver::RawQuantumIdentity,
     ) -> bool {
         let key = (ImageKey::from(image), file);
-        if !self.observed.contains_key(&key) {
+        if !self.observations.holds(&key) {
             return false;
         }
         if !self.retries.birth_retry.contains_key(&key) {
@@ -369,7 +368,7 @@ impl InstanceRouter {
         // replaces it, even before the walk gets there.
         let walk = self.retries.rearm_opened.get(&key.0).copied();
         let pending_restart = walk.is_some_and(|walk| {
-            (walk.next..=walk.last).contains(&key.1) && self.observed.contains_key(&key)
+            (walk.next..=walk.last).contains(&key.1) && self.observations.holds(&key)
         });
         if self.retries.birth_retry.get(&key).is_some_and(|retry| {
             retry.first_call.is_none()
@@ -406,9 +405,8 @@ impl InstanceRouter {
     /// metadata of its newest observation, a probe): what a birth
     /// re-offer for it walks. Zero for an unobserved key.
     pub(crate) fn reoffer_partitions(&self, image: ImageIdentity, file: u32) -> usize {
-        self.observed
-            .get(&(ImageKey::from(image), file))
-            .and_then(|list| list.back())
+        self.observations
+            .newest(&(ImageKey::from(image), file))
             .map_or(0, |observation| observation.partitions.len())
     }
 
@@ -421,13 +419,13 @@ impl InstanceRouter {
         if self.image_retired(key) {
             return None;
         }
-        let ((_, last), _) = self
-            .observed
-            .range((key, u32::MIN)..=(key, u32::MAX))
+        let last = self
+            .observations
+            .files_between(key, u32::MIN, u32::MAX)
             .next_back()?;
         let cursor = RearmCursor {
             next: u32::MIN,
-            last: *last,
+            last,
             opened: self.retries.retry_arms,
         };
         self.retries.rearm_opened.insert(key, cursor);
@@ -457,10 +455,9 @@ impl InstanceRouter {
             };
         }
         let files: Vec<u32> = self
-            .observed
-            .range((key, cursor.next)..=(key, cursor.last))
+            .observations
+            .files_between(key, cursor.next, cursor.last)
             .take(limit.saturating_add(1))
-            .map(|((_, file), _)| *file)
             .collect();
         #[cfg(test)]
         self.meter_router_visits(files.len());
@@ -541,8 +538,7 @@ impl InstanceRouter {
             );
         } else {
             // Fail closed, counted: the Births tail discloses it.
-            self.counters.retry_unarmed_at_cap =
-                self.counters.retry_unarmed_at_cap.saturating_add(1);
+            self.counts.retry_unarmed_at_cap();
             self.retries.retry_unarmed_undisclosed =
                 self.retries.retry_unarmed_undisclosed.saturating_add(1);
         }
@@ -613,7 +609,7 @@ impl InstanceRouter {
             };
             self.retries.retry_sweep_budget -= 1;
             self.retries.retry_sweep_cursor = Some(next);
-            if !self.observed.contains_key(&next) {
+            if !self.observations.holds(&next) {
                 self.retries.birth_retry.remove(&next);
                 return;
             }
@@ -722,8 +718,8 @@ impl InstanceRouter {
         if RetirementLedger::index(key.0.cookie).is_none()
             || file >= instance::FILE_SLOTS
             || self.image_retired(key.0)
-            || self.faulted.contains(&key)
-            || !self.observed.contains_key(&key)
+            || self.standing.is_discredited(&key)
+            || !self.observations.holds(&key)
         {
             return false;
         }
@@ -745,33 +741,15 @@ impl InstanceRouter {
             .birth_reoffers
             .insert(key, ReofferSpend { due });
         self.retries.reoffer_expiry.insert((due, key.0, key.1), ());
-        let evicted = self
-            .observed
-            .remove(&key)
-            .expect("observed presence checked");
+        let _partitions = self.observations.evict(&key);
         #[cfg(test)]
-        self.meter_router_visits(evicted.back().map_or(0, |o| o.partitions.len()));
-        let ids: Vec<_> = evicted
-            .back()
-            .into_iter()
-            .flat_map(|o| o.partitions.iter().filter_map(|(_, id)| *id))
-            .collect();
-        if !ids.is_empty() {
-            self.observation_losses.push(ObservationLoss {
-                image,
-                file_slot: file,
-                ids,
-            });
-        }
-        self.ranges -= evicted.iter().map(|o| o.ranges.len()).sum::<usize>();
-        self.absent.remove(&key);
+        self.meter_router_visits(_partitions);
         self.retries.birth_retry.remove(&key);
-        self.drop_carry(&key);
+        self.observations.take_carried(&key);
         self.retries.admitted_minted.remove(&key);
         self.retries.admitted_pending.remove(&key);
         self.retries.birth_reoffer_cooldown.insert(key);
-        self.counters.observed_evictions = self.counters.observed_evictions.saturating_add(1);
-        self.debug_check_absent_subset();
+        self.counts.observed_evicted(1);
         true
     }
 
@@ -791,7 +769,7 @@ impl InstanceRouter {
     /// the key unminted so the next admission re-marks it.
     pub(super) fn continued_outcome(&mut self, key: (ImageKey, u32)) -> ObserveOutcome {
         if self.retries.admitted_pending.remove(&key) {
-            self.counters.admitted_first = self.counters.admitted_first.saturating_add(1);
+            self.counts.admitted_first();
             ObserveOutcome::AdmittedFirst
         } else {
             ObserveOutcome::Continued
@@ -803,7 +781,7 @@ impl InstanceRouter {
     /// Counts only.
     pub(crate) fn admitted_mint_counts(&self) -> (u64, usize) {
         (
-            self.counters.admitted_first,
+            self.counts.totals().admitted_first,
             self.retries.admitted_minted.len(),
         )
     }
@@ -812,11 +790,12 @@ impl InstanceRouter {
     /// mark attempts, duplicate refusals, cap refusals, and binding
     /// misses. Counts only.
     pub(crate) fn admitted_mark_funnel_counts(&self) -> (u64, u64, u64, u64) {
+        let counts = self.counts.totals();
         (
-            self.counters.marks_attempted,
-            self.counters.marks_refused_dup,
-            self.counters.marks_refused_cap,
-            self.counters.admission_binding_miss,
+            counts.marks_attempted,
+            counts.marks_refused_dup,
+            counts.marks_refused_cap,
+            counts.admission_binding_miss,
         )
     }
 }

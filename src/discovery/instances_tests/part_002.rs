@@ -491,7 +491,7 @@
         r.observe(seal(domain(), identity, 1, 0, 0));
         joined(r.route(facts(1, domain(), identity, 1, 0)));
         let cached_zero = seal(domain(), identity, 1, 1, 0);
-        r.fence = u64::MAX;
+        r.standing.fence = u64::MAX;
         r.audit(1, 0, 0);
         assert_eq!(
             r.fence(),

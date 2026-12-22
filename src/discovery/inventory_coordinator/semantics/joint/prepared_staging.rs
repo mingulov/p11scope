@@ -423,7 +423,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         if pre_grant
             && journal_linked
             && let Some((caller, input)) =
-                batch.stage_peek(|caller| self.adapter.leader_exit_pending(caller))
+                batch.stage_peek(|caller, at| self.leader_exit.withholds(&self.adapter, caller, at))
             && let Err(refusal) = self.joint_capture.adapter().probe_admitted_key(input)
         {
             disclose_s1_birth_refusal(
@@ -432,9 +432,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 BirthRefusal::Claim(Some(refusal)).reason(),
             );
         }
-        batch.stage_next(&mut self.registry, &mut state.seal_admission, |caller| {
-            self.adapter.leader_exit_pending(caller)
-        })
+        batch.stage_next(
+            &mut self.registry,
+            &mut state.seal_admission,
+            |caller, at| self.leader_exit.withholds(&self.adapter, caller, at),
+        )
     }
 
     /// Preserve the actual negative subject before moving the original
@@ -533,11 +535,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         {
             input.retain_as_plain_s1(PlainS1Cause::Unretained);
         }
-        Ok(
-            batch.stage_next(&mut self.registry, &mut state.seal_admission, |caller| {
-                self.adapter.leader_exit_pending(caller)
-            }),
-        )
+        Ok(batch.stage_next(
+            &mut self.registry,
+            &mut state.seal_admission,
+            |caller, at| self.leader_exit.withholds(&self.adapter, caller, at),
+        ))
     }
 
     pub(crate) fn finish_prepared_semantic_batch(&mut self, lane: &AttestedSemanticLane) -> bool {
@@ -569,8 +571,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .semantic_finalizer
             .as_mut()
             .expect("matching finalizer namespace retained");
-        while prepared.stage_next(&mut self.registry, &mut state.seal_admission, |caller| {
-            self.adapter.leader_exit_pending(caller)
-        }) {}
+        while prepared.stage_next(
+            &mut self.registry,
+            &mut state.seal_admission,
+            |caller, at| self.leader_exit.withholds(&self.adapter, caller, at),
+        ) {}
     }
 }

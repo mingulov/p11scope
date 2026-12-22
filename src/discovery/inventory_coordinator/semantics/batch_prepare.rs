@@ -611,7 +611,19 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 let Some(binding) = self
                     .semantic_bindings
                     .find_by_image(coverage.domain(), coverage.image())
-                    .filter(|binding| !self.adapter.leader_exit_pending(binding.caller()))
+                    .filter(|binding| {
+                        let caller = binding.caller();
+                        // The calls it made before its exit need it too.
+                        !self.adapter.leader_exit_pending(caller)
+                            || calls.iter().any(|call: &CallEvidence| {
+                                call.image() == coverage.image()
+                                    && !self.leader_exit.withholds(
+                                        &self.adapter,
+                                        caller,
+                                        call.call_ns(),
+                                    )
+                            })
+                    })
                 else {
                     continue;
                 };
@@ -690,7 +702,10 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                     }
                     Some(binding) => {
                         let caller = binding.caller();
-                        if self.adapter.leader_exit_pending(caller) {
+                        if self
+                            .leader_exit
+                            .withholds(&self.adapter, caller, evidence.call_ns())
+                        {
                             (Some(caller), Err(ConversionRefusal::Custody))
                         } else {
                             let coverage = coverages.iter().find(|coverage| {

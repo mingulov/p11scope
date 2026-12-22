@@ -247,14 +247,17 @@ impl PreparedSemanticBatch {
     /// stages its single refusal, never a disclosure pair.
     pub(in crate::discovery::engine::inventory_coordinator::semantics) fn stage_peek(
         &self,
-        pending_exit: impl Fn(CallerId) -> bool,
+        pending_exit: impl Fn(CallerId, u64) -> bool,
     ) -> Option<(Option<CallerId>, &AdmittedInstanceCall)> {
         if self.claim_cursor != self.entries.len() || self.stage_cursor >= self.claim_cursor {
             return None;
         }
         let entry = self.entries.get(self.stage_cursor)?;
         let input = entry.input.as_ref()?.as_ref().ok()?;
-        if entry.caller.is_some_and(pending_exit) {
+        if entry
+            .caller
+            .is_some_and(|caller| pending_exit(caller, input.s1_facts().ts_ns))
+        {
             return None;
         }
         Some((entry.caller, input))
@@ -405,7 +408,7 @@ impl PreparedSemanticBatch {
         &mut self,
         registry: &mut CallerRegistry,
         seal_admission: &mut Option<AdmittedInstanceCall>,
-        pending_exit: impl Fn(CallerId) -> bool,
+        pending_exit: impl Fn(CallerId, u64) -> bool,
     ) -> bool {
         if self.claim_cursor != self.entries.len() || self.stage_cursor >= self.claim_cursor {
             return false;
@@ -417,11 +420,16 @@ impl PreparedSemanticBatch {
             .input
             .take()
             .expect("only the original staging cursor moves an input");
-        let input = if input.is_ok() && entry.caller.is_some_and(pending_exit) {
-            Err(ConversionRefusal::Custody)
-        } else {
-            input
-        };
+        let input = input.and_then(|input| {
+            let withheld = entry
+                .caller
+                .is_some_and(|caller| pending_exit(caller, input.s1_facts().ts_ns));
+            if withheld {
+                Err(ConversionRefusal::Custody)
+            } else {
+                Ok(input)
+            }
+        });
         match input {
             Ok(input) => {
                 if seal_admission.is_none() {

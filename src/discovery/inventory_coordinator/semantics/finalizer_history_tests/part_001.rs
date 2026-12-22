@@ -332,20 +332,29 @@ fn router_ids(domain: NativeDomainId, count: usize) -> Vec<InstanceId> {
 
 #[test]
 fn receiptless_joined_call_admits_as_history() {
-    receiptless_joined_case(false, false);
+    receiptless_joined_case(None, false);
 }
 
 #[test]
 fn pending_leader_exit_refuses_receiptless_semantic_history() {
-    receiptless_joined_case(true, false);
+    receiptless_joined_case(Some(100), false);
 }
 
 #[test]
 fn pending_leader_exit_refuses_already_prepared_admission() {
-    receiptless_joined_case(true, true);
+    receiptless_joined_case(Some(100), true);
 }
 
-fn receiptless_joined_case(pending_exit: bool, already_prepared: bool) {
+/// The exit is noticed between preparing and staging, but it came after the
+/// call: the call is still its caller's.
+#[test]
+fn pending_leader_exit_keeps_the_calls_made_before_it() {
+    receiptless_joined_case(Some(120), false);
+    receiptless_joined_case(Some(120), true);
+}
+
+/// The call returned at 110; its caller's leader exits at `exit_ns`.
+fn receiptless_joined_case(exit_ns: Option<u64>, already_prepared: bool) {
     let pid = std::process::id();
     let mut coordinator = InventoryCoordinator::new(
         Scope::Pid(pid),
@@ -478,8 +487,8 @@ fn receiptless_joined_case(pending_exit: bool, already_prepared: bool) {
             .prepare_staged_semantic_batch(&mut lane, None)
             .unwrap();
     }
-    if pending_exit {
-        coordinator.adapter.mark_leader_exit_pending(caller, true);
+    if let Some(exit_ns) = exit_ns {
+        coordinator.defer_leader_exit(caller, pid, exit_ns, detailed);
     }
     if already_prepared {
         coordinator.dispose_prepared_claims_s1();
@@ -489,7 +498,7 @@ fn receiptless_joined_case(pending_exit: bool, already_prepared: bool) {
     coordinator
         .commit_batch_with_semantics(false, Some(&mut lane))
         .unwrap();
-    if pending_exit {
+    if exit_ns.is_some_and(|exit| exit <= 110) {
         let refused: u64 = coordinator
             .registry()
             .gaps()

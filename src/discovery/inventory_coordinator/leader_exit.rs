@@ -107,6 +107,22 @@ impl<Pin> LeaderExits<Pin> {
         self.pending_leader_exits.keys().copied()
     }
 
+    /// Whether an exit still to be settled takes the caller's authority over
+    /// a call made at `call_ns`. A call from before the exit stays the
+    /// caller's: while the leader lived, no other process could hold its pid.
+    pub(super) fn withholds<Source: ProcessSource<Pin = Pin>>(
+        &self,
+        adapter: &CallerAdapter<Source>,
+        caller: CallerId,
+        call_ns: u64,
+    ) -> bool {
+        adapter.leader_exit_pending(caller)
+            && self
+                .pending_leader_exits
+                .get(&caller)
+                .is_none_or(|exit| call_ns >= exit.hook_ns)
+    }
+
     /// The caller retired: its leader exit has nothing left to settle.
     pub(crate) fn caller_retired(&mut self, caller: CallerId) {
         self.pending_leader_exits.remove(&caller);

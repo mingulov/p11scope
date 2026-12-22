@@ -61,6 +61,11 @@ impl CallEvidence {
         }
     }
 
+    /// When the call returned, on the kernel's clock.
+    pub(crate) fn call_ns(&self) -> u64 {
+        self.event.ts_ns
+    }
+
     /// Binding lookup and position ordering read these; conversion still
     /// consumes the whole owned evidence.
     pub(crate) fn domain(&self) -> NativeDomainId {

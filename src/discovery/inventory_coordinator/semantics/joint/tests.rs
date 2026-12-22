@@ -262,16 +262,16 @@ fn stage_peek_skips_custody_refused_input() {
     );
     batch.dispose_claims_s1();
     assert!(
-        batch.stage_peek(|_| false).is_some(),
+        batch.stage_peek(|_, _| false).is_some(),
         "no pending exit: the peek stages the admission"
     );
     assert!(
-        batch.stage_peek(|_| true).is_none(),
+        batch.stage_peek(|_, _| true).is_none(),
         "a pending exit hides the input from the peek, so no D1 gap can stage"
     );
     let mut registry = empty_registry();
     let mut seal_admission = None;
-    assert!(batch.stage_next(&mut registry, &mut seal_admission, |_| true));
+    assert!(batch.stage_next(&mut registry, &mut seal_admission, |_, _| true));
     assert!(seal_admission.is_none(), "a refusal seals no admission");
     registry.publish();
     let gaps: Vec<(String, String)> = registry
@@ -326,9 +326,9 @@ fn stage_next_sheds_only_genuine_refusals() {
         let mut registry = empty_registry();
         let mut seal_admission = None;
         for _ in entries {
-            assert!(batch.stage_next(&mut registry, &mut seal_admission, |_| false));
+            assert!(batch.stage_next(&mut registry, &mut seal_admission, |_, _| false));
         }
-        assert!(!batch.stage_next(&mut registry, &mut seal_admission, |_| false));
+        assert!(!batch.stage_next(&mut registry, &mut seal_admission, |_, _| false));
         assert!(seal_admission.is_none(), "refusals seal no admission");
         let gaps = registry
             .staged_gaps_for_test()

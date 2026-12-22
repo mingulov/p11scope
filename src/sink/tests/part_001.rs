@@ -1,46 +1,4 @@
 
-/// Stall bound for the draining-reader tests. The writer must block
-/// until the reader drains, so `stall_ms` measures scheduling
-/// jitter, not loss: exact-0 fails under load (28 ms max across the
-/// feature-combo matrix, 2 ms in a full default run, 1 flake in 55
-/// isolated runs). 100 ms is ~3.5x the max observed yet 50x under
-/// the tests' own 5 s reader timeout.
-const DRAINING_READER_MAX_STALL_MS: u64 = 100;
-
-/// Lossless delivery to a draining reader: every byte arrives, no
-/// timeout, no drop, and the poll wait stays within scheduling
-/// jitter (see [`DRAINING_READER_MAX_STALL_MS`]).
-fn assert_lossless_drain(drops: SinkDrops) {
-    assert_eq!(drops.timeouts, 0, "draining reader timed out: {drops:?}");
-    assert_eq!(drops.dropped_bytes, 0, "draining reader dropped: {drops:?}");
-    assert!(
-        drops.stall_ms <= DRAINING_READER_MAX_STALL_MS,
-        "draining stall {} ms exceeds {DRAINING_READER_MAX_STALL_MS} ms: {drops:?}",
-        drops.stall_ms
-    );
-}
-
-#[test]
-fn lossless_drain_bound_bites_one_past_the_pinned_ceiling() {
-    // Pins the ceiling: a bump needs a new measurement note on the const.
-    assert_eq!(DRAINING_READER_MAX_STALL_MS, 100);
-    let over = SinkDrops {
-        timeouts: 0,
-        dropped_bytes: 0,
-        stall_ms: 101,
-        cancelled_sheds: 0,
-    };
-    // Expected-panic noise: the hook is process-global, so no swap.
-    let caught = std::panic::catch_unwind(|| assert_lossless_drain(over));
-    assert!(caught.is_err(), "a 101 ms stall must fail the drain bound");
-    assert_lossless_drain(SinkDrops {
-        timeouts: 0,
-        dropped_bytes: 0,
-        stall_ms: 100,
-        cancelled_sheds: 0,
-    });
-}
-
 #[test]
 fn diagnostic_line_reaches_a_ready_reader_without_waiting() {
     let (writer, mut reader) = pair();
@@ -76,12 +34,43 @@ fn diagnostic_line_sheds_a_stalled_sink_without_changing_shared_flags() {
 #[test]
 fn diagnostic_line_returns_closed_sink_errors_without_panicking() {
     let (writer, reader) = pair();
-    drop(reader);
+    close_peer(reader);
     assert!(try_diagnostic_line_on_fd(writer.as_raw_fd(), "diagnostic").is_err());
 }
 
 fn pair() -> (UnixStream, UnixStream) {
     UnixStream::pair().unwrap()
+}
+
+/// Ends the peer for good. Closing our descriptor alone is not enough:
+/// tests run in parallel and several spawn a child, which holds a copy
+/// of every descriptor until its `exec` closes the close-on-exec ones,
+/// so for that moment the peer is still open and a send succeeds.
+/// `shutdown` acts on the socket itself, whoever holds a copy.
+fn close_peer(reader: UnixStream) {
+    reader.shutdown(std::net::Shutdown::Both).unwrap();
+}
+
+/// Nothing was shed. `stall_ms` is left out: it is the flush's wall
+/// time, which has no upper bound on a busy host even without loss.
+fn assert_nothing_shed(drops: SinkDrops) {
+    assert_eq!(
+        SinkDrops {
+            stall_ms: 0,
+            ..drops
+        },
+        SinkDrops::default()
+    );
+}
+
+#[test]
+fn a_closed_peer_is_dead_while_a_copy_of_its_descriptor_is_open() {
+    let (writer, reader) = pair();
+    // What a child between fork and exec holds.
+    let _inherited = reader.try_clone().unwrap();
+    close_peer(reader);
+    let error = try_diagnostic_line_on_fd(writer.as_raw_fd(), "diagnostic").unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
 }
 
 #[test]
@@ -99,7 +88,7 @@ fn flush_delivers_bytes_to_a_live_reader() {
     let mut got = vec![0u8; b"LOST 3 events\n".len()];
     reader.read_exact(&mut got).unwrap();
     assert_eq!(got, b"LOST 3 events\n");
-    assert_eq!(sink.take_drops(), SinkDrops::default());
+    assert_nothing_shed(sink.take_drops());
 }
 
 #[test]
@@ -146,7 +135,7 @@ fn writes_past_the_cap_flush_through_a_live_reader() {
     sink.flush().unwrap();
     let got = reader_thread.join().unwrap();
     assert_eq!(got, chunk);
-    assert_lossless_drain(sink.take_drops());
+    assert_nothing_shed(sink.take_drops());
 }
 
 #[test]
@@ -272,7 +261,7 @@ fn stdout_sink_from_a_pipe_leaves_the_shared_description_blocking() {
     let mut got = vec![0u8; b"pipe bytes\n".len()];
     reader.read_exact(&mut got).unwrap();
     assert_eq!(got, b"pipe bytes\n");
-    assert_eq!(sink.take_drops(), SinkDrops::default());
+    assert_nothing_shed(sink.take_drops());
 }
 
 #[test]
@@ -294,7 +283,7 @@ fn stdout_sink_from_a_socket_leaves_the_shared_description_blocking() {
     let mut got = vec![0u8; b"socket bytes\n".len()];
     reader.read_exact(&mut got).unwrap();
     assert_eq!(got, b"socket bytes\n");
-    assert_eq!(sink.take_drops(), SinkDrops::default());
+    assert_nothing_shed(sink.take_drops());
 }
 
 #[test]
@@ -311,7 +300,7 @@ fn stdout_sink_from_a_file_leaves_the_shared_description_alone() {
     sink.begin_tick(Duration::from_millis(250));
     sink.write_all(b"file bytes\n").unwrap();
     sink.flush().unwrap();
-    assert_eq!(sink.take_drops(), SinkDrops::default());
+    assert_nothing_shed(sink.take_drops());
     let landed = std::fs::read(file.path()).unwrap();
     assert_eq!(landed, b"file bytes\n");
 }
@@ -372,7 +361,7 @@ fn a_dead_socket_peer_is_an_error_not_a_drop() {
     // turns the dead peer into EPIPE, which propagates instead of
     // counting as a drop.
     let (writer, reader) = pair();
-    drop(reader);
+    close_peer(reader);
     let mut sink = stdout_sink_from(writer.as_raw_fd()).unwrap();
     sink.begin_tick(Duration::from_millis(250));
     sink.write_all(b"no one listens\n").unwrap();
@@ -421,6 +410,8 @@ fn stalled_flush_without_cancel_waits_out_its_budget() {
     );
     assert_eq!(drops.timeouts, 1);
     assert_eq!(drops.dropped_bytes, payload.len() as u64);
+    // Load only lengthens a flush, so the lower bound holds anywhere.
+    assert!(drops.stall_ms >= 250, "budget not accounted: {drops:?}");
     assert_eq!(
         drops.cancelled_sheds, 0,
         "the budget path sheds without the cancel record"
@@ -467,7 +458,7 @@ fn cancel_with_room_available_delivers_instead_of_dropping() {
     sink.begin_tick(Duration::from_millis(250));
     sink.write_all(b"late trace bytes\n").unwrap();
     sink.flush().unwrap();
-    assert_eq!(sink.take_drops(), SinkDrops::default());
+    assert_nothing_shed(sink.take_drops());
     reader
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
@@ -479,7 +470,7 @@ fn cancel_with_room_available_delivers_instead_of_dropping() {
 #[test]
 fn broken_pipe_is_an_error_not_a_drop() {
     let (writer, reader) = pair();
-    drop(reader);
+    close_peer(reader);
     let mut sink = SinkWriter::new(writer).unwrap();
     sink.begin_tick(Duration::from_millis(250));
 
@@ -584,7 +575,7 @@ fn single_write_larger_than_ceiling_is_partial_and_bounded() {
     sink.flush().unwrap();
     let got = reader_thread.join().unwrap();
     assert_eq!(got, payload);
-    assert_lossless_drain(sink.take_drops());
+    assert_nothing_shed(sink.take_drops());
 }
 
 /// PA-14 healthy twin: the same large frame via `write_all` reaches a
@@ -608,7 +599,7 @@ fn write_all_twin_delivers_same_large_frame_losslessly() {
     sink.flush().unwrap();
     let got = reader_thread.join().unwrap().unwrap();
     assert_eq!(got, payload);
-    assert_lossless_drain(sink.take_drops());
+    assert_nothing_shed(sink.take_drops());
 }
 
 /// PA-14: when the buffer is partly full, `write` reports only the
@@ -654,7 +645,7 @@ fn large_multi_chunk_write_all_stays_bounded_and_ordered() {
     sink.flush().unwrap();
     let got = reader_thread.join().unwrap().unwrap();
     assert_eq!(got, payload);
-    assert_lossless_drain(sink.take_drops());
+    assert_nothing_shed(sink.take_drops());
 }
 
 /// PA-14: a stalled large offer sheds with a finite buffer: every
@@ -734,7 +725,7 @@ fn cancelled_large_write_sheds_promptly_with_finite_buffer() {
 #[test]
 fn large_write_to_dead_peer_is_error_not_drop_with_bounded_buffer() {
     let (writer, reader) = pair();
-    drop(reader);
+    close_peer(reader);
     let mut sink = SinkWriter::new(writer).unwrap();
     sink.begin_tick(Duration::from_millis(250));
     let len = SINK_BUFFER_BYTES + 1000;
@@ -750,7 +741,7 @@ fn large_write_to_dead_peer_is_error_not_drop_with_bounded_buffer() {
     assert!(sink.buf.len() <= SINK_BUFFER_BYTES);
 
     let (writer, reader) = pair();
-    drop(reader);
+    close_peer(reader);
     let mut sink = SinkWriter::new(writer).unwrap();
     sink.begin_tick(Duration::from_millis(250));
     let error = sink.write_all(&payload).unwrap_err();

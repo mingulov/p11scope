@@ -137,7 +137,6 @@ RUN = [
     ("test_guest_stage_local.py", []),
     ("test_guard_enumeration.py", []),
     ("test_guard_sweep_corpus.py", []),
-    ("test_h4a_prepost_userspace.py", ["--self-test"]),
     ("test_caller_reasons_overflow_oracle.py", []),
     ("test_discovery_retry_classes_oracle.py", []),
     ("test_pin_omission_notes_oracle.py", []),

@@ -183,6 +183,10 @@ fn native_bpf_map_decoder_contracts() {
 fn embedded_birth_marker_twins_are_driven() {
     let cases = [
         "JournalMarkerInventoryTests.test_gate_variant_accepts_gate_maps_with_markers",
+        "JournalMarkerInventoryTests.test_gate_maps_pin_v2_rows_independently",
+        "JournalMarkerInventoryTests.test_gate_variant_refuses_row_mutations",
+        "JournalMarkerInventoryTests.test_wide_gate_variant_accepts_gate_maps_with_markers",
+        "JournalMarkerInventoryTests.test_journal_gate_variants_need_every_gate_map",
         "JournalMarkerInventoryTests.test_release_detailed_marker_absence_accepts",
         "JournalMarkerInventoryTests.test_release_detailed_stale_marker_inventory_refused",
         "JournalMarkerInventoryTests.test_release_half_linked_marker_globals_refused",
@@ -218,6 +222,6 @@ fn embedded_birth_marker_twins_are_driven() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(output.status.success(), "birth marker twins: {report}");
-    assert!(report.contains("Ran 23 tests"), "zero selection: {report}");
+    assert!(report.contains("Ran 27 tests"), "zero selection: {report}");
     assert!(report.contains("\nOK\n"), "skipped marker proof: {report}");
 }

@@ -26,6 +26,7 @@ STUBS = {
     "sudo": 'shift; exec "$@"\n',
     "modprobe": "exit 0\n",
     "qemu-nbd": 'echo "$@" >> "$STUB_DIR/nbd.log"; exit 0\n',
+    "blockdev": "echo 1048576\n",
     "umount": 'rm -f "$1/result.txt"\n',
     "mount": (
         'n=$(cat "$STUB_DIR/mount.count" 2>/dev/null || echo 0); n=$((n+1))\n'
@@ -74,6 +75,26 @@ class SyncbackTests(unittest.TestCase):
         self.assertFalse((self.out / ".vng-syncmnt").exists())
         self.assertIn("-d", (self.tmp / "nbd.log").read_text())
 
+    def stub_blockdev(self, body):
+        (self.bin / "blockdev").write_text("#!/bin/sh\n" + body)
+        (self.bin / "sleep").write_text("#!/bin/sh\nexit 0\n")
+        (self.bin / "sleep").chmod(0o755)
+
+    def test_a_late_device_size_is_waited_for(self):
+        # `qemu-nbd -c` returns before the kernel has set the size.
+        self.stub_blockdev('echo x >> "$STUB_DIR/size.log"\n'
+                           '[ "$(wc -l < "$STUB_DIR/size.log")" -ge 4 ] && echo 1048576 || echo 0\n')
+        result, calls = self.run_syncback(0)
+        self.assertEqual((result.returncode, calls), (0, 1), result.stderr)
+        self.assertEqual((self.tmp / "size.log").read_text().count("x"), 4)
+
+    def test_a_device_without_a_size_is_detached_and_named(self):
+        self.stub_blockdev("echo 0\n")
+        result, calls = self.run_syncback(0)
+        self.assertEqual((result.returncode, calls), (1, 0), result.stderr)
+        self.assertIn("/dev/nbd0 reports no size", result.stderr)
+        self.assertIn("-d /dev/nbd0", (self.tmp / "nbd.log").read_text())
+
 
 def sh_quote(text):
     return "'" + text.replace("'", "'\\''") + "'"
@@ -85,6 +106,7 @@ class MkfsDiagnosticTests(unittest.TestCase):
         self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(tmp)]))
         for name, body in (("sudo", 'shift; exec "$@"\n'), ("modprobe", "exit 0\n"),
                            ("qemu-img", "exit 0\n"), ("qemu-nbd", "exit 0\n"),
+                           ("blockdev", "echo 1048576\n"),
                            ("mkfs.ext4", 'echo "mke2fs: device too small" >&2; exit 1\n')):
             (tmp / name).write_text("#!/bin/sh\n" + body)
             (tmp / name).chmod(0o755)

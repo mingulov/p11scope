@@ -62,6 +62,22 @@ vng_disk_cleanup() {
     VNG_DISK_NBD=""
 }
 
+# Wait until the attached device $1 reports a size. `qemu-nbd -c` returns
+# before the kernel has set it, and mkfs or mount then sees an empty device.
+# After 10 s without a size, detach it and fail naming the cause.
+vng_disk_ready() {
+    _vng_try=0
+    while [ "$_vng_try" -lt 50 ]; do
+        _vng_size=$(sudo -n blockdev --getsize64 "$1" 2>/dev/null) || _vng_size=0
+        [ "${_vng_size:-0}" -gt 0 ] && return 0
+        _vng_try=$((_vng_try + 1))
+        sleep 0.2
+    done
+    echo "vng-disk-transport: $1 reports no size 10 s after the attach" >&2
+    sudo -n qemu-nbd -d "$1" >/dev/null 2>&1 || true
+    return 1
+}
+
 # Attach $1 (an image path) read-write ($2 empty) or read-only ($2=r)
 # to the first free nbd device and print it. Fails naming the cause.
 vng_disk_attach() {
@@ -75,11 +91,13 @@ vng_disk_attach() {
     for _vng_n in 0 1 2 3; do
         if [ -z "$_vng_ro" ]; then
             if sudo -n qemu-nbd -f qcow2 -c "/dev/nbd$_vng_n" "$_vng_img" 2>/dev/null; then
+                vng_disk_ready "/dev/nbd$_vng_n" || return 1
                 printf '%s' "/dev/nbd$_vng_n"
                 return 0
             fi
         else
             if sudo -n qemu-nbd -r -f qcow2 -c "/dev/nbd$_vng_n" "$_vng_img" 2>/dev/null; then
+                vng_disk_ready "/dev/nbd$_vng_n" || return 1
                 printf '%s' "/dev/nbd$_vng_n"
                 return 0
             fi

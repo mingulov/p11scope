@@ -485,7 +485,7 @@ const BTRFS_RECORDED: [(u64, u64, u32, u32); 2] = [(0, 35, 0, 37), (0, 35, 0, 47
 /// and the fstat word differ too. A domain-mixing comparison (treating
 /// one as the other) fails here.
 ///
-/// Pins `Device::to_kdev` (`crates/manifest/src/maps.rs`).
+/// Pins `Device::to_kdev` (`crates/shared/scopekit-procfs/src/maps.rs`).
 #[test]
 fn device_domains_recorded_btrfs_pairs_differ() {
     for (maps_major, maps_minor, fstat_major, fstat_minor) in BTRFS_RECORDED {

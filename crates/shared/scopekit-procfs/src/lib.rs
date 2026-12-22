@@ -2,19 +2,14 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! Bounded `/proc` readers and strict byte parsers.
 //!
-//! Build-beside port of the `/proc` mechanisms p11scope v0.7.2 spreads
-//! across `src/` and `crates/manifest`: opening and reading `/proc`
-//! entries with bounds, and strict parsers for `maps`, `stat`, `status`,
-//! `mountinfo`, `fdinfo`, `cgroup` and namespace links, plus the metered
-//! I/O primitives and the resumable mount-table reader. No caller uses
-//! this crate yet; the application keeps its current code until the
-//! switch-over lane moves call sites one by one ([`CALLERS.md`](CALLERS.md)
-//! lists every site and what its switch needs).
-//!
-//! Behaviour parity rules: every port keeps the existing bounds, refusals
-//! and outcomes. The only deliberate deltas are listed in `CALLERS.md`
-//! (each with its ruling); everything else is pinned by a differential
-//! test against a frozen copy of the in-tree logic (see `tests/`).
+//! The one owner of `/proc` parsing for p11scope: opening and reading
+//! `/proc` entries with bounds, and parsers for `maps`, `stat`,
+//! `status`, `mountinfo`, `fdinfo`, `cgroup`, namespace links and the
+//! host-wide files, plus the metered I/O primitives and the resumable
+//! mount-table reader. The application reads a file and hands its text
+//! here; it does not split `/proc` lines itself. The differential tests
+//! in `tests/` compare the parsers with frozen copies of the code they
+//! replaced.
 //!
 //! Deliberately absent: `cmdline`/`environ` readers (argv capture stays an
 //! app-side privacy decision), identity proofs (the `scopekit-identity`

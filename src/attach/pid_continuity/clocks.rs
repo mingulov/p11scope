@@ -3,6 +3,7 @@
 //! split-from: src/attach/pid_continuity.rs
 
 use super::*;
+use scopekit_procfs::host::timens_monotonic_offset_ns;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PhysicalGapSummary {
@@ -212,27 +213,7 @@ pub(crate) fn clock_origins_comparable_with(
     if active != children {
         return false;
     }
-    let mut monotonic = None;
-    for line in offsets.lines() {
-        let mut fields = line.split_whitespace();
-        if fields.next() != Some("monotonic") {
-            continue;
-        }
-        if monotonic.is_some() {
-            return false;
-        }
-        let (Some(sec), Some(nsec)) = (fields.next(), fields.next()) else {
-            return false;
-        };
-        if fields.next().is_some() {
-            return false;
-        }
-        let (Ok(sec), Ok(nsec)) = (sec.parse::<i64>(), nsec.parse::<i64>()) else {
-            return false;
-        };
-        monotonic = Some(sec == 0 && nsec == 0);
-    }
-    monotonic == Some(true)
+    timens_monotonic_offset_ns(offsets) == Some(0)
 }
 
 /// Why `clock_origins_comparable` is false, for the operator-facing
@@ -275,29 +256,9 @@ pub(crate) fn clock_origins_incomparable_reason_with(
     if active != children {
         return Some("the process time namespace differs from its children's");
     }
-    let mut monotonic = None;
-    for line in offsets.lines() {
-        let mut fields = line.split_whitespace();
-        if fields.next() != Some("monotonic") {
-            continue;
-        }
-        if monotonic.is_some() {
-            return Some("the monotonic timens offset is unreadable");
-        }
-        let (Some(sec), Some(nsec)) = (fields.next(), fields.next()) else {
-            return Some("the monotonic timens offset is unreadable");
-        };
-        if fields.next().is_some() {
-            return Some("the monotonic timens offset is unreadable");
-        }
-        let (Ok(sec), Ok(nsec)) = (sec.parse::<i64>(), nsec.parse::<i64>()) else {
-            return Some("the monotonic timens offset is unreadable");
-        };
-        monotonic = Some(sec == 0 && nsec == 0);
-    }
-    match monotonic {
-        Some(true) => None,
-        Some(false) => Some("the monotonic clock carries a time-namespace offset"),
+    match timens_monotonic_offset_ns(offsets) {
+        Some(0) => None,
+        Some(_) => Some("the monotonic clock carries a time-namespace offset"),
         None => Some("the monotonic timens offset is unreadable"),
     }
 }

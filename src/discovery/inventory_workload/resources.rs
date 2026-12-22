@@ -22,15 +22,11 @@ pub fn count_fds() -> usize {
 /// Resident set size in bytes (`/proc/self/statm`).
 pub fn rss_bytes() -> u64 {
     let statm = std::fs::read_to_string("/proc/self/statm").expect("/proc/self/statm is readable");
-    let resident_pages: u64 = statm
-        .split_whitespace()
-        .nth(1)
-        .expect("statm carries resident pages")
-        .parse()
-        .expect("resident pages parse");
     let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
     assert!(page > 0, "page size is positive");
-    resident_pages.saturating_mul(page as u64)
+    let kb = scopekit_procfs::stat::parse_statm_rss_kb(&statm, page as u64 / 1024)
+        .expect("statm carries resident pages");
+    kb.saturating_mul(1024)
 }
 
 /// Owned-FD census: pidfds this process retains for exactly `pids`.
@@ -303,15 +299,6 @@ impl FdScope {
 pub fn peak_rss_bytes() -> u64 {
     let status =
         std::fs::read_to_string("/proc/self/status").expect("/proc/self/status is readable");
-    let line = status
-        .lines()
-        .find(|line| line.starts_with("VmHWM:"))
-        .expect("status carries VmHWM");
-    let kb: u64 = line
-        .split_whitespace()
-        .nth(1)
-        .expect("VmHWM carries kB")
-        .parse()
-        .expect("VmHWM parses");
+    let kb = scopekit_procfs::status::parse_status_hwm_kb(&status).expect("status carries VmHWM");
     kb.saturating_mul(1024)
 }

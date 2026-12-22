@@ -18,6 +18,7 @@ pub use scopekit_cgroup::membership::{
 #[cfg(test)]
 use scopekit_cgroup::membership::{MAX_CGROUP_ROWS, MAX_COMPONENT_BYTES, MAX_PATH_COMPONENTS};
 use scopekit_cgroup::membership::{parse_container_id, shared_container_index, validate_path};
+use scopekit_procfs::cgroup::cgroup_v2_path;
 
 /// Unit suffixes `cg_path_get_unit` accepts. `.slice` names the
 /// skipped leading slices and is never a unit itself.
@@ -34,8 +35,8 @@ const SYSTEMD_UNIT_SUFFIXES: &[&str] = &[
     ".device",
 ];
 
-/// The unified (`0:`) cgroup path in a `/proc/<pid>/cgroup` text, with
-/// systemd's `cg_pid_get_path` rules: the `0:` line alone (no v1
+/// The unified (`0::`) cgroup path in a `/proc/<pid>/cgroup` text, with
+/// systemd's `cg_pid_get_path` rules: the `0::` line alone (no v1
 /// fallback), a ` (deleted)` suffix truncated (a zombie), and a `/../`
 /// prefix refused (outside the cgroup namespace). Over-long input is
 /// refused under the shared bound; anything else fails closed to no
@@ -44,20 +45,12 @@ fn unified_cgroup_path(cgroup: &str) -> Option<&str> {
     if cgroup.len() > MAX_CGROUP_BYTES {
         return None;
     }
-    for line in cgroup.lines() {
-        let Some(remainder) = line.strip_prefix("0:") else {
-            continue;
-        };
-        let Some((_, path)) = remainder.split_once(':') else {
-            continue;
-        };
-        let path = path.strip_suffix(" (deleted)").unwrap_or(path);
-        if path.starts_with("/../") {
-            return None;
-        }
-        return Some(path);
+    let path = cgroup_v2_path(cgroup)?;
+    let path = path.strip_suffix(" (deleted)").unwrap_or(path);
+    if path.starts_with("/../") {
+        return None;
     }
-    None
+    Some(path)
 }
 
 /// systemd `cg_unescape`: a single leading `_` escapes

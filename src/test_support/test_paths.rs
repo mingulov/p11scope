@@ -68,7 +68,6 @@ const LIST: &[&str] = &[
     "src/attach/inventory/activation/owned_ids.rs",
     "src/attach/inventory/info_test_tables.rs",
     "src/discovery/engine/learn/test_support.rs",
-    "src/discovery/scan/maps_read_test.rs",
     "src/inventory/capture_collection_deadline_test.rs",
     "src/inventory/capture_worker_spawn_test.rs",
     "src/manifest_getter_failure_records.rs",

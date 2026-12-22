@@ -56,6 +56,36 @@ class GateCountsTests(unittest.TestCase):
         self.assertFalse(gate_counts.valid_selection(3, 5))
 
 
+class LossSubjectTests(unittest.TestCase):
+    """The product's ring-loss gaps fail the key-operation lanes' gate.
+
+    Each subject must fail with a reason that names events_lost and with
+    one that does not.
+    """
+
+    def assert_loss(self, subject, reasons):
+        for reason in reasons:
+            ok, detail = shared.check_no_loss_gap(
+                {"gaps": [{"subject": subject, "reason": reason}]})
+            self.assertFalse(ok, reason)
+            self.assertIn("loss gap", detail)
+
+    def test_events_lost(self):
+        self.assert_loss("native capture events lost", (
+            "the EVENTS ring was full; the kernel refused records before "
+            "the drain could read them (kernel reserve failures; exact "
+            "count in events_lost)",
+            "the EVENTS ring was full; the kernel refused records before "
+            "the drain could read them"))
+
+    def test_events_loss_unknown(self):
+        self.assert_loss("native capture events loss unknown", (
+            "the EVENTS ring-loss counter could not be read; events_lost "
+            "may undercount until a later good read restores the exact "
+            "cumulative total",
+            "the EVENTS ring-loss counter could not be read"))
+
+
 class HelperWiringTests(unittest.TestCase):
     """Every judge routes its count reads through gate_counts.
 

@@ -264,6 +264,65 @@ impl Engine {
 }
 
 impl LiveCandidate {
+    /// The views that own no module with a planned link missing.
+    pub(in crate::discovery::engine) fn fully_linked_views(
+        &self,
+        planned: &[plan::Slot],
+    ) -> BTreeSet<ProcessViewId> {
+        let linked: BTreeSet<_> = self
+            .plan
+            .slots
+            .iter()
+            .filter(|slot| self.plan.is_active(slot.index))
+            .map(plan::AttachKey::of)
+            .collect();
+        let missing: BTreeSet<_> = planned
+            .iter()
+            .filter(|slot| !linked.contains(&plan::AttachKey::of(slot)))
+            .flat_map(|slot| &slot.module_ids)
+            .collect();
+        let incomplete: BTreeSet<_> = self
+            .plan
+            .modules
+            .iter()
+            .filter(|module| missing.contains(&module.id))
+            .map(|module| module.object)
+            .collect();
+        let mut views = self.views.clone();
+        for module in &self.modules {
+            if incomplete.contains(&module.object) {
+                views.remove(&module.scanned.view);
+            }
+        }
+        views
+    }
+
+    /// Every planned link is recorded as blocked, except those of the
+    /// newcomers that this apply publishes.
+    pub(in crate::discovery::engine) fn note_links_not_kept(
+        &self,
+        planned: &[plan::Slot],
+        outcome: &mut ApplyOutcome,
+    ) {
+        let kept: BTreeSet<_> = self
+            .modules
+            .iter()
+            .filter(|module| outcome.published_newcomers.contains(&module.scanned.view))
+            .map(|module| module.object)
+            .collect();
+        let owners = candidate_timing_owners(self);
+        for slot in planned {
+            let mut publishers = self
+                .plan
+                .modules
+                .iter()
+                .filter(|module| slot.module_ids.contains(&module.id));
+            if !publishers.any(|module| kept.contains(&module.object)) {
+                outcome.note_blocked_slot(slot, &owners, &self.plan.modules, &self.pinned);
+            }
+        }
+    }
+
     /// No new slot of this candidate has a link: each is recorded as blocked.
     pub(in crate::discovery::engine) fn block_new_slots(
         &mut self,

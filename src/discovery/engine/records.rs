@@ -861,7 +861,7 @@ impl Engine {
             session,
             candidate,
             extra_views,
-            blocked_static,
+            &targets,
             new_targets_attached,
             attach_ran,
             additions_allowed,

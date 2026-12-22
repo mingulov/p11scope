@@ -67,14 +67,14 @@ impl Engine {
     /// downgrades the disposition and cleans up, it does not unwind.
     ///
     /// An inventory newcomer (`extra_views`) is published whole or not at all
-    /// (U-07). Its links attach only in this apply and only when the attach
-    /// mutation ran (`new_targets_attached`), and only an Accepted candidate
-    /// retains its view. A candidate that lost a generation, or never ran
-    /// that mutation, would otherwise publish the newcomer without links or
-    /// commit pins and modules naming a view that nothing retains. Instead
-    /// it commits none of the newcomer's sources, detaches any link it
-    /// attached, and reports it in `unpublished_views` so the caller
-    /// requests it again.
+    /// (U-07). Its links attach only in this apply (`planned` names them all),
+    /// so it is published when every one of them is in place, also when
+    /// another process of the same candidate ended meanwhile. The caller then
+    /// has to retain its view (`published_newcomers`), or the committed
+    /// modules would name a view that nothing holds. A newcomer with a link
+    /// missing, or one whose attach never ran, commits none of its sources;
+    /// any link it got is detached, and it is reported in
+    /// `unpublished_views` so that the caller requests it again.
     ///
     /// Any other new target the mutation never attached is left inactive,
     /// never published as a live link: an active slot is keyed, so no later
@@ -88,7 +88,7 @@ impl Engine {
         session: &mut dyn EngineSession,
         mut candidate: LiveCandidate,
         extra_views: &[&ProcessView],
-        blocked_static: BlockedStatic,
+        planned: &[plan::Slot],
         new_targets_attached: bool,
         attach_ran: bool,
         additions_allowed: &mut bool,
@@ -111,15 +111,26 @@ impl Engine {
             stale_process_views(self.view_table.views(), extra_views, &candidate.views);
         let retired = !outcome.stale_views.is_empty();
         if retired || !new_targets_attached {
-            outcome.unpublished_views = extra_views
+            let linked = if new_targets_attached {
+                candidate.fully_linked_views(planned)
+            } else {
+                BTreeSet::new()
+            };
+            (outcome.published_newcomers, outcome.unpublished_views) = extra_views
                 .iter()
                 .map(|view| view.id())
                 .filter(|view| !outcome.stale_views.contains(view))
+                .partition(|view| linked.contains(view));
+        } else {
+            outcome.published_newcomers = extra_views
+                .iter()
+                .map(|view| view.id())
+                .filter(|view| candidate.views.contains(view))
                 .collect();
         }
         if retired {
             *additions_allowed = false;
-            outcome.note_blocked(blocked_static);
+            candidate.note_links_not_kept(planned, outcome);
             let dropped: BTreeSet<_> = outcome
                 .stale_views
                 .union(&outcome.unpublished_views)

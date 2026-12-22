@@ -517,6 +517,29 @@ impl Engine {
         self.coalesce_pre_admission_exits(records, new_view_ids);
     }
 
+    /// The newcomers of an apply that lost another process: their function
+    /// hooks are in place and committed, but the tick ends before it arms
+    /// their loaders. Each one is requested again, with the mark of an arm
+    /// that never ran, so that the next open tick arms it.
+    pub(in crate::discovery::engine) fn retain_newcomers_to_arm(
+        &mut self,
+        new_views: &mut Vec<InventoryNewView>,
+        published: &BTreeSet<ProcessViewId>,
+        records: &mut Vec<QueuedDiscoveryRecord>,
+    ) {
+        let owed: Vec<_> = new_views
+            .iter()
+            .map(|(view, _, _)| view)
+            .filter(|view| published.contains(&view.id()))
+            .map(|view| (view.id(), view.pid(), view.uses_pidfd_pin()))
+            .collect();
+        self.retain_admitted_newcomers(new_views, published, records);
+        for (_, pid, _) in &owed {
+            self.request_refresh(*pid, crate::attach::monotonic_ns());
+        }
+        self.stamp_skipped_arm_marks(&owed, GRAPH_STRIDE);
+    }
+
     /// A declined view stays retained, so a newcomer opened for the same process
     /// is released again.
     pub(in crate::discovery::engine) fn cull_shadowed_newcomers(

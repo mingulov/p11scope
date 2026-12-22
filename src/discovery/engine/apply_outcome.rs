@@ -121,6 +121,9 @@ pub(super) struct ApplyOutcome {
     /// Inventory newcomers (`extra_views`) this apply left unpublished: none
     /// of their pins, modules or links were committed (U-07).
     pub(super) unpublished_views: BTreeSet<ProcessViewId>,
+    /// Inventory newcomers whose modules and links this apply committed. The
+    /// caller must retain their views, whatever the disposition is.
+    pub(super) published_newcomers: BTreeSet<ProcessViewId>,
     /// A detach failed and the apply blocked additions for the cycle
     /// (PD-T3-1): the one-shot retire/replace detach, a partial new-slot
     /// cleanup detach, or a replacement detach — before or after any link

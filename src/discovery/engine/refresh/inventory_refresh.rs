@@ -927,9 +927,7 @@ impl Engine {
         if Self::should_owe_tick_blocked_static(&outcome, *additions_allowed) {
             self.owe_tick_blocked_static(&outcome.static_failure_targets);
         }
-        // Only a published newcomer is retained and armed. An unpublished one
-        // committed nothing, so it stays in `new_views` for release and is
-        // requested again, like a newcomer lost to a stale preflight (U-07).
+        // An unpublished newcomer committed nothing: it is released and requested again (U-07).
         let new_view_ids: BTreeSet<_> = if conservative_only {
             BTreeSet::new()
         } else {
@@ -952,6 +950,8 @@ impl Engine {
         }
         if outcome.accepted() && !conservative_only {
             self.retain_admitted_newcomers(new_views, &new_view_ids, records);
+        } else if !outcome.published_newcomers.is_empty() {
+            self.retain_newcomers_to_arm(new_views, &outcome.published_newcomers, records);
         }
         self.queue_tick_outcome(&outcome, new_views, pending_views);
         closure.observe_apply(&outcome);

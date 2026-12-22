@@ -75,89 +75,108 @@ fn stopped_tick_without_newcomer_marks_no_unobserved_calls() {
     );
 }
 
-/// Task 1's carried concern, on the U-07 chain. Every newcomer is part of
-/// the tick's candidate, so a generation that ends while a newcomer's links
-/// are attached downgrades the whole candidate to a conservative
-/// retirement. That committed the surviving newcomer's modules, pin claims
-/// and attached slots but dropped its view. The orphaned module then named a
-/// view nothing retained, every later candidate read as stale, and discovery
-/// never admitted anything again. The survivor must stay unpublished, its
-/// links rolled back and its pid requested, and the next tick must admit it
-/// whole.
+/// U-07. A process that ends while the hooks of a tick's newcomers are being
+/// attached takes only its own sources with it. A newcomer whose hooks all
+/// went in is published with them: its view is held, its cells keep their
+/// provider, and only its loader is armed by the next open tick. A newcomer
+/// with one hook missing is not published: the hooks it got are detached, its
+/// view is not held, and the next tick admits it whole.
 #[test]
-fn a_generation_lost_during_a_newcomers_attach_leaves_no_orphaned_publication() {
-    let dir = tempfile::tempdir().expect("a fixture directory");
-    let provider = system_scope_build_fixture(dir.path(), "u07-survivor");
-    let driver = system_scope_build_driver(dir.path());
-    let survivor = system_scope_spawn_loaded(&driver, &provider);
-    // Killed and reaped inside `attach_targets`, between the link mutation's
-    // generation precheck and its postcheck; the test never waits on it.
-    let _lost_guard = spawn_execed_sleep();
-    let lost = _lost_guard.pid();
-    let (mut engine, scope) = u07_engine(&[survivor.pid(), lost], std::slice::from_ref(&provider));
-    let mut session = ScriptedSession::losing_generation_at_attach(lost);
+fn a_generation_lost_during_a_newcomers_attach_keeps_the_newcomers_that_are_whole() {
+    for whole in [true, false] {
+        let dir = tempfile::tempdir().expect("a fixture directory");
+        let provider = system_scope_build_fixture(dir.path(), "u07-survivor");
+        let driver = system_scope_build_driver(dir.path());
+        let survivor = system_scope_spawn_loaded(&driver, &provider);
+        // Killed and reaped inside `attach_targets`, between the link
+        // mutation's generation precheck and its postcheck.
+        let lost_guard = spawn_execed_sleep();
+        let lost = lost_guard.pid();
+        let (mut engine, scope) =
+            u07_engine(&[survivor.pid(), lost], std::slice::from_ref(&provider));
+        let mut session = ScriptedSession::losing_generation_at_attach(lost);
+        if !whole {
+            session.fail_target_slots([0]);
+        }
 
-    u07_tick(&mut engine, &mut session, &mut true);
-    let attached = session.attached_slots.iter().sum::<usize>();
-    assert!(attached > 0, "tick 1 attached the survivor's slots");
-    let retained: BTreeSet<_> = engine.view_table.views.iter().map(ProcessView::id).collect();
-    let orphaned: Vec<_> = engine
-        .publish.modules
-        .iter()
-        .filter(|module| !retained.contains(&module.scanned.view))
-        .map(|module| (module.scanned.view, module.scanned.path.clone()))
-        .collect();
-    assert!(
-        orphaned.is_empty(),
-        "no committed module may name a view the engine does not retain: {orphaned:?}, retained {retained:?}"
-    );
-    assert!(
-        engine.view_table.views.iter().all(|view| view.pid() != survivor.pid()),
-        "a downgraded candidate retains no newcomer"
-    );
-    let (active, _) = u07_provider_slots(&engine, "u07-survivor.so");
-    assert!(
-        active.is_empty(),
-        "an unpublished survivor keeps no active link: {active:?}"
-    );
-    assert_eq!(
-        session
-            .detached_slot_indices
-            .iter()
-            .map(Vec::len)
-            .sum::<usize>(),
-        attached,
-        "the survivor's attached links were rolled back"
-    );
-    assert!(
-        engine.refresh_queue.contains_key(&survivor.pid()),
-        "the unpublished survivor is requested again"
-    );
+        u07_tick(&mut engine, &mut session, &mut true);
+        let attached = session.attached_slots.iter().sum::<usize>();
+        assert!(attached > 0, "tick 1 attached the survivor's slots");
+        let held = |engine: &Engine| {
+            engine
+                .view_table
+                .views
+                .iter()
+                .find(|view| view.pid() == survivor.pid())
+                .map(ProcessView::id)
+        };
+        assert_eq!(held(&engine).is_some(), whole, "the survivor's view");
+        assert!(
+            engine
+                .publish
+                .modules
+                .iter()
+                .all(|module| Some(module.scanned.view) == held(&engine)),
+            "no committed module may name a view the engine does not hold"
+        );
+        assert_eq!(engine.publish.modules.is_empty(), !whole);
+        let (first, _) = u07_provider_slots(&engine, "u07-survivor.so");
+        assert_eq!(first.len(), if whole { attached } else { 0 });
+        for slot in &first {
+            assert!(
+                engine.publish.plan.module_of_slot(*slot).is_some(),
+                "cell {slot} keeps its provider"
+            );
+        }
+        let detached: usize = session.detached_slot_indices.iter().map(Vec::len).sum();
+        assert_eq!(detached == 0, whole, "links rolled back: {detached}");
+        let request = engine
+            .refresh_queue
+            .get(&survivor.pid())
+            .expect("the survivor is requested again");
+        assert_eq!(
+            request.deferred_rearm,
+            held(&engine),
+            "the loader that this tick did not arm is owed"
+        );
+        if whole {
+            assert!(engine.loader_registry.ids_for_view(held(&engine).unwrap()).is_empty());
+            assert!(
+                engine.attach_debt.closed_skip_debt.is_empty(),
+                "no hook of the survivor is reported as blocked"
+            );
+        }
 
-    u07_name_members(scope.path(), &[survivor.pid()]);
-    u07_tick(&mut engine, &mut session, &mut true);
-    let view = engine
-        .view_table.views
-        .iter()
-        .find(|view| view.pid() == survivor.pid())
-        .map(ProcessView::id)
-        .expect("the next tick admits the survivor");
-    let (active, _) = u07_provider_slots(&engine, "u07-survivor.so");
-    assert!(
-        !active.is_empty(),
-        "the next tick activates the survivor's slots"
-    );
-    assert!(
-        engine
-            .publish.modules
-            .iter()
-            .all(|module| module.scanned.view == view),
-        "every committed module names the retained survivor"
-    );
-    assert!(
-        !engine.loader_registry.ids_for_view(view).is_empty(),
-        "the next tick arms the survivor's loader"
-    );
+        session.fail_target_slots([]);
+        u07_name_members(scope.path(), &[survivor.pid()]);
+        u07_tick(&mut engine, &mut session, &mut true);
+        let view = held(&engine).expect("the next tick holds the survivor");
+        let (active, _) = u07_provider_slots(&engine, "u07-survivor.so");
+        assert_eq!(active.len(), attached, "every function is hooked once");
+        if whole {
+            assert_eq!(active, first, "the first cells stay in use");
+            assert_eq!(session.attached_slots.iter().sum::<usize>(), attached);
+        }
+        assert!(
+            engine
+                .publish
+                .modules
+                .iter()
+                .all(|module| module.scanned.view == view),
+            "every committed module names the held survivor"
+        );
+        assert!(
+            !engine.loader_registry.ids_for_view(view).is_empty(),
+            "the next tick arms the survivor's loader"
+        );
+        assert!(
+            engine
+                .refresh_queue
+                .get(&survivor.pid())
+                .is_none_or(|request| request.deferred_rearm.is_none()),
+            "the owed arm is settled"
+        );
+    }
 }
 
 fn u07_partial(subject: &str, reason: &str) -> Skipped {

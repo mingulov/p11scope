@@ -558,7 +558,7 @@ fn license_parts_need_an_includer_and_a_matching_annotation() {
     };
     assert_eq!(
         check(&includes, &annotation("GPL-3.0-or-later")),
-        [String::new(); 0]
+        Vec::<String>::new()
     );
     for (case, owner, reuse) in [
         ("nothing includes it", head, annotation("GPL-3.0-or-later")),

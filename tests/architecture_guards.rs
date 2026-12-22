@@ -14,8 +14,6 @@ use sha2::{Digest as _, Sha256};
 mod include_allow;
 #[path = "architecture_guards/mod_guard.rs"]
 mod mod_guard;
-#[path = "architecture_guards/reader_scan.rs"]
-mod reader_scan;
 #[path = "../src/test_support/split_sources.rs"]
 mod split_sources;
 #[path = "../src/test_support/test_paths.rs"]

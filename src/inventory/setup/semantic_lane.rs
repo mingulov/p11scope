@@ -416,6 +416,7 @@ pub(in crate::inventory) fn start_semantic_lane(
         ));
         return fallback_shell(coordinator, scope, backend, scan_subset);
     }
+    coordinator.prepare_exe_index();
     if key_operations {
         let spec = crate::attach::journal::JournalSpec {
             key_sizes: coordinator.key_sizes_requested(),

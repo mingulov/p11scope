@@ -189,6 +189,13 @@ pub(super) type LearnedExeMaps = (
 );
 
 impl<Source: ProcessSource> InventoryCoordinator<Source> {
+    /// Index the system binaries before calls are recorded. The first walk
+    /// can take seconds on a slow file system, and a caller that starts and
+    /// ends while it holds the main loop cannot be admitted.
+    pub(crate) fn prepare_exe_index(&mut self) {
+        self.exec_stash.exe_resolver.prepare();
+    }
+
     /// Test-only system-index root override for executable
     /// resolution (production always indexes the fixed system list).
     #[cfg(test)]

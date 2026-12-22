@@ -283,6 +283,12 @@ impl ExeResolver {
         }
     }
 
+    /// Build the index now, while nothing waits, instead of on the first
+    /// miss.
+    pub(crate) fn prepare(&mut self) {
+        self.refresh_index_if_stale();
+    }
+
     /// Resolve one EXEC-joined `(dev, ino)` pair to a path: a live
     /// link, a scan record, the system index, else unknown with its
     /// reason. A `(0, 0)` pair reads unavailable without any read.

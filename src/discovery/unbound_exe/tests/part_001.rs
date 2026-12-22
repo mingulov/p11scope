@@ -729,6 +729,24 @@ fn index_skips_final_component_symlinks() {
     assert_eq!(resolver.index_len(), 1);
 }
 
+/// A prepared index answers the first miss without a walk.
+#[test]
+fn prepared_index_answers_the_first_miss() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tool");
+    std::fs::write(&path, b"tool").unwrap();
+    let (dev, ino) = real_maps_identity(path.to_str().unwrap()).unwrap();
+    let mut resolver = ExeResolver::new();
+    resolver.set_index_dirs(vec![dir.path().to_path_buf()]);
+    resolver.set_now(1_000_000_000);
+    resolver.prepare();
+    assert_eq!(
+        resolver.system_index_hits(dev, ino),
+        [path.to_str().unwrap().to_owned()]
+    );
+    assert_eq!(resolver.index_builds(), 1);
+}
+
 /// A tree that did not change is not walked again, however old the index.
 #[test]
 fn index_keeps_an_unchanged_tree() {

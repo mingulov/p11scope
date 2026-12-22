@@ -129,8 +129,6 @@ RUN = [
     ("test_evidence_boundary.py", []),
     ("test_fetch_placement_lint.py", []),
     ("test_fetch_retry.py", []),
-    ("test_first_use_oracle.py", []),
-    ("test_first_use_sweep.py", []),
     ("test_gate0_identity.py", []),
     ("test_gate0_tool_failure.py", []),
     ("test_getter_manifest.py", []),

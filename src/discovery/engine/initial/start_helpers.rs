@@ -192,7 +192,7 @@ pub(crate) struct PinEvidenceGap {
 pub(in crate::discovery::engine) fn flush_rebuilt_noise_to_totals(discovered: &mut Engine) {
     discovered.noise_totals.merge(&discovered.counters.noise);
     discovered.counters.noise.clear();
-    discovered.cgroup.base_counters.noise.clear();
+    discovered.cgroup.base_noise_mut().clear();
     for input in discovered.scan_inputs.values_mut() {
         input.counters.noise.clear();
     }

@@ -258,14 +258,8 @@ impl Engine {
                 storage: Some(backing_storage),
                 facts: std::mem::take(&mut graph.facts.live_storage),
             }));
-            std::mem::swap(
-                &mut graph.facts.claims,
-                &mut self.selection.selection_claims,
-            );
-            std::mem::swap(
-                &mut graph.facts.tables,
-                &mut self.selection.selection_tables,
-            );
+            self.selection
+                .exchange(&mut graph.facts.claims, &mut graph.facts.tables);
             graph.old_claims = std::mem::take(&mut graph.facts.claims);
             graph.old_tables = std::mem::take(&mut graph.facts.tables);
             std::mem::swap(

@@ -4,6 +4,168 @@
 
 use super::*;
 
+owned_state! {
+    pub(in crate::discovery::engine) struct LeaderExitState {
+        /// One-shot scheduling hint after an older leader loss or actual global
+        /// native retirement settles. It grants no admission authority.
+        immediate_exec_recovery_frame: bool,
+        pending_leader_exit_views: BTreeSet<ProcessViewId>,
+        pending_leader_exit_order: BTreeMap<ProcessViewId, Option<u64>>,
+        counted_leader_exit_views: BTreeSet<ProcessViewId>,
+        /// Earliest known leader-exit hook time per view with a queued
+        /// assessment (`None`: some exit of the view has unknown order). Kernel
+        /// lifecycle timestamps only, pruned when the view is released.
+        leader_exit_hook_ns: BTreeMap<ProcessViewId, Option<u64>>,
+        /// Latest kernel hook time of any dispatched record from each thread
+        /// group other than its own leader-exit hooks (`u64::MAX`: an unstamped
+        /// record, unknown order). Bounded by retained pids plus one batch.
+        group_last_record_ns: BTreeMap<u32, u64>,
+        /// Counted leader-exit views removed after their group provably fully
+        /// exited, with their pid and known exit hook time, so capture end can
+        /// still judge them. At most one entry per counted view.
+        exited_removed_leader_exit_views: BTreeMap<ProcessViewId, (u32, u64)>,
+        /// Removal proofs `(pid, exit_ns)` of counted views whose ids went
+        /// back to the free list. Not keyed by id, so a later process on a
+        /// reused id can never borrow or withdraw them. Capped at the
+        /// process-view capacity; past the cap the count simply stays.
+        released_leader_exit_proofs: Vec<(u32, u64)>,
+        /// Whether every dispatching session so far attached its static probes
+        /// process-wide (`None`: no batch yet). A pid-bound session (`--pid`,
+        /// `run`, a selected endpoint) cannot see surviving threads, so no
+        /// leader-exit loss may be withdrawn in it. Sticky once false.
+        static_probes_process_wide: Option<bool>,
+        unmatched_leader_exit_events: BTreeSet<(u32, u64)>,
+        /// Ledger exits already attributed to one generation (a live newcomer
+        /// mark, a pruned generation, or an admitted view by coalescing): each
+        /// exit belongs to one generation, so a later mark never claims it
+        /// again. A subset of `unmatched_leader_exit_events` (inserted only
+        /// with a ledger entry), so it shares that ledger's bound.
+        consumed_leader_exit_events: BTreeSet<(u32, u64)>,
+        cgroup_ingress_overflow: bool,
+        /// Every leader exit once, before matched/unmatched attribution:
+        /// the complete order ledger behind reuse proofs. Gap attribution
+        /// consumes `unmatched_leader_exit_events` without erasing the
+        /// generation-order fact a later reuse check needs; matched exits,
+        /// covered-but-viewless exits, and proved-kthread exits all land
+        /// here (a hook-unknown exit proves no ordering and is skipped).
+        /// Bounded like the unmatched ledger, with its own honest overflow.
+        all_leader_exit_events: BTreeSet<(u32, u64)>,
+        exit_order_overflow: bool,
+        /// 6.14 Option A exit-time mapping split: capture-local
+        /// mapped/unknown counts over the novel unmatched-exit
+        /// subpopulation. Read only while extensive mode is armed.
+        exit_map: ExitMappingState,
+        task_uprobe_link_losses: u64,
+    }
+}
+
+impl LeaderExitState {
+    /// Views whose observed leader exit is not judged yet.
+    pub(in crate::discovery::engine) fn pending(&self) -> &BTreeSet<ProcessViewId> {
+        &self.pending_leader_exit_views
+    }
+
+    /// A leader exit of `view` was seen: it is under judgement or counted.
+    pub(in crate::discovery::engine) fn is_judged(&self, view: ProcessViewId) -> bool {
+        self.pending_leader_exit_views.contains(&view)
+            || self.counted_leader_exit_views.contains(&view)
+    }
+
+    /// Capture end wrote off one assessment that stayed open: a counted
+    /// link loss, no retirement. `false` when none is open.
+    pub(in crate::discovery::engine) fn write_off_first(&mut self) -> bool {
+        let Some(view) = self.pending_leader_exit_views.pop_first() else {
+            return false;
+        };
+        self.pending_leader_exit_order.remove(&view);
+        if self.counted_leader_exit_views.insert(view) {
+            self.task_uprobe_link_losses = self.task_uprobe_link_losses.saturating_add(1);
+        }
+        true
+    }
+
+    /// Views that lost their task-bound links to a leader exit.
+    pub(in crate::discovery::engine) fn link_losses(&self) -> u64 {
+        self.task_uprobe_link_losses
+    }
+
+    /// An unmatched exit of `pid` at or after `bound` that belongs to no
+    /// generation yet.
+    pub(in crate::discovery::engine) fn unclaimed_exit(&self, pid: u32, bound: u64) -> Option<u64> {
+        self.unmatched_leader_exit_events
+            .range((pid, bound)..=(pid, u64::MAX))
+            .find(|exit| !self.consumed_leader_exit_events.contains(exit))
+            .map(|(_, at)| *at)
+    }
+
+    /// The exit of `pid` at `at` belongs to one known generation.
+    pub(in crate::discovery::engine) fn claim_exit(&mut self, pid: u32, at: u64) {
+        self.consumed_leader_exit_events.insert((pid, at));
+    }
+
+    /// An unmatched exit of `pid` is on record.
+    pub(in crate::discovery::engine) fn has_unmatched_exit(&self, pid: u32) -> bool {
+        self.unmatched_leader_exit_events
+            .range((pid, 0)..=(pid, u64::MAX))
+            .next()
+            .is_some()
+    }
+
+    /// An older leader loss or a global native retirement settled: the next
+    /// frame runs at once. A scheduling hint, never an admission authority.
+    pub(in crate::discovery::engine) fn owe_recovery_frame(&mut self) {
+        self.immediate_exec_recovery_frame = true;
+    }
+
+    /// No recovery frame is owed any more.
+    pub(in crate::discovery::engine) fn drop_recovery_frame(&mut self) {
+        self.immediate_exec_recovery_frame = false;
+    }
+
+    /// Exits also report whether their process had mapped a provider.
+    pub(in crate::discovery::engine) fn split_exit_mappings(&mut self, enabled: bool) {
+        self.exit_map.set_enabled(enabled);
+    }
+
+    /// An exec of `pid` was recorded at `at`.
+    pub(in crate::discovery::engine) fn note_exec(&mut self, pid: u32, at: u64) {
+        self.exit_map.note_exec(pid, at);
+    }
+
+    /// The generation behind the last exec of `pid` ended.
+    pub(in crate::discovery::engine) fn drop_exec(&mut self, pid: u32) {
+        self.exit_map.drop_exec_for_pid(pid);
+    }
+
+    /// The view number was released.
+    pub(in crate::discovery::engine) fn forget_view(&mut self, view: ProcessViewId) {
+        self.pending_leader_exit_order.remove(&view);
+        self.leader_exit_hook_ns.remove(&view);
+    }
+
+    /// The state of a capture that has not started.
+    pub(in crate::discovery::engine) fn empty() -> Self {
+        Self {
+            immediate_exec_recovery_frame: false,
+            pending_leader_exit_views: BTreeSet::new(),
+            pending_leader_exit_order: BTreeMap::new(),
+            counted_leader_exit_views: BTreeSet::new(),
+            leader_exit_hook_ns: BTreeMap::new(),
+            group_last_record_ns: BTreeMap::new(),
+            exited_removed_leader_exit_views: BTreeMap::new(),
+            released_leader_exit_proofs: Vec::new(),
+            static_probes_process_wide: None,
+            unmatched_leader_exit_events: BTreeSet::new(),
+            consumed_leader_exit_events: BTreeSet::new(),
+            cgroup_ingress_overflow: false,
+            all_leader_exit_events: BTreeSet::new(),
+            exit_order_overflow: false,
+            exit_map: ExitMappingState::default(),
+            task_uprobe_link_losses: 0,
+        }
+    }
+}
+
 impl Engine {
     /// Records that `record`'s thread group ran in a kernel hook at its
     /// stamp. Any kind counts except the group's own leader-exit hooks: a
@@ -135,12 +297,7 @@ impl Engine {
         if self.is_proved_kthread_exit(pid, record.hook_ts_ns) {
             return;
         }
-        if self
-            .cgroup
-            .admitted_cgroup_views
-            .values()
-            .any(|admission| admission.covers(record.hook_ts_ns, pid))
-        {
+        if self.cgroup.covers(record.hook_ts_ns, pid) {
             // Covered but viewless: a scan/apply retired the view
             // before this ring exit arrived. The admitted generation
             // is dead, so its pending exe identity and exec timing
@@ -162,7 +319,7 @@ impl Engine {
         if self.leader_exit.unmatched_leader_exit_events.len() >= MAX_SCAN_PIDS {
             if !self.leader_exit.cgroup_ingress_overflow {
                 self.leader_exit.cgroup_ingress_overflow = true;
-                self.cgroup.pid_descendant_gaps = self.cgroup.pid_descendant_gaps.saturating_add(1);
+                self.cgroup.note_descendant_gap();
                 let subject = self.ingress_subject();
                 self.mark_partial(
                     subject,
@@ -181,7 +338,7 @@ impl Engine {
         // its fail-closed prune) stays single-counted; the ledger still
         // records the exit.
         if !self.match_newcomer_exit(pid, record.hook_ts_ns) {
-            self.cgroup.pid_descendant_gaps = self.cgroup.pid_descendant_gaps.saturating_add(1);
+            self.cgroup.note_descendant_gap();
         }
         // 6.14 Option B: exactly one static hint per novel unmatched
         // exit in extensive mode. The gap count above never depends
@@ -212,8 +369,7 @@ impl Engine {
                 record.kind,
                 DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
             ) && admitted.iter().any(|view| {
-                    self.cgroup.admitted_cgroup_views
-                        .get(view)
+                    self.cgroup.admission(*view)
                         .is_some_and(|admission| {
                             admission.pid == pid && record.hook_ts_ns <= admission.admitted_ns
                         })
@@ -262,7 +418,7 @@ impl Engine {
     /// the timing proof this loss already invalidated is not given back.
     pub(crate) fn settle_terminal_drain(&mut self) {
         self.note_graph_inputs_mutated();
-        self.loader.pending_loader_arm_scans.clear();
+        self.loader.clear_arm_scans();
         self.settle_all_pending_loader_scans(
             "a deferred loader memory scan was unresolved at capture cancellation or shutdown",
         );
@@ -302,7 +458,7 @@ impl Engine {
         for view in pending_views {
             self.close_owned_selection_for_view(view);
         }
-        if self.terminal.terminal_journal.is_some() {
+        if self.terminal.draining() {
             return;
         }
         let announced = Skipped {
@@ -375,15 +531,14 @@ impl Engine {
     pub(super) fn leader_exit_withdrawal_allowed(&self) -> bool {
         matches!(self.scope, Scope::System | Scope::Cgroup { .. })
             && self.leader_exit.static_probes_process_wide == Some(true)
-            && self.publish.counter_snapshot.ring_loss == 0
-            && self.publish.counter_snapshot.export_state_failures == 0
-            && self.publish.counter_snapshot.export_bounded_read_failures == 0
-            && self.publish.counter_snapshot.abi_refusals == 0
+            && self.publish.counters().ring_loss == 0
+            && self.publish.counters().export_state_failures == 0
+            && self.publish.counters().export_bounded_read_failures == 0
+            && self.publish.counters().abi_refusals == 0
             && self.malformed_discovery == 0
             && self.discovery_truncated == 0
             && self.pending_discovery_records.is_empty()
-            && self.terminal.terminal_batch.is_none()
-            && self.terminal.terminal_journal.is_none()
+            && self.terminal.is_clear()
     }
 
     /// No record from `pid`'s thread group is stamped at or after `exit_ns`.
@@ -514,7 +669,7 @@ impl Engine {
             .remove(&id);
         if self.leader_exit.counted_leader_exit_views.remove(&id)
             && let Some(proof) = proof
-            && self.leader_exit.released_leader_exit_proofs.len() < self.turnover.max_scan_pids
+            && self.leader_exit.released_leader_exit_proofs.len() < self.turnover.scan_limit()
         {
             self.leader_exit.released_leader_exit_proofs.push(proof);
         }
@@ -550,8 +705,7 @@ impl Engine {
         if newly_pending {
             // A new assessment dirties the current lap and restarts the
             // clean-pass count (R-26 N1).
-            self.graph.collected_assessment_lap.dirty = true;
-            self.graph.collected_assessment_lap.clean = 0;
+            self.graph.note_assessment_queued();
         }
         let earliest = self
             .leader_exit
@@ -673,7 +827,7 @@ impl Engine {
                     // No rescan will settle this view's pending poll, and
                     // the link loss is counted separately — forget the
                     // poll rather than publishing it twice (F1).
-                    self.turnover.polled_pids.remove(&pid);
+                    self.turnover.settle_poll(pid);
                 }
             }
         }
@@ -750,57 +904,4 @@ pub(super) fn finalize_pending_leader_exit_views(
             *losses = losses.saturating_add(1);
         }
     }
-}
-
-pub(super) struct LeaderExitState {
-    /// One-shot scheduling hint after an older leader loss or actual global
-    /// native retirement settles. It grants no admission authority.
-    pub(super) immediate_exec_recovery_frame: bool,
-    pub(super) pending_leader_exit_views: BTreeSet<ProcessViewId>,
-    pub(super) pending_leader_exit_order: BTreeMap<ProcessViewId, Option<u64>>,
-    pub(super) counted_leader_exit_views: BTreeSet<ProcessViewId>,
-    /// Earliest known leader-exit hook time per view with a queued
-    /// assessment (`None`: some exit of the view has unknown order). Kernel
-    /// lifecycle timestamps only, pruned when the view is released.
-    pub(super) leader_exit_hook_ns: BTreeMap<ProcessViewId, Option<u64>>,
-    /// Latest kernel hook time of any dispatched record from each thread
-    /// group other than its own leader-exit hooks (`u64::MAX`: an unstamped
-    /// record, unknown order). Bounded by retained pids plus one batch.
-    pub(super) group_last_record_ns: BTreeMap<u32, u64>,
-    /// Counted leader-exit views removed after their group provably fully
-    /// exited, with their pid and known exit hook time, so capture end can
-    /// still judge them. At most one entry per counted view.
-    pub(super) exited_removed_leader_exit_views: BTreeMap<ProcessViewId, (u32, u64)>,
-    /// Removal proofs `(pid, exit_ns)` of counted views whose ids went
-    /// back to the free list. Not keyed by id, so a later process on a
-    /// reused id can never borrow or withdraw them. Capped at the
-    /// process-view capacity; past the cap the count simply stays.
-    pub(super) released_leader_exit_proofs: Vec<(u32, u64)>,
-    /// Whether every dispatching session so far attached its static probes
-    /// process-wide (`None`: no batch yet). A pid-bound session (`--pid`,
-    /// `run`, a selected endpoint) cannot see surviving threads, so no
-    /// leader-exit loss may be withdrawn in it. Sticky once false.
-    pub(super) static_probes_process_wide: Option<bool>,
-    pub(super) unmatched_leader_exit_events: BTreeSet<(u32, u64)>,
-    /// Ledger exits already attributed to one generation (a live newcomer
-    /// mark, a pruned generation, or an admitted view by coalescing): each
-    /// exit belongs to one generation, so a later mark never claims it
-    /// again. A subset of `unmatched_leader_exit_events` (inserted only
-    /// with a ledger entry), so it shares that ledger's bound.
-    pub(super) consumed_leader_exit_events: BTreeSet<(u32, u64)>,
-    pub(super) cgroup_ingress_overflow: bool,
-    /// Every leader exit once, before matched/unmatched attribution:
-    /// the complete order ledger behind reuse proofs. Gap attribution
-    /// consumes `unmatched_leader_exit_events` without erasing the
-    /// generation-order fact a later reuse check needs; matched exits,
-    /// covered-but-viewless exits, and proved-kthread exits all land
-    /// here (a hook-unknown exit proves no ordering and is skipped).
-    /// Bounded like the unmatched ledger, with its own honest overflow.
-    pub(super) all_leader_exit_events: BTreeSet<(u32, u64)>,
-    pub(super) exit_order_overflow: bool,
-    /// 6.14 Option A exit-time mapping split: capture-local
-    /// mapped/unknown counts over the novel unmatched-exit
-    /// subpopulation. Read only while extensive mode is armed.
-    pub(super) exit_map: ExitMappingState,
-    pub(super) task_uprobe_link_losses: u64,
 }

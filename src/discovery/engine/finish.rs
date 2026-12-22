@@ -5,6 +5,55 @@
 use super::*;
 
 mod terminal_drain;
+
+owned_state! {
+    pub(in crate::discovery::engine) struct TerminalState {
+        terminal_batch: Option<TerminalBatch>,
+        terminal_journal: Option<TerminalJournal>,
+        /// Terminal-drain quanta that stopped at the shared allowance with
+        /// terminal work unfinished. Sticky evidence, like quiescence
+        /// overflow: a terminal drain that ends here never claims complete.
+        terminal_capacity_backlog: u64,
+    }
+}
+
+impl TerminalState {
+    /// A terminal loader drain is under way: its journal owns the pass.
+    pub(in crate::discovery::engine) fn draining(&self) -> bool {
+        self.terminal_journal.is_some()
+    }
+
+    /// The loader context whose terminal drain is under way.
+    pub(in crate::discovery::engine) fn drain_owner(&self) -> Option<LoaderContextId> {
+        self.terminal_journal.map(|journal| journal.owner)
+    }
+
+    /// The retained terminal batch.
+    pub(in crate::discovery::engine) fn batch(&self) -> Option<&TerminalBatch> {
+        self.terminal_batch.as_ref()
+    }
+
+    /// Neither a journal nor a batch is retained.
+    pub(in crate::discovery::engine) fn is_clear(&self) -> bool {
+        self.terminal_batch.is_none() && self.terminal_journal.is_none()
+    }
+
+    /// How much the retained batch holds and whether it is complete.
+    pub(in crate::discovery::engine) fn batch_progress(&self) -> Option<(usize, bool)> {
+        self.terminal_batch
+            .as_ref()
+            .map(|batch| (batch.len(), batch.complete))
+    }
+
+    /// The state of a capture that has not started.
+    pub(in crate::discovery::engine) fn empty() -> Self {
+        Self {
+            terminal_batch: None,
+            terminal_journal: None,
+            terminal_capacity_backlog: 0,
+        }
+    }
+}
 impl Engine {
     /// True when the stashed triple shows negative conservation on a
     /// measured ring (userspace consumed plus queued above kernel
@@ -24,13 +73,7 @@ impl Engine {
     }
 
     pub(crate) fn finish_owned_selection_coverage(&mut self, natural_exit: bool) {
-        for binding in self.selection.selection_bindings.values_mut() {
-            if natural_exit {
-                binding.coverage.close_naturally();
-            } else {
-                binding.coverage.invalidate();
-            }
-        }
+        self.selection.close_owned(natural_exit);
     }
 
     pub(super) fn begin_terminal_drain<T>(
@@ -172,7 +215,7 @@ impl Engine {
         closure: &mut PauseClosure,
     ) {
         // May mutate loader contexts below; selection retainment re-derives.
-        self.publish.plan_rebuild_stable = false;
+        self.publish.note_plan_moved();
         let Some(journal) = self.terminal.terminal_journal.as_mut() else {
             return;
         };
@@ -345,7 +388,7 @@ impl Engine {
         closure: &mut PauseClosure,
     ) -> Result<Option<bool>> {
         // May mutate loader contexts below; selection retainment re-derives.
-        self.publish.plan_rebuild_stable = false;
+        self.publish.note_plan_moved();
         let Some(mut batch) = self.terminal.terminal_batch.take() else {
             let Some(journal) = self.terminal.terminal_journal else {
                 return Ok(Some(false));
@@ -509,7 +552,7 @@ impl Engine {
         self.discovery_backlog_pending(0)
             || self.terminal.terminal_batch.is_some()
             || self.terminal.terminal_journal.is_some()
-            || self.graph.collected_graph.is_some()
+            || self.graph.is_live()
     }
 
     /// Records a terminal drain stopping at the shared allowance with
@@ -541,182 +584,6 @@ impl Engine {
             crate::render::PrearmWatchEnd::ScopeEnd,
             crate::attach::monotonic_ns(),
         );
-    }
-
-    /// Ends every pre-arm watch's tracking for an explicit cause, exactly
-    /// once per watch, and re-renders the discovery records.
-    pub(crate) fn end_prearm_watches_at(
-        &mut self,
-        cause: crate::render::PrearmWatchEnd,
-        now: Option<u64>,
-    ) {
-        if self.prearm_watch.prearm.is_empty() {
-            return;
-        }
-        self.prearm_watch.prearm.end_all(cause, now);
-        self.retire_prematurely_ended_watch_slots();
-        self.rerender_prearm_watches();
-    }
-
-    /// Closes the capture for every pre-arm watch (packet 6.13, R2-D1-4/5/7):
-    /// final link evaluation, idle qualification over the closed interval
-    /// (armed + clean terminal observation/scope/link health + no observed
-    /// use), the end for `cause`, and the evidence-assembly merge of attach
-    /// keys from real session stamps. `used` names modules with observed
-    /// calls, or is absent when the terminal read cannot prove no use.
-    /// `attach_failures` are the session's `(slot, reason)` failures
-    /// for per-module health; `kernel`/`malformed_records` are the terminal
-    /// call-observation health the run path sampled beside the reports.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn finish_prearm_capture(
-        &mut self,
-        session: &impl EngineSession,
-        cause: crate::render::PrearmWatchEnd,
-        used: Option<&BTreeSet<plan::ModuleId>>,
-        attach_failures: &[(u32, String)],
-        now: Option<u64>,
-        kernel: &crate::metrics::KernelEvidence,
-        malformed_records: u64,
-        hold: Option<crate::discovery::pause::PauseGateHold>,
-        owned_run: bool,
-        release_ns: Option<u64>,
-    ) {
-        // Shut down learning before assembly: the drain joins first so
-        // no send is in flight, everything it sent stages now, and a
-        // lost tail files loudly instead of vanishing silently.
-        self.shutdown_file_learning();
-        // Generic attach/window assembly is independent of the optional
-        // pre-arm watch transitions below: a capture without pre-arm
-        // watches still gets its late-discovery windows assembled.
-        if !self.prearm_watch.prearm.is_empty() {
-            // F2: terminal health is computed before any link verification,
-            // so a final link-only snapshot cannot advance the proven-clean
-            // bound when the counters already show loss. Identity is
-            // rechecked first for the same reason: a watched object whose
-            // held-fd recheck fails has unproven identity, which gates its
-            // bound, its idle claim and its end cause.
-            let identity = self.recheck_prearm_identity();
-            let link_gap = self.physical_gap.open
-                || self.physical_gap.unknown
-                || self.physical_gap.episodes > 0
-                || self.leader_exit.task_uprobe_link_losses > 0
-                || self.multi_rebuild_gaps > 0;
-            let objects: BTreeMap<plan::ModuleId, PinnedObjectId> = self
-                .plan
-                .modules
-                .iter()
-                .map(|module| (module.id, module.object))
-                .collect();
-            let mut module_of: BTreeMap<PinnedObjectId, plan::ModuleId> = BTreeMap::new();
-            for (id, object) in &objects {
-                module_of.insert(*object, *id);
-            }
-            let global_health = crate::prearm_module::PrearmHealth {
-                discovery_ring_loss: self.publish.counter_snapshot.ring_loss,
-                discovery_state_failures: self.publish.counter_snapshot.export_state_failures,
-                discovery_read_failures: self.publish.counter_snapshot.export_bounded_read_failures,
-                discovery_truncated: self.discovery_truncated,
-                malformed_discovery: self.malformed_discovery,
-                discovery_abi_refusals: self.publish.counter_snapshot.abi_refusals,
-                kernel: *kernel,
-                use_counts_known: used.is_some(),
-                malformed_records,
-                link_gap,
-                own_attach_failures: false,
-                identity_unproven: false,
-            };
-            let health_by_object = self.prearm_health_by_object(
-                &global_health,
-                attach_failures,
-                &module_of,
-                &identity,
-            );
-            let gate: BTreeMap<PinnedObjectId, bool> = health_by_object
-                .iter()
-                .map(|(object, health)| (*object, crate::prearm_module::idle_health_clean(health)))
-                .collect();
-            let global_clean = crate::prearm_module::idle_health_clean(&global_health);
-            self.refresh_prearm_liveness_gated(session, now, &gate, global_clean, &identity);
-            for (object, watch) in self.prearm_watch.prearm.watches_mut() {
-                // Use the same gate for verification and truncation.
-                let health = health_by_object
-                    .get(object)
-                    .copied()
-                    .unwrap_or(global_health);
-                let clean = crate::prearm_module::idle_health_clean(&health);
-                if let Some(module) = module_of.get(object) {
-                    watch.evaluate_idle(used.is_some_and(|ids| ids.contains(module)), clean);
-                }
-                if !clean && watch.render().state == crate::render::PrearmWatchState::Armed {
-                    watch.end(crate::prearm_module::prearm_loss_cause(&health), now);
-                }
-            }
-            self.prearm_watch.prearm.end_all(cause, now);
-            // F3: a change detected after the stop must not extend the
-            // published bound past it.
-            self.prearm_watch.prearm.clamp_all_to_stop(now);
-            self.rerender_prearm_watches();
-        }
-        let stamps: BTreeMap<u32, u64> = self
-            .plan
-            .slots
-            .iter()
-            .filter_map(|slot| {
-                session
-                    .slot_attached_at(slot.index)
-                    .map(|stamp| (slot.index, stamp))
-            })
-            .collect();
-        // R2-D1-6 proofs behind explicitly empty windows: the pause-gate
-        // producer for owned `run` holds; later producers extend this map.
-        let mut proofs = BTreeMap::new();
-        proofs.extend(Self::pause_gate_exactness_proofs(
-            self.prearm_watch.prearm.watches(),
-            &self.plan,
-            &stamps,
-            hold,
-            owned_run,
-            release_ns,
-        ));
-        // Owned `run` sessions never see ordering proofs, even with a
-        // planted verdict: the witness is dropped at finalize (§3 guard),
-        // and the call site withholds the verdict independently.
-        let verdict = if owned_run {
-            &None
-        } else {
-            &self.prearm_watch.prearm_witness
-        };
-        proofs.extend(Self::ordering_evidence_exactness_proofs(
-            self.prearm_watch.prearm.watches(),
-            &self.plan,
-            &stamps,
-            verdict,
-            self.prearm_watch.prearm.scope_start_ns(),
-            &self.pinned,
-        ));
-        let first_stamps: BTreeMap<plan::AttachKey, (Option<u64>, u64)> = self
-            .plan
-            .slots
-            .iter()
-            .filter_map(|slot| {
-                let key = plan::AttachKey::of(slot);
-                session.key_first_attach(key).map(|first| (key, first))
-            })
-            .collect();
-        self.prearm_watch.prearm.assemble(
-            &mut self.discovery.modules,
-            &self.plan,
-            &stamps,
-            &first_stamps,
-            &proofs,
-        );
-        super::module_only::file_unproven_module_only_gaps(self);
-        self.publish_terminal_learned_records();
-        if !self.prearm_watch.prearm.is_empty() {
-            // Retire after assembly: deactivation unresolves declared keys,
-            // and the stamps are historical facts the assembly must still read.
-            self.retire_prematurely_ended_watch_slots();
-        }
     }
 }
 
@@ -777,13 +644,4 @@ pub(super) struct TerminalJournal {
     pub(super) owner: LoaderContextId,
     pub(super) dispatch_started: bool,
     pub(super) retry_used: bool,
-}
-
-pub(super) struct TerminalState {
-    pub(super) terminal_batch: Option<TerminalBatch>,
-    pub(super) terminal_journal: Option<TerminalJournal>,
-    /// Terminal-drain quanta that stopped at the shared allowance with
-    /// terminal work unfinished. Sticky evidence, like quiescence
-    /// overflow: a terminal drain that ends here never claims complete.
-    pub(super) terminal_capacity_backlog: u64,
 }

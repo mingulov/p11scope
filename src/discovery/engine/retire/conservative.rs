@@ -329,7 +329,7 @@ impl Engine {
             RetirementPoll::Settled => {
                 self.retire.pending_global_retirement = None;
                 if !self.cancellation_requested() && !session.mutation_stopped() {
-                    self.leader_exit.immediate_exec_recovery_frame = true;
+                    self.leader_exit.owe_recovery_frame();
                     self.retire.global_retirement_frame_owed = true;
                 }
                 true
@@ -474,16 +474,6 @@ impl Engine {
         }
     }
 
-    /// Closes up to `max` retired graph files (§1.8); `true` when the
-    /// chain is empty. The retired-file debt lives beyond the graph on
-    /// the Engine chain so no synchronous close joins a graph credit.
-    pub(crate) fn close_retired_files(&mut self, max: usize) -> bool {
-        match self.graph.retired_files.as_mut() {
-            Some(handoff) => handoff.close_some(max),
-            None => true,
-        }
-    }
-
     /// Applies one Intake readiness verdict (§1.4): ready joins
     /// `pending_retirements` with its intent kept for Consume; unready or
     /// failed proofs are disposed once with an OD-7 disclosure. Factored so
@@ -522,38 +512,6 @@ impl Engine {
     pub(in crate::discovery::engine) fn dispose_collected_finish_recovery_hint(&mut self) {
         debug_assert!(self.retire.pending_global_retirement.is_none());
         self.retire.global_retirement_frame_owed = false;
-        self.leader_exit.immediate_exec_recovery_frame = false;
-    }
-
-    /// Deactivates the plan slots of prematurely ended watches
-    /// (`object_changed`, `health_loss`, `scope_uncertain`, `attached`):
-    /// no probe for them attaches after their `until_ns`, and the ordinary
-    /// `is_active` machinery agrees. Natural closes (`scope_end`, `stop`)
-    /// end the capture itself, so their slots stay untouched.
-    pub(in crate::discovery::engine) fn retire_prematurely_ended_watch_slots(&mut self) {
-        use crate::render::PrearmWatchEnd::*;
-        let premature: BTreeSet<plan::AttachKey> = self
-            .prearm_watch
-            .prearm
-            .watches()
-            .values()
-            .filter(|watch| {
-                matches!(
-                    watch.ended_by(),
-                    Some(ObjectChanged) | Some(HealthLoss) | Some(ScopeUncertain) | Some(Attached)
-                )
-            })
-            .flat_map(|watch| watch.declared().iter().copied())
-            .collect();
-        let indices: Vec<u32> = premature
-            .iter()
-            .filter_map(|key| self.plan.slot_index_for_key(*key))
-            .collect();
-        if !indices.is_empty() {
-            self.publish.plan_rebuild_stable = false;
-        }
-        for index in indices {
-            self.plan.deactivate(index);
-        }
+        self.leader_exit.drop_recovery_frame();
     }
 }

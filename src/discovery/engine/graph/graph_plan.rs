@@ -25,7 +25,7 @@ impl Engine {
             modules,
             &self.manifests,
             pins,
-            self.selection.broad_admit,
+            self.selection.broad_admit(),
         );
         match self.plan.poll_conservative_rebuild(
             sources,

@@ -61,13 +61,13 @@ impl Engine {
                             malformed,
                         },
                     );
-                    self.frame.frame_fresh_blocked = false;
+                    self.frame.note_fresh_blocked(false);
                     return Ok((records, malformed, false));
                 }
             }
         }
         let fresh_blocked = !observed_empty;
-        self.frame.frame_fresh_blocked = fresh_blocked;
+        self.frame.note_fresh_blocked(fresh_blocked);
         Ok((records, malformed, fresh_blocked))
     }
     /// One graph credit (§1.6, §1.9): takes the boxed graph, steps exactly
@@ -204,10 +204,10 @@ impl Engine {
     ) -> GraphService {
         use std::ops::Bound::{Excluded, Unbounded};
         let next = match graph.intake_after {
-            None => self.retire.retirement_intents.keys().next().copied(),
+            None => self.retire.intents().keys().next().copied(),
             Some(after) => self
                 .retire
-                .retirement_intents
+                .intents()
                 .range((Excluded(after), Unbounded))
                 .next()
                 .map(|(view, _)| *view),
@@ -238,21 +238,20 @@ impl Engine {
             self.graph.collected_intake_intents =
                 self.graph.collected_intake_intents.saturating_add(1);
         }
-        let Some(cause) = self.retire.retirement_intents.get(&view).copied() else {
+        let Some(cause) = self.retire.intent(view) else {
             // Unreachable: the barrier fences dispatch while a graph exists,
             // so intents only leave through Intake and Consume.
             return idle;
         };
         if self.views.iter().all(|owner| owner.id() != view) {
             // No ProcessView: drop the intent now; no ID release at Q.
-            self.retire.retirement_intents.remove(&view);
-            self.retire.ready_expected_removals.remove(&view);
+            self.retire.settle_intent(view);
             return idle;
         }
         if cause == RetirementCause::ExecRefresh {
             // OD-3: an exec refresh observed before the terminal stop is not
             // rescanned. The view stays.
-            self.retire.retirement_intents.remove(&view);
+            self.retire.settle_intent(view);
             self.mark_partial(
                 "live discovery lifecycle",
                 "an exec refresh observed before the terminal stop was not rescanned",
@@ -264,9 +263,7 @@ impl Engine {
             .iter()
             .find(|owner| owner.id() == view)
             .expect("view presence checked above");
-        let ready = if self.retire.ready_expected_removals.contains(&view)
-            && cause == RetirementCause::ExpectedRemoval
-        {
+        let ready = if self.retire.removal_proven(view, cause) {
             Ok(true)
         } else {
             retirement_ready(cause, retained)
@@ -289,10 +286,10 @@ impl Engine {
         if graph.sel_storage.is_none() {
             // Count pass: walk both sets without inserting.
             if let Some(next) = match graph.sel_after_view {
-                None => self.retire.pending_retirements.first().copied(),
+                None => self.retire.queued().first().copied(),
                 Some(after) => self
                     .retire
-                    .pending_retirements
+                    .queued()
                     .range((Excluded(after), Unbounded))
                     .next()
                     .copied(),
@@ -302,10 +299,10 @@ impl Engine {
                 return Self::graph_idle(true);
             }
             if let Some(next) = match graph.sel_after_key {
-                None => self.retire.pending_rejected_keys.first().copied(),
+                None => self.retire.rejected_keys().first().copied(),
                 Some(after) => self
                     .retire
-                    .pending_rejected_keys
+                    .rejected_keys()
                     .range((Excluded(after), Unbounded))
                     .next()
                     .copied(),
@@ -332,10 +329,10 @@ impl Engine {
         }
         // Insert pass: the reservation precedes every insert.
         if let Some(next) = match graph.sel_after_view {
-            None => self.retire.pending_retirements.first().copied(),
+            None => self.retire.queued().first().copied(),
             Some(after) => self
                 .retire
-                .pending_retirements
+                .queued()
                 .range((Excluded(after), Unbounded))
                 .next()
                 .copied(),
@@ -345,10 +342,10 @@ impl Engine {
             return Self::graph_idle(true);
         }
         if let Some(next) = match graph.sel_after_key {
-            None => self.retire.pending_rejected_keys.first().copied(),
+            None => self.retire.rejected_keys().first().copied(),
             Some(after) => self
                 .retire
-                .pending_rejected_keys
+                .rejected_keys()
                 .range((Excluded(after), Unbounded))
                 .next()
                 .copied(),

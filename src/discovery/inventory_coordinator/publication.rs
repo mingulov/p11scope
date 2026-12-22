@@ -799,8 +799,8 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
         self.synchronize_caller_metadata(crate::discovery::caller_registry::now_ns());
         BatchReceipt {
-            engine_facts: self.engine.publish.facts_revision,
-            engine_published: self.engine.publish.published_facts_revision,
+            engine_facts: self.engine.publish.revision(),
+            engine_published: self.engine.publish.published_revision(),
             registry_facts: self.registry.facts_revision(),
             registry_published: self.registry.published_revision(),
             registry_applied,

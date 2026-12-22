@@ -24,12 +24,7 @@ impl Engine {
         &mut self,
         context: LoaderContextId,
     ) {
-        for binding in self.selection.selection_bindings.values_mut() {
-            if binding.context == context {
-                binding.retired = true;
-                binding.coverage.retire();
-            }
-        }
+        self.selection.retire_context(context);
     }
 
     // The persistent view intent and original terminal journal retain the
@@ -47,7 +42,7 @@ impl Engine {
         closure: &mut PauseClosure,
     ) -> Result<(bool, bool)> {
         // May mutate loader contexts below; selection retainment re-derives.
-        self.publish.plan_rebuild_stable = false;
+        self.publish.note_plan_moved();
         if self
             .owned_initial_exec
             .is_some_and(|initial| initial.view == view)
@@ -58,7 +53,7 @@ impl Engine {
         // A pending journal owns this retirement pass: advance it once before
         // any other context of this view is touched, and never start a second
         // authority while it survives.
-        if self.terminal.terminal_journal.is_some() {
+        if self.terminal.draining() {
             match self.continue_terminal_batch(
                 session,
                 additions_allowed,
@@ -80,24 +75,19 @@ impl Engine {
                 }
                 Err(error) => return Err(error),
             }
-            if self.terminal.terminal_journal.is_some() {
+            if self.terminal.draining() {
                 return Ok((changed, false));
             }
         }
         self.retire_view_getter_context(view, session, additions_allowed, closure);
-        let collected_finish = self.graph.collected_finish_actions.is_some();
+        let collected_finish = self.graph.finishing();
         for context_id in self
             .loader_registry
             .ids_for_view(view)
             .into_iter()
             .take(if collected_finish { 1 } else { usize::MAX })
         {
-            self.loader
-                .pending_loader_arm_scans
-                .remove(&PendingLoaderScanKey {
-                    view,
-                    context: context_id,
-                });
+            self.loader.forget_context(view, context_id);
             let Some(context) = self.loader_registry.context(context_id).cloned() else {
                 continue;
             };
@@ -105,7 +95,7 @@ impl Engine {
                 // A prior one-shot retirement reached its terminal state but
                 // could not remove the registry entry. Never detach it twice.
             } else if context.was_attached {
-                if self.terminal.terminal_journal.is_some() {
+                if self.terminal.draining() {
                     bail!("terminal loader drain authority is already pending");
                 }
                 let detach_retire_dynamic_start = crate::attach::monotonic_ns();
@@ -116,12 +106,7 @@ impl Engine {
                     detach_retire_dynamic_start,
                     crate::attach::monotonic_ns(),
                 );
-                for binding in self.selection.selection_bindings.values_mut() {
-                    if binding.context == context_id {
-                        binding.retired = true;
-                        binding.coverage.retire();
-                    }
-                }
+                self.selection.retire_context(context_id);
                 if detach_failed {
                     closure.fail();
                     *additions_allowed = false;
@@ -150,11 +135,10 @@ impl Engine {
                     // the originals for rejection.
                     let owner_ok = self
                         .terminal
-                        .terminal_batch
-                        .as_ref()
+                        .batch()
                         .is_some_and(|batch| batch.authority.owner == context_id);
                     if !owner_ok {
-                        let error = if self.terminal.terminal_batch.is_none() {
+                        let error = if self.terminal.batch().is_none() {
                             anyhow!("terminal loader drain batch is missing")
                         } else {
                             anyhow!("terminal selection handoff named the wrong loader owner")

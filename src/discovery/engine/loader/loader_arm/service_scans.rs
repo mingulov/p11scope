@@ -39,8 +39,7 @@ impl Engine {
         // all-`unknown` split. `gap_exit_mappings` reads `None`
         // unless armed.
         self.leader_exit
-            .exit_map
-            .set_enabled(gap && policy.wants_instance_hooks());
+            .split_exit_mappings(gap && policy.wants_instance_hooks());
         if gap || pid {
             self.extensive.snapshot_watched(&self.pinned);
         }
@@ -73,15 +72,10 @@ impl Engine {
                 || self.budget.stopped_now().is_some()
                 || records_pending
                 || self.discovery_backlog_pending(session.staged_discovery_len())
-                || self.pressure.pressure_service_active
-                || self.pressure.pressure_rotation_pending
-                || self.pressure.pressure_episode.is_some()
-                || self.pressure.pressure_protection.block_all
-                || !self.pressure.pressure_protection.pids.is_empty()
-                || self.terminal.terminal_journal.is_some()
-                || self.terminal.terminal_batch.is_some()
+                || !self.pressure.is_idle()
+                || !self.terminal.is_clear()
                 || !pending_views.is_empty()
-                || !self.retire.pending_retirements.is_empty()
+                || !self.retire.queued().is_empty()
             {
                 complete = false;
                 break;

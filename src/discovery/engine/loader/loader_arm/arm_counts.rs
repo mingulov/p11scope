@@ -29,7 +29,7 @@ impl Engine {
             let Some(position) = self.views.iter().position(|view| view.id() == spec.view) else {
                 continue;
             };
-            if self.retire.retirement_intents.contains_key(&spec.view)
+            if self.retire.intents().contains_key(&spec.view)
                 || !self.views[position].still_the_same()
                 || !self
                     .pinned

@@ -233,7 +233,7 @@ impl Engine {
             let bound = self.newcomer_generation_bound(pid);
             self.remember_pruned_newcomer_gap(pid, bound, upper);
             if counted.is_none() {
-                self.cgroup.pid_descendant_gaps = self.cgroup.pid_descendant_gaps.saturating_add(1);
+                self.cgroup.note_descendant_gap();
             }
         }
     }
@@ -285,7 +285,7 @@ impl Engine {
             self.newcomer
                 .newcomer_counted
                 .insert(pid, NewcomerGapCount::Finish);
-            self.cgroup.pid_descendant_gaps = self.cgroup.pid_descendant_gaps.saturating_add(1);
+            self.cgroup.note_descendant_gap();
         }
     }
 }

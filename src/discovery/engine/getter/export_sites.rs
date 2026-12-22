@@ -352,7 +352,7 @@ impl Engine {
                 return;
             };
             if terminal
-                && !self.selection.selection_bindings.values().any(|binding| {
+                && !self.selection.bindings().values().any(|binding| {
                     binding.context == context
                         && binding.object == object
                         && binding.file_offset == file_offset

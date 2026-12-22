@@ -8,6 +8,106 @@ pub(super) use self::merge::*;
 
 mod merge;
 
+owned_state! {
+    pub(in crate::discovery::engine) struct CarriedState {
+        /// Test-only: [`Self::carried_rows_would_drop`] full-scan computations
+        /// vs cache hits, cumulative per engine. Repeated quiet checks over
+        /// unchanged inputs must hit, not recompute.
+        #[cfg(test)]
+        carried_drop_computations_for_test: u64,
+        /// Test-only: see `carried_drop_computations_for_test`.
+        #[cfg(test)]
+        carried_drop_cache_hits_for_test: u64,
+        /// Test-only: carrier-only pins reclaimed when their final carrier
+        /// retired, cumulative per engine.
+        #[cfg(test)]
+        carrier_pins_reclaimed_for_test: u64,
+        /// Rowless carrier pins that qualified for reclaim but waited
+        /// past the per-rebuild cap ([`CARRIED_RETIRE_PER_ASSEMBLY`]).
+        /// The next rebuild re-evaluates them first (a pin that regained
+        /// rows or a co-owner drops out instead of reclaiming), so
+        /// bulk reject/bind losses pace at one stride per rebuild like
+        /// normalize drops. Non-empty defeats the quiet fast paths (see
+        /// [`Self::carried_rows_would_drop`]), so the rollover always
+        /// drains. Memory-only ids; each still pins its file until the
+        /// reclaiming rebuild.
+        carrier_reclaim_pending: BTreeSet<PinnedObjectId>,
+        /// Whether the last inventory selection left any enumerated scope
+        /// member outside the desired set (stashed once per tick, beside the
+        /// selection itself, so every path — pressure, zero-cap, over-cap and
+        /// under-cap — maintains it). An unselected member is unscanned with
+        /// no arrival mark and no queued work, so
+        /// [`Self::carried_absence_proven`] requires this to be false: spare
+        /// view capacity alone cannot prove no unscanned member sits outside
+        /// the admitted set (cooling and otherwise excluded members are the
+        /// isolated shape). Same freshness as the arrival marks and queues:
+        /// last tick's membership state; no carrier exists before the first
+        /// tick stashes it.
+        last_selection_deferred_any: bool,
+        /// Whether the last scope walk enumerated every member (stashed once
+        /// per inventory tick beside the selection bit, and once per
+        /// conservative replay by the newcomer-mark freshen). A cgroup member
+        /// outside the observer's PID namespace lists as `0` and is omitted
+        /// from the PID set with a skip; an unreadable `cgroup.procs` or
+        /// directory entry likewise hides members. Absence must be proven
+        /// over the full member set, so [`Self::carried_absence_proven`]
+        /// requires this to be true: on a partial walk every carrier is kept
+        /// and the walk's skips stay filed as the named gap. Distinct from
+        /// the selection bit (a complete walk that deferred a listed member).
+        /// Defaults true so direct-candidate tests (no tick walked) read as
+        /// complete; the first tick/replay stashes the real verdict before
+        /// any retirement can use it, and no carrier exists before then.
+        last_scope_walk_complete: bool,
+        /// Cached [`Self::carried_rows_would_drop`] verdict, qualified by the
+        /// exact tick signals that feed it plus the commit-epoch lengths.
+        /// Quiet checks (the tick idle gate and both candidate fast-path
+        /// gates) ask the same question every tick; without this each asks a
+        /// full nested interface/table scan (2,346 entry comparisons for one
+        /// 68-entry table). The cache is invalidated on every commit epoch
+        /// (inside [`Self::refresh_held_view_ids`], which runs beside every
+        /// modules/views assignment except the terminal graph install that
+        /// ends the capture), so within one epoch modules/views are fixed and
+        /// the tick signals below are the only varying inputs — the key is
+        /// exact. A hit returns O(1); a miss recomputes once and stores.
+        carried_drop_cache: Option<CarriedDropCache>,
+    }
+}
+
+impl CarriedState {
+    /// An inventory selection ended; `deferred_any` says whether it left
+    /// an enumerated scope member out.
+    pub(in crate::discovery::engine) fn note_selection(&mut self, deferred_any: bool) {
+        self.last_selection_deferred_any = deferred_any;
+    }
+
+    /// A scope walk ended; `complete` says whether it listed every member.
+    pub(in crate::discovery::engine) fn note_scope_walk(&mut self, complete: bool) {
+        self.last_scope_walk_complete = complete;
+    }
+
+    /// Committed modules or views changed: the cached drop verdict no
+    /// longer qualifies.
+    pub(in crate::discovery::engine) fn note_commit(&mut self) {
+        self.carried_drop_cache = None;
+    }
+
+    /// The state of a capture that has not started.
+    pub(in crate::discovery::engine) fn empty() -> Self {
+        Self {
+            #[cfg(test)]
+            carried_drop_computations_for_test: 0,
+            #[cfg(test)]
+            carried_drop_cache_hits_for_test: 0,
+            #[cfg(test)]
+            carrier_pins_reclaimed_for_test: 0,
+            carrier_reclaim_pending: BTreeSet::new(),
+            last_selection_deferred_any: false,
+            last_scope_walk_complete: true,
+            carried_drop_cache: None,
+        }
+    }
+}
+
 /// Cached carrier-drop verdict with its exact qualifying key (F3a).
 /// Within one commit epoch (see `carried_drop_cache`) the only inputs
 /// to [`Engine::carried_rows_would_drop`] that can vary are the six
@@ -33,7 +133,7 @@ impl Engine {
     /// harvest path names drops on the diagnostics channel in product.
     #[cfg(test)]
     pub(crate) fn merge_tables_dropped(&self) -> u64 {
-        self.learn.merge_tables_dropped
+        self.learn.tables_dropped()
     }
 
     /// Fresh live tables the per-module live allowance dropped.
@@ -63,10 +163,7 @@ impl Engine {
     /// `merge_tables_marked`, the run-learned harvest, and the
     /// carried-carrier unions (via `normalize_carried_modules`).
     pub(super) fn absorb_merge_overflow(&mut self, overflow: MergeOverflow) {
-        self.learn.merge_tables_dropped = self
-            .learn
-            .merge_tables_dropped
-            .saturating_add(overflow.dropped);
+        self.learn.note_tables_dropped(overflow.dropped);
         if overflow.live_dropped > 0 {
             self.merge_live_tables_dropped = self
                 .merge_live_tables_dropped
@@ -100,10 +197,10 @@ impl Engine {
     /// admitted, so absence re-proves on the first complete, serviced walk.
     pub(super) fn carried_absence_proven(&self) -> bool {
         self.carried.last_scope_walk_complete
-            && self.newcomer.newcomer_first_seen.is_empty()
+            && self.newcomer.no_arrivals()
             && self.refresh_queue.is_empty()
-            && self.newcomer.held_back.is_empty()
-            && self.views.len() < self.turnover.max_scan_pids
+            && self.newcomer.none_held_back()
+            && self.views.len() < self.turnover.scan_limit()
             && !self.carried.last_selection_deferred_any
     }
 
@@ -141,10 +238,10 @@ impl Engine {
         let key = CarriedDropCache {
             verdict: false,
             walk_complete: self.carried.last_scope_walk_complete,
-            marks_empty: self.newcomer.newcomer_first_seen.is_empty(),
+            marks_empty: self.newcomer.no_arrivals(),
             refresh_empty: self.refresh_queue.is_empty(),
-            held_back_empty: self.newcomer.held_back.is_empty(),
-            spare_capacity: self.views.len() < self.turnover.max_scan_pids,
+            held_back_empty: self.newcomer.none_held_back(),
+            spare_capacity: self.views.len() < self.turnover.scan_limit(),
             selection_deferred: self.carried.last_selection_deferred_any,
             modules_len: self.modules.len(),
             views_len: self.views.len(),
@@ -244,19 +341,14 @@ impl Engine {
         let mut selection_referenced: BTreeSet<PinnedObjectId> = BTreeSet::new();
         selection_referenced.extend(
             self.selection
-                .selection_claims
+                .claims()
                 .keys()
                 .flat_map(|key| [key.hook_owner, key.selected_object]),
         );
+        selection_referenced.extend(self.selection.tables().values().map(|fact| fact.object));
         selection_referenced.extend(
             self.selection
-                .selection_tables
-                .values()
-                .map(|fact| fact.object),
-        );
-        selection_referenced.extend(
-            self.selection
-                .selection_bindings
+                .bindings()
                 .values()
                 .map(|binding| binding.object),
         );
@@ -294,15 +386,10 @@ impl Engine {
             if manifest_referenced.contains(&id) {
                 continue;
             }
-            if self.prearm_watch.prearm.watches().contains_key(&id) {
+            if self.prearm_watch.watches().watches().contains_key(&id) {
                 continue;
             }
-            if self
-                .prearm_watch
-                .prearm_witness
-                .as_ref()
-                .is_some_and(|witness| witness.contains_key(&id))
-            {
+            if self.prearm_watch.has_verdict(id) {
                 continue;
             }
             if removed >= CARRIED_RETIRE_PER_ASSEMBLY {
@@ -337,67 +424,4 @@ impl Engine {
     /// stale or admission checks. No `ProcessView` ever carries this
     /// ID, and no engine path may open, retain, refresh or retire it.
     pub(crate) const CARRIED_VIEW_ID: ProcessViewId = ProcessViewId(u32::MAX - 2);
-}
-
-pub(super) struct CarriedState {
-    /// Test-only: [`Self::carried_rows_would_drop`] full-scan computations
-    /// vs cache hits, cumulative per engine. Repeated quiet checks over
-    /// unchanged inputs must hit, not recompute.
-    #[cfg(test)]
-    pub(super) carried_drop_computations_for_test: u64,
-    /// Test-only: see `carried_drop_computations_for_test`.
-    #[cfg(test)]
-    pub(super) carried_drop_cache_hits_for_test: u64,
-    /// Test-only: carrier-only pins reclaimed when their final carrier
-    /// retired, cumulative per engine.
-    #[cfg(test)]
-    pub(super) carrier_pins_reclaimed_for_test: u64,
-    /// Rowless carrier pins that qualified for reclaim but waited
-    /// past the per-rebuild cap ([`CARRIED_RETIRE_PER_ASSEMBLY`]).
-    /// The next rebuild re-evaluates them first (a pin that regained
-    /// rows or a co-owner drops out instead of reclaiming), so
-    /// bulk reject/bind losses pace at one stride per rebuild like
-    /// normalize drops. Non-empty defeats the quiet fast paths (see
-    /// [`Self::carried_rows_would_drop`]), so the rollover always
-    /// drains. Memory-only ids; each still pins its file until the
-    /// reclaiming rebuild.
-    pub(super) carrier_reclaim_pending: BTreeSet<PinnedObjectId>,
-    /// Whether the last inventory selection left any enumerated scope
-    /// member outside the desired set (stashed once per tick, beside the
-    /// selection itself, so every path — pressure, zero-cap, over-cap and
-    /// under-cap — maintains it). An unselected member is unscanned with
-    /// no arrival mark and no queued work, so
-    /// [`Self::carried_absence_proven`] requires this to be false: spare
-    /// view capacity alone cannot prove no unscanned member sits outside
-    /// the admitted set (cooling and otherwise excluded members are the
-    /// isolated shape). Same freshness as the arrival marks and queues:
-    /// last tick's membership state; no carrier exists before the first
-    /// tick stashes it.
-    pub(super) last_selection_deferred_any: bool,
-    /// Whether the last scope walk enumerated every member (stashed once
-    /// per inventory tick beside the selection bit, and once per
-    /// conservative replay by the newcomer-mark freshen). A cgroup member
-    /// outside the observer's PID namespace lists as `0` and is omitted
-    /// from the PID set with a skip; an unreadable `cgroup.procs` or
-    /// directory entry likewise hides members. Absence must be proven
-    /// over the full member set, so [`Self::carried_absence_proven`]
-    /// requires this to be true: on a partial walk every carrier is kept
-    /// and the walk's skips stay filed as the named gap. Distinct from
-    /// the selection bit (a complete walk that deferred a listed member).
-    /// Defaults true so direct-candidate tests (no tick walked) read as
-    /// complete; the first tick/replay stashes the real verdict before
-    /// any retirement can use it, and no carrier exists before then.
-    pub(super) last_scope_walk_complete: bool,
-    /// Cached [`Self::carried_rows_would_drop`] verdict, qualified by the
-    /// exact tick signals that feed it plus the commit-epoch lengths.
-    /// Quiet checks (the tick idle gate and both candidate fast-path
-    /// gates) ask the same question every tick; without this each asks a
-    /// full nested interface/table scan (2,346 entry comparisons for one
-    /// 68-entry table). The cache is invalidated on every commit epoch
-    /// (inside [`Self::refresh_held_view_ids`], which runs beside every
-    /// modules/views assignment except the terminal graph install that
-    /// ends the capture), so within one epoch modules/views are fixed and
-    /// the tick signals below are the only varying inputs — the key is
-    /// exact. A hit returns O(1); a miss recomputes once and stores.
-    pub(super) carried_drop_cache: Option<CarriedDropCache>,
 }

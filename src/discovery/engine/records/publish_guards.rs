@@ -31,7 +31,7 @@ impl Engine {
         if record.kind == DISCOVERY_KIND_INTERFACE_RETURN {
             let narrowed = self
                 .selection
-                .selection_bindings
+                .bindings()
                 .get(&record.binding_id)
                 .and_then(|binding| self.views.iter().find(|view| view.id() == binding.view))
                 .is_some_and(|view| {
@@ -58,25 +58,21 @@ impl Engine {
         lifecycle_retirement(&self.views, pid, record.hook_ts_ns, record.kind).filter(
             |(view, _)| {
                 !matches!(self.scope, Scope::Cgroup { .. })
-                    || self
-                        .cgroup
-                        .admitted_cgroup_views
-                        .get(view)
-                        .is_some_and(|admission| {
-                            if matches!(
-                                record.kind,
-                                DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
-                            ) {
-                                admission.covers(record.hook_ts_ns, pid)
-                            } else {
-                                admission.pid == pid
-                                    && self
-                                        .views
-                                        .iter()
-                                        .find(|candidate| candidate.id() == *view)
-                                        .is_some_and(ProcessView::still_the_same)
-                            }
-                        })
+                    || self.cgroup.admission(*view).is_some_and(|admission| {
+                        if matches!(
+                            record.kind,
+                            DISCOVERY_KIND_LEADER_EXIT | DISCOVERY_KIND_LEADER_EXIT_MAPPINGS
+                        ) {
+                            admission.covers(record.hook_ts_ns, pid)
+                        } else {
+                            admission.pid == pid
+                                && self
+                                    .views
+                                    .iter()
+                                    .find(|candidate| candidate.id() == *view)
+                                    .is_some_and(ProcessView::still_the_same)
+                        }
+                    })
             },
         )
     }

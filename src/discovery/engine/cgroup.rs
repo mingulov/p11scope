@@ -4,6 +4,109 @@
 
 use super::*;
 
+owned_state! {
+    pub(in crate::discovery::engine) struct EngineCgroupState {
+        base_counters: DiscoveryCounters,
+        pid_descendant_gaps: u64,
+        /// Fresh mid-run admissions inside `pid_descendant_gaps`: the gap
+        /// sites for exits, prune and finish sweeps, sentinels,
+        /// removal-boundary gaps and the lifecycle floor never bump this.
+        /// Read alongside the total; the remainder was never observed.
+        pid_descendant_gaps_admitted: u64,
+        admitted_cgroup_views: BTreeMap<ProcessViewId, CgroupAdmission>,
+        /// Per-pid admission counts behind `admitted_cgroup_views`: one entry
+        /// per pid on record (open or closed), counting its admissions. The
+        /// tick reads the keys instead of rebuilding the pid set from every
+        /// admission, so per-tick newcomer work stays proportional to live
+        /// admissions, not to admissions since capture start.
+        admitted_cgroup_pid_counts: BTreeMap<u32, usize>,
+    }
+}
+
+impl EngineCgroupState {
+    /// A gap of the startup scan.
+    pub(in crate::discovery::engine) fn note_base_skip(&mut self, skip: Skipped) {
+        self.base_counters.object_skips.push(skip);
+    }
+
+    /// A gap of the startup scan, kept once per subject shape.
+    pub(in crate::discovery::engine) fn note_base_skip_once(&mut self, skip: Skipped) {
+        skip_dedup::object_skips_upsert(&mut self.base_counters.object_skips, skip);
+    }
+
+    /// Gaps of the startup scan.
+    pub(in crate::discovery::engine) fn note_base_skips(&mut self, skips: Vec<Skipped>) {
+        self.base_counters.object_skips.extend(skips);
+    }
+
+    /// The startup scan's repeated-gap accumulator.
+    pub(in crate::discovery::engine) fn base_noise_mut(&mut self) -> &mut DiscoveryNoiseAggregator {
+        &mut self.base_counters.noise
+    }
+
+    /// The counters of a startup scan whose view was not kept.
+    pub(in crate::discovery::engine) fn note_dropped_scan(&mut self, counters: &DiscoveryCounters) {
+        self.base_counters.scan_unavailable = self
+            .base_counters
+            .scan_unavailable
+            .take()
+            .or(counters.scan_unavailable);
+        self.base_counters.scan_ms = self.base_counters.scan_ms.saturating_add(counters.scan_ms);
+        self.base_counters
+            .object_skips
+            .extend(counters.object_skips.iter().cloned());
+        self.base_counters.noise.merge(&counters.noise);
+    }
+
+    /// The counters of the startup scan that belong to no retained view.
+    pub(in crate::discovery::engine) fn base_counters(&self) -> &DiscoveryCounters {
+        &self.base_counters
+    }
+
+    /// One process generation came and went without a view.
+    pub(in crate::discovery::engine) fn note_descendant_gap(&mut self) {
+        self.pid_descendant_gaps = self.pid_descendant_gaps.saturating_add(1);
+    }
+
+    /// The admission record of `view`.
+    pub(in crate::discovery::engine) fn admission(
+        &self,
+        view: ProcessViewId,
+    ) -> Option<&CgroupAdmission> {
+        self.admitted_cgroup_views.get(&view)
+    }
+
+    /// An admitted generation of `pid` was alive at `at`.
+    pub(in crate::discovery::engine) fn covers(&self, at: u64, pid: u32) -> bool {
+        self.admitted_cgroup_views
+            .values()
+            .any(|admission| admission.covers(at, pid))
+    }
+
+    /// An exec proves the admitted generation is still alive.
+    pub(in crate::discovery::engine) fn reopen_admission(&mut self, view: ProcessViewId) {
+        if let Some(admission) = self.admitted_cgroup_views.get_mut(&view) {
+            admission.closed_ns = None;
+        }
+    }
+
+    /// Admissions on record, by pid.
+    pub(in crate::discovery::engine) fn admitted_pid_counts(&self) -> &BTreeMap<u32, usize> {
+        &self.admitted_cgroup_pid_counts
+    }
+
+    /// The state of a capture that has not started.
+    pub(in crate::discovery::engine) fn empty() -> Self {
+        Self {
+            base_counters: DiscoveryCounters::default(),
+            pid_descendant_gaps: 0,
+            pid_descendant_gaps_admitted: 0,
+            admitted_cgroup_views: BTreeMap::new(),
+            admitted_cgroup_pid_counts: BTreeMap::new(),
+        }
+    }
+}
+
 impl Engine {
     pub(crate) fn pid_descendant_gaps(&self) -> u64 {
         if self.admits_generations() {
@@ -125,7 +228,7 @@ impl Engine {
             self.extensive.drop_stash_for_pid(pid);
             // 6.14 Option A: same for the exec timing behind the
             // late-watch rule.
-            self.leader_exit.exit_map.drop_exec_for_pid(pid);
+            self.leader_exit.drop_exec(pid);
         }
     }
 
@@ -169,7 +272,7 @@ impl Engine {
             .collect();
         for pid in removed_pids {
             self.extensive.drop_stash_for_pid(pid);
-            self.leader_exit.exit_map.drop_exec_for_pid(pid);
+            self.leader_exit.drop_exec(pid);
         }
         if let Some(closed_ns) = closed_ns {
             for view in views {
@@ -312,21 +415,4 @@ impl CgroupAdmission {
                 .closed_ns
                 .is_none_or(|closed_ns| hook_ts_ns <= closed_ns)
     }
-}
-
-pub(super) struct EngineCgroupState {
-    pub(super) base_counters: DiscoveryCounters,
-    pub(super) pid_descendant_gaps: u64,
-    /// Fresh mid-run admissions inside `pid_descendant_gaps`: the gap
-    /// sites for exits, prune and finish sweeps, sentinels,
-    /// removal-boundary gaps and the lifecycle floor never bump this.
-    /// Read alongside the total; the remainder was never observed.
-    pub(super) pid_descendant_gaps_admitted: u64,
-    pub(super) admitted_cgroup_views: BTreeMap<ProcessViewId, CgroupAdmission>,
-    /// Per-pid admission counts behind `admitted_cgroup_views`: one entry
-    /// per pid on record (open or closed), counting its admissions. The
-    /// tick reads the keys instead of rebuilding the pid set from every
-    /// admission, so per-tick newcomer work stays proportional to live
-    /// admissions, not to admissions since capture start.
-    pub(super) admitted_cgroup_pid_counts: BTreeMap<u32, usize>,
 }

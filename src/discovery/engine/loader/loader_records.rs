@@ -50,7 +50,7 @@ impl Engine {
                 .exit_rescans_mut()
                 .note_loader_witness((record.pid_tgid >> 32) as u32, record.hook_ts_ns);
         }
-        if self.loader.loader_records_accepted >= self.publish.counter_snapshot.loader_hits {
+        if self.loader.loader_records_accepted >= self.publish.counters().loader_hits {
             self.mark_live_loss(
                 "live loader discovery",
                 "a loader record had no producer-counter authority",

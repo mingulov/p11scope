@@ -720,10 +720,10 @@ impl Engine {
             && !claim_will_truncate
             && !read_loss
             && !matches_truncated
-            && self.publish.counter_snapshot.ring_loss == 0
-            && self.publish.counter_snapshot.export_state_failures == 0
-            && self.publish.counter_snapshot.export_bounded_read_failures == 0
-            && self.publish.counter_snapshot.abi_refusals == 0
+            && self.publish.counters().ring_loss == 0
+            && self.publish.counters().export_state_failures == 0
+            && self.publish.counters().export_bounded_read_failures == 0
+            && self.publish.counters().abi_refusals == 0
             && !self.capture_facts.visible_history().selection_truncated
             && authority_shape
             && result.as_ref().is_some_and(|result| {

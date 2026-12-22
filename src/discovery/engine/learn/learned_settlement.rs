@@ -161,7 +161,7 @@ impl Engine {
         // stagings always prove: the wait row comes from the prove
         // path, and a shareable file stages at once.
         if let Some(maps) = self.learn.learned_waited.get(&identity).copied()
-            && self.handles.handle_table.learned_retry_waits(&maps)
+            && self.handles.table_mut().learned_retry_waits(&maps)
         {
             self.requeue_learned_candidate(candidate);
             return;
@@ -234,7 +234,7 @@ impl Engine {
             prior_objects,
             prior_bytes,
             budget,
-            Filing::Acquire(&mut self.handles.handle_table, DeferredReason::Learned),
+            Filing::Acquire(self.handles.table_mut(), DeferredReason::Learned),
         ) {
             Ok(pinning) => pinning,
             Err(error) => {
@@ -508,7 +508,7 @@ impl Engine {
         }
         self.learn.learned_staged_files =
             self.learn.learned_staged_files.saturating_add(fresh as u64);
-        self.publish.plan_rebuild_stable = false;
+        self.publish.note_plan_moved();
         self.learn.learned_unapplied = true;
         self.learn.learned_frame_owed = true;
         // A fresh staging proves a provider mapped in-tree right now:
@@ -521,10 +521,7 @@ impl Engine {
         // named): every unproven member rescans, every retained
         // view refreshes.
         if self.owned_run_pid.is_some() && matches!(self.scope, Scope::Cgroup { .. }) {
-            for entry in self.owned_watch.owned_watch_unproven.values_mut() {
-                entry.unproductive = 0;
-                entry.next_eligible_ns = 0;
-            }
+            let watched = self.owned_watch.end_backoff();
             let now_ns = crate::attach::monotonic_ns();
             let pids: Vec<u32> = self.views.iter().map(ProcessView::pid).collect();
             for pid in &pids {
@@ -544,7 +541,7 @@ impl Engine {
                     "p11scope: learned provider {} stages {} files; {} watch members and {} views owe a prompt rescan",
                     candidate.display_path,
                     fresh,
-                    self.owned_watch.owned_watch_unproven.len(),
+                    watched,
                     pids.len(),
                 );
             }
@@ -575,7 +572,7 @@ impl Engine {
     pub(crate) fn apply_learned_staging(&mut self, session: &mut dyn EngineSession) {
         if !self.learn.learned_unapplied
             || self.module_only_active()
-            || self.retire.pending_global_retirement.is_some()
+            || self.retire.barrier_pending()
             || self.pause_owned_batch
             || self.continuity_deferred
         {

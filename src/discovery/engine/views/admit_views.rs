@@ -21,7 +21,7 @@ impl Engine {
             budget,
             prior_objects,
             prior_bytes,
-            Filing::Acquire(&mut self.handles.handle_table, DeferredReason::Trusted),
+            Filing::Acquire(self.handles.table_mut(), DeferredReason::Trusted),
         )
     }
 
@@ -44,7 +44,7 @@ impl Engine {
         let mut staged_yield: Option<(u32, InventoryNewView)> = None;
         // Fix7: handles-deferred members attempt first in
         // this round, ahead of window order (stable otherwise).
-        let admitted = Self::order_handles_deferred_first(admitted, &self.handles.handles_deferred);
+        let admitted = self.handles.deferred_first(admitted);
         let mut unprocessed = admitted.into_iter();
         // FD reserve (scan-1k guard), sampled once for the tick: one
         // pidfd plus the retained scan pins per admitted view cross a
@@ -67,7 +67,7 @@ impl Engine {
         // in-loop `acquire()` is exact, so a stale count only ever
         // defers a pid that the next tick admits.
         let library_cap = self.library_handle_cap();
-        self.handles.handle_table.prune(usize::MAX);
+        self.handles.table_mut().prune(usize::MAX);
         while let Some(pid) = unprocessed.next() {
             // The tick quantum stops admissions before another scan: this
             // pid and the rest defer with their requests retained. This
@@ -94,10 +94,8 @@ impl Engine {
                     // The dropped staged pins free their rows; the next
                     // tick's prune reaps them.
                     self.release_view_id(staged_view.id());
-                    self.newcomer.newcomer_first_seen.remove(&staged_pid);
-                    self.newcomer.newcomer_counted.remove(&staged_pid);
-                    self.turnover.probationary_completions =
-                        self.turnover.probationary_completions.saturating_add(1);
+                    self.newcomer.settle_arrival(staged_pid);
+                    self.turnover.note_probation_completed();
                 }
             }
             if quantum_expired {
@@ -139,7 +137,7 @@ impl Engine {
             // exactly like the quantum-expiry tail, with their counted
             // named gap — never dropped.
             if crate::fd_budget::library_handle_budget_exhausted(
-                self.handles.handle_table.len(),
+                self.handles.table().len(),
                 library_cap,
             ) {
                 for deferred_pid in std::iter::once(pid).chain(unprocessed.by_ref()) {
@@ -189,10 +187,8 @@ impl Engine {
                             request.deferred_fresh = false;
                         }
                         if provider_free {
-                            self.newcomer.newcomer_first_seen.remove(&pid);
-                            self.newcomer.newcomer_counted.remove(&pid);
-                            self.turnover.probationary_completions =
-                                self.turnover.probationary_completions.saturating_add(1);
+                            self.newcomer.settle_arrival(pid);
+                            self.turnover.note_probation_completed();
                             continue;
                         }
                     }
@@ -201,7 +197,7 @@ impl Engine {
                     // queue wait is named instead of silent. An exit race
                     // proves nothing waited and stays on the dead path;
                     // pressure service passes keep their episode accounting.
-                    if self.pressure.pressure_selected.is_none()
+                    if self.pressure.selected().is_none()
                         && self.exploratory_evictable_views().is_empty()
                         && !process::generation_dead(pid)
                     {
@@ -290,11 +286,11 @@ impl Engine {
             // open failure above keeps the mark (the pid retries later;
             // a departed pid prunes every tick).
             self.note_handles_retry(pid);
-            let broad_admit = self.selection.broad_admit;
+            let broad_admit = self.selection.broad_admit();
             // The pin loop files through the single `acquire()`, so one
             // scan can no longer retain past the cap; shares file no
             // new row.
-            let admits_before = self.handles.handle_table.stats().admits;
+            let admits_before = self.handles.table().stats().admits;
             let cancel = self.cancel_flag.as_deref();
             // The scan takes this mark on entry (see the initial scan).
             self.budget
@@ -311,11 +307,11 @@ impl Engine {
                 // Fix7 F1: the tick's reserve budgets the pin loop itself
                 // and takes the scan's mount-table park debit.
                 reserve_tick.as_mut(),
-                Filing::Acquire(&mut self.handles.handle_table, DeferredReason::Live),
+                Filing::Acquire(self.handles.table_mut(), DeferredReason::Live),
             );
             // 6.14 Option B: learn the newcomer's executable path.
             elf_needed::learn_view_exe(&mut self.extensive, &view);
-            self.turnover.deep_scans = self.turnover.deep_scans.saturating_add(1);
+            self.turnover.note_deep_scan();
             // Fix6 A3: snapshot the pin-open wait before the counters are
             // absorbed — a waited scan defers whole below. Fix7 F1
             // snapshots the pre-emptive-stop kind beside it for the tail.
@@ -404,9 +400,7 @@ impl Engine {
                     // loop-top without a refund). Shares filed no row
                     // and hold no new fd.
                     if let Some(tick) = reserve_tick.as_mut() {
-                        tick.note_opened_n(
-                            self.handles.handle_table.stats().admits - admits_before,
-                        );
+                        tick.note_opened_n(self.handles.table().stats().admits - admits_before);
                     }
                     // Provider-proven slot priority: a complete scan that
                     // proves provider-freedom yields the last free slot
@@ -522,7 +516,7 @@ impl Engine {
             let id = view.id();
             let still_named = self.modules.iter().any(|module| module.scanned.view == id)
                 || self.pinned.view_claims(id).is_some()
-                || self.retire.retirement_intents.contains_key(&id);
+                || self.retire.intents().contains_key(&id);
             if !still_named {
                 self.release_view_id(id);
             }
@@ -551,54 +545,5 @@ impl Engine {
     #[cfg(test)]
     pub(crate) fn names_inspected_for_test(&self) -> usize {
         self.retire.names_inspected.get()
-    }
-
-    /// Newcomer queue-age evidence with pending counts sampled at `now_ns`
-    /// (the caller's clock poll, scheduler style; `None` samples pending
-    /// ages unknown). Admissions and drops are cumulative; pending and the
-    /// oldest pending age describe this instant.
-    pub fn newcomer_stats(&self, now_ns: Option<u64>) -> crate::timing::NewcomerStats {
-        let mut stats = self.newcomer.newcomer_ages.clone();
-        // Pending is the union of the two queues: a diff newcomer with a
-        // queued refresh waits once, not twice.
-        // A mark whose exit already drained is a gone generation, kept only
-        // until its pid leaves the scope: it is not pending.
-        let pending_mark =
-            |pid: &u32| self.newcomer.newcomer_counted.get(pid) != Some(&NewcomerGapCount::Exit);
-        let mut pending = self
-            .newcomer
-            .newcomer_first_seen
-            .keys()
-            .filter(|pid| pending_mark(pid))
-            .count() as u64;
-        for pid in self.refresh_queue.keys() {
-            if !(self.newcomer.newcomer_first_seen.contains_key(pid) && pending_mark(pid)) {
-                pending = pending.saturating_add(1);
-            }
-        }
-        stats.pending = pending;
-        let mut oldest: Option<u64> = None;
-        for seen in self
-            .refresh_queue
-            .values()
-            .map(|request| request.first_seen_ns)
-            .chain(
-                self.newcomer
-                    .newcomer_first_seen
-                    .iter()
-                    .filter(|(pid, _)| pending_mark(pid))
-                    .map(|(_, seen)| *seen),
-            )
-            .flatten()
-        {
-            let age = newcomer_age_ms(Some(seen), now_ns);
-            oldest = match (oldest, age) {
-                (Some(known), Some(age)) => Some(known.max(age)),
-                (None, age) => age,
-                (known, None) => known,
-            };
-        }
-        stats.oldest_pending_age_ms = oldest;
-        stats
     }
 }

@@ -4,7 +4,93 @@
 
 use super::*;
 
+owned_state! {
+    pub(in crate::discovery::engine) struct TraceState {
+        trace_seeds: BTreeMap<SeedId, TraceCandidate>,
+        trace_by_view: BTreeMap<ProcessViewId, SeedId>,
+        trace_owner: Option<ProofSession>,
+        trace_active: Option<TraceWorkTicket>,
+        /// Inherited frame limit; only with_live_frame activates ordinary deferral.
+        trace_frame_deadline_ns: Option<u64>,
+        trace_terminal: Option<TraceWorkTicket>,
+        trace_phase: TracePhase,
+        trace_phase_visits: u32,
+        trace_arm_cursor: Option<SeedId>,
+        trace_settle_cursor: Option<SeedId>,
+        trace_view_cursor: usize,
+        trace_provider_views: BTreeMap<ProcessViewId, ViewAdmission>,
+        trace_provider_cursor: Option<ProcessViewId>,
+        trace_provider_turn: bool,
+        trace_needs_health: bool,
+        trace_health_seed: Option<SeedId>,
+    }
+}
+
+impl TraceState {
+    /// A trace work ticket is being served.
+    pub(in crate::discovery::engine) fn is_active(&self) -> bool {
+        self.trace_active.is_some()
+    }
+
+    /// The frame limit the active ticket inherited, if any.
+    pub(in crate::discovery::engine) fn frame_deadline(&self) -> Option<u64> {
+        self.trace_frame_deadline_ns
+    }
+
+    /// A scan of `view` ended: with a module of its own the view becomes a
+    /// provider view under this admission, without one it stops being one.
+    pub(in crate::discovery::engine) fn note_provider_scan(
+        &mut self,
+        view: ProcessViewId,
+        provider: Option<ViewAdmission>,
+    ) {
+        match provider {
+            Some(admission) => {
+                self.trace_provider_views.insert(view, admission);
+            }
+            None => {
+                self.trace_provider_views.remove(&view);
+            }
+        }
+    }
+
+    /// The state of a capture that has not started.
+    pub(in crate::discovery::engine) fn empty() -> Self {
+        Self {
+            trace_seeds: BTreeMap::new(),
+            trace_by_view: BTreeMap::new(),
+            trace_owner: None,
+            trace_active: None,
+            trace_frame_deadline_ns: None,
+            trace_terminal: None,
+            trace_phase: TracePhase::Arming,
+            trace_phase_visits: 0,
+            trace_arm_cursor: None,
+            trace_settle_cursor: None,
+            trace_view_cursor: 0,
+            trace_provider_views: BTreeMap::new(),
+            trace_provider_cursor: None,
+            trace_provider_turn: true,
+            trace_needs_health: false,
+            trace_health_seed: None,
+        }
+    }
+}
+
 impl Engine {
+    /// The view was released: its cgroup registration and seed go with it.
+    pub(in crate::discovery::engine) fn release_trace_seed(&mut self, id: ProcessViewId) {
+        if let Some(seed) = self.trace.trace_by_view.get(&id).copied() {
+            if let Some(proof) = &self.trace.trace_owner
+                && let Some(candidate) = self.trace.trace_seeds.get(&seed)
+                && let TraceCandidateBody::Cgroup(registration) = &candidate.body
+            {
+                proof.cancel_cgroup_view(registration);
+            }
+            self.drop_trace_seed(seed);
+        }
+    }
+
     pub(crate) fn with_trace_frame<S: TraceIo, T>(
         &mut self,
         session: &mut S,
@@ -29,13 +115,13 @@ impl Engine {
         let prior_deadline = self.trace.trace_frame_deadline_ns;
         let mut work = TraceWorkTicket::default();
         if let Some(start) = proof.now()
-            && let Some(frame) = start.checked_add(self.frame.frame_work_budget_ns)
+            && let Some(frame) = start.checked_add(self.frame.work_budget_ns())
             && let Some(proof_end) = start.checked_add(5_000_000)
         {
             let frame = prior_deadline.map_or(frame, |prior| prior.min(frame));
             let frame = self
                 .frame
-                .frame_deadline_ns
+                .deadline()
                 .map_or(frame, |prior| prior.min(frame));
             self.trace.trace_frame_deadline_ns = Some(frame);
             work = TraceWorkTicket::new(
@@ -778,24 +864,4 @@ pub(super) fn known_heap_table_layout(
         return Some(target_layout(*abi));
     }
     None
-}
-
-pub(super) struct TraceState {
-    pub(super) trace_seeds: BTreeMap<SeedId, TraceCandidate>,
-    pub(super) trace_by_view: BTreeMap<ProcessViewId, SeedId>,
-    pub(super) trace_owner: Option<ProofSession>,
-    pub(super) trace_active: Option<TraceWorkTicket>,
-    /// Inherited frame limit; only with_live_frame activates ordinary deferral.
-    pub(super) trace_frame_deadline_ns: Option<u64>,
-    pub(super) trace_terminal: Option<TraceWorkTicket>,
-    pub(super) trace_phase: TracePhase,
-    pub(super) trace_phase_visits: u32,
-    pub(super) trace_arm_cursor: Option<SeedId>,
-    pub(super) trace_settle_cursor: Option<SeedId>,
-    pub(super) trace_view_cursor: usize,
-    pub(super) trace_provider_views: BTreeMap<ProcessViewId, ViewAdmission>,
-    pub(super) trace_provider_cursor: Option<ProcessViewId>,
-    pub(super) trace_provider_turn: bool,
-    pub(super) trace_needs_health: bool,
-    pub(super) trace_health_seed: Option<SeedId>,
 }

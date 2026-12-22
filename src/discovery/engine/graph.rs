@@ -12,7 +12,124 @@ mod graph_plan;
 mod graph_reclaim;
 mod graph_steps;
 
+owned_state! {
+    pub(in crate::discovery::engine) struct GraphState {
+        /// A collected-Finish service call spends this at actual dispatch or
+        /// retirement boundaries. Ordinary frames leave it unset.
+        collected_finish_actions: Option<usize>,
+        /// Round-robin position among the original, still-owned exit assessments.
+        collected_finish_assessment_after: Option<ProcessViewId>,
+        /// Lap tracker for pending leader-exit assessments at Q (R-26 N1).
+        collected_assessment_lap: AssessmentLap,
+        /// Publication-input generation counter for the terminal graph fence (§1.3).
+        #[allow(dead_code)] // Consumed by T4a (the epoch compare reads it).
+        graph_inputs_epoch: u64,
+        /// A collected-Finish credit requested the bounded terminal graph (§1.4).
+        collected_graph_requested: bool,
+        /// The live bounded terminal graph, boxed on the dedicated graph pool (§1.5).
+        collected_graph: Option<Box<CollectedGraph>>,
+        /// Dedicated accounting pool for the collected graph (box, copies,
+        /// preflight, installed backing). One pool per Engine, so per capture;
+        /// the graph never charges the registry pool.
+        collected_graph_pool: SemanticResourcePool,
+        /// Installed backing of the last completed graph (T4b Install step 4).
+        #[allow(dead_code)] // Consumed by T4b.
+        graph_backing: Option<Box<GraphBacking>>,
+        /// Retired-file handoff chain awaiting the joined terminal detach (T4b).
+        retired_files: Option<Box<RetiredFileHandoff>>,
+        /// First terminal-graph refusal reason, if any (§1.9).
+        #[allow(dead_code)] // Consumed by T4b (the `failed` flag reads it).
+        collected_graph_refusal: Option<&'static str>,
+        /// Refused graphs retained instead of reclaimed (item 19, T4b).
+        #[allow(dead_code)] // Consumed by T4b.
+        collected_graph_reclaim_forgotten: u32,
+        /// Graphs created by the barrier (test count, G12/G20/G22/G23).
+        #[cfg(test)]
+        collected_graphs_created: u32,
+        /// Intents Intake visited (test count, G23).
+        #[cfg(test)]
+        collected_intake_intents: u32,
+        /// Authority items the terminal rebind path visited since the test
+        /// last reset it: the live-list scans behind one Rebind credit, or
+        /// one strided authority-build credit. The bound twin resets it
+        /// before every credit and asserts it never exceeds one stride.
+        #[cfg(test)]
+        graph_authority_visits: usize,
+        /// Test-only semantic pool behind `service_collected_finish_records` (D1.2).
+        #[cfg(test)]
+        collected_test_pool: SemanticResourcePool,
+        /// Test-only transport block for `service_collected_finish_records` (G25).
+        #[cfg(test)]
+        collected_test_transport_pending: bool,
+    }
+}
+
+impl GraphState {
+    /// The capture is in its collected finish: work runs on counted actions.
+    pub(in crate::discovery::engine) fn finishing(&self) -> bool {
+        self.collected_finish_actions.is_some()
+    }
+
+    /// The collected finish has no action left in this credit.
+    pub(in crate::discovery::engine) fn finish_actions_spent(&self) -> bool {
+        self.collected_finish_actions == Some(0)
+    }
+
+    /// Asks the barrier for one bounded terminal graph.
+    pub(in crate::discovery::engine) fn request(&mut self) {
+        self.collected_graph_requested = true;
+    }
+
+    /// A bounded terminal graph is live.
+    pub(in crate::discovery::engine) fn is_live(&self) -> bool {
+        self.collected_graph.is_some()
+    }
+
+    /// A leader-exit assessment was queued: the current lap is dirty and
+    /// the clean-pass count restarts.
+    pub(in crate::discovery::engine) fn note_assessment_queued(&mut self) {
+        self.collected_assessment_lap.dirty = true;
+        self.collected_assessment_lap.clean = 0;
+    }
+
+    /// The state of a capture that has not started.
+    pub(in crate::discovery::engine) fn empty() -> Self {
+        Self {
+            collected_finish_actions: None,
+            collected_finish_assessment_after: None,
+            collected_assessment_lap: AssessmentLap::default(),
+            graph_inputs_epoch: 0,
+            collected_graph_requested: false,
+            collected_graph: None,
+            collected_graph_pool: SemanticResourcePool::with_limit(COLLECTED_GRAPH_POOL_BYTES),
+            graph_backing: None,
+            retired_files: None,
+            collected_graph_refusal: None,
+            collected_graph_reclaim_forgotten: 0,
+            #[cfg(test)]
+            collected_graphs_created: 0,
+            #[cfg(test)]
+            collected_intake_intents: 0,
+            #[cfg(test)]
+            graph_authority_visits: 0,
+            #[cfg(test)]
+            collected_test_pool: SemanticResourcePool::with_limit(COLLECTED_GRAPH_POOL_BYTES),
+            #[cfg(test)]
+            collected_test_transport_pending: false,
+        }
+    }
+}
+
 impl Engine {
+    /// Closes up to `max` retired graph files (§1.8); `true` when the
+    /// chain is empty. The retired-file debt lives beyond the graph on
+    /// the Engine chain so no synchronous close joins a graph credit.
+    pub(crate) fn close_retired_files(&mut self, max: usize) -> bool {
+        match self.graph.retired_files.as_mut() {
+            Some(handoff) => handoff.close_some(max),
+            None => true,
+        }
+    }
     /// First terminal-graph refusal reason, if any (§1.9).
     #[allow(dead_code)] // Consumed by T4b (the `failed` flag reads it).
     pub(crate) fn collected_graph_refused(&self) -> Option<&'static str> {
@@ -43,7 +160,7 @@ impl Engine {
     /// No leader-exit assessment still pending: resolved, or written off
     /// after two clean passes (R-26 N1). Laps are finite: records end at Q.
     pub(super) fn collected_assessments_passed(&self) -> bool {
-        self.leader_exit.pending_leader_exit_views.is_empty()
+        self.leader_exit.pending().is_empty()
     }
 
     /// Test seam behind the coordinator's `seed_collected_finish_work_for_test`
@@ -66,12 +183,11 @@ impl Engine {
     /// cursor alone cannot discharge an original already held by the Engine.
     pub(crate) fn collected_finish_backlog_pending(&self, staged_len: usize) -> bool {
         self.discovery_backlog_pending(staged_len)
-            || !self.retire.retirement_intents.is_empty()
-            || !self.retire.pending_retirements.is_empty()
-            || !self.retire.pending_rejected_keys.is_empty()
-            || !self.leader_exit.pending_leader_exit_views.is_empty()
-            || self.terminal.terminal_batch.is_some()
-            || self.terminal.terminal_journal.is_some()
+            || !self.retire.intents().is_empty()
+            || !self.retire.queued().is_empty()
+            || !self.retire.rejected_keys().is_empty()
+            || !self.leader_exit.pending().is_empty()
+            || !self.terminal.is_clear()
             || self.graph.collected_graph.is_some()
             || self.graph.collected_graph_requested
     }
@@ -457,7 +573,7 @@ impl Engine {
         // Keep every transferred original before the native preflight. Refusal
         // neither drops inputs nor polls a ticket/advances an assessment.
         self.update_counter_snapshot(session)?;
-        if self.retire.pending_global_retirement.is_some() {
+        if self.retire.barrier_pending() {
             let (poll, mut outcome) = self
                 .poll_global_retirement_barrier(session)
                 .expect("the original pending ticket was just checked");
@@ -473,7 +589,7 @@ impl Engine {
             outcome.pending = self.collected_finish_backlog_pending(session.staged_discovery_len());
             return Ok(outcome);
         }
-        if self.retire.global_retirement_frame_owed {
+        if self.retire.frame_owed() {
             self.dispose_collected_finish_recovery_hint();
             return Ok(BacklogOutcome {
                 changed: false,
@@ -491,8 +607,7 @@ impl Engine {
             && fresh == 0
             && self.pending_discovery_records.is_empty()
             && self.collected_assessments_passed()
-            && self.terminal.terminal_journal.is_none()
-            && self.terminal.terminal_batch.is_none();
+            && self.terminal.is_clear();
         if self.graph.collected_graph.is_some() || create {
             if create {
                 match reserve.reserve(size_of::<CollectedGraph>() + OWNED_ALLOCATION_PADDING) {
@@ -565,18 +680,9 @@ impl Engine {
         let mut additions = false;
         let mut closure = PauseClosure::new(false);
         let mut pending_views = PendingViewRetirements::new();
-        if self.terminal.terminal_journal.is_some() {
-            let before = self
-                .terminal
-                .terminal_batch
-                .as_ref()
-                .map(|batch| (batch.len(), batch.complete));
-            if self
-                .terminal
-                .terminal_batch
-                .as_ref()
-                .is_some_and(|batch| !batch.complete)
-            {
+        if self.terminal.draining() {
+            let before = self.terminal.batch_progress();
+            if self.terminal.batch().is_some_and(|batch| !batch.complete) {
                 // An incomplete journal owns its suffix. The supplied collector
                 // continues the actual Q/FIFO instead of waiting for the Engine
                 // backlog to become empty (which this journal itself prevents).
@@ -590,12 +696,7 @@ impl Engine {
                 }
                 return Ok(BacklogOutcome {
                     changed: false,
-                    progressed: before
-                        != self
-                            .terminal
-                            .terminal_batch
-                            .as_ref()
-                            .map(|batch| (batch.len(), batch.complete)),
+                    progressed: before != self.terminal.batch_progress(),
                     pending: true,
                 });
             }
@@ -609,19 +710,12 @@ impl Engine {
                 changed,
                 progressed: changed
                     || self.graph.collected_finish_actions == Some(0)
-                    || before
-                        != self
-                            .terminal
-                            .terminal_batch
-                            .as_ref()
-                            .map(|batch| (batch.len(), batch.complete)),
+                    || before != self.terminal.batch_progress(),
                 pending: self.collected_finish_backlog_pending(session.staged_discovery_len()),
             });
         }
         self.take_frame_fresh_blocked();
-        if self.pending_discovery_records.is_empty()
-            && !self.leader_exit.pending_leader_exit_views.is_empty()
-        {
+        if self.pending_discovery_records.is_empty() && !self.leader_exit.pending().is_empty() {
             if self.graph.collected_assessment_lap.clean < 2
                 && let Some(view) = self.next_collected_finish_assessment(transport_at_q)
             {
@@ -638,17 +732,10 @@ impl Engine {
                     pending: self.collected_finish_backlog_pending(session.staged_discovery_len()),
                 });
             }
-            if self.graph.collected_assessment_lap.clean >= 2
-                && let Some(view) = self.leader_exit.pending_leader_exit_views.pop_first()
+            if self.graph.collected_assessment_lap.clean >= 2 && self.leader_exit.write_off_first()
             {
                 // R-26 N1 / OD-12: after two consecutive clean passes at Q,
-                // write one still-pending view off with the terminal rule: a
-                // counted link loss, no retirement, order entry cleared.
-                self.leader_exit.pending_leader_exit_order.remove(&view);
-                if self.leader_exit.counted_leader_exit_views.insert(view) {
-                    self.leader_exit.task_uprobe_link_losses =
-                        self.leader_exit.task_uprobe_link_losses.saturating_add(1);
-                }
+                // one still-pending view is written off by the terminal rule.
                 return Ok(BacklogOutcome {
                     changed: false,
                     progressed: true,
@@ -701,7 +788,7 @@ impl Engine {
             None => true,
             Some(after) => self
                 .leader_exit
-                .pending_leader_exit_views
+                .pending()
                 .range((Excluded(after), Unbounded))
                 .next()
                 .is_none(),
@@ -733,12 +820,12 @@ impl Engine {
             .collected_finish_assessment_after
             .and_then(|after| {
                 self.leader_exit
-                    .pending_leader_exit_views
+                    .pending()
                     .range((Excluded(after), Unbounded))
                     .next()
                     .copied()
             })
-            .or_else(|| self.leader_exit.pending_leader_exit_views.first().copied());
+            .or_else(|| self.leader_exit.pending().first().copied());
         self.graph.collected_finish_assessment_after = next;
         next
     }
@@ -749,54 +836,4 @@ pub(super) struct BoundFallbackProof {
     pub(super) module: PinnedObjectId,
     pub(super) tables: Vec<BoundTableProof>,
     pub(super) required_targets: BTreeMap<RequiredTarget, usize>,
-}
-
-pub(super) struct GraphState {
-    /// A collected-Finish service call spends this at actual dispatch or
-    /// retirement boundaries. Ordinary frames leave it unset.
-    pub(super) collected_finish_actions: Option<usize>,
-    /// Round-robin position among the original, still-owned exit assessments.
-    pub(super) collected_finish_assessment_after: Option<ProcessViewId>,
-    /// Lap tracker for pending leader-exit assessments at Q (R-26 N1).
-    pub(super) collected_assessment_lap: AssessmentLap,
-    /// Publication-input generation counter for the terminal graph fence (§1.3).
-    #[allow(dead_code)] // Consumed by T4a (the epoch compare reads it).
-    pub(super) graph_inputs_epoch: u64,
-    /// A collected-Finish credit requested the bounded terminal graph (§1.4).
-    pub(super) collected_graph_requested: bool,
-    /// The live bounded terminal graph, boxed on the dedicated graph pool (§1.5).
-    pub(super) collected_graph: Option<Box<CollectedGraph>>,
-    /// Dedicated accounting pool for the collected graph (box, copies,
-    /// preflight, installed backing). One pool per Engine, so per capture;
-    /// the graph never charges the registry pool.
-    pub(super) collected_graph_pool: SemanticResourcePool,
-    /// Installed backing of the last completed graph (T4b Install step 4).
-    #[allow(dead_code)] // Consumed by T4b.
-    pub(super) graph_backing: Option<Box<GraphBacking>>,
-    /// Retired-file handoff chain awaiting the joined terminal detach (T4b).
-    pub(super) retired_files: Option<Box<RetiredFileHandoff>>,
-    /// First terminal-graph refusal reason, if any (§1.9).
-    #[allow(dead_code)] // Consumed by T4b (the `failed` flag reads it).
-    pub(super) collected_graph_refusal: Option<&'static str>,
-    /// Refused graphs retained instead of reclaimed (item 19, T4b).
-    #[allow(dead_code)] // Consumed by T4b.
-    pub(super) collected_graph_reclaim_forgotten: u32,
-    /// Graphs created by the barrier (test count, G12/G20/G22/G23).
-    #[cfg(test)]
-    pub(super) collected_graphs_created: u32,
-    /// Intents Intake visited (test count, G23).
-    #[cfg(test)]
-    pub(super) collected_intake_intents: u32,
-    /// Authority items the terminal rebind path visited since the test
-    /// last reset it: the live-list scans behind one Rebind credit, or
-    /// one strided authority-build credit. The bound twin resets it
-    /// before every credit and asserts it never exceeds one stride.
-    #[cfg(test)]
-    pub(super) graph_authority_visits: usize,
-    /// Test-only semantic pool behind `service_collected_finish_records` (D1.2).
-    #[cfg(test)]
-    pub(super) collected_test_pool: SemanticResourcePool,
-    /// Test-only transport block for `service_collected_finish_records` (G25).
-    #[cfg(test)]
-    pub(super) collected_test_transport_pending: bool,
 }

@@ -4,6 +4,60 @@
 
 use super::*;
 
+owned_state! {
+    pub(in crate::discovery::engine) struct ExpectedExitState {
+        expected_target_exit_pending: Option<ProcessViewId>,
+        expected_target_exit: bool,
+        /// When the expected-target-exit wait armed (wall clock): bounds the
+        /// `profile --pid` wait for draining retirement cleanup, so a cleanup
+        /// that stays queued ends the capture with a named PARTIAL reason
+        /// instead of holding it open until Ctrl-C. `None` until armed;
+        /// restarted whenever the drain makes progress, so only a stall with
+        /// no progress at all trips the bound.
+        expected_target_exit_since: Option<std::time::Instant>,
+        /// Per-field low-water marks the wait above compares against:
+        /// snapshotted at the arm, set to the current snapshot on every clock
+        /// reset, left alone on stalls, cleared whenever the wait disarms. A
+        /// wait whose pending was set directly snapshots its marks on its
+        /// first observation instead.
+        expected_target_exit_blocked: Option<ExpectedTargetExitBlocked>,
+        /// Whether the expected-target-exit wait ended by tripping the
+        /// no-progress bound (a stall) rather than by draining clear. Set once
+        /// on the trip; the capture keeps it so the stop can name the stall on
+        /// stderr beside the target-exit marker. Never set on the ordinary
+        /// all-clear path.
+        expected_target_exit_tripped: bool,
+    }
+}
+
+impl ExpectedExitState {
+    /// The named target's exit is proven and its cleanup still drains.
+    pub(in crate::discovery::engine) fn waiting(&self) -> bool {
+        self.expected_target_exit_pending.is_some()
+    }
+
+    /// The wait is for `view`.
+    pub(in crate::discovery::engine) fn waits_for(&self, view: ProcessViewId) -> bool {
+        self.expected_target_exit_pending == Some(view)
+    }
+
+    /// The target's exit is latched or its cleanup still drains.
+    pub(in crate::discovery::engine) fn latched_or_waiting(&self) -> bool {
+        self.expected_target_exit || self.waiting()
+    }
+
+    /// The state of a capture that has not started.
+    pub(in crate::discovery::engine) fn empty() -> Self {
+        Self {
+            expected_target_exit_pending: None,
+            expected_target_exit: false,
+            expected_target_exit_since: None,
+            expected_target_exit_blocked: None,
+            expected_target_exit_tripped: false,
+        }
+    }
+}
+
 /// Wall-time bound on the expected-target-exit wait: after the named
 /// target's exit is proven and the latch arms
 /// (`arm_expected_target_exit`), the capture ends when pending retirement
@@ -79,6 +133,19 @@ impl ExpectedTargetExitBlocked {
 }
 
 impl Engine {
+    /// The owner deliberately reaped the named PID-scope target during
+    /// settlement (SIGKILL after signal-forwarding grace): its absence
+    /// from later terminal passes is expected, not a lost generation.
+    /// Observation-driven arming cannot cover this ordering — the exit
+    /// record is still fresh when the terminal pass runs — so settlement
+    /// marks it directly. PID scope only; other scopes never name one
+    /// generation.
+    pub(crate) fn note_owned_target_reaped(&mut self) {
+        if matches!(self.scope, Scope::Pid(_)) {
+            self.expected_exit.expected_target_exit = true;
+        }
+    }
+
     /// True once a named target's expected exit has been fully finalized:
     /// its view, links, and pending work are all released. Never true for a
     /// cgroup capture, which continues when one member exits.
@@ -131,13 +198,13 @@ impl Engine {
     ) -> ExpectedTargetExitBlocked {
         ExpectedTargetExitBlocked {
             views: self.views.len(),
-            intents: self.retire.retirement_intents.len(),
-            retirements: self.retire.pending_retirements.len(),
-            ended: self.retire.ended_pid_retirement.is_some(),
-            rejected: self.retire.pending_rejected_keys.len(),
+            intents: self.retire.intents().len(),
+            retirements: self.retire.queued().len(),
+            ended: self.retire.ended().is_some(),
+            rejected: self.retire.rejected_keys().len(),
             loader_ids: self.loader_registry.ids_for_view(view).len(),
-            journal: self.terminal.terminal_journal.is_some(),
-            batch: self.terminal.terminal_batch.is_some(),
+            journal: self.terminal.draining(),
+            batch: self.terminal.batch().is_some(),
             records: self.pending_discovery_records.len(),
         }
     }
@@ -183,7 +250,7 @@ impl Engine {
         // at `--duration` expiry sets no cancel flag, so it can still
         // trip: the target really exited and the stall is real. The
         // all-clear latch above still runs everywhere.
-        if self.cancellation_requested() || self.graph.collected_finish_actions.is_some() {
+        if self.cancellation_requested() || self.graph.finishing() {
             return;
         }
         // A retirement cleanup that stays queued must not hold a
@@ -213,28 +280,4 @@ impl Engine {
             self.expected_exit.expected_target_exit_tripped = true;
         }
     }
-}
-
-pub(super) struct ExpectedExitState {
-    pub(super) expected_target_exit_pending: Option<ProcessViewId>,
-    pub(super) expected_target_exit: bool,
-    /// When the expected-target-exit wait armed (wall clock): bounds the
-    /// `profile --pid` wait for draining retirement cleanup, so a cleanup
-    /// that stays queued ends the capture with a named PARTIAL reason
-    /// instead of holding it open until Ctrl-C. `None` until armed;
-    /// restarted whenever the drain makes progress, so only a stall with
-    /// no progress at all trips the bound.
-    pub(super) expected_target_exit_since: Option<std::time::Instant>,
-    /// Per-field low-water marks the wait above compares against:
-    /// snapshotted at the arm, set to the current snapshot on every clock
-    /// reset, left alone on stalls, cleared whenever the wait disarms. A
-    /// wait whose pending was set directly snapshots its marks on its
-    /// first observation instead.
-    pub(super) expected_target_exit_blocked: Option<ExpectedTargetExitBlocked>,
-    /// Whether the expected-target-exit wait ended by tripping the
-    /// no-progress bound (a stall) rather than by draining clear. Set once
-    /// on the trip; the capture keeps it so the stop can name the stall on
-    /// stderr beside the target-exit marker. Never set on the ordinary
-    /// all-clear path.
-    pub(super) expected_target_exit_tripped: bool,
 }

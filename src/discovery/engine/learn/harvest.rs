@@ -430,7 +430,7 @@ impl Engine {
         if self.learn.run_learned_modules == before {
             return;
         }
-        self.publish.plan_rebuild_stable = false;
+        self.publish.note_plan_moved();
         self.learn.learned_unapplied = true;
         self.learn.learned_frame_owed = true;
         self.note_facts_mutated();

@@ -21,18 +21,17 @@ impl Engine {
     ) -> Result<T> {
         // A nested actual live scope reuses its existing allowance. The trace
         // wrapper alone never activates ordinary discovery or pause deferral.
-        if self.trace.trace_active.is_some() && self.frame.frame_deadline_ns.is_some() {
+        if self.trace.is_active() && self.frame.frame_deadline_ns.is_some() {
             return work(self);
         }
         let prior_deadline = self.frame.frame_deadline_ns;
         let prior_deferred = self.frame.frame_deferred;
         // Preserve the ordinary disabled clock-failure policy.
-        self.frame.frame_deadline_ns =
-            Some(self.trace.trace_frame_deadline_ns.unwrap_or_else(|| {
-                crate::attach::monotonic_ns().map_or(u64::MAX, |now| {
-                    now.saturating_add(self.frame.frame_work_budget_ns)
-                })
-            }));
+        self.frame.frame_deadline_ns = Some(self.trace.frame_deadline().unwrap_or_else(|| {
+            crate::attach::monotonic_ns().map_or(u64::MAX, |now| {
+                now.saturating_add(self.frame.frame_work_budget_ns)
+            })
+        }));
         self.frame.frame_deferred = false;
         let result = work(self);
         self.frame.frame_deadline_ns = prior_deadline;
@@ -44,14 +43,13 @@ impl Engine {
     /// end-of-run newcomer sweep runs first, so a pending birth gaps even
     /// when no deferral is owed.
     pub(crate) fn settle_frame_deferrals_at_capture_end(&mut self) {
-        let unreturned: Vec<_> = self.getter.getter_unreturned.iter().copied().collect();
-        for view in unreturned {
+        for view in self.getter.unreturned() {
             self.note_getter_unreturned(view);
         }
         self.name_unpaid_skip_debt_at_capture_end();
         self.note_graph_inputs_mutated();
         self.close_remaining_newcomer_gaps_at_finish();
-        self.loader.pending_loader_arm_scans.clear();
+        self.loader.clear_arm_scans();
         if self.pending_discovery_records.is_empty() {
             return;
         }
@@ -91,7 +89,7 @@ impl Engine {
             discovery: crate::ring_accounting::RingReading {
                 produced: self.frame.produced.discovery,
                 consumed: self.frame.ring_consumed.discovery,
-                dropped: self.publish.counter_snapshot.ring_loss,
+                dropped: self.publish.counters().ring_loss,
                 queued: self.frame.ring_positions.discovery.and_then(|positions| {
                     crate::ring_accounting::queued_records(
                         positions,
@@ -118,10 +116,7 @@ impl Engine {
     /// rescanned later postponed work that then completed, so its records
     /// are withdrawn. Any view still owed keeps every record.
     pub(crate) fn withdraw_completed_quantum_deferrals(&mut self) {
-        if self.tick.quantum_deferral_unsettled || !self.tick.quantum_deferred_views.is_empty() {
-            return;
-        }
-        for record in std::mem::take(&mut self.tick.quantum_deferral_records) {
+        for record in self.tick.take_completed_deferrals() {
             self.counters.object_skips.retain(|skip| *skip != record);
             self.plan.skipped.retain(|skip| *skip != record);
             for input in self.scan_inputs.values_mut() {
@@ -140,20 +135,19 @@ impl Engine {
     /// deferred work, bounded by the run loop's periodic forced full frame.
     pub(in crate::discovery::engine) fn discovery_shallow_idle(&self) -> bool {
         !matches!(self.scope, Scope::Pid(_))
-            && self.retire.pending_global_retirement.is_none()
-            && !self.retire.global_retirement_frame_owed
+            && !self.retire.barrier_pending()
+            && !self.retire.frame_owed()
             && self.pending_discovery_records.is_empty()
-            && self.loader.pending_loader_scans.is_empty()
-            && self.retire.retirement_intents.is_empty()
-            && self.retire.pending_retirements.is_empty()
-            && self.retire.pending_rejected_keys.is_empty()
-            && self.retire.ready_expected_removals.is_empty()
-            && self.expected_exit.expected_target_exit_pending.is_none()
-            && self.leader_exit.pending_leader_exit_views.is_empty()
+            && !self.loader.scans_pending()
+            && self.retire.intents().is_empty()
+            && self.retire.queued().is_empty()
+            && self.retire.rejected_keys().is_empty()
+            && self.retire.no_proven_removals()
+            && !self.expected_exit.waiting()
+            && self.leader_exit.pending().is_empty()
             && self.refresh_queue.is_empty()
             && !self.owes_request_free_pass()
             && self.capture_facts.staged.is_none()
-            && !self.learn.learned_unapplied
-            && self.learn.pending_learned.is_empty()
+            && self.learn.is_idle()
     }
 }

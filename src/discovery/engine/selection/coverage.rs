@@ -318,8 +318,7 @@ impl Engine {
             || self.scan_inputs.contains_key(&view)
             || self
                 .retire
-                .ended_pid_retirement
-                .as_ref()
+                .ended()
                 .is_some_and(|ended| ended.owner.id() == view)
         {
             return true;

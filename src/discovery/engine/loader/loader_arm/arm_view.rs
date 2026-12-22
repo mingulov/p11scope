@@ -47,7 +47,7 @@ impl Engine {
             std::slice::from_ref(&loader_module),
             &mut self.budget,
             None,
-            &mut self.handles.handle_table,
+            self.handles.table_mut(),
             DeferredReason::Live,
         );
         self.stage_timings.span(
@@ -265,7 +265,7 @@ impl Engine {
                     self.budget.note_loader_elf_facts(key, loader_facts);
                 }
                 if matches!(self.scope, Scope::Pid(_))
-                    && self.frame.frame_deadline_ns.is_some()
+                    && self.frame.is_live()
                     && !self.pause_owned_batch
                     && self.capture_facts.staged.is_none()
                 {

@@ -102,7 +102,7 @@ impl Engine {
         }
         // A pending batch owns the whole global candidate boundary, including
         // replacement-only candidates. Never replay this candidate after close.
-        if self.retire.pending_global_retirement.is_some() {
+        if self.retire.barrier_pending() {
             outcome.disposition = ApplyDisposition::Deferred;
             outcome
                 .unpublished_views
@@ -248,10 +248,7 @@ impl Engine {
                 .collect();
             #[cfg(test)]
             {
-                self.owned_watch.owned_learn_proofs_built_for_test = self
-                    .owned_watch
-                    .owned_learn_proofs_built_for_test
-                    .saturating_add(proofs.len() as u64);
+                self.owned_watch.note_proofs_built_for_test(proofs.len());
             }
             if !proofs.is_empty() {
                 if crate::run::capture_diagnostics_on() {
@@ -291,7 +288,7 @@ impl Engine {
                 // the loader-plan cache goes, exactly as on the loud path.
                 // The refusal disclosed nothing and mutated nothing.
                 outcome.silent_proven_exit_abort = true;
-                self.publish.loader_plan_cache = None;
+                self.publish.forget_loader_plan();
                 self.counters.noise.note_skip(
                     "live discovery generation",
                     "candidate generation exited before mutation; canonical identity, plan, and links were unchanged",
@@ -541,7 +538,7 @@ impl Engine {
                 }
                 if self.plan.is_active(*index) {
                     self.plan.deactivate(*index);
-                    self.publish.plan_rebuild_stable = false;
+                    self.publish.note_plan_moved();
                     outcome.changed = true;
                 }
             }
@@ -595,7 +592,7 @@ impl Engine {
             if outcome.changed {
                 self.note_facts_mutated();
             }
-            self.retire.pending_global_retirement = Some(ticket.clone());
+            self.retire.begin_barrier(ticket.clone());
             outcome.disposition = ApplyDisposition::Deferred;
             outcome
                 .unpublished_views
@@ -621,7 +618,7 @@ impl Engine {
                         && let Some(stamp) = session.slot_attached_at(index)
                     {
                         self.prearm_watch
-                            .prearm
+                            .watches_mut()
                             .note_ended_pid_deactivation(plan::AttachKey::of(slot), stamp);
                     }
                     candidate.plan.deactivate(index);
@@ -686,7 +683,7 @@ impl Engine {
                         session.attach_targets(
                             &candidate.delta.new,
                             &candidate.pinned,
-                            &self.prearm_watch.prearm.ended_declared_keys(),
+                            &self.prearm_watch.watches().ended_declared_keys(),
                         )
                     }
                 },
@@ -892,12 +889,10 @@ impl Engine {
                                     // map, so it survives every refresh and
                                     // needs no candidate-carried duplicate.
                                     let key = plan::AttachKey::of(slot);
-                                    self.retire
-                                        .withheld_revivable
-                                        .insert(key, position as usize);
+                                    self.retire.note_withheld(key, position as usize);
                                 }
                             }
-                            self.publish.plan_rebuild_stable = false;
+                            self.publish.note_plan_moved();
                             self.mark_partial(
                                 "live discovery attach",
                                 "fd table exhausted attaching new slots; they wait for the next tick",
@@ -1115,7 +1110,7 @@ impl Engine {
                 .filter(|module| objects.contains(&module.object))
                 .map(|module| module.scanned.view)
                 .collect();
-            self.loader.unpaused_loader_views.extend(views);
+            self.loader.note_unpaused(views);
         }
         self.sync_physical_gap(session);
         self.finalize_candidate(

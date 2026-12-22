@@ -134,8 +134,7 @@ impl Engine {
     /// it. Unconditional by design — a dedup-hit marker (an eviction message
     /// identical to an earlier one) still follows a real mutation.
     pub(in crate::discovery::engine) fn note_facts_mutated(&mut self) {
-        self.publish.loader_plan_cache = None;
-        self.publish.facts_revision = self.publish.facts_revision.saturating_add(1);
+        self.publish.note_mutation();
     }
 
     pub(in crate::discovery::engine) fn record_pending_loader_scan_loss(&mut self, reason: &str) {
@@ -155,8 +154,7 @@ impl Engine {
     /// real discovery loss.
     pub(in crate::discovery::engine) fn record_pending_loader_scan_end(&mut self, reason: &str) {
         self.discovery_truncated = self.discovery_truncated.saturating_add(1);
-        self.loader.exit_ended_truncations = self.loader.exit_ended_truncations.saturating_add(1);
-        self.loader.exit_ended_by_route[0] = self.loader.exit_ended_by_route[0].saturating_add(1);
+        self.loader.note_exit_ended(0);
         self.mark_partial("live loader memory discovery", reason);
     }
 
@@ -169,8 +167,7 @@ impl Engine {
         reason: &str,
     ) {
         self.discovery_truncated = self.discovery_truncated.saturating_add(1);
-        self.loader.exit_ended_truncations = self.loader.exit_ended_truncations.saturating_add(1);
-        self.loader.exit_ended_by_route[2] = self.loader.exit_ended_by_route[2].saturating_add(1);
+        self.loader.note_exit_ended(2);
         self.mark_live_loss("live loader memory discovery", reason);
     }
 
@@ -205,17 +202,17 @@ impl Engine {
         // Under collected Finish the five sticky scalars invalidate once:
         // later credits run a sticky branch only when one of its scalars
         // grew (§1.3).
-        let sticky_before = self.graph.collected_finish_actions.is_some().then_some((
-            self.publish.counter_snapshot.ring_loss,
-            self.publish.counter_snapshot.export_state_failures,
-            self.publish.counter_snapshot.export_bounded_read_failures,
-            self.publish.counter_snapshot.abi_refusals,
-            self.publish.counter_snapshot.loader_state_read_failures,
+        let sticky_before = self.graph.finishing().then_some((
+            self.publish.counters().ring_loss,
+            self.publish.counters().export_state_failures,
+            self.publish.counters().export_bounded_read_failures,
+            self.publish.counters().abi_refusals,
+            self.publish.counters().loader_state_read_failures,
         ));
         let grown = |before: u64, now: u64| sticky_before.is_none_or(|_| now > before);
         let (ring_was, export_was, bounded_was, abi_was, loader_was) =
             sticky_before.unwrap_or((0, 0, 0, 0, 0));
-        if !self.publish.counter_snapshot.replace_with(next) {
+        if !self.publish.absorb_counters(next) {
             self.owned_initial_exec = None;
             self.invalidate_silent_selection_coverage();
             self.invalidate_causal_timing();
@@ -225,8 +222,8 @@ impl Engine {
             );
             return Ok(());
         }
-        if self.publish.counter_snapshot.ring_loss > 0
-            && grown(ring_was, self.publish.counter_snapshot.ring_loss)
+        if self.publish.counters().ring_loss > 0
+            && grown(ring_was, self.publish.counters().ring_loss)
         {
             self.owned_initial_exec = None;
             self.invalidate_silent_selection_coverage();
@@ -236,16 +233,15 @@ impl Engine {
                 "the kernel could not reserve one or more private discovery records",
             );
         }
-        if (self.publish.counter_snapshot.export_state_failures > 0
-            || self.publish.counter_snapshot.export_bounded_read_failures > 0
-            || self.publish.counter_snapshot.abi_refusals > 0)
-            && (grown(
-                export_was,
-                self.publish.counter_snapshot.export_state_failures,
-            ) || grown(
-                bounded_was,
-                self.publish.counter_snapshot.export_bounded_read_failures,
-            ) || grown(abi_was, self.publish.counter_snapshot.abi_refusals))
+        if (self.publish.counters().export_state_failures > 0
+            || self.publish.counters().export_bounded_read_failures > 0
+            || self.publish.counters().abi_refusals > 0)
+            && (grown(export_was, self.publish.counters().export_state_failures)
+                || grown(
+                    bounded_was,
+                    self.publish.counters().export_bounded_read_failures,
+                )
+                || grown(abi_was, self.publish.counters().abi_refusals))
         {
             self.invalidate_silent_selection_coverage();
             self.invalidate_causal_timing();
@@ -254,10 +250,10 @@ impl Engine {
                 "the kernel reported export state, bounded-read, or target ABI failures",
             );
         }
-        if self.publish.counter_snapshot.loader_state_read_failures > 0
+        if self.publish.counters().loader_state_read_failures > 0
             && grown(
                 loader_was,
-                self.publish.counter_snapshot.loader_state_read_failures,
+                self.publish.counters().loader_state_read_failures,
             )
         {
             self.invalidate_causal_timing();
@@ -449,12 +445,7 @@ impl Engine {
             .find(|candidate| candidate.id() == view)
             .map(ProcessView::view_admission);
         if let Some(admission) = admission {
-            self.getter.loader_context_gap_views.retain(|owed| {
-                !(owed.view == view
-                    && owed.subject == subject
-                    && owed.admission.same_allocation(&admission)
-                    && owed.cause == LoaderContextGapCause::MissingContext)
-            });
+            self.getter.close_context_gap(view, subject, &admission);
         }
     }
 
@@ -462,7 +453,7 @@ impl Engine {
     /// while it was watched: a table it fetched before the capture is
     /// called without any record the observer could read.
     pub(in crate::discovery::engine) fn note_getter_unreturned(&mut self, view: ProcessViewId) {
-        if self.getter.getter_unreturned.remove(&view) && !self.view_scan_holds_getter_table(view) {
+        if self.getter.take_unreturned(view) && !self.view_scan_holds_getter_table(view) {
             self.mark_partial("live manifest getter hook", GETTER_NO_RETURN);
         }
     }
@@ -478,19 +469,6 @@ impl Engine {
             .iter()
             .filter(|view| view.pid() == pid)
             .any(|view| view.original_exited() == Ok(true))
-    }
-
-    /// The owner deliberately reaped the named PID-scope target during
-    /// settlement (SIGKILL after signal-forwarding grace): its absence
-    /// from later terminal passes is expected, not a lost generation.
-    /// Observation-driven arming cannot cover this ordering — the exit
-    /// record is still fresh when the terminal pass runs — so settlement
-    /// marks it directly. PID scope only; other scopes never name one
-    /// generation.
-    pub(crate) fn note_owned_target_reaped(&mut self) {
-        if matches!(self.scope, Scope::Pid(_)) {
-            self.expected_exit.expected_target_exit = true;
-        }
     }
 
     /// Whether dispatching this queued record would consume a refresh-request
@@ -526,7 +504,7 @@ impl Engine {
                 !self.views.iter().any(|view| view.pid() == pid)
             }
             DISCOVERY_KIND_LOADER => {
-                self.loader.loader_records_accepted < self.publish.counter_snapshot.loader_hits
+                self.loader.records_accepted() < self.publish.counters().loader_hits
                     && !self.views.iter().any(|view| view.pid() == pid)
             }
             DISCOVERY_KIND_INTERFACE_RETURN => {
@@ -535,7 +513,7 @@ impl Engine {
                     && record.table_ptr != 0
                     && self
                         .selection
-                        .selection_bindings
+                        .bindings()
                         .get(&record.binding_id)
                         .is_some_and(|binding| {
                             !self.views.iter().any(|view| {

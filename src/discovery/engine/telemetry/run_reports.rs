@@ -199,7 +199,7 @@ impl Engine {
     }
 
     pub(crate) fn tail_stats(&self) -> (u64, u64) {
-        (self.publish.tail_publishes, self.publish.tail_skips)
+        self.publish.tail_stats()
     }
 
     /// Task 3.2 (S1): flush live-accumulated discovery noise as per-class

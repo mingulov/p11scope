@@ -163,7 +163,7 @@ pub(super) fn pin_module_only(
                             .into(),
                     };
                     attribution::note(&skipped);
-                    discovered.cgroup.base_counters.object_skips.push(skipped);
+                    discovered.cgroup.note_base_skip(skipped);
                 } else {
                     return Err(anyhow!(
                         "named process view was not retained from scope resolution"
@@ -173,10 +173,10 @@ pub(super) fn pin_module_only(
         }
     }
     let trusted_reserved = count_trusted_reservation_rows(&a.manifests, &a.module_only)
-        .min(discovered.handles.handle_table.cap());
+        .min(discovered.handles.table().cap());
     discovered
         .handles
-        .handle_table
+        .table_mut()
         .reserve_rows(trusted_reserved);
     let named_pid = match scope {
         Scope::Pid(pid) => Some(*pid),
@@ -189,10 +189,7 @@ pub(super) fn pin_module_only(
         0,
         0,
         &mut discovered.budget,
-        Filing::Acquire(
-            &mut discovered.handles.handle_table,
-            DeferredReason::Trusted,
-        ),
+        Filing::Acquire(discovered.handles.table_mut(), DeferredReason::Trusted),
     )
     .map_err(|error| {
         for problem in error.problems() {
@@ -221,14 +218,14 @@ pub(super) fn pin_module_only(
         );
         attribution::note(skip);
     }
-    discovered.cgroup.base_counters.object_skips.extend(skipped);
+    discovered.cgroup.note_base_skips(skipped);
     discovered.prearm_input = Some(PrearmInput {
         pins: pinning.pins,
         inputs: pinning.inputs,
     });
     discovered
         .handles
-        .handle_table
+        .table_mut()
         .release_rows(trusted_reserved);
     Ok(())
 }
@@ -243,7 +240,7 @@ pub(super) fn finish_discovered_plan(discovered: &mut Engine) -> Result<()> {
     // re-mark the set).
     discovered
         .prearm_watch
-        .prearm
+        .watches_mut()
         .record_initial_modules(discovered.plan.modules.iter().map(|module| module.object));
     discovered.counters.report_notes();
     // Task 3.2 (S1): one categorical summary per noise class instead of one

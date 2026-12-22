@@ -4,6 +4,131 @@
 
 use super::*;
 
+owned_state! {
+    pub(in crate::discovery::engine) struct PressureState {
+        /// Set while a pressure service pass runs inside record dispatch. Nested
+        /// record passes observe it and dispatch normally instead of starting a
+        /// second service pass, and retirement paths shield the protected pids.
+        pressure_service_active: bool,
+        /// The single queued request a pressure service pass may complete. Set
+        /// only while `pressure_service_active` holds; the tick scopes every
+        /// retirement, rescan, admission and completion set to this pid and
+        /// retains every other request with its serial and age.
+        pressure_selected: Option<PressureSelection>,
+        /// What a pressure service pass must leave untouched: pids named by
+        /// undispatched owned records (parked, pending, diverted, terminal and
+        /// pause-held), plus the owner views of loader contexts, terminal
+        /// owners and selection bindings those records name. Meaningful while
+        /// `pressure_service_active` or `pressure_rotation_pending` holds. When
+        /// an owned record's ownership cannot be narrowed, `block_all` shields
+        /// every retained context instead of guessing an owner from PID alone.
+        pressure_protection: PressureProtection,
+        /// The held head's service episode: its request snapshot and the
+        /// entries one bounded rotation already ruled out. Discarded when the
+        /// head settles (dispatch or refusal); a new head starts a new episode.
+        pressure_episode: Option<PressureEpisode>,
+        /// Set when a head episode re-parks its prefix for another rotation
+        /// opportunity: the ordinary tick behind it is suppressed, and
+        /// retirement stays shielded until the head settles. Cleared at every
+        /// record-pass entry and whenever the head settles.
+        pressure_rotation_pending: bool,
+        /// Selected-request service passes run (including deferrals): the
+        /// rotation instrument. H1 fairness cursors are checkpointed around
+        /// each pass, so this — not an H1 counter — measures service.
+        pressure_service_passes: u64,
+        /// Service passes that ran a real attempt: a scan, an arm, an admission
+        /// or a completion with a working clock. Quantum/clock deferrals and
+        /// absent candidates advance no attempt.
+        pressure_attempts: u64,
+    }
+}
+
+impl PressureState {
+    /// A pressure service pass is running.
+    pub(in crate::discovery::engine) fn in_service(&self) -> bool {
+        self.pressure_service_active
+    }
+
+    /// A pressure head is parked for another rotation opportunity.
+    pub(in crate::discovery::engine) fn head_parked(&self) -> bool {
+        self.pressure_rotation_pending
+    }
+
+    /// The request the running pass was started for.
+    pub(in crate::discovery::engine) fn selected(&self) -> Option<PressureSelection> {
+        self.pressure_selected
+    }
+
+    /// Service passes run so far.
+    pub(in crate::discovery::engine) fn passes(&self) -> u64 {
+        self.pressure_service_passes
+    }
+
+    /// Nothing is serviced, parked, tracked or shielded.
+    pub(in crate::discovery::engine) fn is_idle(&self) -> bool {
+        !self.pressure_service_active
+            && !self.pressure_rotation_pending
+            && self.pressure_episode.is_none()
+            && !self.pressure_protection.block_all
+            && self.pressure_protection.pids.is_empty()
+    }
+
+    /// A record pass starts: a rotation parked by an earlier pass never
+    /// leaks into it.
+    pub(in crate::discovery::engine) fn begin_record_pass(&mut self) {
+        self.pressure_rotation_pending = false;
+    }
+
+    /// The head stays parked for the next opportunity.
+    pub(in crate::discovery::engine) fn park_head(&mut self) {
+        self.pressure_rotation_pending = true;
+    }
+
+    /// The current episode never selects `pid` again.
+    pub(in crate::discovery::engine) fn rule_out(&mut self, pid: u32) {
+        if let Some(episode) = self.pressure_episode.as_mut() {
+            episode.ruled_out.insert(pid);
+        }
+    }
+
+    /// A service pass ran a real attempt.
+    pub(in crate::discovery::engine) fn note_attempt(&mut self) {
+        self.pressure_attempts = self.pressure_attempts.saturating_add(1);
+    }
+
+    /// A starvation tick starts: `protection` joins the standing shield.
+    /// Returns the standing shield, for [`Self::restore_protection`].
+    pub(in crate::discovery::engine) fn widen_protection(
+        &mut self,
+        protection: PressureProtection,
+    ) -> PressureProtection {
+        let mut widened = protection;
+        widened
+            .pids
+            .extend(self.pressure_protection.pids.iter().copied());
+        widened.block_all |= self.pressure_protection.block_all;
+        std::mem::replace(&mut self.pressure_protection, widened)
+    }
+
+    /// The starvation tick ended: the earlier shield stands again.
+    pub(in crate::discovery::engine) fn restore_protection(&mut self, saved: PressureProtection) {
+        self.pressure_protection = saved;
+    }
+
+    /// The state of a capture that has not started.
+    pub(in crate::discovery::engine) fn empty() -> Self {
+        Self {
+            pressure_service_active: false,
+            pressure_selected: None,
+            pressure_protection: PressureProtection::default(),
+            pressure_episode: None,
+            pressure_rotation_pending: false,
+            pressure_service_passes: 0,
+            pressure_attempts: 0,
+        }
+    }
+}
+
 impl Engine {
     /// Whether this record is a pressure head: the request map is full, the
     /// record would need a new entry, and this pass is allowed to service
@@ -11,7 +136,7 @@ impl Engine {
     /// own leftover passes dispatch normally, so a service pass can never
     /// nest inside the tick it is servicing.
     pub(super) fn pressure_head_pending(&self, queued: &QueuedDiscoveryRecord) -> bool {
-        if self.pause_owned_batch || self.tick.in_refresh_tick {
+        if self.pause_owned_batch || self.tick.is_running() {
             return false;
         }
         self.record_needs_new_request(queued)
@@ -39,7 +164,7 @@ impl Engine {
         {
             self.protect_queued_record(queued, &mut protection);
         }
-        if let Some(batch) = self.terminal.terminal_batch.as_ref() {
+        if let Some(batch) = self.terminal.batch() {
             for queued in batch.records.iter() {
                 self.protect_queued_record(queued, &mut protection);
             }
@@ -47,12 +172,12 @@ impl Engine {
                 protection.block_all = true;
             }
         }
-        if let Some(journal) = self.terminal.terminal_journal
-            && !self.protect_loader_owner(journal.owner, &mut protection.pids)
+        if let Some(owner) = self.terminal.drain_owner()
+            && !self.protect_loader_owner(owner, &mut protection.pids)
         {
             protection.block_all = true;
         }
-        for (pid_tgid, _, _) in self.frame.held_records.iter() {
+        for (pid_tgid, _, _) in self.frame.held_records().iter() {
             protection.pids.insert((pid_tgid >> 32) as u32);
         }
         protection
@@ -176,15 +301,15 @@ impl Engine {
             }
             if self
                 .selection
-                .selection_bindings
+                .bindings()
                 .values()
                 .any(|binding| binding.view == view)
             {
                 return false;
             }
-            if self.terminal.terminal_journal.is_some_and(|journal| {
+            if self.terminal.drain_owner().is_some_and(|owner| {
                 self.loader_registry
-                    .context(journal.owner)
+                    .context(owner)
                     .is_some_and(|context| context.spec.view == view)
             }) {
                 return false;
@@ -199,7 +324,7 @@ impl Engine {
     pub(super) fn pressure_view_shielded(&self, pid: u32) -> bool {
         (self.pressure.pressure_service_active
             || self.pressure.pressure_rotation_pending
-            || self.frame.starvation_tick_active)
+            || self.frame.in_starvation_tick())
             && (self.pressure.pressure_protection.block_all
                 || self.pressure.pressure_protection.pids.contains(&pid))
     }
@@ -240,8 +365,8 @@ impl Engine {
         let diverted_base = diverted.len();
         let mut diverted_malformed = 0u64;
         let fairness = self.scheduler.fairness_checkpoint();
-        let scans_before = self.turnover.deep_scans;
-        let arms_before = self.loader.loader_arms;
+        let scans_before = self.turnover.deep_scans();
+        let arms_before = self.loader.arms();
         self.pressure.pressure_service_active = true;
         self.pressure.pressure_protection.clone_from(protection);
         self.pressure.pressure_selected = Some(selection);
@@ -316,7 +441,7 @@ impl Engine {
         // the diverted slice keeps its terminal validation: records matching
         // the pending authority dispatch as terminal hits after the parked
         // prefix instead of rejecting as ordinary records.
-        if let Some(batch) = self.terminal.terminal_batch.as_ref() {
+        if let Some(batch) = self.terminal.batch() {
             batch.authority.tag_matching(&mut diverted[diverted_base..]);
         }
         // F1: every nested pull this pass diverted is an order fact in
@@ -340,8 +465,8 @@ impl Engine {
             .get(&selection.pid)
             .is_none_or(|live| live.serial != selection.serial);
         let attempted = completed
-            || self.turnover.deep_scans != scans_before
-            || self.loader.loader_arms != arms_before;
+            || self.turnover.deep_scans() != scans_before
+            || self.loader.arms() != arms_before;
         Ok(PressureServiceOutcome { changed, attempted })
     }
 }
@@ -388,41 +513,4 @@ pub(super) struct PressureEpisode {
 pub(super) struct PressureServiceOutcome {
     pub(super) changed: bool,
     pub(super) attempted: bool,
-}
-
-pub(super) struct PressureState {
-    /// Set while a pressure service pass runs inside record dispatch. Nested
-    /// record passes observe it and dispatch normally instead of starting a
-    /// second service pass, and retirement paths shield the protected pids.
-    pub(super) pressure_service_active: bool,
-    /// The single queued request a pressure service pass may complete. Set
-    /// only while `pressure_service_active` holds; the tick scopes every
-    /// retirement, rescan, admission and completion set to this pid and
-    /// retains every other request with its serial and age.
-    pub(super) pressure_selected: Option<PressureSelection>,
-    /// What a pressure service pass must leave untouched: pids named by
-    /// undispatched owned records (parked, pending, diverted, terminal and
-    /// pause-held), plus the owner views of loader contexts, terminal
-    /// owners and selection bindings those records name. Meaningful while
-    /// `pressure_service_active` or `pressure_rotation_pending` holds. When
-    /// an owned record's ownership cannot be narrowed, `block_all` shields
-    /// every retained context instead of guessing an owner from PID alone.
-    pub(super) pressure_protection: PressureProtection,
-    /// The held head's service episode: its request snapshot and the
-    /// entries one bounded rotation already ruled out. Discarded when the
-    /// head settles (dispatch or refusal); a new head starts a new episode.
-    pub(super) pressure_episode: Option<PressureEpisode>,
-    /// Set when a head episode re-parks its prefix for another rotation
-    /// opportunity: the ordinary tick behind it is suppressed, and
-    /// retirement stays shielded until the head settles. Cleared at every
-    /// record-pass entry and whenever the head settles.
-    pub(super) pressure_rotation_pending: bool,
-    /// Selected-request service passes run (including deferrals): the
-    /// rotation instrument. H1 fairness cursors are checkpointed around
-    /// each pass, so this — not an H1 counter — measures service.
-    pub(super) pressure_service_passes: u64,
-    /// Service passes that ran a real attempt: a scan, an arm, an admission
-    /// or a completion with a working clock. Quantum/clock deferrals and
-    /// absent candidates advance no attempt.
-    pub(super) pressure_attempts: u64,
 }

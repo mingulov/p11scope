@@ -3,8 +3,117 @@
 //! split-from: src/discovery/engine.rs
 
 use super::*;
-#[path = "owned_watch_revalidate.rs"]
+mod member_scan;
 mod revalidate;
+
+owned_state! {
+    pub(in crate::discovery::engine) struct OwnedWatchState {
+        /// Test-only: proof shells built by the producers (apply + watch),
+        /// cumulative per engine. Outside owned runs both producers exit
+        /// before building anything.
+        #[cfg(test)]
+        owned_learn_proofs_built_for_test: u64,
+        /// Unproven owned-tree members for the watch rescan rotation (E1).
+        /// Members join at notice and leave once a scan proves a provider
+        /// (then the file stages), they exit, or the rescan horizon
+        /// passes. Bounded by `OWNED_WATCH_UNPROVEN_CAP`; overflow members
+        /// stay for the ordinary frame path with their honest gaps.
+        owned_watch_unproven: BTreeMap<u32, OwnedWatchEntry>,
+        /// Incomplete scans per owned run member view, for the bounded
+        /// prompt rescan (`OWNED_INCOMPLETE_SCAN_RETRIES`). A complete scan
+        /// forgets the view; each tick prunes views no longer retained.
+        owned_incomplete_scans: BTreeMap<ProcessViewId, (u32, u64)>,
+        /// Table-gap scans per owned run member view, for the bounded gap
+        /// rescan (the same `OWNED_INCOMPLETE_SCAN_RETRIES` bound, its own
+        /// counter). A scan without a gap forgets the view; each tick
+        /// prunes views no longer retained. Separate from the incomplete
+        /// budget above: gap retries must never spend it, and incomplete
+        /// retries must never spend this one.
+        owned_table_gap_scans: BTreeMap<ProcessViewId, (u32, u64)>,
+        /// First-seen mono-ns per noticed owned-tree pid, for the rescan
+        /// horizon. Pruned by liveness every run (an exit forgets, so a
+        /// later pid reuse notices fresh); entries outlive rotation
+        /// membership, so an aged-out live member is not re-noticed.
+        /// Bounded by live-tree membership. Deliberately separate from
+        /// the newcomer arrival marks, which the frames own (the watch
+        /// never marks: unpruned marks would risk ledger overflow while
+        /// an armed pause holds frames back, and exits already gap
+        /// never-admitted members exactly).
+        owned_watch_seen: BTreeMap<u32, u64>,
+        /// Last mono-ns the owned-tree watch ran: bounds watch work to
+        /// two scans per `OWNED_WATCH_SCAN_MIN_NS`. `None` before the
+        /// first run.
+        owned_watch_last_ns: Option<u64>,
+        /// Last pid the owned-tree watch scanned: the fair-rotation
+        /// cursor; each run continues after it (wrapping). `None` before
+        /// the first scan.
+        owned_watch_cursor: Option<u32>,
+        /// Per-run wall-time budget for the owned-tree watch, in
+        /// nanoseconds: `OWNED_WATCH_RUN_BUDGET_NS` in production. Tests
+        /// that pin exact per-run scan counts set `u64::MAX` (a wall
+        /// budget is inherently load-sensitive; the budget mechanism
+        /// itself is pinned separately with a tight budget).
+        owned_watch_run_budget_ns: u64,
+        /// Cheap-scan bound for the watch backoff
+        /// (`OWNED_WATCH_CHEAP_SCAN_BYTES`); tests that pin the backoff of
+        /// every member set `0`.
+        owned_watch_cheap_scan_bytes: u64,
+    }
+}
+
+impl OwnedWatchState {
+    /// The view was released: a reused number starts with a full retry
+    /// budget.
+    pub(in crate::discovery::engine) fn forget_view(&mut self, view: ProcessViewId) {
+        self.owned_incomplete_scans.remove(&view);
+        self.owned_table_gap_scans.remove(&view);
+    }
+
+    /// A tick began: retry counts stay only for retained views.
+    pub(in crate::discovery::engine) fn prune_retries(&mut self, views: &[ProcessView]) {
+        if self.owned_incomplete_scans.is_empty() && self.owned_table_gap_scans.is_empty() {
+            return;
+        }
+        let retained: BTreeSet<ProcessViewId> = views.iter().map(ProcessView::id).collect();
+        self.owned_incomplete_scans
+            .retain(|view, _| retained.contains(view));
+        self.owned_table_gap_scans
+            .retain(|view, _| retained.contains(view));
+    }
+
+    /// A provider file was staged: members sitting out a rescan backoff are
+    /// eligible at once. Returns how many members the rotation holds.
+    pub(in crate::discovery::engine) fn end_backoff(&mut self) -> usize {
+        for entry in self.owned_watch_unproven.values_mut() {
+            entry.unproductive = 0;
+            entry.next_eligible_ns = 0;
+        }
+        self.owned_watch_unproven.len()
+    }
+
+    #[cfg(test)]
+    pub(in crate::discovery::engine) fn note_proofs_built_for_test(&mut self, proofs: usize) {
+        self.owned_learn_proofs_built_for_test = self
+            .owned_learn_proofs_built_for_test
+            .saturating_add(proofs as u64);
+    }
+
+    /// The state of a capture that has not started.
+    pub(in crate::discovery::engine) fn empty() -> Self {
+        Self {
+            #[cfg(test)]
+            owned_learn_proofs_built_for_test: 0,
+            owned_watch_unproven: BTreeMap::new(),
+            owned_incomplete_scans: BTreeMap::new(),
+            owned_table_gap_scans: BTreeMap::new(),
+            owned_watch_seen: BTreeMap::new(),
+            owned_watch_last_ns: None,
+            owned_watch_cursor: None,
+            owned_watch_run_budget_ns: OWNED_WATCH_RUN_BUDGET_NS,
+            owned_watch_cheap_scan_bytes: OWNED_WATCH_CHEAP_SCAN_BYTES,
+        }
+    }
+}
 
 impl Engine {
     /// Whether the owned child `pid` still has a provider whose function
@@ -23,12 +132,7 @@ impl Engine {
             .filter(|view| view.pid() == pid)
             .map(ProcessView::id)
             .collect();
-        if self
-            .loader
-            .pending_loader_scans
-            .keys()
-            .any(|key| views.contains(&key.view))
-        {
+        if self.loader.scan_views().any(|view| views.contains(&view)) {
             return true;
         }
         let objects: BTreeSet<_> = self
@@ -84,20 +188,17 @@ impl Engine {
                     .keys()
                     .any(|(subject, _)| subject == "live interface selection")
         };
-        let transport_loss = self.publish.counter_snapshot.ring_loss > 0
-            || self.publish.counter_snapshot.export_state_failures > 0
-            || self.publish.counter_snapshot.export_bounded_read_failures > 0
-            || self.publish.counter_snapshot.abi_refusals > 0
+        let transport_loss = self.publish.counters().ring_loss > 0
+            || self.publish.counters().export_state_failures > 0
+            || self.publish.counters().export_bounded_read_failures > 0
+            || self.publish.counters().abi_refusals > 0
             || self.malformed_discovery > 0;
-        for binding in self.selection.selection_bindings.values_mut() {
-            if binding.attached && !binding.retired {
-                binding.coverage = if prior_selection_loss || transport_loss {
-                    SelectionCoverageState::Uncovered
-                } else {
-                    SelectionCoverageState::OwnedPending(generation)
-                };
-            }
-        }
+        self.selection
+            .begin_owned(if prior_selection_loss || transport_loss {
+                SelectionCoverageState::Uncovered
+            } else {
+                SelectionCoverageState::OwnedPending(generation)
+            });
     }
 
     /// Owned run-tree membership watch (E1): notice short-lived
@@ -298,307 +399,6 @@ impl Engine {
         }
     }
 
-    /// Scans one watched member through a fresh transient view and
-    /// stages any provider file the scan proves, harvesting the
-    /// scan's decoded tables beside it; the member then leaves
-    /// rotation (its file is learned). A view that cannot be opened
-    /// means the member left (dropped at once, not at the next
-    /// enumeration) — unless the capture budget refused the open, which
-    /// is not an exit (the member stays, backed off). Any other
-    /// unproductive outcome backs the member off until a proof, an
-    /// exit, or the horizon drops it. The view opens fresh per scan so
-    /// an exec between scans reads as a new image to prove, never a
-    /// generation failure. The scan never feeds eviction bookkeeping:
-    /// transient views retain nothing, and the frames' own scans mark
-    /// what they retain.
-    pub(super) fn scan_owned_watch_member(&mut self, pid: u32, now_ns: u64) {
-        let image = owned_watch_member_image(&self.proc_root, pid);
-        let Some(entry) = self.owned_watch.owned_watch_unproven.get_mut(&pid) else {
-            return;
-        };
-        entry.scans = entry.scans.saturating_add(1);
-        // A new image (exec) is a new member to prove: restart the
-        // streak so it scans at the prompt cadence again.
-        if image.is_some() && entry.image.is_some() && entry.image != image {
-            entry.unproductive = 0;
-            entry.next_eligible_ns = 0;
-        }
-        if image.is_some() {
-            entry.image = image;
-        }
-        let Ok(id) = self.allocate_view_id() else {
-            return;
-        };
-        // The transient open charges the capture budget like frame
-        // scans: its mount-table read is real discovery work.
-        let view = match ProcessView::open_with_budget(id, pid, &mut self.budget) {
-            Ok(view) => view,
-            Err(_) => {
-                self.release_view_id(id);
-                if self.budget.stopped_now().is_some() {
-                    self.backoff_owned_watch_member(pid, now_ns, u64::MAX);
-                } else if crate::process::process_proven_exited(pid) {
-                    self.owned_watch.owned_watch_unproven.remove(&pid);
-                }
-                // Otherwise the member is alive and the open lost a race
-                // (an exec or generation change during acquisition): it
-                // stays, unpenalized, for the next watch run.
-                return;
-            }
-        };
-        let io_before = self.budget.attempted_io_bytes();
-        let broad_admit = self.selection.broad_admit;
-        let cancel = self.cancel_flag.as_deref();
-        // The scan takes this mark on entry (see the initial scan).
-        self.budget
-            .set_scan_view_held(self.member_stops.held.contains_key(&pid));
-        let (scan_result, scan_counters) = Self::scan_retained_view(
-            &view,
-            &self.module_hints,
-            &self.hooks,
-            &mut self.budget,
-            broad_admit,
-            &mut self.stage_timings,
-            &mut self.teardown_deferral,
-            cancel,
-            None,
-            Filing::Acquire(&mut self.handles.handle_table, DeferredReason::Live),
-        );
-        // Telemetry merges quietly (the watch files no gaps of its
-        // own); loud loss still publishes through the same path as
-        // frame scans.
-        self.absorb_watch_scan_counters(scan_counters);
-        self.turnover.deep_scans = self.turnover.deep_scans.saturating_add(1);
-        let scan_bytes = self.budget.attempted_io_bytes().saturating_sub(io_before);
-        // A scan cut short by the member itself proves nothing about
-        // it: an exit drops it, an exec (new image) or other generation
-        // change rescans promptly. Neither counts as unproductive.
-        let exited = view.original_exited().unwrap_or(false);
-        let image_changed =
-            image.is_some() && owned_watch_member_image(&self.proc_root, pid) != image;
-        let (modules, mut pins, _complete) = match scan_result {
-            Ok(scan) => scan,
-            Err(_) => {
-                self.release_view_id(id);
-                if exited {
-                    self.owned_watch.owned_watch_unproven.remove(&pid);
-                } else if image_changed {
-                    self.restart_owned_watch_member(pid);
-                } else {
-                    // A failed scan proves nothing either way: back off
-                    // and keep the member for the horizon.
-                    self.backoff_owned_watch_member(pid, now_ns, scan_bytes);
-                }
-                return;
-            }
-        };
-        // Proofs build unnamed; the consumer names each under the
-        // proving view's pidfd once a stride credit is available
-        // (INV-2). The view is still held here, and paced-out proofs
-        // queue with its pin, so learning later never re-resolves
-        // the bare pid.
-        let proofs: Vec<OwnedLearnProof> = build_owned_learn_proofs(&modules, &pins, view.id());
-        #[cfg(test)]
-        {
-            self.owned_watch.owned_learn_proofs_built_for_test = self
-                .owned_watch
-                .owned_learn_proofs_built_for_test
-                .saturating_add(proofs.len() as u64);
-        }
-        self.release_view_id(id);
-        if crate::run::capture_diagnostics_on() {
-            let tables: usize = modules.iter().map(|module| module.tables.len()).sum();
-            let interfaces: usize = modules.iter().map(|module| module.interfaces.len()).sum();
-            eprintln!(
-                "p11scope: owned-tree watch scanned {pid}: {} modules {tables} tables \
-                 {interfaces} interfaces {} proofs",
-                modules.len(),
-                proofs.len(),
-            );
-            let mut filed = false;
-            for module in &modules {
-                if module.tables.is_empty() && module.interfaces.is_empty() {
-                    continue;
-                }
-                if !filed {
-                    filed = true;
-                    for pin in pins.pinned() {
-                        eprintln!(
-                            "p11scope: watch scan filed pin: key={}:{}:{} path={}",
-                            pin.key.device.major, pin.key.device.minor, pin.key.inode, pin.path,
-                        );
-                    }
-                }
-                let resolved = pins
-                    .id_for_scanned(module, module.key, &module.path)
-                    .is_some();
-                eprintln!(
-                    "p11scope: watch proof resolution for {}: key={}:{}:{} path={} \
-                     mountns={}:{} resolved={}",
-                    pid,
-                    module.key.device.major,
-                    module.key.device.minor,
-                    module.key.inode,
-                    module.path,
-                    module.mount_namespace.device,
-                    module.mount_namespace.inode,
-                    resolved,
-                );
-            }
-        }
-        if proofs.is_empty() {
-            if image_changed {
-                // The scan read the image the member just left.
-                self.restart_owned_watch_member(pid);
-                return;
-            }
-            // No provider proved: back off and keep the member for
-            // the horizon (a slow starter still gets rescanned).
-            self.backoff_owned_watch_member(pid, now_ns, scan_bytes);
-            return;
-        }
-        // The entry settles only through the paced call: attempted
-        // proofs stage, paced-out proofs queue with the proving pin
-        // (or refuse loudly when full), so removing the entry here
-        // loses nothing even when the member exits before the next
-        // round.
-        self.learn_owned_proofs_with_views(&mut pins, &proofs, &[], Some(&view));
-        self.owned_watch.owned_watch_unproven.remove(&pid);
-    }
-
-    /// Backs off one watched member after an unproductive scan: its
-    /// next rescan waits out the delay for its streak, so
-    /// provider-free mapping-heavy members stop burning every frame
-    /// while slow starters stay covered inside the rescan horizon.
-    /// A member whose scan cost `scan_bytes` of attempted I/O below the
-    /// cheap bound keeps the watch cadence: backing it off saves little
-    /// and can miss a late provider load.
-    pub(super) fn backoff_owned_watch_member(&mut self, pid: u32, now_ns: u64, scan_bytes: u64) {
-        let cheap = scan_bytes < self.owned_watch.owned_watch_cheap_scan_bytes;
-        let Some(entry) = self.owned_watch.owned_watch_unproven.get_mut(&pid) else {
-            return;
-        };
-        entry.unproductive = entry.unproductive.saturating_add(1);
-        let mut delay = owned_watch_rescan_delay_ns(entry.unproductive);
-        if cheap {
-            delay = delay.min(OWNED_WATCH_SCAN_MIN_NS);
-        }
-        entry.next_eligible_ns = now_ns.saturating_add(delay);
-    }
-
-    /// Restarts one watched member's streak: its scan was cut short by
-    /// an exec or generation change, not by an absent provider.
-    pub(super) fn restart_owned_watch_member(&mut self, pid: u32) {
-        if let Some(entry) = self.owned_watch.owned_watch_unproven.get_mut(&pid) {
-            entry.unproductive = 0;
-            entry.next_eligible_ns = 0;
-        }
-    }
-
-    /// Whether an owned run member's view owes a prompt rescan after this
-    /// scan (hostfill-31). A newcomer scanned while it maps its provider
-    /// comes back incomplete with nothing proven, and nothing rescans a
-    /// retained view without a request: its provider then attached only
-    /// from the next worker, hundreds of milliseconds later. An incomplete
-    /// scan of an owned member keeps a refresh queued and owes an
-    /// expedited frame (the learned-staging hint), so the rescan runs on
-    /// the next loop tick instead of the next frame boundary, at most
-    /// `OWNED_INCOMPLETE_SCAN_RETRIES` ticks per view (a tick's second
-    /// rescan of the same view spends no further retry); then the
-    /// partial result and the scan's own gaps stand, as before. Only a scan
-    /// that found no module retries: a rescan replaces the view's modules,
-    /// so retrying a partial result that already attached could detach it
-    /// on a second partial scan. A complete scan, a found module, a stopped
-    /// capture budget, or a scope the run does not own owes nothing and
-    /// forgets the view's count.
-    /// `table_gap` additionally owes a rescan when the scan left a
-    /// hook-bearing module with zero decoded tables (see
-    /// [`table_gap_rescan_owed`]): a first decode proves no absence, so
-    /// the view rescans on a later pass instead of keeping its
-    /// getters-only plan forever. It retries under the same bound but
-    /// its own counter (`owned_table_gap_scans`): gap retries never
-    /// spend the incomplete budget, so a racing newcomer's incomplete
-    /// scan still owes its prompt retry after any number of gap ticks,
-    /// and the reverse. The bound itself never rises for either.
-    pub(super) fn owe_incomplete_owned_rescan(
-        &mut self,
-        view: ProcessViewId,
-        complete: bool,
-        found_modules: bool,
-        table_gap: bool,
-    ) -> bool {
-        // The two grounds exclude each other in production: `found_modules`
-        // is `!modules.is_empty()` and `table_gap_rescan_owed` needs a
-        // non-empty module list, so a gap always found its modules.
-        debug_assert!(
-            !(table_gap && !found_modules),
-            "a table gap without found modules is impossible"
-        );
-        let incomplete_retryable = !complete && !found_modules;
-        if (!incomplete_retryable && !table_gap)
-            || self.owned_run_pid.is_none()
-            || !matches!(self.scope, Scope::Cgroup { .. })
-            || self.budget.stopped_now().is_some()
-        {
-            self.owned_watch.owned_incomplete_scans.remove(&view);
-            self.owned_watch.owned_table_gap_scans.remove(&view);
-            if crate::run::capture_diagnostics_env_on() {
-                let _ = crate::sink::try_stderr_line(&format!(
-                    "p11scope: owe-incomplete view={} complete={} found={} gap={} owed=false",
-                    view.0, complete, found_modules, table_gap,
-                ));
-            }
-            return false;
-        }
-        // One retry per inventory tick per ground: the tick's
-        // post-retirement rescan of the same view keeps the request
-        // without spending another. A ground this scan does not meet
-        // forgets its count, so each ground retries its own bound.
-        let tick = self.tick.inventory_tick_serial;
-        let mut owed = false;
-        let mut retries = (0u32, 0u32);
-        if incomplete_retryable {
-            let entry = self
-                .owned_watch
-                .owned_incomplete_scans
-                .entry(view)
-                .or_insert((0, u64::MAX));
-            if entry.1 != tick {
-                entry.0 = entry.0.saturating_add(1);
-                entry.1 = tick;
-            }
-            owed |= entry.0 <= OWNED_INCOMPLETE_SCAN_RETRIES;
-            retries.0 = entry.0;
-        } else {
-            self.owned_watch.owned_incomplete_scans.remove(&view);
-        }
-        if table_gap {
-            let entry = self
-                .owned_watch
-                .owned_table_gap_scans
-                .entry(view)
-                .or_insert((0, u64::MAX));
-            if entry.1 != tick {
-                entry.0 = entry.0.saturating_add(1);
-                entry.1 = tick;
-            }
-            owed |= entry.0 <= OWNED_INCOMPLETE_SCAN_RETRIES;
-            retries.1 = entry.0;
-        } else {
-            self.owned_watch.owned_table_gap_scans.remove(&view);
-        }
-        // The inventory tick runs on the frame cadence; only an expedited
-        // frame lands the rescan inside a short-lived worker's life.
-        self.learn.learned_frame_owed |= owed;
-        if crate::run::capture_diagnostics_env_on() {
-            let _ = crate::sink::try_stderr_line(&format!(
-                "p11scope: owe-incomplete view={} complete={} found={} gap={} retry={} gap_retry={} owed={}",
-                view.0, complete, found_modules, table_gap, retries.0, retries.1, owed,
-            ));
-        }
-        owed
-    }
-
     /// Whether this retiring slot's entry pin belongs to a module of the
     /// owned run child's current view. Slots no claimed module maps fail
     /// closed to the ordinary async global path.
@@ -696,7 +496,7 @@ impl Engine {
             return false;
         };
         initial.revalidated
-            && self.publish.counter_snapshot.ring_loss == 0
+            && self.publish.counters().ring_loss == 0
             && self.malformed_discovery == 0
             && self.discovery_truncated == 0
             && self
@@ -736,7 +536,7 @@ impl Engine {
         // cannot turn a later EXEC into the original barrier handoff.
         self.owned_initial_exec = None;
         initial.revalidated
-            && self.publish.counter_snapshot.ring_loss == 0
+            && self.publish.counters().ring_loss == 0
             && self.malformed_discovery == 0
             && self.discovery_truncated == 0
             && self
@@ -917,57 +717,4 @@ pub(super) fn build_owned_learn_proofs(
                 })
         })
         .collect()
-}
-
-pub(super) struct OwnedWatchState {
-    /// Test-only: proof shells built by the producers (apply + watch),
-    /// cumulative per engine. Outside owned runs both producers exit
-    /// before building anything.
-    #[cfg(test)]
-    pub(super) owned_learn_proofs_built_for_test: u64,
-    /// Unproven owned-tree members for the watch rescan rotation (E1).
-    /// Members join at notice and leave once a scan proves a provider
-    /// (then the file stages), they exit, or the rescan horizon
-    /// passes. Bounded by `OWNED_WATCH_UNPROVEN_CAP`; overflow members
-    /// stay for the ordinary frame path with their honest gaps.
-    pub(super) owned_watch_unproven: BTreeMap<u32, OwnedWatchEntry>,
-    /// Incomplete scans per owned run member view, for the bounded
-    /// prompt rescan (`OWNED_INCOMPLETE_SCAN_RETRIES`). A complete scan
-    /// forgets the view; each tick prunes views no longer retained.
-    pub(super) owned_incomplete_scans: BTreeMap<ProcessViewId, (u32, u64)>,
-    /// Table-gap scans per owned run member view, for the bounded gap
-    /// rescan (the same `OWNED_INCOMPLETE_SCAN_RETRIES` bound, its own
-    /// counter). A scan without a gap forgets the view; each tick
-    /// prunes views no longer retained. Separate from the incomplete
-    /// budget above: gap retries must never spend it, and incomplete
-    /// retries must never spend this one.
-    pub(super) owned_table_gap_scans: BTreeMap<ProcessViewId, (u32, u64)>,
-    /// First-seen mono-ns per noticed owned-tree pid, for the rescan
-    /// horizon. Pruned by liveness every run (an exit forgets, so a
-    /// later pid reuse notices fresh); entries outlive rotation
-    /// membership, so an aged-out live member is not re-noticed.
-    /// Bounded by live-tree membership. Deliberately separate from
-    /// the newcomer arrival marks, which the frames own (the watch
-    /// never marks: unpruned marks would risk ledger overflow while
-    /// an armed pause holds frames back, and exits already gap
-    /// never-admitted members exactly).
-    pub(super) owned_watch_seen: BTreeMap<u32, u64>,
-    /// Last mono-ns the owned-tree watch ran: bounds watch work to
-    /// two scans per `OWNED_WATCH_SCAN_MIN_NS`. `None` before the
-    /// first run.
-    pub(super) owned_watch_last_ns: Option<u64>,
-    /// Last pid the owned-tree watch scanned: the fair-rotation
-    /// cursor; each run continues after it (wrapping). `None` before
-    /// the first scan.
-    pub(super) owned_watch_cursor: Option<u32>,
-    /// Per-run wall-time budget for the owned-tree watch, in
-    /// nanoseconds: `OWNED_WATCH_RUN_BUDGET_NS` in production. Tests
-    /// that pin exact per-run scan counts set `u64::MAX` (a wall
-    /// budget is inherently load-sensitive; the budget mechanism
-    /// itself is pinned separately with a tight budget).
-    pub(super) owned_watch_run_budget_ns: u64,
-    /// Cheap-scan bound for the watch backoff
-    /// (`OWNED_WATCH_CHEAP_SCAN_BYTES`); tests that pin the backoff of
-    /// every member set `0`.
-    pub(super) owned_watch_cheap_scan_bytes: u64,
 }

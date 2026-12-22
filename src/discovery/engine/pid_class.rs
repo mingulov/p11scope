@@ -4,6 +4,38 @@
 
 use super::*;
 
+owned_state! {
+    pub(in crate::discovery::engine) struct PidClassCache {
+        /// Cached per-pid kernel-thread classifications (§8.2): refreshes
+        /// re-stat one directory mtime per pid instead of re-reading and
+        /// re-parsing every stat file. Guarded by the directory mtime,
+        /// re-classifying from the fresh stat on any guard change, and
+        /// pruned to the live scope each pass.
+        pid_class_cache: BTreeMap<u32, PidClassCacheEntry>,
+        /// Cache guard hits (reused without a stat read) and misses (one
+        /// stat read each). Read by the env-gated diagnostics line only.
+        pid_cache_hits: u64,
+        pid_cache_misses: u64,
+    }
+}
+
+impl PidClassCache {
+    /// Processes with a cached class.
+    #[cfg(test)]
+    pub(in crate::discovery::engine) fn cached(&self) -> usize {
+        self.pid_class_cache.len()
+    }
+
+    /// The state of a capture that has not started.
+    pub(in crate::discovery::engine) fn empty() -> Self {
+        Self {
+            pid_class_cache: BTreeMap::new(),
+            pid_cache_hits: 0,
+            pid_cache_misses: 0,
+        }
+    }
+}
+
 /// One cached pid classification (§8.2): the `/proc/<pid>` directory
 /// identity the class was read under, and whether the pid is a user
 /// process. The identity is the (inode, mtime) pair from a single
@@ -17,9 +49,9 @@ use super::*;
 /// classification on a miss is the whole guard.
 #[derive(Debug, Clone)]
 pub(in crate::discovery::engine) struct PidClassCacheEntry {
-    pub(in crate::discovery::engine) dir_ino: u64,
-    pub(in crate::discovery::engine) dir_mtime: std::time::SystemTime,
-    pub(in crate::discovery::engine) is_user: bool,
+    dir_ino: u64,
+    dir_mtime: std::time::SystemTime,
+    is_user: bool,
 }
 
 impl Engine {
@@ -135,17 +167,4 @@ impl Engine {
             self.pid_class.pid_class_cache.len(),
         )
     }
-}
-
-pub(super) struct PidClassCache {
-    /// Cached per-pid kernel-thread classifications (§8.2): refreshes
-    /// re-stat one directory mtime per pid instead of re-reading and
-    /// re-parsing every stat file. Guarded by the directory mtime,
-    /// re-classifying from the fresh stat on any guard change, and
-    /// pruned to the live scope each pass.
-    pub(super) pid_class_cache: BTreeMap<u32, PidClassCacheEntry>,
-    /// Cache guard hits (reused without a stat read) and misses (one
-    /// stat read each). Read by the env-gated diagnostics line only.
-    pub(super) pid_cache_hits: u64,
-    pub(super) pid_cache_misses: u64,
 }

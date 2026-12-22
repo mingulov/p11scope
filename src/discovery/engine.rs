@@ -173,6 +173,7 @@ mod terminal_batch;
 mod trace_ticket;
 
 // Owners of one component of the engine state each.
+#[cfg(test)]
 mod apply_knobs;
 mod attach_debt;
 mod exit_taps;
@@ -256,6 +257,7 @@ use crate::attach::detailed_identity::{
 /// to this many leaf units per credit. Native calls stay `work = 1`.
 pub(crate) const GRAPH_STRIDE: usize = scopekit_credit::STRIDE as usize;
 
+#[cfg(test)]
 use self::apply_knobs::ApplyTestKnobs;
 use self::attach_debt::AttachDebtState;
 use self::exit_taps::ExitTapState;
@@ -348,6 +350,7 @@ pub struct Engine {
     /// follows the process-wide environment variable the gate reads).
     #[cfg(test)]
     candidate_reuse_for_test: Option<bool>,
+    #[cfg(test)]
     apply_knobs: ApplyTestKnobs,
     /// Set while a pause cycle applies its batch (the owned child stopped).
     pause_owned_batch: bool,

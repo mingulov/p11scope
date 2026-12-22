@@ -7,47 +7,168 @@
 #[allow(unused_imports)]
 use super::*;
 
-pub(super) struct TickState {
-    /// Inventory refresh ticks so far: one bounded incomplete-scan retry
-    /// is spent per tick, however many rescans the tick runs.
-    pub(super) inventory_tick_serial: u64,
-    /// Views the owned-child priority deferred last tick: they arm
-    /// normally this tick, so a repeatedly-rescheduled child cannot
-    /// starve provider-free descendants. Recomputed every tick arm pass.
-    pub(super) child_priority_spared: BTreeSet<ProcessViewId>,
-    /// Test-only kill switch for the unchanged-tick candidate fast path.
-    /// The equivalence twin compares both modes engine against engine.
-    #[cfg(test)]
-    pub(super) disable_empty_tick_fast_path_for_test: bool,
-    /// Test-only staging: latch the committed pin-set changed flags between
-    /// the tick's First and Final candidate builds, exactly as a
-    /// between-builds `check_unchanged` detection would. The reuse twin
-    /// arms this on both engines to prove the fence sees the latch.
-    #[cfg(test)]
-    pub(super) latch_pinned_changed_between_builds_for_test: bool,
-    /// Set while an inventory tick runs. A tick's own leftover-record passes
-    /// dispatch normally; only live-batch dispatch parks a pressure head, so
-    /// a service pass can never nest inside the tick it is servicing.
-    pub(super) in_refresh_tick: bool,
-    /// Refreshed views a spent tick deep-scan quantum deferred, still owed
-    /// their rescan, and the deferral records announced for them. A
-    /// deferral postpones a rescan with its request retained; it is a gap
-    /// only when that rescan never completes. At capture end the records
-    /// stand while any view is still owed and are withdrawn otherwise.
-    /// Keyed by the view's allocation, not its pid or reusable id, so a
-    /// later view that reuses either never settles a deferral.
-    pub(super) quantum_deferred_views: Vec<(ProcessViewId, ViewAdmission)>,
-    /// A deferred view left before its rescan: that rescan can never
-    /// run, so the records stand for the rest of the capture. Owed
-    /// entries for such views are folded into this flag, which keeps
-    /// the owed list bounded by the retained views.
-    pub(super) quantum_deferral_unsettled: bool,
-    pub(super) quantum_deferral_records: Vec<Skipped>,
-    /// Test-only seam: skip the tick-tail loader-arm phase, simulating
-    /// the production tick whose tail never runs (additions blocked,
-    /// frame exhausted). Lets the B1 red twins construct the
-    /// no-follow-up tick deterministically: admission commits, but no
-    /// post-push apply follows.
-    #[cfg(test)]
-    pub(super) skip_tick_arm_for_test: bool,
+owned_state! {
+    pub(in crate::discovery::engine) struct TickState {
+        /// Inventory refresh ticks so far: one bounded incomplete-scan retry
+        /// is spent per tick, however many rescans the tick runs.
+        inventory_tick_serial: u64,
+        /// Views the owned-child priority deferred last tick: they arm
+        /// normally this tick, so a repeatedly-rescheduled child cannot
+        /// starve provider-free descendants. Recomputed every tick arm pass.
+        child_priority_spared: BTreeSet<ProcessViewId>,
+        /// Test-only kill switch for the unchanged-tick candidate fast path.
+        /// The equivalence twin compares both modes engine against engine.
+        #[cfg(test)]
+        disable_empty_tick_fast_path_for_test: bool,
+        /// Test-only staging: latch the committed pin-set changed flags between
+        /// the tick's First and Final candidate builds, exactly as a
+        /// between-builds `check_unchanged` detection would. The reuse twin
+        /// arms this on both engines to prove the fence sees the latch.
+        #[cfg(test)]
+        latch_pinned_changed_between_builds_for_test: bool,
+        /// Set while an inventory tick runs. A tick's own leftover-record passes
+        /// dispatch normally; only live-batch dispatch parks a pressure head, so
+        /// a service pass can never nest inside the tick it is servicing.
+        in_refresh_tick: bool,
+        /// Refreshed views a spent tick deep-scan quantum deferred, still owed
+        /// their rescan, and the deferral records announced for them. A
+        /// deferral postpones a rescan with its request retained; it is a gap
+        /// only when that rescan never completes. At capture end the records
+        /// stand while any view is still owed and are withdrawn otherwise.
+        /// Keyed by the view's allocation, not its pid or reusable id, so a
+        /// later view that reuses either never settles a deferral.
+        quantum_deferred_views: Vec<(ProcessViewId, ViewAdmission)>,
+        /// A deferred view left before its rescan: that rescan can never
+        /// run, so the records stand for the rest of the capture. Owed
+        /// entries for such views are folded into this flag, which keeps
+        /// the owed list bounded by the retained views.
+        quantum_deferral_unsettled: bool,
+        quantum_deferral_records: Vec<Skipped>,
+        /// Test-only seam: skip the tick-tail loader-arm phase, simulating
+        /// the production tick whose tail never runs (additions blocked,
+        /// frame exhausted). Lets the B1 red twins construct the
+        /// no-follow-up tick deterministically: admission commits, but no
+        /// post-push apply follows.
+        #[cfg(test)]
+        skip_tick_arm_for_test: bool,
+    }
+}
+
+impl TickState {
+    /// An inventory tick runs.
+    pub(in crate::discovery::engine) fn is_running(&self) -> bool {
+        self.in_refresh_tick
+    }
+
+    /// An inventory tick starts.
+    pub(in crate::discovery::engine) fn begin(&mut self) {
+        self.in_refresh_tick = true;
+    }
+
+    /// The inventory tick ended.
+    pub(in crate::discovery::engine) fn end(&mut self) {
+        self.in_refresh_tick = false;
+    }
+
+    /// The number of the current tick.
+    pub(in crate::discovery::engine) fn serial(&self) -> u64 {
+        self.inventory_tick_serial
+    }
+
+    /// The next tick begins its numbered part.
+    pub(in crate::discovery::engine) fn advance_serial(&mut self) {
+        self.inventory_tick_serial = self.inventory_tick_serial.wrapping_add(1);
+    }
+
+    /// The last tick deferred the arm of `view` for its parent.
+    pub(in crate::discovery::engine) fn was_spared(&self, view: ProcessViewId) -> bool {
+        self.child_priority_spared.contains(&view)
+    }
+
+    /// This tick deferred these arms so that parents came first.
+    pub(in crate::discovery::engine) fn note_spared(&mut self, views: BTreeSet<ProcessViewId>) {
+        self.child_priority_spared = views;
+    }
+
+    /// The scan quantum ended before `deferred` (their admissions, `None`
+    /// for a view that is gone). `retained` tells whether an owed view is
+    /// still there; `record` is the gap the deferral files.
+    pub(in crate::discovery::engine) fn note_quantum_deferral(
+        &mut self,
+        retained: impl Fn(&ProcessViewId, &ViewAdmission) -> bool,
+        deferred: Vec<(ProcessViewId, Option<ViewAdmission>)>,
+        record: &Skipped,
+    ) {
+        // Owed views that are no longer retained can never be rescanned.
+        let before = self.quantum_deferred_views.len();
+        self.quantum_deferred_views
+            .retain(|(owed, admission)| retained(owed, admission));
+        if self.quantum_deferred_views.len() != before {
+            self.quantum_deferral_unsettled = true;
+        }
+        for (id, admission) in deferred {
+            let Some(admission) = admission else {
+                self.quantum_deferral_unsettled = true;
+                continue;
+            };
+            let known = self
+                .quantum_deferred_views
+                .iter()
+                .any(|(owed, owed_admission)| {
+                    *owed == id && owed_admission.same_allocation(&admission)
+                });
+            if !known {
+                self.quantum_deferred_views.push((id, admission));
+            }
+        }
+        if !self.quantum_deferral_records.contains(record) {
+            self.quantum_deferral_records.push(record.clone());
+        }
+    }
+
+    /// The deferred rescan of exactly this view allocation ran. A `hollow`
+    /// scan (the group was already ending) did not see what the deferral
+    /// postponed, so it leaves the deferral unsettled.
+    pub(in crate::discovery::engine) fn settle_quantum_deferral(
+        &mut self,
+        view: ProcessViewId,
+        admission: &ViewAdmission,
+        hollow: bool,
+    ) {
+        let before = self.quantum_deferred_views.len();
+        self.quantum_deferred_views
+            .retain(|(owed, owed_admission)| {
+                !(*owed == view && owed_admission.same_allocation(admission))
+            });
+        if hollow && self.quantum_deferred_views.len() != before {
+            self.quantum_deferral_unsettled = true;
+        }
+    }
+
+    /// Capture end: the gap records of deferrals that all completed later.
+    /// Empty while any deferred view is still owed.
+    pub(in crate::discovery::engine) fn take_completed_deferrals(&mut self) -> Vec<Skipped> {
+        if self.quantum_deferral_unsettled || !self.quantum_deferred_views.is_empty() {
+            return Vec::new();
+        }
+        std::mem::take(&mut self.quantum_deferral_records)
+    }
+
+    /// The state of a capture that has not started.
+    pub(in crate::discovery::engine) fn empty() -> Self {
+        Self {
+            inventory_tick_serial: 0,
+            child_priority_spared: BTreeSet::new(),
+            #[cfg(test)]
+            disable_empty_tick_fast_path_for_test: false,
+            #[cfg(test)]
+            latch_pinned_changed_between_builds_for_test: false,
+            in_refresh_tick: false,
+            quantum_deferred_views: Vec::new(),
+            quantum_deferral_unsettled: false,
+            quantum_deferral_records: Vec::new(),
+            #[cfg(test)]
+            skip_tick_arm_for_test: false,
+        }
+    }
 }

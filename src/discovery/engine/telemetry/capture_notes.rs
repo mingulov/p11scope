@@ -78,16 +78,16 @@ impl Engine {
         modules: &[ScannedModule],
     ) {
         // A rescan may have found a newly mapped getter object.
-        self.getter.getter_sites_settled.remove(&view);
+        self.getter.unsettle_sites(view);
         if !modules.is_empty() {
-            self.turnover.exploratory_dirty.insert(view);
+            self.turnover.note_evidence(view);
         }
-        if modules.iter().any(|module| module.view == view) {
+        let provider = modules.iter().any(|module| module.view == view);
+        {
             // Current, unmerged discovery association for this allocation.
             // The token holds no descriptor and confers no executable proof.
-            self.trace.trace_provider_views.insert(view, admission);
-        } else {
-            self.trace.trace_provider_views.remove(&view);
+            self.trace
+                .note_provider_scan(view, provider.then_some(admission));
         }
     }
 
@@ -98,9 +98,7 @@ impl Engine {
     /// unaffected, delay unmeasured). Re-deferral restamps: the delay
     /// always measures the latest deferral.
     pub(in crate::discovery::engine) fn note_handles_deferred(&mut self, pid: u32) {
-        self.handles
-            .handles_deferred
-            .insert(pid, crate::attach::monotonic_ns());
+        self.handles.defer(pid, crate::attach::monotonic_ns());
     }
 
     /// Ordinary discovery records this Engine currently holds in userspace:
@@ -108,12 +106,9 @@ impl Engine {
     /// (no batch locals outstanding) it is exact; the run loop uses it to
     /// size staging quanta and readiness against the shared allowance.
     pub(crate) fn discovery_held_len(&self) -> usize {
-        self.pending_discovery_records.len().saturating_add(
-            self.terminal
-                .terminal_batch
-                .as_ref()
-                .map_or(0, TerminalBatch::len),
-        )
+        self.pending_discovery_records
+            .len()
+            .saturating_add(self.terminal.batch().map_or(0, TerminalBatch::len))
     }
 
     /// A0 lens (R6): every `CaptureHistory` per-ever set of the visible
@@ -258,10 +253,10 @@ impl Engine {
     /// that stopped at the shared allowance. Schedules backlog service
     /// instead of a full sleep.
     pub(crate) fn discovery_backlog_pending(&self, staged_len: usize) -> bool {
-        self.retire.pending_global_retirement.is_some()
-            || self.retire.global_retirement_frame_owed
-            || self.frame.frame_fresh_blocked
-            || self.pressure.pressure_rotation_pending
+        self.retire.barrier_pending()
+            || self.retire.frame_owed()
+            || self.frame.fresh_blocked()
+            || self.pressure.head_parked()
             || !self.pending_discovery_records.is_empty()
             || staged_len > 0
     }

@@ -56,7 +56,7 @@ impl Engine {
             cancel,
             scan,
             None,
-            Filing::Acquire(&mut self.handles.handle_table, DeferredReason::Live),
+            Filing::Acquire(self.handles.table_mut(), DeferredReason::Live),
         );
         let pinning_complete = self.budget.stopped_reason().is_none()
             && before_refusals == self.budget.refusal_counts()
@@ -368,20 +368,14 @@ impl Engine {
         // the plan compares equal, so it dirties the inputs
         // unconditionally — the batch tail republishes on the revision.
         self.note_facts_mutated();
-        for binding in self.selection.selection_bindings.values_mut() {
-            if let Some(module) = self
-                .plan
-                .modules
-                .iter()
-                .find(|module| module.object == binding.object)
-            {
-                binding.provider = module.id;
-            }
-        }
+
         self.counters.corroboration = candidate.corroboration;
         self.counters.manifest_fallbacks = candidate.manifest_fallbacks;
-        self.selection.selection_claims = candidate.selection_claims;
-        self.selection.selection_tables = candidate.selection_tables;
+        self.selection.commit(
+            &self.plan.modules,
+            candidate.selection_claims,
+            candidate.selection_tables,
+        );
         // Eligibility was proved before the swap, which cannot retire the
         // owner, so closing the serviced epoch cannot fail.
         let state = self.inventory.as_mut().expect("checked Inventory state");

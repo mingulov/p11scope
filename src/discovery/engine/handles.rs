@@ -4,6 +4,77 @@
 
 use super::*;
 
+owned_state! {
+    pub(in crate::discovery::engine) struct HandleState {
+        /// The capture-owned library-handle table: every retained library
+        /// fd files here, so the concurrent-handle cap holds by
+        /// construction. Engine-thread only: all mutation takes `&mut`.
+        handle_table: HandleTable,
+        /// Pids deferred for handles (view-collapse fix7, owner 21:10):
+        /// reserve/budget/wait deferrals that owe a retry, each with its
+        /// deferral mono-ns (`None` when that clock read failed — ordering
+        /// unaffected, delay unmeasured). Members attempt FIRST in the next
+        /// round, ahead of window order; the mark is spent on re-attempt,
+        /// and departed pids prune every tick beside the scheduler's own
+        /// stale set, so the map never outgrows the live scope.
+        handles_deferred: BTreeMap<u32, Option<u64>>,
+        /// The last measured handles-deferral-to-retry delay in mono-ns
+        /// (fix7, owner 21:10): production-measured, internal scheduling
+        /// evidence only, never report content. `None` until a marked pid
+        /// re-attempts with both clocks readable.
+        handles_last_retry_delay_ns: Option<u64>,
+        /// A tick freed handles (views or library pins dropped) while a
+        /// handles-deferred retry still pends: the next round runs
+        /// immediately instead of at the next frame cadence (fix7, owner
+        /// 21:10). One-shot, taken by the run loop beside the
+        /// learned/exec-recovery takes; it grants no admission authority.
+        handles_freed_frame_owed: bool,
+    }
+}
+
+impl HandleState {
+    /// The capture's library-handle table. The table owns its rows and its
+    /// cap; every scan files its handles through it.
+    pub(in crate::discovery::engine) fn table(&self) -> &HandleTable {
+        &self.handle_table
+    }
+
+    /// The library-handle table, to file, reserve, release or prune rows.
+    pub(in crate::discovery::engine) fn table_mut(&mut self) -> &mut HandleTable {
+        &mut self.handle_table
+    }
+
+    /// `pid` ran out of handles: it is retried first in the next round.
+    pub(in crate::discovery::engine) fn defer(&mut self, pid: u32, now_ns: Option<u64>) {
+        self.handles_deferred.insert(pid, now_ns);
+    }
+
+    /// A process still waits for handles.
+    pub(in crate::discovery::engine) fn has_deferred(&self) -> bool {
+        !self.handles_deferred.is_empty()
+    }
+
+    /// Processes gone from the scope wait for nothing.
+    pub(in crate::discovery::engine) fn prune_deferred(&mut self, live: &BTreeSet<u32>) {
+        self.handles_deferred.retain(|pid, _| live.contains(pid));
+    }
+
+    /// The admission window with handle-deferred processes first.
+    pub(in crate::discovery::engine) fn deferred_first(&self, admitted: Vec<u32>) -> Vec<u32> {
+        Engine::order_handles_deferred_first(admitted, &self.handles_deferred)
+    }
+
+    /// The state of a capture that has not started.
+    pub(in crate::discovery::engine) fn empty() -> Self {
+        Self {
+            handle_table: HandleTable::new(crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES),
+            handles_deferred: BTreeMap::new(),
+            handles_last_retry_delay_ns: None,
+            handles_freed_frame_owed: false,
+        }
+    }
+}
+
 impl Engine {
     /// The concurrent library-handle cap for this capture's scans:
     /// the lane table's cap ([`MAX_CONCURRENT_LIBRARY_HANDLES`](crate::fd_budget::MAX_CONCURRENT_LIBRARY_HANDLES),
@@ -129,30 +200,4 @@ impl Engine {
     pub(crate) fn handle_table(&self) -> &HandleTable {
         &self.handles.handle_table
     }
-}
-
-pub(super) struct HandleState {
-    /// The capture-owned library-handle table: every retained library
-    /// fd files here, so the concurrent-handle cap holds by
-    /// construction. Engine-thread only: all mutation takes `&mut`.
-    pub(super) handle_table: HandleTable,
-    /// Pids deferred for handles (view-collapse fix7, owner 21:10):
-    /// reserve/budget/wait deferrals that owe a retry, each with its
-    /// deferral mono-ns (`None` when that clock read failed — ordering
-    /// unaffected, delay unmeasured). Members attempt FIRST in the next
-    /// round, ahead of window order; the mark is spent on re-attempt,
-    /// and departed pids prune every tick beside the scheduler's own
-    /// stale set, so the map never outgrows the live scope.
-    pub(super) handles_deferred: BTreeMap<u32, Option<u64>>,
-    /// The last measured handles-deferral-to-retry delay in mono-ns
-    /// (fix7, owner 21:10): production-measured, internal scheduling
-    /// evidence only, never report content. `None` until a marked pid
-    /// re-attempts with both clocks readable.
-    pub(super) handles_last_retry_delay_ns: Option<u64>,
-    /// A tick freed handles (views or library pins dropped) while a
-    /// handles-deferred retry still pends: the next round runs
-    /// immediately instead of at the next frame cadence (fix7, owner
-    /// 21:10). One-shot, taken by the run loop beside the
-    /// learned/exec-recovery takes; it grants no admission authority.
-    pub(super) handles_freed_frame_owed: bool,
 }

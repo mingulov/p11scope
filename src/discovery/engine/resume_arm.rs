@@ -14,6 +14,42 @@ use super::*;
 use crate::discovery::identity::FileIdentity;
 use std::ops::Bound;
 
+owned_state! {
+    pub(in crate::discovery::engine) struct ResumeArmLedger {
+        /// Pending deferred-arm resume intents with the stride rotation cursor.
+        resume_arms: ResumeArmState,
+        /// Forces the resume stride's post-arm frame check to read spent
+        /// once: the attempt runs, then the export leg deterministically
+        /// takes the re-record/re-request path. Consumed on read.
+        #[cfg(test)]
+        lose_frame_after_arm_for_test: bool,
+        /// Forces the resume stride's next arm attempt to fail once at the
+        /// call boundary: the attempt runs, then the error handoff
+        /// deterministically re-drives the popped intent as a refresh and
+        /// propagates. Consumed on read.
+        #[cfg(test)]
+        fail_stride_arm_for_test: bool,
+    }
+}
+
+impl ResumeArmLedger {
+    /// `view` has a queued resume intent.
+    pub(in crate::discovery::engine) fn is_queued(&self, view: ProcessViewId) -> bool {
+        self.resume_arms.queue.contains_key(&view)
+    }
+
+    /// The state of a capture that has not started.
+    pub(in crate::discovery::engine) fn empty() -> Self {
+        Self {
+            resume_arms: ResumeArmState::default(),
+            #[cfg(test)]
+            lose_frame_after_arm_for_test: false,
+            #[cfg(test)]
+            fail_stride_arm_for_test: false,
+        }
+    }
+}
+
 /// Test-only per-arm-attempt outcome kind. Unlike `object_skips`
 /// (deduped by subject+reason), every occurrence is recorded, so
 /// repeated identical failures stay visible to test witnesses. Never
@@ -210,7 +246,7 @@ impl Engine {
     /// check must not skip a frame while either is owed, or it waits
     /// for the run loop's forced full frame.
     pub(super) fn owes_request_free_pass(&self) -> bool {
-        !self.resume_arm.resume_arms.queue.is_empty() || !self.getter.getter_pass_owed.is_empty()
+        !self.resume_arm.resume_arms.queue.is_empty() || self.getter.owes_passes()
     }
 
     /// Called only by `refresh_inventory`, once per tick, after the
@@ -244,7 +280,7 @@ impl Engine {
         closure: &mut PauseClosure,
         incomplete: &mut BTreeSet<ProcessViewId>,
     ) -> Result<bool> {
-        if self.pressure.pressure_service_active {
+        if self.pressure.in_service() {
             return Ok(false);
         }
         self.serve_resume_arm_up_to(
@@ -385,7 +421,7 @@ impl Engine {
                     // Presented to the arm phase, whatever the outcome,
                     // mirroring the late-phase bookkeeping the initial
                     // export attach reads.
-                    self.getter.startup_arms_attempted.insert(view);
+                    self.getter.note_arm_presented(view);
                     self.resume_arm.resume_arms.queue.remove(&view);
                     self.resume_arm.resume_arms.cursor = Some(view);
                     attempts += 1;
@@ -458,7 +494,7 @@ impl Engine {
                             } else {
                                 outcome
                             };
-                        self.getter.getter_pass_owed.remove(&view);
+                        self.getter.note_pass_done(view);
                         // Skipped with additions still open (a getter's
                         // refused maps read) is requested by the booking
                         // itself: a stride-served view holds no request to
@@ -481,20 +517,4 @@ impl Engine {
         }
         Ok(changed)
     }
-}
-
-pub(super) struct ResumeArmLedger {
-    /// Pending deferred-arm resume intents with the stride rotation cursor.
-    pub(super) resume_arms: ResumeArmState,
-    /// Forces the resume stride's post-arm frame check to read spent
-    /// once: the attempt runs, then the export leg deterministically
-    /// takes the re-record/re-request path. Consumed on read.
-    #[cfg(test)]
-    pub(super) lose_frame_after_arm_for_test: bool,
-    /// Forces the resume stride's next arm attempt to fail once at the
-    /// call boundary: the attempt runs, then the error handoff
-    /// deterministically re-drives the popped intent as a refresh and
-    /// propagates. Consumed on read.
-    #[cfg(test)]
-    pub(super) fail_stride_arm_for_test: bool,
 }

@@ -59,14 +59,9 @@ impl Engine {
         // already attributed to another generation (an old generation that
         // exited during the walk that pruned it) is never claimed again.
         let bound = self.newcomer_generation_bound(pid);
-        let claimed = self
-            .leader_exit
-            .unmatched_leader_exit_events
-            .range((pid, bound)..=(pid, u64::MAX))
-            .find(|exit| !self.leader_exit.consumed_leader_exit_events.contains(exit))
-            .copied();
+        let claimed = self.leader_exit.unclaimed_exit(pid, bound);
         if let Some(exit) = claimed {
-            self.leader_exit.consumed_leader_exit_events.insert(exit);
+            self.leader_exit.claim_exit(pid, exit);
             self.newcomer
                 .newcomer_counted
                 .insert(pid, NewcomerGapCount::Exit);
@@ -102,15 +97,13 @@ impl Engine {
         if self.newcomer.newcomer_first_seen.contains_key(&pid)
             && self.newcomer_generation_bound(pid) <= hook_ts
         {
-            self.leader_exit
-                .consumed_leader_exit_events
-                .insert((pid, hook_ts));
+            self.leader_exit.claim_exit(pid, hook_ts);
             // The exit proves this generation ended: reclaim the dead
             // entry's bounded slot (a successor's renewal keeps it).
             // A reclaimed refresh drops its poll with it: no rescan
             // is owed for a generation that ended.
             if self.refresh_queue.reclaim_on_exit(pid, hook_ts) {
-                self.turnover.polled_pids.remove(&pid);
+                self.turnover.settle_poll(pid);
             }
             return self
                 .newcomer
@@ -126,9 +119,7 @@ impl Engine {
             .copied();
         if let Some(entry) = pruned {
             self.newcomer.newcomer_gap_pids.remove(&entry);
-            self.leader_exit
-                .consumed_leader_exit_events
-                .insert((pid, hook_ts));
+            self.leader_exit.claim_exit(pid, hook_ts);
             return true;
         }
         false
@@ -160,5 +151,56 @@ impl Engine {
             .note_admitted(newcomer_age_ms(seen, now_ns));
         self.newcomer.newcomer_first_seen.remove(&pid);
         self.newcomer.newcomer_counted.remove(&pid);
+    }
+}
+
+impl Engine {
+    /// Newcomer queue-age evidence with pending counts sampled at `now_ns`
+    /// (the caller's clock poll, scheduler style; `None` samples pending
+    /// ages unknown). Admissions and drops are cumulative; pending and the
+    /// oldest pending age describe this instant.
+    pub fn newcomer_stats(&self, now_ns: Option<u64>) -> crate::timing::NewcomerStats {
+        let mut stats = self.newcomer.newcomer_ages.clone();
+        // Pending is the union of the two queues: a diff newcomer with a
+        // queued refresh waits once, not twice.
+        // A mark whose exit already drained is a gone generation, kept only
+        // until its pid leaves the scope: it is not pending.
+        let pending_mark =
+            |pid: &u32| self.newcomer.newcomer_counted.get(pid) != Some(&NewcomerGapCount::Exit);
+        let mut pending = self
+            .newcomer
+            .newcomer_first_seen
+            .keys()
+            .filter(|pid| pending_mark(pid))
+            .count() as u64;
+        for pid in self.refresh_queue.keys() {
+            if !(self.newcomer.newcomer_first_seen.contains_key(pid) && pending_mark(pid)) {
+                pending = pending.saturating_add(1);
+            }
+        }
+        stats.pending = pending;
+        let mut oldest: Option<u64> = None;
+        for seen in self
+            .refresh_queue
+            .values()
+            .map(|request| request.first_seen_ns)
+            .chain(
+                self.newcomer
+                    .newcomer_first_seen
+                    .iter()
+                    .filter(|(pid, _)| pending_mark(pid))
+                    .map(|(_, seen)| *seen),
+            )
+            .flatten()
+        {
+            let age = newcomer_age_ms(Some(seen), now_ns);
+            oldest = match (oldest, age) {
+                (Some(known), Some(age)) => Some(known.max(age)),
+                (None, age) => age,
+                (known, None) => known,
+            };
+        }
+        stats.oldest_pending_age_ms = oldest;
+        stats
     }
 }

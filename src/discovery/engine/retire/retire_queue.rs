@@ -256,7 +256,7 @@ impl Engine {
                     // The view is leaving, so its pending poll dies with it:
                     // no rescan will settle it, and the removal evidence is
                     // its publication (F1).
-                    self.turnover.polled_pids.remove(&pid);
+                    self.turnover.settle_poll(pid);
                 }
                 RetirementCause::ExecRefresh | RetirementCause::GenerationLost => {
                     self.request_refresh(pid, crate::attach::monotonic_ns());

@@ -37,7 +37,7 @@ impl Engine {
         }
         let admitted: BTreeSet<u32> = self.views.iter().map(ProcessView::pid).collect();
         let (pids, skipped) = scope_pids(&self.scope);
-        self.carried.last_scope_walk_complete = skipped.is_empty();
+        self.carried.note_scope_walk(skipped.is_empty());
         for skip in &skipped {
             self.mark_partial(&skip.subject, &skip.reason);
         }
@@ -49,11 +49,7 @@ impl Engine {
             if self.held_back_waiting(pid) {
                 continue;
             }
-            if !newcomer_arrival_possible(
-                &self.proc_root,
-                pid,
-                &self.cgroup.admitted_cgroup_pid_counts,
-            ) {
+            if !newcomer_arrival_possible(&self.proc_root, pid, self.cgroup.admitted_pid_counts()) {
                 continue;
             }
             self.mark_newcomer_arrival(pid, now);
@@ -93,18 +89,19 @@ impl Engine {
         skipped: Vec<Skipped>,
     ) -> Result<LiveCandidate> {
         self.retire
-            .pending_rejected_keys
-            .extend(candidate_pins.newly_rejected_keys(&self.pinned));
+            .note_rejected(candidate_pins.newly_rejected_keys(&self.pinned));
         if self.pinned.has_overlay_uncertainty() || candidate_pins.has_overlay_uncertainty() {
             self.invalidate_causal_timing();
         }
-        self.publish.loader_plan_cache = None;
+        self.publish.forget_loader_plan();
         self.note_object_skips(skipped);
         let prearm_pieces = resolve_prearm_pieces(self.prearm_input.as_ref(), &candidate_pins);
         let declared = plan::operator_target_keys(&self.manifests, &prearm_pieces, &candidate_pins);
-        self.prearm_watch
-            .prearm
-            .create_watches(&self.plan.modules, &declared, &candidate_pins);
+        self.prearm_watch.watches_mut().create_watches(
+            &self.plan.modules,
+            &declared,
+            &candidate_pins,
+        );
         let mut lowered = self.plan.clone();
         let (manifest_selection_admissions, selection_refusals) = lower_manifest_selection_tables(
             &mut lowered,
@@ -167,8 +164,8 @@ impl Engine {
             views,
             corroboration: self.counters.corroboration.clone(),
             manifest_fallbacks: self.counters.manifest_fallbacks.clone(),
-            selection_claims: self.selection.selection_claims.clone(),
-            selection_tables: self.selection.selection_tables.clone(),
+            selection_claims: self.selection.claims().clone(),
+            selection_tables: self.selection.tables().clone(),
             selection_admission: None,
             manifest_selection_admissions,
             manifest_inventory_slots,
@@ -191,7 +188,7 @@ impl Engine {
     /// it so any residual holder cannot blind admission. Maintained at
     /// the commit/release boundary; reads O(1) here.
     pub(in crate::discovery::engine) fn held_view_id_count(&self) -> usize {
-        self.view_ids.held_view_ids.len()
+        self.view_ids.held()
     }
 
     pub(in crate::discovery::engine) fn inventory_candidate(
@@ -223,15 +220,15 @@ impl Engine {
             }
         }
         #[cfg(not(test))]
-        let fast_path_disabled = self.newcomer.force_full_candidate;
+        let fast_path_disabled = self.newcomer.full_candidate_forced();
         #[cfg(test)]
         let fast_path_disabled =
-            self.newcomer.force_full_candidate || self.empty_tick_fast_path_disabled();
+            self.newcomer.full_candidate_forced() || self.empty_tick_fast_path_disabled();
         if removed.is_empty()
             && refreshed.is_empty()
             && new_views.is_empty()
             && declined.is_empty()
-            && self.publish.plan_rebuild_stable
+            && self.publish.rebuild_is_stable()
             && !fast_path_disabled
             && !self.carried_rows_would_drop()
         {
@@ -285,16 +282,15 @@ impl Engine {
         } else {
             BTreeSet::new()
         };
-        let preserve_refreshed: Vec<PinnedObjectId> = if matches!(self.scope, Scope::Cgroup { .. })
-            || !self.newcomer.newcomer_first_seen.is_empty()
-        {
-            carry_objects.iter().copied().collect()
-        } else {
-            Vec::new()
-        };
+        let preserve_refreshed: Vec<PinnedObjectId> =
+            if matches!(self.scope, Scope::Cgroup { .. }) || !self.newcomer.no_arrivals() {
+                carry_objects.iter().copied().collect()
+            } else {
+                Vec::new()
+            };
         let preserve_modules_refreshed = self.owned_run_pid.is_some();
         if declined.is_empty()
-            && self.publish.plan_rebuild_stable
+            && self.publish.rebuild_is_stable()
             && !fast_path_disabled
             && removed.iter().all(|view| {
                 !self

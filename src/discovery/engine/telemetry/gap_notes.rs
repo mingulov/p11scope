@@ -8,7 +8,7 @@ impl Engine {
     /// Cached classification count, for the prune tests.
     #[cfg(test)]
     pub(crate) fn pid_class_cache_len_for_test(&self) -> usize {
-        self.pid_class.pid_class_cache.len()
+        self.pid_class.cached()
     }
 
     /// Publishes a gap the owned pause could not cover. It is a coverage gap,
@@ -42,15 +42,14 @@ impl Engine {
     /// its work budget is spent, or the operator asked the capture to stop.
     /// Always false outside a live frame.
     pub(in crate::discovery::engine) fn frame_work_exhausted(&self) -> bool {
-        let Some(deadline) = self.frame.frame_deadline_ns else {
+        let Some(deadline) = self.frame.deadline() else {
             return false;
         };
         // Collected Finish is already admission-gated. An operator stop must
         // not strand its owned prefix; its explicit action/time bounds still
         // apply, while ordinary frames retain the cancellation check.
         self.cancel_flag.as_ref().is_some_and(|flag| {
-            self.graph.collected_finish_actions.is_none()
-                && flag.load(std::sync::atomic::Ordering::Relaxed)
+            !self.graph.finishing() && flag.load(std::sync::atomic::Ordering::Relaxed)
         }) || crate::attach::monotonic_ns().is_some_and(|now| now >= deadline)
     }
 
@@ -63,7 +62,7 @@ impl Engine {
             .filter(|view| view.pid() == pid)
             .map(ProcessView::id)
             .collect();
-        self.loader.unpaused_loader_views.extend(views);
+        self.loader.note_unpaused(views);
     }
 
     /// Books whether a publishing record (a loader hit or an export return)
@@ -84,7 +83,7 @@ impl Engine {
             return;
         }
         let pid = (record.pid_tgid >> 32) as u32;
-        let held = self.frame.held_records.contains(&held_record_key(record));
+        let held = self.frame.held_records().contains(&held_record_key(record));
         let views: Vec<_> = self
             .views
             .iter()
@@ -93,9 +92,9 @@ impl Engine {
             .collect();
         for view in views {
             if !held {
-                self.loader.unpaused_loader_views.insert(view);
+                self.loader.note_unpaused([view]);
             } else if record.kind == DISCOVERY_KIND_LOADER {
-                self.loader.paused_loader_views.insert(view);
+                self.loader.note_paused(view);
             }
         }
     }
@@ -126,11 +125,11 @@ impl Engine {
             .filter(|view| view.pid() == pid)
             .map(ProcessView::id)
             .collect();
-        self.loader.unpaused_loader_views.extend(views);
+        self.loader.note_unpaused(views);
     }
 
     pub(crate) fn discovery_deferrals(&self) -> u64 {
-        self.frame.frame_deferrals
+        self.frame.deferrals()
     }
 
     /// The one immutable public view of capture facts (plan Task 8 Step 2).
@@ -220,20 +219,5 @@ impl Engine {
         // history: any marker (even a dedup hit after a real mutation, like
         // a repeated eviction message) dirties the publication inputs.
         self.note_facts_mutated();
-    }
-
-    /// Whether newcomer isolation must stop before trial `index`: the
-    /// pass's deep-scan time budget is spent.
-    pub(in crate::discovery::engine) fn isolation_budget_spent(
-        &self,
-        index: usize,
-        tick_now: &mut TickClock<'_>,
-    ) -> bool {
-        #[cfg(test)]
-        if let Some(budget) = self.newcomer.isolation_trial_budget_for_test {
-            return index >= budget;
-        }
-        let _ = index;
-        self.scheduler.tick_expired(tick_now())
     }
 }

@@ -113,8 +113,8 @@ impl Engine {
         sites: &[(PinnedObjectId, u64, String)],
         sources: &PrefaultGateSources<'_>,
     ) {
-        let frame_deadline = self.frame.frame_deadline_ns;
-        let collected_finish = self.graph.collected_finish_actions.is_some();
+        let frame_deadline = self.frame.deadline();
+        let collected_finish = self.graph.finishing();
         let cancel_flag = self.cancel_flag.clone();
         let cancelled = move || {
             cancel_flag

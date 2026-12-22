@@ -40,47 +40,23 @@ impl Engine {
                     reason: "tick deep-scan quantum exhausted; refreshed views deferred to the next tick"
                         .into(),
                 };
-                // Fold owed views that are no longer retained: they can
-                // never be rescanned.
                 let views = &self.views;
-                let before = self.tick.quantum_deferred_views.len();
-                self.tick
-                    .quantum_deferred_views
-                    .retain(|(owed, owed_admission)| {
+                let deferred = ordered[index..]
+                    .iter()
+                    .map(|id| {
+                        let view = views.iter().find(|view| view.id() == *id);
+                        (*id, view.map(ProcessView::view_admission))
+                    })
+                    .collect();
+                self.tick.note_quantum_deferral(
+                    |owed, admission| {
                         views.iter().any(|view| {
-                            view.id() == *owed
-                                && view.view_admission().same_allocation(owed_admission)
+                            view.id() == *owed && view.view_admission().same_allocation(admission)
                         })
-                    });
-                if self.tick.quantum_deferred_views.len() != before {
-                    self.tick.quantum_deferral_unsettled = true;
-                }
-                for id in &ordered[index..] {
-                    let admission = self
-                        .views
-                        .iter()
-                        .find(|view| view.id() == *id)
-                        .map(ProcessView::view_admission);
-                    // A deferred id no retained view backs can never be
-                    // rescanned.
-                    let Some(admission) = admission else {
-                        self.tick.quantum_deferral_unsettled = true;
-                        continue;
-                    };
-                    let known =
-                        self.tick
-                            .quantum_deferred_views
-                            .iter()
-                            .any(|(owed, owed_admission)| {
-                                owed == id && owed_admission.same_allocation(&admission)
-                            });
-                    if !known {
-                        self.tick.quantum_deferred_views.push((*id, admission));
-                    }
-                }
-                if !self.tick.quantum_deferral_records.contains(&record) {
-                    self.tick.quantum_deferral_records.push(record.clone());
-                }
+                    },
+                    deferred,
+                    &record,
+                );
                 skipped.push(record);
                 break;
             }
@@ -97,7 +73,7 @@ impl Engine {
                 continue;
             };
             self.scheduler.note_retained_view_attempt(view_id.0);
-            let broad_admit = self.selection.broad_admit;
+            let broad_admit = self.selection.broad_admit();
             let cancel = self.cancel_flag.as_deref();
             // The scan takes this mark on entry (see the initial scan).
             let held_pid = self.views[position].pid();
@@ -113,11 +89,11 @@ impl Engine {
                 &mut self.teardown_deferral,
                 cancel,
                 None,
-                Filing::Acquire(&mut self.handles.handle_table, DeferredReason::Live),
+                Filing::Acquire(self.handles.table_mut(), DeferredReason::Live),
             );
             // 6.14 Option B: learn the refreshed generation's executable.
             elf_needed::learn_view_exe(&mut self.extensive, &self.views[position]);
-            self.turnover.deep_scans = self.turnover.deep_scans.saturating_add(1);
+            self.turnover.note_deep_scan();
             // A budget wait drops this view's rescan before it commits:
             // its pins stay retained, the refresh pends with its counted
             // gap, and the commit below never sees it — never a
@@ -187,15 +163,8 @@ impl Engine {
                     // what the deferral postponed, so like a departed
                     // view it folds into the unsettled flag instead.
                     let admission = self.views[position].view_admission();
-                    let before = self.tick.quantum_deferred_views.len();
                     self.tick
-                        .quantum_deferred_views
-                        .retain(|(owed, owed_admission)| {
-                            !(owed == view_id && owed_admission.same_allocation(&admission))
-                        });
-                    if hollow_ending_scan && self.tick.quantum_deferred_views.len() != before {
-                        self.tick.quantum_deferral_unsettled = true;
-                    }
+                        .settle_quantum_deferral(*view_id, &admission, hollow_ending_scan);
                     scans.push((*view_id, modules, pins));
                 }
                 Err(error) => {
@@ -237,13 +206,13 @@ impl Engine {
         if !view.still_the_same() {
             return false;
         }
-        if self.turnover.exploratory_dirty.contains(&id) {
+        if self.turnover.has_evidence(id) {
             return false;
         }
         // Its manifest getter hooks are its only provider evidence (a
         // static program has no module or loader context): evicting it
         // would leave them attached to a view nobody owns.
-        if self.getter.view_getter_contexts.contains_key(&id) {
+        if self.getter.holds_context(id) {
             return false;
         }
         if self.modules.iter().any(|module| module.scanned.view == id) {
@@ -264,24 +233,16 @@ impl Engine {
         {
             return false;
         }
-        if self.retire.retirement_intents.contains_key(&id)
-            || self.retire.pending_retirements.contains(&id)
-            || self.retire.ready_expected_removals.contains(&id)
-        {
+        if self.retire.involves(id) {
             return false;
         }
         // Deferred-arm resume intents: the stride owns the owed arm, and
         // evicting the view would strand it — the release leg drops the
         // intent silently, so the arm would never run.
-        if self.resume_arm.resume_arms.queue.contains_key(&id) {
+        if self.resume_arm.is_queued(id) {
             return false;
         }
-        if self
-            .loader
-            .pending_loader_scans
-            .keys()
-            .any(|key| key.view == id)
-        {
+        if self.loader.scan_views().any(|view| view == id) {
             return false;
         }
         let pid = view.pid();
@@ -295,38 +256,23 @@ impl Engine {
         if self.refresh_queue.contains_key(&pid) {
             return false;
         }
-        if self.leader_exit.pending_leader_exit_views.contains(&id)
-            || self.leader_exit.counted_leader_exit_views.contains(&id)
-        {
+        if self.leader_exit.is_judged(id) {
             return false;
         }
-        if self.expected_exit.expected_target_exit_pending == Some(id) {
+        if self.expected_exit.waits_for(id) {
             return false;
         }
-        if self
-            .selection
-            .selection_claims
-            .keys()
-            .any(|key| key.view == id)
+        if self.selection.claims().keys().any(|key| key.view == id)
+            || self.selection.tables().keys().any(|key| key.view == id)
             || self
                 .selection
-                .selection_tables
-                .keys()
-                .any(|key| key.view == id)
-            || self
-                .selection
-                .selection_bindings
+                .bindings()
                 .values()
                 .any(|binding| binding.view == id)
         {
             return false;
         }
-        if self
-            .leader_exit
-            .unmatched_leader_exit_events
-            .iter()
-            .any(|(event_pid, _)| *event_pid == pid)
-        {
+        if self.leader_exit.has_unmatched_exit(pid) {
             return false;
         }
         true
@@ -366,7 +312,7 @@ impl Engine {
         // H5 pressure: a service pass services already-accepted requests; it
         // never queues optional polls, which would only consume the capacity
         // it is trying to free (and set a frame deferral at a full map).
-        if self.pressure.pressure_service_active {
+        if self.pressure.in_service() {
             return;
         }
         // Lane-A: the same rationale for pressured ticks. Silent like the
@@ -406,7 +352,7 @@ impl Engine {
             if self.request_refresh(pid, crate::attach::monotonic_ns()) {
                 polling += 1;
                 last_queued = Some(pid);
-                self.turnover.polled_pids.insert(pid);
+                self.turnover.note_polled(pid);
             }
         }
         if let Some(last) = last_queued {
@@ -415,10 +361,7 @@ impl Engine {
         // Queuing a poll is not a loss (F1): the rescan either finds the
         // process still provider-free (nothing lost) or finds a provider it
         // gained unwatched, which the scan result publishes precisely.
-        self.turnover.polling_rescans_queued = self
-            .turnover
-            .polling_rescans_queued
-            .saturating_add(polling as u64);
+        self.turnover.note_polls_queued(polling as u64);
     }
 
     /// Settles the polling rescans among `scans` (F1): a provider found in a
@@ -446,12 +389,12 @@ impl Engine {
             else {
                 continue;
             };
-            if self.turnover.polled_pids.remove(&pid) && !modules.is_empty() {
+            if self.turnover.settle_poll(pid) && !modules.is_empty() {
                 gained = true;
             }
         }
         for pid in failed_pids {
-            self.turnover.polled_pids.remove(pid);
+            self.turnover.settle_poll(*pid);
         }
         for view in removed {
             if let Some(pid) = self
@@ -460,16 +403,14 @@ impl Engine {
                 .find(|candidate| candidate.id() == *view)
                 .map(ProcessView::pid)
             {
-                self.turnover.polled_pids.remove(&pid);
+                self.turnover.settle_poll(pid);
             }
         }
         if gained {
             self.mark_live_loss("live discovery rotation", POLLED_PROVIDER_LOSS);
         }
         let retained: BTreeSet<u32> = self.views.iter().map(ProcessView::pid).collect();
-        self.turnover
-            .polled_pids
-            .retain(|pid| retained.contains(pid));
+        self.turnover.retain_polls(&retained);
     }
 
     /// Evicts exploratory views outside the retirement transaction: by the
@@ -496,7 +437,7 @@ impl Engine {
         // (they already left `self.views` during selection), so the
         // unchanged-tick gate cannot see the displacement: committed pins
         // no longer match what a rebuild would derive. Force the full path.
-        self.publish.plan_rebuild_stable = false;
+        self.publish.note_plan_moved();
         #[cfg(test)]
         {
             let logged: Vec<(ProcessViewId, Option<u32>)> = victims
@@ -530,9 +471,7 @@ impl Engine {
             self.pinned.retire_view_only_if_proven_gone(*id, proof);
             self.scan_inputs.remove(id);
         }
-        self.getter
-            .loader_contexts
-            .retain(|(view, _, _), _| !victims.contains(view));
+        self.getter.drop_contexts(&victims);
         // Settle at the last moment before the drop (views and their
         // pidfds are intact until the retain below; nothing above
         // disturbs them): a pending leader-exit assessment can only be
@@ -542,11 +481,8 @@ impl Engine {
         for id in &victims {
             self.release_view_id(*id);
         }
-        self.turnover.exploratory_evictions = self
-            .turnover
-            .exploratory_evictions
-            .saturating_add(victims.len() as u64);
-        let max_scan_pids = self.turnover.max_scan_pids;
+        self.turnover.note_evictions(victims.len());
+        let max_scan_pids = self.turnover.scan_limit();
         self.mark_deferral(
             "live discovery rotation",
             skip_dedup::DeferralReason::ExploratoryEviction {
@@ -623,7 +559,7 @@ impl Engine {
             .collect();
         let mut desired = known.clone();
         desired.extend(pending.iter().copied());
-        let max_scan_pids = self.turnover.max_scan_pids;
+        let max_scan_pids = self.turnover.scan_limit();
         let subject = scope_label(&self.scope);
         match self.scheduler.begin_over_cap_pass() {
             InventoryCadence::Ordinary => {
@@ -903,7 +839,7 @@ impl Engine {
         if !view.still_the_same() {
             return (false, Vec::new());
         }
-        let broad_admit = self.selection.broad_admit;
+        let broad_admit = self.selection.broad_admit();
         // The probationary probe files nothing: proven pins stay as
         // `ProvedEntry`s in a dropped-at-return scratch that builds no
         // entries and inserts no rows. Modules and completeness still
@@ -927,7 +863,7 @@ impl Engine {
         );
         // 6.14 Option B: learn the probationary generation's executable.
         elf_needed::learn_view_exe(&mut self.extensive, &view);
-        self.turnover.deep_scans = self.turnover.deep_scans.saturating_add(1);
+        self.turnover.note_deep_scan();
         let skipped = self.absorb_scan_counters(counters);
         match scan_result {
             // The completeness flag is load-bearing: a refused, partial or
@@ -991,7 +927,7 @@ impl Engine {
     /// Deep-scan executions driven by discovery and inventory (the E06
     /// oracle alongside maps bytes).
     pub fn deep_scans(&self) -> u64 {
-        self.turnover.deep_scans
+        self.turnover.deep_scans()
     }
 
     /// Batch-tail publications executed vs skipped as provably redundant.

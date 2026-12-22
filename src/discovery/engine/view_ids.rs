@@ -4,12 +4,78 @@
 
 use super::*;
 
+owned_state! {
+    pub(in crate::discovery::engine) struct ViewNumbers {
+        next_view_id: u32,
+        /// Retired live-view IDs available for reuse. Allocation pops before
+        /// minting, so only simultaneously live views count against the ceiling.
+        retired_view_ids: Vec<u32>,
+        /// Retired IDs the free list cannot hand out: each still has a
+        /// committed row naming it. Maintained at the commit/release
+        /// boundary ([`Self::refresh_held_view_ids`], [`Self::release_view_id`],
+        /// allocation), so the scheduler arms and the allocation pick read a
+        /// count without sweeping the module tables every pass (INV-2: no
+        /// per-pass compute scan). Bounded by the ID space.
+        held_view_ids: BTreeSet<u32>,
+        /// Every view a committed row currently names (live, retired and
+        /// reserved alike). Rebuilt by [`Self::refresh_held_view_ids`]
+        /// beside the held set — row naming changes only where modules are
+        /// assigned, so it stays exact between commits — and read by
+        /// [`Self::release_view_id`] for its O(log n) held verdict, so
+        /// release pays no per-release table scan either. Bounded by the
+        /// committed rows.
+        named_view_ids: BTreeSet<u32>,
+    }
+}
+
+impl ViewNumbers {
+    /// Retired numbers a committed row still names.
+    pub(in crate::discovery::engine) fn held(&self) -> usize {
+        self.held_view_ids.len()
+    }
+
+    /// The state of a capture that has not started.
+    pub(in crate::discovery::engine) fn empty() -> Self {
+        Self {
+            next_view_id: 0,
+            retired_view_ids: Vec::new(),
+            held_view_ids: BTreeSet::new(),
+            named_view_ids: BTreeSet::new(),
+        }
+    }
+}
+
 impl Engine {
+    /// Rebuilds [`Self::held_view_ids`] and [`Self::named_view_ids`]
+    /// from committed state: every view a committed row names, and every
+    /// retired ID among them. Runs once per commit (linear in modules
+    /// plus retired IDs, beside the rebuild that already costs that);
+    /// releases and allocations maintain the held set incrementally
+    /// from the named set, and every other reader takes the count O(1).
+    pub(in crate::discovery::engine) fn refresh_held_view_ids(&mut self) {
+        let named: BTreeSet<u32> = self
+            .modules
+            .iter()
+            .map(|module| module.scanned.view.0)
+            .collect();
+        self.view_ids.held_view_ids = self
+            .view_ids
+            .retired_view_ids
+            .iter()
+            .copied()
+            .filter(|id| named.contains(id))
+            .collect();
+        self.view_ids.named_view_ids = named;
+        // A new commit epoch: committed modules/views changed, so the
+        // cached carrier-drop verdict no longer qualifies.
+        self.carried.note_commit();
+    }
+
     pub(in crate::discovery::engine) fn allocate_view_id(&mut self) -> Result<ProcessViewId> {
         let id = self.allocate_view_id_inner()?;
         // A reused id names a new generation: no earlier exit proof
         // may vouch for it.
-        self.retire.exit_proven_views.remove(&id);
+        self.retire.forget_exit_proof(id);
         #[cfg(test)]
         self.record_view_log(ViewLogKind::Allocated, id, None);
         Ok(id)
@@ -48,8 +114,8 @@ impl Engine {
             self.view_ids.held_view_ids.remove(&reused);
             return Ok(ProcessViewId(reused));
         }
-        if self.view_ids.next_view_id as usize >= self.turnover.max_scan_pids {
-            let max_scan_pids = self.turnover.max_scan_pids;
+        if self.view_ids.next_view_id as usize >= self.turnover.scan_limit() {
+            let max_scan_pids = self.turnover.scan_limit();
             bail!("capture process-view capacity {max_scan_pids} is exhausted");
         }
         let id = ProcessViewId(self.view_ids.next_view_id);
@@ -76,7 +142,7 @@ impl Engine {
             Err(error) => {
                 if !self
                     .pressure
-                    .pressure_selected
+                    .selected()
                     .is_some_and(|selected| selected.pid == pid)
                 {
                     return Err(error);
@@ -102,62 +168,40 @@ impl Engine {
         // collected Finish the bookkeeping below still runs, but the ID
         // never returns to the free list (no reuse after Q; the Engine ends
         // with its Session). Ordinary behavior is otherwise unchanged (§1.5).
-        self.trace.trace_provider_views.remove(&id);
+        self.trace.note_provider_scan(id, None);
         // Every removal path releases here: a pending exit-rescan record
         // of the view is decided by its pid and start time from now on.
         self.budget.exit_rescans_mut().release_view(id);
         // A removal path that did not retire the view's manifest getter
         // owner hands it to the next Session pass for detach; the id never
         // carries it to a later view.
-        self.getter.getter_sites_settled.remove(&id);
-        self.getter.getter_loader_views.remove(&id);
         self.note_getter_unreturned(id);
-        self.getter.startup_views.remove(&id);
-        // Attempt state is generation-scoped, not ID-scoped: a newcomer
-        // admitted under this recycled ID was never presented, so it
-        // must not inherit the retired generation's attempted mark
-        // (which would suppress the stamp its own skipped arm is owed).
-        self.getter.startup_arms_attempted.remove(&id);
-        self.getter.getter_pass_owed.remove(&id);
         // Debt belongs to the retained view, not its recyclable numeric ID.
         // A release can be a scope departure, not proof the process exited.
         self.clear_skip_debt(id);
         // Its selection bindings fail closed now, as a retirement's do: a
         // C_GetInterface selection on the released view is never reported
         // as silently covered by a hook that is about to be detached.
-        if let Some(context) = self.getter.view_getter_contexts.remove(&id) {
+        if let Some(context) = self.getter.forget_view(id) {
             self.retire_context_bindings(context);
-            self.getter.orphaned_getter_contexts.push(context);
         }
-        self.loader
-            .pending_loader_arm_scans
-            .retain(|key| key.view != id);
+        self.loader.forget_view(id);
         self.exec_rearm_views.remove(&id);
         self.refresh_queue.clear_deferred_rearm_for_view(id);
         // A filed view that left can never settle: fold its owed loader-
         // context filings into the unsettled set before the id recycles.
         self.release_loader_context_gaps(id);
-        self.leader_exit.pending_leader_exit_order.remove(&id);
-        self.leader_exit.leader_exit_hook_ns.remove(&id);
+        self.leader_exit.forget_view(id);
         // The tick prunes retry counts only at its start: a view released
         // mid-tick must not pass its spent budget to a newcomer admitted
         // under the reused ID in the same tick.
-        self.owned_watch.owned_incomplete_scans.remove(&id);
-        self.owned_watch.owned_table_gap_scans.remove(&id);
-        if let Some(seed) = self.trace.trace_by_view.get(&id).copied() {
-            if let Some(proof) = &self.trace.trace_owner
-                && let Some(candidate) = self.trace.trace_seeds.get(&seed)
-                && let TraceCandidateBody::Cgroup(registration) = &candidate.body
-            {
-                proof.cancel_cgroup_view(registration);
-            }
-            self.drop_trace_seed(seed);
-        }
+        self.owned_watch.forget_view(id);
+        self.release_trace_seed(id);
         if let Some(inventory) = &mut self.inventory {
             inventory.release_reservation(id);
             return;
         }
-        if self.graph.collected_finish_actions.is_some() {
+        if self.graph.finishing() {
             return;
         }
         // A released ID's pin records go with it — scan custody and
@@ -200,8 +244,8 @@ impl Engine {
         if self.inventory.is_some() {
             return self.inventory_state()?.require_reserved_or_retained(id);
         }
-        if id.0 as usize >= self.turnover.max_scan_pids {
-            let max_scan_pids = self.turnover.max_scan_pids;
+        if id.0 as usize >= self.turnover.scan_limit() {
+            let max_scan_pids = self.turnover.scan_limit();
             bail!("capture process-view capacity {max_scan_pids} is exhausted");
         }
         let next =
@@ -210,26 +254,4 @@ impl Engine {
         self.view_ids.next_view_id = self.view_ids.next_view_id.max(next);
         Ok(())
     }
-}
-
-pub(super) struct ViewNumbers {
-    pub(super) next_view_id: u32,
-    /// Retired live-view IDs available for reuse. Allocation pops before
-    /// minting, so only simultaneously live views count against the ceiling.
-    pub(super) retired_view_ids: Vec<u32>,
-    /// Retired IDs the free list cannot hand out: each still has a
-    /// committed row naming it. Maintained at the commit/release
-    /// boundary ([`Self::refresh_held_view_ids`], [`Self::release_view_id`],
-    /// allocation), so the scheduler arms and the allocation pick read a
-    /// count without sweeping the module tables every pass (INV-2: no
-    /// per-pass compute scan). Bounded by the ID space.
-    pub(super) held_view_ids: BTreeSet<u32>,
-    /// Every view a committed row currently names (live, retired and
-    /// reserved alike). Rebuilt by [`Self::refresh_held_view_ids`]
-    /// beside the held set — row naming changes only where modules are
-    /// assigned, so it stays exact between commits — and read by
-    /// [`Self::release_view_id`] for its O(log n) held verdict, so
-    /// release pays no per-release table scan either. Bounded by the
-    /// committed rows.
-    pub(super) named_view_ids: BTreeSet<u32>,
 }

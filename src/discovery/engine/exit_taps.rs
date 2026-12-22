@@ -4,6 +4,42 @@
 
 use super::*;
 
+owned_state! {
+    pub(in crate::discovery::engine) struct ExitTapState {
+        /// Tapped `LEADER_EXIT`/`_MAPPINGS` records awaiting transfer to the
+        /// process tracker, in dispatch order. Bounded: past
+        /// [`crate::history::EXIT_TAP_QUEUE_LIMIT`] an incoming tap for an
+        /// already-queued pid replaces that pid's oldest tap (kept, not
+        /// counted — nothing is lost), so the newest generation is kept;
+        /// otherwise the incoming tap drops (counted). Only captures with
+        /// an EVENTS consumer tap at all; the rest disable intake.
+        exit_taps: VecDeque<crate::history::ExitTap>,
+        /// Full-queue tap drops for pids with no queued tap, never silent.
+        /// Same-pid replacements are not drops (the newer exit matches
+        /// every generation the older one matched) and are not counted.
+        exit_tap_overflow: u64,
+        /// Exit-tap intake switch. Commands whose capture drains EVENTS and
+        /// transfers taps (profile with an EVENTS policy, trace) leave it
+        /// on; commands that never transfer (metrics policies) disable it,
+        /// so their exits cost one branch instead of filling the bounded
+        /// queue and then paying a scan per exit. Default on: forgetting to
+        /// disable only fills a counted queue, while forgetting to enable
+        /// would leak rows silently.
+        exit_taps_enabled: bool,
+    }
+}
+
+impl ExitTapState {
+    /// The state of a capture that has not started.
+    pub(in crate::discovery::engine) fn empty() -> Self {
+        Self {
+            exit_taps: VecDeque::new(),
+            exit_tap_overflow: 0,
+            exit_taps_enabled: true,
+        }
+    }
+}
+
 impl Engine {
     /// Disables exit-tap intake for captures that never transfer taps
     /// (metrics policies): without a consumer the queue would only fill
@@ -63,27 +99,4 @@ impl Engine {
     pub(crate) fn exit_taps_for_test(&self) -> (usize, u64) {
         self.exit_tap_stats()
     }
-}
-
-pub(super) struct ExitTapState {
-    /// Tapped `LEADER_EXIT`/`_MAPPINGS` records awaiting transfer to the
-    /// process tracker, in dispatch order. Bounded: past
-    /// [`crate::history::EXIT_TAP_QUEUE_LIMIT`] an incoming tap for an
-    /// already-queued pid replaces that pid's oldest tap (kept, not
-    /// counted — nothing is lost), so the newest generation is kept;
-    /// otherwise the incoming tap drops (counted). Only captures with
-    /// an EVENTS consumer tap at all; the rest disable intake.
-    pub(super) exit_taps: VecDeque<crate::history::ExitTap>,
-    /// Full-queue tap drops for pids with no queued tap, never silent.
-    /// Same-pid replacements are not drops (the newer exit matches
-    /// every generation the older one matched) and are not counted.
-    pub(super) exit_tap_overflow: u64,
-    /// Exit-tap intake switch. Commands whose capture drains EVENTS and
-    /// transfers taps (profile with an EVENTS policy, trace) leave it
-    /// on; commands that never transfer (metrics policies) disable it,
-    /// so their exits cost one branch instead of filling the bounded
-    /// queue and then paying a scan per exit. Default on: forgetting to
-    /// disable only fills a counted queue, while forgetting to enable
-    /// would leak rows silently.
-    pub(super) exit_taps_enabled: bool,
 }

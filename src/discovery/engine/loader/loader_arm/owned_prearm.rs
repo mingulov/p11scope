@@ -19,7 +19,7 @@ impl Engine {
             return Ok(OwnedLoaderPrearmOutcome::Unavailable);
         }
         // May mutate loader contexts below; selection retainment re-derives.
-        self.publish.plan_rebuild_stable = false;
+        self.publish.note_plan_moved();
         let Some(prepared_executable) = child.prepared_executable() else {
             // TODO(P2): the architecture packet owns the bounded resolve
             // (header + program-table + interpreter reads); until it lands,
@@ -78,7 +78,7 @@ impl Engine {
             std::slice::from_ref(&loader_module),
             &mut self.budget,
             None,
-            &mut self.handles.handle_table,
+            self.handles.table_mut(),
             DeferredReason::Live,
         );
         self.stage_timings.span(
@@ -268,7 +268,7 @@ impl Engine {
         initiating_error: String,
     ) -> Result<OwnedLoaderPrearmOutcome> {
         // May mutate loader contexts below; selection retainment re-derives.
-        self.publish.plan_rebuild_stable = false;
+        self.publish.note_plan_moved();
         let mut errors = vec![initiating_error];
         let detach_dynamic_start = crate::attach::monotonic_ns();
         let (terminal_exports, detach_failed) = session.detach_dynamic_context(context);
@@ -379,7 +379,7 @@ impl Engine {
         // the pause follows its exec chain as it did when runs were
         // exact-PID captures. Every other provider-free member view
         // stays exploratory.
-        if self.owned_run_view(view_id) || self.getter.getter_loader_views.contains(&view_id) {
+        if self.owned_run_view(view_id) || self.getter.is_getter_view(view_id) {
             return false;
         }
         // Owned run-tree members all arm (E1): the run owns the whole

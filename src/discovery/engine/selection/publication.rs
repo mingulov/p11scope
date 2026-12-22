@@ -238,7 +238,7 @@ impl Engine {
         self.counters.manifest_fallbacks = snapshot.manifest_fallbacks;
         // A restored snapshot bypasses the rebuild: committed state is no
         // longer provably what a rebuild produces.
-        self.publish.plan_rebuild_stable = false;
+        self.publish.note_plan_moved();
         self.note_facts_mutated();
         self.selection.next_selection_binding_id = snapshot.next_selection_binding_id;
         self.selection.selection_bindings = snapshot.selection_bindings;
@@ -259,8 +259,8 @@ impl Engine {
                 &self.plan,
                 &self.pinned,
                 &self.counters,
-                &self.prearm_watch.prearm,
-                &self.learn.learned_notes,
+                self.prearm_watch.watches(),
+                self.learn.notes(),
             );
             self.discovery = discovery;
             for gap in pin_gaps {
@@ -451,7 +451,7 @@ impl Engine {
             std::slice::from_ref(lowered),
             &mut self.budget,
             None,
-            &mut self.handles.handle_table,
+            self.handles.table_mut(),
             DeferredReason::Live,
         );
         self.stage_timings.span(
@@ -477,7 +477,7 @@ impl Engine {
         additions_allowed: &mut bool,
         pending_views: &mut PendingViewRetirements,
     ) -> Result<DiscoveryRecordOutcome, LoaderStepError> {
-        if self.graph.collected_finish_actions.is_some() {
+        if self.graph.finishing() {
             self.mark_partial(
                 "live export discovery",
                 "a publication lowered after the terminal stop was not admitted; its objects were not pinned",

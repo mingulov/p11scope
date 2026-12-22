@@ -42,7 +42,7 @@ impl Engine {
         if let Some(pid) = self.loader.kill_pid_before_loader_scan_for_test.take() {
             Self::reap_pid_for_test_hook(pid);
         }
-        let broad_admit = self.selection.broad_admit;
+        let broad_admit = self.selection.broad_admit();
         let record_path = catchup_authority.is_none();
         let cancel = self.cancel_flag.as_deref();
         // The scan takes this mark on entry (see the initial scan above).
@@ -60,7 +60,7 @@ impl Engine {
                 &mut self.teardown_deferral,
                 cancel,
                 None,
-                Filing::Acquire(&mut self.handles.handle_table, DeferredReason::Live),
+                Filing::Acquire(self.handles.table_mut(), DeferredReason::Live),
             ),
             LoaderScanMode::MetadataOnly => Self::scan_retained_view_without_memory(
                 &self.views[position],
@@ -71,7 +71,7 @@ impl Engine {
                 &mut self.stage_timings,
                 &mut self.teardown_deferral,
                 cancel,
-                Filing::Acquire(&mut self.handles.handle_table, DeferredReason::Live),
+                Filing::Acquire(self.handles.table_mut(), DeferredReason::Live),
             ),
         };
         #[cfg(test)]
@@ -79,7 +79,7 @@ impl Engine {
             self.inject_scan_fault_for_test(scan_result, scan_counters);
         // 6.14 Option B: learn the scanned generation's executable path.
         elf_needed::learn_view_exe(&mut self.extensive, &self.views[position]);
-        self.turnover.deep_scans = self.turnover.deep_scans.saturating_add(1);
+        self.turnover.note_deep_scan();
         #[cfg(test)]
         if catchup_authority.is_some()
             && let Some(after_scan) = self.loader.loader_arm_scan_after_scan.take()
@@ -261,9 +261,7 @@ impl Engine {
         // followed by that tick's own export pass). No rescan is requested:
         // it would retire this loader context with its deferred scans.
         if record_path && self.getter_manifest_active() {
-            self.getter
-                .getter_pass_owed
-                .insert(self.views[position].id());
+            self.getter.owe_pass(self.views[position].id());
         }
         if mode == LoaderScanMode::MetadataOnly {
             Self::restore_retained_decode_state(&mut found, &self.modules);
@@ -461,7 +459,7 @@ impl Engine {
                 &new_modules,
                 &mut self.budget,
                 None,
-                &mut self.handles.handle_table,
+                self.handles.table_mut(),
                 DeferredReason::Live,
             );
             self.stage_timings.span(
@@ -577,7 +575,7 @@ impl Engine {
                 &new_modules,
                 &mut self.budget,
                 None,
-                &mut self.handles.handle_table,
+                self.handles.table_mut(),
                 DeferredReason::Live,
             );
             self.stage_timings.span(
@@ -765,7 +763,7 @@ impl Engine {
                 if let Some(binding) = work.selection_binding
                     && self
                         .selection
-                        .selection_bindings
+                        .bindings()
                         .get(&binding.id)
                         .is_some_and(|binding| binding.attached)
                 {

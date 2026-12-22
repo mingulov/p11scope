@@ -88,9 +88,7 @@ impl Engine {
         {
             // An earlier fallback can hand off native ownership. The remaining
             // keys keep their original timestamps for the fresh scoped frame.
-            if self.retire.pending_global_retirement.is_some()
-                || self.retire.global_retirement_frame_owed
-            {
+            if self.retire.barrier_pending() || self.retire.frame_owed() {
                 required_complete = false;
                 break;
             }

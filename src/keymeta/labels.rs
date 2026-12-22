@@ -207,19 +207,18 @@ pub(super) fn dsa_class_display(label: &str) -> &str {
 /// PQC parameter-set display ("ml_kem_768" to "ML-KEM-768").
 pub(super) fn pqc_set_display(set: &str) -> &str {
     match set {
-        "ml_kem_512" => "ML-KEM-512",
-        "ml_kem_768" => "ML-KEM-768",
-        "ml_kem_1024" => "ML-KEM-1024",
-        "ml_dsa_44" => "ML-DSA-44",
-        "ml_dsa_65" => "ML-DSA-65",
-        "ml_dsa_87" => "ML-DSA-87",
+        // A length tells an SLH-DSA level but not its hash, so these six
+        // names have no row in `PQC_SETS`.
         "slh_dsa_128s" => "SLH-DSA-128s",
         "slh_dsa_128f" => "SLH-DSA-128f",
         "slh_dsa_192s" => "SLH-DSA-192s",
         "slh_dsa_192f" => "SLH-DSA-192f",
         "slh_dsa_256s" => "SLH-DSA-256s",
         "slh_dsa_256f" => "SLH-DSA-256f",
-        set => set,
+        set => crate::semantics_key_use::PQC_SETS
+            .iter()
+            .find(|(_, label, _)| *label == set)
+            .map_or(set, |(_, _, display)| display),
     }
 }
 

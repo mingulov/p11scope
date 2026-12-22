@@ -1,4 +1,25 @@
 
+    /// The twelve parameter sets a length can name, and their display names.
+    #[test]
+    fn every_length_derived_pqc_set_has_its_display_name() {
+        for (set, display) in [
+            ("ml_kem_512", "ML-KEM-512"),
+            ("ml_kem_768", "ML-KEM-768"),
+            ("ml_kem_1024", "ML-KEM-1024"),
+            ("ml_dsa_44", "ML-DSA-44"),
+            ("ml_dsa_65", "ML-DSA-65"),
+            ("ml_dsa_87", "ML-DSA-87"),
+            ("slh_dsa_128s", "SLH-DSA-128s"),
+            ("slh_dsa_128f", "SLH-DSA-128f"),
+            ("slh_dsa_192s", "SLH-DSA-192s"),
+            ("slh_dsa_192f", "SLH-DSA-192f"),
+            ("slh_dsa_256s", "SLH-DSA-256s"),
+            ("slh_dsa_256f", "SLH-DSA-256f"),
+        ] {
+            assert_eq!(pqc_set_display(set), display);
+        }
+    }
+
     /// Evidence schema spellings, `-v` nouns, and size displays.
     #[test]
     fn evidence_and_size_spellings() {

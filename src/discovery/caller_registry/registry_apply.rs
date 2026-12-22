@@ -42,8 +42,8 @@ impl CallerRegistry {
                 module,
                 in_flight,
             } => {
-                if let Some(id) = self.modules_by_key.get(&module).copied()
-                    && let Some(edge) = self.edges.get_mut(&(caller, id))
+                if let Some(id) = self.records.module_id(&module)
+                    && let Some(edge) = self.records.edge_mut(caller, id)
                 {
                     edge.entry_in_flight = in_flight;
                 }
@@ -58,8 +58,8 @@ impl CallerRegistry {
                 // exit-only cause, now or later.
                 self.coverage.records_lost();
                 #[cfg(test)]
-                self.note_registry_visits(self.edges.len());
-                for edge in self.edges.values_mut() {
+                self.note_registry_visits(self.records.edge_count());
+                for edge in self.records.edges_mut() {
                     if let Some(state) = edge.semantics.as_mut() {
                         state.invalidate();
                     }
@@ -85,8 +85,8 @@ impl CallerRegistry {
                 // exit-only cause, now or later.
                 self.coverage.records_lost();
                 #[cfg(test)]
-                self.note_registry_visits(self.edges.len());
-                for edge in self.edges.values_mut() {
+                self.note_registry_visits(self.records.edge_count());
+                for edge in self.records.edges_mut() {
                     // A failed or skipped count re-read leaves every
                     // counted column a lower bound: observed counts
                     // stand, quiet claims do not.
@@ -111,8 +111,8 @@ impl CallerRegistry {
                 // after the loss. Generic: no exit-only claim survives.
                 self.coverage.counts_lost();
                 #[cfg(test)]
-                self.note_registry_visits(self.edges.len());
-                for edge in self.edges.values_mut() {
+                self.note_registry_visits(self.records.edge_count());
+                for edge in self.records.edges_mut() {
                     // The capture scope went unproven: bound-pair growth
                     // stages nothing more (pending first-sight installs
                     // still land, now lossy), so every counted column
@@ -131,8 +131,8 @@ impl CallerRegistry {
                 // clears it).
                 self.coverage.counted_process_exited();
                 #[cfg(test)]
-                self.note_registry_visits(self.edges.len());
-                for edge in self.edges.values_mut() {
+                self.note_registry_visits(self.records.edge_count());
+                for edge in self.records.edges_mut() {
                     // The PID target exited cleanly: the count ran
                     // until the exit and is a lower bound. An edge
                     // already lossy keeps its earlier cause; a fresh
@@ -157,7 +157,7 @@ impl CallerRegistry {
                         .map_or(first_ns, |was| was.min(first_ns));
                     edge.coverage.witnessed_first_ns = Some(first);
                 }
-                if let Some(id) = self.modules_by_key.get(&module).copied() {
+                if let Some(id) = self.records.module_id(&module) {
                     self.coverage.pair_changed(caller, id);
                 }
             }
@@ -197,13 +197,11 @@ impl CallerRegistry {
                 reason,
             } => {
                 // A key no module holds names no edge (`Some(None)`).
-                let module = module.map(|key| self.modules_by_key.get(&key).copied());
+                let module = module.map(|key| self.records.module_id(&key));
                 #[cfg(test)]
-                self.note_registry_visits(self.edges.len());
-                for ((_, id), edge) in self.edges.range_mut((caller, ModuleId(0))..) {
-                    if edge.caller != caller {
-                        break;
-                    }
+                self.note_registry_visits(self.records.edge_count());
+                for edge in self.records.edges_of_mut(caller) {
+                    let id = &edge.module;
                     if module.is_some_and(|wanted| wanted != Some(*id)) {
                         continue;
                     }
@@ -253,8 +251,8 @@ impl CallerRegistry {
             Mutation::NotePairsUncounted { reason, at_ns } => {
                 let mut demoted = 0usize;
                 #[cfg(test)]
-                self.note_registry_visits(self.edges.len());
-                for edge in self.edges.values_mut() {
+                self.note_registry_visits(self.records.edge_count());
+                for edge in self.records.edges_mut() {
                     // An interval frozen before the evidence stands.
                     if matches!(edge.coverage.watch, Watch::Watching { until_ns, .. }
                         if until_ns.is_none_or(|until| until > at_ns))
@@ -281,8 +279,8 @@ impl CallerRegistry {
             Mutation::EndWatches { reason, at_ns } => {
                 if self.coverage.end_watches(at_ns) {
                     #[cfg(test)]
-                    self.note_registry_visits(self.edges.len());
-                    for edge in self.edges.values_mut() {
+                    self.note_registry_visits(self.records.edge_count());
+                    for edge in self.records.edges_mut() {
                         if let Watch::Watching {
                             since_ns,
                             until_ns: None,
@@ -313,8 +311,8 @@ impl CallerRegistry {
                 self.coverage.health_regressed(restart);
                 let mut demoted = 0usize;
                 #[cfg(test)]
-                self.note_registry_visits(self.edges.len());
-                for edge in self.edges.values_mut() {
+                self.note_registry_visits(self.records.edge_count());
+                for edge in self.records.edges_mut() {
                     // An interval frozen before the drop window stands.
                     if matches!(edge.coverage.watch, Watch::Watching { until_ns, .. }
                         if until_ns.is_none_or(|until| until > at_ns))
@@ -361,15 +359,8 @@ impl CallerRegistry {
                 // exact.
                 let mut demoted = Vec::new();
                 #[cfg(test)]
-                self.note_registry_visits(
-                    self.edges
-                        .range((caller, ModuleId(0))..=(caller, ModuleId(u32::MAX)))
-                        .count(),
-                );
-                for (_, edge) in self
-                    .edges
-                    .range_mut((caller, ModuleId(0))..=(caller, ModuleId(u32::MAX)))
-                {
+                self.note_registry_visits(self.records.edges_of(caller).count());
+                for edge in self.records.edges_of_mut(caller) {
                     if edge.mapping != MappingState::Mapped {
                         continue;
                     }
@@ -444,7 +435,7 @@ impl CallerRegistry {
                 budget,
                 terminal,
             } => {
-                let module = self.modules_by_key.get(&key).copied();
+                let module = self.records.module_id(&key);
                 self.push_gap_as(
                     RegistryGap {
                         caller,
@@ -471,7 +462,7 @@ impl CallerRegistry {
     ) {
         let (caller, pid) = (admitted.caller(), admitted.pid());
         if self.retired.contains(caller) {
-            self.retired_mapping_refusals = self.retired_mapping_refusals.saturating_add(1);
+            self.retired.note_late_mapping();
             self.push_gap(RegistryGap {
                 caller: Some(caller),
                 module: None,
@@ -485,34 +476,25 @@ impl CallerRegistry {
             });
             return;
         }
-        if !self.callers.contains(&caller) {
-            if self.callers.len() >= self.limits.max_callers {
-                self.callers_refused = self.callers_refused.saturating_add(1);
-                let refusal = BudgetRefusal {
-                    resource: "callers",
-                    limit: self.limits.max_callers,
-                    requested: self.callers.len() + 1,
-                };
-                self.push_gap(RegistryGap {
-                    caller: Some(caller),
-                    module: None,
-                    pid: Some(pid),
-                    subject: "caller capacity exhausted".into(),
-                    reason: format!(
-                        "the registry retains at most {} callers (requested caller {}); the mapping was dropped",
-                        refusal.limit, refusal.requested,
-                    ),
-                    budget: Some(refusal),
-                    units: None,
-                });
-                return;
-            }
-            self.callers.insert(caller);
+        if let Err(refusal) = self.records.admit_caller(caller) {
+            self.push_gap(RegistryGap {
+                caller: Some(caller),
+                module: None,
+                pid: Some(pid),
+                subject: "caller capacity exhausted".into(),
+                reason: format!(
+                    "the registry retains at most {} callers (requested caller {}); the mapping was dropped",
+                    refusal.limit, refusal.requested,
+                ),
+                budget: Some(refusal),
+                units: None,
+            });
+            return;
         }
         if matches!(info.key, ModuleKey::Unidentified { .. }) {
             self.push_gap(RegistryGap {
                 caller: Some(caller),
-                module: self.modules_by_key.get(&info.key).copied(),
+                module: self.records.module_id(&info.key),
                 pid: Some(pid),
                 subject: "module identity uncertain".into(),
                 reason: format!(
@@ -523,9 +505,9 @@ impl CallerRegistry {
                 units: None,
             });
         }
-        let module = match self.modules_by_key.get(&info.key).copied() {
+        let module = match self.records.module_id(&info.key) {
             Some(id) => {
-                let record = self.modules.get_mut(&id).expect("indexed module");
+                let record = self.records.module_mut(id).expect("indexed module");
                 record.paths.insert(info.path.clone());
                 // Admission follows the attach set's authoritative verdict
                 // (I2): a module the run's attach set admits after a first
@@ -534,85 +516,40 @@ impl CallerRegistry {
                 self.follow_admission(id, caller, pid, &info, at_ns);
                 id
             }
-            None => {
-                if self.modules.len() >= self.limits.max_modules {
-                    self.modules_refused = self.modules_refused.saturating_add(1);
-                    let refusal = BudgetRefusal {
-                        resource: "modules",
-                        limit: self.limits.max_modules,
-                        requested: self.modules.len() + 1,
+            None => match self.records.admit_module(&info) {
+                Ok(id) => id,
+                Err(refusal) => {
+                    let (subject, reason) = if refusal.resource == "modules" {
+                        (
+                            "module capacity exhausted",
+                            format!(
+                                "the registry retains at most {} modules (requested module {}); the mapping was dropped",
+                                refusal.limit, refusal.requested,
+                            ),
+                        )
+                    } else {
+                        (
+                            "endpoint budget exhausted",
+                            format!(
+                                "the registry retains at most {} attach endpoints (requested {}); the mapping was dropped",
+                                refusal.limit, refusal.requested,
+                            ),
+                        )
                     };
                     self.push_gap(RegistryGap {
                         caller: Some(caller),
                         module: None,
                         pid: Some(pid),
-                        subject: "module capacity exhausted".into(),
-                        reason: format!(
-                            "the registry retains at most {} modules (requested module {}); the mapping was dropped",
-                            refusal.limit, refusal.requested,
-                        ),
+                        subject: subject.into(),
+                        reason,
                         budget: Some(refusal),
                         units: None,
                     });
                     return;
                 }
-                // The endpoint census charges only admitted modules with a
-                // count. Over budget, the new module is refused with a
-                // named gap; retained modules and their edges are untouched.
-                let cost = match info.admission {
-                    AdmissionState::Admitted => info.admission_endpoints.unwrap_or(0),
-                    AdmissionState::Refused | AdmissionState::Unresolved => 0,
-                };
-                if self.endpoints_total.saturating_add(cost) > self.limits.max_endpoints {
-                    self.endpoints_refused = self.endpoints_refused.saturating_add(1);
-                    let refusal = BudgetRefusal {
-                        resource: "endpoints",
-                        limit: self.limits.max_endpoints,
-                        requested: self.endpoints_total.saturating_add(cost),
-                    };
-                    self.push_gap(RegistryGap {
-                        caller: Some(caller),
-                        module: None,
-                        pid: Some(pid),
-                        subject: "endpoint budget exhausted".into(),
-                        reason: format!(
-                            "the registry retains at most {} attach endpoints (requested {}); the mapping was dropped",
-                            refusal.limit, refusal.requested,
-                        ),
-                        budget: Some(refusal),
-                        units: None,
-                    });
-                    return;
-                }
-                let id = ModuleId(self.next_module);
-                self.next_module = self.next_module.saturating_add(1);
-                let mut paths = BTreeSet::new();
-                paths.insert(info.path.clone());
-                self.endpoints_total = self.endpoints_total.saturating_add(cost);
-                self.modules.insert(
-                    id,
-                    ModuleRecord {
-                        id,
-                        key: info.key.clone(),
-                        paths,
-                        build_id: info.build_id.clone(),
-                        identity_source: info.identity_source.clone(),
-                        admission: info.admission,
-                        admission_class: info.admission_class.clone(),
-                        admission_endpoints: info.admission_endpoints,
-                        admission_reasons: info.admission_reasons.clone(),
-                        admission_history: Vec::new(),
-                        lifecycle: ModuleLifecycle::Mapped,
-                        unloaded_observed: false,
-                        unbound_use: None,
-                        departed_use: None,
-                    },
-                );
-                self.modules_by_key.insert(info.key.clone(), id);
-                id
-            }
+            },
         };
-        match self.edges.get_mut(&(caller, module)) {
+        match self.records.edge_mut(caller, module) {
             Some(edge) => {
                 let was = edge.mapping;
                 if was != MappingState::Mapped {
@@ -626,13 +563,7 @@ impl CallerRegistry {
                 }
             }
             None => {
-                if self.edges.len() >= self.limits.max_edges {
-                    self.edges_refused = self.edges_refused.saturating_add(1);
-                    let refusal = BudgetRefusal {
-                        resource: "edges",
-                        limit: self.limits.max_edges,
-                        requested: self.edges.len() + 1,
-                    };
+                if let Err(refusal) = self.records.admit_edge(caller, module, evidence, at_ns) {
                     self.push_gap(RegistryGap {
                         caller: Some(caller),
                         module: Some(module),
@@ -647,33 +578,11 @@ impl CallerRegistry {
                     });
                     return;
                 }
-                self.edges.insert(
-                    (caller, module),
-                    EdgeRecord {
-                        caller,
-                        module,
-                        mapping: MappingState::Mapped,
-                        mapping_reason: None,
-                        mapping_evidence: evidence,
-                        mapping_first_seen_ns: at_ns,
-                        mapping_last_seen_ns: at_ns,
-                        mapping_interruptions: 0,
-                        entry_count: 0,
-                        entry_saturated: false,
-                        entry_first_seen_ns: None,
-                        entry_last_seen_ns: None,
-                        entry_in_flight: false,
-                        entry_rose_pass: 0,
-                        semantics: None,
-                        double_loaded: false,
-                        coverage: EdgeCoverage::default(),
-                    },
-                );
                 self.note_edge_mapping_insert(module, MappingState::Mapped);
             }
         }
         // A reload returns the module to mapped; the unload history stays.
-        if let Some(record) = self.modules.get_mut(&module) {
+        if let Some(record) = self.records.module_mut(module) {
             record.lifecycle = ModuleLifecycle::Mapped;
         }
         self.apply_double_load(caller, module, pid, info.double_loaded);

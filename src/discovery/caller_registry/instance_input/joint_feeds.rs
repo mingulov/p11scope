@@ -9,6 +9,10 @@ owned_state! {
     pub(crate) struct JointFeedState {
         /// Current Joint-mode feeds; feeds may permanently fall back.
         joint_feeds: usize,
+        /// Capture-lifetime latch: some feed has been Joint. Independent
+        /// of object publication authority, because an ordered fallback can
+        /// leave opens behind before any seal arrives.
+        accounting: bool,
         /// Births-phase tick work queue: feeds whose state a tick could
         /// change ([`needs_tick`]), in kindling order. Kindling
         /// transitions (staged push, cooldown arm, stuck pass, disposal)
@@ -41,6 +45,7 @@ impl JointFeedState {
     pub(crate) fn new() -> Self {
         Self {
             joint_feeds: 0,
+            accounting: false,
             tick_queue: std::collections::VecDeque::new(),
             tick_queued: std::collections::HashSet::new(),
             release_queue: std::collections::VecDeque::new(),
@@ -63,6 +68,13 @@ impl JointFeedState {
 
     pub(crate) fn feed_opened(&mut self) {
         self.joint_feeds = self.joint_feeds.saturating_add(1);
+        self.accounting = true;
+    }
+
+    /// Whether calls reduce into the shared key-use accounting: from the
+    /// first Joint feed to the end of the capture.
+    pub(crate) fn accounting(&self) -> bool {
+        self.accounting
     }
 
     /// A feed fell back or left with its instance.

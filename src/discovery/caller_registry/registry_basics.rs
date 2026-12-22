@@ -20,8 +20,8 @@ impl CallerRegistry {
         let mut pending = (0u64, 0u64);
         let mut detached = (0u64, 0u64);
         #[cfg(test)]
-        self.note_registry_visits(self.edges.len());
-        for edge in self.edges.values() {
+        self.note_registry_visits(self.records.edge_count());
+        for edge in self.records.edges() {
             let Some(semantics) = edge.semantics.as_ref() else {
                 continue;
             };
@@ -41,9 +41,13 @@ impl CallerRegistry {
         // Three module walks below (unbound images, departed
         // identities, departed mechs): one hoisted bump.
         #[cfg(test)]
-        self.note_registry_visits(self.modules.len().saturating_mul(3));
+        self.note_registry_visits(self.records.module_count().saturating_mul(3));
         crate::memory_counters::RegistryLens {
-            callers: counter_row(self.callers.len(), size_of::<CallerId>(), HEAP_MAP_ENTRY),
+            callers: counter_row(
+                self.records.caller_count(),
+                size_of::<CallerId>(),
+                HEAP_MAP_ENTRY,
+            ),
             // One range per contiguous retired-ID run, never one row
             // per retired caller: late evidence is still refused
             // exactly, and a long capture keeps this flat.
@@ -53,17 +57,17 @@ impl CallerRegistry {
                 HEAP_MAP_ENTRY,
             ),
             modules: counter_row(
-                self.modules.len(),
+                self.records.module_count(),
                 size_of::<(ModuleId, ModuleRecord)>(),
                 HEAP_MODULE_RECORD,
             ),
             edges: counter_row(
-                self.edges.len(),
+                self.records.edge_count(),
                 size_of::<((CallerId, ModuleId), EdgeRecord)>(),
                 HEAP_EDGE_RECORD,
             ),
             modules_by_key: counter_row(
-                self.modules_by_key.len(),
+                self.records.module_key_count(),
                 size_of::<(ModuleKey, ModuleId)>(),
                 HEAP_MODULE_KEY,
             ),
@@ -75,8 +79,8 @@ impl CallerRegistry {
                 HEAP_MODULE_KEY,
             ),
             unbound_module_images: counter_row(
-                self.modules
-                    .values()
+                self.records
+                    .modules()
                     .filter_map(|module| module.unbound_use.as_ref())
                     .map(|unbound| unbound.images.len())
                     .sum(),
@@ -104,8 +108,8 @@ impl CallerRegistry {
             // over the per-module aggregates (both bounded; saturation
             // disclosed on the rows themselves).
             departed_identities: counter_row(
-                self.modules
-                    .values()
+                self.records
+                    .modules()
                     .filter_map(|module| module.departed_use.as_ref())
                     .map(|departed| departed.identities.len())
                     .sum(),
@@ -113,8 +117,8 @@ impl CallerRegistry {
                 HEAP_MODULE_KEY,
             ),
             departed_mechs: counter_row(
-                self.modules
-                    .values()
+                self.records
+                    .modules()
                     .filter_map(|module| module.departed_use.as_ref())
                     .map(|departed| departed.mechs.len())
                     .sum(),
@@ -187,18 +191,7 @@ impl CallerRegistry {
         Self {
             semantic_resources,
             instance_state: instance_input::InstanceState::default(),
-            limits,
-            next_module: 0,
-            callers: BTreeSet::new(),
-            modules: BTreeMap::new(),
-            modules_by_key: BTreeMap::new(),
-            edges: BTreeMap::new(),
-            endpoints_total: 0,
-            callers_refused: 0,
-            retired_mapping_refusals: 0,
-            modules_refused: 0,
-            edges_refused: 0,
-            endpoints_refused: 0,
+            records: registry_records::RegistryRecords::new(limits),
             retired: RetiredCallers::default(),
             gap_log: registry_gaps::GapLog::new(),
             intake: registry_intake::RegistryIntake::new(),
@@ -214,23 +207,20 @@ impl CallerRegistry {
             #[cfg(test)]
             test_registry_visits: std::cell::Cell::new(0),
             joint_feed: instance_input::JointFeedState::new(),
-            joint_accounting: false,
-            foreign_unrouted_calls: 0,
-            settlement_latency: None,
-            module_init: BTreeMap::new(),
-            semantic_sealed: false,
+            settlement_latency: SettlementLatency::default(),
+            module_init: module_init::ModuleInits::default(),
         }
     }
 
     /// Count calls shed unrouted from a provably other caller.
     pub(crate) fn note_foreign_unrouted_calls(&mut self, count: u64) {
-        self.foreign_unrouted_calls = self.foreign_unrouted_calls.saturating_add(count);
+        self.joint_reduce.note_foreign_unrouted_calls(count);
     }
 
     /// Calls shed unrouted from provably other callers, lifetime.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn foreign_unrouted_calls(&self) -> u64 {
-        self.foreign_unrouted_calls
+        self.joint_reduce.foreign_unrouted_calls()
     }
 
     /// Test-only: count registry rows a scan examined.
@@ -279,23 +269,23 @@ impl CallerRegistry {
     /// roll-up. The finalizer taps joined (converted) and shed
     /// Events; both flow only past the lane seal.
     pub(crate) fn note_module_init(&mut self, module: ModuleId, rv: u64) {
-        self.module_init.entry(module).or_default().note(rv);
+        self.module_init.returned(module, rv);
     }
 
     /// One module's init roll-up: zeros when nothing tapped it.
     pub(crate) fn module_init_rollup(&self, module: ModuleId) -> module_init::ModuleInitRollup {
-        self.module_init.get(&module).copied().unwrap_or_default()
+        self.module_init.rollup(module)
     }
 
     /// Latch the run's semantic seal: from now on init returns are
     /// recorded, and a quiet module honestly reads unseen.
     pub(crate) fn set_semantic_sealed(&mut self) {
-        self.semantic_sealed = true;
+        self.module_init.lane_sealed();
     }
 
     /// Whether the run's semantic lane sealed.
     pub(crate) fn semantic_sealed(&self) -> bool {
-        self.semantic_sealed
+        self.module_init.sealed()
     }
 
     /// Whether run-wide EVENTS loss (or an unreadable loss counter)
@@ -314,20 +304,12 @@ impl CallerRegistry {
     /// histogram. Enabling allocates the buckets; disabling drops
     /// them with their samples. Default off.
     pub(crate) fn set_diagnostic_settlement_latency(&mut self, on: bool) {
-        if on {
-            if self.settlement_latency.is_none() {
-                self.settlement_latency = Some(Box::new(SettlementLatencyHist::new()));
-            }
-        } else {
-            self.settlement_latency = None;
-        }
+        self.settlement_latency.measure(on);
     }
 
     /// The cumulative settlement-latency summary, when enabled.
     pub(crate) fn settlement_latency_summary(&self) -> Option<SettlementLatencySummary> {
-        self.settlement_latency
-            .as_deref()
-            .map(SettlementLatencyHist::summary)
+        self.settlement_latency.summary()
     }
 
     /// Pose the run's `--key-sizes` request on the Joint key-use
@@ -341,7 +323,7 @@ impl CallerRegistry {
     /// resolves endpoint → module keys through the attach set and
     /// looks each key up here; unprojected keys refuse (`None`).
     pub(crate) fn module_by_key(&self, key: &ModuleKey) -> Option<ModuleId> {
-        self.modules_by_key.get(key).copied()
+        self.records.module_id(key)
     }
 
     /// Latch the sizes-unavailable mode on the Joint key-use
@@ -357,55 +339,24 @@ impl CallerRegistry {
     /// prove feed selection, not admission.
     #[cfg(test)]
     pub(crate) fn scripted_module_edge(&mut self, key: ModuleKey, caller: CallerId) -> ModuleId {
-        let module = self.modules_by_key.get(&key).copied().unwrap_or_else(|| {
-            let id = ModuleId(self.next_module);
-            self.next_module = self.next_module.saturating_add(1);
-            let mut paths = BTreeSet::new();
-            paths.insert("/scripted/driver.so".to_string());
-            self.modules.insert(
-                id,
-                ModuleRecord {
-                    id,
-                    key: key.clone(),
-                    paths,
-                    build_id: None,
-                    identity_source: None,
-                    admission: AdmissionState::Admitted,
-                    admission_class: None,
-                    admission_endpoints: None,
-                    admission_reasons: Vec::new(),
-                    admission_history: Vec::new(),
-                    lifecycle: ModuleLifecycle::Mapped,
-                    unloaded_observed: false,
-                    unbound_use: None,
-                    departed_use: None,
-                },
-            );
-            self.modules_by_key.insert(key, id);
-            id
-        });
-        let was = self.edges.get(&(caller, module)).map(|edge| edge.mapping);
-        self.edges.insert(
-            (caller, module),
-            EdgeRecord {
-                caller,
-                module,
-                mapping: MappingState::Mapped,
-                mapping_reason: None,
-                mapping_evidence: MappingEvidence::DeepScan,
-                mapping_first_seen_ns: 0,
-                mapping_last_seen_ns: 0,
-                mapping_interruptions: 0,
-                entry_count: 0,
-                entry_saturated: false,
-                entry_first_seen_ns: None,
-                entry_last_seen_ns: None,
-                entry_in_flight: false,
-                entry_rose_pass: 0,
-                semantics: None,
+        let was = self
+            .records
+            .module_id(&key)
+            .and_then(|module| self.records.edge(caller, module))
+            .map(|edge| edge.mapping);
+        let module = self.records.scripted_edge(
+            &ModuleInfo {
+                path: "/scripted/driver.so".to_string(),
+                key,
                 double_loaded: false,
-                coverage: EdgeCoverage::default(),
+                build_id: None,
+                identity_source: None,
+                admission: AdmissionState::Admitted,
+                admission_class: None,
+                admission_endpoints: None,
+                admission_reasons: Vec::new(),
             },
+            caller,
         );
         match was {
             Some(was) => self.note_edge_mapping_transition(module, was, MappingState::Mapped),
@@ -437,8 +388,8 @@ impl CallerRegistry {
     /// unbumped: oracles measure nothing.
     #[cfg(test)]
     pub(crate) fn any_edge_uncertain_for_test(&self) -> bool {
-        self.edges
-            .values()
+        self.records
+            .edges()
             .any(|edge| edge.mapping == MappingState::Uncertain)
     }
 }

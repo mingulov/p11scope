@@ -188,7 +188,6 @@ impl CallerRegistry {
                                 .upgrade_to_joint(&grant.receipt)
                         {
                             self.joint_feed.feed_opened();
-                            self.joint_accounting = true;
                         } else if self.joint_reseed_eligible(&input.key)
                             || self.joint_doomed_awaiting(&input.key)
                         {
@@ -227,7 +226,6 @@ impl CallerRegistry {
                                 match reseed {
                                     Ok(()) => {
                                         self.joint_feed.feed_opened();
-                                        self.joint_accounting = true;
                                         // The voided window stays counted beside
                                         // this recovery: one row per reseed.
                                         self
@@ -366,7 +364,6 @@ impl CallerRegistry {
                 };
                 if feed.mode() == FeedMode::Joint {
                     self.joint_feed.feed_opened();
-                    self.joint_accounting = true;
                 }
                 self.instance_state.records.insert(
                     id,
@@ -444,7 +441,7 @@ impl CallerRegistry {
             self.count_refused_instance_call(input.caller);
             self.instance_gap(
                 Some(input.caller),
-                self.modules_by_key.get(&input.key.module).copied(),
+                self.records.module_id(&input.key.module),
                 InstanceReason::InstanceUnproven,
                 None,
             );
@@ -466,9 +463,8 @@ impl CallerRegistry {
         // pre-application refusals is applied (api_returns counts
         // this same population), so record its ENTRY-to-application
         // delay here. One branch when the diagnostic is off.
-        if let Some(hist) = self.settlement_latency.as_mut() {
-            hist.record(input.facts.ts_ns, super::now_ns());
-        }
+        self.settlement_latency
+            .call_applied(input.facts.ts_ns, super::now_ns);
         let state = &self.instance_state.semantics[&id];
         let historical = if self.instance_state.negative_exhausted {
             Some(InstanceReason::NegativeStateCapacity)
@@ -485,7 +481,11 @@ impl CallerRegistry {
             .is_some_and(|p| input.position.ordinal <= p)
         {
             Some(InstanceReason::OutOfOrderReturn)
-        } else if self.edges[&(record.caller, module)].mapping != MappingState::Mapped {
+        } else if self
+            .records
+            .edge(record.caller, module)
+            .is_none_or(|edge| edge.mapping != MappingState::Mapped)
+        {
             Some(InstanceReason::SemanticLoss)
         } else {
             None
@@ -529,7 +529,7 @@ impl CallerRegistry {
         let materialize = state.semantics.is_none();
         if materialize
             && self.semantic_budget.occupied() + self.instance_state.occupied
-                >= self.limits.max_semantic_states
+                >= self.records.limits().max_semantic_states
         {
             self.instance_state.semantic_refused =
                 self.instance_state.semantic_refused.saturating_add(1);
@@ -546,7 +546,7 @@ impl CallerRegistry {
                 InstanceReason::SemanticStateCapacity,
                 Some(BudgetRefusal {
                     resource: "instance_semantic_state",
-                    limit: self.limits.max_semantic_states,
+                    limit: self.records.limits().max_semantic_states,
                     requested: self.semantic_budget.occupied() + self.instance_state.occupied + 1,
                 }),
             );
@@ -577,7 +577,7 @@ impl CallerRegistry {
         // S1 reduction keeps teeing its effects, including after an
         // ordered fallback before the first seal/failure delivery.
         // The latch carries no object or publication authority.
-        let joint_path = self.joint_accounting;
+        let joint_path = self.joint_feed.accounting();
         let linked = self.journal_linked();
         let refused = if joint_path {
             self.reduce_with_joint_path(id, &input, ledger.as_deref_mut())

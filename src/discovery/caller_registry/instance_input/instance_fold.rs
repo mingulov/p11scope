@@ -208,12 +208,12 @@ impl CallerRegistry {
             RegistrationKey::Held(key) => (key.domain, key.image, Some(key.router)),
             RegistrationKey::Fresh { domain, image } => (domain, image, None),
         };
-        let module = self.modules_by_key.get(module_key).copied();
+        let module = self.records.module_id(module_key);
         if matches!(module_key, ModuleKey::Unidentified { .. }) || image.task_cookie == 0 {
             return Refuse(Refusal::ProviderInstanceUnproven { module });
         }
         if self.retired.contains(caller)
-            || module.is_none_or(|m| !self.edges.contains_key(&(caller, m)))
+            || module.is_none_or(|m| !self.records.edge(caller, m).is_some())
         {
             return Refuse(Refusal::CallerUnbound { module });
         }

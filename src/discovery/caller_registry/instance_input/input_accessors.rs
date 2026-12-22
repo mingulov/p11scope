@@ -10,12 +10,12 @@ impl CallerRegistry {
     pub(crate) fn semantic_resource_occupancy(&self) -> crate::semantics_edge::S1Occupancy {
         let mut total = crate::semantics_edge::S1Occupancy::default();
         #[cfg(test)]
-        self.note_registry_visits(self.edges.len());
+        self.note_registry_visits(self.records.edge_count());
         #[cfg(test)]
         self.note_instance_visits(self.instance_state.semantics.len());
         for reducer in self
-            .edges
-            .values()
+            .records
+            .edges()
             .filter_map(|edge| edge.semantics.as_ref())
             .chain(
                 self.instance_state
@@ -161,7 +161,7 @@ impl CallerRegistry {
         #[cfg(test)]
         self.note_instance_visits(self.instance_state.semantics.len());
         #[cfg(test)]
-        self.note_registry_visits(self.modules.len());
+        self.note_registry_visits(self.records.module_count());
         let live = self
             .instance_state
             .semantics
@@ -172,8 +172,8 @@ impl CallerRegistry {
                     .is_none_or(|r| r.label() != crate::semantics_edge::SEMANTIC_OBSERVED)
             })
             .count();
-        self.modules
-            .values()
+        self.records
+            .modules()
             .filter_map(|module| module.departed_use.as_ref())
             .map(|departed| departed.instance_semantic_unknown_edges as usize)
             .fold(live, usize::saturating_add)
@@ -268,7 +268,7 @@ impl CallerRegistry {
         if self.retired.contains(input.caller) {
             return false;
         }
-        let module = self.modules_by_key.get(&input.key.module).copied();
+        let module = self.records.module_id(&input.key.module);
         // Mappings staged before this row apply before it at the
         // drain: any caller creates the module, this caller
         // creates the edge. Scans the staged prefix only when the
@@ -286,7 +286,7 @@ impl CallerRegistry {
             return false;
         }
         let live_edge =
-            module.is_some_and(|module| self.edges.contains_key(&(input.caller, module)));
+            module.is_some_and(|module| self.records.edge(input.caller, module).is_some());
         if !live_edge && !staged_mapping(Some(input.caller)) {
             return false;
         }

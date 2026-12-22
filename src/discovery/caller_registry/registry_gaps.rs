@@ -864,9 +864,14 @@ impl CallerRegistry {
         let retain = if aggregate && terminal {
             self.gap_log.terminal_aggregate_retained < TERMINAL_AGGREGATE_HEADROOM
         } else if terminal {
-            ordinary_retained < self.limits.max_gaps.saturating_add(TERMINAL_GAP_RESERVE)
+            ordinary_retained
+                < self
+                    .records
+                    .limits()
+                    .max_gaps
+                    .saturating_add(TERMINAL_GAP_RESERVE)
         } else {
-            ordinary_retained < self.limits.max_gaps
+            ordinary_retained < self.records.limits().max_gaps
         };
         if !retain {
             let fingerprint = self.gap_log.suppressed_hasher.hash_one(&gap);

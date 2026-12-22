@@ -356,6 +356,8 @@ const PINNED: &[&str] = &[
     "src/discovery/caller_registry/instance_input/staged_disposal.rs|StagedDisposalState::session_healthy",
     "src/discovery/caller_registry/registry_intake.rs|RegistryIntake::stage",
     "src/discovery/caller_registry/registry_intake.rs|RegistryIntake::staged",
+    "src/discovery/caller_registry/registry_records.rs|RegistryRecords::edge",
+    "src/discovery/caller_registry/registry_records.rs|RegistryRecords::module_id",
     "src/discovery/instances.rs|InstanceRouter::drop_carry",
     "src/discovery/instances.rs|InstanceRouter::debug_check_absent_subset",
     // Test-only oracles named from production text inside

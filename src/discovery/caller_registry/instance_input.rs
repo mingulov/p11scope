@@ -57,6 +57,10 @@ owned_state! {
         /// (no ledger supplied, or the shared ledger refused): S1
         /// preserved, Joint evidence absent for those calls.
         joint_direct_fallback: u64,
+        /// Calls shed unrouted after S1 proved a caller other than every
+        /// bound one: counted as foreign not-attributed beside the bound
+        /// callers' key-operation rows.
+        foreign_unrouted_calls: u64,
     }
 }
 
@@ -67,7 +71,17 @@ impl JointReduceState {
             assoc_fallback,
             key_projection: None,
             joint_direct_fallback: 0,
+            foreign_unrouted_calls: 0,
         }
+    }
+
+    /// Calls shed unrouted from a provably other caller.
+    pub(crate) fn note_foreign_unrouted_calls(&mut self, count: u64) {
+        self.foreign_unrouted_calls = self.foreign_unrouted_calls.saturating_add(count);
+    }
+
+    pub(crate) fn foreign_unrouted_calls(&self) -> u64 {
+        self.foreign_unrouted_calls
     }
 
     /// The run asked for key sizes, or did not.
@@ -498,7 +512,7 @@ impl CallerRegistry {
             .values()
             .fold(0u64, |total, count| total.saturating_add(*count))
             .saturating_add(self.instance_state.folded_instance_calls_refused)
-            .saturating_add(self.foreign_unrouted_calls);
+            .saturating_add(self.joint_reduce.foreign_unrouted_calls());
         let Some(projection) = self.joint_reduce.key_projection.as_ref() else {
             let mut observations = crate::key_operation_projection::ObjectObservations::unavailable(
                 revision,

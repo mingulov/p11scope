@@ -59,6 +59,7 @@ mod registry_coverage;
 mod registry_gaps;
 mod registry_intake;
 mod registry_publish;
+mod registry_records;
 mod registry_unbound;
 mod registry_views;
 mod unbound_images;
@@ -187,21 +188,7 @@ pub(crate) const SEMANTIC_UNKNOWN: &str = "unknown (semantic capture withheld)";
 pub(crate) struct CallerRegistry {
     semantic_resources: crate::semantics_edge::resources::SemanticResourcePool,
     instance_state: instance_input::InstanceState,
-    limits: RegistryLimits,
-    next_module: u32,
-    callers: BTreeSet<CallerId>,
-    modules: BTreeMap<ModuleId, ModuleRecord>,
-    modules_by_key: BTreeMap<ModuleKey, ModuleId>,
-    edges: BTreeMap<(CallerId, ModuleId), EdgeRecord>,
-    endpoints_total: usize,
-    callers_refused: u64,
-    /// Late mapping evidence refused because its caller incarnation
-    /// retired, even after its exact range tombstone took over from the
-    /// per-caller entry (monotonic, saturating).
-    retired_mapping_refusals: u64,
-    modules_refused: u64,
-    edges_refused: u64,
-    endpoints_refused: u64,
+    records: registry_records::RegistryRecords,
     retired: RetiredCallers,
     gap_log: registry_gaps::GapLog,
     intake: registry_intake::RegistryIntake,
@@ -223,26 +210,9 @@ pub(crate) struct CallerRegistry {
     #[cfg(test)]
     test_registry_visits: std::cell::Cell<usize>,
     joint_feed: instance_input::JointFeedState,
-    /// Capture-lifetime accounting latch, set by a true Joint
-    /// registration. Independent of object publication authority:
-    /// ordered fallback can create opens before any seal arrives.
-    joint_accounting: bool,
-    /// Calls shed unrouted after S1 proved a caller other than
-    /// every bound one: counted as foreign not-attributed beside
-    /// the bound callers' key-operation rows.
-    foreign_unrouted_calls: u64,
-    /// Diagnostic settlement-latency histogram (`None` unless the
-    /// diagnostic toggle enables it): per-applied-call
-    /// ENTRY-to-application delay. Boxed and absent by default, so
-    /// the default registry pays one branch per applied call.
-    settlement_latency: Option<Box<SettlementLatencyHist>>,
-    /// Per-module observed `C_Initialize` returns since the semantic
-    /// lane sealed, sparse: only modules with a tapped return hold an
-    /// entry, so the table never exceeds the admitted module count.
-    module_init: BTreeMap<ModuleId, module_init::ModuleInitRollup>,
-    /// Latched when the run's semantic lane seals: taps and the
-    /// honest absence wording exist only past the seal.
-    semantic_sealed: bool,
+    /// Off by default: the default registry pays one branch per call.
+    settlement_latency: SettlementLatency,
+    module_init: module_init::ModuleInits,
 }
 
 impl CallerRegistry {}

@@ -243,8 +243,8 @@ impl CallerRegistry {
             known.exe = exe.clone();
         }
         #[cfg(test)]
-        self.note_registry_visits(self.modules.len());
-        for module in self.modules.values_mut() {
+        self.note_registry_visits(self.records.module_count());
+        for module in self.records.modules_mut() {
             if let Some(unbound) = module.unbound_use.as_mut()
                 && let Some(known) = unbound.images.get_mut(&cookie)
             {
@@ -318,8 +318,8 @@ impl CallerRegistry {
             }
         }
         #[cfg(test)]
-        self.note_registry_visits(self.modules.len());
-        for module in self.modules.values_mut() {
+        self.note_registry_visits(self.records.module_count());
+        for module in self.records.modules_mut() {
             let Some(unbound) = module.unbound_use.as_mut() else {
                 continue;
             };
@@ -344,7 +344,7 @@ impl CallerRegistry {
         if self.unidentified.witness_gap_memo.contains(&memo) {
             return;
         }
-        if self.unidentified.witness_gap_memo.len() < self.limits.max_gaps {
+        if self.unidentified.witness_gap_memo.len() < self.records.limits().max_gaps {
             self.unidentified.witness_gap_memo.insert(memo);
         }
         self.push_gap(RegistryGap {
@@ -372,7 +372,7 @@ impl CallerRegistry {
         first_ns: u64,
         last_ns: u64,
     ) {
-        if let Some(id) = self.modules_by_key.get(module).copied() {
+        if let Some(id) = self.records.module_id(module) {
             self.coverage.pair_changed(caller, id);
         }
         let pass = self.publication.entry_pass();
@@ -469,9 +469,9 @@ impl CallerRegistry {
         last_ns: u64,
         base: u64,
     ) {
-        let id = self.modules_by_key.get(module).copied();
+        let id = self.records.module_id(module);
         let base_edge =
-            id.and_then(|id| self.edges.get(&(caller, id)).map(|edge| edge.entry_count));
+            id.and_then(|id| self.records.edge(caller, id).map(|edge| edge.entry_count));
         let Some((id, base_edge)) = id.zip(base_edge) else {
             let _ = self.coverage_edge(caller, module);
             return;

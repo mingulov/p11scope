@@ -60,7 +60,7 @@ pub(super) fn adapter_and_registry_memory_lens_move_with_admission() {
     assert_eq!(zero.edges.len, 0);
     assert_eq!(zero.modules_by_key.len, 0);
     assert_eq!(zero.gap_index.len, 0);
-    registry.callers.insert(id);
+    registry.records.callers.insert(id);
     let key = ModuleKey::physical(8, 1, 11, Some("sha0011".into()), "/lib/a.so");
     registry.scripted_module_edge(key, id);
     registry.push_gap_as(

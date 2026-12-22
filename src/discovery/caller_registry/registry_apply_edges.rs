@@ -56,7 +56,7 @@ impl CallerRegistry {
         pid: u32,
         double_loaded: bool,
     ) {
-        let Some(edge) = self.edges.get_mut(&(caller, module)) else {
+        let Some(edge) = self.records.edge_mut(caller, module) else {
             return;
         };
         if !double_loaded {
@@ -97,10 +97,9 @@ impl CallerRegistry {
         let edged: Vec<(&ModuleKey, ModuleId)> = modules
             .iter()
             .filter_map(|key| {
-                self.modules_by_key
-                    .get(key)
-                    .copied()
-                    .filter(|id| self.edges.contains_key(&(caller, *id)))
+                self.records
+                    .module_id(key)
+                    .filter(|id| self.records.edge(caller, *id).is_some())
                     .map(|id| (key, id))
             })
             .collect();
@@ -126,7 +125,7 @@ impl CallerRegistry {
     ) {
         match self.place_bound_row(caller, modules) {
             RowPlacement::Edge { id, .. } => {
-                let edge = self.edges.get_mut(&(caller, id)).expect("edged");
+                let edge = self.records.edge_mut(caller, id).expect("edged");
                 let first = edge
                     .coverage
                     .witnessed_first_ns
@@ -137,7 +136,7 @@ impl CallerRegistry {
             }
             RowPlacement::NoMapping { key } => {
                 // The caller is identified; only its mapping is missing.
-                let id = self.modules_by_key.get(&key).copied();
+                let id = self.records.module_id(&key);
                 self.push_coverage_gap(
                     caller,
                     &key,
@@ -194,9 +193,9 @@ impl CallerRegistry {
         let outcome = match self.place_bound_row(caller, modules) {
             RowPlacement::Edge { key, .. } => {
                 let admitted = self
-                    .modules_by_key
-                    .get(&key)
-                    .and_then(|id| self.modules.get(id))
+                    .records
+                    .module_id(&key)
+                    .and_then(|id| self.records.module(id))
                     .is_some_and(|record| record.admission == AdmissionState::Admitted);
                 if !admitted {
                     PendingCountOutcome::Unadmitted { module: key }
@@ -271,7 +270,7 @@ impl CallerRegistry {
         match (reason, modules) {
             (PendingRejection::Ambiguous, _) => {
                 for key in modules {
-                    let id = self.modules_by_key.get(key).copied();
+                    let id = self.records.module_id(key);
                     self.push_gap(RegistryGap {
                         caller: None,
                         module: id,
@@ -294,7 +293,7 @@ impl CallerRegistry {
                 }
             }
             (PendingRejection::NoEdge, [key]) => {
-                let id = self.modules_by_key.get(key).copied();
+                let id = self.records.module_id(key);
                 self.push_gap(RegistryGap {
                     caller: Some(caller),
                     module: id,
@@ -376,7 +375,7 @@ impl CallerRegistry {
     pub(super) fn apply_shared_endpoint(&mut self, modules: &[ModuleKey], text: &str) {
         self.witness.witness_placement.ambiguous += 1;
         for key in modules {
-            let id = self.modules_by_key.get(key).copied();
+            let id = self.records.module_id(key);
             self.push_witness_gap(
                 key,
                 id,
@@ -408,7 +407,7 @@ impl CallerRegistry {
         entries: u64,
         image: Option<UnboundImage>,
     ) {
-        let Some(id) = self.modules_by_key.get(key).copied() else {
+        let Some(id) = self.records.module_id(key) else {
             self.witness.witness_placement.unresolved += 1;
             self.push_witness_gap(
                 key,
@@ -425,7 +424,7 @@ impl CallerRegistry {
         let limits = self.unidentified.limits();
         let module_refresh: bool;
         {
-            let module = self.modules.get_mut(&id).expect("indexed module");
+            let module = self.records.module_mut(id).expect("indexed module");
             let unbound = module.unbound_use.get_or_insert(UnboundUse {
                 first_ns,
                 rows: 0,
@@ -461,7 +460,7 @@ impl CallerRegistry {
             self.insert_run_wide_unbound_image(limits.global, module_refresh, image);
         }
         if unidentified {
-            let module = self.modules.get(&id).expect("indexed module");
+            let module = self.records.module(id).expect("indexed module");
             let path = module.paths.iter().next().cloned().unwrap_or_default();
             self.push_witness_gap(
                 key,

@@ -16,7 +16,7 @@ impl CallerRegistry {
         // Joint accounting is active for this feed's S1 (same latch
         // as the reduce path): its starts teed, so its loss
         // terminals must tee too — else opens stick active (C5).
-        let joint_accounting = self.joint_accounting;
+        let joint_accounting = self.joint_feed.accounting();
         // Read before the record borrow below: while a staged disposal
         // drains, no synchronous fallback mutation may run (its budgeted
         // cursors own the table). Takes defer above; applies never
@@ -108,12 +108,8 @@ impl CallerRegistry {
         let (image, module, router) = match scope {
             InstanceScope::Domain(_) => return record,
             InstanceScope::Image(_, i) => (*i, None, None),
-            InstanceScope::Module(_, i, m) => (*i, self.modules_by_key.get(m).copied(), None),
-            InstanceScope::Exact(k) => (
-                k.image,
-                self.modules_by_key.get(&k.module).copied(),
-                Some(k.router),
-            ),
+            InstanceScope::Module(_, i, m) => (*i, self.records.module_id(m), None),
+            InstanceScope::Exact(k) => (k.image, self.records.module_id(&k.module), Some(k.router)),
         };
         if image.task_cookie == 0 {
             return record;

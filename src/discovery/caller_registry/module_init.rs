@@ -11,6 +11,9 @@
 //! then. New aggregation over already-captured function and return
 //! fields: no argv, env, keys, PINs or payloads.
 
+use super::ModuleId;
+use std::collections::BTreeMap;
+
 /// The attested slot name this roll-up counts.
 pub(crate) const C_INITIALIZE: &str = "C_Initialize";
 
@@ -52,6 +55,39 @@ impl ModuleInitRollup {
         } else {
             self.last_error_rv = Some(rv);
         }
+    }
+}
+
+owned_state! {
+    /// Every module's roll-up, and whether the lane that feeds them sealed.
+    #[derive(Default)]
+    pub(crate) struct ModuleInits {
+        /// Sparse: only a module with an observed return has an entry, so
+        /// the table never exceeds the admitted module count.
+        rollups: BTreeMap<ModuleId, ModuleInitRollup>,
+        /// Returns are observed, and a quiet module honestly reads unseen,
+        /// only past the seal.
+        sealed: bool,
+    }
+}
+
+impl ModuleInits {
+    pub(super) fn lane_sealed(&mut self) {
+        self.sealed = true;
+    }
+
+    pub(super) fn sealed(&self) -> bool {
+        self.sealed
+    }
+
+    /// One `C_Initialize` return was observed.
+    pub(super) fn returned(&mut self, module: ModuleId, rv: u64) {
+        self.rollups.entry(module).or_default().note(rv);
+    }
+
+    /// Zeros when no return was observed.
+    pub(super) fn rollup(&self, module: ModuleId) -> ModuleInitRollup {
+        self.rollups.get(&module).copied().unwrap_or_default()
     }
 }
 

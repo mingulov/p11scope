@@ -34,8 +34,8 @@ pub(super) fn folded_reducer_past_the_run_wide_mechanism_bound_counts_overflow()
     registry.publish();
     let id = registry.module_id_for(&key).unwrap();
     let semantics = registry
-        .edges
-        .get_mut(&(CallerId(0), id))
+        .records
+        .edge_mut(CallerId(0), id)
         .expect("edge retained")
         .semantics
         .take()

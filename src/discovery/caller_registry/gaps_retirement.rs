@@ -126,18 +126,33 @@ pub(super) fn with_key(mut reason: String, module: Option<ModuleId>, key: &Modul
     reason
 }
 
-/// Bounded refusal tombstones for retired caller IDs. Caller IDs are
-/// minted monotonically and never reused, so one inclusive range per
-/// contiguous retired run refuses every late mapping evidence exactly
-/// while a long capture keeps one entry per gap between retained
-/// callers (bounded by the caller budget), never one per retired row.
-#[derive(Debug, Default)]
-pub(super) struct RetiredCallers {
-    /// Inclusive `start -> end` retired ID runs.
-    ranges: BTreeMap<u32, u32>,
+owned_state! {
+    /// Bounded refusal tombstones for retired caller IDs. Caller IDs are
+    /// minted monotonically and never reused, so one inclusive range per
+    /// contiguous retired run refuses every late mapping evidence exactly
+    /// while a long capture keeps one entry per gap between retained
+    /// callers (bounded by the caller budget), never one per retired row.
+    #[derive(Debug, Default)]
+    pub(crate) struct RetiredCallers {
+        /// Inclusive `start -> end` retired ID runs.
+        ranges: BTreeMap<u32, u32>,
+        /// Late mapping evidence refused because its caller incarnation
+        /// retired, even after its exact range tombstone took over from
+        /// the per-caller entry (monotonic, saturating).
+        late_mappings: u64,
+    }
 }
 
 impl RetiredCallers {
+    /// Mapping evidence arrived for a caller that had already retired.
+    pub(super) fn note_late_mapping(&mut self) {
+        self.late_mappings = self.late_mappings.saturating_add(1);
+    }
+
+    pub(super) fn late_mappings(&self) -> u64 {
+        self.late_mappings
+    }
+
     pub(super) fn contains(&self, id: CallerId) -> bool {
         self.ranges
             .range(..=id.0)

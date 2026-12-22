@@ -515,7 +515,7 @@ fn staged_disposal_sync_fallback_tee_while_pending_panics_in_debug() {
             last_seen_ns: 0,
         },
     );
-    registry.joint_accounting = true;
+    registry.joint_feed.accounting = true;
     registry.start_staged_disposal();
     assert!(registry.staged_disposal_pending());
     registry.invalidate_instance(id, None, InstanceReason::TaskRetired, true, None);

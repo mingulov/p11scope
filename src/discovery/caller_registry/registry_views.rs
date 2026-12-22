@@ -37,9 +37,9 @@ impl CallerRegistry {
     /// edge's coverage.
     pub(crate) fn usage_feed(&self) -> bool {
         #[cfg(test)]
-        self.note_registry_visits(self.edges.len());
-        self.edges
-            .values()
+        self.note_registry_visits(self.records.edge_count());
+        self.records
+            .edges()
             .any(|edge| !matches!(self.coverage(edge), UseCoverage::Unknown(_)))
     }
 
@@ -47,29 +47,29 @@ impl CallerRegistry {
         // Lazy: bumps the full length at construction (an upper
         // bound when the caller stops early).
         #[cfg(test)]
-        self.note_registry_visits(self.modules.len());
-        self.modules.values()
+        self.note_registry_visits(self.records.module_count());
+        self.records.modules()
     }
 
     pub(crate) fn module(&self, id: ModuleId) -> Option<&ModuleRecord> {
-        self.modules.get(&id)
+        self.records.module(id)
     }
 
     #[allow(dead_code)] // Key lookup for the privileged entry feed; unit tests pin it.
     pub(crate) fn module_id_for(&self, key: &ModuleKey) -> Option<ModuleId> {
-        self.modules_by_key.get(key).copied()
+        self.records.module_id(key)
     }
 
     pub(crate) fn edges(&self) -> impl Iterator<Item = &EdgeRecord> {
         // Lazy: bumps the full length at construction (an upper
         // bound when the caller stops early).
         #[cfg(test)]
-        self.note_registry_visits(self.edges.len());
-        self.edges.values()
+        self.note_registry_visits(self.records.edge_count());
+        self.records.edges()
     }
 
     pub(crate) fn edge(&self, caller: CallerId, module: ModuleId) -> Option<&EdgeRecord> {
-        self.edges.get(&(caller, module))
+        self.records.edge(caller, module)
     }
 
     /// Whether `caller` still backs a rendered registry fact: an edge,
@@ -79,10 +79,7 @@ impl CallerRegistry {
     /// with none of these holds no per-caller registry state beyond
     /// its retirement refusal entry.
     pub(crate) fn caller_has_rendered_state(&self, caller: CallerId) -> bool {
-        self.edges
-            .range((caller, ModuleId(0))..=(caller, ModuleId(u32::MAX)))
-            .next()
-            .is_some()
+        self.records.edges_of(caller).next().is_some()
             || self.instances().any(|row| row.caller == caller)
             || self
                 .instance_semantic_edges()
@@ -96,7 +93,7 @@ impl CallerRegistry {
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn compact_retired_caller(&mut self, caller: CallerId) {
         if self.retired.contains(caller) && !self.caller_has_rendered_state(caller) {
-            self.callers.remove(&caller);
+            self.records.drop_caller(caller);
         }
     }
 
@@ -114,7 +111,7 @@ impl CallerRegistry {
             "a folded caller keeps no rendered rows"
         );
         if self.retired.contains(caller) {
-            self.callers.remove(&caller);
+            self.records.drop_caller(caller);
         }
     }
 
@@ -130,7 +127,7 @@ impl CallerRegistry {
         facts: EdgeFoldFacts,
         now_ns: u64,
     ) -> EdgeFoldStats {
-        let Some(edge) = self.edges.remove(&(caller, module)) else {
+        let Some(edge) = self.records.take_edge(caller, module) else {
             return EdgeFoldStats {
                 entries: 0,
                 had_claims: false,
@@ -149,8 +146,8 @@ impl CallerRegistry {
             had_claims,
         };
         let module_record = self
-            .modules
-            .get_mut(&module)
+            .records
+            .module_mut(module)
             .expect("folded edge module retained");
         let departed = module_record
             .departed_use
@@ -406,8 +403,8 @@ impl CallerRegistry {
     ) {
         let module = taken.record.module;
         let module_record = self
-            .modules
-            .get_mut(&module)
+            .records
+            .module_mut(module)
             .expect("folded instance module retained");
         let departed = module_record
             .departed_use
@@ -493,10 +490,10 @@ impl CallerRegistry {
             has_claims: false,
         };
         #[cfg(test)]
-        self.note_registry_visits(self.modules.len());
+        self.note_registry_visits(self.records.module_count());
         for departed in self
-            .modules
-            .values()
+            .records
+            .modules()
             .filter_map(|module| module.departed_use.as_ref())
         {
             totals.edges = totals.edges.saturating_add(departed.edges);
@@ -523,8 +520,8 @@ impl CallerRegistry {
         identity: DepartedIdentity,
     ) {
         let module_record = self
-            .modules
-            .get_mut(&module)
+            .records
+            .module_mut(module)
             .expect("folded identity module retained");
         let departed = module_record
             .departed_use
@@ -557,8 +554,8 @@ impl CallerRegistry {
         caller: CallerId,
     ) {
         let module_record = self
-            .modules
-            .get_mut(&module)
+            .records
+            .module_mut(module)
             .expect("folded instance module retained");
         let departed = module_record
             .departed_use
@@ -582,59 +579,57 @@ impl CallerRegistry {
     /// so per-caller projection is O(log E + edges of the caller), never a
     /// scan of every edge (C1b: callers grow to every provider user).
     pub(crate) fn edges_of(&self, caller: CallerId) -> impl Iterator<Item = &EdgeRecord> {
-        self.edges
-            .range((caller, ModuleId(0))..=(caller, ModuleId(u32::MAX)))
-            .map(|(_, edge)| edge)
+        self.records.edges_of(caller)
     }
 
     /// The enforced budgets (limits, occupancy, and loss counters render
     /// from these plus the table sizes).
     pub(crate) fn limits(&self) -> RegistryLimits {
-        self.limits
+        self.records.limits()
     }
 
     // Registry-side caller occupancy; workload tests pin adapter/registry agreement.
     #[cfg(test)]
     pub(crate) fn caller_count(&self) -> usize {
-        self.callers.len()
+        self.records.caller_count()
     }
 
     pub(crate) fn module_count(&self) -> usize {
-        self.modules.len()
+        self.records.module_count()
     }
 
     pub(crate) fn edge_count(&self) -> usize {
-        self.edges.len()
+        self.records.edge_count()
     }
 
     /// Retained attach-endpoint census: the sum of admitted per-module
     /// endpoint counts. Only admitted modules with a count cost budget.
     pub(crate) fn endpoints_total(&self) -> usize {
-        self.endpoints_total
+        self.records.endpoints_total()
     }
 
     /// Per-resource refusal counts. Exact even when gap retention
     /// overflows — loss counters are not gaps.
     pub(crate) fn callers_refused(&self) -> u64 {
-        self.callers_refused
+        self.records.callers_refused()
     }
 
     /// Late mapping notes refused for a retired caller incarnation
     /// (counted, never merged into a fresh caller row).
     pub(crate) fn retired_mapping_refusals(&self) -> u64 {
-        self.retired_mapping_refusals
+        self.retired.late_mappings()
     }
 
     pub(crate) fn modules_refused(&self) -> u64 {
-        self.modules_refused
+        self.records.modules_refused()
     }
 
     pub(crate) fn edges_refused(&self) -> u64 {
-        self.edges_refused
+        self.records.edges_refused()
     }
 
     pub(crate) fn endpoints_refused(&self) -> u64 {
-        self.endpoints_refused
+        self.records.endpoints_refused()
     }
 
     /// Edges whose semantic label reads unknown: withheld edges, tracked
@@ -644,20 +639,20 @@ impl CallerRegistry {
     /// (DR-09). Run evidence: folded edges stay counted.
     pub(crate) fn semantic_unknown_edges(&self) -> usize {
         #[cfg(test)]
-        self.note_registry_visits(self.edges.len());
+        self.note_registry_visits(self.records.edge_count());
         #[cfg(test)]
-        self.note_registry_visits(self.modules.len());
+        self.note_registry_visits(self.records.module_count());
         let live = self
-            .edges
-            .values()
+            .records
+            .edges()
             .filter(|edge| {
                 edge.semantics
                     .as_ref()
                     .is_none_or(|state| state.label() != crate::semantics_edge::SEMANTIC_OBSERVED)
             })
             .count();
-        self.modules
-            .values()
+        self.records
+            .modules()
             .filter_map(|module| module.departed_use.as_ref())
             .map(|departed| departed.semantic_unknown_edges as usize)
             .fold(live, usize::saturating_add)
@@ -669,8 +664,8 @@ impl CallerRegistry {
         let mut observed = 0usize;
         let mut saturated = 0usize;
         #[cfg(test)]
-        self.note_registry_visits(self.edges.len());
-        for edge in self.edges.values() {
+        self.note_registry_visits(self.records.edge_count());
+        for edge in self.records.edges() {
             if edge.entry_count > 0 || edge.entry_in_flight {
                 observed = observed.saturating_add(1);
             }
@@ -680,10 +675,10 @@ impl CallerRegistry {
         }
         // Run evidence, not a live census: folded edges stay observed.
         #[cfg(test)]
-        self.note_registry_visits(self.modules.len());
+        self.note_registry_visits(self.records.module_count());
         for departed in self
-            .modules
-            .values()
+            .records
+            .modules()
             .filter_map(|module| module.departed_use.as_ref())
         {
             observed = observed.saturating_add(departed.entries_observed as usize);
@@ -719,8 +714,8 @@ impl CallerRegistry {
             };
         }
         let admitted = self
-            .modules
-            .get(&edge.module)
+            .records
+            .module(edge.module)
             .is_some_and(|module| module.admission == AdmissionState::Admitted);
         if !admitted {
             return UseCoverage::Unknown(UnknownReason::NotAdmitted);

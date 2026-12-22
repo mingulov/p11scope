@@ -153,11 +153,11 @@ impl CallerRegistry {
         caller: CallerId,
         module: &ModuleKey,
     ) -> Option<&mut EdgeRecord> {
-        let id = self.modules_by_key.get(module).copied();
+        let id = self.records.module_id(module);
         if let Some(id) = id
-            && self.edges.contains_key(&(caller, id))
+            && self.records.edge(caller, id).is_some()
         {
-            return self.edges.get_mut(&(caller, id));
+            return self.records.edge_mut(caller, id);
         }
         self.push_coverage_gap(
             caller,
@@ -184,7 +184,7 @@ impl CallerRegistry {
         if self.coverage.coverage_gap_memo.contains(&memo) {
             return;
         }
-        if self.coverage.coverage_gap_memo.len() < self.limits.max_gaps {
+        if self.coverage.coverage_gap_memo.len() < self.records.limits().max_gaps {
             self.coverage.coverage_gap_memo.insert(memo);
         }
         self.push_gap(RegistryGap {
@@ -206,11 +206,11 @@ impl CallerRegistry {
     ) {
         let retired = self.retired.contains(caller);
         let admitted = self
-            .modules_by_key
-            .get(module)
-            .and_then(|id| self.modules.get(id))
+            .records
+            .module_id(module)
+            .and_then(|id| self.records.module(id))
             .is_some_and(|record| record.admission == AdmissionState::Admitted);
-        let module_id = self.modules_by_key.get(module).copied();
+        let module_id = self.records.module_id(module);
         let regression = self.coverage.last_health_regression_ns;
         let ended = self.coverage.watches_ended_ns.is_some();
         let counted_loss = self.coverage.counted_loss;
@@ -318,7 +318,7 @@ impl CallerRegistry {
                 AdmissionState::Admitted => 2,
             }
         }
-        let record = self.modules.get_mut(&id).expect("indexed module");
+        let record = self.records.module_mut(id).expect("indexed module");
         let from = record.admission;
         if rank(info.admission) < rank(from) {
             // Never demoted, but never silent: the ignored verdict is
@@ -340,25 +340,12 @@ impl CallerRegistry {
             }
             return;
         }
-        let cost = |state: AdmissionState, endpoints: Option<usize>| match state {
-            AdmissionState::Admitted => endpoints.unwrap_or(0),
-            AdmissionState::Refused | AdmissionState::Unresolved => 0,
-        };
-        let old_cost = cost(from, record.admission_endpoints);
-        let new_cost = cost(info.admission, info.admission_endpoints);
-        record.admission = info.admission;
-        record.admission_class = info.admission_class.clone();
-        record.admission_endpoints = info.admission_endpoints;
-        record.admission_reasons = info.admission_reasons.clone();
-        // The record is retained already: the census follows the verdict
-        // and never refuses it (the attach set is the authority).
-        self.endpoints_total = self
-            .endpoints_total
-            .saturating_sub(old_cost)
-            .saturating_add(new_cost);
+        // The attach set is the authority on a retained module's verdict.
+        self.records.follow_verdict(id, info);
         if info.admission == from {
             return;
         }
+        let record = self.records.module_mut(id).expect("indexed module");
         record.admission_history.push(AdmissionChange {
             from,
             to: info.admission,
@@ -396,7 +383,7 @@ impl CallerRegistry {
         if self.retired.contains(caller) {
             return EntryOutcome::FrozenRetired;
         }
-        let Some(id) = self.modules_by_key.get(module).copied() else {
+        let Some(id) = self.records.module_id(module) else {
             self.push_gap(RegistryGap {
                 caller: Some(caller),
                 module: None,
@@ -411,7 +398,7 @@ impl CallerRegistry {
         self.coverage.dirty_observe_pairs.insert((caller, id));
         let counted_loss = self.coverage.counted_loss;
         let counted_clean_exit = self.coverage.counted_clean_exit;
-        let Some(edge) = self.edges.get_mut(&(caller, id)) else {
+        let Some(edge) = self.records.edge_mut(caller, id) else {
             self.push_gap(RegistryGap {
                 caller: Some(caller),
                 module: Some(id),
@@ -462,7 +449,7 @@ impl CallerRegistry {
         if self.retired.contains(caller) {
             return;
         }
-        let Some(id) = self.modules_by_key.get(module).copied() else {
+        let Some(id) = self.records.module_id(module) else {
             self.push_gap(RegistryGap {
                 caller: Some(caller),
                 module: None,
@@ -474,7 +461,7 @@ impl CallerRegistry {
             });
             return;
         };
-        if !self.edges.contains_key(&(caller, id)) {
+        if !self.records.edge(caller, id).is_some() {
             self.push_gap(RegistryGap {
                 caller: Some(caller),
                 module: Some(id),
@@ -487,18 +474,18 @@ impl CallerRegistry {
             return;
         }
         let needs_materialize = self
-            .edges
-            .get(&(caller, id))
+            .records
+            .edge(caller, id)
             .is_some_and(|edge| edge.semantics.is_none());
         if needs_materialize {
             if self.semantic_budget.semantic_occupied + self.instance_semantic_occupied()
-                >= self.limits.max_semantic_states
+                >= self.records.limits().max_semantic_states
             {
                 self.semantic_budget.semantic_refused =
                     self.semantic_budget.semantic_refused.saturating_add(1);
                 let refusal = BudgetRefusal {
                     resource: "semantic_state",
-                    limit: self.limits.max_semantic_states,
+                    limit: self.records.limits().max_semantic_states,
                     requested: self.semantic_budget.semantic_occupied
                         + self.instance_semantic_occupied()
                         + 1,
@@ -524,16 +511,16 @@ impl CallerRegistry {
                     return;
                 }
             };
-            self.edges
-                .get_mut(&(caller, id))
+            self.records
+                .edge_mut(caller, id)
                 .expect("edge resolved above")
                 .semantics = Some(reducer);
             self.semantic_budget.semantic_occupied =
                 self.semantic_budget.semantic_occupied.saturating_add(1);
         }
         let edge = self
-            .edges
-            .get_mut(&(caller, id))
+            .records
+            .edge_mut(caller, id)
             .expect("edge resolved above");
         // Same-file double-load (F7b): the call happened, but no one
         // instance can own it — it establishes no claim.
@@ -601,15 +588,8 @@ impl CallerRegistry {
         // range borrow ends so the counts stay exact.
         let mut ended = Vec::new();
         #[cfg(test)]
-        self.note_registry_visits(
-            self.edges
-                .range((caller, ModuleId(0))..=(caller, ModuleId(u32::MAX)))
-                .count(),
-        );
-        for (_, edge) in self
-            .edges
-            .range_mut((caller, ModuleId(0))..=(caller, ModuleId(u32::MAX)))
-        {
+        self.note_registry_visits(self.records.edges_of(caller).count());
+        for edge in self.records.edges_of_mut(caller) {
             if !matches!(edge.mapping, MappingState::Mapped | MappingState::Uncertain) {
                 continue;
             }
@@ -692,7 +672,7 @@ impl CallerRegistry {
     #[cfg(test)]
     pub(crate) fn module_mapping_counts_match_rebuild_for_test(&self) -> bool {
         let mut rebuilt: HashMap<ModuleId, (u32, u32)> = HashMap::new();
-        for edge in self.edges.values() {
+        for edge in self.records.edges() {
             match edge.mapping {
                 MappingState::Mapped => {
                     rebuilt.entry(edge.module).or_insert((0, 0)).0 += 1;
@@ -719,7 +699,7 @@ impl CallerRegistry {
             .copied()
             .unwrap_or((0, 0));
         let (any_mapped, any_uncertain) = (mapped > 0, uncertain > 0);
-        let Some(record) = self.modules.get_mut(&module) else {
+        let Some(record) = self.records.module_mut(module) else {
             return;
         };
         record.lifecycle = if any_mapped {
@@ -741,7 +721,7 @@ impl CallerRegistry {
     ) {
         let _ = at_ns;
         let transition = {
-            let Some(edge) = self.edges.get_mut(&(caller, module)) else {
+            let Some(edge) = self.records.edge_mut(caller, module) else {
                 return;
             };
             if edge.mapping != MappingState::Mapped && edge.mapping != MappingState::Uncertain {
@@ -783,7 +763,7 @@ impl CallerRegistry {
             .module_mapping_counts
             .get(&module)
             .is_some_and(|(mapped, uncertain)| *mapped > 0 || *uncertain > 0);
-        if !still_possible && let Some(record) = self.modules.get_mut(&module) {
+        if !still_possible && let Some(record) = self.records.module_mut(module) {
             record.unloaded_observed = true;
         }
         self.recompute_module(module);

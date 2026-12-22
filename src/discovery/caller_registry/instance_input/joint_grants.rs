@@ -28,7 +28,7 @@ impl CallerRegistry {
             || current.image() != binding.image()
             || !std::sync::Arc::ptr_eq(current.original_pin(), &binding.pin())
             || !binding.scope_current()
-            || !self.callers.contains(&binding.caller())
+            || !self.records.holds_caller(binding.caller())
             || self.retired.contains(binding.caller())
         {
             return None;
@@ -43,7 +43,7 @@ impl CallerRegistry {
         #[cfg(test)]
         self.note_registry_visits(self.edges_of(binding.caller()).count());
         for edge in self.edges_of(binding.caller()) {
-            let module = self.modules.get(&edge.module)?;
+            let module = self.records.module(edge.module)?;
             if edge.mapping != MappingState::Mapped || !names_object(&module.key) {
                 continue;
             }
@@ -89,8 +89,8 @@ impl CallerRegistry {
                 Mutation::NoteModuleAbsent { absent, .. }
                     if absent.caller() == binding.caller()
                         && self
-                            .modules
-                            .get(&absent.module())
+                            .records
+                            .module(absent.module())
                             .is_none_or(|module| names_object(&module.key)) =>
                 {
                     return None;

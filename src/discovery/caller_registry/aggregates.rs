@@ -28,6 +28,36 @@ pub(crate) struct SettlementLatencyHist {
     max_ms: u64,
 }
 
+owned_state! {
+    /// Diagnostic delay from a call's entry to its application; nothing is
+    /// allocated or timed until it is switched on.
+    #[derive(Default)]
+    pub(crate) struct SettlementLatency {
+        measured: Option<Box<SettlementLatencyHist>>,
+    }
+}
+
+impl SettlementLatency {
+    /// Switching off drops the samples.
+    pub(super) fn measure(&mut self, on: bool) {
+        if !on {
+            self.measured = None;
+        } else if self.measured.is_none() {
+            self.measured = Some(Box::new(SettlementLatencyHist::new()));
+        }
+    }
+
+    pub(super) fn call_applied(&mut self, entry_ns: u64, now_ns: impl FnOnce() -> u64) {
+        if let Some(hist) = self.measured.as_mut() {
+            hist.record(entry_ns, now_ns());
+        }
+    }
+
+    pub(super) fn summary(&self) -> Option<SettlementLatencySummary> {
+        self.measured.as_deref().map(SettlementLatencyHist::summary)
+    }
+}
+
 /// Cumulative settlement-latency summary for the stop line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct SettlementLatencySummary {

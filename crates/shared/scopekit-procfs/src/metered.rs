@@ -657,9 +657,9 @@ pub fn pid_absent(pid: u32, admit: &mut dyn FnMut() -> bool) -> Option<Native<bo
 /// record (open with its close, reads to end of file), then the field.
 /// A failed read proves nothing; `None` is a refused admission.
 pub fn metered_start_time(pid: u32, admit: &mut dyn FnMut() -> bool) -> Option<Native<u64>> {
-    const MAX_STAT_BYTES: usize = 4096;
+    let path = format!("/proc/{pid}/stat");
     Some(
-        read_record(&format!("/proc/{pid}/stat"), MAX_STAT_BYTES, admit)?.and_then(|record| {
+        read_record(&path, crate::stat::STAT_LIMIT as usize, admit)?.and_then(|record| {
             crate::stat::start_time_from_stat(&String::from_utf8_lossy(&record))
                 .map_err(Unproven::new)
         }),

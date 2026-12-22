@@ -16,7 +16,7 @@ fn metered_start_time_reads_past_a_newline_in_the_task_name() {
             "the task name holds a newline"
         );
         let expected = crate::process::process_start_time(tid).unwrap();
-        let metered = crate::process::metered_start_time(tid, &mut || true)
+        let metered = scopekit_procfs::metered::metered_start_time(tid, &mut || true)
             .expect("an unmetered read is never refused")
             .ok();
         (expected, metered)
@@ -469,7 +469,6 @@ fn resume_io_sites_admit_every_syscall() {
             "process.rs",
             &[
                 "metered_generation",
-                "metered_start_time",
                 "metered_pid_generation",
                 "metered_closing_proof",
                 "cold_closing_proof",

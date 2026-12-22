@@ -18,26 +18,6 @@ pub(crate) enum GenerationProof {
     Unknown,
 }
 
-/// A process start time read through the metered row reader: one
-/// `/proc/<pid>/stat` open (with its close) and one read for the
-/// single-row file. `None` is a refused admission; a missing process
-/// reads `NotFound`.
-pub(crate) fn metered_start_time(
-    pid: u32,
-    admit: &mut dyn FnMut() -> bool,
-) -> Option<metered::Native<u64>> {
-    // The whole record, parsed past the task name's closing parenthesis:
-    // a task name can hold a newline, so no row reader applies.
-    Some(
-        metered::read_record(&format!("/proc/{pid}/stat"), STAT_LIMIT as usize, admit)?.and_then(
-            |record| {
-                start_time_from_stat(&String::from_utf8_lossy(&record))
-                    .map_err(metered::Unproven::new)
-            },
-        ),
-    )
-}
-
 /// One metered generation verdict for `pid` against its retained start
 /// time: the whole `/proc/<pid>/stat` record (open with its close, reads
 /// to end of file: four units), then only on a failed read one pid probe
@@ -50,7 +30,7 @@ pub(crate) fn metered_pid_generation(
     retained: u64,
     admit: &mut dyn FnMut() -> bool,
 ) -> Option<GenerationProof> {
-    Some(match metered_start_time(pid, admit)? {
+    Some(match metered::metered_start_time(pid, admit)? {
         Ok(current) if current == retained => GenerationProof::Current,
         Ok(_) => GenerationProof::Changed,
         Err(_) => match metered::pid_absent(pid, admit)? {

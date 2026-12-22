@@ -141,7 +141,7 @@ fn metered_primitives_issue_one_native_call_per_admitted_unit() {
     run(
         "start time",
         4,
-        &mut |admit| matches!(crate::process::metered_start_time(pid, admit), Some(Ok(read)) if read == start),
+        &mut |admit| matches!(metered::metered_start_time(pid, admit), Some(Ok(read)) if read == start),
     );
     let exe = std::fs::read_link("/proc/self/exe").unwrap();
     run("exe link", 1, &mut |admit| {

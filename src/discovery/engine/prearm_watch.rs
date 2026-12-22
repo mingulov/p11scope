@@ -49,7 +49,7 @@ impl EnginePrearmState {
     pub(in crate::discovery::engine) fn create_watches(
         &mut self,
         modules: &[plan::ModuleSummary],
-        declared: &BTreeMap<PinnedObjectId, BTreeSet<AttachKey>>,
+        declared: &BTreeMap<PinnedObjectId, BTreeSet<crate::plan::AttachKey>>,
         pinned: &PinnedObjects,
     ) {
         self.prearm.create_watches(modules, declared, pinned);
@@ -59,7 +59,7 @@ impl EnginePrearmState {
     /// its attach instant stays a fact.
     pub(in crate::discovery::engine) fn note_ended_pid_deactivation(
         &mut self,
-        key: AttachKey,
+        key: crate::plan::AttachKey,
         stamp: u64,
     ) {
         self.prearm.note_ended_pid_deactivation(key, stamp);

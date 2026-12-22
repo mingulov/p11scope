@@ -52,6 +52,9 @@ fn gate_control() -> LoaderGateControl {
         retained: 6,
         retained_peak: 9,
         update_losses: 1,
+        corrupt: 3,
+        undecided: 4,
+        format: 2,
     }
 }
 
@@ -99,6 +102,8 @@ fn loader_transitions_link_present_control_and_refuse_absence() {
             retained_peak: 9,
             refusals: 2,
             update_losses: 1,
+            corrupt: 3,
+            undecided: 4,
         })
     );
 }
@@ -115,12 +120,14 @@ fn loader_transitions_absent_is_never_zero() {
 }
 
 #[test]
-fn loader_transitions_publish_exactly_five_u64_cells() {
+fn loader_transitions_publish_exactly_seven_u64_cells() {
     let expected = std::collections::BTreeSet::from([
         "arms",
+        "corrupt",
         "reclaims",
         "refusals",
         "retained_peak",
+        "undecided",
         "update_losses",
     ]);
     let default_json = serde_json::to_value(LoaderTransitions::default()).unwrap();
@@ -133,6 +140,8 @@ fn loader_transitions_publish_exactly_five_u64_cells() {
     assert_eq!(json["retained_peak"], 9);
     assert_eq!(json["refusals"], 2);
     assert_eq!(json["update_losses"], 1);
+    assert_eq!(json["corrupt"], 3);
+    assert_eq!(json["undecided"], 4);
     for key in expected {
         assert!(json[key].is_u64(), "{key} must be a u64, not a bool");
     }
@@ -145,6 +154,7 @@ fn loader_transitions_hide_private_gate_words() {
         cutover: 9001,
         retired: 7001,
         retained: 3001,
+        format: 2,
         ..gate_control()
     };
     let linked = LoaderTransitions::from_control(Some(control)).unwrap();
@@ -167,6 +177,50 @@ fn loader_transitions_refuse_malformed_control() {
             "limit={limit} is malformed and must refuse"
         );
     }
+    for format in [0, 1, 3, u64::MAX] {
+        let control = LoaderGateControl {
+            format,
+            ..gate_control()
+        };
+        assert_eq!(
+            LoaderTransitions::from_control(Some(control)),
+            None,
+            "format={format} is malformed and must refuse"
+        );
+    }
+}
+
+#[test]
+fn loader_transitions_links_published_initial_control() {
+    use p11scope_ebpf_common::{
+        LOADER_GATE_SLOTS, LoaderGateControl, loader_gate::LOADER_GATE_ROW_FORMAT,
+    };
+    // The loader-published image (limit 256, format 2, zero
+    // counters) links to zero totals; absence or a malformed
+    // cell refuses instead of publishing zeros.
+    let published = LoaderGateControl {
+        limit: u64::from(LOADER_GATE_SLOTS),
+        format: LOADER_GATE_ROW_FORMAT,
+        ..Default::default()
+    };
+    assert_eq!(
+        LoaderTransitions::from_control(Some(published)),
+        Some(LoaderTransitions::default())
+    );
+    assert_eq!(LoaderTransitions::from_control(None), None);
+    let mut wrong_limit = published;
+    wrong_limit.limit = 0;
+    assert_eq!(LoaderTransitions::from_control(Some(wrong_limit)), None);
+    let mut wrong_format = published;
+    wrong_format.format = 1;
+    assert_eq!(LoaderTransitions::from_control(Some(wrong_format)), None);
+    let mut counted = published;
+    counted.admitted = 3;
+    counted.refusals = 1;
+    let linked = LoaderTransitions::from_control(Some(counted)).expect("counted cell links");
+    assert_eq!(linked.arms, 3);
+    assert_eq!(linked.refusals, 1);
+    assert_eq!(linked.reclaims, 0);
 }
 
 #[test]
@@ -357,6 +411,13 @@ fn production_flavors_compile_gate_unit_with_define() {
             .count(),
         1,
         "the control map must survive the native link"
+    );
+    assert_eq!(
+        source
+            .matches("link-arg=--export=LOADER_GATE_ACK\"")
+            .count(),
+        1,
+        "the acknowledgement map must survive the native link"
     );
     for unit in ["loader_gate.c", "loader_gate.h"] {
         assert!(

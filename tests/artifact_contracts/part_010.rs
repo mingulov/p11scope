@@ -725,6 +725,37 @@ fn artifact_expected_marker_enabled() -> bool {
     }
 }
 
+/// Frozen-variant selection for gate-1 Detailed objects: the positive
+/// variant plus the two negative controls (the gate-0 counterpart that
+/// differs by the six gate maps, and the other gate geometry that
+/// differs by capacity). `None` means no frozen inventory compares the
+/// shape, which fails the test loudly instead of skipping it: gate-1
+/// diagnostic builds have no frozen variant.
+fn gate_frozen_variant(
+    wide: bool,
+    unsafe_build: bool,
+) -> Option<(&'static str, &'static str, &'static str)> {
+    match (wide, unsafe_build) {
+        (false, false) => Some(("default-gate", "default", "wide-gate")),
+        (true, false) => Some(("wide-gate", "wide", "default-gate")),
+        (_, true) => None,
+    }
+}
+
+#[test]
+fn gate_frozen_variant_covers_safe_shapes_only() {
+    assert_eq!(
+        gate_frozen_variant(false, false),
+        Some(("default-gate", "default", "wide-gate"))
+    );
+    assert_eq!(
+        gate_frozen_variant(true, false),
+        Some(("wide-gate", "wide", "default-gate"))
+    );
+    assert_eq!(gate_frozen_variant(false, true), None);
+    assert_eq!(gate_frozen_variant(true, true), None);
+}
+
 /// The frozen inventory in `scripts/check-bpf-map-defs.py` is what the G3
 /// privacy lane, the induced-gaps lane, and the Lane 14 receipt compare a built
 /// object against, so it must match the object this crate embeds — `--self-test`
@@ -760,22 +791,34 @@ fn frozen_policy_inventory_matches_embedded_object() {
     // The loader-gate selection is read from the embedded object
     // itself (the bank-B map is present only in gate builds), never
     // from ambient build environment.
-    let gate = aya_obj::Object::parse(p11scope::EBPF_OBJECT)
-        .expect("parse embedded object for gate selection")
-        .maps
-        .contains_key("TASK_COOKIE_B");
-    if marker && unsafe_build {
+    let parsed = aya_obj::Object::parse(p11scope::EBPF_OBJECT)
+        .expect("parse embedded object for gate selection");
+    let gate = parsed.maps.contains_key("TASK_COOKIE_B");
+    if !gate {
+        // Gate-0 objects carry no global-data maps; the checker admits
+        // the bank zero key only because gate objects need it.
+        let data_maps: Vec<&str> = parsed
+            .maps
+            .keys()
+            .map(String::as_str)
+            .filter(|name| {
+                name.starts_with(".rodata") || name.starts_with(".data") || name.starts_with(".bss")
+            })
+            .collect();
+        assert!(
+            data_maps.is_empty(),
+            "gate-0 object carries global-data maps: {data_maps:?}"
+        );
+    }
+    if marker && unsafe_build && !gate {
         eprintln!(
             "explicit-marker test shape on a journalless unsafe build; no frozen variant covers it"
         );
         return;
     }
-    if gate && (wide || unsafe_build) {
-        eprintln!("gate test shape on a wide/diagnostic build; no frozen variant covers it");
-        return;
-    }
     let (variant, other_metadata, other_capacity) = if gate {
-        ("default-gate", "default", "diagnostic")
+        gate_frozen_variant(wide, unsafe_build)
+            .unwrap_or_else(|| panic!("gate-1 diagnostic build has no frozen inventory variant"))
     } else {
         match (wide, unsafe_build) {
             (false, false) if marker => ("default", "diagnostic", "wide-default"),
@@ -796,8 +839,9 @@ fn frozen_policy_inventory_matches_embedded_object() {
     // builds; journalless builds omit them, and the unsafe
     // decoder maps add two more maps with five extra programs.
     // The 7.3+ exec-release and 6/7-argument copy_vma variants add one
-    // program each; one of each pair loads. The loader gate adds five
-    // maps (bank B, select word, gate rows/control) with no new program.
+    // program each; one of each pair loads. The loader gate adds six
+    // maps (bank B, select word, gate rows/control/ack) with no new
+    // program; the bank zero key rides .rodata, outside the map count.
     // The ring cross-check adds the PRODUCED submitted-counter map to
     // every object, so every count below is one above its pre-ringcheck
     // value; the gate count also repairs its birth off-by-one (the
@@ -809,7 +853,7 @@ fn frozen_policy_inventory_matches_embedded_object() {
     // two above its pre-nesting value. The internal-counts map adds
     // INTERNAL on top, one more above the nesting value.
     let (maps, programs) = if gate {
-        (54, 22)
+        (55, 22)
     } else if unsafe_build {
         (49, 27)
     } else if wide {

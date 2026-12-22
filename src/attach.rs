@@ -29,7 +29,7 @@ use p11scope_ebpf_common::{
     MAX_DESCRIPTORS, PAIR_CALLS_SECOND_SLOT, PRODUCED_DISCOVERY, PRODUCED_EVENTS, PauseKey,
     ROOT_AFFILIATION_POSITIVE, RootAffiliationControl, SlotSemantics,
     TAIL_CALLS_INTERFACE_WORKER_SLOT, TAIL_CALLS_TEMPLATE_SECOND_SLOT, THREAD_OWNER_LIMIT,
-    ThreadOwnerControl, attach_cookie,
+    ThreadOwnerControl, attach_cookie, loader_gate::LOADER_GATE_ROW_FORMAT,
 };
 use scopekit_elf::ElfAbi;
 use scopekit_uprobe_multi::{

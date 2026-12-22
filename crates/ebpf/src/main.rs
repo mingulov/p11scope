@@ -491,21 +491,31 @@ static PAUSE_PIDS: HashMap<PauseKey, u64> = HashMap::with_max_entries(1, 0);
 #[map]
 static STOP_GATE: Array<u64> = Array::with_max_entries(1, BPF_F_MMAPABLE);
 
-/// T-L2c loader gate storage (activation builds only): one row per
+/// T-L2c loader gate storage (gate-1 builds): one single-word row per
 /// loader slot plus the single control cell the L4b producer counts
 /// in. Native `loader_gate.c` externs these symbols; host harnesses
-/// define stub bytes until activation wires the real maps.
+/// define stub bytes instead of the real maps.
 #[allow(unexpected_cfgs)]
 #[cfg(all(p11scope_loader_gate, not(feature = "inventory-only")))]
 #[map]
 static LOADER_GATE: Array<LoaderGateRow> = Array::with_max_entries(LOADER_GATE_SLOTS, 0);
 
 /// The gate control cell. BPF alone mutates while linked; userspace
-/// publishes the limit before links and reads the counters after.
+/// publishes the limit and the row format before links and reads the
+/// counters after.
 #[allow(unexpected_cfgs)]
 #[cfg(all(p11scope_loader_gate, not(feature = "inventory-only")))]
 #[map]
 static LOADER_GATE_CTL: Array<LoaderGateControl> = Array::with_max_entries(1, 0);
+
+/// The userspace acknowledgement map: `ACK[slot]` holds the acknowledged
+/// generation. Userspace alone writes (through the mapping, like
+/// `STOP_GATE`); BPF only reads for exact equality and never clears.
+/// The map stays unfrozen and Detailed-only.
+#[allow(unexpected_cfgs)]
+#[cfg(all(p11scope_loader_gate, not(feature = "inventory-only")))]
+#[map]
+static LOADER_GATE_ACK: Array<u64> = Array::with_max_entries(LOADER_GATE_SLOTS, BPF_F_MMAPABLE);
 
 // Stop gate, counter cells, target reads and the scope decision.
 include!("main/part_001.rs");

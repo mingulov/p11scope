@@ -146,6 +146,10 @@ const NATIVE_ROLES: &[(&str, &str)] = &[
     ("image_bank.c", "HOST"),
     ("image_bank_harness.c", "HOST"),
     ("loader_gate_harness.c", "HOST"),
+    ("loader_gate_harness_held.c", "HOST"),
+    ("loader_gate_harness_scenarios.c", "HOST"),
+    ("loader_gate_harness_schedule.c", "HOST"),
+    ("loader_gate_harness_stress.c", "HOST"),
     ("vma_identity_harness.c", "HOST"),
 ];
 

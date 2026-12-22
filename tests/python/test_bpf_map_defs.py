@@ -1025,7 +1025,7 @@ class JournalMarkerInventoryTests(unittest.TestCase):
                 self.detailed_symbols(missing={"JOURNAL_MARKER_CTL"}))
 
     def test_gate_variant_accepts_gate_maps_with_markers(self):
-        # The loader-gate object carries the five gate maps with the
+        # The loader-gate object carries the six gate maps with the
         # default programs and symbols; like default it requires the
         # birth marker symbols, and the default maps alone are not a
         # gate object.
@@ -1047,6 +1047,88 @@ class JournalMarkerInventoryTests(unittest.TestCase):
                                     "lacks required birth marker symbols"):
             checker.validate_inventory(
                 "default-gate", checker.GATE_MAPS, checker.SAFE_PROGRAMS,
+                self.detailed_symbols(missing=full))
+
+    def test_gate_maps_pin_v2_rows_independently(self):
+        # Independent literals for the six gate rows: the freeze must
+        # carry the single-word v2 shapes, not the v1 (32, 72) pair,
+        # and the mmapable acknowledgement map. Both gate freezes
+        # share these rows; the counts prove the delta is disjoint
+        # from both bases.
+        rows = {
+            "TASK_COOKIE_B": {"type": 29, "key_size": 4, "value_size": 8,
+                              "max_entries": 0, "flags": 1, "id": 0, "pinning": 0},
+            "COOKIE_CTL_B": {"type": 2, "key_size": 4, "value_size": 40,
+                             "max_entries": 1, "flags": 0, "id": 0, "pinning": 0},
+            "IMAGE_BANK_SELECT": {"type": 2, "key_size": 4, "value_size": 96,
+                                  "max_entries": 1, "flags": 0, "id": 0, "pinning": 0},
+            "LOADER_GATE": {"type": 2, "key_size": 4, "value_size": 8,
+                            "max_entries": 256, "flags": 0, "id": 0, "pinning": 0},
+            "LOADER_GATE_CTL": {"type": 2, "key_size": 4, "value_size": 96,
+                                "max_entries": 1, "flags": 0, "id": 0, "pinning": 0},
+            "LOADER_GATE_ACK": {"type": 2, "key_size": 4, "value_size": 8,
+                                "max_entries": 256, "flags": 1024, "id": 0, "pinning": 0},
+        }
+        for name, want in rows.items():
+            self.assertEqual(checker.GATE_MAPS[name], want, name)
+            self.assertEqual(checker.WIDE_GATE_MAPS[name], want, name)
+        self.assertEqual(len(checker.GATE_MAPS), 55)
+        self.assertEqual(len(checker.WIDE_GATE_MAPS), 55)
+        self.assertEqual(len(checker.SAFE_MAPS), 49)
+        self.assertEqual(len(checker.WIDE_MARKER_MAPS), 49)
+
+    def test_gate_variant_refuses_row_mutations(self):
+        # Each v2 row mutation must refuse with its own field: a
+        # missing acknowledgement map, unmmapable flags, the v1
+        # control size, and the v1 row size.
+        base = {name: dict(value) for name, value in checker.GATE_MAPS.items()}
+        maps = {name: value for name, value in base.items()
+                if name != "LOADER_GATE_ACK"}
+        reason = self.refused(checker.validate_inventory, "default-gate",
+                              maps, checker.SAFE_PROGRAMS,
+                              self.detailed_symbols())
+        self.assertIn("map removed: LOADER_GATE_ACK", reason)
+        for name, field, mutated, want in (
+            ("LOADER_GATE_ACK", "flags", 0, "frozen=1024"),
+            ("LOADER_GATE_CTL", "value_size", 72, "frozen=96"),
+            ("LOADER_GATE", "value_size", 32, "frozen=8"),
+        ):
+            with self.subTest(maps=name, field=field):
+                maps = {key: dict(value) for key, value in base.items()}
+                maps[name][field] = mutated
+                reason = self.refused(
+                    checker.validate_inventory, "default-gate",
+                    maps, checker.SAFE_PROGRAMS, self.detailed_symbols())
+                self.assertIn(f"{name}.{field}: object={mutated} {want}", reason)
+
+    def test_wide_gate_variant_accepts_gate_maps_with_markers(self):
+        # The wide loader-gate object (the default CI gate-1 shape)
+        # carries the six gate rows over the wide marker maps with the
+        # default programs and symbols, and requires the birth marker
+        # symbols like the other marker knees.
+        self.quiet(checker.validate_inventory, "wide-gate",
+                   checker.WIDE_GATE_MAPS, checker.SAFE_PROGRAMS,
+                   self.detailed_symbols())
+        self.assertEqual(
+            checker.WIDE_GATE_MAPS["STATS"]["max_entries"], 2112,
+            "wide-gate rides the wide geometry")
+        maps = {name: value for name, value in checker.WIDE_GATE_MAPS.items()
+                if name != "LOADER_GATE_ACK"}
+        reason = self.refused(checker.validate_inventory, "wide-gate",
+                              maps, checker.SAFE_PROGRAMS,
+                              self.detailed_symbols())
+        self.assertIn("map removed: LOADER_GATE_ACK", reason)
+        maps = {name: dict(value) for name, value in checker.WIDE_GATE_MAPS.items()}
+        maps["LOADER_GATE_CTL"]["value_size"] = 72
+        reason = self.refused(checker.validate_inventory, "wide-gate",
+                              maps, checker.SAFE_PROGRAMS,
+                              self.detailed_symbols())
+        self.assertIn("LOADER_GATE_CTL.value_size: object=72 frozen=96", reason)
+        full = set(checker.REQUIRED_GLOBAL_MARKER_HELPERS) | {"JOURNAL_MARKER_CTL"}
+        with self.assertRaisesRegex(RuntimeError,
+                                    "lacks required birth marker symbols"):
+            checker.validate_inventory(
+                "wide-gate", checker.WIDE_GATE_MAPS, checker.SAFE_PROGRAMS,
                 self.detailed_symbols(missing=full))
 
     def test_release_detailed_stale_marker_inventory_refused(self):

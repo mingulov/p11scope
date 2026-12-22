@@ -128,6 +128,7 @@ fn loader_gate_harness_admit_lookup_healthy() {
             "ASSERT lookup_token_resolves_slot5",
             "ASSERT row5_armed",
             "ASSERT admitted_counted_once",
+            "ASSERT no_diag_cells",
         ],
     );
 }
@@ -200,14 +201,14 @@ fn loader_gate_harness_old_delta1_gen3_resolves() {
     );
 }
 
-/// Every START-removal reason retires with its owned disposition; no
+/// Every START-removal reason retires with its owned end report; no
 /// identity recycles before acknowledgement.
 #[test]
 fn loader_gate_harness_retire_no_recycle() {
     drive_gate(
         "retire-no-recycle",
         &[
-            "ASSERT disposition_owned",
+            "ASSERT row_retired_owned",
             "ASSERT retired_lookup_refuses",
             "ASSERT same_gen_no_recycle",
             "ASSERT next_gen_no_recycle",
@@ -228,6 +229,7 @@ fn loader_gate_harness_reason_map() {
             "ASSERT reason99_maps_none",
             "ASSERT unknown_reason_refuses",
             "ASSERT row_stays_armed",
+            "ASSERT end_owned",
         ],
     );
 }
@@ -261,15 +263,24 @@ fn loader_gate_harness_cutover_latch() {
     );
 }
 
-/// Malformed control fails closed without touching rows.
+/// Malformed control fails closed without touching rows: a zero
+/// limit, a wrong row format, a missing control map and a missing
+/// acknowledgement map all refuse, and restoring the maps recovers.
 #[test]
 fn loader_gate_harness_bad_control() {
     drive_gate(
         "bad-control",
         &[
             "ASSERT bad_limit_admit_refuses",
-            "ASSERT missing_ctl_refuses",
             "ASSERT row_untouched",
+            "ASSERT bad_format_admit_refuses",
+            "ASSERT bad_format_hit_refuses",
+            "ASSERT bad_format_latch_refuses",
+            "ASSERT missing_ctl_refuses",
+            "ASSERT missing_ack_hit_refuses",
+            "ASSERT missing_ack_ack_refuses",
+            "ASSERT missing_ack_both_counted",
+            "ASSERT ack_restored_recovers",
         ],
     );
 }
@@ -341,23 +352,33 @@ fn loader_gate_harness_l4b_counters() {
     );
 }
 
-/// Every counting cell saturates at U64_MAX and never wraps; the
-/// retained gauge floors at zero on a caller-fault retire.
+/// Every counting cell saturates at the ceiling (2^32 below the u64
+/// maximum) and never wraps; the verdict never depends on the count.
+/// The retained gauge drains exactly through acknowledge cycles.
 #[test]
 fn loader_gate_harness_counter_saturation() {
     drive_gate(
         "counter-saturation",
         &[
+            "ASSERT ceiling_pinned",
+            "ASSERT admitted_saturates",
             "ASSERT admitted_never_wraps",
-            "ASSERT refusals_never_wrap",
-            "ASSERT reclaims_never_wrap",
-            "ASSERT retained_floor_holds",
+            "ASSERT refusals_saturate",
+            "ASSERT retired_saturates",
+            "ASSERT reclaims_saturate",
+            "ASSERT retained_drains_exact",
+            "ASSERT corrupt_saturates",
+            "ASSERT corrupt_never_wraps",
+            "ASSERT corrupt_row_untouched",
         ],
     );
 }
 
-/// A retired row refuses until the native acknowledgement consumes the
-/// T-L3 flag; exactly one successor generation admits after.
+/// A retired row refuses until the userspace acknowledgement lands for
+/// its generation; exactly one successor generation admits after.
+/// Ack-pending answers the third -2 (never counted) at any cutover
+/// state, while wrong-state, wrong-generation and corrupt rows refuse
+/// counted.
 #[test]
 fn loader_gate_harness_native_ack() {
     drive_gate(
@@ -365,11 +386,17 @@ fn loader_gate_harness_native_ack() {
         &[
             "ASSERT retired_refuses_until_ack",
             "ASSERT ack_pending_uncounted_post_cutover",
-            "ASSERT ack_empties_exact_row",
+            "ASSERT ack_reclaims_exact_row",
+            "ASSERT row_burned",
             "ASSERT successor_admits_once",
-            "ASSERT row_gen_value",
-            "ASSERT latch_reads_latched",
+            "ASSERT successor_resolves",
+            "ASSERT empty_slot_counted",
+            "ASSERT armed_ack_refuses_counted",
+            "ASSERT gen_mismatch_refuses",
+            "ASSERT corrupt_word_refuses",
+            "ASSERT corrupt_counted",
             "ASSERT ack_refusals_counted",
+            "ASSERT bad_format_ack_refuses",
         ],
     );
 }
@@ -421,17 +448,26 @@ fn loader_gate_harness_hit_transaction() {
     );
 }
 
-/// Stale floor: retired generations never resurrect, successors admit
-/// over the floor, the u32 wrap admits generation 1 over a max floor.
+/// Stale floor: a retired generation never resurrects on its burned
+/// row, and the successor admits over the floor. Mixed-shape words
+/// are corruption, never verdicts.
 #[test]
 fn loader_gate_harness_hit_stale_floor() {
     drive_gate(
         "hit-stale-floor",
         &[
+            "ASSERT floor_burned",
             "ASSERT stale_refused_after_reclaim",
+            "ASSERT stale_row_stays_burned",
             "ASSERT successor_admits_over_floor",
-            "ASSERT wrap_gen1_admits",
-            "ASSERT wrap_old_refuses",
+            "ASSERT floor_one_refusal",
+            "ASSERT gen0_live_refuses",
+            "ASSERT gen0_live_counted_corrupt",
+            "ASSERT gen0_live_untouched",
+            "ASSERT gen5_virgin_refuses",
+            "ASSERT gen5_virgin_counted_corrupt",
+            "ASSERT gen5_virgin_untouched",
+            "ASSERT mixed_shapes_both_counted",
         ],
     );
 }
@@ -445,6 +481,9 @@ fn loader_gate_harness_hit_concurrent_same_token() {
             "ASSERT same_token_all_resolve",
             "ASSERT same_token_admitted_once",
             "ASSERT same_token_no_refusals",
+            "ASSERT same_token_gauge_once",
+            "ASSERT same_token_no_loss",
+            "ASSERT same_token_no_diag",
         ],
     );
 }
@@ -460,6 +499,9 @@ fn loader_gate_harness_hit_successor_race() {
             "ASSERT successor_admitted_once",
             "ASSERT successor_reclaim_once",
             "ASSERT successor_no_refusals",
+            "ASSERT successor_gauge_one",
+            "ASSERT successor_no_loss",
+            "ASSERT successor_no_diag",
         ],
     );
 }
@@ -471,37 +513,54 @@ fn loader_gate_harness_admission_reclaim_interleave() {
     drive_gate(
         "admission-reclaim-interleave",
         &[
+            "ASSERT ordered_admit_first_resolves",
+            "ASSERT ordered_ack_second_empties",
             "ASSERT ordered_admit_then_ack_peak_two",
+            "ASSERT ordered_forward_counts_exact",
+            "ASSERT ordered_ack_first_empties",
+            "ASSERT ordered_admit_second_resolves",
             "ASSERT ordered_ack_then_admit_peak_one",
         ],
     );
 }
 
 /// Sixteen threads drive 64 slots through admit/retire/ack: every
-/// count settles exactly with no update loss.
+/// count settles exactly; the peak is bounded and a short peak is
+/// always reported through update_losses.
 #[test]
 fn loader_gate_harness_gauge_contention() {
     drive_gate(
         "gauge-contention",
         &[
             "ASSERT contended_admit_all_resolve",
-            "ASSERT contended_peak_exact",
-            "ASSERT retired_stays_charged",
+            "ASSERT contended_admitted_exact",
+            "ASSERT contended_retained_exact",
+            "ASSERT contended_peak_bounded",
+            "ASSERT contended_losses_bounded",
+            "ASSERT contended_peak_or_reported",
+            "ASSERT peak_survives_retire",
             "ASSERT contended_reclaim_exact",
+            "ASSERT contended_retained_drains",
+            "ASSERT contended_peak_frozen",
+            "ASSERT contended_no_diag",
         ],
     );
 }
 
 /// Saturation under contention: operations take their verdicts while
-/// both cells stop exactly at the maximum.
+/// both cells stop within the in-flight bound of the ceiling.
 #[test]
 fn loader_gate_harness_saturation_contention() {
     drive_gate(
         "saturation-contention",
         &[
             "ASSERT saturated_admit_succeeds",
-            "ASSERT admitted_exact_max",
-            "ASSERT refusals_exact_max",
+            "ASSERT admitted_saturates_bounded",
+            "ASSERT saturated_refuse_verdicts",
+            "ASSERT refusals_saturate_bounded",
+            "ASSERT saturation_peak_bounded",
+            "ASSERT saturation_losses_bounded",
+            "ASSERT saturation_peak_or_reported",
         ],
     );
 }
@@ -516,13 +575,17 @@ fn loader_gate_harness_delayed_ack_retained() {
             "ASSERT retired_nine_charged",
             "ASSERT peak_nine_despite_zero_armed",
             "ASSERT reuse_pending_uncounted",
+            "ASSERT delayed_no_refusals",
+            "ASSERT delayed_ack_drains",
             "ASSERT delayed_retained_drains",
+            "ASSERT delayed_reclaims_nine",
+            "ASSERT delayed_peak_never_falls",
         ],
     );
 }
 
-/// Quarantine: retired-never-armed rows stay charged beside live rows;
-/// fresh traffic resolves while quarantined reuse waits.
+/// Quarantine: retired-never-acknowledged rows stay charged beside
+/// live rows; fresh traffic resolves while quarantined reuse waits.
 #[test]
 fn loader_gate_harness_quarantine_retained() {
     drive_gate(
@@ -530,272 +593,233 @@ fn loader_gate_harness_quarantine_retained() {
         &[
             "ASSERT quarantine_nine_charged",
             "ASSERT eighteen_retained_nine_armed",
+            "ASSERT nine_armed_out_of_range",
             "ASSERT quarantine_pending_forever",
             "ASSERT fresh_unaffected",
+            "ASSERT quarantine_no_refusals",
         ],
     );
 }
 
-/// Forced CAS exhaustion: settled updates land through the fallback
-/// and every unsettled update reports through update_losses.
+/// The hook binary replays every sequential scenario: identical PASS
+/// verdicts plus the monotonic-word check on every attempted
+/// transition (any I2 violation fails the scenario from inside).
 #[test]
-fn loader_gate_harness_cas_exhaustion_counts() {
+fn loader_gate_hook_binary_replays_sequential_scenarios() {
+    let (work, binary) = compile_harness("loader_gate_harness.c", "gate-hook", "sequential");
+    for scenario in [
+        "admit-lookup-healthy",
+        "refuse-twins",
+        "old-format-after-cutover",
+        "old-format-twin-requires-quiescence",
+        "old-absent-gen2-resolves",
+        "old-delta1-gen3-resolves",
+        "retire-no-recycle",
+        "reason-map",
+        "admit-without-producer-keeps-debt",
+        "cutover-latch",
+        "bad-control",
+        "l4b-counters",
+        "counter-saturation",
+        "native-ack",
+        "hit-transaction",
+        "hit-stale-floor",
+        "hit-concurrent-same-token",
+        "hit-successor-race",
+        "admission-reclaim-interleave",
+        "gauge-contention",
+        "saturation-contention",
+        "delayed-ack-retained",
+        "quarantine-retained",
+    ] {
+        run_scenario(&binary, scenario, &[]);
+    }
+    let _ = std::fs::remove_dir_all(&work);
+}
+
+/// A hit for g in flight across g's acknowledgement, reclaim and a
+/// full successor generation refuses counted on the burned row.
+#[test]
+fn loader_gate_harness_claim_stale_across_cycle() {
     drive_gate_hook(
-        "cas-exhaustion-counts",
+        "claim-stale-across-cycle",
         &[
-            "ASSERT fallback_settles_count",
-            "ASSERT skip_reports_loss",
-            "ASSERT peak_loss_reported",
-            "ASSERT drop_loss_reported",
+            "ASSERT hit_parked_before_cas",
+            "ASSERT cycle1_reclaims",
+            "ASSERT cycle2_reclaims",
+            "ASSERT row_burned_gen2",
+            "ASSERT stale_in_flight_refuses",
+            "ASSERT one_refusal_counted",
+            "ASSERT two_admitted_counted",
+            "ASSERT two_reclaimed_counted",
         ],
     );
 }
 
-/// Fallback interleave: a reclaim between the fallback add and the
-/// re-read understates the peak, and the fallback reports a loss.
+/// A hit parked before its first read while a full cycle burns the
+/// row re-reads the burned word and refuses counted.
 #[test]
-fn loader_gate_harness_retained_fallback_interleave() {
+fn loader_gate_harness_stale_read_across_cycle() {
     drive_gate_hook(
-        "retained-fallback-interleave",
+        "stale-read-across-cycle",
         &[
-            "ASSERT interleave_gauge_shows_drop",
-            "ASSERT interleave_peak_understates",
-            "ASSERT interleave_fallback_reports_loss",
-            "ASSERT interleave_no_further_loss",
+            "ASSERT setup_admits_gen1",
+            "ASSERT hit_parked_second_load",
+            "ASSERT row_burned_under_hit",
+            "ASSERT stale_reread_refuses",
+            "ASSERT one_refusal_counted",
         ],
     );
 }
 
-/// Bank-qualified identity: A holds its identity while B reissues
-/// the local ticket; identities stay distinct and stable.
+/// A successor hit reading a row whose retire is parked mid-CAS
+/// refuses foreign-live counted; the retire then lands owned.
 #[test]
-fn loader_ticket_harness_identity_distinct() {
-    drive_tickets(
-        "identity-distinct",
+fn loader_gate_harness_hit_admits_while_retire_in_flight() {
+    drive_gate_hook(
+        "hit-admits-while-retire-in-flight",
         &[
-            "ASSERT identity_a_legacy_cookie",
-            "ASSERT identity_b_disjoint",
-            "ASSERT identity_a_survives_cut",
-            "ASSERT identity_b_requery_stable",
-            "ASSERT identity_ticket_stays_local",
-            "ASSERT identity_watermark_monotonic",
+            "ASSERT retire_parked_before_cas",
+            "ASSERT successor_refuses_live_row",
+            "ASSERT foreign_refusal_counted",
+            "ASSERT retire_lands_after_release",
+            "ASSERT row_retired_owned",
         ],
     );
 }
 
-/// Full bank lifecycle: stale-cut refusal, exactly-once fold,
-/// re-prepare under a fresh incarnation, reissue without repeats.
+/// Reuse of a retired-but-unacknowledged row answers the third -2,
+/// never counted. The acknowledgement comparison is exact 64-bit.
 #[test]
-fn loader_ticket_harness_bank_fold_lifecycle() {
-    drive_tickets(
-        "bank-fold-lifecycle",
+fn loader_gate_harness_pre_ack_hit_sees_unacked_retired() {
+    drive_gate_hook(
+        "pre-ack-hit-sees-unacked-retired",
         &[
-            "ASSERT stale_cut_refuses_until_folded",
-            "ASSERT fold_claim_retires_once",
-            "ASSERT fold_never_repeats",
-            "ASSERT reprepare_cuts_back_fresh",
-            "ASSERT reissue_never_repeats_cookie",
-            "ASSERT watermark_monotonic_across_incarnations",
+            "ASSERT reuse_pending_unacked",
+            "ASSERT pending_never_counted",
+            "ASSERT nothing_reclaimed",
+            "ASSERT high_bits_still_pending",
+            "ASSERT standalone_high_bits_pending",
+            "ASSERT high_bits_never_counted",
+            "ASSERT exact_ack_fuses",
+            "ASSERT fused_counts_exact",
         ],
     );
 }
 
-/// Eight threads race the fold claim and the re-prepare: each
-/// applies once and reissued tickets stay distinct and disjoint.
+/// A standalone ack racing a parked T4 winner observes the fused word
+/// through K1 uncounted; the winner's counts settle on release.
 #[test]
-fn loader_ticket_harness_bank_reprepare_race() {
-    drive_tickets(
-        "bank-reprepare-race",
+fn loader_gate_harness_reuse_count_lag() {
+    drive_gate_hook(
+        "reuse-count-lag",
         &[
-            "ASSERT concurrent_fold_once",
-            "ASSERT concurrent_reprepare_once",
-            "ASSERT concurrent_reissue_disjoint",
+            "ASSERT winner_parked_before_counts",
+            "ASSERT fused_word_visible",
+            "ASSERT lagging_ack_sees_fused",
+            "ASSERT reclaim_lags_visible",
+            "ASSERT two_admitted_settled",
+            "ASSERT one_reclaim_settled",
+            "ASSERT gauge_untouched_by_fuse",
         ],
     );
 }
 
-/// Exec/return isolation at the seam: each bank's exec invalidates
-/// only its own rows, returns join only identical identities.
+/// A burned generation never re-admits even with the ACK map advanced
+/// past it. A second acknowledgement for it is an uncounted no-op.
+/// An own-generation retired row answers pending, never reuses.
 #[test]
-fn loader_ticket_harness_exec_return_isolation() {
-    drive_tickets(
-        "exec-return-isolation",
+fn loader_gate_harness_burned_generation_never_readmits() {
+    drive_gate_hook(
+        "burned-generation-never-readmits",
         &[
-            "ASSERT exec_invalidates_only_own_bank",
-            "ASSERT exec_isolation_symmetric",
-            "ASSERT return_mismatches_across_banks",
+            "ASSERT own_retired_pending",
+            "ASSERT pending_never_counted",
+            "ASSERT burned_refuses_past_ack",
+            "ASSERT floor_holds",
+            "ASSERT counts_stable",
+            "ASSERT second_ack_noop",
+            "ASSERT reclaim_counted_once",
+            "ASSERT refusals_stable",
         ],
     );
 }
 
-/// Forced CAS exhaustion: settled updates land through the fallback
-/// and every unsettled update reports through update_losses.
+/// A lookup during a parked T1 winner's count lag resolves; the
+/// admission and gauge settle on release. A reclaim drop landing
+/// before the matching add reads the gauge as -1 for that moment.
 #[test]
-fn loader_ticket_harness_identity_cas_exhaustion() {
-    drive_tickets_hook(
-        "identity-cas-exhaustion",
+fn loader_gate_harness_admit_count_lag() {
+    drive_gate_hook(
+        "admit-count-lag",
         &[
-            "ASSERT identity_fallback_settles",
-            "ASSERT identity_skip_reports",
-            "ASSERT identity_bank_refusal_settles",
-            "ASSERT identity_folded_saturates",
-            "ASSERT identity_watermark_saturates",
+            "ASSERT winner_parked_before_counts",
+            "ASSERT armed_word_visible",
+            "ASSERT lookup_resolves_during_lag",
+            "ASSERT admission_lags_visible",
+            "ASSERT gauge_lags_visible",
+            "ASSERT one_admitted_settled",
+            "ASSERT gauge_settled",
+            "ASSERT phase2_winner_parked",
+            "ASSERT phase2_reclaim",
+            "ASSERT phase2_gauge_minus_one",
+            "ASSERT phase2_two_admitted",
+            "ASSERT phase2_two_reclaimed",
+            "ASSERT phase2_gauge_settled_zero",
         ],
     );
 }
 
-/// Incarnation guard: the top incarnation still issues a qualified
-/// identity; one past the 48-bit range refuses without wrapping.
+/// A retire landing during a parked T1 winner's count lag owns the
+/// row; the winner's admission and gauge add settle after it. A
+/// successor then waits unacked and admits once acknowledged.
 #[test]
-fn loader_ticket_harness_bank_incarnation_guard() {
-    drive_tickets(
-        "incarnation-guard",
+fn loader_gate_harness_retire_during_admit_accounting() {
+    drive_gate_hook(
+        "retire-during-admit-accounting",
         &[
-            "ASSERT incarnation_top_issues",
-            "ASSERT incarnation_overflow_refuses",
+            "ASSERT winner_parked_before_counts",
+            "ASSERT retire_lands_during_lag",
+            "ASSERT admission_still_lagging",
+            "ASSERT one_admitted_settled",
+            "ASSERT row_retired_owned",
+            "ASSERT gauge_charges_retired",
+            "ASSERT unacked_successor_pending",
+            "ASSERT acked_successor_admits",
+            "ASSERT successor_armed",
+            "ASSERT fuse_counts_exact",
+            "ASSERT gauge_holds_live",
         ],
     );
 }
 
-/// Empty slots never fold: admissions leave fold marks alone when the
-/// unprepared bank has no issuance to retire.
+/// A standalone ack parked before T3 while a fused hit wins observes
+/// the fused word through K1 uncounted; the reclaim counts once.
 #[test]
-fn loader_ticket_harness_bank_fold_skips_empty() {
-    drive_tickets("fold-skips-empty", &["ASSERT fold_skips_empty"]);
-}
-
-/// EXEC binding stays local: the current-task cookie returns the
-/// per-bank ticket on both banks, never the qualified identity.
-#[test]
-fn loader_ticket_harness_bank_binding_stays_local() {
-    drive_tickets(
-        "binding-stays-local",
+fn loader_gate_harness_ack_races_fused_reuse() {
+    drive_gate_hook(
+        "ack-races-fused-reuse",
         &[
-            "ASSERT binding_b_stays_local",
-            "ASSERT binding_a_stays_local",
+            "ASSERT ack_parked_before_cas",
+            "ASSERT fused_hit_wins_race",
+            "ASSERT fused_counts_visible",
+            "ASSERT losing_ack_returns_k1",
+            "ASSERT reclaim_counted_once",
         ],
     );
 }
 
-/// Bank-variant witness neutrality: failures through the EXEC witness
-/// (`p11_link_current_cookie`, count=0) leave the shared health cells
-/// flat in a bank build, while the ticket path still counts.
+/// At the maximum floor no generation admits and every hit refuses.
 #[test]
-fn loader_ticket_harness_bank_witness_neutrality() {
-    drive_tickets(
-        "bank-witness-neutrality",
+fn loader_gate_harness_floor_max_exhausts() {
+    drive_gate_hook(
+        "floor-max-exhausts",
         &[
-            "ASSERT witness_healthy_flat",
-            "ASSERT witness_quota_flat",
-            "ASSERT witness_zero_cell_flat",
-            "ASSERT witness_create_flat",
-            "ASSERT witness_bad_config_flat",
-            "ASSERT witness_retry_flat",
-            "ASSERT witness_refusals_flat",
-            "ASSERT ticket_refusals_count",
-            "ASSERT ticket_quota_counts",
-            "ASSERT ticket_create_counts",
-            "ASSERT ticket_retry_counts",
-        ],
-    );
-}
-
-/// Pending-fold watermark: a healthy admission folds the claimed
-/// bank, the retired count is excluded while pending, the retired
-/// epoch still serves, and re-prepare completes without cutting.
-#[test]
-fn loader_ticket_harness_bank_fold_pending_excludes() {
-    drive_tickets(
-        "fold-pending-excludes",
-        &[
-            "ASSERT fold_runs_on_healthy_admission",
-            "ASSERT pending_fold_excluded_from_watermark",
-            "ASSERT retired_epoch_still_serves",
-            "ASSERT reprepare_without_cut_stays",
-        ],
-    );
-}
-
-/// The incarnation guard refuses before spending a ticket.
-#[test]
-fn loader_ticket_harness_bank_guard_spends_nothing() {
-    drive_tickets("guard-spends-nothing", &["ASSERT guard_spends_nothing"]);
-}
-
-/// A corrupt retained cell charges its owning bank, not the current one.
-#[test]
-fn loader_ticket_harness_bank_retained_zero_charges_source() {
-    drive_tickets(
-        "retained-zero-charges-source",
-        &["ASSERT retained_zero_charges_source"],
-    );
-}
-
-/// A retained re-query validates the source domain before serving.
-#[test]
-fn loader_ticket_harness_bank_retained_validates_source() {
-    drive_tickets(
-        "retained-validates-source",
-        &["ASSERT retained_validates_source"],
-    );
-}
-
-/// A quota never cuts into a prepared target with a corrupt epoch.
-#[test]
-fn loader_ticket_harness_bank_cut_refuses_corrupt_target() {
-    drive_tickets(
-        "cut-refuses-corrupt-target",
-        &["ASSERT cut_refuses_corrupt_target"],
-    );
-}
-
-/// Fold help runs even when the current bank refuses as corrupt.
-#[test]
-fn loader_ticket_harness_bank_fold_despite_corrupt_current() {
-    drive_tickets(
-        "fold-despite-corrupt-current",
-        &["ASSERT fold_despite_corrupt_current"],
-    );
-}
-
-/// Re-queries from an overflowed epoch refuse on both entries.
-#[test]
-fn loader_ticket_harness_bank_hit_overflow_refuses() {
-    drive_tickets("hit-overflow-refuses", &["ASSERT hit_overflow_refuses"]);
-}
-
-/// Domain before row: the epoch guard fires before the zero-cell check.
-#[test]
-fn loader_ticket_harness_bank_guard_before_zero_cell() {
-    drive_tickets("guard-before-zero-cell", &["ASSERT guard_before_zero_cell"]);
-}
-
-/// W2 publication twin: gate-1 issuance without the published select
-/// word refuses BAD_CONFIG and spends nothing; the exact pinned
-/// image issues ticket 1.
-#[test]
-fn loader_ticket_harness_select_publication_issues() {
-    drive_tickets(
-        "select-publication-issues",
-        &[
-            "ASSERT unpublished_select_word_refuses_bad_config",
-            "ASSERT pinned_select_image_exact",
-            "ASSERT published_select_word_issues_ticket",
-        ],
-    );
-}
-
-/// Selection validation: unpublished, corrupt or missing SELECT
-/// refuses new issues; cut validates its target and prepared bit.
-#[test]
-fn loader_ticket_harness_bank_select_validation() {
-    drive_tickets(
-        "bank-select-validation",
-        &[
-            "ASSERT unpublished_select_refuses",
-            "ASSERT missing_select_refuses",
-            "ASSERT cut_flips_once_ready",
-            "ASSERT bad_select_counted",
+            "ASSERT max_gen_burned_refuses",
+            "ASSERT gen1_stale_refuses",
+            "ASSERT max_gen_admit_refuses",
+            "ASSERT four_refusals_counted",
+            "ASSERT floor_frozen",
         ],
     );
 }

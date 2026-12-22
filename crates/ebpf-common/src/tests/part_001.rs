@@ -423,13 +423,9 @@ fn image_identity_wire_and_control_layout() {
 fn loader_gate_and_bank_select_have_exact_native_layouts() {
     use core::mem::{offset_of, size_of};
     assert_eq!(LOADER_GATE_SLOTS, 256);
-    assert_eq!(size_of::<LoaderGateRow>(), 32);
-    assert_eq!(offset_of!(LoaderGateRow, generation), 0);
-    assert_eq!(offset_of!(LoaderGateRow, state), 8);
-    assert_eq!(offset_of!(LoaderGateRow, disposition), 16);
-    assert_eq!(offset_of!(LoaderGateRow, acked), 20);
-    assert_eq!(offset_of!(LoaderGateRow, last_gen), 24);
-    assert_eq!(size_of::<LoaderGateControl>(), 72);
+    assert_eq!(size_of::<LoaderGateRow>(), 8);
+    assert_eq!(offset_of!(LoaderGateRow, word), 0);
+    assert_eq!(size_of::<LoaderGateControl>(), 96);
     assert_eq!(offset_of!(LoaderGateControl, limit), 0);
     assert_eq!(offset_of!(LoaderGateControl, cutover), 8);
     assert_eq!(offset_of!(LoaderGateControl, admitted), 16);
@@ -439,6 +435,9 @@ fn loader_gate_and_bank_select_have_exact_native_layouts() {
     assert_eq!(offset_of!(LoaderGateControl, retained), 48);
     assert_eq!(offset_of!(LoaderGateControl, retained_peak), 56);
     assert_eq!(offset_of!(LoaderGateControl, update_losses), 64);
+    assert_eq!(offset_of!(LoaderGateControl, corrupt), 72);
+    assert_eq!(offset_of!(LoaderGateControl, undecided), 80);
+    assert_eq!(offset_of!(LoaderGateControl, format), 88);
     assert_eq!(size_of::<ImageBankSelect>(), 96);
     assert_eq!(offset_of!(ImageBankSelect, bank), 0);
     assert_eq!(offset_of!(ImageBankSelect, prepared), 8);

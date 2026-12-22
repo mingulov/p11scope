@@ -16,3 +16,4 @@ mod clang_resolve;
 mod split_sources;
 include!("loader_gate_standalone/part_001.rs");
 include!("loader_gate_standalone/part_002.rs");
+include!("loader_gate_standalone/part_003.rs");

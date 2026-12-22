@@ -639,6 +639,7 @@ fn gate1_task_storage_inventory_is_accepted() {
         ("IMAGE_BANK_SELECT", false),
         ("LOADER_GATE", false),
         ("LOADER_GATE_CTL", false),
+        ("LOADER_GATE_ACK", false),
         ("OWNER_CTL", false),
         ("ROOT_CTL", false),
     ];
@@ -683,6 +684,7 @@ fn gate0_inventory_refuses_every_gate1_array_map() {
         "IMAGE_BANK_SELECT",
         "LOADER_GATE",
         "LOADER_GATE_CTL",
+        "LOADER_GATE_ACK",
     ] {
         for unsupported in [false, true] {
             let error =
@@ -714,6 +716,7 @@ fn gate1_inventory_accepts_every_gate1_array_map() {
         "IMAGE_BANK_SELECT",
         "LOADER_GATE",
         "LOADER_GATE_CTL",
+        "LOADER_GATE_ACK",
     ] {
         validate_identity_inventory(base.into_iter().chain([(name, false)]), true).unwrap();
     }
@@ -734,6 +737,7 @@ fn gate_inventory_refuses_missing_gate1_task_storage() {
         ("IMAGE_BANK_SELECT", false),
         ("LOADER_GATE", false),
         ("LOADER_GATE_CTL", false),
+        ("LOADER_GATE_ACK", false),
         ("OWNER_CTL", false),
         ("ROOT_CTL", false),
     ];
@@ -773,7 +777,7 @@ fn identity_gate_is_required_per_object() {
 #[test]
 fn gate_preparation_refuses_each_missing_array_map() {
     // `prepare_identity` names the missing gate map: each of the
-    // four Array gate maps is refused when absent from a gate-1
+    // five Array gate maps is refused when absent from a gate-1
     // object, while the complete set passes presence.
     let full = [
         "TASK_COOKIE_B",
@@ -781,6 +785,7 @@ fn gate_preparation_refuses_each_missing_array_map() {
         "IMAGE_BANK_SELECT",
         "LOADER_GATE",
         "LOADER_GATE_CTL",
+        "LOADER_GATE_ACK",
     ];
     validate_gate_map_presence(full.into_iter()).unwrap();
     for missing in [
@@ -788,6 +793,7 @@ fn gate_preparation_refuses_each_missing_array_map() {
         "IMAGE_BANK_SELECT",
         "LOADER_GATE",
         "LOADER_GATE_CTL",
+        "LOADER_GATE_ACK",
     ] {
         let error = validate_gate_map_presence(full.into_iter().filter(|name| *name != missing))
             .unwrap_err();
@@ -836,6 +842,7 @@ fn identity_map_routing_covers_both_tables() {
         "IMAGE_BANK_SELECT",
         "LOADER_GATE",
         "LOADER_GATE_CTL",
+        "LOADER_GATE_ACK",
     ] {
         assert!(
             super::is_identity_map(name),
@@ -862,6 +869,7 @@ fn gate_identity_table_names_exactly_the_gate1_maps() {
             "COOKIE_CTL_B",
             "IMAGE_BANK_SELECT",
             "LOADER_GATE",
+            "LOADER_GATE_ACK",
             "LOADER_GATE_CTL",
             "TASK_COOKIE_B",
         ]

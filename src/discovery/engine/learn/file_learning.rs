@@ -181,10 +181,10 @@ impl Engine {
                     .pinned()
                     .resolve_split_note_target(*key, &planned_ids)
             };
-            if let Some(target) = target {
-                if self.publish.name_first_loader(target, note) {
-                    continue;
-                }
+            if let Some(target) = target
+                && self.publish.name_first_loader(target, note)
+            {
+                continue;
             }
             // Fallback: identity-owner representation without
             // canonical-key equality. Detailed pins render their path

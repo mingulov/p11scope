@@ -2,8 +2,7 @@
  "rows": [
   {
    "id": "CL73-F-seal",
-   "unit": "CHANGELOG:Fixed:0",
-   "site": "CHANGELOG.md:323",
+   "unit": "CHANGELOG:Fixed:03ab4b68dfd749bb",
    "claim": "per-provider seal starts key tracking on a busy machine over the stayed providers",
    "commits": [
     {
@@ -46,8 +45,7 @@
   },
   {
    "id": "CL73-F-container",
-   "unit": "CHANGELOG:Fixed:1",
-   "site": "CHANGELOG.md:339",
+   "unit": "CHANGELOG:Fixed:70fd60723173c793",
    "claim": "container reads the host kernel config through /proc/1/root",
    "commits": [
     {
@@ -69,8 +67,7 @@
   },
   {
    "id": "CL73-F-refusal",
-   "unit": "CHANGELOG:Fixed:2",
-   "site": "CHANGELOG.md:343",
+   "unit": "CHANGELOG:Fixed:a32419f064e4be21",
    "claim": "a refused start names its exact site and prints each distinct refusal once",
    "commits": [
     {
@@ -123,8 +120,7 @@
   },
   {
    "id": "CL73-F-exitrescan",
-   "unit": "CHANGELOG:Fixed:3",
-   "site": "CHANGELOG.md:351",
+   "unit": "CHANGELOG:Fixed:53fea1cebcb9d626",
    "claim": "a browser helper that exits during a memory re-scan no longer partials the capture; named gap row with per-exit evidence",
    "commits": [
     {
@@ -146,8 +142,7 @@
   },
   {
    "id": "KI-48",
-   "unit": "KI-48",
-   "site": "docs/known-limitations.md:114",
+   "unit": "KI-48:5ba4206210bfe482",
    "claim": "a provider loaded after key tracking starts is not key-tracked; the report names it",
    "commits": [
     {
@@ -182,8 +177,7 @@
   },
   {
    "id": "KI-49",
-   "unit": "KI-49",
-   "site": "docs/known-limitations.md:146",
+   "unit": "KI-49:c5a6779da5f10675",
    "claim": "Chromium signing captures report discovery_truncated and read PARTIAL idle or loaded; gap named, counts exact, loader-slot overflow cause",
    "commits": [],
    "limits": [
@@ -197,8 +191,7 @@
   },
   {
    "id": "N73-fixed-seal",
-   "unit": "notes:fixed:0",
-   "site": "docs/releases/v0.7.3.md:18",
+   "unit": "notes:fixed:88eaadb90c5f5ee3",
    "claim": "per-key tracking starts without --module on a busy machine",
    "commits": [
     {
@@ -220,8 +213,7 @@
   },
   {
    "id": "N73-fixed-container",
-   "unit": "notes:fixed:1",
-   "site": "docs/releases/v0.7.3.md:21",
+   "unit": "notes:fixed:bfba9d58a32cbab9",
    "claim": "container reads the host kernel config through /proc/1/root",
    "commits": [
     {
@@ -237,8 +229,7 @@
   },
   {
    "id": "N73-fixed-refusal",
-   "unit": "notes:fixed:2",
-   "site": "docs/releases/v0.7.3.md:23",
+   "unit": "notes:fixed:ff90a9650b4a68f4",
    "claim": "refused start names its site; no BPF hint on a changed provider",
    "commits": [
     {
@@ -266,8 +257,7 @@
   },
   {
    "id": "N73-fixed-exitrescan",
-   "unit": "notes:fixed:3",
-   "site": "docs/releases/v0.7.3.md:26",
+   "unit": "notes:fixed:f65ac2dba1a6de40",
    "claim": "an exited helper no longer partials the capture; named gap row with per-exit evidence",
    "commits": [
     {
@@ -289,8 +279,7 @@
   },
   {
    "id": "N73-upgrade-dropin",
-   "unit": "notes:upgrade:0",
-   "site": "docs/releases/v0.7.3.md:46",
+   "unit": "notes:upgrade:10e4e168ad075d6d",
    "claim": "drop-in, no schema change",
    "commits": [],
    "limits": [
@@ -304,8 +293,7 @@
   },
   {
    "id": "N73-upgrade-docker",
-   "unit": "notes:upgrade:1",
-   "site": "docs/releases/v0.7.3.md:50",
+   "unit": "notes:upgrade:1dc92af0ed882e51",
    "claim": "docker needs no /boot mount; no --module for the running Firefox",
    "commits": [
     {
@@ -327,8 +315,7 @@
   },
   {
    "id": "N73-upgrade-stderr",
-   "unit": "notes:upgrade:2",
-   "site": "docs/releases/v0.7.3.md:53",
+   "unit": "notes:upgrade:82171997d89e1903",
    "claim": "new stderr lines while tracking seats and when a start is refused",
    "commits": [
     {
@@ -350,8 +337,7 @@
   },
   {
    "id": "N73-upgrade-suffix",
-   "unit": "notes:upgrade:3",
-   "site": "docs/releases/v0.7.3.md:56",
+   "unit": "notes:upgrade:20ba712f68960fff",
    "claim": "gap and event reasons may carry a :<site> suffix; compare before the first colon",
    "commits": [
     {

@@ -8,23 +8,32 @@ itself and requires the table's row set to EQUAL it. `--release`
 selects the release (default 0.7.3); the 0.7.2 rules follow, then the
 0.7.3 differences.
 
-Units for 0.7.2 (keys the checker derives; every one needs exactly one row):
-  CHANGELOG:<Added|Changed|Fixed>:<n>  top-level bullets, 0-based, in the
-      0.7.2 section. The Known-limitations index and Qualification
-      sections hold pointers, not claims, and are not units.
-  notes:whatsnew:<n>, notes:upgrade:<n>  bullets under those headings in
-      docs/releases/v0.7.2.md, 0-based. TODO(delta) placeholders and the
-      KI index are not units.
-  KI-<nn>  every "### KI-<nn>:" entry in docs/known-limitations.md
-      outside the next-release (0.7.3) section.
+A unit is one claim, named by what it is and by its text, never by
+where it stands: `<kind>:<digest>`, the digest being the first 16 hex
+digits of the SHA-256 of the claim text with its whitespace collapsed. A
+claim that only moves (other lines, another place among its neighbours,
+re-wrapped) keeps its unit. A claim added, removed or reworded changes
+the unit set, so the table fails until its row follows; the verdict
+prints each missing unit with the start of its text.
+
+Kinds for 0.7.2 (every unit needs exactly one row):
+  CHANGELOG:<Added|Changed|Fixed>  each top-level bullet in the 0.7.2
+      section; those subsections hold nothing but bullets. The
+      Known-limitations index and Qualification sections hold pointers,
+      not claims, and are not units.
+  notes:whatsnew, notes:upgrade  each bullet under those headings in
+      docs/releases/v0.7.2.md. TODO(delta) placeholders and the KI index
+      are not units.
+  KI-<nn>  every "### KI-<nn>:" entry, heading and body, in
+      docs/known-limitations.md outside the next-release (0.7.3) section.
   X-1  the "(X-1)" loader-context entry (controller-ordered).
 
-Units for 0.7.3 (table scripts/claim-attribution-v073.json, base v0.7.2,
+Kinds for 0.7.3 (table scripts/claim-attribution-v073.json, base v0.7.2,
 tip HEAD):
-  CHANGELOG:<Added|Changed|Fixed>:<n>  in the `## [0.7.3]` section (the
+  CHANGELOG:<Added|Changed|Fixed>  in the `## [0.7.3]` section (the
       `## [Unreleased]` one until the release heading lands); each
       subsection is optional, at least one bullet is required.
-  notes:fixed:<n>, notes:upgrade:<n>  bullets under "What's fixed:" and
+  notes:fixed, notes:upgrade  bullets under "What's fixed:" and
       "Upgrade notes:" in docs/releases/v0.7.3.md (or the --notes file).
       While no notes file exists yet, notes rows are reported as
       pending, not checked.
@@ -55,6 +64,7 @@ Prints one JSON verdict document to stdout, a human summary to stderr.
 Exit 1: row/unit failures. Exit 2: usage, schema, or extraction errors.
 """
 
+import hashlib
 import json
 import re
 import subprocess
@@ -283,6 +293,39 @@ def strip_later_ki_sections(kilimits):
     return kilimits
 
 
+def unit_kind(unit):
+    """The unit without its text digest: CHANGELOG:Added, KI-15, ..."""
+    return unit.rsplit(":", 1)[0]
+
+
+def _claim(units, errors, kind, where, text):
+    """File one claim under its kind and text."""
+    flat = " ".join(text.split())
+    unit = f"{kind}:{hashlib.sha256(flat.encode('utf-8')).hexdigest()[:16]}"
+    if unit in units:
+        errors.append(f"{where}: two claims carry the same text: {flat[:60]!r}")
+    units[unit] = f"{where} '{flat[:80]}'"
+
+
+def _section_bullets(errors, where, body):
+    """The bullets of a section that holds nothing else: text past the
+    bullet run would be a claim no row is asked for."""
+    lines = body.splitlines()
+    bullets, end = _bullet_run(lines, 0)
+    if any(line.strip() for line in lines[end:]):
+        errors.append(f"{where}: text outside the bullets")
+    return bullets
+
+
+def _entries(text, heading):
+    """(match, entry) per heading matching `heading`; an entry runs to the
+    next `##` or `###` heading."""
+    for match in re.finditer(heading, text):
+        end = re.search(r"(?m)^#{2,3} ", text[match.end():])
+        stop = match.end() + end.start() if end else len(text)
+        yield match, text[match.start():stop]
+
+
 def extract_units_from_texts(changelog, notes, kilimits):
     """Derive {unit_key: where} from doc texts (pure, unit-testable).
 
@@ -302,11 +345,12 @@ def extract_units_from_texts(changelog, notes, kilimits):
         if not sm:
             errors.append(f"CHANGELOG.md: 0.7.2 has no '### {section}'")
             continue
-        bullets, _ = _bullet_run(sm.group(1).splitlines(), 0)
+        where = f"CHANGELOG.md 0.7.2 {section}"
+        bullets = _section_bullets(errors, where, sm.group(1))
         if not bullets:
             errors.append(f"CHANGELOG.md: 0.7.2 '### {section}' yields no bullets")
-        for pos, _ in enumerate(bullets):
-            units[f"CHANGELOG:{section}:{pos}"] = f"CHANGELOG.md 0.7.2 {section} bullet {pos}"
+        for bullet in bullets:
+            _claim(units, errors, f"CHANGELOG:{section}", where, bullet)
     note_lines = notes.splitlines()
     for marker, key in (("What's new:", "notes:whatsnew"), ("Upgrade notes:", "notes:upgrade")):
         if marker not in note_lines:
@@ -316,18 +360,20 @@ def extract_units_from_texts(changelog, notes, kilimits):
         kept = [b for b in bullets if "TODO(delta)" not in b]
         if not kept:
             errors.append(f"docs/releases/v0.7.2.md: '{marker}' yields no bullets")
-        for pos, _ in enumerate(kept):
-            units[f"{key}:{pos}"] = f"docs/releases/v0.7.2.md {marker} bullet {pos}"
+        for bullet in kept:
+            _claim(units, errors, key, f"docs/releases/v0.7.2.md {marker}", bullet)
     found_ki = False
     _, kilimits72 = split_next_ki_section(strip_later_ki_sections(kilimits))
-    for ki in re.findall(r"(?m)^### (KI-\d+):", kilimits72):
+    for match, entry in _entries(kilimits72, r"(?m)^### (KI-\d+):"):
         found_ki = True
-        units[ki] = f"docs/known-limitations.md {ki}"
+        ki = match.group(1)
+        _claim(units, errors, ki, f"docs/known-limitations.md {ki}", entry)
     if not found_ki:
         errors.append("docs/known-limitations.md: no '### KI-<nn>:' entries")
-    if re.search(r"(?m)^### .*\(X-1\)", kilimits):
-        units["X-1"] = "docs/known-limitations.md X-1"
-    else:
+    loader = list(_entries(kilimits, r"(?m)^### .*\(X-1\)"))
+    for _, entry in loader:
+        _claim(units, errors, "X-1", "docs/known-limitations.md X-1", entry)
+    if not loader:
         errors.append("docs/known-limitations.md: no '(X-1)' entry")
     return (units, errors)
 
@@ -358,11 +404,12 @@ def extract_units_v073_from_texts(changelog, notes, kilimits):
         sm = re.search(rf"^### {section}\n(.*?)(?=^### |\Z)", sect, re.M | re.S)
         if not sm:
             continue
-        bullets, _ = _bullet_run(sm.group(1).splitlines(), 0)
+        where = f"CHANGELOG.md 0.7.3 {section}"
+        bullets = _section_bullets(errors, where, sm.group(1))
         if not bullets:
             errors.append(f"CHANGELOG.md: 0.7.3 '### {section}' yields no bullets")
-        for pos, _ in enumerate(bullets):
-            units[f"CHANGELOG:{section}:{pos}"] = f"CHANGELOG.md 0.7.3 {section} bullet {pos}"
+        for bullet in bullets:
+            _claim(units, errors, f"CHANGELOG:{section}", where, bullet)
         total += len(bullets)
     if m and total == 0:
         errors.append("CHANGELOG.md: 0.7.3 has no Added/Changed/Fixed bullets")
@@ -375,13 +422,14 @@ def extract_units_v073_from_texts(changelog, notes, kilimits):
             bullets, _ = _bullet_run(note_lines, note_lines.index(marker) + 1)
             if not bullets:
                 errors.append(f"docs/releases/v0.7.3.md: '{marker}' yields no bullets")
-            for pos, _ in enumerate(bullets):
-                units[f"{key}:{pos}"] = f"docs/releases/v0.7.3.md {marker} bullet {pos}"
+            for bullet in bullets:
+                _claim(units, errors, key, f"docs/releases/v0.7.3.md {marker}", bullet)
     section, _ = split_next_ki_section(kilimits)
     if not section:
         errors.append("docs/known-limitations.md: no next-release (0.7.3) KI section")
-    for ki in re.findall(r"(?m)^### (KI-\d+):", section):
-        units[ki] = f"docs/known-limitations.md {ki}"
+    for match, entry in _entries(section, r"(?m)^### (KI-\d+):"):
+        ki = match.group(1)
+        _claim(units, errors, ki, f"docs/known-limitations.md {ki}", entry)
     return (units, errors)
 
 
@@ -430,7 +478,7 @@ def validate_schema(table):
             issues.append(f"{where}: row object required")
             continue
         rid = row.get("id", "?")
-        for field in ("id", "unit", "site", "claim", "guard"):
+        for field in ("id", "unit", "claim", "guard"):
             if not _single_line(row.get(field, "")):
                 issues.append(f"{where} ({rid}): non-empty single-line string field {field!r} required")
         commits = row.get("commits", [])
@@ -643,7 +691,6 @@ def main(argv):
         rows_out.append({
             "id": rid,
             "unit": unit,
-            "site": row.get("site", ""),
             "guard": guard,
             "guard_ok": guard_ok,
             "commits": commits_out,

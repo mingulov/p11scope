@@ -5,10 +5,11 @@
 Positive control plus one killing test per false-green site: deleted,
 empty, extra and duplicated rows; off-line and lane-SHA citations;
 absent and claim-text-only symbols; every schema clause; both v071
-branches. Each test asserts the exact typed reason, not just exit != 0.
+branches. Rows name claims by text, so a moved claim passes and an added,
+reworded or removed one fails. Each test asserts the exact typed reason, not just exit != 0.
 The 0.7.2 table runs under `--release 0.7.2`; the 0.7.3 table (the
-checker's default) has its own positive control, site pins, extraction
-probes and notes-pending twins below.
+checker's default) has its own positive control, extraction probes and
+notes-pending twins below.
 """
 import copy
 import json
@@ -52,64 +53,20 @@ def load_checker():
     return runpy.run_path(str(CHECKER))
 
 
-def _bullets_with_lines(lines):
-    """(0-based start index, joined text) per bullet; the extractor's
-    exact walk (_bullet_run), plus the start each bullet begins on."""
-    out, cur, i = [], None, 0
-    while i < len(lines):
-        ln = lines[i]
-        if ln.startswith("- "):
-            cur = [ln]
-            out.append([i, cur])
-        elif cur is not None and (ln.startswith(("  ", "\t")) or not ln.strip()):
-            cur.append(ln)
-        elif not ln.strip():
-            pass
-        else:
-            break
-        i += 1
-    return [(start, "\n".join(body).strip()) for start, body in out]
+def kinds(units):
+    """The claim kinds of a unit set: each unit without its text digest."""
+    return {unit.rsplit(":", 1)[0] for unit in units}
 
 
-def _derived_unit_sites(changelog, notes, kilimits):
-    """{unit: 'path:line'} computed from the release docs at test time,
-    following the extractor's section/marker/heading rules exactly."""
-    sites = {}
-    m = re.search(r"^## \[0\.7\.2\].*?(?=^## \[0\.7\.1\])", changelog, re.M | re.S)
-    sect72 = m.group(0)
-    for section in ("Added", "Changed", "Fixed"):
-        sm = re.search(rf"^### {section}\n(.*?)(?=^### |\Z)", sect72, re.M | re.S)
-        base = changelog.count("\n", 0, m.start() + sm.start(1))
-        for pos, (start, _) in enumerate(_bullets_with_lines(sm.group(1).splitlines())):
-            sites[f"CHANGELOG:{section}:{pos}"] = f"CHANGELOG.md:{base + start + 1}"
-    note_lines = notes.splitlines()
-    for marker, key in (("What's new:", "notes:whatsnew"), ("Upgrade notes:", "notes:upgrade")):
-        first = note_lines.index(marker) + 1
-        kept = [(s, b) for s, b in _bullets_with_lines(note_lines[first:])
-                if "TODO(delta)" not in b]
-        for pos, (start, _) in enumerate(kept):
-            sites[f"{key}:{pos}"] = f"docs/releases/v0.7.2.md:{first + start + 1}"
-    nxt = None
-    for heading in ("## Known limitations in the next release (unreleased)",
-                    "## Known limitations in 0.7.3"):
-        nxt = re.search(rf"(?ms)^{re.escape(heading)}\n.*?(?=^## )", kilimits)
-        if nxt:
-            break
-    # KI sections of releases after 0.7.3 hold no 0.7.2 units.
-    later = [found for found in (
-        re.search(rf"(?ms)^{re.escape(heading)}\n.*?(?=^## )", kilimits)
-        for heading in ("## Known limitations in 0.8.1",)) if found]
-    for found in re.finditer(r"(?m)^### (KI-\d+):", kilimits):
-        if nxt and nxt.start() <= found.start() < nxt.end():
-            continue
-        if any(sect.start() <= found.start() < sect.end() for sect in later):
-            continue
-        sites[found.group(1)] = "docs/known-limitations.md:%d" % (
-            kilimits.count("\n", 0, found.start()) + 1)
-    found = re.search(r"(?m)^### .*\(X-1\)", kilimits)
-    sites["X-1"] = "docs/known-limitations.md:%d" % (
-        kilimits.count("\n", 0, found.start()) + 1)
-    return sites
+def of_kind(units, kind):
+    """The units of one kind, in document order."""
+    return [unit for unit in units if unit.rsplit(":", 1)[0] == kind]
+
+
+def texts72():
+    return ((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"),
+            (ROOT / "docs" / "releases" / "v0.7.2.md").read_text(encoding="utf-8"),
+            (ROOT / "docs" / "known-limitations.md").read_text(encoding="utf-8"))
 
 
 class ClaimAttribution(unittest.TestCase):
@@ -302,9 +259,9 @@ class ClaimAttribution(unittest.TestCase):
         kilimits = (ROOT / "docs" / "known-limitations.md").read_text(encoding="utf-8")
         units, errors = checker["extract_units_from_texts"](changelog, notes, kilimits)
         self.assertEqual(errors, [])
-        for anchor in ("CHANGELOG:Added:0", "CHANGELOG:Changed:0", "CHANGELOG:Fixed:0",
-                       "notes:whatsnew:0", "notes:upgrade:0", "KI-20", "X-1"):
-            self.assertIn(anchor, units)
+        for anchor in ("CHANGELOG:Added", "CHANGELOG:Changed", "CHANGELOG:Fixed",
+                       "notes:whatsnew", "notes:upgrade", "KI-20", "X-1"):
+            self.assertIn(anchor, kinds(units))
         table_units = {r["unit"] for r in load_table()["rows"]}
         self.assertEqual(set(units) - table_units, set(), msg="extractor/table drift")
         # Probes edit the 0.7.2 section itself: an Unreleased section
@@ -327,32 +284,83 @@ class ClaimAttribution(unittest.TestCase):
             with self.subTest(name):
                 _, errs = checker["extract_units_from_texts"](*texts)
                 self.assertNotEqual(errs, [], msg=name)
-        with self.subTest("inserted-bullet"):
-            probe = in72(
-                "### Known limitations",
-                "- Synthetic probe bullet.\n\n### Known limitations",
-            )
-            punits, perrs = checker["extract_units_from_texts"](probe, notes, kilimits)
-            self.assertEqual(perrs, [])
-            fresh = "CHANGELOG:Fixed:%d" % len(
-                [u for u in units if u.startswith("CHANGELOG:Fixed:")])
-            self.assertIn(fresh, punits)
-            self.assertEqual(len(punits), len(units) + 1)
-            self.assertNotIn(fresh, table_units)
+        with self.subTest("text-outside-the-bullets"):
+            probe = in72("### Known limitations",
+                         "A claim in a paragraph.\n\n- Hidden.\n\n### Known limitations")
+            _, perrs = checker["extract_units_from_texts"](probe, notes, kilimits)
+            self.assertIn("CHANGELOG.md 0.7.2 Fixed: text outside the bullets", perrs)
+        with self.subTest("two-claims-with-one-text"):
+            probe = in72("### Known limitations",
+                         "- Twice.\n- Twice.\n\n### Known limitations")
+            _, perrs = checker["extract_units_from_texts"](probe, notes, kilimits)
+            self.assertTrue(any("two claims carry the same text" in e for e in perrs), perrs)
 
-    def test_row_sites_match_derived_source_lines(self):
-        # Row sites are derived from the release docs at test time and
-        # compared exactly: a re-pin can drift only with this failing.
-        checker = load_checker()
-        changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        notes = (ROOT / "docs" / "releases" / "v0.7.2.md").read_text(encoding="utf-8")
-        kilimits = (ROOT / "docs" / "known-limitations.md").read_text(encoding="utf-8")
-        units, errors = checker["extract_units_from_texts"](changelog, notes, kilimits)
+    def _units(self, changelog, notes, kilimits):
+        units, errors = load_checker()["extract_units_from_texts"](changelog, notes, kilimits)
         self.assertEqual(errors, [])
-        derived = _derived_unit_sites(changelog, notes, kilimits)
-        self.assertEqual(set(derived), set(units))
-        table = {row["unit"]: row["site"] for row in load_table()["rows"]}
-        self.assertEqual(derived, table)
+        return units
+
+    def _drift(self, units):
+        """(claims without a row, rows without a claim): the checker's verdict sets."""
+        rows = {row["unit"] for row in load_table()["rows"]}
+        return (set(units) - rows, rows - set(units))
+
+    def test_a_moved_claim_keeps_its_row(self):
+        changelog, notes, kilimits = texts72()
+        self.assertEqual(self._drift(self._units(changelog, notes, kilimits)), (set(), set()))
+        head, sep, sect72 = changelog.partition("## [0.7.2]")
+        sm = re.search(r"^### Added\n\n(.*?)\n\n(?=^### )", sect72, re.M | re.S)
+        bullets = load_checker()["_bullet_run"](sm.group(1).splitlines(), 0)[0]
+        self.assertGreater(len(bullets), 1)
+        # Lines inserted above, the bullets in another order and re-wrapped.
+        rewrapped = "\n".join(" ".join(b.split()) for b in reversed(bullets))
+        moved_changelog = ("Preamble.\n\n" + head + sep + sect72[:sm.start(1)] + rewrapped
+                           + sect72[sm.end(1):])
+        entries = re.findall(r"(?ms)^### KI-\d+:.*?(?=^##)", kilimits)
+        first, second = entries[0], entries[1]
+        self.assertIn(first + second, kilimits)
+        moved_kilimits = "Preamble.\n\n" + kilimits.replace(first + second, second + first, 1)
+        self.assertNotEqual(moved_kilimits, "Preamble.\n\n" + kilimits)
+        units = self._units(moved_changelog, "Preamble.\n\n" + notes, moved_kilimits)
+        self.assertEqual(self._drift(units), (set(), set()))
+
+    def test_an_added_changed_or_removed_claim_fails(self):
+        changelog, notes, kilimits = texts72()
+        head, sep, sect72 = changelog.partition("## [0.7.2]")
+
+        def in72(old, new):
+            self.assertIn(old, sect72)
+            return head + sep + sect72.replace(old, new, 1)
+
+        sm = re.search(r"^### Added\n\n(.*?)\n\n(?=^### )", sect72, re.M | re.S)
+        first = load_checker()["_bullet_run"](sm.group(1).splitlines(), 0)[0][0]
+        entry = re.search(r"(?ms)^### KI-20:.*?(?=^##)", kilimits).group(0)
+        cases = [
+            # name, texts, claims without a row, rows without a claim
+            ("added-bullet", (in72("### Known limitations",
+                                   "- Synthetic probe bullet.\n\n### Known limitations"),
+                              notes, kilimits), {"CHANGELOG:Fixed"}, set()),
+            ("changed-bullet", (in72(first, first + " Always."), notes, kilimits),
+             {"CHANGELOG:Added"}, {"CHANGELOG:Added"}),
+            ("removed-bullet", (in72(first, ""), notes, kilimits), set(), {"CHANGELOG:Added"}),
+            ("bullet-moved-to-another-heading",
+             (head + sep + sect72.replace(first, "", 1).replace(
+                 "### Changed\n\n", "### Changed\n\n" + first + "\n", 1), notes, kilimits),
+             {"CHANGELOG:Changed"}, {"CHANGELOG:Added"}),
+            ("changed-note", (changelog, notes.replace("`--key-sizes`", "`--key-size`", 1),
+                              kilimits), {"notes:whatsnew"}, {"notes:whatsnew"}),
+            ("changed-ki-body", (changelog, notes, kilimits.replace(
+                entry, entry + "One more sentence.\n\n", 1)), {"KI-20"}, {"KI-20"}),
+            ("removed-ki", (changelog, notes, kilimits.replace(entry, "", 1)), set(), {"KI-20"}),
+            ("added-ki", (changelog, notes, kilimits.replace(
+                entry, entry + "### KI-97: synthetic limit\n\nPlain.\n\n", 1)),
+             {"KI-97"}, set()),
+        ]
+        for name, texts, unrowed, orphaned in cases:
+            with self.subTest(name):
+                missing, extra = self._drift(self._units(*texts))
+                self.assertEqual((kinds(missing), kinds(extra)), (unrowed, orphaned))
+                self.assertEqual((len(missing), len(extra)), (len(unrowed), len(orphaned)))
 
     def test_schema_clauses(self):
         cases = [
@@ -393,40 +401,6 @@ class ClaimAttribution(unittest.TestCase):
                 self.assertIn(reason, proc.stdout, msg=proc.stdout[-2000:])
 
 
-def _v073_sites(changelog, notes, kilimits):
-    """{unit: 'path:line'} for 0.7.3, following the extractor's rules."""
-    sites = {}
-    m = re.search(r"^## \[0\.7\.3\].*?(?=^## \[0\.7\.2\])",
-                  changelog, re.M | re.S)
-    if not m:
-        m = re.search(r"^## \[Unreleased\].*?(?=^## \[0\.7\.2\])",
-                      changelog, re.M | re.S)
-    sect = m.group(0)
-    for section in ("Added", "Changed", "Fixed"):
-        sm = re.search(rf"^### {section}\n(.*?)(?=^### |\Z)", sect, re.M | re.S)
-        if not sm:
-            continue
-        base = changelog.count("\n", 0, m.start() + sm.start(1))
-        for pos, (start, _) in enumerate(_bullets_with_lines(sm.group(1).splitlines())):
-            sites[f"CHANGELOG:{section}:{pos}"] = f"CHANGELOG.md:{base + start + 1}"
-    if notes is not None:
-        note_lines = notes.splitlines()
-        for marker, key in (("What's fixed:", "notes:fixed"), ("Upgrade notes:", "notes:upgrade")):
-            first = note_lines.index(marker) + 1
-            for pos, (start, _) in enumerate(_bullets_with_lines(note_lines[first:])):
-                sites[f"{key}:{pos}"] = f"docs/releases/v0.7.3.md:{first + start + 1}"
-    nxt = None
-    for heading in ("## Known limitations in the next release (unreleased)",
-                    "## Known limitations in 0.7.3"):
-        nxt = re.search(rf"(?ms)^{re.escape(heading)}\n.*?(?=^## )", kilimits)
-        if nxt:
-            break
-    for found in re.finditer(r"(?m)^### (KI-\d+):", nxt.group(0)):
-        sites[found.group(1)] = "docs/known-limitations.md:%d" % (
-            kilimits.count("\n", 0, nxt.start() + found.start()) + 1)
-    return sites
-
-
 # The 0.7.3 notes shape: four fixes, four upgrade notes.
 SYNTHETIC_NOTES73 = """# p11scope v0.7.3
 
@@ -463,6 +437,13 @@ class ClaimAttributionV073(unittest.TestCase):
     def _table(self):
         return json.loads(TABLE73.read_text(encoding="utf-8"))
 
+    def _units(self, notes_text=None):
+        changelog, notes, kilimits = self._texts()
+        units, errors = load_checker()["extract_units_v073_from_texts"](
+            changelog, notes if notes_text is None else notes_text, kilimits)
+        self.assertEqual(errors, [])
+        return units
+
     def _run_with(self, mutate=None, notes_text=None):
         table = self._table()
         if mutate:
@@ -491,59 +472,73 @@ class ClaimAttributionV073(unittest.TestCase):
                              if r["unit"].startswith("notes:"))
         self.assertEqual(verdict["units"]["pending"], [] if NOTES73.exists() else notes_units)
 
-    def test_table_passes_against_the_notes_shape(self):
-        # The notes rows are checked in full once a notes file exists.
-        proc = self._run_with(notes_text=SYNTHETIC_NOTES73)
+    def test_a_moved_note_still_passes(self):
+        # The whole checker run, on the real notes with lines moved.
+        notes = NOTES73.read_text(encoding="utf-8")
+        bullets = load_checker()["_bullet_run"](
+            notes.split("What's fixed:\n", 1)[1].splitlines(), 0)[0]
+        first, second = bullets[0], bullets[1]
+        self.assertIn(first + "\n", notes)
+        self.assertIn(second + "\n", notes)
+        moved = "Preamble.\n\n" + notes.replace(first, "\0", 1).replace(
+            second, first, 1).replace("\0", second, 1)
+        self.assertLess(moved.index(second), moved.index(first))
+        proc = self._run_with(notes_text=moved)
         self.assertEqual(proc.returncode, 0, msg=proc.stdout[-4000:] + proc.stderr[-1000:])
         verdict = json.loads(proc.stdout)
         self.assertEqual(verdict["units"]["pending"], [])
-        self.assertIn("notes:fixed:2", {row["unit"] for row in verdict["rows"]})
+        self.assertIn("notes:fixed", kinds(row["unit"] for row in verdict["rows"]))
 
-    def test_notes_rows_are_exact_once_notes_exist(self):
-        fewer = SYNTHETIC_NOTES73.replace("- Four.\n\nKnown", "\nKnown", 1)
-        proc = self._run_with(notes_text=fewer)
-        self.assertEqual(proc.returncode, 1, msg=proc.stdout[-2000:])
-        self.assertIn("extra row: unit notes:fixed:3 is not an extracted claim unit",
-                      proc.stdout)
-        def drop_upgrade(rows):
-            rows.remove(next(r for r in rows if r["unit"] == "notes:upgrade:1"))
-        proc = self._run_with(drop_upgrade, notes_text=SYNTHETIC_NOTES73)
-        self.assertEqual(proc.returncode, 1, msg=proc.stdout[-2000:])
-        self.assertIn("missing row for unit notes:upgrade:1", proc.stdout)
+    def test_added_changed_and_removed_notes_fail(self):
+        notes = NOTES73.read_text(encoding="utf-8")
+        bullets = load_checker()["_bullet_run"](
+            notes.split("Upgrade notes:\n", 1)[1].splitlines(), 0)[0]
+        first = bullets[0]
+        self.assertIn(first, notes)
+        units = self._units()
+        old = of_kind(units, "notes:upgrade")[0]
+        for name, text, missing, extra in (
+                ("added", notes.replace(first, "- A new note.\n" + first, 1), 1, 0),
+                ("changed", notes.replace(first, first + " Always.", 1), 1, 1),
+                ("removed", notes.replace(first, "", 1), 0, 1)):
+            with self.subTest(name):
+                proc = self._run_with(notes_text=text)
+                self.assertEqual(proc.returncode, 1, msg=proc.stdout[-2000:])
+                verdict = json.loads(proc.stdout)
+                self.assertEqual((len(verdict["units"]["missing"]), len(verdict["units"]["extra"])),
+                                 (missing, extra))
+                if extra:
+                    self.assertEqual(verdict["units"]["extra"], [old])
+                    self.assertIn(f"extra row: unit {old} is not an extracted claim unit",
+                                  proc.stdout)
+                if missing:
+                    fresh = verdict["units"]["missing"][0]
+                    self.assertIn(f"missing row for unit {fresh} (docs/releases/v0.7.3.md",
+                                  proc.stdout)
 
     def test_ki48_row_cites_its_commits_and_a_real_guard(self):
-        row = next(r for r in self._table()["rows"] if r["unit"] == "KI-48")
+        row = next(r for r in self._table()["rows"] if r["id"] == "KI-48")
         self.assertTrue(row["commits"], "KI-48 cites the commits that added the disclosure")
         self.assertEqual(row["guard"], "kl-ki48#u01")
         proc = self._run_with(lambda rows: next(
-            r for r in rows if r["unit"] == "KI-48")["commits"][0].update(sha="01aff5baf"))
+            r for r in rows if r["id"] == "KI-48")["commits"][0].update(sha="01aff5baf"))
         self.assertEqual(proc.returncode, 1, msg=proc.stdout[-2000:])
         self.assertIn("predates range base v0.7.2", proc.stdout)
 
     def test_deleted_and_extra_rows_fail(self):
+        fixed = of_kind(self._units(), "CHANGELOG:Fixed")[0]
         proc = self._run_with(lambda rows: rows.remove(
-            next(r for r in rows if r["unit"] == "CHANGELOG:Fixed:0")))
+            next(r for r in rows if r["unit"] == fixed)))
         self.assertEqual(proc.returncode, 1)
-        self.assertIn("missing row for unit CHANGELOG:Fixed:0", proc.stdout)
+        self.assertIn(f"missing row for unit {fixed}", proc.stdout)
 
         def extra(rows):
-            clone = copy.deepcopy(next(r for r in rows if r["unit"] == "KI-48"))
+            clone = copy.deepcopy(next(r for r in rows if r["id"] == "KI-48"))
             clone["id"] = clone["unit"] = "KI-20"
             rows.append(clone)
         proc = self._run_with(extra)
         self.assertEqual(proc.returncode, 1)
         self.assertIn("extra row: unit KI-20 is not an extracted claim unit", proc.stdout)
-
-    def test_row_sites_match_derived_source_lines(self):
-        changelog, notes, kilimits = self._texts()
-        derived = _v073_sites(changelog, notes, kilimits)
-        table = {row["unit"]: row["site"] for row in self._table()["rows"]}
-        if notes is None:
-            for unit, site in table.items():
-                if unit.startswith("notes:"):
-                    self.assertTrue(site.startswith("docs/releases/v0.7.3.md:"), msg=unit)
-            table = {u: s for u, s in table.items() if not u.startswith("notes:")}
-        self.assertEqual(derived, table)
 
     def test_later_release_ki_is_no_072_or_073_unit(self):
         # A KI in a release section after 0.7.3 belongs to neither
@@ -560,37 +555,35 @@ class ClaimAttributionV073(unittest.TestCase):
         self.assertIn("### KI-97:", probe)
         units72, errs72 = checker["extract_units_from_texts"](changelog, notes72, probe)
         self.assertEqual(errs72, [])
-        self.assertNotIn("KI-97", units72)
+        self.assertNotIn("KI-97", kinds(units72))
         units73, errs73 = checker["extract_units_v073_from_texts"](changelog, None, probe)
         self.assertEqual(errs73, [])
-        self.assertNotIn("KI-97", units73)
-        self.assertNotIn("KI-97", _derived_unit_sites(changelog, notes72, probe))
+        self.assertNotIn("KI-97", kinds(units73))
         # Control: the same entry under an unlisted heading is a 0.7.2 unit.
         control = probe.replace("## Known limitations in 0.8.1\n", "## Elsewhere\n", 1)
         units_control, _ = checker["extract_units_from_texts"](changelog, notes72, control)
-        self.assertIn("KI-97", units_control)
+        self.assertIn("KI-97", kinds(units_control))
 
     def test_extraction_is_scoped_and_fail_closed(self):
         checker = load_checker()
         changelog, notes, kilimits = self._texts()
         units, errors = checker["extract_units_v073_from_texts"](changelog, None, kilimits)
         self.assertEqual(errors, [])
-        self.assertIn("KI-48", units)
-        self.assertIn("CHANGELOG:Fixed:0", units)
+        self.assertIn("KI-48", kinds(units))
+        self.assertIn("CHANGELOG:Fixed", kinds(units))
         self.assertFalse(any(u.startswith("notes:") for u in units))
-        self.assertNotIn("KI-20", units, "a 0.7.2 KI is never a 0.7.3 unit")
+        self.assertNotIn("KI-20", kinds(units), "a 0.7.2 KI is never a 0.7.3 unit")
         units72, errors72 = checker["extract_units_from_texts"](
             changelog, (ROOT / "docs" / "releases" / "v0.7.2.md").read_text(encoding="utf-8"),
             kilimits)
         self.assertEqual(errors72, [])
-        self.assertNotIn("KI-48", units72, "a 0.7.3 KI is never a 0.7.2 unit")
-        self.assertIn("KI-20", units72)
+        self.assertNotIn("KI-48", kinds(units72), "a 0.7.3 KI is never a 0.7.2 unit")
+        self.assertIn("KI-20", kinds(units72))
         with_notes, errors = checker["extract_units_v073_from_texts"](
             changelog, SYNTHETIC_NOTES73, kilimits)
         self.assertEqual(errors, [])
-        self.assertEqual(sorted(u for u in with_notes if u.startswith("notes:")), [
-            "notes:fixed:0", "notes:fixed:1", "notes:fixed:2", "notes:fixed:3",
-            "notes:upgrade:0", "notes:upgrade:1", "notes:upgrade:2", "notes:upgrade:3"])
+        self.assertEqual(len(of_kind(with_notes, "notes:fixed")), 4)
+        self.assertEqual(len(of_kind(with_notes, "notes:upgrade")), 4)
         head, sep, rest = changelog.partition("## [0.7.2]")
         self.assertEqual(sep, "## [0.7.2]")
         # Probes edit the 0.7.3 section itself: a newer section
@@ -623,10 +616,10 @@ class ClaimAttributionV073(unittest.TestCase):
             punits, perrs = checker["extract_units_v073_from_texts"](
                 probe + sep + rest, None, kilimits)
             self.assertEqual(perrs, [])
-            fresh = "CHANGELOG:Fixed:%d" % len(
-                [u for u in units if u.startswith("CHANGELOG:Fixed:")])
-            self.assertIn(fresh, punits)
+            fresh = set(punits) - set(units)
+            self.assertEqual(kinds(fresh), {"CHANGELOG:Fixed"})
             self.assertEqual(len(punits), len(units) + 1)
+            self.assertNotIn(fresh.pop(), {row["unit"] for row in self._table()["rows"]})
 
 
 if __name__ == "__main__":

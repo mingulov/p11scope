@@ -39,9 +39,25 @@ impl EngineCgroupState {
         self.base_counters.object_skips.extend(skips);
     }
 
-    /// The startup scan's repeated-gap accumulator.
-    pub(in crate::discovery::engine) fn base_noise_mut(&mut self) -> &mut DiscoveryNoiseAggregator {
-        &mut self.base_counters.noise
+    /// A race the startup scan expects: counted per class, never a gap row.
+    pub(in crate::discovery::engine) fn note_base_noise(&mut self, subject: &str, reason: &str) {
+        self.base_counters.noise.note_skip(subject, reason);
+    }
+
+    /// The gap of a member the startup scan could not read; `None` when it
+    /// had ended, which is counted as noise.
+    pub(in crate::discovery::engine) fn unreadable_member(
+        &mut self,
+        pid: u32,
+        gone: bool,
+        detail: &str,
+    ) -> Option<Skipped> {
+        unreadable_member_skip(pid, gone, detail, &mut self.base_counters.noise)
+    }
+
+    /// The startup scan's retry noise was reported: counting starts anew.
+    pub(in crate::discovery::engine) fn clear_base_noise(&mut self) {
+        self.base_counters.noise.clear();
     }
 
     /// The counters of a startup scan whose view was not kept.

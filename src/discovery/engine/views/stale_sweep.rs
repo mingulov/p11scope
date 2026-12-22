@@ -82,8 +82,7 @@ pub(in crate::discovery::engine) fn remove_stale_views(
         };
         discovered
             .cgroup
-            .base_noise_mut()
-            .note_skip(&skipped.subject, &skipped.reason);
+            .note_base_noise(&skipped.subject, &skipped.reason);
         attribution::note(&skipped);
         discovered.cgroup.note_base_skip(skipped);
     }

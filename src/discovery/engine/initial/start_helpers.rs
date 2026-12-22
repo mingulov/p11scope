@@ -192,7 +192,7 @@ pub(crate) struct PinEvidenceGap {
 pub(in crate::discovery::engine) fn flush_rebuilt_noise_to_totals(discovered: &mut Engine) {
     let noise = discovered.publish.take_noise();
     discovered.losses.add_noise(&noise);
-    discovered.cgroup.base_noise_mut().clear();
+    discovered.cgroup.clear_base_noise();
     discovered.view_table.clear_scan_noise();
 }
 

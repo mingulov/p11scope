@@ -309,12 +309,7 @@ pub(in crate::discovery::engine) fn discover_plan(
                 // stays fatal too (deferred): generation_gone is false for
                 // zombies, only reaped exits take the gap path above.
                 if process::generation_gone(*pid) {
-                    if let Some(skipped) = unreadable_member_skip(
-                        *pid,
-                        true,
-                        &format!("the named process exited before discovery: {error}"),
-                        discovered.cgroup.base_noise_mut(),
-                    ) {
+                    if let Some(skipped) = discovered.cgroup.unreadable_member(*pid, true, &format!("the named process exited before discovery: {error}")) {
                         attribution::note(&skipped);
                         discovered.cgroup.note_base_skip(skipped);
                     }
@@ -326,12 +321,7 @@ pub(in crate::discovery::engine) fn discover_plan(
                 // A zombie is an exited generation: silent like a reaped
                 // exit instead of an unreadable-member skip.
                 let gone = process::scan_failure_gone(false, *pid);
-                if let Some(skipped) = unreadable_member_skip(
-                    *pid,
-                    gone,
-                    &format!("the process generation could not be pinned: {error}"),
-                    discovered.cgroup.base_noise_mut(),
-                ) {
+                if let Some(skipped) = discovered.cgroup.unreadable_member(*pid, gone, &format!("the process generation could not be pinned: {error}")) {
                     attribution::note(&skipped);
                     discovered.cgroup.note_base_skip(skipped);
                 }
@@ -538,12 +528,7 @@ pub(in crate::discovery::engine) fn discover_plan(
                 // back to /proc identity: silent like a reaped exit
                 // instead of an unreadable-member skip.
                 let gone = process::scan_failure_gone(view.original_exited() == Ok(true), *pid);
-                if let Some(skipped) = unreadable_member_skip(
-                    *pid,
-                    gone,
-                    &format!("the process could not be scanned: {error:#}"),
-                    discovered.cgroup.base_noise_mut(),
-                ) {
+                if let Some(skipped) = discovered.cgroup.unreadable_member(*pid, gone, &format!("the process could not be scanned: {error:#}")) {
                     attribution::note(&skipped);
                     discovered.cgroup.note_base_skip(skipped);
                 }

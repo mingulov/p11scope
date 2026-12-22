@@ -7,13 +7,22 @@
 use super::*;
 
 /// The report folds many steps into one row; the explicit diagnostics switch
-/// says which step filed a new one.
+/// says which step filed a new one. With `-v` the operator is told of those
+/// the report can call only "discovery unavailable": their texts can name a
+/// path or a process, so they go to the operator's own stderr alone.
 pub(in crate::discovery::engine) fn report_new_gaps(before: &[Skipped], now: &[Skipped]) {
-    if !crate::run::capture_diagnostics_env_on() {
+    let all = crate::run::capture_diagnostics_env_on();
+    if !all && !crate::run::capture_diagnostics_on() {
         return;
     }
+    let unnamed =
+        |skip: &Skipped| crate::render::capture_skipped_out(skip).reason == "discovery unavailable";
     for skip in now.iter().filter(|skip| !before.contains(skip)) {
-        eprintln!("p11scope: gap filed: {}: {}", skip.subject, skip.reason);
+        if all || unnamed(skip) {
+            let text = format!("{}: {}", skip.subject, skip.reason);
+            let text = crate::render::escape_controls(&text);
+            let _ = crate::sink::try_stderr_line(&format!("p11scope: gap filed: {text}"));
+        }
     }
 }
 

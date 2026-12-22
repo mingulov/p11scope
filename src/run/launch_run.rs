@@ -620,11 +620,11 @@ pub(super) fn start_run_member_stops_with(
     match start() {
         Ok(hooks) => Some(hooks),
         Err(error) => {
-            if capture_diagnostics_on() {
-                emit_capture_diagnostic(&format!(
-                    "p11scope: run member first-map stop unavailable: {error:#}"
-                ));
-            }
+            // The report names the gap; only this line can say why.
+            emit_capture_diagnostic(&format!(
+                "p11scope: run member first-map stop unavailable: {}",
+                render::escape_controls(&format!("{error:#}"))
+            ));
             engine.note_member_stop_unavailable();
             None
         }

@@ -248,10 +248,9 @@ impl Engine {
         {
             return false;
         }
-        if !self.newcomer.newcomer_counted.contains_key(&pid) {
-            self.newcomer
-                .newcomer_counted
-                .insert(pid, NewcomerGapCount::Unscanned);
+        let counted = &mut self.newcomer.newcomer_counted;
+        if let std::collections::btree_map::Entry::Vacant(uncounted) = counted.entry(pid) {
+            uncounted.insert(NewcomerGapCount::Unscanned);
             self.cgroup.note_descendant_gap();
         }
         true

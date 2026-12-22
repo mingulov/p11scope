@@ -423,6 +423,26 @@ LEARNED_TABLES_LOST = {
 }
 
 
+# What the fixed pkcs11-tool probe calls, measured (the getter it uses is
+# the tool's own choice). A tool probe has no oracle, so this is its floor.
+TOOL_PROBE_FUNCTIONS = {
+    "nss-softokn": ("C_Initialize", "C_GetSlotList", "C_GetSlotInfo",
+                    "C_GetTokenInfo", "C_Finalize"),
+}
+
+
+def missing_probe_functions(provider, observed, module_path):
+    """The probe's functions with no call on a target row."""
+    sha256, dev, ino = file_identity(module_path)
+    seen = set()
+    for function in observed.get("functions", []):
+        if (function_owner_matches(function, sha256, dev, ino) is not None
+                and function.get("calls", 0)):
+            seen.update(function.get("names", []))
+    return [name for name in TOOL_PROBE_FUNCTIONS.get(provider, ())
+            if name not in seen]
+
+
 def judge_default_row(provider, suite, mode, observed, module_path,
                       oracle=None, manifest_capture=None):
     """(row, recall-or-None) for the default leg's coverage row.
@@ -713,6 +733,13 @@ def main(argv):
         run_ok, run_detail, recall = judge_run_observed(
             observed_c, args.module, oracle_c, capture_c,
             oracle_required=(args.suite == "yes"))
+        if args.suite == "no":
+            missing = missing_probe_functions(provider, observed_c,
+                                              args.module)
+            if missing:
+                run_ok = False
+                run_detail = (f"probe functions not observed: "
+                              f"{', '.join(missing)}; {run_detail}")
         cov_row, cov_recall = judge_default_row(
             provider, args.suite, args.mode, observed_b, args.module,
             oracle_b, capture_c)

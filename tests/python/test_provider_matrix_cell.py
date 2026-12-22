@@ -661,6 +661,22 @@ class DefaultRowTests(unittest.TestCase):
                 self.assertEqual("qualified", row["qualification"], row)
                 self.assertFalse(row["pass"])
 
+    def test_a_tool_probe_that_lost_functions_is_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            module = make_module(tmp)
+            owner = module_identity(module)
+            wanted = _COMPARE.TOOL_PROBE_FUNCTIONS["nss-softokn"]
+            full = observed_doc([function_row([name], owner, 1)
+                                 for name in wanted])
+            self.assertEqual([], _COMPARE.missing_probe_functions(
+                "nss-softokn", full, str(module)))
+            self.assertEqual(list(wanted), _COMPARE.missing_probe_functions(
+                "nss-softokn", observed_doc([]), str(module)))
+            idle = observed_doc([function_row([name], owner, 0)
+                                 for name in wanted])
+            self.assertEqual(list(wanted), _COMPARE.missing_probe_functions(
+                "nss-softokn", idle, str(module)))
+
     def test_calls_that_did_not_happen_fail(self):
         with tempfile.TemporaryDirectory() as tmp:
             module = make_module(tmp)

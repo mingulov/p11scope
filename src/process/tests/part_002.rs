@@ -117,24 +117,40 @@
         }
     }
 
+    /// A hermetic sleeper under `dir`: some hosts' `/bin/sleep` is a
+    /// multicall shim that dispatches on the executed name, so it exits
+    /// under a renamed link.
+    fn compiled_sleeper(dir: &std::path::Path) -> std::path::PathBuf {
+        let source = dir.join("sleeper.c");
+        let sleeper = dir.join("sleeper");
+        std::fs::write(
+            &source,
+            "#include <unistd.h>\nint main(void) { for (;;) sleep(60); return 0; }\n",
+        )
+        .unwrap();
+        assert!(
+            Command::new("gcc")
+                .args(["-O0", "-o"])
+                .arg(&sleeper)
+                .arg(&source)
+                .status()
+                .unwrap()
+                .success()
+        );
+        sleeper
+    }
+
     /// A process chooses its own name, and it need not be UTF-8. Such a
     /// process keeps its start time, liveness, zombie verdict, parent and
     /// thread group: nothing about it may become unreadable.
     #[test]
     fn a_name_that_is_not_utf8_hides_nothing_about_the_process() {
         use std::os::unix::ffi::OsStrExt as _;
-        use std::os::unix::process::CommandExt as _;
         let dir = tempfile::tempdir().unwrap();
+        // The kernel takes comm from the basename of the executed path.
         let link = dir.path().join(std::ffi::OsStr::from_bytes(b"sl\xff\xfeep"));
-        std::os::unix::fs::symlink("/bin/sleep", &link).unwrap();
-        // `arg0` keeps a multicall `sleep` dispatching; the kernel takes
-        // comm from the executed path.
-        let mut child = Command::new(&link)
-            .arg0("sleep")
-            .arg("60")
-            .die_with_parent()
-            .spawn()
-            .unwrap();
+        std::os::unix::fs::symlink(compiled_sleeper(dir.path()), &link).unwrap();
+        let mut child = Command::new(&link).die_with_parent().spawn().unwrap();
         let pid = child.id();
         let raw = std::fs::read(format!("/proc/{pid}/stat")).unwrap();
         assert!(std::str::from_utf8(&raw).is_err(), "fixture name is UTF-8");
@@ -165,26 +181,7 @@
     #[test]
     fn stat_fields_survive_a_comm_with_parens_spaces_and_a_fake_state() {
         let dir = tempfile::tempdir().unwrap();
-        // Hermetic sleeper: this host's `/bin/sleep` is a uutils multicall
-        // shim dispatching on AT_EXECFN (see run.rs `build_sleeper`), so it
-        // exits 1 under a renamed link while GNU sleep survives. `comm` is
-        // the basename the exec was given (at most 15 bytes).
-        let source = dir.path().join("sleeper.c");
-        let sleeper = dir.path().join("sleeper");
-        std::fs::write(
-            &source,
-            "#include <unistd.h>\nint main(void) { for (;;) sleep(60); return 0; }\n",
-        )
-        .unwrap();
-        assert!(
-            Command::new("gcc")
-                .args(["-O0", "-o"])
-                .arg(&sleeper)
-                .arg(&source)
-                .status()
-                .unwrap()
-                .success()
-        );
+        let sleeper = compiled_sleeper(dir.path());
         let link = dir.path().join("a) Z 1 (b");
         std::os::unix::fs::symlink(&sleeper, &link).unwrap();
         let mut child = Command::new(&link).die_with_parent().spawn().unwrap();

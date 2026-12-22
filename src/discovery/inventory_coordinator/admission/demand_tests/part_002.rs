@@ -144,11 +144,56 @@ fn self_mapped_shared_object() -> std::path::PathBuf {
         .expect("the test binary maps a shared object (dynamic libc)")
 }
 
+/// A copy of that shared object in the test's temporary directory, mapped
+/// executable while this value lives. The system's own copy can sit on a
+/// guest's shared host file system, where a mapping and an open of one file
+/// report different identities and no proof is possible.
+struct MappedCopy {
+    dir: tempfile::TempDir,
+    addr: *mut libc::c_void,
+    len: usize,
+}
+
+impl MappedCopy {
+    fn new() -> Self {
+        use std::os::fd::AsRawFd as _;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(self_mapped_shared_object(), dir.path().join("provider.so")).unwrap();
+        let file = std::fs::File::open(dir.path().join("provider.so")).unwrap();
+        let len = file.metadata().unwrap().len() as usize;
+        // SAFETY: a new private file mapping at an address the kernel picks;
+        // nothing reads or runs it, and drop unmaps exactly this range.
+        let addr = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ | libc::PROT_EXEC,
+                libc::MAP_PRIVATE,
+                file.as_raw_fd(),
+                0,
+            )
+        };
+        assert_ne!(addr, libc::MAP_FAILED);
+        Self { dir, addr, len }
+    }
+
+    fn path(&self) -> std::path::PathBuf {
+        self.dir.path().join("provider.so")
+    }
+}
+
+impl Drop for MappedCopy {
+    fn drop(&mut self) {
+        // SAFETY: the range `new` mapped, unmapped once.
+        unsafe { libc::munmap(self.addr, self.len) };
+    }
+}
+
 /// Needs root: a live caller with the provider mapped is
 /// admitted at module level: one attempted caller, a `Mapped`
 /// edge to a module that proves the required object (so the
 /// binder's own module-find succeeds), no outcome, no gap. The
-/// provider is a shared object the test process already maps
+/// provider is a copy of a shared object the test process maps
 /// (found in its own maps, no hard-coded libc path). Needs
 /// `map_files` caps (even self reads are `EPERM` without
 /// `CAP_CHECKPOINT_RESTORE`), like every real-proof test, so it
@@ -158,7 +203,8 @@ fn self_mapped_shared_object() -> std::path::PathBuf {
 #[ignore = "needs map_files caps; run via scripts/run-privileged-lib-tests.sh"]
 fn demand_t1a_mapped_provider_admits_with_edge() {
     let mut coordinator = coordinator_for_demand();
-    let provider = self_mapped_shared_object();
+    let mapped = MappedCopy::new();
+    let provider = mapped.path();
     let (lane, object) = lane_over_file(&provider, "demand-mapped-test");
     let pid = std::process::id();
     let now = crate::attach::monotonic_ns().expect("a test clock reads");

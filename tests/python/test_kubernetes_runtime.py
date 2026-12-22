@@ -179,7 +179,7 @@ class CoordinatorTests(unittest.TestCase):
         shutil.copy2(ROOT / "scripts/lib/splitsources.py",
                      self.root / "scripts/lib/splitsources.py")
         # The staged checker enforces the product schema above its
-        # own directory; stage it like the guard sweep does.
+        # own directory; stage it like the guard corpus gate does.
         schemadir = self.root / "docs" / "schema"
         schemadir.mkdir(parents=True)
         shutil.copy2(ROOT / "docs" / "schema" / "observed-profile-v3.schema.json",

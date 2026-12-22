@@ -138,6 +138,7 @@ RUN = [
     ("test_gate0_tool_failure.py", []),
     ("test_getter_manifest.py", []),
     ("test_guest_stage_local.py", []),
+    ("test_guard_enumeration.py", []),
     ("test_guard_sweep_corpus.py", []),
     ("test_h4a_prepost_userspace.py", ["--self-test"]),
     ("test_caller_reasons_overflow_oracle.py", []),
@@ -320,7 +321,6 @@ _RECEIPTS = "tests/receipt_build_subjects.rs"
 # mention in a comment or a message does not count.
 DRIVEN = {
     "test_audit_oracle.py": _ARTIFACT_CONTRACTS,
-    "test_guard_removal_sweep.py": ".github/workflows/guard-sweep-nightly.yml",
     "test_bpf_map_defs.py": "tests/bpf_map_contracts.rs",
     "test_build_offline.py": _ARTIFACT_CONTRACTS,
     "test_canary_process_custody.py": _ARTIFACT_CONTRACTS,

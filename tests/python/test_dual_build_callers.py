@@ -925,7 +925,7 @@ if "--object-pilot" in args:
                      "json_schema.py", "lane-attach-e2e-oracle.py"):
             shutil.copy2(ROOT / "scripts" / name, self.repo / "scripts" / name)
         # The staged checker enforces the product schema above its
-        # own directory; stage it like the guard sweep does.
+        # own directory; stage it like the guard corpus gate does.
         schemadir = self.repo / "docs" / "schema"
         schemadir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / "docs" / "schema" / "observed-profile-v3.schema.json",

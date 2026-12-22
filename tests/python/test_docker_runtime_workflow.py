@@ -93,7 +93,7 @@ class WorkflowTests(unittest.TestCase):
             shutil.copy(ROOT / "scripts/lib/splitsources.py", scripts / "lib/splitsources.py")
             # The staged checker enforces the product schema above its
             # own directory, mirroring the tree layout (same staging
-            # the guard sweep uses); without it the first entry fails
+            # the guard corpus gate uses); without it the first entry fails
             # closed and the canary gate collapses the failure.
             schemadir = root / "docs" / "schema"
             schemadir.mkdir(parents=True)

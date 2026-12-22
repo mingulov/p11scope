@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Committed sweep-corpus reachability baseline for the guard-removal sweep.
+"""Committed reachability baseline of the guard corpus.
 
-UNREACHED pins the exact set of swept guards (guard IDs from
-test_guard_removal_sweep.enumerate_guards) that the sweep corpus —
-checker self-test plus CANARY_TEST_CLASSES at both widths — never
-executes. test_guard_sweep_corpus.py re-measures this set every run
-and fails on ANY difference in either direction:
+UNREACHED pins the exact set of checker guards (guard IDs from
+guard_enumeration.enumerate_guards) that the corpus — checker
+self-test plus CANARY_TEST_CLASSES at both widths — never executes.
+test_guard_sweep_corpus.py re-measures this set every run and fails on
+ANY difference in either direction:
 
 - newly unreached: coverage was silently lost (typically a corpus
   class dropped out, e.g. behind a helper refactor). Add the class
@@ -16,15 +16,13 @@ and fails on ANY difference in either direction:
   Review the delta, then re-pin.
 
 Guard IDs are content hashes: rewording a guard legitimately churns
-this set like it churns dispositions. Regenerate by running the
-corpus suite's measurement and reviewing its printed delta; do not
-hand-edit entries.
+this set. Regenerate by running the corpus suite's measurement and
+reviewing its printed delta; do not hand-edit entries.
 
 These guards are unreachable-in-corpus, not dead: most live in
 validators owned by other suites (profile-selection details, prearm,
 counter collection), reached there but never here. Reachability is
-statement execution, a weaker claim than refusal — verdicts stay with
-the nightly sweep and dispositions.
+statement execution, a weaker claim than refusal.
 """
 
 UNREACHED = frozenset({

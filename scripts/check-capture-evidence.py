@@ -2102,7 +2102,7 @@ def exact_equal(first, second):
       are small).
 
     The helper is deliberately guard-free (no require/uint/assert, no
-    bare guard calls) so the guard sweep tracks the comparisons that
+    bare guard calls) so the guard corpus tracks the comparisons that
     use it, not the helper itself.
     """
     if isinstance(first, bool) or isinstance(second, bool):
@@ -3453,9 +3453,6 @@ def exact_profile_v3_selection(document, *, terminal=False, run=False):
     else:
         evidence = document
     exact_evidence_keys(evidence, profile=True, terminal=terminal, child=run)
-    # Single-line head: the guard-sweep IDs guards by their first line
-    # plus occurrence, so a bare `require(` here would shift every
-    # later bare-`require(` row in this function.
     require(not metrics_scope_rows(evidence), "the metrics scope row never files on the profile lane")
     if not terminal:
         exact_counter_function_timing(document)
@@ -3765,8 +3762,6 @@ def exact_evidence_keys(evidence, *, profile, terminal=False, child=False, histo
         wanted |= EXIT_RESCAN_KEYS
         exact_exit_rescans(evidence)
     else:
-        # Single-line head: the guard-sweep IDs guards by their first
-        # line plus occurrence (see exact_profile_v3_selection).
         require(not exit_rescan_rows(evidence), "an exit-rescan skip row needs its exit_rescan_* counts")
     if not historical and "gap_exit_mappings" in evidence:
         # 7.10b: instance hooks never attach under aggregate policy,
@@ -8518,7 +8513,7 @@ def exit_rescan_self_test(base):
     # Fix4 Class B (F2/F3): coherent states the strict siblings pass.
     # Direct exact_exit_rescans calls, bypassing the entry boundary on
     # purpose: the original refuses at each guard while the guard-removed
-    # mutant accepts (sweep-proven kills). Entry-level equivalents die
+    # mutant accepts. Entry-level equivalents die
     # at the boundary (matrix cases).
     zeroed = exit_rescan_doc(base)["evidence"]
     zeroed.update(exit_rescan_processes=0, exit_rescan_calls=0,
@@ -8783,7 +8778,7 @@ def _boundary_self_test():
     documents and refuses its violations through the entries' own first
     call. Each negative is boundary-first (a doc the lane logic would
     otherwise accept or crash on), so neutering _refuse_boundary dies
-    here — the wiring proof for the sweep. Per-field killing is the
+    here — the wiring proof. Per-field killing is the
     overlay mutation sweep's job (test_evidence_boundary.py)."""
     base = evidence_fixture({})
     profile = document_fixture(
@@ -9297,7 +9292,7 @@ def self_test():
     # Fix4 Class B (F1): the budget half of the two-key guard has no
     # sibling cover. Direct exact_kernel_control call, bypassing the
     # entry boundary on purpose: the original refuses while the
-    # guard-removed mutant accepts (sweep-proven kill).
+    # guard-removed mutant accepts.
     budgeted = copy.deepcopy(halted["evidence"])
     budgeted["kernel_control"] = dict(
         budgeted["kernel_control"], identity_budget_exhausted=1)
@@ -12572,7 +12567,7 @@ def self_test():
     # Fix4 Class B (F4): unmatched_closes=True through the G3
     # self-referential allowances. Direct exact_counters call, bypassing
     # the entry boundary on purpose: the original refuses at the u64
-    # guard while the guard-removed mutant accepts (sweep-proven kill).
+    # guard while the guard-removed mutant accepts.
     # Entry-level equivalents die at the boundary (matrix cases).
     g3_counters = copy.deepcopy(induced["G3"]["evidence"])
     g3_counters["unmatched_closes"] = True
@@ -13411,7 +13406,7 @@ def self_test():
     # Boundary-valid lane violations (fix5): documents the product
     # schema accepts but the lane must refuse. The tag, scope and
     # provider-count violations die at the boundary or a rowed sibling
-    # (sweep rows name the overlap), so only the induced-selection call,
+    # (rowed siblings name the overlap), so only the induced-selection call,
     # the induced mode guard and the canary mode guard need batteries.
     mistimed_canary = copy.deepcopy(safe)
     mistimed_canary["capture"]["mode"] = "metrics"
@@ -13449,7 +13444,7 @@ def self_test():
     print("induced requires profile capture mode: OK")
     # Product-schema boundary batteries (fix5): every form accepts its
     # valid documents and refuses its violations; neutering the boundary
-    # dies here (the wiring proof for the sweep).
+    # dies here (the wiring proof).
     _boundary_self_test()
     print("product-schema boundary accepts its forms, refuses its violations: OK")
     print("self-test: OK")

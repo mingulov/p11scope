@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
-"""Sweep-corpus completeness gate: reachability pin plus inventory pin.
+"""Guard-corpus completeness gate: reachability pin plus inventory pin.
 
-The sweep (test_guard_removal_sweep.py) runs each guard-removal mutant
-against the checker self-test plus CANARY_TEST_CLASSES. A class that
-belongs in that list but is missing — behind a helper refactor, a
+The checker's guards are exercised by the corpus: the checker
+self-test plus CANARY_TEST_CLASSES (guard_enumeration.py). A class
+that belongs in that list but is missing — behind a helper refactor, a
 direct load_path(CAPTURE_CHECKER), or any other shape no lexical scan
-can enumerate — leaves its guards' mutants falsely green behind
-disposition rows. This suite closes that class two ways:
+can enumerate — would leave its guards unexercised. This suite closes
+that class two ways:
 
 - Reachability pin (behavioral): it instruments a checker copy (a hit
-  call before every enumerated guard, the same enumerate_guards source
-  the sweep uses), runs the sweep's own corpus legs, and requires the
-  measured unreached-guard set to EQUAL the committed baseline in
-  guard_reachability_registry.py. Any drift in either direction fails
-  loudly: newly unreached means coverage was silently lost (typically
-  a corpus class dropped out — restore it, never just re-pin); newly
-  reached means coverage grew (review the delta, then re-pin).
+  call before every guard that enumerate_guards finds), runs the corpus
+  legs, and requires the measured unreached-guard set to EQUAL the
+  committed baseline in guard_reachability_registry.py. Any drift in
+  either direction fails loudly: newly unreached means coverage was
+  silently lost (typically a corpus class dropped out — restore it,
+  never just re-pin); newly reached means coverage grew (review the
+  delta, then re-pin).
 - Inventory pin (membership): it derives the TestCase inventory of
   the canary file itself with a unittest loader and fails closed on
   any discovered class in neither CANARY_TEST_CLASSES nor the
@@ -46,7 +46,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 sys.path.insert(0, str(ROOT / "tests" / "python"))
 sys.dont_write_bytecode = True
-import test_guard_removal_sweep as sweep
+import guard_enumeration as guards_mod
 from guard_reachability_registry import UNREACHED
 
 # The control class for the missing-class simulation: removing it from
@@ -63,7 +63,7 @@ CONTROL_FUNCS = frozenset({"exact_pin_omission_notes", "exact_evidence_keys"})
 
 HIT_PREAMBLE = '''import os as _os
 def _record_hit(gid):
-    _path = _os.environ.get("SWEEP_HITS")
+    _path = _os.environ.get("CORPUS_HITS")
     if _path:
         with open(_path, "a", encoding="utf-8") as _handle:
             _handle.write(gid + "\\n")
@@ -86,7 +86,7 @@ def instrument(source, guards):
     if not lines[0].startswith("#!"):
         raise CorpusError("checker lost its shebang line")
     by_line = {}
-    for _, lineno, _, _, _, gid in guards:
+    for _, lineno, _, _, gid in guards:
         by_line.setdefault(lineno, []).append(gid)
     for lineno in sorted(by_line, reverse=True):
         src = lines[lineno - 1]
@@ -154,7 +154,7 @@ def check_inventory(discovered, listed, excluded):
     STALE-NOT-CHECKER (a removed class cannot leave a stale reason);
     a listed class no longer discovered is STALE-CHECKER (a removed
     class, or a listed class with no tests that the loader cannot
-    see, cannot linger in the sweep selection); and a class in both
+    see, cannot linger in the corpus selection); and a class in both
     lists is OVERLAP (the selection is contradictory).
     """
     records = [f"UNLISTED {name}" for name in sorted(discovered)
@@ -181,12 +181,12 @@ def measure(base):
     Legs: selftest, canary64, canary32, plus reduced64/reduced32
     (control class dropped, positive control).
     """
-    source = sweep.read_source_text(sweep.CHECKER)
-    guards, _ = sweep.enumerate_guards(source)
-    work = sweep.stage_layout(instrument(source, guards), base)
+    source = guards_mod.read_source_text(guards_mod.CHECKER)
+    guards = guards_mod.enumerate_guards(source)
+    work = guards_mod.stage_layout(instrument(source, guards), base)
     checker = work / "scripts" / "check-capture-evidence.py"
-    all_ids = {guard[5] for guard in guards}
-    classes = list(sweep.CANARY_TEST_CLASSES)
+    all_ids = {guard[4] for guard in guards}
+    classes = list(guards_mod.CANARY_TEST_CLASSES)
     reduced = [name for name in classes if name != CONTROL_CLASS]
     legs = [("selftest", None, None)]
     for bits in (64, 32):
@@ -198,17 +198,17 @@ def measure(base):
             hitfile = work / f"hits-{name}.txt"
             hitfile.write_text("", encoding="utf-8")
             env = {**os.environ, "TMPDIR": str(work),
-                   "SWEEP_HITS": str(hitfile)}
+                   "CORPUS_HITS": str(hitfile)}
             if bits is None:
                 rc = run([sys.executable, "-I", str(checker), "--self-test"],
-                         str(ROOT), env, sweep.SUITE_TIMEOUT)
+                         str(ROOT), env, guards_mod.SUITE_TIMEOUT)
             else:
-                rc = run([sys.executable, "-I", str(sweep.TESTFILE),
+                rc = run([sys.executable, "-I", str(guards_mod.TESTFILE),
                           "--target-bits", str(bits), *selected],
                          str(ROOT),
                          {**env, "P11SCOPE_CAPTURE_CHECKER_OVERRIDE":
                           str(checker)},
-                         sweep.SUITE_TIMEOUT)
+                         guards_mod.SUITE_TIMEOUT)
             rcs[name] = rc
             got = {line.strip()
                    for line in hitfile.read_text(encoding="utf-8").splitlines()
@@ -265,9 +265,9 @@ class GuardSweepCorpusTests(unittest.TestCase):
 
     def test_class_inventory_pinned(self):
         """Membership pin: every discovered class is listed or excused."""
-        discovered = discover_canary_classes(sweep.TESTFILE)
-        records = check_inventory(discovered, sweep.CANARY_TEST_CLASSES,
-                                  sweep.NOT_CHECKER_CLASSES)
+        discovered = discover_canary_classes(guards_mod.TESTFILE)
+        records = check_inventory(discovered, guards_mod.CANARY_TEST_CLASSES,
+                                  guards_mod.NOT_CHECKER_CLASSES)
         self.assertEqual(
             records, [],
             "canary class inventory drifted: list a new checker-touching "
@@ -305,7 +305,7 @@ class GuardSweepCorpusTests(unittest.TestCase):
 
     def test_reduced_control_fires(self):
         """Positive control: a corpus missing one class goes red."""
-        if CONTROL_CLASS not in sweep.CANARY_TEST_CLASSES:
+        if CONTROL_CLASS not in guards_mod.CANARY_TEST_CLASSES:
             self.fail(
                 f"control class {CONTROL_CLASS} is not in "
                 f"CANARY_TEST_CLASSES (add it back; only pick a "
@@ -361,54 +361,54 @@ class CorpusVerdictTests(unittest.TestCase):
 
     def test_inventory_unlisted_fails(self):
         """A discovered but unlisted class fails naming UNLISTED."""
-        discovered = (set(sweep.CANARY_TEST_CLASSES)
-                      | set(sweep.NOT_CHECKER_CLASSES)
+        discovered = (set(guards_mod.CANARY_TEST_CLASSES)
+                      | set(guards_mod.NOT_CHECKER_CLASSES)
                       | {"FutureCanaryTests"})
-        records = check_inventory(discovered, sweep.CANARY_TEST_CLASSES,
-                                  sweep.NOT_CHECKER_CLASSES)
+        records = check_inventory(discovered, guards_mod.CANARY_TEST_CLASSES,
+                                  guards_mod.NOT_CHECKER_CLASSES)
         self.assertEqual(records, ["UNLISTED FutureCanaryTests"])
 
     def test_inventory_listed_passes(self):
         """The same class, once listed, passes."""
-        discovered = (set(sweep.CANARY_TEST_CLASSES)
-                      | set(sweep.NOT_CHECKER_CLASSES)
+        discovered = (set(guards_mod.CANARY_TEST_CLASSES)
+                      | set(guards_mod.NOT_CHECKER_CLASSES)
                       | {"FutureCanaryTests"})
         records = check_inventory(discovered,
-                                  (*sweep.CANARY_TEST_CLASSES,
+                                  (*guards_mod.CANARY_TEST_CLASSES,
                                    "FutureCanaryTests"),
-                                  sweep.NOT_CHECKER_CLASSES)
+                                  guards_mod.NOT_CHECKER_CLASSES)
         self.assertEqual(records, [])
 
     def test_inventory_stale_exclusion_fails(self):
         """An exclusion naming no discovered class fails loudly."""
-        discovered = (set(sweep.CANARY_TEST_CLASSES)
-                      | set(sweep.NOT_CHECKER_CLASSES))
-        excluded = dict(sweep.NOT_CHECKER_CLASSES)
+        discovered = (set(guards_mod.CANARY_TEST_CLASSES)
+                      | set(guards_mod.NOT_CHECKER_CLASSES))
+        excluded = dict(guards_mod.NOT_CHECKER_CLASSES)
         excluded["RemovedCanaryTests"] = "stale reason"
-        records = check_inventory(discovered, sweep.CANARY_TEST_CLASSES,
+        records = check_inventory(discovered, guards_mod.CANARY_TEST_CLASSES,
                                   excluded)
         self.assertEqual(records, ["STALE-NOT-CHECKER RemovedCanaryTests"])
 
     def test_inventory_stale_listed_fails(self):
         """A listed class no longer discovered fails naming STALE."""
-        discovered = (set(sweep.CANARY_TEST_CLASSES)
-                      | set(sweep.NOT_CHECKER_CLASSES))
+        discovered = (set(guards_mod.CANARY_TEST_CLASSES)
+                      | set(guards_mod.NOT_CHECKER_CLASSES))
         records = check_inventory(discovered,
-                                  (*sweep.CANARY_TEST_CLASSES,
+                                  (*guards_mod.CANARY_TEST_CLASSES,
                                    "RemovedCanaryTests"),
-                                  sweep.NOT_CHECKER_CLASSES)
+                                  guards_mod.NOT_CHECKER_CLASSES)
         self.assertEqual(records, ["STALE-CHECKER RemovedCanaryTests"])
 
     def test_inventory_overlap_fails(self):
         """A class in both lists fails naming OVERLAP."""
-        discovered = (set(sweep.CANARY_TEST_CLASSES)
-                      | set(sweep.NOT_CHECKER_CLASSES))
-        excluded = dict(sweep.NOT_CHECKER_CLASSES)
-        excluded[sweep.CANARY_TEST_CLASSES[0]] = "contradictory reason"
-        records = check_inventory(discovered, sweep.CANARY_TEST_CLASSES,
+        discovered = (set(guards_mod.CANARY_TEST_CLASSES)
+                      | set(guards_mod.NOT_CHECKER_CLASSES))
+        excluded = dict(guards_mod.NOT_CHECKER_CLASSES)
+        excluded[guards_mod.CANARY_TEST_CLASSES[0]] = "contradictory reason"
+        records = check_inventory(discovered, guards_mod.CANARY_TEST_CLASSES,
                                   excluded)
         self.assertEqual(
-            records, [f"OVERLAP {sweep.CANARY_TEST_CLASSES[0]}"])
+            records, [f"OVERLAP {guards_mod.CANARY_TEST_CLASSES[0]}"])
 
     def test_inventory_clause_mutants_lose_their_records(self):
         """Each new clause is killed by its unit: deleting the clause
@@ -471,7 +471,7 @@ class CorpusVerdictTests(unittest.TestCase):
                 ROOT / "tests" / "python" / "json_signal_lifetime_probe.py")
             copy = sibdir / "test_canary_evidence.py"
             copy.write_text(
-                sweep.TESTFILE.read_text(encoding="utf-8")
+                guards_mod.TESTFILE.read_text(encoding="utf-8")
                 + "\n\nclass FutureCanaryTests(unittest.TestCase):\n"
                 "    def test_future_shape(self):\n"
                 "        pass\n",
@@ -479,17 +479,17 @@ class CorpusVerdictTests(unittest.TestCase):
             )
             discovered = discover_canary_classes(copy)
         self.assertIn("FutureCanaryTests", discovered)
-        records = check_inventory(discovered, sweep.CANARY_TEST_CLASSES,
-                                  sweep.NOT_CHECKER_CLASSES)
+        records = check_inventory(discovered, guards_mod.CANARY_TEST_CLASSES,
+                                  guards_mod.NOT_CHECKER_CLASSES)
         self.assertEqual(records, ["UNLISTED FutureCanaryTests"])
         listed = check_inventory(
-            discovered, (*sweep.CANARY_TEST_CLASSES, "FutureCanaryTests"),
-            sweep.NOT_CHECKER_CLASSES)
+            discovered, (*guards_mod.CANARY_TEST_CLASSES, "FutureCanaryTests"),
+            guards_mod.NOT_CHECKER_CLASSES)
         self.assertEqual(listed, [])
 
     def test_removed_class_end_to_end(self):
         """A listed class deleted from a canary-file copy is STALE."""
-        victim = sweep.CANARY_TEST_CLASSES[0]
+        victim = guards_mod.CANARY_TEST_CLASSES[0]
         with tempfile.TemporaryDirectory(prefix="inventory-e2e-") as directory:
             sibdir = Path(directory) / "wt" / "tests" / "python"
             sibdir.mkdir(parents=True)
@@ -498,7 +498,7 @@ class CorpusVerdictTests(unittest.TestCase):
             (sibdir / "json_signal_lifetime_probe.py").symlink_to(
                 ROOT / "tests" / "python" / "json_signal_lifetime_probe.py")
             tree = ast.parse(
-                sweep.TESTFILE.read_text(encoding="utf-8"))
+                guards_mod.TESTFILE.read_text(encoding="utf-8"))
             pruned = [item for item in tree.body
                       if not (isinstance(item, ast.ClassDef)
                               and item.name == victim)]
@@ -509,8 +509,8 @@ class CorpusVerdictTests(unittest.TestCase):
             copy.write_text(ast.unparse(tree), encoding="utf-8")
             discovered = discover_canary_classes(copy)
         self.assertNotIn(victim, discovered)
-        records = check_inventory(discovered, sweep.CANARY_TEST_CLASSES,
-                                  sweep.NOT_CHECKER_CLASSES)
+        records = check_inventory(discovered, guards_mod.CANARY_TEST_CLASSES,
+                                  guards_mod.NOT_CHECKER_CLASSES)
         self.assertEqual(records, [f"STALE-CHECKER {victim}"])
 
     def test_no_test_class_is_stale_end_to_end(self):
@@ -526,7 +526,7 @@ class CorpusVerdictTests(unittest.TestCase):
                 ROOT / "tests" / "python" / "json_signal_lifetime_probe.py")
             copy = sibdir / "test_canary_evidence.py"
             copy.write_text(
-                sweep.TESTFILE.read_text(encoding="utf-8")
+                guards_mod.TESTFILE.read_text(encoding="utf-8")
                 + "\n\nclass FutureCanaryTests(unittest.TestCase):\n"
                 "    pass\n",
                 encoding="utf-8",
@@ -534,11 +534,11 @@ class CorpusVerdictTests(unittest.TestCase):
             discovered = discover_canary_classes(copy)
         self.assertNotIn("FutureCanaryTests", discovered)
         records = check_inventory(
-            discovered, (*sweep.CANARY_TEST_CLASSES, "FutureCanaryTests"),
-            sweep.NOT_CHECKER_CLASSES)
+            discovered, (*guards_mod.CANARY_TEST_CLASSES, "FutureCanaryTests"),
+            guards_mod.NOT_CHECKER_CLASSES)
         self.assertEqual(records, ["STALE-CHECKER FutureCanaryTests"])
         stale_leg = subprocess.run(
-            [sys.executable, "-I", str(sweep.TESTFILE),
+            [sys.executable, "-I", str(guards_mod.TESTFILE),
              "--target-bits", "64", "FutureCanaryTests"],
             cwd=str(ROOT), stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, timeout=120)

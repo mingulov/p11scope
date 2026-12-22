@@ -32,7 +32,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 SUBJECT = ROOT / "scripts" / "check-canary-evidence.py"
 DUMPER = ROOT / "scripts" / "dump-owned-bpf-maps.py"
-# The guard-removal sweep points this at a temp mutated checker copy;
+# The guard corpus gate points this at a temp mutated checker copy;
 # unset, it is the tree checker.
 CAPTURE_CHECKER = Path(
     os.environ.get("P11SCOPE_CAPTURE_CHECKER_OVERRIDE", "")

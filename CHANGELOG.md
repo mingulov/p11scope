@@ -22,6 +22,9 @@ versioned separately and are opaque, exact dispatch keys.
 
 ### Fixed
 
+- A file that is being written while p11scope looks at it, such as a log,
+  is no longer reported as a provider file that could not be examined,
+  unless what was read of it could be a PKCS#11 provider.
 - A process that maps memory while its list of mappings is read is
   examined all the same: a torn list is read again, up to eight times,
   before it is reported as a gap.

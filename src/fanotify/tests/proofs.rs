@@ -834,8 +834,8 @@ fn learn_oversized_mount_table_owes_uncovered() {
         "the parsed prefix marks, the unseen remainder owes exactly the table gap"
     );
 }
-/// A negative whose ignore mark races a rewrite strikes like every
-/// other unsettled path: two `Changed` outcomes retry silently, the
+/// A possible provider's negative whose ignore mark races a rewrite
+/// strikes like every other unsettled path: two `Changed` outcomes retry silently, the
 /// third files the churn's one torn-read gap, and the generation is
 /// never cached decided. Settled outcomes (`Marked`, `Refused`)
 /// still cache the negative with no strike.
@@ -865,6 +865,7 @@ fn learn_negative_mark_race_strikes_then_files_its_gap() {
         ctx.note_negative(
             generation,
             &file,
+            true,
             super::IgnoreMarkOutcome::Changed,
             super::SendWindow::Live,
         );
@@ -897,12 +898,14 @@ fn learn_negative_mark_race_strikes_then_files_its_gap() {
     ctx.note_negative(
         generation,
         &file,
+        true,
         super::IgnoreMarkOutcome::Marked,
         super::SendWindow::Live,
     );
     ctx.note_negative(
         generation,
         &file,
+        true,
         super::IgnoreMarkOutcome::Refused,
         super::SendWindow::Live,
     );

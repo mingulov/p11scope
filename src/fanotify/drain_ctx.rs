@@ -323,12 +323,13 @@ impl DrainCtx<'_> {
     /// Records a certain negative: cached in user space, and filtered
     /// in the kernel while the ignore-mark budget lasts. A file that
     /// moved under its proof is neither cached nor left marked: its
-    /// next open re-proves the new content, and the churn strikes
-    /// toward the torn-read gap like every other unsettled path.
+    /// next open re-proves the new content, and it counts as unsettled
+    /// like every other unsettled path (see [`Self::note_unsettled`]).
     pub(super) fn note_negative(
         &mut self,
         generation: FileGeneration,
         file: &std::fs::File,
+        admitted: bool,
         outcome: IgnoreMarkOutcome,
         window: SendWindow,
     ) {
@@ -336,24 +337,28 @@ impl DrainCtx<'_> {
             IgnoreMarkOutcome::Marked | IgnoreMarkOutcome::Refused => {
                 self.cache.note_decided(generation, false);
             }
-            IgnoreMarkOutcome::Changed => self.note_unsettled(generation, file, window),
+            IgnoreMarkOutcome::Changed => self.note_unsettled(generation, file, admitted, window),
         }
     }
 
     /// Records a proof the file moved under: no verdict from torn
-    /// bytes is acted on or cached, and the next open retries. At
-    /// [`LEARN_UNSETTLED_STRIKES`] the churn files its one torn-read
-    /// gap for the episode — a proof that stays unstable surfaces
-    /// instead of retrying silently for the whole capture. The send
-    /// is best-effort like the settled park.
+    /// bytes is acted on or cached, and the next open retries. A file
+    /// the cheap byte tests never `admitted` (a log or a data file
+    /// being appended to) has shown nothing that could make it a
+    /// provider: it is no loss, only a retry. An admitted one strikes,
+    /// and at [`LEARN_UNSETTLED_STRIKES`] the churn files its one
+    /// torn-read gap for the episode — a possible provider whose proof
+    /// stays unstable surfaces instead of retrying silently for the
+    /// whole capture. The send is best-effort like the settled park.
     pub(super) fn note_unsettled(
         &mut self,
         generation: FileGeneration,
         file: &std::fs::File,
+        admitted: bool,
         window: SendWindow,
     ) {
         self.stats.unreadable = self.stats.unreadable.saturating_add(1);
-        if self.cache.strike_unstable((generation.0, generation.1)) {
+        if admitted && self.cache.strike_unstable((generation.0, generation.1)) {
             self.file_proof_gap(
                 file,
                 &ProofRefusal::refused(RefusalCause::Changing, "the file moved under its proof"),
@@ -559,10 +564,15 @@ impl DrainCtx<'_> {
         self.stats.checked = self.stats.checked.saturating_add(1);
         // The loader is named inside the proof, after the cheap byte
         // tests admitted the file and before the full parse, bracketed
-        // by pidfd liveness.
-        let naming = || match pidfd.as_ref() {
-            Some(pidfd) => loader_exe_for_pidfd(pidfd.as_fd()),
-            None => (None, Some(LOADER_EXE_UNREADABLE_REASON)),
+        // by pidfd liveness. Reaching it is also what makes the file a
+        // possible provider, whose churn can be a loss.
+        let mut admitted = false;
+        let naming = || {
+            admitted = true;
+            match pidfd.as_ref() {
+                Some(pidfd) => loader_exe_for_pidfd(pidfd.as_fd()),
+                None => (None, Some(LOADER_EXE_UNREADABLE_REASON)),
+            }
         };
         let (proved, _) = scopekit_elf::ProofMeter::run(&mut self.stats.proof, |m| {
             prove_with_loader(&file, naming, m)
@@ -574,7 +584,7 @@ impl DrainCtx<'_> {
             Ok(Some(loader)) => loader,
             Ok(None) => {
                 let outcome = self.mark_ignored_for(generation, &file);
-                self.note_negative(generation, &file, outcome, window);
+                self.note_negative(generation, &file, admitted, outcome, window);
                 return true;
             }
             Err(refusal) => {
@@ -593,7 +603,7 @@ impl DrainCtx<'_> {
                     self.stats.doubted = self.stats.doubted.saturating_add(1);
                     self.file_proof_gap(&file, &refusal, window);
                 } else {
-                    self.note_unsettled(generation, &file, window);
+                    self.note_unsettled(generation, &file, admitted, window);
                 }
                 return true;
             }
@@ -607,7 +617,7 @@ impl DrainCtx<'_> {
             .map(|fresh| generation_unchanged(generation, fresh))
             .unwrap_or(false);
         if !settled {
-            self.note_unsettled(generation, &file, window);
+            self.note_unsettled(generation, &file, admitted, window);
             return true;
         }
         self.stats.proved = self.stats.proved.saturating_add(1);

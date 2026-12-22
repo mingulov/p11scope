@@ -284,6 +284,7 @@ fn dup_fd_high(fd: std::os::unix::io::RawFd) -> std::os::unix::io::RawFd {
     high
 }
 
+mod churn;
 mod drain;
 mod events;
 mod live;

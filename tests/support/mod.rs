@@ -7,7 +7,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(5);
-const SLEEP_ARGUMENT: &str = "287.4139";
+pub(crate) const SLEEP_ARGUMENT: &str = "287.4139";
 
 /// A `Command` extension arming parent-death SIGKILL on the future child:
 /// `PR_SET_PDEATHSIG` in a `pre_exec` hook plus a `getppid` recheck
@@ -85,14 +85,14 @@ impl ChildGuard {
         Err(io::Error::new(io::ErrorKind::TimedOut, timeout))
     }
 
-    fn is_alive(&mut self) -> io::Result<bool> {
+    pub(crate) fn is_alive(&mut self) -> io::Result<bool> {
         if self.live && self.child.try_wait()?.is_some() {
             self.live = false;
         }
         Ok(self.live)
     }
 
-    fn terminate_with(
+    pub(crate) fn terminate_with(
         &mut self,
         kill: impl FnOnce(&mut Child) -> io::Result<()>,
     ) -> io::Result<()> {
@@ -203,7 +203,7 @@ pub struct SameUidNonDescendant {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum LaunchFailure {
+pub(crate) enum LaunchFailure {
     BeforeGo,
     AfterGo,
 }
@@ -213,7 +213,7 @@ impl SameUidNonDescendant {
         Self::spawn_with_failure(None)
     }
 
-    fn spawn_with_failure(failure: Option<LaunchFailure>) -> io::Result<Self> {
+    pub(crate) fn spawn_with_failure(failure: Option<LaunchFailure>) -> io::Result<Self> {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/non-descendant.sh");
         // No parent-death guard can reach the detached target below: the
         // double fork reparents it to init, so on test SIGKILL it sleeps
@@ -387,45 +387,4 @@ impl MatchingDecoy {
 
 pub fn is_sleep(path: &Path) -> bool {
     path.file_name().is_some_and(|name| name == "sleep")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pending_child_kill_failure_returns_without_an_unbounded_wait() {
-        let child = Command::new("sleep")
-            .arg(SLEEP_ARGUMENT)
-            .die_with_parent()
-            .spawn()
-            .unwrap();
-        let mut child = ChildGuard::new(child);
-        let started = Instant::now();
-        let error = child
-            .terminate_with(|_| Err(io::Error::from(io::ErrorKind::PermissionDenied)))
-            .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-        assert!(started.elapsed() < Duration::from_secs(1));
-        assert!(child.is_alive().unwrap());
-        child.terminate().unwrap();
-    }
-
-    #[test]
-    fn launch_cancellation_paths_leave_the_matching_decoy_alive() {
-        let mut decoy = MatchingDecoy::spawn().unwrap();
-        for (failure, reason) in [
-            (
-                LaunchFailure::BeforeGo,
-                "injected launch cancellation before go",
-            ),
-            (LaunchFailure::AfterGo, "injected launch failure after go"),
-        ] {
-            let error = SameUidNonDescendant::spawn_with_failure(Some(failure))
-                .err()
-                .expect("injected launch failure");
-            assert_eq!(error.to_string(), reason, "launch cleanup must succeed");
-            assert!(decoy.is_alive().unwrap(), "failure cleanup touched decoy");
-        }
-    }
 }

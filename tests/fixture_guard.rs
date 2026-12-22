@@ -9,6 +9,15 @@
 #[allow(dead_code)]
 mod support;
 
+// The tests of the shared support helpers live in this one target; the
+// helper files themselves are compiled into many.
+#[allow(dead_code)]
+#[path = "support/coverage.rs"]
+mod coverage;
+#[allow(dead_code)]
+#[path = "support/multi_host.rs"]
+mod multi_host;
+
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use support::DieWithParent as _;
@@ -220,4 +229,155 @@ fn unguarded_sleeper_orphans_without_the_guard() {
         !proc_matches(tree.pid, &tree.start),
         "the control must clean up what it orphaned"
     );
+}
+
+mod child_guards {
+    use super::support::{
+        ChildGuard, DieWithParent as _, LaunchFailure, MatchingDecoy, SLEEP_ARGUMENT,
+        SameUidNonDescendant,
+    };
+    use std::io;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn pending_child_kill_failure_returns_without_an_unbounded_wait() {
+        let child = Command::new("sleep")
+            .arg(SLEEP_ARGUMENT)
+            .die_with_parent()
+            .spawn()
+            .unwrap();
+        let mut child = ChildGuard::new(child);
+        let started = Instant::now();
+        let error = child
+            .terminate_with(|_| Err(io::Error::from(io::ErrorKind::PermissionDenied)))
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(child.is_alive().unwrap());
+        child.terminate().unwrap();
+    }
+
+    #[test]
+    fn launch_cancellation_paths_leave_the_matching_decoy_alive() {
+        let mut decoy = MatchingDecoy::spawn().unwrap();
+        for (failure, reason) in [
+            (
+                LaunchFailure::BeforeGo,
+                "injected launch cancellation before go",
+            ),
+            (LaunchFailure::AfterGo, "injected launch failure after go"),
+        ] {
+            let error = SameUidNonDescendant::spawn_with_failure(Some(failure))
+                .err()
+                .expect("injected launch failure");
+            assert_eq!(error.to_string(), reason, "launch cleanup must succeed");
+            assert!(decoy.is_alive().unwrap(), "failure cleanup touched decoy");
+        }
+    }
+}
+
+mod multi_probe_refusal {
+    use super::multi_host::{as_observer, refusal_from_checks};
+    use p11scope::doctor::{Check, Status};
+
+    fn required(status: Status) -> Check {
+        Check {
+            name: "uprobe-multi attach (own libc)".into(),
+            status,
+        }
+    }
+
+    #[test]
+    fn eligible_multi_probe_is_independent_of_other_doctor_failures() {
+        let checks = [
+            Check {
+                name: "unrelated required capability".into(),
+                status: Status::Fail("unavailable".into()),
+            },
+            required(Status::Ok("self-link proven; delivery unmeasured".into())),
+        ];
+        assert_eq!(refusal_from_checks(&checks), None);
+    }
+
+    #[test]
+    fn ineligible_multi_probe_retains_the_exact_named_reason() {
+        for reason in [
+            "live capture needs CAP_BPF (load BPF programs and attach probes); needs CAP_PERFMON (load BPF programs alongside CAP_BPF): the kernel refused to load p11scope's BPF programs (Operation not permitted). Grant the minimal set: sudo setcap 'cap_bpf,cap_checkpoint_restore,cap_dac_read_search,cap_perfmon,cap_sys_ptrace=ep' /usr/bin/p11scope, or use 'p11scope inspect --pid N' for a scan without capture.",
+            "live capture refused: the kernel refused to load p11scope's BPF programs (Operation not permitted) with CAP_BPF and CAP_PERFMON held - a kernel lockdown, an LSM policy, or a container's seccomp profile is refusing BPF here. Run 'p11scope doctor' for host readiness, or use 'p11scope inspect --pid N' for a scan without capture.",
+            "live capture unavailable: loading p11scope's BPF programs is not supported on this host; run 'p11scope doctor' for host readiness, or use 'p11scope inspect --pid N' for a scan without capture.",
+            "live capture did not start: loading p11scope's BPF programs failed; run 'p11scope doctor' for host readiness, or use 'p11scope inspect --pid N' for a scan without capture.",
+        ] {
+            assert_eq!(
+                refusal_from_checks(&[required(Status::Fail(reason.into()))]),
+                Some(reason.into())
+            );
+        }
+    }
+
+    #[test]
+    fn the_recipe_path_is_retargeted_to_the_observer_only() {
+        let reason = "live capture needs CAP_BPF (load BPF programs and attach probes): the \
+                      kernel refused to load p11scope's BPF programs (Operation not permitted). \
+                      Grant the minimal set: sudo setcap 'cap_bpf=ep' /t/deps/ux-1, or use \
+                      'p11scope inspect --pid N' for a scan without capture.";
+        let observer = as_observer(reason, "/t/deps/ux-1", "/t/p11scope");
+        assert_eq!(
+            observer,
+            reason.replace("'cap_bpf=ep' /t/deps/ux-1,", "'cap_bpf=ep' /t/p11scope,")
+        );
+        assert!(!observer.contains("/t/deps/ux-1"), "{observer}");
+        // A reason without the recipe is returned unchanged.
+        let other = "live capture unavailable: not supported on this host /t/deps/ux-1";
+        assert_eq!(as_observer(other, "/t/deps/ux-1", "/t/p11scope"), other);
+    }
+
+    #[test]
+    fn unknown_missing_or_duplicate_multi_results_are_failures() {
+        for checks in [
+            vec![],
+            vec![Check {
+                name: "uprobe attach (self)".into(),
+                status: Status::Ok("available".into()),
+            }],
+            vec![required(Status::Warn("unproven".into()))],
+            vec![required(Status::NotApplicable("unavailable".into()))],
+            vec![required(Status::Fail("unrelated failure".into()))],
+            vec![required(Status::Fail(
+                "live capture needs root: the old root-only wording".into(),
+            ))],
+            vec![
+                required(Status::Ok("available".into())),
+                required(Status::Ok("available".into())),
+            ],
+        ] {
+            assert!(
+                std::panic::catch_unwind(|| refusal_from_checks(&checks)).is_err(),
+                "accepted unknown Multi result: {checks:?}"
+            );
+        }
+    }
+}
+
+mod coverage_passthrough {
+    use super::coverage::apply_coverage_profile;
+    use std::process::Command;
+
+    #[test]
+    fn coverage_profile_passthrough_sets_only_the_variable() {
+        let mut cmd = Command::new("true");
+        cmd.env_clear();
+        apply_coverage_profile(&mut cmd, Some(std::ffi::OsStr::new("/cov/x-%p-%m.profraw")));
+        let envs: Vec<_> = cmd.get_envs().collect();
+        assert_eq!(envs.len(), 1);
+        assert_eq!(envs[0].0, std::ffi::OsStr::new("LLVM_PROFILE_FILE"));
+        assert_eq!(
+            envs[0].1,
+            Some(std::ffi::OsStr::new("/cov/x-%p-%m.profraw"))
+        );
+        let mut bare = Command::new("true");
+        bare.env_clear();
+        apply_coverage_profile(&mut bare, None);
+        assert_eq!(bare.get_envs().count(), 0);
+    }
 }

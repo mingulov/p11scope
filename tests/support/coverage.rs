@@ -51,27 +51,3 @@ impl RetainCoverageProfile for Command {
         apply_coverage_profile(self, profile.as_deref())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::apply_coverage_profile;
-    use std::process::Command;
-
-    #[test]
-    fn coverage_profile_passthrough_sets_only_the_variable() {
-        let mut cmd = Command::new("true");
-        cmd.env_clear();
-        apply_coverage_profile(&mut cmd, Some(std::ffi::OsStr::new("/cov/x-%p-%m.profraw")));
-        let envs: Vec<_> = cmd.get_envs().collect();
-        assert_eq!(envs.len(), 1);
-        assert_eq!(envs[0].0, std::ffi::OsStr::new("LLVM_PROFILE_FILE"));
-        assert_eq!(
-            envs[0].1,
-            Some(std::ffi::OsStr::new("/cov/x-%p-%m.profraw"))
-        );
-        let mut bare = Command::new("true");
-        bare.env_clear();
-        apply_coverage_profile(&mut bare, None);
-        assert_eq!(bare.get_envs().count(), 0);
-    }
-}

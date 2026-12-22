@@ -249,7 +249,7 @@ fn the_uretprobe_hazard_is_never_decided_by_a_kernel_version() {
     }
     // The positive half: it must actually run the mechanism.
     assert!(
-        code.contains("libc::fork()") && code.contains("SECCOMP_SET_MODE_FILTER"),
+        code.contains("crate::process::child::fork()") && code.contains("SECCOMP_SET_MODE_FILTER"),
         "the verdict must come from forking a child and arming a real seccomp filter"
     );
 }

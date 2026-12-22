@@ -759,6 +759,41 @@
         );
     }
 
+    /// A cycle takes the engine's terminal batch. Whatever the call does, the
+    /// engine has it back afterwards: nobody else can finish it.
+    #[test]
+    fn no_call_leaves_the_coordinator_holding_a_terminal_batch() {
+        type Call = fn(&mut PauseCoordinator, &mut FakeIo) -> bool;
+        let calls: [(&str, Call); 4] = [
+            ("idle service", |pause, io| pause.service(io).is_ok()),
+            ("given-up cycle", |pause, io| {
+                pause.armed = true;
+                io.fallback_ring_loss = pause.ring_loss_baseline + 1;
+                pause.service(io).is_ok() && pause.counters().partial == 1
+            }),
+            ("arm", |pause, io| pause.arm(io).is_ok()),
+            ("revalidate", |pause, io| {
+                pause.revalidate_after_release(io).is_ok()
+            }),
+        ];
+        for (name, call) in calls {
+            let owner = crate::discovery::loader::LoaderContextId::from_case_id(1);
+            let mut io = FakeIo {
+                fail_apply: true,
+                ..FakeIo::default()
+            };
+            let mut coordinator = PauseCoordinator::for_test(PausePolicy::Auto, 41, 9, stopped());
+            coordinator.terminal_batch = Some(TerminalBatch::empty(TerminalAuthority {
+                owner,
+                exports: Vec::new(),
+            }));
+            assert!(call(&mut coordinator, &mut io), "{name}");
+            assert!(coordinator.terminal_batch.is_none(), "{name}");
+            let owners: Vec<_> = io.handed_back.iter().map(|b| b.authority.owner).collect();
+            assert_eq!(owners, [owner], "{name}");
+        }
+    }
+
     fn terminal_export() -> DynamicExportIdentity {
         DynamicExportIdentity {
             object: PinnedObjectId(7),

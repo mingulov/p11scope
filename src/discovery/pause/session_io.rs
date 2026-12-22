@@ -88,6 +88,10 @@ impl PauseIo for SessionPauseIo<'_> {
             .session
             .discovery_dequeue()
             .map_err(|error| format!("discovery dequeue failed: {error:#}"))?;
+        #[cfg(test)]
+        if matches!(item, Some(DiscoveryItem::Record(_))) {
+            super::cell::race::outlast_cycle();
+        }
         if matches!(item, Some(DiscoveryItem::Malformed)) {
             self.malformed = self.malformed.saturating_add(1);
         }
@@ -289,6 +293,23 @@ impl PauseIo for SessionPauseIo<'_> {
                 })?;
         }
         Ok(())
+    }
+
+    fn hand_back_terminal_batch(
+        &mut self,
+        terminal_batch: &mut Option<TerminalBatch>,
+    ) -> Result<(), String> {
+        let Some(batch) = terminal_batch.take() else {
+            return Ok(());
+        };
+        let installed = match self.engine.terminal_batch_installable(&batch) {
+            Ok(()) => self.engine.install_terminal_batch(batch, []),
+            Err(error) => {
+                *terminal_batch = Some(batch);
+                Err(error)
+            }
+        };
+        installed.map_err(|error| format!("terminal discovery batch hand-back failed: {error:#}"))
     }
 
     fn terminal_authority_pending(&self) -> bool {

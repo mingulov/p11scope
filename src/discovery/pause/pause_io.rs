@@ -61,6 +61,11 @@ pub(crate) trait PauseIo {
         &mut self,
         terminal_batch: &mut Option<TerminalBatch>,
     ) -> Result<(), String>;
+    /// Gives a terminal batch the coordinator still holds back to the engine.
+    fn hand_back_terminal_batch(
+        &mut self,
+        terminal_batch: &mut Option<TerminalBatch>,
+    ) -> Result<(), String>;
     fn terminal_authority_pending(&self) -> bool {
         false
     }

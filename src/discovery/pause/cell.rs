@@ -229,15 +229,16 @@ impl PauseCell {
             .map_err(|error| describe("writing PAUSE_PIDS authorization", &error))?;
         #[cfg(test)]
         race::hold_until_won(race::Point::Rearm, || map.get(&key));
-        Ok(ArmOutcome::of(read(map, &key)))
+        let outcome = ArmOutcome::of(read(map, &key));
+        #[cfg(test)]
+        if race::loses_key() {
+            race::key_lost(map.remove(&key).is_ok());
+        }
+        Ok(outcome)
     }
 
     pub(super) fn state(&mut self) -> Result<Authorization, String> {
         let (map, key) = self.bound()?;
-        #[cfg(test)]
-        if race::loses_key() && matches!(map.get(&key), Ok(PAUSE_ARMED)) {
-            race::key_lost(map.remove(&key).is_ok());
-        }
         read(map, &key)
     }
 
@@ -296,8 +297,10 @@ pub(super) mod race {
         Rearm,
         /// Between a removal's ARMED read and its delete.
         Removal,
-        /// The armed key vanishes from the map before a read.
+        /// The key vanishes from the map right after it was armed.
         Lost,
+        /// The first record is read too late for its pause cycle.
+        Late,
     }
 
     thread_local! {
@@ -319,7 +322,23 @@ pub(super) mod race {
     pub(super) fn key_lost(lost: bool) {
         if lost {
             HOLD.set(None);
+            eprintln!(
+                "PAUSE_KEY lost at {} ms",
+                crate::clock::monotonic_ns().unwrap_or(0) / 1_000_000
+            );
         }
+    }
+
+    /// Lets the pause cycle of the record just read run out, once.
+    pub(crate) fn outlast_cycle() {
+        if HOLD.get() == Some(Point::Late) {
+            HOLD.set(None);
+            std::thread::sleep(Duration::from_nanos(super::super::CYCLE_NS * 2));
+        }
+    }
+
+    pub(crate) fn is_held() -> bool {
+        HOLD.get().is_some()
     }
 
     /// Hooks that won inside a held step.

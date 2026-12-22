@@ -83,6 +83,7 @@
         revalidation_pause_owned: Vec<bool>,
         apply_pause_owned: Vec<bool>,
         terminal_batches: Vec<TerminalBatch>,
+        handed_back: Vec<TerminalBatch>,
         reconcile_results: VecDeque<Result<(), String>>,
         terminal_cleanup_results: VecDeque<Result<(), String>>,
         terminal_authority_pending: bool,
@@ -158,6 +159,7 @@
                 revalidation_pause_owned: Vec::new(),
                 apply_pause_owned: Vec::new(),
                 terminal_batches: Vec::new(),
+                handed_back: Vec::new(),
                 reconcile_results: VecDeque::new(),
                 terminal_cleanup_results: VecDeque::new(),
                 terminal_authority_pending: false,
@@ -385,6 +387,14 @@
             }
             terminal_batch.take();
             result
+        }
+
+        fn hand_back_terminal_batch(
+            &mut self,
+            terminal_batch: &mut Option<TerminalBatch>,
+        ) -> Result<(), String> {
+            self.handed_back.extend(terminal_batch.take());
+            Ok(())
         }
 
         fn terminal_authority_pending(&self) -> bool {

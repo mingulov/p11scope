@@ -180,6 +180,7 @@
     "discovery::pause::tests::privileged_pause_default_flags_count_fast_child_exact_lp64",
     "discovery::pause::tests::privileged_pause_hook_wins_inside_a_rearm_lp64",
     "discovery::pause::tests::privileged_pause_hook_wins_inside_a_removal_lp64",
+    "discovery::pause::tests::privileged_pause_late_first_cycle_still_shows_a_later_provider_lp64",
     "discovery::pause::tests::privileged_pause_late_stop_is_released_lp64",
     "discovery::pause::tests::privileged_pause_lost_key_still_shows_a_later_provider_lp64",
     "discovery::pause::tests::privileged_pause_sigint_during_hold_still_writes_report_lp64",

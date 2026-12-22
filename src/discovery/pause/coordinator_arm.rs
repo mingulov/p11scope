@@ -8,6 +8,31 @@ use super::*;
 
 impl PauseCoordinator {
     pub(crate) fn arm(&mut self, io: &mut impl PauseIo) -> Result<ArmResult, PauseError> {
+        let result = self.arm_epoch(io);
+        self.leave(io, result)
+    }
+
+    /// Every way out of the coordinator. A cycle takes the engine's terminal
+    /// batch to apply it under the stop; once the call returns, only the
+    /// engine can finish it. An engine whose batch is kept here waits for it
+    /// for good and drops every later scan of the process.
+    fn leave<T>(
+        &mut self,
+        io: &mut impl PauseIo,
+        result: Result<T, PauseError>,
+    ) -> Result<T, PauseError> {
+        let handed_back = io.hand_back_terminal_batch(&mut self.terminal_batch);
+        let value = result?;
+        handed_back.map_err(|error| Self::policy_error(self.policy, error, false))?;
+        Ok(value)
+    }
+
+    pub(crate) fn service(&mut self, io: &mut impl PauseIo) -> Result<(), PauseError> {
+        let result = self.service_next(io);
+        self.leave(io, result)
+    }
+
+    fn arm_epoch(&mut self, io: &mut impl PauseIo) -> Result<ArmResult, PauseError> {
         if self.policy == PausePolicy::Never || !self.rearming_enabled {
             self.service_disarm_backlog(io)?;
             return Ok(ArmResult::Disabled);
@@ -96,6 +121,11 @@ impl PauseCoordinator {
         &mut self,
         io: &mut impl PauseIo,
     ) -> Result<(), PauseError> {
+        let result = self.revalidate_released(io);
+        self.leave(io, result)
+    }
+
+    fn revalidate_released(&mut self, io: &mut impl PauseIo) -> Result<(), PauseError> {
         loop {
             let pause_owned = self.active_epoch();
             match io.revalidate_after_release(pause_owned) {

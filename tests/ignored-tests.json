@@ -1094,6 +1094,12 @@
     },
     {
       "file": "src/discovery/pause/tests.rs",
+      "path": "discovery::pause::tests::privileged_pause_late_first_cycle_still_shows_a_later_provider_lp64",
+      "reason": "privileged: the first pause cycle runs out before a provider loads, and its calls are still shown (root, BPF, SoftHSM, cc)",
+      "cell": "privileged"
+    },
+    {
+      "file": "src/discovery/pause/tests.rs",
       "path": "discovery::pause::tests::privileged_pause_late_stop_is_released_lp64",
       "reason": "privileged: a real loader hook sends its stop after the pause cycle gave up, and the child still runs on (root, BPF, kprobe, cc)",
       "cell": "privileged"

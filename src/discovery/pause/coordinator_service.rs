@@ -7,7 +7,7 @@
 use super::*;
 
 impl PauseCoordinator {
-    pub(crate) fn service(&mut self, io: &mut impl PauseIo) -> Result<(), PauseError> {
+    pub(super) fn service_next(&mut self, io: &mut impl PauseIo) -> Result<(), PauseError> {
         if self.policy == PausePolicy::Never {
             return Ok(());
         }

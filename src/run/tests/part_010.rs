@@ -334,6 +334,13 @@ impl crate::discovery::pause::PauseIo for HeldPauseIo<'_> {
         Ok(())
     }
 
+    fn hand_back_terminal_batch(
+        &mut self,
+        _: &mut Option<crate::discovery::engine::TerminalBatch>,
+    ) -> std::result::Result<(), String> {
+        Ok(())
+    }
+
     fn revalidate_after_release(
         &mut self,
         _: bool,

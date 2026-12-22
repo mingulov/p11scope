@@ -20,11 +20,22 @@ int main(void) {
     /// C_GetInfo a hundred times, 50 ms apart, and exits 0.
     const LATE_PROVIDER: &str = r#"
 #include <dlfcn.h>
+#include <stdio.h>
+#include <time.h>
 #include <unistd.h>
+static void say(const char *what) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    fprintf(stderr, "LATE_PROVIDER %s at %ld.%03ld\n", what, (long)now.tv_sec,
+            now.tv_nsec / 1000000);
+}
 int main(void) {
+    say("started");
     sleep(2);
+    say("loading");
     void *lib = dlopen(PROVIDER, RTLD_NOW);
     if (!lib) return 3;
+    say("loaded");
     unsigned long (*get)(void ***) = dlsym(lib, "C_GetFunctionList");
     void **table;
     if (!get || get(&table)) return 4;
@@ -33,6 +44,7 @@ int main(void) {
         ((unsigned long (*)(void *))table[3])(info);
         usleep(50000);
     }
+    say("made 100 calls");
     return 0;
 }
 "#;
@@ -316,4 +328,21 @@ int main(void) {
         let calls = wrapper_total_calls(&document);
         assert!((1..=101).contains(&calls), "{calls} calls shown of 101");
         eprintln!("LOST_KEY calls shown: {calls} of 101");
+    }
+
+    /// The first pause cycle runs out before its record is handled. The pause
+    /// is given up for good, and discovery still finds the provider the child
+    /// loads later and shows its calls.
+    #[test]
+    #[ignore = "privileged: the first pause cycle runs out before a provider loads, and its calls are still shown (root, BPF, SoftHSM, cc)"]
+    fn privileged_pause_late_first_cycle_still_shows_a_later_provider_lp64() {
+        let ((), outcome, document) = run_child("late-cycle", LATE_PROVIDER, || {
+            cell::race::hold(cell::race::Point::Late)
+        });
+        assert!(!cell::race::is_held(), "the first cycle ran out");
+        assert_eq!(outcome.evidence.pause, "partial");
+        assert_eq!(outcome.evidence.pause_partial, 1);
+        let calls = wrapper_total_calls(&document);
+        assert!((1..=101).contains(&calls), "{calls} calls shown of 101");
+        eprintln!("LATE_CYCLE calls shown: {calls} of 101");
     }

@@ -477,7 +477,7 @@ fn b2_huge_duration_is_a_usage_error_not_a_panic() {
 #[test]
 fn every_capture_branch_names_the_require_guard() {
     let path = format!("{}/tests/ux_journeys.rs", env!("CARGO_MANIFEST_DIR"));
-    let source = join_parts::read_joined(&path);
+    let source = split_sources::load_joined(Path::new(""), &path).expect("read this test's source");
     assert!(
         source.contains("fn require_capture_positive"),
         "the require guard is missing from {path}"
@@ -532,7 +532,7 @@ fn test_fn_name(segment: &str) -> Option<&str> {
 #[test]
 fn observer_override_uses_the_dedicated_variable() {
     let path = format!("{}/tests/ux_journeys.rs", env!("CARGO_MANIFEST_DIR"));
-    let source = join_parts::read_joined(&path);
+    let source = split_sources::load_joined(Path::new(""), &path).expect("read this test's source");
     assert!(
         source.contains(r#"std::env::var("P11SCOPE_E2E_OBSERVER")"#),
         "bin() must read P11SCOPE_E2E_OBSERVER in {path}"

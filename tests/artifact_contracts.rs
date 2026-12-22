@@ -8,8 +8,6 @@ include!("artifact_contracts/part_001.rs");
 mod transport_boundaries;
 
 mod artifact_contract_exec_stub;
-#[path = "support/join_parts.rs"]
-mod join_parts;
 #[path = "../src/test_support/split_sources.rs"]
 mod split_sources;
 include!("artifact_contracts/part_002.rs");

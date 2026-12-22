@@ -7,7 +7,7 @@
 /// frozen `begin_decision` contract in `records` stays untouched.
 #[test]
 fn switched_calls_decide_begin_through_the_narrowed_arm() {
-    const SOURCE: &str = include_str!("../../crates/ebpf/src/journal_roots.rs");
+    let source = split_sources::read("crates/ebpf/src/journal_roots.rs");
     fn begin_body(source: &str) -> Option<&str> {
         source
             .split_once("    pub(crate) fn begin(")
@@ -25,19 +25,19 @@ fn switched_calls_decide_begin_through_the_narrowed_arm() {
             && !text.contains("if descriptor == 0 {")
     }
     assert!(
-        contract(SOURCE),
+        contract(source),
         "journal begin() must gate its narrowed arm on the switch bit"
     );
-    let start = SOURCE.find("    pub(crate) fn begin(").unwrap();
+    let start = source.find("    pub(crate) fn begin(").unwrap();
     for marker in [
         "switched: bool",
         "begin_action(switched,",
         "BeginAction::Skip",
         "BeginAction::Gap",
     ] {
-        let tail = SOURCE[start..].replacen(marker, "REMOVED", 1);
+        let tail = source[start..].replacen(marker, "REMOVED", 1);
         assert!(
-            !contract(&format!("{}{}", &SOURCE[..start], tail)),
+            !contract(&format!("{}{}", &source[..start], tail)),
             "removed {marker}"
         );
     }
@@ -62,7 +62,7 @@ fn switched_calls_decide_begin_through_the_narrowed_arm() {
 /// the twin pins.
 #[test]
 fn length_stash_acquires_only_through_the_shared_masked_call() {
-    const SOURCE: &str = include_str!("../../crates/ebpf/src/journal_roots.rs");
+    let source = split_sources::read("crates/ebpf/src/journal_roots.rs");
     fn stash_body(source: &str) -> Option<&str> {
         source
             .split_once("    fn stash_length_entry(")
@@ -134,117 +134,117 @@ fn length_stash_acquires_only_through_the_shared_masked_call() {
         !code.replacen(INVOCATION, "", 1).contains("arg_u64")
     }
     assert!(
-        contract(SOURCE),
+        contract(source),
         "stash_length_entry must run the zero-mask block (relay-pending insert, then stale-row delete and return) before acquiring, then acquire only through the single exact acquire_length_entry_args!(arg_u64, ctx, layout, mask, words, present) invocation with no other arg_u64 use"
     );
-    let start = SOURCE.find("    fn stash_length_entry(").unwrap();
+    let start = source.find("    fn stash_length_entry(").unwrap();
     // A wrapped spelling of the pinned invocation (a line break
     // inside a whitespace run) still satisfies the contract.
-    let wrapped = SOURCE[start..].replacen(
+    let wrapped = source[start..].replacen(
         "acquire_length_entry_args!(arg_u64, ctx, layout, mask, words, present);",
         "acquire_length_entry_args!(arg_u64,\n            ctx, layout, mask, words, present);",
         1,
     );
     assert!(
-        contract(&format!("{}{}", &SOURCE[..start], wrapped)),
+        contract(&format!("{}{}", &source[..start], wrapped)),
         "a wrapped pinned invocation must satisfy the contract"
     );
-    let tail = SOURCE[start..].replacen("acquire_length_entry_args!", "REMOVED!", 1);
+    let tail = source[start..].replacen("acquire_length_entry_args!", "REMOVED!", 1);
     assert!(
-        !contract(&format!("{}{}", &SOURCE[..start], tail)),
+        !contract(&format!("{}{}", &source[..start], tail)),
         "a stash that bypasses the shared call must fail the contract"
     );
-    let tail = SOURCE[start..].replacen(
+    let tail = source[start..].replacen(
         "        let mut fetch = ",
         "        let _ = arg_u64(ctx, 6, layout);\n        let mut fetch = ",
         1,
     );
     assert!(
-        !contract(&format!("{}{}", &SOURCE[..start], tail)),
+        !contract(&format!("{}{}", &source[..start], tail)),
         "an extra direct fetch beside the shared call must fail the contract"
     );
-    let tail = SOURCE[start..].replacen("length_entry_fetch_mask(descriptor)", "REMOVED", 1);
+    let tail = source[start..].replacen("length_entry_fetch_mask(descriptor)", "REMOVED", 1);
     assert!(
-        !contract(&format!("{}{}", &SOURCE[..start], tail)),
+        !contract(&format!("{}{}", &source[..start], tail)),
         "an unmasked stash must fail the contract"
     );
     // A widened mask in the invocation (descriptor 31/C_Encrypt:
     // authorized [3, 4] becomes [3, 4, 6]) must fail the contract.
-    let tail = SOURCE[start..].replacen(
+    let tail = source[start..].replacen(
         "acquire_length_entry_args!(arg_u64, ctx, layout, mask, words, present);",
         "acquire_length_entry_args!(arg_u64, ctx, layout, mask | 64, words, present);",
         1,
     );
     assert!(
-        !contract(&format!("{}{}", &SOURCE[..start], tail)),
+        !contract(&format!("{}{}", &source[..start], tail)),
         "a widened mask in the shared call must fail the contract"
     );
     // An equivalent parenthesized spelling of a direct fetch beside
     // the shared call must fail the contract.
-    let tail = SOURCE[start..].replacen(
+    let tail = source[start..].replacen(
         "        let mut fetch = ",
         "        let _ = (arg_u64)(ctx, 6, layout);\n        let mut fetch = ",
         1,
     );
     assert!(
-        !contract(&format!("{}{}", &SOURCE[..start], tail)),
+        !contract(&format!("{}{}", &source[..start], tail)),
         "an equivalent parenthesized direct fetch must fail the contract"
     );
     // A rebound descriptor before the mask definition (descriptor 94
     // selects the DecapsulateKey scalar [6] even on an Encrypt
     // descriptor 31 authorizing [3, 4], or a narrowed 0 authorizing
     // none) must fail the contract.
-    let tail = SOURCE[start..].replacen(
+    let tail = source[start..].replacen(
         "        let mask = length_entry_fetch_mask(descriptor);",
         "        let descriptor = 94;\n        let mask = length_entry_fetch_mask(descriptor);",
         1,
     );
     assert!(
-        !contract(&format!("{}{}", &SOURCE[..start], tail)),
+        !contract(&format!("{}{}", &source[..start], tail)),
         "a rebound descriptor before the mask definition must fail the contract"
     );
     // A weakened zero-mask refusal (descriptor 0 bypasses the required
     // early delete and return) must fail the contract.
-    let tail = SOURCE[start..].replacen(
+    let tail = source[start..].replacen(
         "        if mask == 0 {",
         "        if mask == 0 && descriptor != 0 {",
         1,
     );
     assert!(
-        !contract(&format!("{}{}", &SOURCE[..start], tail)),
+        !contract(&format!("{}{}", &source[..start], tail)),
         "a weakened zero-mask refusal must fail the contract"
     );
     // A relay gate admitting every zero-mask descriptor (any
     // kindless call opens a pending row) must fail the contract.
-    let tail = SOURCE[start..].replacen(
+    let tail = source[start..].replacen(
         "if length_relay_kind_for_descriptor(descriptor).is_some() {",
         "if true {",
         1,
     );
     assert!(
-        !contract(&format!("{}{}", &SOURCE[..start], tail)),
+        !contract(&format!("{}{}", &source[..start], tail)),
         "an ungated relay-pending insert must fail the contract"
     );
     // A fetch inside the zero-mask relay arm (the pending row must
     // open with no read) must fail the contract.
-    let tail = SOURCE[start..].replacen(
+    let tail = source[start..].replacen(
         "            let mut row = EvidenceStart::default();",
         "            let mut row = EvidenceStart::default();\n            let _ = arg_u64(ctx, 4, layout);",
         1,
     );
     assert!(
-        !contract(&format!("{}{}", &SOURCE[..start], tail)),
+        !contract(&format!("{}{}", &source[..start], tail)),
         "a fetch inside the zero-mask relay arm must fail the contract"
     );
     // A relay arm without its pending insert (the outer never gets
     // a row to fill) must fail the contract.
-    let tail = SOURCE[start..].replacen(
+    let tail = source[start..].replacen(
         "                if EVIDENCE_START.insert(key, &row, 0).is_err() {",
         "                if REMOVED {",
         1,
     );
     assert!(
-        !contract(&format!("{}{}", &SOURCE[..start], tail)),
+        !contract(&format!("{}{}", &source[..start], tail)),
         "a relay arm without its pending insert must fail the contract"
     );
 }
@@ -347,7 +347,7 @@ fn length_acquisition_binds_each_guard_to_its_literal_index() {
 /// operator |= on pointer prohibited", observed on 7.0).
 #[test]
 fn length_trailer_null_checks_the_start_pointer_explicitly() {
-    const SOURCE: &str = include_str!("../../crates/ebpf/src/journal_roots.rs");
+    let source = split_sources::read("crates/ebpf/src/journal_roots.rs");
     fn trailer_body(source: &str) -> Option<&str> {
         source
             .split_once("    pub(crate) fn length_trailer_for_return(")
@@ -361,24 +361,24 @@ fn length_trailer_null_checks_the_start_pointer_explicitly() {
         text.contains("start.is_null()") && !text.contains(".map(|start| start.ts_ns)")
     }
     assert!(
-        contract(SOURCE),
+        contract(source),
         "length_trailer_for_return must null-check the START pointer explicitly"
     );
-    let start = SOURCE
+    let start = source
         .find("    pub(crate) fn length_trailer_for_return(")
         .unwrap();
-    let tail = SOURCE[start..].replacen("start.is_null()", "REMOVED", 1);
+    let tail = source[start..].replacen("start.is_null()", "REMOVED", 1);
     assert!(
-        !contract(&format!("{}{}", &SOURCE[..start], tail)),
+        !contract(&format!("{}{}", &source[..start], tail)),
         "removed start.is_null()"
     );
-    let tail = SOURCE[start..].replacen(
+    let tail = source[start..].replacen(
         "Some(unsafe { (*start).ts_ns })",
         "unsafe { p11_owner_start_get(key, 0).as_ref() }.map(|start| start.ts_ns)",
         1,
     );
     assert!(
-        !contract(&format!("{}{}", &SOURCE[..start], tail)),
+        !contract(&format!("{}{}", &source[..start], tail)),
         "an as_ref().map chain must fail the contract"
     );
 }
@@ -398,7 +398,7 @@ fn length_trailer_null_checks_the_start_pointer_explicitly() {
 /// fails.
 #[test]
 fn length_end_stamps_the_cookie_derived_function() {
-    const SOURCE: &str = include_str!("../../crates/ebpf/src/journal_roots.rs");
+    let source = split_sources::read("crates/ebpf/src/journal_roots.rs");
     const SIGNATURE: &str = "    pub(crate) fn ordinary_return<Record: ReturnPayload>(";
     // Whitespace runs collapse to one space, so indentation and line
     // breaks are free inside a pinned body while any inserted, removed
@@ -715,7 +715,7 @@ fn object_return_ordinary_derives_the_descriptor_from_the_cookie_twice() {
 /// mismatches on its own cell.
 #[test]
 fn length_stash_lifecycle_pins_insert_delete_and_failure_counts() {
-    const SOURCE: &str = include_str!("../../crates/ebpf/src/journal_roots.rs");
+    let source = split_sources::read("crates/ebpf/src/journal_roots.rs");
     fn body<'a>(source: &'a str, marker: &str) -> Option<&'a str> {
         source
             .split_once(marker)
@@ -766,16 +766,16 @@ fn length_stash_lifecycle_pins_insert_delete_and_failure_counts() {
                 >= 2
     }
     assert!(
-        stash_contract(SOURCE),
+        stash_contract(source),
         "stash_length_entry must insert the relay-pending row before the adapter call and the retention row after it, delete on both refusals and bump insert failures twice"
     );
     assert!(
-        trailer_contract(SOURCE),
+        trailer_contract(source),
         "length_trailer_for_return must delete unconditionally and bump mismatches"
     );
     const STASH: &str = "    fn stash_length_entry(";
-    let stash_start = SOURCE.find(STASH).unwrap();
-    let stash_text = body(SOURCE, STASH).unwrap();
+    let stash_start = source.find(STASH).unwrap();
+    let stash_text = body(source, STASH).unwrap();
     let stash_abs = stash_start + STASH.len();
     // Every lifecycle token must kill from every occurrence inside
     // the stash body: the relay-pending insert and the ordinary
@@ -792,7 +792,7 @@ fn length_stash_lifecycle_pins_insert_delete_and_failure_counts() {
         let mut occurrences = 0;
         while let Some(rel) = stash_text[search_from..].find(marker) {
             let abs = stash_abs + search_from + rel;
-            let mut mutant = SOURCE.to_string();
+            let mut mutant = source.to_string();
             mutant.replace_range(abs..abs + marker.len(), "REMOVED");
             assert!(
                 !stash_contract(&mutant),
@@ -806,16 +806,16 @@ fn length_stash_lifecycle_pins_insert_delete_and_failure_counts() {
             "marker {marker} must occur in the stash body"
         );
     }
-    let trailer_start = SOURCE
+    let trailer_start = source
         .find("    pub(crate) fn length_trailer_for_return(")
         .unwrap();
     for marker in [
         "let _ = EVIDENCE_START.remove(key);",
         "bump_evidence(EVIDENCE_LENGTH_STASH_MISMATCHES)",
     ] {
-        let tail = SOURCE[trailer_start..].replacen(marker, "REMOVED", 1);
+        let tail = source[trailer_start..].replacen(marker, "REMOVED", 1);
         assert!(
-            !trailer_contract(&format!("{}{}", &SOURCE[..trailer_start], tail)),
+            !trailer_contract(&format!("{}{}", &source[..trailer_start], tail)),
             "removed {marker}"
         );
     }

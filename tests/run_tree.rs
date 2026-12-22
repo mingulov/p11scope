@@ -19,8 +19,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
-#[path = "support/join_parts.rs"]
-mod join_parts;
+#[path = "../src/test_support/split_sources.rs"]
+mod split_sources;
 include!("run_tree/part_001.rs");
 include!("run_tree/part_002.rs");
 include!("run_tree/part_003.rs");

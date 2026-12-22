@@ -214,7 +214,8 @@ fn run_group_within(
     }
 }
 fn read(path: &str) -> String {
-    join_parts::read_joined(path)
+    split_sources::load_joined(std::path::Path::new("."), path)
+        .unwrap_or_else(|error| panic!("reading {path}: {error}"))
 }
 fn between<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
     source

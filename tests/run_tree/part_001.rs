@@ -138,7 +138,7 @@ fn bin() -> PathBuf {
 #[test]
 fn observer_override_uses_the_dedicated_variable() {
     let path = format!("{}/tests/run_tree.rs", env!("CARGO_MANIFEST_DIR"));
-    let source = join_parts::read_joined(&path);
+    let source = split_sources::load_joined(Path::new(""), &path).expect("read this test's source");
     assert!(
         source.contains(r#"std::env::var("P11SCOPE_E2E_OBSERVER")"#),
         "bin() must read P11SCOPE_E2E_OBSERVER in {path}"

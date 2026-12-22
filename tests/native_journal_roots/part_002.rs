@@ -17,7 +17,7 @@
 /// read).
 #[test]
 fn length_relay_dispatch_pins_token_fill_and_return() {
-    const SOURCE: &str = include_str!("../../crates/ebpf/src/journal_roots.rs");
+    let source = split_sources::read("crates/ebpf/src/journal_roots.rs");
     fn body<'a>(source: &'a str, marker: &str) -> Option<&'a str> {
         source
             .split_once(marker)
@@ -188,23 +188,23 @@ fn length_relay_dispatch_pins_token_fill_and_return() {
         normalized(&code_only(text)) == EXPECTED
     }
     assert!(
-        dispatch_contract(SOURCE),
+        dispatch_contract(source),
         "p11_entry_journal_length must route completed-2 tokens to relay_length_entry"
     );
     assert!(
-        fill_contract(SOURCE),
+        fill_contract(source),
         "relay_length_entry must gate on source and pending row, copy the live row out, derive the mask from the descriptor, fetch once through the shared call with no other raw reader, shape through the adapter on the row stamp, fill first-wins and write the row back"
     );
     assert!(
-        return_contract(SOURCE),
+        return_contract(source),
         "relay_return_relayed must gate on relay kind, take the length path when relayed and remove a still-pending row"
     );
     assert!(
-        return_root_contract(SOURCE),
+        return_root_contract(source),
         "p11_return_journal_length must be exactly: keep the endpoint stack, enter the stop gate, derive the descriptor from the cookie, dispatch on `length_kind_for_descriptor(descriptor).is_none() && !relay_return_relayed(&ctx, descriptor)` - completing a still-pending relay outer in the base form with `p11_return_impl::<true, false>`, releasing the stop gate and returning - and send a relayed or kinded one down the length path with `p11_return_impl::<true, true>` and one gate release"
     );
     assert!(
-        length_trailer_contract(SOURCE),
+        length_trailer_contract(source),
         "length_trailer_for_return must be exactly: copy and delete the stash row, re-derive the descriptor from the cookie, resolve the kind with the fail-closed scalar fallback, resolve unavailable for a missing row and a refused join, null-check the START pointer explicitly (never an as_ref().map chain), call the adapter and bump a stash mismatch"
     );
     const ENTRY_ROOT: &str = "    pub fn p11_entry_journal_length(ctx: ProbeContext) -> u32 {";
@@ -280,14 +280,14 @@ fn length_relay_dispatch_pins_token_fill_and_return() {
             "let _ = EVIDENCE_START.remove(&key);",
         ),
     ] {
-        let start = SOURCE.find(body_marker).unwrap();
-        let text = body(SOURCE, body_marker).unwrap();
+        let start = source.find(body_marker).unwrap();
+        let text = body(source, body_marker).unwrap();
         let abs = start + body_marker.len();
         let mut search_from = 0;
         let mut occurrences = 0;
         while let Some(rel) = text[search_from..].find(marker) {
             let at = abs + search_from + rel;
-            let mut mutant = SOURCE.to_string();
+            let mut mutant = source.to_string();
             mutant.replace_range(at..at + marker.len(), "REMOVED");
             assert!(
                 !contract(&mutant),
@@ -364,13 +364,13 @@ fn length_relay_dispatch_pins_token_fill_and_return() {
             "bump_evidence(EVIDENCE_LENGTH_STASH_MISMATCHES)",
         ),
     ] {
-        let text = function_body(SOURCE, signature).unwrap();
-        let text_start = text.as_ptr() as usize - SOURCE.as_ptr() as usize;
+        let text = function_body(source, signature).unwrap();
+        let text_start = text.as_ptr() as usize - source.as_ptr() as usize;
         let mut search_from = 0;
         let mut occurrences = 0;
         while let Some(rel) = text[search_from..].find(marker) {
             let at = text_start + search_from + rel;
-            let mut mutant = SOURCE.to_string();
+            let mut mutant = source.to_string();
             mutant.replace_range(at..at + marker.len(), "REMOVED");
             assert!(
                 !contract(&mutant),
@@ -384,8 +384,8 @@ fn length_relay_dispatch_pins_token_fill_and_return() {
     // A pending check moved below the shared fetch (speculative read
     // before the row is confirmed pending) must fail the fill
     // contract even though every token is still present.
-    let fill_start = SOURCE.find(FILL).unwrap();
-    let fill_text = body(SOURCE, FILL).unwrap();
+    let fill_start = source.find(FILL).unwrap();
+    let fill_text = body(source, FILL).unwrap();
     let pending_block =
         "        if pending.ev_flags != EV_FLAG_RELAY_PENDING {\n            return;\n        }\n";
     let fetch_line =
@@ -405,9 +405,9 @@ fn length_relay_dispatch_pins_token_fill_and_return() {
     let abs = fill_start + FILL.len();
     let mutant = format!(
         "{}{}{}",
-        &SOURCE[..abs],
+        &source[..abs],
         moved,
-        &SOURCE[abs + fill_text.len()..]
+        &source[abs + fill_text.len()..]
     );
     assert!(
         !fill_contract(&mutant),
@@ -416,7 +416,7 @@ fn length_relay_dispatch_pins_token_fill_and_return() {
     // Swapped return dispatches must fail the whole-body return contract
     // even though every token is still present: the guarded call is the
     // base form and the fall-through is the length path.
-    let return_text = function_body(SOURCE, RETURN_ROOT_SIGNATURE).unwrap();
+    let return_text = function_body(source, RETURN_ROOT_SIGNATURE).unwrap();
     let base_call = "let rc = p11_return_impl::<true, false>(ctx);";
     let length_call = "let rc = p11_return_impl::<true, true>(ctx);";
     assert_eq!(return_text.matches(base_call).count(), 1);
@@ -425,12 +425,12 @@ fn length_relay_dispatch_pins_token_fill_and_return() {
         .replacen(base_call, "SWAPPED", 1)
         .replacen(length_call, base_call, 1)
         .replacen("SWAPPED", length_call, 1);
-    let return_abs = return_text.as_ptr() as usize - SOURCE.as_ptr() as usize;
+    let return_abs = return_text.as_ptr() as usize - source.as_ptr() as usize;
     let mutant = format!(
         "{}{}{}",
-        &SOURCE[..return_abs],
+        &source[..return_abs],
         swapped,
-        &SOURCE[return_abs + return_text.len()..]
+        &source[return_abs + return_text.len()..]
     );
     assert!(
         !return_root_contract(&mutant),
@@ -482,7 +482,7 @@ fn length_object_return_abandons_the_stash_when_unemitted() {
 /// and the modeled object half — abandon in that arm.
 #[test]
 fn length_identity_refusal_abandons_the_stash_on_both_halves() {
-    const ROOTS: &str = include_str!("../../crates/ebpf/src/journal_roots.rs");
+    let roots = split_sources::read("crates/ebpf/src/journal_roots.rs");
     let main = split_sources::read("crates/ebpf/src/main.rs");
     fn body<'a>(source: &'a str, marker: &str, end: &str) -> Option<&'a str> {
         source
@@ -521,7 +521,7 @@ fn length_identity_refusal_abandons_the_stash_on_both_halves() {
         arm_abandons(text)
     }
     assert!(
-        ordinary_contract(ROOTS),
+        ordinary_contract(roots),
         "ordinary_return must abandon the stash in its identity-refusal arm"
     );
     assert!(
@@ -532,16 +532,16 @@ fn length_identity_refusal_abandons_the_stash_on_both_halves() {
     // contract. The removal targets the identity arm specifically
     // (the aggregate gate above it abandons too, so a first-match
     // removal would prove nothing).
-    let start = ROOTS
+    let start = roots
         .find("    pub(crate) fn ordinary_return<Record: ReturnPayload>(")
         .unwrap();
     let marker = "length_return_abandon(&key)";
-    let identity = ROOTS[start..].find("!image_pair_matches").unwrap() + start;
-    let abandon = ROOTS[identity..].find(marker).unwrap() + identity;
+    let identity = roots[start..].find("!image_pair_matches").unwrap() + start;
+    let abandon = roots[identity..].find(marker).unwrap() + identity;
     let mutated = format!(
         "{}REMOVED{}",
-        &ROOTS[..abandon],
-        &ROOTS[abandon + marker.len()..]
+        &roots[..abandon],
+        &roots[abandon + marker.len()..]
     );
     assert!(
         !ordinary_contract(&mutated),

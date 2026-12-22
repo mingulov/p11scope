@@ -17,10 +17,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use support::DieWithParent as _;
 
-#[path = "support/join_parts.rs"]
-mod join_parts;
 #[path = "support/multi_host.rs"]
 mod multi_host;
+#[path = "../src/test_support/split_sources.rs"]
+mod split_sources;
 #[allow(dead_code)]
 mod support;
 include!("ux_journeys/part_001.rs");

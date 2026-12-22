@@ -103,6 +103,22 @@ Terminal output names it `live export hook`; version-3 JSON keeps the generic
 `discovery subject` / `discovery unavailable` row. Neither gives a missed-call count.
 A retry that fails also reports its own cause.
 
+<a id="ki-55"></a>
+### KI-55: `run` can miss a provider's table calls and show calls that never happened
+
+With Haskoki 0.5.0.0, `p11scope run` without `--manifest` can count only the
+`C_GetInterface` and `C_GetInterfaceList` calls and miss the calls made
+through the returned function tables. The report reads `PARTIAL - calls may
+be missing`, names skipped functions as `function entry unavailable`, and
+says that a learned provider's tables lost their pinned identity; it gives no
+missed-call count. When the traced program is a non-PIE executable, `run` can
+also show an `(unnamed)` function whose calls all return errors: these are
+calls of one of the program's own functions, not provider calls. `--manifest`
+(built with `p11scope-discover`) restores the missed calls but does not remove
+the false row.
+
+Since: v0.8.0 behaves the same. Planned fix: not scheduled.
+
 Since: v0.8.0. Retry and reporting changes target v0.8.2.
 
 ## Known limitations in 0.7.3
@@ -163,7 +179,7 @@ Since: v0.7.1 behaves the same. Planned fix: 0.9.0.
 ## Known limitations in 0.7.2
 
 <!-- p11scope-known-issues-v1
-{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false},{"id":"KI-43","test":false},{"id":"KI-44","test":false},{"id":"KI-45","test":false},{"id":"KI-46","test":true},{"id":"KI-47","test":true},{"id":"KI-48","test":false},{"id":"KI-49","test":false},{"id":"KI-50","test":false},{"id":"KI-51","test":false},{"id":"KI-52","test":false},{"id":"KI-53","test":false},{"id":"KI-54","test":false}]}
+{"schema":"p11scope/known-issues/v1","issues":[{"id":"KI-01","test":true},{"id":"KI-02","test":true},{"id":"KI-03","test":true},{"id":"KI-04","test":true},{"id":"KI-05","test":false},{"id":"KI-06","test":true},{"id":"KI-07","test":false},{"id":"KI-08","test":true},{"id":"KI-09","test":false},{"id":"KI-11","test":false},{"id":"KI-12","test":false},{"id":"KI-13","test":false},{"id":"KI-14","test":false},{"id":"KI-15","test":false},{"id":"KI-16","test":false},{"id":"KI-17","test":false},{"id":"KI-18","test":false},{"id":"KI-19","test":false},{"id":"KI-20","test":false},{"id":"KI-21","test":false},{"id":"KI-22","test":false},{"id":"KI-23","test":false},{"id":"KI-24","test":false},{"id":"KI-25","test":true},{"id":"KI-26","test":false},{"id":"KI-27","test":false},{"id":"KI-28","test":true},{"id":"KI-30","test":false},{"id":"KI-31","test":false},{"id":"KI-32","test":false},{"id":"KI-33","test":false},{"id":"KI-34","test":false},{"id":"KI-35","test":false},{"id":"KI-36","test":false},{"id":"KI-37","test":false},{"id":"KI-38","test":false},{"id":"KI-39","test":false},{"id":"KI-40","test":false},{"id":"KI-41","test":false},{"id":"KI-42","test":false},{"id":"KI-43","test":false},{"id":"KI-44","test":false},{"id":"KI-45","test":false},{"id":"KI-46","test":true},{"id":"KI-47","test":true},{"id":"KI-48","test":false},{"id":"KI-49","test":false},{"id":"KI-50","test":false},{"id":"KI-51","test":false},{"id":"KI-52","test":false},{"id":"KI-53","test":false},{"id":"KI-54","test":false},{"id":"KI-55","test":true}]}
 -->
 
 The following limits are current for v0.7.2. Each entry says what you

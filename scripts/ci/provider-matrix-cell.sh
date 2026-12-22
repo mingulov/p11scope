@@ -9,7 +9,7 @@
 # `p11scope inventory --pid`. Judged by
 # provider_matrix_cell_compare.py: identical results, observer-clean,
 # run-observed on the manifest leg (FAIL when the provider is not
-# observed), the informational default-leg coverage row, inventory-pid
+# observed), the default-leg coverage row (recall floor), inventory-pid
 # (FAIL when the provider is not observed) and the discover row
 # (kryoptic-multi-table for kryoptic). Fresh token per cell; PINs via
 # P11TEST_PIN/P11TEST_SO_PIN env (PROVIDER_PIN/PROVIDER_SO_PIN override
@@ -29,6 +29,15 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd) || exit 2
 REPO=$(cd "$HERE/../.." && pwd) || exit 2
 MATRIX_DIR=$REPO/scripts/provider-matrix
+if [ "${1:-}" = --list-cells ]; then
+  # The cell ids results.jsonl can carry (known-failing discovery).
+  for name in kryoptic haskoki nss-softokn; do
+    printf "$name-%s\n" identical-results observer-clean run-observed \
+      default-run-coverage default-run-coverage-full inventory-pid
+  done
+  printf '%s\n' kryoptic-multi-table haskoki-discover nss-softokn-discover
+  exit 0
+fi
 if [ $# -ne 2 ]; then echo "usage: provider-matrix-cell.sh P11SCOPE OUTDIR" >&2; exit 2; fi
 P=$1; OUT=$2
 [ -x "$P" ] || { echo "provider-matrix-cell: no executable observer: $P" >&2; exit 2; }
@@ -445,7 +454,7 @@ if [ "$PROVIDER_SUITE" = yes ]; then
     --module "$PKCS11_MODULE" \
     --discover-rc "$(cat "$OUT/discover.exit")" --manifest "$OUT/manifest.json" \
     --discover-stderr "$OUT/discover.stderr.log" \
-    --suite yes \
+    --suite yes --mode "$MODE" \
     --results-a "$OUT/leg-a/results.json" --report-a "$OUT/leg-a/report.jsonl" \
     --exit-a "$(cat "$OUT/leg-a/exit.txt")" --wall-a "$(cat "$OUT/leg-a/wall.txt")" \
     --results-b "$OUT/leg-b/results.json" --report-b "$OUT/leg-b/report.jsonl" \
@@ -461,7 +470,7 @@ else
     --module "$PKCS11_MODULE" \
     --discover-rc "$(cat "$OUT/discover.exit")" --manifest "$OUT/manifest.json" \
     --discover-stderr "$OUT/discover.stderr.log" \
-    --suite no \
+    --suite no --mode "$MODE" \
     --exit-a "$(cat "$OUT/leg-a/exit.txt")" --wall-a "$(cat "$OUT/leg-a/wall.txt")" \
     --exit-b "$(cat "$OUT/leg-b/exit.txt")" --wall-b "$(cat "$OUT/leg-b/wall.txt")" \
     --exit-c "$(cat "$OUT/leg-c/exit.txt")" --wall-c "$(cat "$OUT/leg-c/wall.txt")" \

@@ -16,11 +16,12 @@ reader-less providers) against one provider in three legs ((a) alone,
 - <provider>-run-observed: calls attributed to the provider module in
   the manifest leg are > 0, else FAIL as not observed (with the oracle
   call_recall as the coverage figure when an rv-trace oracle exists);
-- <provider>-default-run-coverage: nonqualifying record of the default
-  (no-manifest) leg's attribution and recall, which short-lived suite
-  workers routinely blind. Recall counts only named rows owned by the
-  target module; backend-module rows and `names: ["unknown"]` rows are
-  reported separately and never stand in for target coverage;
+- <provider>-default-run-coverage (full mode: -default-run-coverage-full):
+  the default (no-manifest) leg shows named target calls, with the suite
+  oracle's call recall at or above the provider's measured floor. Recall
+  counts only named rows owned by the target module; backend-module rows
+  and `names: ["unknown"]` rows are reported separately and never stand
+  in for target coverage;
 - <provider>-inventory-pid: the workload pid is a caller AND the provider
   module carries edge calls, else FAIL as not observed;
 - the discover row (<provider>-discover, or kryoptic-multi-table for
@@ -40,6 +41,7 @@ import importlib.util
 import json
 import os
 import sys
+import uuid
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -256,6 +258,10 @@ def judge_run_observed(observed, module_path, oracle=None, capture=None,
         detail += f"; overcount={len(over)}"
         for part in _BASE.format_overcount(over):
             detail += f"; {part}"
+    false_calls = unnamed_error_calls(observed, module_path)
+    if false_calls:
+        return False, (f"unnamed functions with only error results "
+                       f"({false_calls} calls): {detail}"), recall
     if vacuous_oracle:
         return False, f"vacuous-oracle: {detail}", recall
     if undercount:
@@ -266,6 +272,33 @@ def judge_run_observed(observed, module_path, oracle=None, capture=None,
 
 
 UNNAMED = "unknown"
+OK_RV = "0x0000000000000000"
+
+
+def unnamed_error_calls(observed, module_path):
+    """Calls on the provider's unnamed rows that never returned OK.
+
+    A probe on a function that is not a PKCS#11 entry point reads its
+    return value as a failing CK_RV, so such rows are not observations.
+    """
+    sha256, dev, ino = file_identity(module_path)
+    total = 0
+    for function in observed.get("functions", []):
+        if function_owner_matches(function, sha256, dev, ino) is None:
+            continue
+        if any(str(name) != UNNAMED for name in function.get("names", [])):
+            continue
+        if (function.get("rv_counts") or {}).get(OK_RV, 0) == 0:
+            total += _BASE.require_exact_count(
+                function.get("calls", 0), "unnamed function row calls")
+    return total
+
+
+def calls_by_name(capture):
+    totals = {}
+    for (name, _rv), count in capture.items():
+        totals[name] = totals.get(name, 0) + count
+    return totals
 
 
 def target_capture(observed, module_path):
@@ -333,7 +366,7 @@ def target_capture(observed, module_path):
 
 
 def judge_default_coverage(observed, module_path, oracle=None):
-    """(detail, recall-or-None) for the informational default leg.
+    """(detail, recall-or-None) for the default leg's coverage.
 
     Recall uses only named rows owned by the target module. Backend
     modules are reported separately and `names: ["unknown"]` rows are an
@@ -369,6 +402,95 @@ def judge_default_coverage(observed, module_path, oracle=None):
             detail += (f"; target-only oracle call_recall={call_recall:.4f} "
                        f"pair_recall={pair_recall:.4f} over {total} calls")
     return detail, recall
+
+
+# Default leg (no manifest): oracle call recall measured per provider, with
+# a margin. kryoptic 1.0000 (smoke and full); haskoki 0.97-0.99 (full) but
+# 0.0612 in smoke, a typed known failure (KI-55); nss-softokn is a tool
+# probe with no oracle (9 named calls measured). A provider without an
+# entry fails.
+DEFAULT_COVERAGE_FLOORS = {
+    "kryoptic": 0.95,
+    "haskoki": 0.90,
+    "nss-softokn": None,
+}
+
+# The one gap record that identifies KI-55 in the default leg's report.
+LEARNED_TABLES_LOST = {
+    "name": "learned provider file",
+    "reason": ("a learned provider's tables lost their pinned identity; "
+               "its calls were not observed"),
+}
+
+
+def judge_default_row(provider, suite, mode, observed, module_path,
+                      oracle=None, manifest_capture=None):
+    """(row, recall-or-None) for the default leg's coverage row.
+
+    Calls that happened must be shown: at least one named call on a
+    target row, and with a suite oracle a call recall at or above the
+    provider's floor. The full mode files its own cell name, so the
+    smoke-only known failure never covers it. Calls that did not happen
+    fail too: unnamed rows with only error results and, in smoke (the
+    same calls in every leg), a named function above the manifest leg.
+    The rv-trace oracle cannot be that upper bound: it traces only the
+    test calls, not the tool's own setup calls.
+    """
+    detail, recall = judge_default_coverage(observed, module_path, oracle)
+    capture, stats = target_capture(observed, module_path)
+    cell = f"{provider}-default-run-coverage"
+    if mode == "full":
+        cell += "-full"
+    problems = []
+    if provider not in DEFAULT_COVERAGE_FLOORS:
+        problems.append("no measured floor for this provider")
+    floor = DEFAULT_COVERAGE_FLOORS.get(provider)
+    named = stats["named_calls"] > 0
+    if not named:
+        problems.append("no named call on a target row")
+    below = False
+    if suite == "yes":
+        if recall is None:
+            problems.append("no oracle calls to measure recall against")
+        elif floor is None:
+            problems.append("a suite leg needs a recall floor")
+        elif recall < floor:
+            below = True
+            problems.append(f"call recall {recall:.4f} below the floor "
+                            f"{floor:.2f}")
+    false_calls = unnamed_error_calls(observed, module_path)
+    if false_calls:
+        problems.append(f"unnamed functions with only error results "
+                        f"({false_calls} calls)")
+    if mode == "smoke" and manifest_capture is not None:
+        bound = calls_by_name(manifest_capture)
+        over = [f"{name} {count} > {bound.get(name, 0)}"
+                for name, count in sorted(calls_by_name(capture).items())
+                if count > bound.get(name, 0)]
+        if over:
+            problems.append("more calls than the manifest leg: "
+                            + ", ".join(over[:4]))
+    qualification = "qualified"
+    evidence = observed.get("evidence") or {}
+    if (provider == "haskoki" and mode == "smoke" and named and below
+            and len(problems) == 1
+            and evidence.get("completeness") == "PARTIAL"
+            and LEARNED_TABLES_LOST in evidence.get("skipped", [])):
+        qualification = "expected-failure"
+        problems.append("KI-55: learned tables lost, named by the report")
+    text = "default leg: " + "; ".join(problems + [detail])
+    return ({"cell": cell, "pass": not problems,
+             "qualification": qualification, "detail": text[:500]}, recall)
+
+
+def file_known_failure(row, out_dir):
+    """Bind a known failure's typed branch to this run's row."""
+    row["run_id"] = uuid.uuid4().hex
+    record = {"cell": row["cell"], "run_id": row["run_id"],
+              "signature": {"cell": row["cell"],
+                            "branch": "learned_tables_lost"}}
+    (out_dir / f"{row['cell']}.typed-failure.json").write_text(
+        json.dumps(record) + "\n", encoding="utf-8")
 
 
 def inventory_module_ids(inventory, module_path):
@@ -503,6 +625,7 @@ def main(argv):
     parser.add_argument("--manifest", required=True)
     parser.add_argument("--discover-stderr", required=True)
     parser.add_argument("--suite", choices=("yes", "no"), required=True)
+    parser.add_argument("--mode", choices=("smoke", "full"), required=True)
     parser.add_argument("--results-a", default=None)
     parser.add_argument("--report-a", default=None)
     parser.add_argument("--exit-a", required=True, type=int)
@@ -590,14 +713,17 @@ def main(argv):
         run_ok, run_detail, recall = judge_run_observed(
             observed_c, args.module, oracle_c, capture_c,
             oracle_required=(args.suite == "yes"))
-        cov_detail, cov_recall = judge_default_coverage(
-            observed_b, args.module, oracle_b)
+        cov_row, cov_recall = judge_default_row(
+            provider, args.suite, args.mode, observed_b, args.module,
+            oracle_b, capture_c)
+        cov_status = ("PASS" if cov_row["pass"] else
+                      "EXPECTED-FAIL"
+                      if cov_row["qualification"] == "expected-failure"
+                      else "FAIL")
         if args.suite == "no":
             run_detail += "; no oracle (tool probe)"
-            cov_detail += "; no oracle (tool probe)"
         print(f"run-observed: {'PASS' if run_ok else 'FAIL'} {run_detail}")
-        cov_row_detail = f"informational default leg: {cov_detail}"
-        print(f"default-run-coverage: {cov_row_detail}")
+        print(f"default-run-coverage: {cov_status} {cov_row['detail']}")
 
         inventory = load_json(args.inventory, "inventory")
         pid_ok, pid_detail = judge_inventory_pid(
@@ -633,14 +759,14 @@ def main(argv):
              "qualification": "qualified", "detail": observer_detail[:500]},
             {"cell": f"{provider}-run-observed", "pass": run_ok,
              "qualification": "qualified", "detail": run_detail[:500]},
-            {"cell": f"{provider}-default-run-coverage", "pass": True,
-             "qualification": "nonqualifying",
-             "detail": cov_row_detail[:500]},
+            cov_row,
             {"cell": f"{provider}-inventory-pid", "pass": pid_ok,
              "qualification": "qualified", "detail": pid_detail[:500]},
             {"cell": disc_name, "pass": disc_ok,
              "qualification": disc_qual, "detail": disc_detail[:500]},
         ]
+        if cov_row["qualification"] == "expected-failure":
+            file_known_failure(cov_row, Path(args.out_results).parent)
         Path(args.out_results).write_text(
             "\n".join(json.dumps(row) for row in rows) + "\n",
             encoding="utf-8")
@@ -659,7 +785,7 @@ def main(argv):
             f"observer-clean: {'PASS' if observer_ok else 'FAIL'}\n"
             f"run-observed: {'PASS' if run_ok else 'FAIL'}\n"
             f"default-run-coverage: {recall_text(cov_recall)} "
-            f"(nonqualifying)\n"
+            f"{cov_status}\n"
             f"inventory-pid: {'PASS' if pid_ok else 'FAIL'}\n"
             f"{disc_name}: "
             f"{'PASS' if disc_ok else 'EXPECTED-FAIL' if disc_qual == 'expected-failure' else 'FAIL'}\n"
@@ -673,7 +799,9 @@ def main(argv):
         qualified_fail = (
             (not identical_ok and identical_qual == "qualified")
             or not observer_ok or not run_ok or not pid_ok
-            or (not disc_ok and disc_qual == "qualified"))
+            or (not disc_ok and disc_qual == "qualified")
+            or (not cov_row["pass"]
+                and cov_row["qualification"] == "qualified"))
         return 1 if qualified_fail else 0
     except SystemExit as error:
         return fail(str(error))

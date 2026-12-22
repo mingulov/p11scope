@@ -358,6 +358,24 @@
       ],
       "since": "v0.7.1",
       "evidence": "spark-v072-ci-red-latency.report.md"
+    },
+    {
+      "path": "scripts/ci/provider-matrix-cell.sh",
+      "test": "haskoki-default-run-coverage",
+      "cell": "haskoki-default-run-coverage",
+      "issues": [
+        "KI-55"
+      ],
+      "target": "0.9.0",
+      "runner": "cell:scripts/ci/provider-matrix-cell.sh",
+      "signature": {
+        "cell": "haskoki-default-run-coverage",
+        "branch": "learned_tables_lost"
+      },
+      "lane": "task/rs-false-green",
+      "mode": "always",
+      "reason": "under run without a manifest the smoke leg counts only the getter calls (10 of 49): tables learned from the provider lose their entries and the report names them as lost; no smoke run has met the floor yet, last_green_sha is a run that only recorded the figure",
+      "last_green_sha": "887138fdb603248adaca63cb0635e74f808acebc"
     }
   ]
 }

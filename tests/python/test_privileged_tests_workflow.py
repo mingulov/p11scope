@@ -733,22 +733,28 @@ def matrix_substitute(value, matrix):
     return resolved
 
 
-def expanded_option_sequence(invocation, matrix, conditional_nonqualifying):
+def expanded_option_sequence(invocation, matrix, conditional_nonqualifying,
+                             conditional_expected=()):
     expanded = []
     for name, value in invocation.get("option_sequence", []):
         if name == "array-expansion":
-            if value != "allow_extra":
+            if value == "allow_extra":
+                expanded.extend(("--allow-nonqualifying", cell) for cell in conditional_nonqualifying)
+            elif value == "expected_extra":
+                expanded.extend(("--expected-failure", cell) for cell in conditional_expected)
+            else:
                 raise AssertionError(f"unmodelled shell array expansion {value}")
-            expanded.extend(("--allow-nonqualifying", cell) for cell in conditional_nonqualifying)
         else:
             expanded.append((name, matrix_substitute(value, matrix)))
     return expanded
 
 
-def run_real_cell_invocation(invocation, matrix, temp, host, conditional_nonqualifying=()):
+def run_real_cell_invocation(invocation, matrix, temp, host, conditional_nonqualifying=(),
+                             conditional_expected=()):
     rows_path = temp / "results.jsonl"
     typed_output = temp / "known-failing-results.json"
-    options = expanded_option_sequence(invocation, matrix, conditional_nonqualifying)
+    options = expanded_option_sequence(invocation, matrix, conditional_nonqualifying,
+                                       conditional_expected)
     selected = []
     declarations = {}
     dynamic_file = temp / "dynamic-selection.txt"
@@ -792,6 +798,18 @@ def run_real_cell_invocation(invocation, matrix, temp, host, conditional_nonqual
                          "qualification": qualification, "detail": "synthetic declared outcome"})
         else:
             rows.append({"cell": cell, "pass": True, "qualification": "qualified", "detail": "synthetic pass"})
+    # A conditionally declared known failure carries its ledger row's typed
+    # record, bound to the synthetic run like the real cell's sidecar.
+    ledger = json.loads((ROOT / "tests" / "known-failing.json").read_text(encoding="utf-8"))
+    for row in rows:
+        if row["cell"] not in conditional_expected:
+            continue
+        signature, = [entry["signature"] for entry in ledger["rows"]
+                      if entry["cell"] == row["cell"]]
+        row["run_id"] = "synthetic-run"
+        (temp / f"{row['cell']}.typed-failure.json").write_text(json.dumps(
+            {"cell": row["cell"], "run_id": row["run_id"], "signature": signature}),
+            encoding="utf-8")
     rows_path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
     args = [sys.executable, "-I", str(CELL_CHECKER), str(rows_path)]
     for name, value in options:
@@ -2161,10 +2179,21 @@ class RealTypedWorkflowInvocationTests(unittest.TestCase):
                                   run_script)
                     if matrix["suite"] == "no":
                         conditional = [matrix["provider"] + "-identical-results"]
+                coverage = matrix["provider"] + "-default-run-coverage"
+                expected = []
+                if job == "pkcs11-check-providers" and matrix["provider"] == "haskoki":
+                    self.assertIn('if [ "${{ matrix.provider }}" = "haskoki" ]; then',
+                                  run_script)
+                    self.assertIn('expected_extra=(--expected-failure '
+                                  '"${{ matrix.provider }}-default-run-coverage")', run_script)
+                    expected = [coverage]
+                if job == "pkcs11-check-providers-full":
+                    coverage += "-full"
                 with self.subTest(job=job, provider=matrix["provider"]):
                     with tempfile.TemporaryDirectory() as temporary:
                         result, document, selected = run_real_cell_invocation(
-                            invocation, matrix, Path(temporary), "github", conditional)
+                            invocation, matrix, Path(temporary), "github", conditional,
+                            expected)
                     self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
                     self.assertIsNotNone(document)
                     self.assertTrue(document["complete"])
@@ -2175,8 +2204,7 @@ class RealTypedWorkflowInvocationTests(unittest.TestCase):
                         self.assertEqual("not_applicable", states[identical])
                     else:
                         self.assertEqual("passed", states[identical])
-                    coverage = matrix["provider"] + "-default-run-coverage"
-                    self.assertEqual("not_applicable", states[coverage])
+                    self.assertEqual("failed" if expected else "passed", states[coverage])
 
 
 VERDICT_COMMANDS = (

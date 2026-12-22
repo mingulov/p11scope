@@ -185,7 +185,7 @@ def write_tool_cell(tmp, run_calls=5, run_calls_b=5):
             "--discover-rc", "0",
             "--manifest", str(base / "manifest.json"),
             "--discover-stderr", str(base / "discover.stderr"),
-            "--suite", "no",
+            "--suite", "no", "--mode", "smoke",
             "--exit-a", "0", "--wall-a", "1.0",
             "--exit-b", "0", "--wall-b", "2.0",
             "--exit-c", "0", "--wall-c", "3.0",
@@ -609,6 +609,89 @@ class DefaultCoverageTests(unittest.TestCase):
             self.assertNotIn("attached-but-unnamed", detail)
 
 
+class DefaultRowTests(unittest.TestCase):
+    """The default leg's row: named calls and a measured recall floor."""
+
+    ORACLE = {("C_Initialize", "0x0000000000000000"): 10}
+
+    def row(self, tmp, provider="kryoptic", mode="smoke", calls=10,
+            evidence=None, suite="yes", oracle=ORACLE):
+        module = make_module(tmp)
+        doc = observed_doc([function_row(
+            ["C_Initialize"], module_identity(module), calls,
+            {"0x0000000000000000": calls})])
+        if evidence is not None:
+            doc["evidence"] = evidence
+        return _COMPARE.judge_default_row(
+            provider, suite, mode, doc, str(module), oracle)[0]
+
+    def known(self):
+        return {"completeness": "PARTIAL",
+                "skipped": [dict(_COMPARE.LEARNED_TABLES_LOST)]}
+
+    def test_recall_at_the_floor_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertTrue(self.row(tmp)["pass"])
+
+    def test_nothing_seen_never_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for suite, oracle in (("yes", self.ORACLE), ("yes", {}),
+                                  ("no", None)):
+                for provider in ("kryoptic", "haskoki", "nss-softokn"):
+                    row = self.row(tmp, provider=provider, calls=0,
+                                   evidence=self.known(), suite=suite,
+                                   oracle=oracle)
+                    self.assertEqual((False, "qualified"),
+                                     (row["pass"], row["qualification"]), row)
+
+    def test_an_empty_oracle_or_unknown_provider_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertFalse(self.row(tmp, oracle={})["pass"])
+            self.assertFalse(self.row(tmp, provider="newprovider")["pass"])
+
+    def test_known_haskoki_smoke_failure_needs_its_named_gap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            low = dict(provider="haskoki", calls=1)
+            row = self.row(tmp, evidence=self.known(), **low)
+            self.assertEqual((False, "expected-failure"),
+                             (row["pass"], row["qualification"]), row)
+            for evidence in ({}, {"completeness": "PARTIAL", "skipped": []},
+                             dict(self.known(), completeness="COMPLETE")):
+                row = self.row(tmp, evidence=evidence, **low)
+                self.assertEqual("qualified", row["qualification"], row)
+                self.assertFalse(row["pass"])
+
+    def test_calls_that_did_not_happen_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            module = make_module(tmp)
+            owner = module_identity(module)
+            good = function_row(["C_Initialize"], owner, 10,
+                                {"0x0000000000000000": 10})
+            junk = function_row(["unknown"], owner, 75,
+                                {"0x00007f0000001000": 75})
+            doc = observed_doc([good, junk])
+            row = _COMPARE.judge_default_row(
+                "kryoptic", "yes", "smoke", doc, str(module), self.ORACLE)[0]
+            self.assertFalse(row["pass"], row)
+            self.assertIn("only error results (75 calls)", row["detail"])
+            ok, detail, _ = _COMPARE.judge_run_observed(doc, str(module))
+            self.assertFalse(ok, detail)
+            bound = {("C_Initialize", "0x0000000000000000"): 9}
+            for mode, passed in (("smoke", False), ("full", True)):
+                row = _COMPARE.judge_default_row(
+                    "kryoptic", "yes", mode, observed_doc([good]),
+                    str(module), self.ORACLE, bound)[0]
+                self.assertEqual(passed, row["pass"], row)
+
+    def test_full_mode_has_its_own_cell_and_no_known_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            row = self.row(tmp, provider="haskoki", mode="full", calls=1,
+                           evidence=self.known())
+            self.assertEqual("haskoki-default-run-coverage-full", row["cell"])
+            self.assertEqual((False, "qualified"),
+                             (row["pass"], row["qualification"]), row)
+
+
 class InventoryPidTests(unittest.TestCase):
     def test_caller_with_edge_calls_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -912,8 +995,10 @@ class MainTests(unittest.TestCase):
     maxDiff = 3000
 
     def write_cell(self, tmp, provider="kryoptic", version="1.5.2",
-                   edge_calls=656, run_calls=61, run_calls_b=0,
+                   edge_calls=656, run_calls=61, run_calls_b=None,
                    traced_calls=None):
+        if run_calls_b is None:
+            run_calls_b = run_calls
         base = Path(tmp)
         module = make_module(tmp)
         for leg in ("a", "b", "c"):
@@ -922,12 +1007,13 @@ class MainTests(unittest.TestCase):
             (base / f"report-{leg}.jsonl").write_text("", encoding="utf-8")
         if traced_calls is not None:
             trace = [{"fn": "C_Initialize", "rv": 0}] * traced_calls
-            (base / "report-c.jsonl").write_text(
-                json.dumps({"when": "teardown",
-                            "nodeid": "test_mod.py::test_one",
-                            "user_properties": [["pkcs11_rv_trace",
-                                                 trace]]}) + "\n",
-                encoding="utf-8")
+            for leg in ("b", "c"):
+                (base / f"report-{leg}.jsonl").write_text(
+                    json.dumps({"when": "teardown",
+                                "nodeid": "test_mod.py::test_one",
+                                "user_properties": [["pkcs11_rv_trace",
+                                                     trace]]}) + "\n",
+                    encoding="utf-8")
         rows_b = [function_row(["C_Initialize"], module_identity(module),
                                run_calls_b,
                                {"0x0000000000000000": run_calls_b})]
@@ -947,7 +1033,7 @@ class MainTests(unittest.TestCase):
                 "--module", str(module),
                 "--discover-rc", "0", "--manifest", str(base / "manifest.json"),
                 "--discover-stderr", str(base / "discover.stderr"),
-                "--suite", "yes",
+                "--suite", "yes", "--mode", "smoke",
                 "--results-a", str(base / "results-a.json"),
                 "--report-a", str(base / "report-a.jsonl"),
                 "--exit-a", "0", "--wall-a", "9.0",
@@ -966,11 +1052,8 @@ class MainTests(unittest.TestCase):
         return base, args
 
     def test_green_cell_exits_zero_with_six_rows(self):
-        # The manifest leg carries the observed gate; a blind default leg
-        # (short-lived workers, no manifest) records its coverage row
-        # without failing the cell. The traced oracle (61 calls) matches
-        # the manifest capture exactly, so recall is 1.0 in both
-        # directions.
+        # The traced oracle (61 calls) matches the manifest and default
+        # captures exactly, so recall is 1.0 in both directions.
         with tempfile.TemporaryDirectory() as tmp:
             base, args = self.write_cell(tmp, traced_calls=61)
             rc = _COMPARE.main(args)
@@ -987,12 +1070,25 @@ class MainTests(unittest.TestCase):
             self.assertIn("overcount=0",
                           by_cell["kryoptic-run-observed"]["detail"])
             self.assertEqual(
-                "nonqualifying",
+                "qualified",
                 by_cell["kryoptic-default-run-coverage"]["qualification"])
             qualified = [row for row in rows
                          if row["qualification"] == "qualified"]
             self.assertTrue(all(row["pass"] for row in qualified),
                             json.dumps(rows, indent=1))
+
+    def test_blind_default_leg_fails_the_cell(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base, args = self.write_cell(tmp, run_calls_b=0, traced_calls=61)
+            self.assertEqual(1, _COMPARE.main(args))
+            rows = [json.loads(line) for line in
+                    (base / "results.jsonl").read_text(
+                        encoding="utf-8").splitlines()]
+            coverage = next(row for row in rows if row["cell"]
+                            == "kryoptic-default-run-coverage")
+            self.assertEqual((False, "qualified"),
+                             (coverage["pass"], coverage["qualification"]))
+            self.assertIn("no named call on a target row", coverage["detail"])
 
     def test_unobserved_manifest_leg_fails_the_cell(self):
         # Zero attributed calls fails as not observed before any oracle
@@ -1046,7 +1142,7 @@ class MainTests(unittest.TestCase):
                     "--discover-rc", "0",
                     "--manifest", str(base / "manifest.json"),
                     "--discover-stderr", str(base / "discover.stderr"),
-                    "--suite", "no",
+                    "--suite", "no", "--mode", "smoke",
                     "--exit-a", "0", "--wall-a", "1.0",
                     "--exit-b", "0", "--wall-b", "2.0",
                     "--exit-c", "0", "--wall-c", "3.0",
@@ -1093,18 +1189,19 @@ class MainTests(unittest.TestCase):
                                          [{"fn": "C_Initialize", "rv": 0}]]],
                 }) + "\n", encoding="utf-8")
             rc = _COMPARE.main(args)
-            self.assertEqual(0, rc)
+            self.assertEqual(1, rc)
             rows = [json.loads(line) for line in
                     (base / "results.jsonl").read_text(
                         encoding="utf-8").splitlines()]
             coverage = next(row for row in rows
                             if row["cell"] == "kryoptic-default-run-coverage")
-            self.assertTrue(coverage["pass"])
+            self.assertFalse(coverage["pass"])
+            self.assertIn("call recall 0.0000 below the floor", coverage["detail"])
             self.assertIn("backend rows 1 / 61 calls",
                           coverage["detail"])
             self.assertIn("target-only oracle call_recall=0.0000",
                           coverage["detail"])
-            self.assertIn("default-run-coverage: 0.0000",
+            self.assertIn("default-run-coverage: 0.0000 FAIL",
                           (base / "summary.txt").read_text(encoding="utf-8"))
 
     def test_no_suite_run_observed_keeps_real_capture(self):

@@ -10,7 +10,7 @@
 1677 src/inventory/semantics/joint/machine/advance.rs
 1139 src/inventory/semantics_tests/part_014.rs
 1095 src/key_operation_tests/part_013.rs
-1726 src/plan/merge.rs
+1728 src/plan/merge.rs
 1060 src/test_support/split_sources/tests.rs
 6355 tests/artifact_contracts/part_016.rs
 4980 tests/artifact_contracts/part_020.rs

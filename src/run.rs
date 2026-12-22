@@ -67,6 +67,7 @@ mod launch_env;
 mod launch_exec;
 mod launch_run;
 mod launch_signals;
+mod report_output;
 mod seal;
 #[rustfmt::skip]
 mod account_display;
@@ -92,6 +93,7 @@ pub use self::launch_env::*;
 pub(crate) use self::launch_exec::*;
 pub use self::launch_run::*;
 pub use self::launch_signals::*;
+use self::report_output::*;
 pub(crate) use self::seal::*;
 #[rustfmt::skip]
 pub(crate) use self::account_display::*;

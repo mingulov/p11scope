@@ -3,14 +3,13 @@
 //! Userspace side of the Detailed STOP_GATE map: metadata validation plus
 //! the `Session`-owned mmap of its single cell.
 
-use super::{map_metadata, validate_map_metadata};
+use super::{MappedWords, map_metadata, validate_map_metadata};
 use crate::attach::bpf_sys::BPF_F_MMAPABLE;
 use anyhow::{Context as _, Result, bail};
 use aya::Ebpf;
 use aya::maps::{Map, MapData, MapType};
 use p11scope_ebpf_common::{STOP_GATE_COUNT_MASK, STOP_GATE_STOP};
-use std::os::fd::{AsRawFd as _, BorrowedFd};
-use std::ptr::NonNull;
+use std::os::fd::BorrowedFd;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Borrow the Detailed STOP_GATE map's data, refusing any other variant.
@@ -49,11 +48,9 @@ pub(crate) enum FirstStop {
 /// known instants clamp below the sentinel.
 const FIRST_STOP_UNKNOWN: u64 = u64::MAX;
 
-/// Mmap of the STOP_GATE cell, owned by the `Session` for its lifetime.
-/// Every access is atomic; the mapping unmaps on drop.
+/// The STOP_GATE cell, owned by the `Session` for its lifetime.
 pub(crate) struct StopGate {
-    cell: NonNull<AtomicU64>,
-    len: usize,
+    cell: MappedWords,
     /// First stop-request state (packet 6.13 round-2, F3): latched once at
     /// the first effective STOP, never overwritten, so terminal watch
     /// bounds use the earliest stop instead of a later publication read.
@@ -61,40 +58,11 @@ pub(crate) struct StopGate {
     first_stop: AtomicU64,
 }
 
-// SAFETY: the mapping is owned exclusively and every access is atomic.
-unsafe impl Send for StopGate {}
-// SAFETY: the mapping is owned exclusively and every access is atomic.
-unsafe impl Sync for StopGate {}
-
 impl StopGate {
-    /// Map the gate cell and require its initial value 0: a nonzero cell
-    /// means another session's state leaked into this map.
+    /// Map the gate cell and require its initial value 0.
     pub(crate) fn from_map_fd(fd: BorrowedFd<'_>) -> Result<StopGate> {
-        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        let len = usize::try_from(page).context("querying the STOP_GATE page size")?;
-        let base = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                len,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_SHARED,
-                fd.as_raw_fd(),
-                0,
-            )
-        };
-        if base == libc::MAP_FAILED {
-            return Err(std::io::Error::last_os_error()).context("mapping the STOP_GATE cell");
-        }
-        // SAFETY: mmap succeeded, so the first eight bytes are readable and
-        // writable; the page-aligned base satisfies AtomicU64 alignment.
-        let cell = NonNull::new(base.cast::<AtomicU64>()).context("STOP_GATE mapping is null")?;
-        if unsafe { cell.as_ref() }.load(Ordering::SeqCst) != 0 {
-            unsafe { libc::munmap(base, len) };
-            bail!("STOP_GATE cell is nonzero before first use");
-        }
         Ok(StopGate {
-            cell,
-            len,
+            cell: MappedWords::from_map_fd(fd, 1, "STOP_GATE")?,
             first_stop: AtomicU64::new(0),
         })
     }
@@ -154,18 +122,7 @@ impl StopGate {
     }
 
     fn word(&self) -> &AtomicU64 {
-        // SAFETY: from_map_fd validated the mapping; Drop unmaps exactly once.
-        unsafe { self.cell.as_ref() }
-    }
-}
-
-impl Drop for StopGate {
-    fn drop(&mut self) {
-        // SAFETY: from_map_fd mapped exactly this range; StopGate is the
-        // exclusive owner and Drop runs once.
-        unsafe {
-            libc::munmap(self.cell.as_ptr().cast(), self.len);
-        }
+        self.cell.word(0)
     }
 }
 
@@ -173,21 +130,8 @@ impl Drop for StopGate {
 mod tests {
     use super::*;
     fn test_gate() -> StopGate {
-        let len = 4096;
-        let base = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                len,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
-                -1,
-                0,
-            )
-        };
-        assert_ne!(base, libc::MAP_FAILED);
         StopGate {
-            cell: NonNull::new(base.cast()).unwrap(),
-            len,
+            cell: MappedWords::anonymous(1),
             first_stop: AtomicU64::new(0),
         }
     }

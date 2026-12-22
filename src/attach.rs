@@ -101,6 +101,8 @@ pub(crate) use inventory::PreparedInventory;
 pub(crate) use inventory::capture;
 #[allow(dead_code)] // Closed preparation; activation CAS is native, its promotion proof is joint.
 pub(crate) mod selected_detailed;
+mod mapped_words;
+pub(crate) use mapped_words::MappedWords;
 mod stop_gate;
 pub(crate) use stop_gate::{FirstStop, StopGate, stop_gate_map_data, validate_stop_gate};
 // Task 3 Stage A: the readers are consumed by the Task 6 native seam

@@ -876,3 +876,23 @@ fn lifecycle_records_bind_once_to_the_admitted_process_view() {
         Some((ProcessViewId(14), RetirementCause::ExpectedRemoval))
     );
 }
+
+/// A later finding never weakens a view's retirement cause and a stronger
+/// one replaces it: a generation lost while an expected removal is carried
+/// out is still named as lost.
+#[test]
+fn a_stronger_retirement_finding_replaces_the_queued_cause() {
+    use RetirementCause::{ExecRefresh, ExpectedRemoval, GenerationLost};
+    let view = ProcessViewId(4);
+    for (queued, found, kept) in [
+        (ExpectedRemoval, GenerationLost, GenerationLost),
+        (ExecRefresh, ExpectedRemoval, ExpectedRemoval),
+        (GenerationLost, ExpectedRemoval, GenerationLost),
+        (ExecRefresh, ExecRefresh, ExecRefresh),
+    ] {
+        let mut engine = Engine::empty();
+        engine.retire.intend(view, queued);
+        engine.retire.intend(view, found);
+        assert_eq!(engine.retire.intent(view), Some(kept), "{queued:?} then {found:?}");
+    }
+}

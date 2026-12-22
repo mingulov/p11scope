@@ -627,7 +627,7 @@ include!("main/part_009.rs");
 // Return roots, accounting and the ordinary return.
 include!("main/part_010.rs");
 
-// The object-call returns.
+// Returns of object calls.
 include!("main/part_011.rs");
 
 #[cfg(not(feature = "inventory-only"))]

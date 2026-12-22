@@ -669,6 +669,7 @@ jobs:
             for obj in "${journal[@]}"; do
               nm "$obj" | grep -q ' IMAGE_BANK_SELECT$' || { echo "refusing: gate-1 journal object lacks IMAGE_BANK_SELECT: $obj" >&2; exit 1; }
               nm "$obj" | grep -q ' TASK_COOKIE_B$' || { echo "refusing: gate-1 journal object lacks TASK_COOKIE_B: $obj" >&2; exit 1; }
+              python3 -I scripts/check-bpf-map-defs.py --inventory journal-wide-gate "$obj"
             done
             echo "gate-1 journal object carries IMAGE_BANK_SELECT and TASK_COOKIE_B"
           else

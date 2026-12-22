@@ -2149,7 +2149,7 @@ def inspect(path, allowed_text_globals=frozenset(), *, variant="default"):
         raise RuntimeError(f"unknown object variant {variant!r}")
     inventory = variant.startswith("inventory")
     callers = variant.startswith("inventory-callers")
-    journal = variant in ("journal", "journal-wide", "journal-wide-p0")
+    journal = variant in JOURNAL_VARIANTS
     elf = Elf(Path(path).read_bytes())
     records, sections = elf_records(path)
     if records != elf.records or {name: index for name, index in sections.items() if index} != elf.indices:
@@ -2580,7 +2580,11 @@ FROZEN_INVENTORY = {
     # so its journal object carries the base program pair. The official P0
     # narrow journal instead validates as "journal".
     "journal-wide-p0": (JOURNAL_WIDE_MAPS, JOURNAL_PROGRAMS),
+    # The journal is a Detailed flavor: a loader-gate build gates it too.
+    "journal-gate": (JOURNAL_MAPS | _GATE_DELTA_MAPS, JOURNAL_PROGRAMS),
+    "journal-wide-gate": (JOURNAL_WIDE_MAPS | _GATE_DELTA_MAPS, JOURNAL_WIDE_PROGRAMS),
 }
+JOURNAL_VARIANTS = ("journal", "journal-wide", "journal-wide-p0", "journal-gate", "journal-wide-gate")
 
 
 # Per-variant private decoder freeze:
@@ -2604,6 +2608,8 @@ FROZEN_SYMBOLS = {
     "journal": (False, False, False, 0, 0, 0),
     "journal-wide": (False, False, False, 0, 0, 0),
     "journal-wide-p0": (False, False, False, 0, 0, 0),
+    "journal-gate": (False, False, False, 0, 0, 0),
+    "journal-wide-gate": (False, False, False, 0, 0, 0),
 }
 
 
@@ -2633,7 +2639,7 @@ def validate_inventory(variant, maps, programs, symbols):
         raise RuntimeError(f"{variant} program inventory differs")
     inventory = variant.startswith("inventory")
     callers = variant.startswith("inventory-callers")
-    journal = variant in ("journal", "journal-wide", "journal-wide-p0")
+    journal = variant in JOURNAL_VARIANTS
     if journal:
         # The exact map comparison above already excludes every map the
         # journal must not carry, including inventory-only maps; here
@@ -2838,7 +2844,7 @@ def self_test():
             extra = base_helpers
             if prefix[0] in ("default", "wide"):
                 extra |= REQUIRED_GLOBAL_MARKER_HELPERS | {"JOURNAL_MARKER_CTL"}
-            elif prefix[0] in ("journal", "journal-wide", "journal-wide-p0"):
+            elif prefix[0] in JOURNAL_VARIANTS:
                 extra |= REQUIRED_GLOBAL_MARKER_HELPERS | {"JOURNAL_MARKER_CTL"}
             arguments = (*prefix, symbols | extra)
         errors = io.StringIO()
@@ -3133,7 +3139,8 @@ def usage():
         f"usage: {sys.argv[0]} BPF_ELF MAP=MAX_ENTRIES [...] | "
         "--inventory VARIANT BPF_ELF (default, default-gate, default-no-marker, diagnostic, "
         "inventory[-small-discovery], inventory-callers[-small-discovery], "
-        "wide, wide-default, wide-diagnostic, wide-gate, journal, journal-wide, journal-wide-p0) | "
+        "wide, wide-default, wide-diagnostic, wide-gate, journal, journal-gate, journal-wide, "
+        "journal-wide-gate, journal-wide-p0) | "
         "--policy-inventory [--safe-variant VARIANT] [--unsafe-variant VARIANT] "
         "DEFAULT_ELF DIAGNOSTIC_ELF | --json BPF_ELF | --self-test"
     )

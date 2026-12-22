@@ -1131,6 +1131,17 @@ class JournalMarkerInventoryTests(unittest.TestCase):
                 "wide-gate", checker.WIDE_GATE_MAPS, checker.SAFE_PROGRAMS,
                 self.detailed_symbols(missing=full))
 
+    def test_journal_gate_variants_need_every_gate_map(self):
+        for variant in ("journal-gate", "journal-wide-gate"):
+            maps, programs = checker.FROZEN_INVENTORY[variant]
+            symbols = self.detailed_symbols()
+            self.quiet(checker.validate_inventory, variant, maps, programs, symbols)
+            for name in sorted(checker._GATE_DELTA_MAPS):
+                with self.subTest(variant=variant, missing=name):
+                    without = {key: value for key, value in maps.items() if key != name}
+                    self.assertIn(f"map removed: {name}", self.refused(
+                        checker.validate_inventory, variant, without, programs, symbols))
+
     def test_release_detailed_stale_marker_inventory_refused(self):
         maps = {name: value for name, value in checker.SAFE_MAPS.items()
                 if name != "JOURNAL_MARKER_CTL"}

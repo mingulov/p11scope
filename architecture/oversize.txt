@@ -12,7 +12,3 @@
 1095 src/key_operation_tests/part_013.rs
 1728 src/plan/merge.rs
 1060 src/test_support/split_sources/tests.rs
-1007 tests/receipt_build_subjects/part_003.rs
-2120 tests/receipt_build_subjects/part_005.rs
-1634 tests/receipt_build_subjects/part_007.rs
-1533 tests/receipt_build_subjects/part_008.rs

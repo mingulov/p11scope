@@ -184,9 +184,8 @@ fn hosted_pipeline_checks_the_diagnostic_inventory() {
 /// Owner decision 2026-09-05: every validator self-test runs hosted, by a
 /// mechanical rule rather than an enumerated list, so a lane cannot be added
 /// without its hosted self-test. The rule keys on the literal `--self-test`, so
-/// a validator spelling its flag any other way is invisible to it — the one that
-/// does (`receipt-fcntl-experiment.py`, positional `self-test`) is covered inside
-/// the ordinary `cargo test` gate by `tests/receipt_build_subjects.rs`. `scripts/gates.sh` is the local entry point
+/// a validator spelling its flag any other way is invisible to it.
+/// `scripts/gates.sh` is the local entry point
 /// that only invokes the others; `lib.sh`, `cleanup-traps.sh` and `fixtures/`
 /// are not validators. `scripts/run-python-suites.py` is the suite driver whose
 /// RUN registry names other suites' flags as data, not its own argv parsing.

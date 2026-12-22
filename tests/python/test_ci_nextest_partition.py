@@ -806,42 +806,6 @@ class RunShardLayoutTests(unittest.TestCase):
                     NEXT["supplement_archive"]("rest.tar.zst")
                 self.assertIn("no tar on PATH", str(raised.exception))
 
-    def test_serial_binaries_are_real_test_targets(self):
-        for name in NEXT["SERIAL_SLICE_BINARIES"]:
-            self.assertTrue((ROOT / "tests" / f"{name}.rs").is_file(), name)
-
-    def test_a_snapshotter_slice_runs_serially(self):
-        listed = nextest_list_suites({
-            "p11scope::receipt_build_subjects": nextest_suite(
-                "p11scope::receipt_build_subjects", "test", [("t::x", False)]),
-        })
-        events = libtest_events(("p11scope::receipt_build_subjects$t::x", "ok"))
-        metadata = {"workspace_members": FAKE_RUN_METADATA["workspace_members"],
-                    "packages": [{
-                        "id": "p11scope 0.0.0 (path+file:///fake)",
-                        "name": "p11scope",
-                        "targets": [{
-                            "name": "receipt_build_subjects", "kind": ["test"],
-                            "test": True,
-                            "src_path": "/fake/tests/receipt_build_subjects.rs",
-                        }],
-                        "manifest_path": "/fake/Cargo.toml"}]}
-        seen = {}
-
-        def fake_run(command, kwargs, listed, events_text):
-            if "list" in command:
-                return mock.Mock(returncode=0, stdout=listed)
-            seen["command"] = command
-            kwargs["stdout"].write(events_text)
-            return mock.Mock(returncode=0)
-
-        status, _root = run_with_fake_root(
-            fake_run, listed=listed, metadata=metadata, events_text=events)
-        self.assertEqual(status, 0)
-        self.assertIn("--test-threads", seen["command"])
-        self.assertEqual(
-            seen["command"][seen["command"].index("--test-threads") + 1], "1")
-
     def test_an_ordinary_slice_stays_parallel(self):
         seen = {}
 

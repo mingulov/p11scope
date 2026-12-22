@@ -312,7 +312,6 @@ RUN = [
 ]
 
 _ARTIFACT_CONTRACTS = "tests/artifact_contracts.rs"
-_RECEIPTS = "tests/receipt_build_subjects.rs"
 
 # file -> driver path. The driver must pass the quoted repo-relative path
 # (`"tests/python/<file>"`) or, for a discover-by-pattern driver, the quoted
@@ -351,18 +350,6 @@ DRIVEN = {
     "test_process_session_dying_members.py": _ARTIFACT_CONTRACTS,
     "test_process_session_snapshot.py": _ARTIFACT_CONTRACTS,
     "test_product_build.py": _ARTIFACT_CONTRACTS,
-    "test_receipt_borrowed_descriptor_admission.py": _RECEIPTS,
-    "test_receipt_discovery_api.py": _RECEIPTS,
-    "test_receipt_input_v1_contract.py": _RECEIPTS,
-    "test_receipt_ledger.py": _RECEIPTS,
-    "test_receipt_semantic_close.py": _RECEIPTS,
-    "test_receipt_semantic_dup.py": _RECEIPTS,
-    "test_receipt_semantic_dup2.py": _RECEIPTS,
-    "test_receipt_semantic_exec.py": _RECEIPTS,
-    "test_receipt_semantic_fd_table_mutator.py": _RECEIPTS,
-    "test_receipt_semantic_open_description.py": _RECEIPTS,
-    "test_receipt_semantic_syscall.py": _RECEIPTS,
-    "test_receipt_semantic_topology.py": _RECEIPTS,
     "test_release_seal.py": _ARTIFACT_CONTRACTS,
     "test_root_affiliation.py": "tests/root_affiliation_contracts.rs",
     "test_root_recorded_launcher.py": _ARTIFACT_CONTRACTS,

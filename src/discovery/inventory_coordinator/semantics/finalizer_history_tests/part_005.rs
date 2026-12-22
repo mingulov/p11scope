@@ -336,7 +336,7 @@ fn bind_cookie(
             let catalog = coordinator.collector(
                 crate::discovery::engine::inventory_coordinator::InventoryScope::Pid(pid),
                 None,
-                crate::scope::inventory_cgroup::CollectionProgress::new(),
+                scopekit_cgroup::walk::CollectionProgress::new(),
             )()
             .expect("a real catalog for the test process");
             coordinator.apply_catalog(

@@ -20,7 +20,8 @@ fn lane_over_file(
     path: &std::path::Path,
     label: &str,
 ) -> (AttestedSemanticLane, PinnedObjectId) {
-    use p11scope_manifest::identity::{inspect_file, mapping_file_key, open_object};
+    use p11scope_manifest::identity::{inspect_file, mapping_file_key};
+    use scopekit_heldfile::open_object;
     use p11scope_manifest::manifest::*;
     let file = open_object(path).unwrap();
     let inspected = inspect_file(&file).unwrap();

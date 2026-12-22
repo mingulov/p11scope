@@ -611,7 +611,7 @@ fn advance_passes(fixture: &mut MachineScene, count: usize) {
         let catalog = fixture.scene.real.scene.coordinator.collector(
             InventoryScope::Pid(pid),
             None,
-            crate::scope::inventory_cgroup::CollectionProgress::new(),
+            scopekit_cgroup::walk::CollectionProgress::new(),
         )()
         .expect("a real catalog for the helper child");
         let scene = &mut fixture.scene.real.scene;

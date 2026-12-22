@@ -44,6 +44,8 @@ impl SemanticCapture {
             retention_attach_ticks: current_uptime_ticks(),
             retained: BTreeMap::new(),
             terminal_cursor: 0,
+            ended_tasks: BTreeMap::new(),
+            room_reads: 0,
             held_requeue_cursor: 0,
             joined_refresh_cursor: None,
             fault: 0,

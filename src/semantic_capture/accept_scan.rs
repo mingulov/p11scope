@@ -72,7 +72,7 @@ impl SemanticCapture {
             self.last_refusal_by_key_for_test
                 .insert(job.key(), ImageQueryRefusal::Custody);
             return;
-        } else if self.bindings.len() >= self.limits.bindings {
+        } else if !self.make_room(report) {
             self.refuse_binding(job.image, report);
             return;
         }
@@ -193,7 +193,6 @@ impl SemanticCapture {
                     image: job.image,
                     pin: job.pin.clone(),
                     current: true,
-                    ended: None,
                 },
             );
             let ids = self.router.current_instances(

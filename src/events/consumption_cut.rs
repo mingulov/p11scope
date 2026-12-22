@@ -36,6 +36,10 @@ impl EventsConsumptionCut {
         self.producer
     }
 
+    pub(crate) fn consumed(&self) -> usize {
+        self.consumer
+    }
+
     /// Only byte/cursor containment. Earlier originals may end before Q,
     /// and malformed/discarded history remains the audit's responsibility.
     pub(crate) fn within_producer_bound(&self, bound: &Self) -> bool {

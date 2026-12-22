@@ -37,7 +37,8 @@ impl<Pin> SharedCallerPin<Pin> {
 pub(super) struct TrackedCaller<Pin> {
     pub(super) record: CallerRecord,
     pub(super) pin: Option<SharedCallerPin<Pin>>,
-    pub(super) leader_exit_pending: bool,
+    /// The hook time of a leader exit that is not settled yet.
+    pub(super) leader_exit_pending: Option<std::num::NonZeroU64>,
     /// An instant at which this incarnation's leader thread provably
     /// lived (see [`CallerAdapter::leader_alive_ns`]); `None` when never
     /// proven.

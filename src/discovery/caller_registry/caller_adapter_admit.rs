@@ -164,16 +164,24 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
         Some(self.callers.get(&caller)?.pin.as_ref()?.share())
     }
 
-    pub(crate) fn mark_leader_exit_pending(&mut self, caller: CallerId, pending: bool) {
+    /// A leader exit hooked at `pending` waits for its settlement, or none.
+    pub(crate) fn mark_leader_exit_pending(&mut self, caller: CallerId, pending: Option<u64>) {
         if let Some(tracked) = self.callers.get_mut(&caller) {
-            tracked.leader_exit_pending = pending;
+            tracked.leader_exit_pending = pending
+                .map(|ns| std::num::NonZeroU64::new(ns).unwrap_or(std::num::NonZeroU64::MIN));
         }
     }
 
     pub(crate) fn leader_exit_pending(&self, caller: CallerId) -> bool {
+        self.pending_leader_exit_ns(caller).is_some()
+    }
+
+    /// When the leader exit that is not settled yet was hooked.
+    pub(crate) fn pending_leader_exit_ns(&self, caller: CallerId) -> Option<u64> {
         self.callers
-            .get(&caller)
-            .is_some_and(|tracked| tracked.leader_exit_pending)
+            .get(&caller)?
+            .leader_exit_pending
+            .map(std::num::NonZeroU64::get)
     }
 
     pub(super) fn mint(&mut self) -> Result<CallerId> {
@@ -253,7 +261,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
         self.callers.insert(
             id,
             TrackedCaller {
-                leader_exit_pending: false,
+                leader_exit_pending: None,
                 leader_alive_ns: None,
                 rechecked_ns: None,
                 record: CallerRecord {
@@ -430,7 +438,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
         self.callers.insert(
             id,
             TrackedCaller {
-                leader_exit_pending: false,
+                leader_exit_pending: None,
                 leader_alive_ns: None,
                 rechecked_ns: None,
                 record: CallerRecord {
@@ -551,7 +559,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
         self.callers.insert(
             id,
             TrackedCaller {
-                leader_exit_pending: false,
+                leader_exit_pending: None,
                 leader_alive_ns: None,
                 rechecked_ns: None,
                 record: CallerRecord {

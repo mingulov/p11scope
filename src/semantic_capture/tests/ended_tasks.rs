@@ -5,6 +5,7 @@
 use super::*;
 use crate::attach::BirthObservationRefusal as Refusal;
 use crate::semantics_objects::journal::SealCut;
+use crate::semantics_objects::journal::joint_driver::RingPassage;
 
 /// Let the child end and be reaped, so its pin reads as ended.
 fn end(child: &mut std::process::Child) {
@@ -12,11 +13,8 @@ fn end(child: &mut std::process::Child) {
     child.wait().expect("reap the child");
 }
 
-/// Collect and route one quantum holding `calls` calls of the process.
-/// Returns how many of them joined, how many of its proofs are current in
-/// this same quantum, and whether the task was retired.
-fn quantum(harness: &mut JointBirthHarness, calls: usize) -> (usize, usize, bool) {
-    // Each quantum drains its own stream: only its routing is under test.
+/// Each quantum drains its own stream: only its routing is under test.
+fn fresh_stream(harness: &mut JointBirthHarness) {
     let events = crate::events::EventsDomain::test_standin(0xb101);
     harness.producers =
         crate::attach::SessionDrainProducers::test_pair(harness.io.domain, events.clone());
@@ -28,6 +26,13 @@ fn quantum(harness: &mut JointBirthHarness, calls: usize) -> (usize, usize, bool
         crate::semantics_objects::journal::JournalLimits::policy(),
         crate::semantics_objects::journal::StagingLedger::with_resources(harness.pool.reserver()),
     );
+}
+
+/// Collect and route one quantum holding `calls` calls of the process.
+/// Returns how many of them joined, how many of its proofs are current in
+/// this same quantum, and whether the task was retired.
+fn quantum(harness: &mut JointBirthHarness, calls: usize) -> (usize, usize, bool) {
+    fresh_stream(harness);
     for _ in 0..calls {
         harness.push_ordinary(ImageIdentity::default());
     }
@@ -86,15 +91,233 @@ fn an_ended_task_keeps_its_last_drained_calls_until_they_settle() {
     assert_eq!(settle(&mut harness), Err(Refusal::CustodyLost));
 }
 
-/// A full binding table retires an ended task at once: a dead process never
-/// keeps a live one out.
+fn sleeper() -> (std::process::Child, Arc<PidPin>) {
+    let child = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .expect("spawn sleep");
+    let pin = Arc::new(PidPin::open(child.id()).expect("pin the child"));
+    (child, pin)
+}
+
+/// Bind one more task to `pin`.
+fn bind(harness: &mut JointBirthHarness, task_cookie: u64, pin: Arc<PidPin>) {
+    let binding = TaskBinding {
+        domain: harness.capture.router.domain(),
+        image: ImageIdentity {
+            task_cookie,
+            exec_id: 0,
+        },
+        pin,
+        current: true,
+    };
+    harness.capture.bindings.insert(task_cookie, binding);
+}
+
+/// Route one call of the task `cookie`, which no scan has seen before.
+fn newcomer(harness: &mut JointBirthHarness, task_cookie: u64) -> Vec<Route> {
+    fresh_stream(harness);
+    // Each scan proves the image its job asks for.
+    harness.io.output_image = None;
+    harness.io.current_image = ImageIdentity {
+        task_cookie,
+        exec_id: 0,
+    };
+    harness.push_ordinary(ImageIdentity::default());
+    let mut raw = harness.collect();
+    let report = harness
+        .capture
+        .tick_collected_with(&mut harness.io, &mut raw)
+        .expect("the quantum routes");
+    report.calls().map(|call| call.route()).collect()
+}
+
+fn bound(harness: &JointBirthHarness) -> Vec<u64> {
+    harness.capture.bindings.keys().copied().collect()
+}
+
+/// A dead process never keeps a live one out of a full table, whether its end
+/// was seen before or not. A live one keeps its place.
 #[test]
-fn an_ended_task_yields_its_place_in_a_full_table() {
+fn a_newcomer_takes_the_place_of_an_ended_task_in_a_full_table() {
+    for seen_before in [false, true] {
+        let (mut harness, _, _, mut child) = witness_over_child();
+        let live = Arc::new(PidPin::open(std::process::id()).expect("pin this process"));
+        bind(&mut harness, 70, live);
+        harness.capture.limits.bindings = 2;
+        end(&mut child);
+        if seen_before {
+            quantum(&mut harness, 0);
+        }
+        assert_eq!(bound(&harness), [70, 71], "nobody needs the place yet");
+        let routes = newcomer(&mut harness, 99);
+        assert!(matches!(routes[..], [Route::Joined(_)]), "{routes:?}");
+        assert_eq!(bound(&harness), [70, 99]);
+        // Only live processes are left.
+        assert_eq!(
+            newcomer(&mut harness, 100),
+            [Route::Unknown(UnknownReason::BindingCapacity)]
+        );
+        assert_eq!(bound(&harness), [70, 99]);
+    }
+}
+
+/// Many processes that ended together leave as fast as their ends are read:
+/// 16 per quantum, and two quanta later their calls are settled.
+#[test]
+fn many_ended_tasks_leave_within_two_quanta_of_their_reading() {
+    let (mut harness, _, _, mut witness) = witness_over_child();
+    let (mut child, pin) = sleeper();
+    end(&mut child);
+    for cookie in 1_000..1_096 {
+        bind(&mut harness, cookie, pin.clone());
+    }
+    let mut quanta = 0;
+    while bound(&harness) != [71] {
+        quanta += 1;
+        assert!(quanta <= 97usize.div_ceil(16) + 2, "{:?}", bound(&harness));
+        quantum(&mut harness, 0);
+    }
+    end(&mut witness);
+}
+
+/// On a busy machine the ring is never empty. Reading past the place where it
+/// stood after the end is enough, and not one record less.
+#[test]
+fn an_ended_task_leaves_although_the_ring_never_empties() {
+    let (mut harness, _, _, mut child) = witness_over_child();
+    end(&mut child);
+    let mut step = |ring: Option<(usize, usize)>| {
+        fresh_stream(&mut harness);
+        let mut raw = harness.collect();
+        let mut delivery = raw.h0_delivery(harness.io.domain, 1024).unwrap();
+        delivery.ring = ring.map(|(produced_at_start, consumed)| RingPassage {
+            produced_at_start,
+            consumed,
+        });
+        harness
+            .capture
+            .tick_with_inner(&mut harness.io, Some(delivery))
+            .unwrap();
+        harness.capture.bindings.contains_key(&71)
+    };
+    assert!(step(Some((900, 950))), "the end is seen");
+    assert!(step(None), "how far this one read is unknown");
+    assert!(step(Some((1_000, 960))));
+    assert!(step(Some((1_200, 999))));
+    assert!(step(Some((1_400, 1_000))), "its last calls settle now");
+    assert!(!step(Some((1_600, 1_300))));
+}
+
+/// A process that replaced its program and ended at once, or ended before any
+/// scan of it: nothing can prove its call any more, so nothing waits for it.
+#[test]
+fn a_call_of_a_process_that_ended_unscanned_holds_nobody_up() {
+    let mut io = ScriptIo::new(NativeDomainId::mint());
+    let mut capture = capture(&io);
+    let (mut child, pin) = sleeper();
+    io.pin = pin;
+    io.fail_cookie = Some(1);
+    io.call_image(1, 2, 0);
+    let report = capture.tick_with(&mut io).unwrap();
+    assert!(report.awaited_jobs_pending, "it lives: a later scan may do");
+    end(&mut child);
+    let report = capture.tick_with(&mut io).unwrap();
+    assert!(!report.awaited_jobs_pending);
+    let routes: Vec<_> = report.calls().map(|call| call.route()).collect();
+    assert_eq!(routes, [Route::Unknown(UnknownReason::Unobserved)]);
+}
+
+/// The number of an ended process is in use again while its own calls still
+/// wait. Each call goes to the process whose program made it.
+#[test]
+fn a_reused_pid_keeps_the_calls_of_both_processes_apart() {
+    let (mut harness, witness, _, mut child) = witness_over_child();
+    let old = witness.candidate.receipt.pin.clone();
+    end(&mut child);
+    fresh_stream(&mut harness);
+    harness.io.output_image = None;
+    harness.push_ordinary(ImageIdentity::default());
+    harness.io.current_image = ImageIdentity {
+        task_cookie: 99,
+        exec_id: 0,
+    };
+    harness.push_ordinary(ImageIdentity::default());
+    let mut raw = harness.collect();
+    let report = harness
+        .capture
+        .tick_collected_with(&mut harness.io, &mut raw)
+        .expect("the quantum routes");
+    let ids: Vec<_> = report
+        .calls()
+        .map(|call| match call.route() {
+            Route::Joined(id) => id,
+            other => panic!("each call has its process: {other:?}"),
+        })
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    assert!(Arc::ptr_eq(&harness.capture.bindings[&71].pin, &old));
+    assert!(Arc::ptr_eq(
+        &harness.capture.bindings[&99].pin,
+        &harness.io.pin
+    ));
+    drop(report);
+    drop(raw);
+    quantum(&mut harness, 0);
+    quantum(&mut harness, 0);
+    assert_eq!(bound(&harness), [99], "only the old one leaves");
+}
+
+/// The main thread is gone and a worker still calls: the process has not
+/// ended, so it keeps its place and its calls.
+#[test]
+fn a_process_whose_main_thread_exited_is_not_an_ended_one() {
+    use crate::fixture_guard::DieWithParent as _;
+    let (mut harness, _, _, mut child) = witness_over_child();
+    let mut threaded = std::process::Command::new("python3")
+        .args([
+            "-c",
+            "import threading, time, ctypes\n\
+             threading.Thread(target=time.sleep, args=(60,)).start()\n\
+             ctypes.CDLL(None).pthread_exit(None)\n",
+        ])
+        .die_with_parent()
+        .spawn()
+        .expect("python3 for the exited main thread");
+    let pid = threaded.id();
+    let pin = Arc::new(PidPin::open(pid).expect("pin the process"));
+    let gone = (0..1_000).any(|_| {
+        std::thread::sleep(Duration::from_millis(5));
+        crate::discovery::pause::read_task_states(pid)
+            .is_ok_and(|states| states.get(&pid) == Some(&b'Z') && states.len() >= 2)
+    });
+    assert!(gone, "the main thread exited while a thread lives");
+    harness.capture.bindings.get_mut(&71).expect("bound").pin = pin.clone();
+    harness.io.pin = pin;
+    for _ in 0..4 {
+        assert_eq!(quantum(&mut harness, 1), (1, 1, false));
+    }
+    end(&mut threaded);
+    quantum(&mut harness, 0);
+    quantum(&mut harness, 0);
+    assert_eq!(quantum(&mut harness, 0), (0, 0, true));
+    end(&mut child);
+}
+
+/// The provider was loaded again after the last scan, and then the process
+/// ended. The proof of the first load says nothing about the second one.
+#[test]
+fn a_reload_after_the_last_scan_is_not_covered_by_it() {
     let (mut harness, witness, _, mut child) = witness_over_child();
     harness.io.pin = witness.candidate.receipt.pin.clone();
-    harness.capture.limits.bindings = 1;
+    assert_eq!(quantum(&mut harness, 1).0, 1, "the scanned load");
+    harness.io.local += 1;
     end(&mut child);
-    assert_eq!(quantum(&mut harness, 1), (1, 0, true));
+    harness.io.fail_cookie = Some(71);
+    let (joined, current, _) = quantum(&mut harness, 2);
+    assert_eq!((joined, current), (0, 0));
+    assert!(harness.capture.awaiting.is_empty(), "and nothing waits");
 }
 
 /// The last live proof answers for later calls only while no lost call was

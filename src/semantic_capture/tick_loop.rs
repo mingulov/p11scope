@@ -20,12 +20,11 @@ impl SemanticCapture {
         // Re-offer budgets resume per pass (owner rule); the at-cap
         // retry sweep budget refills with the same pass.
         self.router.begin_scan_pass();
+        self.room_reads = self.limits.terminal_reads;
         let mut report = TickReport::default();
         let mut owned;
         let is_collected = collected.is_some();
-        let ring_drained = collected
-            .as_ref()
-            .map(|input| (input.quantum, input.drained));
+        let ring = collected.as_ref().map(|input| (input.quantum, input.ring));
         let (records, status, mut positions, birth_cut, failed_permanent, quantum_audit) =
             match collected {
                 Some(input) => (
@@ -212,9 +211,7 @@ impl SemanticCapture {
                 },
             );
             let image = record.base.event.image;
-            if !self.bindings.contains_key(&image.task_cookie)
-                && self.bindings.len() >= self.limits.bindings
-            {
+            if !self.bindings.contains_key(&image.task_cookie) && !self.make_room(&mut report) {
                 self.refuse_binding(image, &mut report);
                 continue;
             }
@@ -253,7 +250,7 @@ impl SemanticCapture {
         // Terminal retirement runs after the collected batch routes, so
         // already-collected calls join before their task's exit retires
         // the image; retiring first shed them as retired.
-        self.terminal_tasks(ring_drained, &mut report);
+        self.terminal_tasks(ring, &mut report);
         self.batch_failed = false;
         self.prune_jobs();
         let expired: Vec<_> = self
@@ -350,6 +347,12 @@ impl SemanticCapture {
                         report.scan_refusals.push(refusal);
                         #[cfg(test)]
                         self.last_refusal_by_key_for_test.insert(job.key(), refusal);
+                        // No later scan can prove a load of a process that
+                        // ended: its calls do not hold everyone else until
+                        // the job's deadline.
+                        if job.pin.original_ended() {
+                            self.expire(job.image, &mut report);
+                        }
                     }
                 }
             }

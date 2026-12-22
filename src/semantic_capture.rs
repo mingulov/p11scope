@@ -188,8 +188,6 @@ struct TaskBinding {
     image: ImageIdentity,
     pin: Arc<PidPin>,
     current: bool,
-    /// Set once the pinned process was seen ended (collected ticks only).
-    ended: Option<ended_task::EndedTask>,
 }
 
 /// Only a retained owning binding can mint this proof, and only after the
@@ -234,6 +232,10 @@ pub(crate) struct SemanticCapture {
     /// At most one entry per pending or bound image.
     retained: BTreeMap<(u64, u64), (u64, Instant)>,
     terminal_cursor: u64,
+    /// Bound tasks whose process was seen ended (collected ticks only).
+    ended_tasks: BTreeMap<u64, ended_task::EndedTask>,
+    /// Pins this tick may still read to make room in a full table.
+    room_reads: usize,
     /// Resume cursor (awaiting token) for the held-admission requeue:
     /// each pass visits held keys after it, then wraps. This carries
     /// no authority.

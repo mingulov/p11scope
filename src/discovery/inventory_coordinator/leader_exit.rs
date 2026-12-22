@@ -110,17 +110,18 @@ impl<Pin> LeaderExits<Pin> {
     /// Whether an exit still to be settled takes the caller's authority over
     /// a call made at `call_ns`. A call from before the exit stays the
     /// caller's: while the leader lived, no other process could hold its pid.
+    /// A later call, of a thread that outlives the leader, is refused until
+    /// the exit is settled. The time is kept with the caller, so it also
+    /// answers after a stop released the rows below.
     pub(super) fn withholds<Source: ProcessSource<Pin = Pin>>(
         &self,
         adapter: &CallerAdapter<Source>,
         caller: CallerId,
         call_ns: u64,
     ) -> bool {
-        adapter.leader_exit_pending(caller)
-            && self
-                .pending_leader_exits
-                .get(&caller)
-                .is_none_or(|exit| call_ns >= exit.hook_ns)
+        adapter
+            .pending_leader_exit_ns(caller)
+            .is_some_and(|exit_ns| call_ns >= exit_ns)
     }
 
     /// The caller retired: its leader exit has nothing left to settle.
@@ -229,9 +230,9 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         {
             return;
         }
-        // This bit lives in the already charged caller. Failed row storage
+        // This mark lives in the already charged caller. Failed row storage
         // cannot accidentally restore semantic authority.
-        self.adapter.mark_leader_exit_pending(caller, true);
+        self.adapter.mark_leader_exit_pending(caller, Some(hook_ns));
         let Some(pin) = self.adapter.share_caller_pin(caller) else {
             return;
         };
@@ -309,7 +310,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                             && pending.hook_ns < record.admitted_ns)
                 })
             {
-                self.adapter.mark_leader_exit_pending(caller, false);
+                self.adapter.mark_leader_exit_pending(caller, None);
                 continue;
             }
             match self
@@ -320,7 +321,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
                 LeaderExitObservation::GroupExited => {
                     // The ordinary adapter retirement remains authoritative;
                     // no inferred survivor gap or tombstone is manufactured.
-                    self.adapter.mark_leader_exit_pending(caller, false);
+                    self.adapter.mark_leader_exit_pending(caller, None);
                 }
                 LeaderExitObservation::LiveNonleader => {
                     self.record_live_nonleader_loss(caller, pending.pid);
@@ -335,7 +336,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
     }
 
     fn record_live_nonleader_loss(&mut self, caller: CallerId, pid: u32) {
-        self.adapter.mark_leader_exit_pending(caller, false);
+        self.adapter.mark_leader_exit_pending(caller, None);
         if self.leader_exit.leader_link_loss_noted.insert(caller) {
             self.registry.record_gap(RegistryGap {
                 caller: Some(caller), module: None, pid: Some(pid),
@@ -363,7 +364,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         {
             return;
         }
-        self.adapter.mark_leader_exit_pending(caller, true);
+        self.adapter.mark_leader_exit_pending(caller, Some(hook_ns));
         let observation = if work.spend(1) {
             self.adapter
                 .share_caller_pin(caller)
@@ -374,7 +375,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             LeaderExitObservation::Unresolved
         };
         match observation {
-            LeaderExitObservation::GroupExited => self.adapter.mark_leader_exit_pending(caller, false),
+            LeaderExitObservation::GroupExited => self.adapter.mark_leader_exit_pending(caller, None),
             LeaderExitObservation::LiveNonleader => self.record_live_nonleader_loss(caller, pid),
             LeaderExitObservation::Unresolved => self.registry.record_gap(RegistryGap {
                 caller: Some(caller), module: None, pid: Some(pid),
@@ -385,7 +386,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             }),
         }
         // No reservation, retry row or new retained pin survives this
-        // final disposition. The caller bit keeps unproved inputs fenced.
+        // final disposition. The caller's mark keeps inputs from after the exit fenced.
     }
 
     pub(super) fn resolve_leader_exit_for_exec(&mut self, caller: CallerId) {
@@ -394,7 +395,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             self.semantic_tail.physically_uncertain(caller);
         }
         self.leader_exit.pending_leader_exits.remove(&caller);
-        self.adapter.mark_leader_exit_pending(caller, false);
+        self.adapter.mark_leader_exit_pending(caller, None);
     }
 
     pub(super) fn stop_pending_leader_exits(&mut self) {

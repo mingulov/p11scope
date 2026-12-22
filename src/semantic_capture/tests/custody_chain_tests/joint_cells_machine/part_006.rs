@@ -787,7 +787,7 @@ fn joint_pregrant_custody_refused_input_stages_no_d1_gap() {
         .scene
         .coordinator
         .adapter_mut()
-        .mark_leader_exit_pending(caller, true);
+        .mark_leader_exit_pending(caller, Some(0));
     scene.published();
     assert!(
         scene.machine.retained_drain_grant_for_test().is_none(),

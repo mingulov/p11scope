@@ -332,29 +332,49 @@ fn router_ids(domain: NativeDomainId, count: usize) -> Vec<InstanceId> {
 
 #[test]
 fn receiptless_joined_call_admits_as_history() {
-    receiptless_joined_case(None, false);
+    receiptless_joined_case(None, Notice::Running, false);
 }
 
 #[test]
 fn pending_leader_exit_refuses_receiptless_semantic_history() {
-    receiptless_joined_case(Some(100), false);
+    receiptless_joined_case(Some(100), Notice::Running, false);
 }
 
 #[test]
 fn pending_leader_exit_refuses_already_prepared_admission() {
-    receiptless_joined_case(Some(100), true);
+    receiptless_joined_case(Some(100), Notice::Running, true);
 }
 
 /// The exit is noticed between preparing and staging, but it came after the
 /// call: the call is still its caller's.
 #[test]
 fn pending_leader_exit_keeps_the_calls_made_before_it() {
-    receiptless_joined_case(Some(120), false);
-    receiptless_joined_case(Some(120), true);
+    receiptless_joined_case(Some(120), Notice::Running, false);
+    receiptless_joined_case(Some(120), Notice::Running, true);
+}
+
+/// The capture stops before the exit is settled. That changes nothing about
+/// the calls: those before the exit are kept, those after it are refused.
+#[test]
+fn a_stop_with_an_unsettled_leader_exit_keeps_the_calls_made_before_it() {
+    for notice in [Notice::ThenStopped, Notice::AfterStop] {
+        for already_prepared in [false, true] {
+            receiptless_joined_case(Some(120), notice, already_prepared);
+            receiptless_joined_case(Some(100), notice, already_prepared);
+        }
+    }
+}
+
+/// When the leader exit is noticed.
+#[derive(Clone, Copy)]
+enum Notice {
+    Running,
+    ThenStopped,
+    AfterStop,
 }
 
 /// The call returned at 110; its caller's leader exits at `exit_ns`.
-fn receiptless_joined_case(exit_ns: Option<u64>, already_prepared: bool) {
+fn receiptless_joined_case(exit_ns: Option<u64>, notice: Notice, already_prepared: bool) {
     let pid = std::process::id();
     let mut coordinator = InventoryCoordinator::new(
         Scope::Pid(pid),
@@ -488,7 +508,22 @@ fn receiptless_joined_case(exit_ns: Option<u64>, already_prepared: bool) {
             .unwrap();
     }
     if let Some(exit_ns) = exit_ns {
-        coordinator.defer_leader_exit(caller, pid, exit_ns, detailed);
+        if matches!(notice, Notice::AfterStop) {
+            coordinator.stop();
+            coordinator.adjudicate_stopped_leader_exit(
+                caller,
+                pid,
+                exit_ns,
+                detailed,
+                &mut crate::process::leader_exit::LeaderExitReadBudget::for_test(0),
+            );
+        } else {
+            coordinator.defer_leader_exit(caller, pid, exit_ns, detailed);
+        }
+        if matches!(notice, Notice::ThenStopped) {
+            coordinator.stop();
+        }
+        assert!(coordinator.adapter().leader_exit_pending(caller));
     }
     if already_prepared {
         coordinator.dispose_prepared_claims_s1();

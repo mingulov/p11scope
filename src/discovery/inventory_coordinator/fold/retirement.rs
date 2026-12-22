@@ -11,7 +11,7 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         now_ns: u64,
     ) {
         self.leader_exit.caller_retired(id);
-        self.adapter.mark_leader_exit_pending(id, false);
+        self.adapter.mark_leader_exit_pending(id, None);
         self.semantic_bindings.release_successor(id);
         // Each retirement stages once: held handoffs report the old
         // incarnation at mint and again at commit, and the second report

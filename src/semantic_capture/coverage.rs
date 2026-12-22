@@ -2,7 +2,6 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 //! split-from: src/semantic_capture.rs
 
-use super::ended_task::EndedTask;
 use super::*;
 
 impl SemanticCapture {
@@ -219,81 +218,6 @@ impl SemanticCapture {
             self.router
                 .refuse_image_pending(domain, image, UnknownReason::BindingCapacity);
         self.resolve(resolved, report);
-        self.prune_jobs();
-    }
-
-    /// Retire the tasks whose process ended. A plain tick settles its calls
-    /// at once and retires at once. A collected tick (`quantum`, and whether
-    /// it left the ring empty) keeps an ended task until its last records
-    /// were drained and their quantum settled, see [`EndedTask`]; only a
-    /// full binding table cuts that short.
-    pub(super) fn terminal_tasks(
-        &mut self,
-        quantum: Option<(
-            crate::semantics_objects::journal::joint_driver::RawQuantumIdentity,
-            bool,
-        )>,
-        report: &mut TickReport,
-    ) {
-        // Cursor advances for errors and nonready pins too; one READY pin
-        // with aliases still spends one work unit per cookie association.
-        let mut keys: Vec<_> = self
-            .bindings
-            .range((
-                std::ops::Bound::Excluded(self.terminal_cursor),
-                std::ops::Bound::Unbounded,
-            ))
-            .map(|(&cookie, _)| cookie)
-            .take(self.limits.terminal_reads)
-            .collect();
-        if keys.len() < self.limits.terminal_reads {
-            keys.extend(
-                self.bindings
-                    .range(..=self.terminal_cursor)
-                    .map(|(&cookie, _)| cookie)
-                    .take(self.limits.terminal_reads - keys.len()),
-            );
-        }
-        for cookie in keys {
-            self.terminal_cursor = cookie;
-            let binding = &self.bindings[&cookie];
-            if binding.domain != self.router.domain()
-                || binding.pin.pidfd().is_err()
-                || !matches!(binding.pin.wait_ready(Some(Duration::ZERO)), Ok(true))
-            {
-                continue;
-            }
-            if let Some((quantum, drained)) = quantum
-                && self.bindings.len() < self.limits.bindings
-            {
-                let ended = match binding.ended {
-                    None => EndedTask::Draining { seen_in: quantum },
-                    Some(EndedTask::Draining { seen_in }) if seen_in != quantum && drained => {
-                        EndedTask::Settling { last: quantum }
-                    }
-                    Some(ended) => ended,
-                };
-                if !matches!(ended, EndedTask::Settling { last } if last != quantum) {
-                    if let Some(binding) = self.bindings.get_mut(&cookie) {
-                        binding.ended = Some(ended);
-                    }
-                    // No scan can prove another load of an ended process.
-                    let resolved = self.router.end_task_scans(cookie);
-                    self.resolve(resolved, report);
-                    continue;
-                }
-            }
-            let proof = TerminalTaskProof {
-                domain: binding.domain,
-                cookie,
-                _pin: binding.pin.clone(),
-            };
-            if let Some(resolved) = self.router.retire_task(proof) {
-                self.invalidate(InvalidationScope::TaskRetired(cookie), report);
-                self.resolve(resolved, report);
-                self.bindings.remove(&cookie); // deadbit committed before pin release
-            }
-        }
         self.prune_jobs();
     }
 

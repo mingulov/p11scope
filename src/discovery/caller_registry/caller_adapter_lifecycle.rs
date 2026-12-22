@@ -326,7 +326,7 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
         self.callers.insert(
             id,
             TrackedCaller {
-                leader_exit_pending: false,
+                leader_exit_pending: None,
                 leader_alive_ns: None,
                 rechecked_ns: None,
                 record: CallerRecord {

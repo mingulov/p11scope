@@ -219,8 +219,17 @@ pub(crate) struct H0Delivery<'a> {
     pub(crate) positions: H0Positions<'a>,
     pub(crate) birth_cut: Option<super::JournalBirthCut>,
     pub(crate) quantum: RawQuantumIdentity,
-    /// The quantum's last poll left nothing behind in the ring.
-    pub(crate) drained: bool,
+    /// How far the quantum read the ring; `None` when that is unknown.
+    pub(crate) ring: Option<RingPassage>,
+}
+
+/// Two positions of the EVENTS ring around one quantum. They only grow.
+#[derive(Clone, Copy)]
+pub(crate) struct RingPassage {
+    /// All records written before the quantum began lie below this.
+    pub(crate) produced_at_start: usize,
+    /// The quantum, or one before it, read all records below this.
+    pub(crate) consumed: usize,
 }
 
 /// Immutable resource provenance from the actual retained END projection.

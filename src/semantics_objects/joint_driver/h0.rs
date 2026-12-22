@@ -179,11 +179,12 @@ impl RawJointQuantum {
             },
             birth_cut,
             quantum: self.identity,
-            drained: self
-                .cuts
-                .as_ref()
-                .and_then(|cuts| cuts.poll)
-                .is_some_and(|poll| !poll.backlog),
+            ring: self.cuts.as_ref().and_then(|cuts| {
+                Some(RingPassage {
+                    produced_at_start: cuts.start.producer_bound(),
+                    consumed: cuts.end.as_ref()?.consumed(),
+                })
+            }),
             positions: H0Positions {
                 quantum: self.identity,
                 origins: &mut self.h0_origins[self.h0_delivered..],

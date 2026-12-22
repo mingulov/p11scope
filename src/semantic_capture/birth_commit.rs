@@ -457,7 +457,8 @@ impl SemanticCapture {
         // other unready word keeps the closed exec refusal: its
         // stronger exec/absence proof may still land on a later
         // candidate, and an early attach birth must not preempt it.
-        // Absence births never take this fallback.
+        // Absence births never take this fallback; a process that ended
+        // before its row was read is attach-observed whatever the kind.
         let mut birth = birth;
         let evidence = match crate::attach::observe_retained_birth(
             rows, binding, attachment, &admission, birth,

@@ -573,6 +573,9 @@ discovery::pause::tests::privileged_pause_sigint_during_hold_still_writes_report
 # concise unidentified line (root, BPF, SoftHSM, pkcs11-tool; a holder
 # keeps the module mapped; about 1-4 min with retries).
 discovery::unbound_exe::tests::privileged_shortlived_tool_run_names_its_executable
+# The executable index under a bind mount and a copied-up overlay file (root
+# for a private mount namespace, no BPF).
+discovery::unbound_exe::tests::privileged_index_holds_the_inode_that_runs_under_mounts_and_overlays
 # Kernel file-open learning live cells: the fanotify drain reports a
 # provider a child process opens, also across a fresh mount namespace;
 # a stop under open churn decides the queued tail without loss; a

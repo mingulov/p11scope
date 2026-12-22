@@ -1087,6 +1087,12 @@
       "cell": "privileged"
     },
     {
+      "file": "src/discovery/unbound_exe/tests.rs",
+      "path": "discovery::unbound_exe::tests::privileged_index_holds_the_inode_that_runs_under_mounts_and_overlays",
+      "reason": "privileged: mounts in a private mount namespace (root, no BPF)",
+      "cell": "privileged"
+    },
+    {
       "file": "src/fanotify/tests/live.rs",
       "path": "fanotify::tests::live::learn_live_drain_reports_opened_provider",
       "reason": "privileged: fanotify drain reports a child-opened provider file (root, CAP_SYS_ADMIN)",

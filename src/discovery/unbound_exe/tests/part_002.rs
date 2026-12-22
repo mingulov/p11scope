@@ -536,3 +536,106 @@ fn exename_oracle(
     }
     ExenameVerdict::Pass
 }
+
+/// The index holds the inode that runs where a directory lists another one:
+/// a file mounted over a name, and a file copied up on an overlay whose
+/// layers sit on different file systems.
+#[test]
+#[ignore = "privileged: mounts in a private mount namespace (root, no BPF)"]
+fn privileged_index_holds_the_inode_that_runs_under_mounts_and_overlays() {
+    use std::ffi::CString;
+    use std::os::unix::fs::DirEntryExt as _;
+
+    fn mount(source: &Path, target: &Path, kind: &str, flags: libc::c_ulong, data: &str) {
+        let text = |path: &Path| CString::new(path.to_str().unwrap()).unwrap();
+        let (source, target) = (text(source), text(target));
+        let (kind, data) = (CString::new(kind).unwrap(), CString::new(data).unwrap());
+        // SAFETY: five valid C strings that outlive the call.
+        let rc = unsafe {
+            libc::mount(
+                source.as_ptr(),
+                target.as_ptr(),
+                kind.as_ptr(),
+                flags,
+                data.as_ptr().cast(),
+            )
+        };
+        assert_eq!(rc, 0, "{}", std::io::Error::last_os_error());
+    }
+    fn runs(path: &Path) -> (u64, u64) {
+        real_maps_identity(path.to_str().unwrap()).unwrap()
+    }
+    fn listed(dir: &Path, name: &str) -> u64 {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(Result::unwrap)
+            .find(|entry| entry.file_name() == name)
+            .unwrap()
+            .ino()
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    // The mounts live in this thread's own namespace and end with it.
+    std::thread::spawn(move || {
+        // SAFETY: affects this thread's file-system context only.
+        assert_eq!(unsafe { libc::unshare(libc::CLONE_NEWNS) }, 0, "needs root");
+        let private = libc::MS_REC | libc::MS_PRIVATE;
+        mount(Path::new("none"), Path::new("/"), "none", private, "");
+        for dir in ["bin", "low", "merged", "upper"] {
+            std::fs::create_dir(base.join(dir)).unwrap();
+        }
+        mount(Path::new("t"), &base.join("upper"), "tmpfs", 0, "");
+        for dir in ["upper/up", "upper/work"] {
+            std::fs::create_dir(base.join(dir)).unwrap();
+        }
+        for file in ["bin/tool", "source", "low/tool"] {
+            std::fs::write(base.join(file), vec![0u8; 4096]).unwrap();
+        }
+        let (bin, merged) = (base.join("bin"), base.join("merged"));
+        for dir in [&bin, &merged] {
+            let old = SystemTime::now() - Duration::from_secs(3_600);
+            std::fs::File::open(dir).unwrap().set_modified(old).unwrap();
+        }
+        let mut resolver = ExeResolver::new();
+        resolver.set_index_dirs(vec![bin.clone(), merged.clone()]);
+        resolver.set_now(1_000_000_000);
+        resolver.refresh_index_if_stale();
+        resolver.set_now(1_000_000_000 + INDEX_REFRESH_WINDOW_NS);
+        resolver.refresh_index_if_stale();
+        assert_eq!(resolver.index_builds(), 1, "nothing changed yet");
+
+        // A mount made after the first walk, which leaves the directory's
+        // own change time alone.
+        mount(&base.join("source"), &bin.join("tool"), "none", libc::MS_BIND, "");
+        resolver.set_now(1_000_000_000 + 2 * INDEX_REFRESH_WINDOW_NS);
+        resolver.refresh_index_if_stale();
+        assert_eq!(resolver.index_builds(), 2, "the mount is a change");
+        let layers = format!(
+            "xino=off,lowerdir={0}/low,upperdir={0}/upper/up,workdir={0}/upper/work",
+            base.display()
+        );
+        mount(Path::new("o"), &merged, "overlay", 0, &layers);
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(merged.join("tool"))
+            .and_then(|mut file| std::io::Write::write_all(&mut file, b"copied up"))
+            .unwrap();
+        for dir in [&bin, &merged] {
+            let (_, ino) = runs(&dir.join("tool"));
+            assert_ne!(listed(dir, "tool"), ino, "{} differs", dir.display());
+        }
+
+        resolver.set_now(1_000_000_000 + 4 * INDEX_REFRESH_WINDOW_NS);
+        for dir in [&bin, &merged] {
+            let path = dir.join("tool");
+            let (dev, ino) = runs(&path);
+            assert_eq!(
+                resolver.system_index_hits(dev, ino),
+                [path.to_str().unwrap().to_owned()]
+            );
+        }
+    })
+    .join()
+    .unwrap();
+}

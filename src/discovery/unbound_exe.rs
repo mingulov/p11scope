@@ -15,8 +15,9 @@
 //! stat alone. No argv, environ, key, PIN, or payload is ever read.
 
 use crate::discovery::caller_registry::{ExeIdentity, ExeResolution, UnboundExe};
+use scopekit_procfs::mountinfo::{self, UnboundedMountTableBudget};
 use std::collections::HashMap;
-use std::os::unix::fs::{DirEntryExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::{DirEntryExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -213,6 +214,14 @@ fn change_time(dir: &Path) -> Option<SystemTime> {
     (changed.elapsed().ok()? > Duration::from_secs(2)).then_some(changed)
 }
 
+/// Whether the directory is on overlayfs; an unreadable type counts as yes.
+fn is_overlay(dir: &Path) -> bool {
+    use scopekit_identity::file::allowlist::OVERLAYFS_SUPER_MAGIC;
+    std::fs::File::open(dir)
+        .and_then(|dir| crate::scope::filesystem_magic(&dir))
+        .map_or(true, |magic| magic == OVERLAYFS_SUPER_MAGIC)
+}
+
 /// Lazy system-binary index plus resolution.
 pub(crate) struct ExeResolver {
     cap: usize,
@@ -226,6 +235,9 @@ pub(crate) struct ExeResolver {
     /// Every directory the walk listed with its change time just before,
     /// so an unchanged tree is not walked again.
     walked: Vec<(PathBuf, Option<SystemTime>)>,
+    /// The mounts inside the indexed roots when the walk began; `None` when
+    /// the mount table could not be read.
+    mounts: Option<Vec<(u64, PathBuf)>>,
     /// Builds so far (test-observed; production keeps the count so
     /// the lazy-build policy stays measurable).
     #[allow(dead_code)]
@@ -251,6 +263,7 @@ impl ExeResolver {
             paths: 0,
             built_at: None,
             walked: Vec::new(),
+            mounts: None,
             builds: 0,
             shed: 0,
             clock: crate::attach::monotonic_ns,
@@ -451,12 +464,38 @@ impl ExeResolver {
         self.rebuild();
     }
 
-    /// Adding, removing or replacing a file changes its directory. An
-    /// unreadable change time proves nothing.
+    /// Adding, removing or replacing a file changes its directory, and
+    /// mounting over one changes the mount table. What cannot be read
+    /// proves nothing.
     fn tree_unchanged(&self) -> bool {
-        self.walked
+        self.mounts.is_some()
+            && self.mounts == self.read_mounts()
+            && self
+                .walked
+                .iter()
+                .all(|(dir, stamp)| stamp.is_some() && *stamp == change_time(dir))
+    }
+
+    /// The calling thread's mounts inside the indexed roots.
+    fn read_mounts(&self) -> Option<Vec<(u64, PathBuf)>> {
+        let table = std::fs::File::open("/proc/thread-self/mountinfo").ok()?;
+        let table =
+            mountinfo::read_mountinfo(table, &mut UnboundedMountTableBudget::default()).ok()?;
+        let roots: Vec<PathBuf> = self
+            .index_dirs()
             .iter()
-            .all(|(dir, stamp)| stamp.is_some() && *stamp == change_time(dir))
+            .filter_map(|dir| dir.canonicalize().ok())
+            .collect();
+        Some(
+            mountinfo::rows(table.as_bytes())
+                .filter_map(|row| {
+                    let id = std::str::from_utf8(row.mount_id).ok()?.parse().ok()?;
+                    let point = std::str::from_utf8(row.mount_point).ok()?;
+                    Some((id, mountinfo::unescape_octal(point)))
+                })
+                .filter(|(_, point)| roots.iter().any(|root| point.starts_with(root)))
+                .collect(),
+        )
     }
 
     fn now_ns(&self) -> Option<u64> {
@@ -477,6 +516,7 @@ impl ExeResolver {
         self.entries.clear();
         self.paths = 0;
         self.walked.clear();
+        self.mounts = self.read_mounts();
         for dir in self.index_dirs() {
             if self.paths >= self.cap {
                 break;
@@ -486,11 +526,14 @@ impl ExeResolver {
         self.built_at = Some(self.now_ns().unwrap_or(0));
     }
 
-    /// The names, inode numbers and types all come from the directory
-    /// itself. A stat per entry would read thousands of inodes on the
-    /// thread that also admits callers, and hold it for as long as a slow
-    /// file system needs: calls of a process that ends meanwhile stay
-    /// unattributed.
+    /// The names, inode numbers and types come from the directory itself. A
+    /// stat per entry would read thousands of inodes on the thread that also
+    /// admits callers, and hold it for as long as a slow file system needs:
+    /// calls of a process that ends meanwhile stay unattributed. Only where
+    /// the directory can name another inode than the one that runs is the
+    /// file itself asked: under a mount, and on overlayfs, which lists a
+    /// copied-up file with its upper inode when its layers sit on different
+    /// file systems.
     fn index_dir(&mut self, dir: &Path, depth: usize) {
         self.walked.push((dir.to_path_buf(), change_time(dir)));
         let mut entries: Vec<std::fs::DirEntry> = match std::fs::read_dir(dir) {
@@ -498,6 +541,14 @@ impl ExeResolver {
             Err(_) => return,
         };
         entries.sort_by_key(std::fs::DirEntry::file_name);
+        let real_dir = dir.canonicalize().ok().filter(|dir| !is_overlay(dir));
+        let listed_inode_runs = |entry: &std::fs::DirEntry| match (&real_dir, &self.mounts) {
+            (Some(dir), Some(mounts)) => {
+                let path = dir.join(entry.file_name());
+                !mounts.iter().any(|(_, point)| *point == path)
+            }
+            _ => false,
+        };
         for entry in &entries {
             // Symlinks are never indexed: the confirmation probe opens
             // with O_NOFOLLOW and would refuse them, so indexing them only
@@ -509,9 +560,17 @@ impl ExeResolver {
                 self.shed = self.shed.saturating_add(1);
                 continue;
             }
+            let ino = if listed_inode_runs(entry) {
+                entry.ino()
+            } else {
+                match entry.metadata() {
+                    Ok(meta) => meta.ino(),
+                    Err(_) => continue,
+                }
+            };
             self.paths += 1;
             self.entries
-                .entry(entry.ino())
+                .entry(ino)
                 .or_default()
                 .push(entry.path().to_string_lossy().into_owned());
         }

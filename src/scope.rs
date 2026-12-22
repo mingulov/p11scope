@@ -311,7 +311,7 @@ pub fn capture_cgroup(path: &Path) -> Result<Scope> {
     Ok(scope)
 }
 
-fn filesystem_magic(dir: &File) -> std::io::Result<u64> {
+pub(crate) fn filesystem_magic(dir: &File) -> std::io::Result<u64> {
     let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
     // SAFETY: `fstatfs` fills the buffer on success; the fd is open.
     if unsafe { libc::fstatfs(dir.as_raw_fd(), stat.as_mut_ptr()) } != 0 {

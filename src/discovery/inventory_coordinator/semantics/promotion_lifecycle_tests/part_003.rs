@@ -86,3 +86,28 @@ fn selected_custody_refuses_unknown_and_retired() {
         .expect("retired caller refuses");
     assert_eq!(err, PromotionRefusal::CallerRetired);
 }
+
+/// The semantic capture watches the manifests' files before any scan has put
+/// them into the attach set: from then on a collection knows them.
+#[test]
+fn a_collection_knows_the_files_the_manifests_pin() {
+    let fixture = SelectedProviderFixture::new();
+    let id = fixture.pins.pinned().next().expect("one pinned object").id;
+    let file = fixture.pins.file_for(id).expect("its file");
+    let key = fixture
+        .pins
+        .retain_inventory_target(id)
+        .expect("an unchanged file")
+        .object_key();
+    let mut coordinator = coordinator();
+    coordinator.set_semantic_manifests(vec![fixture.write_manifest("a.json")]);
+    let known = |coordinator: &InventoryCoordinator<OsProcessSource>| {
+        coordinator
+            .collector_budget(crate::discovery::scan::CaptureWorkBudget::default(), true)
+            .kernel_anchor_exclusions()
+            .excludes(&BTreeSet::from([key]), file)
+    };
+    assert!(!known(&coordinator), "nothing is loaded yet");
+    let _ = coordinator.prepare_semantic_subset();
+    assert!(known(&coordinator));
+}

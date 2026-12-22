@@ -66,7 +66,6 @@ impl ScanMint {
         self.semantic_inputs.set_reserved_rows(reserved);
     }
 
-    #[cfg(test)]
     pub(crate) fn inputs(&self) -> &semantics::SemanticInputs {
         &self.semantic_inputs
     }

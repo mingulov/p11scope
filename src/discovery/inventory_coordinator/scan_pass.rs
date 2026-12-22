@@ -647,8 +647,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         }
     }
 
-    /// Share only the attach set's bounded, original held-file proofs with
-    /// the next collection. Scan-pinned callers need not own an Engine view.
+    /// Share the bounded, original held-file proofs of the attach set and of
+    /// the manifests with the next collection. Scan-pinned callers need not
+    /// own an Engine view. The semantic capture watches the manifests' files
+    /// before a scan has filled the attach set, and a scan that mapped one
+    /// again would end every process's load of it.
     pub(super) fn collector_budget(
         &self,
         budget: crate::discovery::scan::CaptureWorkBudget,
@@ -659,9 +662,11 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
             .endpoints()
             .map(|entry| entry.object)
             .collect();
+        let manifests = self.scan_mint.inputs().watched_targets();
         let targets: Vec<_> = objects
             .into_iter()
             .filter_map(|object| self.attach_set.target(object))
+            .chain(&manifests)
             .collect();
         // Any live native owner may watch these retained files. This negative
         // snapshot includes changed/unproved targets that the positive mapped

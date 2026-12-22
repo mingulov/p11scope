@@ -225,6 +225,24 @@ impl SemanticInputs {
         }
     }
 
+    /// The files the manifests pin, once they are loaded. The semantic
+    /// capture watches them, so whoever scans must know them by the
+    /// identity already proven instead of mapping them again.
+    pub(in crate::discovery::engine::inventory_coordinator) fn watched_targets(
+        &self,
+    ) -> Vec<crate::discovery::identity::RetainedInventoryTarget> {
+        self.retained
+            .iter()
+            .flat_map(|retained| &retained.inputs)
+            .flat_map(|input| {
+                input
+                    .pins
+                    .pinned()
+                    .filter_map(|pinned| input.pins.retain_inventory_target(pinned.id).ok())
+            })
+            .collect()
+    }
+
     /// Records the trusted reservation the coordinator counted when the
     /// manifests were set, for release after the memoized load.
     pub(crate) fn set_reserved_rows(&mut self, rows: usize) {

@@ -2936,19 +2936,12 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
     def test_curation_serialization_refuses_each_unwritable_member(self):
         printer = shell_function(self.source, "print_array_or_nothing")
         writer = shell_function(self.source, "write_verdict_arrays")
-        arrays = (
-            "DEFAULT_TESTS",
-            "ALTERNATIVE_TESTS",
-            "LONG_TESTS",
-            "BTRFS_TESTS",
-            "OVERLAY_TESTS",
-            "EXPECTED_FAILURE_TESTS",
-            "KNOWN_FAILING_TYPED_TESTS",
-            "SKIP_TESTS",
-            "WIDE_ONLY_TESTS",
-            "PRIVATE_IMAGE_PROOF_NAMES",
-            "WIDE_DETAILED_2112_TESTS",
-        )
+        arrays = tuple(re.findall(r"print_array_or_nothing (\w+) >", writer))
+        # Every array a judge reads is written, so none can drop out unseen.
+        self.assertTrue(arrays)
+        self.assertEqual(
+            set(re.findall(r'"\$workdir/([A-Z0-9_]+)\.txt"', self.source)),
+            set(arrays))
         array_defs = "\n".join(f"{name}=()" for name in arrays)
         with tempfile.TemporaryDirectory() as temporary:
             temp = Path(temporary)
@@ -3831,10 +3824,14 @@ class PrivilegedLibTypedRunnerBoundaryTests(unittest.TestCase):
         for anchor, count in pins:
             with self.subTest(anchor=anchor[:50]):
                 self.assertEqual(count, self.source.count(anchor))
-        chained = re.findall(
-            r"(?m)^\s*print_array_or_nothing .* \|\| return 1$", self.source
-        )
-        self.assertEqual(11, len(chained), chained)
+        # The last write's status is the function's own, so only this sees
+        # its chain.
+        writer = shell_function(self.source, "write_verdict_arrays")
+        writes = [line for line in writer.splitlines()
+                  if "print_array_or_nothing" in line]
+        self.assertTrue(writes)
+        self.assertEqual(
+            [], [line for line in writes if not line.endswith(" || return 1")])
 
     def test_direct_execution_guard_stays_present(self):
         # Presence only (non-behavioral): the -eE + ERR trap backstop

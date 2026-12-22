@@ -149,6 +149,14 @@ impl CaptureFacts {
         record_selection_in(self.visible_history_mut(), tuple, matches_truncated)
     }
 
+    /// What a selection returned was refused: the published selection is
+    /// incomplete, and says so.
+    pub(in crate::discovery::engine) fn record_refused_selection(&mut self, reason: &str) {
+        let history = self.visible_history_mut();
+        history.selection_truncated = true;
+        insert_selection_loss(history, reason);
+    }
+
     pub(in crate::discovery::engine) fn record_selection_loss(&mut self, reason: &str) {
         insert_selection_loss(self.visible_history_mut(), reason);
     }

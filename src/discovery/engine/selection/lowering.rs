@@ -190,7 +190,7 @@ impl Engine {
         key: &SelectionTableKey,
         reason: &str,
     ) {
-        self.publish.record_selection_loss(reason);
+        self.publish.record_refused_selection(reason);
         self.invalidate_selection_table_coverage(key);
     }
 
@@ -233,7 +233,7 @@ impl Engine {
                 || known.file_offset != table_file_offset
                 || !same_selection_target_set(&known.targets, &targets)
             {
-                self.publish.record_selection_loss(
+                self.publish.record_refused_selection(
                     "conflicting selection tables shared one returned version and flags",
                 );
                 self.invalidate_selection_coverage(binding.id);

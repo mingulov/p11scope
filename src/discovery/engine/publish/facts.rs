@@ -242,6 +242,13 @@ impl PublishState {
         truncated
     }
 
+    /// What a selection returned was refused for this reason, so the
+    /// published selection is truncated.
+    pub(in crate::discovery::engine) fn record_refused_selection(&mut self, reason: &str) {
+        self.capture_facts.record_refused_selection(reason);
+        self.note_mutation();
+    }
+
     /// Selection evidence was lost for this reason.
     pub(in crate::discovery::engine) fn record_selection_loss(&mut self, reason: &str) {
         self.capture_facts.record_selection_loss(reason);

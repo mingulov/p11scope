@@ -465,6 +465,12 @@ fn selection_semantic_key_reuses_same_table_and_refuses_changed_targets() {
     assert!(engine.selection.selection_claims.is_empty());
     assert_eq!(engine.selection.selection_tables, tables);
     assert!(engine.publish.capture_facts.history.selection_truncated);
+
+    // A refused authority says so as well.
+    engine.publish.capture_facts.history.selection_truncated = false;
+    let key = tables.keys().next().expect("one table is known").clone();
+    engine.refuse_selection_authority_for(&key, "twin refusal");
+    assert!(engine.publish.capture_facts.history.selection_truncated);
 }
 
 #[test]

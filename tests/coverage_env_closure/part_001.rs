@@ -128,6 +128,12 @@ const PINS: &[Pin] = &[
     },
     Pin {
         file: "src/discovery/pressure_native_tests.rs",
+        func: "busy_host_exits_past_the_ledger_bound_leave_no_gap",
+        disposition: Disposition::Foreign,
+        reason: "system binary /bin/true",
+    },
+    Pin {
+        file: "src/discovery/pressure_native_tests.rs",
         func: "spawn_head",
         disposition: Disposition::Foreign,
         reason: "gcc fixture head",

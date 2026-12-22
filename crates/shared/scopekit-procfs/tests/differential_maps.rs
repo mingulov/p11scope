@@ -12,7 +12,7 @@ use scopekit_procfs::maps_read as reads;
 // ---------------------------------------------------------------------------
 
 mod oracle {
-    use scopekit_procfs::maps::{Device, MapEntry, MappedPath, ObjectKey};
+    use scopekit_procfs::maps::{Device, MapEntry, MappedPath};
     use std::collections::BTreeSet;
     use std::io::Read;
     use std::path::PathBuf;

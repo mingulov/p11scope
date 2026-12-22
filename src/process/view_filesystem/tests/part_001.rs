@@ -773,3 +773,15 @@
             .unwrap();
         group.call_three();
     }
+
+    /// Live negative control: this test's own root and namespace never
+    /// qualify for the host fallback, however the host numbers them.
+    #[test]
+    fn the_observers_own_root_never_qualifies_for_the_host_fallback() {
+        let root = observer_root_identity().unwrap();
+        let namespace = observer_mount_namespace().unwrap();
+        let namespace = scopekit_heldfile::NamespaceId(namespace.device, namespace.inode);
+        assert!(!scopekit_heldfile::host_fallback_allowed(
+            root, root, namespace, namespace
+        ));
+    }

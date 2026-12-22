@@ -36,7 +36,13 @@ impl PauseCoordinator {
                     Err(error) => return self.fail_key(io, error),
                 };
                 match authorization {
-                    Authorization::Armed => return Ok(()),
+                    Authorization::Armed => {
+                        return io
+                            .look_after_arms(&mut self.terminal_batch)
+                            .map_err(|error| {
+                                Self::policy_error(self.policy, error.to_string(), false)
+                            });
+                    }
                     Authorization::WonByHook => {
                         let now = match io.now_ns() {
                             Ok(now) => now,

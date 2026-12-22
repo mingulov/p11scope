@@ -79,3 +79,79 @@ fn a_look_that_was_cut_stays_owed_until_it_is_applied() {
     assert!(engine.loader.pending_loader_arm_scans.is_empty());
     assert_eq!(unfinished_look_rows(&engine), 0);
 }
+
+/// The start scans every process first and hooks them one by one after that,
+/// which takes long on a busy host. A provider mapped in between is found by
+/// the look that follows, not only by the process's next load.
+#[test]
+fn a_provider_mapped_before_its_first_loader_hook_is_found_under_system_scope() {
+    let (mut fixture, mut engine, mut session, key) = loader_arm_catchup_route();
+    let (library, map) = map_an_unseen_provider(&mut fixture, &mut engine);
+    engine.inputs.scope = Scope::System;
+    // Closed universe: no other process of this host is admitted.
+    engine.turnover.max_scan_pids = 0;
+    engine
+        .retire_loader_contexts(
+            key.view,
+            &mut TerminalSelectionHandoffs::new(),
+            &mut session,
+            &mut true,
+            &mut PendingViewRetirements::new(),
+            &mut |_: &mut dyn EngineSession| Ok((Vec::new(), 0)),
+            &mut PauseClosure::new(true),
+        )
+        .unwrap();
+    assert!(engine.loader_registry.ids_for_view(key.view).is_empty());
+
+    let pipes = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let kept = std::rc::Rc::clone(&pipes);
+    session.before_dynamic_loader_attach =
+        Some(Box::new(move || *kept.borrow_mut() = Some(map())));
+    engine.loader.initial_arming_pending = true;
+    engine
+        .complete_initial_arming(&mut session, &|| false)
+        .unwrap();
+    assert!(session.before_dynamic_loader_attach.is_none());
+    assert_eq!(engine.loader_registry.ids_for_view(key.view).len(), 1);
+    assert!(!shows_provider(&engine, key.view, &library), "no scan yet");
+
+    // Far more frames than the look needs, and no loader record in any.
+    for _ in 0..16 {
+        engine
+            .with_live_frame(|engine| apply_ordinary_batch(engine, &mut session, Vec::new()))
+            .unwrap();
+    }
+    assert_eq!(engine.capture_facts().loader_discovery.hits, 0);
+    assert!(shows_provider(&engine, key.view, &library));
+    assert!(engine.loader.pending_loader_arm_scans.is_empty());
+}
+
+/// A hook that comes back outside a live frame owes its look as well: a run
+/// with an armed pause applies all its batches that way.
+#[test]
+fn a_hook_returned_outside_a_live_frame_owes_a_look() {
+    for held in [false, true] {
+        let (_fixture, mut engine, mut session, key) = loader_arm_catchup_route();
+        let pid = engine.view_table.views[0].pid();
+        engine
+            .retire_loader_contexts(
+                key.view,
+                &mut TerminalSelectionHandoffs::new(),
+                &mut session,
+                &mut true,
+                &mut PendingViewRetirements::new(),
+                &mut |_: &mut dyn EngineSession| Ok((Vec::new(), 0)),
+                &mut PauseClosure::new(true),
+            )
+            .unwrap();
+        // The run's own child, inside and outside a cycle that holds it.
+        engine.owned_run.begin(pid);
+        engine.owned_run.set_paused_batch(held);
+        engine.loader.unpaused_loader_views.clear();
+        engine
+            .arm_loader_for_view(0, &mut session, &mut true, &mut PendingViewRetirements::new())
+            .unwrap();
+        engine.owned_run.set_paused_batch(false);
+        assert_eq!(engine.owes_a_look(), !held, "held: {held}");
+    }
+}

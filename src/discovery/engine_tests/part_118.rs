@@ -378,6 +378,8 @@ fn complete_initial_arming_measures_the_window_on_the_real_clock() {
             &mut PendingViewRetirements::new(),
         )
         .unwrap();
+    // Its look would find the table by a scan; here the return finds it.
+    engine.loader.clear_scans();
     assert!(additions_allowed);
     // Only the table view's exports attach up front: the scripted return
     // below must name a live binding. The plain view's exports attach
@@ -471,14 +473,19 @@ fn complete_initial_arming_measures_the_window_on_the_real_clock() {
     session
         .dequeues
         .push_back(Ok(Some(crate::events::DiscoveryItem::Record(record))));
+    let known: BTreeSet<_> = engine.publish.modules.iter().map(|m| m.object).collect();
     engine
         .complete_initial_arming(&mut session, &|| false)
         .expect("healthy completion runs");
+    // The look after the plain view's arm may add that view's own slots.
+    let slots = &engine.publish.plan.slots;
+    let returned = slots.iter().filter(|slot| slot.object == binding.object);
     assert_eq!(
-        engine.publish.plan.slots.len(),
+        returned.count(),
         1,
         "the mid-completion return surfaced one counting slot"
     );
+    assert!(slots.iter().all(|slot| known.contains(&slot.object)));
     let gap = engine
         .publish.counters
         .object_skips
@@ -562,6 +569,8 @@ fn complete_initial_arming_closed_universe_admits_no_foreign_slot() {
             &mut PendingViewRetirements::new(),
         )
         .unwrap();
+    // Its look would find the table by a scan; here the return finds it.
+    engine.loader.clear_scans();
     assert!(additions_allowed);
     // Only the table view's exports attach up front: the scripted return
     // below must name a live binding. The plain view's exports attach
@@ -665,14 +674,19 @@ fn complete_initial_arming_closed_universe_admits_no_foreign_slot() {
     session
         .dequeues
         .push_back(Ok(Some(crate::events::DiscoveryItem::Record(record))));
+    let known: BTreeSet<_> = engine.publish.modules.iter().map(|m| m.object).collect();
     engine
         .complete_initial_arming(&mut session, &|| false)
         .expect("healthy completion runs");
+    // The look after the plain view's arm may add that view's own slots.
+    let slots = &engine.publish.plan.slots;
+    let returned = slots.iter().filter(|slot| slot.object == binding.object);
     assert_eq!(
-        engine.publish.plan.slots.len(),
+        returned.count(),
         1,
         "the closed universe keeps the count at the return's own slot"
     );
+    assert!(slots.iter().all(|slot| known.contains(&slot.object)));
     let gap = engine
         .publish.counters
         .object_skips

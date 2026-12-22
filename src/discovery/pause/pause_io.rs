@@ -69,6 +69,14 @@ pub(crate) trait PauseIo {
     fn terminal_authority_pending(&self) -> bool {
         false
     }
+    /// Scans once more what got its loader hook back while it ran. Asked only
+    /// while the child runs and no stop is due.
+    fn look_after_arms(
+        &mut self,
+        _terminal_batch: &mut Option<TerminalBatch>,
+    ) -> Result<(), PauseBatchError> {
+        Ok(())
+    }
     fn revalidate_after_release(
         &mut self,
         pause_owned: bool,

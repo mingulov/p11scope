@@ -19,6 +19,8 @@ pub(crate) struct SessionPauseIo<'a> {
     pub(super) plan_changed: bool,
     pub(super) malformed: u64,
     pub(super) stop_candidate_seen: bool,
+    /// The batch being applied is the look after an arm.
+    looking: bool,
 }
 
 impl<'a> SessionPauseIo<'a> {
@@ -38,6 +40,7 @@ impl<'a> SessionPauseIo<'a> {
             plan_changed: false,
             malformed: 0,
             stop_candidate_seen: false,
+            looking: false,
         }
     }
 
@@ -200,15 +203,20 @@ impl PauseIo for SessionPauseIo<'_> {
         };
         let before_ns = attach::monotonic_ns();
         self.engine.set_pause_owned_batch(pause_owned);
-        let applied = self.engine.apply_discovery_batch_with(
-            self.session,
-            records,
-            malformed,
-            additions_allowed,
-            terminal_dispatch,
-            &mut collect,
-            deadline,
-        );
+        let applied = if self.looking {
+            self.engine
+                .look_after_arms(self.session, malformed, &mut collect)
+        } else {
+            self.engine.apply_discovery_batch_with(
+                self.session,
+                records,
+                malformed,
+                additions_allowed,
+                terminal_dispatch,
+                &mut collect,
+                deadline,
+            )
+        };
         self.engine.set_pause_owned_batch(false);
         let result = match applied {
             Ok(outcome) => {
@@ -310,6 +318,19 @@ impl PauseIo for SessionPauseIo<'_> {
             }
         };
         installed.map_err(|error| format!("terminal discovery batch hand-back failed: {error:#}"))
+    }
+
+    fn look_after_arms(
+        &mut self,
+        terminal_batch: &mut Option<TerminalBatch>,
+    ) -> Result<(), PauseBatchError> {
+        if !self.engine.owes_a_look() || terminal_batch.is_some() {
+            return Ok(());
+        }
+        self.looking = true;
+        let applied = self.apply_batch(Vec::new(), None, true, false, terminal_batch);
+        self.looking = false;
+        applied.map(|_| ())
     }
 
     fn terminal_authority_pending(&self) -> bool {

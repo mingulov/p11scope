@@ -353,6 +353,17 @@ impl Engine {
     /// view is already queued for retirement, i.e. the state a terminal drain
     /// starts from.
     pub(crate) fn retiring_loader_context(pid: u32) -> (Self, LoaderContextId) {
+        let (mut engine, context) = Self::armed_loader_context(pid);
+        let view = engine.view_table.views()[0].id();
+        engine
+            .retire
+            .retirement_intents
+            .insert(view, RetirementCause::ExecRefresh);
+        (engine, context)
+    }
+
+    /// One attached loader context over a live process.
+    pub(crate) fn armed_loader_context(pid: u32) -> (Self, LoaderContextId) {
         use scopekit_elf::SymbolFact;
 
         let view = ProcessView::open(ProcessViewId(0), pid).expect("a live process view");
@@ -382,11 +393,14 @@ impl Engine {
             .loader_registry
             .mark_attached(context)
             .expect("an attached loader context");
-        engine
-            .retire
-            .retirement_intents
-            .insert(view_id, RetirementCause::ExecRefresh);
         (engine, context)
+    }
+
+    /// The catch-up scan after this context's arm is owed.
+    pub(crate) fn owe_look_for_test(&mut self, context: LoaderContextId) {
+        let view = self.view_table.views()[0].id();
+        let key = PendingLoaderScanKey { view, context };
+        self.loader.pending_loader_arm_scans.insert(key);
     }
 
     pub(crate) fn tombstone_loader_context_for_test(&mut self, owner: LoaderContextId) {

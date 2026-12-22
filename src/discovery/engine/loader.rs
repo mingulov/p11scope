@@ -163,6 +163,16 @@ owned_state! {
 }
 
 impl LoaderState {
+    /// Some process still waits for the look after its arm.
+    pub(in crate::discovery::engine) fn arm_scans_pending(&self) -> bool {
+        !self.pending_loader_arm_scans.is_empty()
+    }
+
+    /// Part of this view's loads happened outside a confirmed pause.
+    pub(in crate::discovery::engine) fn ran_unpaused(&self, view: ProcessViewId) -> bool {
+        self.unpaused_loader_views.contains(&view)
+    }
+
     /// The arm scans nobody will serve any more.
     fn take_arm_scans(&mut self) -> BTreeSet<PendingLoaderScanKey> {
         std::mem::take(&mut self.pending_loader_arm_scans)
@@ -317,6 +327,31 @@ impl LoaderState {
 }
 
 impl Engine {
+    /// The looks a run with an armed pause owes. Its batches are no live
+    /// frames, so they get one here, while the child runs.
+    pub(crate) fn look_after_arms(
+        &mut self,
+        session: &mut dyn EngineSession,
+        malformed: u64,
+        collect: &mut DiscoveryCollector<'_>,
+    ) -> Result<DiscoveryBatchOutcome> {
+        self.with_live_frame(|engine| {
+            engine.apply_discovery_batch_with(
+                session,
+                Vec::new(),
+                malformed,
+                true,
+                false,
+                collect,
+                None,
+            )
+        })
+    }
+
+    pub(crate) fn owes_a_look(&self) -> bool {
+        self.loader.arm_scans_pending()
+    }
+
     /// The capture ends: a live process whose look after its last arm never
     /// ran may have loaded a library nobody saw.
     pub(in crate::discovery::engine) fn name_owed_arm_scans(&mut self) {

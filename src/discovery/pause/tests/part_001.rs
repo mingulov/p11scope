@@ -174,18 +174,6 @@
         }
     }
 
-    impl FakeIo {
-        /// The scripted start times for one sample, read after its states.
-        fn scripted_starts(&mut self) -> Result<BTreeMap<u32, u64>, String> {
-            if let Some(starts) = self.starts.pop_front() {
-                return starts;
-            }
-            // Unscripted tasks date at tick zero, matching the default test
-            // baseline; a scripted birth dates against the scripted attach.
-            Ok(self.last_states.keys().map(|tid| (*tid, 0)).collect())
-        }
-    }
-
     impl PauseIo for FakeIo {
         fn now_ns(&mut self) -> Result<u64, String> {
             if self.fail_first_now_after_boot && self.boot_read {
@@ -392,6 +380,14 @@
                 terminal_batch.take();
             }
             result
+        }
+
+        fn look_after_arms(
+            &mut self,
+            _: &mut Option<TerminalBatch>,
+        ) -> Result<(), PauseBatchError> {
+            self.events.push("look");
+            Ok(())
         }
 
         fn hand_back_terminal_batch(

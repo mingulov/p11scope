@@ -5,6 +5,15 @@
 use super::*;
 
 impl Engine {
+    /// Whether this process stood still from its last scan until now: a stopped
+    /// member, or the run's child in a pause cycle that holds it.
+    fn stopped_through_arm(&self, view: ProcessViewId, pid: u32) -> bool {
+        self.member_stops.is_held(pid)
+            || (self.owned_run.is_paused_batch()
+                && self.owned_run_view(view)
+                && !self.loader.ran_unpaused(view))
+    }
+
     pub(in crate::discovery::engine) fn arm_loader_for_view(
         &mut self,
         position: usize,
@@ -211,7 +220,7 @@ impl Engine {
             .map_err(|error| LoaderArmFailure::invariant(anyhow!(error)))?;
         let mut revalidation_error = None;
         #[cfg(test)]
-        if self.frame.is_live() {
+        if !self.member_stops.is_held(pid) && !self.owned_run.is_paused_batch() {
             crate::discovery::pause::outlast_load_for_test();
         }
         let attach_dynamic_loader_start = crate::attach::monotonic_ns();
@@ -276,11 +285,7 @@ impl Engine {
                 // and this attach. Neither of them saw that, and nothing scans
                 // a process with a hook again without a load, so one look
                 // follows. A stopped process loaded nothing.
-                if !self.member_stops.is_held(pid)
-                    && self.frame.is_live()
-                    && !self.owned_run.is_paused_batch()
-                    && self.publish.capture_facts().staged.is_none()
-                {
+                if !self.stopped_through_arm(view_id, pid) && !self.graph.finishing() {
                     let key = PendingLoaderScanKey {
                         view: view_id,
                         context,

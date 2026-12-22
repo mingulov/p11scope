@@ -22,9 +22,3 @@ pub(crate) fn var(name: &str) -> Result<String, VarError> {
 pub(crate) fn is_one(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|value| value == "1")
 }
-
-/// Set to anything, the empty string included.
-#[inline]
-pub(crate) fn is_set(name: &str) -> bool {
-    std::env::var_os(name).is_some()
-}

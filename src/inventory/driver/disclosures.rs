@@ -114,6 +114,9 @@ impl ClassicDriver<'_> {
     ) {
         // Every leg below commits: no publication may still stand.
         self.own_terminal_joint_publications(TerminalPath::FinalDispatch);
+        if self.coordinator.retire_ended_callers(now_ns()) {
+            self.commit_tail_disclosure("final process exits commit failed");
+        }
         if !stopped {
             self.commit_scan_terminal_disclosures(capture_failed);
         }

@@ -297,6 +297,27 @@ pub(super) fn scoped_retirement_pages_eventually_check_later_live_callers() {
 }
 
 #[test]
+pub(super) fn retire_ended_touches_only_ended_callers_and_admits_nothing() {
+    let (source, mut adapter) = adapter();
+    for pid in [7, 8, 9] {
+        source.spawn(pid, 500);
+        adapter.admit(pid, AUTHORITY, 10).unwrap();
+    }
+    let ids = [7, 8, 9].map(|pid| adapter.live_id(pid).unwrap());
+    // 7 ended, 8 ended and its pid names a new process, 9 runs on.
+    source.kill(7);
+    source.kill(8);
+    source.spawn(8, 900);
+    let events = adapter.retire_ended(100);
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert!(adapter.record(ids[0]).unwrap().retired);
+    assert!(adapter.record(ids[1]).unwrap().retired);
+    assert!(!adapter.record(ids[2]).unwrap().retired);
+    assert_eq!(adapter.live_id(8), None, "the new process is not admitted");
+    assert_eq!(adapter.len(), 3);
+}
+
+#[test]
 pub(super) fn exec_retires_the_old_image_and_admits_the_new() {
     let (source, mut adapter) = adapter();
     source.spawn(7, 500);

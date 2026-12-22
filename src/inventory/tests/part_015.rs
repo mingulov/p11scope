@@ -838,3 +838,40 @@ fn registry_staging_funnel_catches_a_planted_child_call() {
         "root-only read must miss the planted child call"
     );
 }
+
+#[test]
+fn a_process_that_ended_after_the_last_pass_is_retired_in_the_final_view() {
+    // The run ends between two scan passes: only the final dispatcher can
+    // still see that the process is gone.
+    let mut child = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .expect("spawn sleep");
+    let mut coordinator = coordinator();
+    let admit = |coordinator: &mut InventoryCoordinator<OsProcessSource>, pid| {
+        coordinator
+            .adapter_mut()
+            .admit(pid, ImageAuthority::ScanPinned, now_ns())
+            .expect("a live process admits")
+    };
+    let ended = admit(&mut coordinator, child.id());
+    let running = admit(&mut coordinator, std::process::id());
+    child.kill().expect("kill sleep");
+    child.wait().expect("reap sleep");
+    let headless = headless_display();
+    let mut driver = driver_with_display(&mut coordinator, headless.display);
+    driver.commit_terminal_disclosures_for_final(true, false);
+    assert_eq!(driver.commit_calls, 1, "the exit publishes once");
+    let adapter = driver.coordinator.adapter();
+    let ended = adapter.record(ended).expect("the ended caller's record");
+    assert!(ended.retired, "{ended:?}");
+    assert_eq!(
+        ended.lifecycle,
+        crate::discovery::caller_registry::CallerLifecycle::Exited
+    );
+    let running = adapter.record(running).expect("the running caller's record");
+    assert!(!running.retired, "{running:?}");
+    // Nothing else ended: the next final dispatch commits nothing.
+    driver.commit_terminal_disclosures_for_final(true, false);
+    assert_eq!(driver.commit_calls, 1);
+}

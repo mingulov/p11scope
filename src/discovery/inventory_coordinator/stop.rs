@@ -60,6 +60,15 @@ impl<Source: ProcessSource> InventoryCoordinator<Source> {
         })
     }
 
+    /// Retire the callers whose process ended after the last scan pass, so
+    /// the final view does not show a finished process as still running.
+    /// Returns whether anything changed.
+    pub(crate) fn retire_ended_callers(&mut self, now_ns: u64) -> bool {
+        let events = self.adapter.retire_ended(now_ns);
+        self.apply_reconcile_events(&events, now_ns);
+        !events.is_empty()
+    }
+
     /// Stop the coordinator (H6 slice 2): no new scan, attach,
     /// successor/name admission, or retry starts afterwards. Held exec
     /// handoffs release their custody now; staged facts still drain

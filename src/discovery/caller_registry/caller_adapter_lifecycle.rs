@@ -409,6 +409,34 @@ impl<Source: ProcessSource> CallerAdapter<Source> {
         )
     }
 
+    /// Retire every tracked caller whose own process has ended, and only
+    /// those: nothing is admitted and a live caller is left as it is.
+    pub(crate) fn retire_ended(&mut self, now_ns: u64) -> Vec<CallerEvent> {
+        let ended: Vec<(u32, CallerId)> = self
+            .live_by_pid
+            .iter()
+            .filter(|(_, id)| {
+                self.callers
+                    .get(id)
+                    .and_then(|tracked| tracked.pin.as_ref())
+                    .is_some_and(|pin| !self.source.still_the_same(pin))
+            })
+            .map(|(pid, id)| (*pid, *id))
+            .collect();
+        let mut events = Vec::new();
+        for (pid, id) in ended {
+            events.extend(self.reconcile_one(
+                pid,
+                Some(id),
+                &mut |_| ImageAuthority::ScanPinned,
+                now_ns,
+                &mut || Some(now_ns),
+                SuccessorAdmission::ScopedDenied,
+            ));
+        }
+        events
+    }
+
     /// The retirement event for an already-retired caller (H6 slice 2): the
     /// coordinator mints its pending handoff from the retired record and
     /// reports the retirement now while the successor commits later.

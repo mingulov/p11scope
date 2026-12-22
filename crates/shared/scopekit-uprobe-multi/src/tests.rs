@@ -245,14 +245,25 @@ fn the_counting_probe_program_is_eleven_insns_with_a_patched_map_fd() {
 }
 
 #[test]
-fn a_maps_line_keeps_a_pathname_with_spaces_and_a_deleted_suffix() {
-    let line = "5600-5700 r-xp 00001000 fd:01 1234     /opt/my tools/p11scope (deleted)";
-    let (fields, path) = split_maps_line(line).unwrap();
-    assert_eq!(fields, ["5600-5700", "r-xp", "00001000", "fd:01", "1234"]);
-    assert_eq!(path, "/opt/my tools/p11scope (deleted)");
-    let (_, anonymous) = split_maps_line("7f00-7f01 rw-p 00000000 00:00 0").unwrap();
-    assert_eq!(anonymous, "");
-    assert!(split_maps_line("7f00-7f01 rw-p").is_none());
+fn the_probe_target_resolves_under_a_path_that_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt as _;
+    // Run the resolution test again from a second name of this binary
+    // that is not UTF-8. A hard link, so no copy is held open for writing.
+    let executable = std::env::current_exe().unwrap();
+    let mut name = format!("probe-{}-", std::process::id()).into_bytes();
+    name.push(0xff);
+    let link = executable.with_file_name(std::ffi::OsStr::from_bytes(&name));
+    std::fs::hard_link(&executable, &link).unwrap();
+    let output = std::process::Command::new(&link)
+        .arg("the_probe_target_resolves_to_an_executable_file_offset")
+        .output();
+    std::fs::remove_file(&link).unwrap();
+    let output = output.unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && text.contains("1 passed"),
+        "{text}"
+    );
 }
 
 #[test]

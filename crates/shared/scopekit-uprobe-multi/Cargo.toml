@@ -17,3 +17,4 @@ path = "src/lib.rs"
 
 [dependencies]
 libc = "0.2"
+scopekit-procfs = { version = "0.0.0", path = "../scopekit-procfs" }

@@ -541,55 +541,31 @@ pub extern "C" fn p11scope_multi_pid_filter_probe_target(value: u64) -> u64 {
     std::hint::black_box(value) ^ 0x5a
 }
 
-/// One `/proc/<pid>/maps` line: its five leading fields and the pathname,
-/// which is everything after them (it may contain spaces, and a replaced
-/// file ends in " (deleted)", exactly as `/proc/self/exe` reads then).
-fn split_maps_line(line: &str) -> Option<([&str; 5], &str)> {
-    let mut rest = line;
-    let mut fields = [""; 5];
-    for field in &mut fields {
-        let trimmed = rest.trim_start();
-        let end = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
-        if end == 0 {
-            return None;
-        }
-        *field = &trimmed[..end];
-        rest = &trimmed[end..];
-    }
-    Some((fields, rest.trim_start()))
-}
-
 /// The file offset and attach path of a function of this executable,
 /// resolved through `/proc/self/maps` (PIE or not). The path is the
 /// `/proc/self/exe` magic link, which names the mapped file even when its
 /// pathname was replaced.
 fn own_function_offset(address: usize) -> io::Result<(std::path::PathBuf, u64)> {
-    let maps = std::fs::read_to_string("/proc/self/maps")?;
+    let maps = scopekit_procfs::maps_read::read_maps_file("/proc/self/maps")?;
     let exe = std::fs::read_link("/proc/self/exe")?;
-    for line in maps.lines() {
-        let Some(([range, perms, offset, _dev, _inode], path)) = split_maps_line(line) else {
-            continue;
-        };
-        let Some((start, end)) = range.split_once('-') else {
-            continue;
-        };
-        let parse = |hex: &str| usize::from_str_radix(hex, 16).ok();
-        let (Some(start), Some(end), Some(offset)) = (parse(start), parse(end), parse(offset))
-        else {
-            continue;
-        };
-        if (start..end).contains(&address) && perms.contains('x') {
-            // Pathless: the reason reaches published evidence.
-            if Path::new(path) != exe {
-                return Err(io::Error::other(
-                    "the probe target is not mapped from the running executable",
-                ));
-            }
-            return Ok(("/proc/self/exe".into(), (address - start + offset) as u64));
-        }
+    let address = address as u64;
+    let Some(mapping) = maps.iter().find(|mapping| {
+        (mapping.start..mapping.end).contains(&address) && mapping.permissions[2] == b'x'
+    }) else {
+        return Err(io::Error::other(
+            "the probe target is in no executable mapping",
+        ));
+    };
+    // The kernel renders a replaced file with " (deleted)" both here and in
+    // the link. Pathless: the reason reaches published evidence.
+    if mapping.raw_path.as_deref() != Some(exe.as_os_str().as_bytes()) {
+        return Err(io::Error::other(
+            "the probe target is not mapped from the running executable",
+        ));
     }
-    Err(io::Error::other(
-        "the probe target is in no executable mapping",
+    Ok((
+        "/proc/self/exe".into(),
+        address - mapping.start + mapping.file_offset,
     ))
 }
 

@@ -960,6 +960,7 @@ name = "scopekit-uprobe-multi"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "scopekit-procfs",
 ]
 
 [[package]]

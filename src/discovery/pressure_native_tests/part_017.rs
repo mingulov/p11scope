@@ -45,6 +45,83 @@ fn wait_for_line(child: &LiveChild, line: &str, what: &str) {
     }
 }
 
+/// One running [`LATE_LOADER_C`] and the files that move it on.
+struct LateLoader {
+    child: LiveChild,
+    load: PathBuf,
+    call: PathBuf,
+}
+
+impl LateLoader {
+    /// Starts it and waits until it holds the first provider.
+    fn spawn(fixtures: &FixtureBuild, what: &str) -> Self {
+        let dir = fixtures.dir.path();
+        let source = dir.join("late-loader.c");
+        std::fs::write(&source, LATE_LOADER_C).unwrap();
+        let program = dir.join("late-loader");
+        compile(&program, &["-O1"], &source);
+        let (load, call) = (dir.join("load"), dir.join("call"));
+        let log = dir.join("late-loader.log");
+        let child = LiveChild {
+            role: "late",
+            child: Command::new(&program)
+                .arg(&fixtures.late)
+                .arg(&load)
+                .arg(&call)
+                .arg(&fixtures.early)
+                .stdin(Stdio::null())
+                .stdout(std::fs::File::create(&log).unwrap())
+                .die_with_parent()
+                .spawn()
+                .unwrap(),
+            log,
+        };
+        wait_for_line(&child, "READY", what);
+        Self { child, load, call }
+    }
+
+    /// The view of the process, once its loader is hooked.
+    fn hooked_view(&self, engine: &Engine) -> Option<ProcessViewId> {
+        let pid = self.child.pid();
+        engine
+            .view_table
+            .views
+            .iter()
+            .find(|view| {
+                view.pid() == pid && !engine.loader_registry.ids_for_view(view.id()).is_empty()
+            })
+            .map(ProcessView::id)
+    }
+
+    fn load(&self, what: &str) {
+        std::fs::write(&self.load, b"").unwrap();
+        wait_for_line(&self.child, "LOADED", what);
+    }
+
+    fn call(&self, what: &str) {
+        std::fs::write(&self.call, b"").unwrap();
+        wait_for_line(&self.child, "CALLED", what);
+    }
+
+    fn end(mut self) {
+        self.child.child.kill().unwrap();
+        self.child.child.wait().unwrap();
+    }
+}
+
+/// Planned hooks of the second provider: how many, and how many are attached.
+fn late_hooks(engine: &Engine, session: &crate::attach::Session) -> (usize, usize) {
+    let planned: Vec<_> = engine
+        .plan()
+        .slots
+        .iter()
+        .filter(|slot| slot.object_path.ends_with("late.so"))
+        .map(|slot| slot.index)
+        .collect();
+    let attached = planned.iter().filter(|slot| session.has_slot_link(**slot)).count();
+    (planned.len(), attached)
+}
+
 /// Hooks skipped while additions are closed are attached by a later tick
 /// (KI-54). The kernel's own load record of a real process is applied with
 /// additions closed, as during a pause cleanup. The process loads nothing
@@ -55,44 +132,13 @@ fn busy_host_load_during_closed_additions_is_hooked_later() {
     const WHAT: &str = "closed-additions";
     assert_privileged_lane(WHAT);
     let fixtures = FixtureBuild::compile_all(WHAT);
-    let dir = fixtures.dir.path();
-    let source = dir.join("late-loader.c");
-    std::fs::write(&source, LATE_LOADER_C).unwrap();
-    let program = dir.join("late-loader");
-    compile(&program, &["-O1"], &source);
-    let (load, call) = (dir.join("load"), dir.join("call"));
     let (mut engine, mut session) =
         start_live_system_capture(vec![fixtures.early.clone(), fixtures.late.clone()], WHAT);
-
-    let log = dir.join("late-loader.log");
-    let mut child = LiveChild {
-        role: "late",
-        child: Command::new(&program)
-            .arg(&fixtures.late)
-            .arg(&load)
-            .arg(&call)
-            .arg(&fixtures.early)
-            .stdin(Stdio::null())
-            .stdout(std::fs::File::create(&log).unwrap())
-            .die_with_parent()
-            .spawn()
-            .unwrap(),
-        log,
-    };
-    let pid = child.pid();
-    wait_for_line(&child, "READY", WHAT);
+    let program = LateLoader::spawn(&fixtures, WHAT);
     let deadline = Instant::now() + SETTLE_DEADLINE;
     let view = loop {
         live_tick(&mut engine, &mut session, WHAT);
-        let armed = engine
-            .view_table
-            .views
-            .iter()
-            .map(|view| (view.id(), view.pid()))
-            .find(|(view, owner)| {
-                *owner == pid && !engine.loader_registry.ids_for_view(*view).is_empty()
-            });
-        if let Some((view, _)) = armed {
+        if let Some(view) = program.hooked_view(&engine) {
             break view;
         }
         assert!(Instant::now() < deadline, "{WHAT}: the loader never armed");
@@ -103,8 +149,7 @@ fn busy_host_load_during_closed_additions_is_hooked_later() {
         assert!(Instant::now() < deadline, "{WHAT}: startup never settled");
     }
 
-    std::fs::write(&load, b"").unwrap();
-    wait_for_line(&child, "LOADED", WHAT);
+    program.load(WHAT);
     let mut collect = Engine::collect_discovery_records;
     let mut rounds = 0;
     while !engine.attach_debt.closed_skip_debt.contains_key(&view) {
@@ -137,17 +182,10 @@ fn busy_host_load_during_closed_additions_is_hooked_later() {
         live_tick(&mut engine, &mut session, WHAT);
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert_module_joined(&engine, pid, &fixtures.late, WHAT);
-    let unlinked: Vec<_> = engine
-        .plan()
-        .slots
-        .iter()
-        .filter(|slot| slot.object_path.ends_with("late.so") && !session.has_slot_link(slot.index))
-        .map(|slot| slot.index)
-        .collect();
-    assert!(unlinked.is_empty(), "{WHAT}: slots without a hook: {unlinked:?}");
-    std::fs::write(&call, b"").unwrap();
-    wait_for_line(&child, "CALLED", WHAT);
+    assert_module_joined(&engine, program.child.pid(), &fixtures.late, WHAT);
+    let (planned, attached) = late_hooks(&engine, &session);
+    assert_eq!(planned, attached, "{WHAT}: planned hooks are attached");
+    program.call(WHAT);
     engine.settle_frame_deferrals_at_capture_end();
     assert!(
         !engine
@@ -158,7 +196,7 @@ fn busy_host_load_during_closed_additions_is_hooked_later() {
             .any(|skip| skip.subject == super::UNPAID_SKIP_SUBJECT),
         "{WHAT}: the work was done, so nothing is reported missing"
     );
-    let _ = child.terminate(WHAT);
+    program.end();
 }
 
 /// Real process exits past the exit ledger's bound leave the capture whole:
@@ -226,8 +264,7 @@ fn busy_host_storm_of_unrelated_processes_leaves_no_gap() {
     const WHAT: &str = "exec-storm";
     assert_privileged_lane(WHAT);
     let fixtures = FixtureBuild::compile_all(WHAT);
-    let early = fixtures.early.clone();
-    let (mut engine, mut session) = start_live_system_capture(vec![early.clone()], WHAT);
+    let (mut engine, mut session) = start_live_system_capture(vec![fixtures.early.clone(), fixtures.late.clone()], WHAT);
     let stop = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|scope| {
         for lane in 0..4u64 {
@@ -252,35 +289,47 @@ fn busy_host_storm_of_unrelated_processes_leaves_no_gap() {
                 }
             });
         }
-        let mut group = SmallGroup::spawn(&fixtures, &fixtures.late, WHAT);
-        let pid = group.children[0].pid();
+        let program = LateLoader::spawn(&fixtures, WHAT);
         let started = Instant::now();
-        let mut hooked = None;
         let mut ticks = 0;
+        let (mut armed, mut hooked) = (None, None);
         // The storm goes on for a while after the provider is hooked.
         while started.elapsed() < Duration::from_secs(120)
             && hooked.is_none_or(|at: Duration| started.elapsed() < at + Duration::from_secs(20))
         {
             live_tick(&mut engine, &mut session, WHAT);
             ticks += 1;
-            let planned = |slot: &crate::plan::Slot| slot.object_path.ends_with("early.so");
-            if hooked.is_none() && engine.plan().slots.iter().any(planned) {
+            if armed.is_none() && program.hooked_view(&engine).is_some() {
+                armed = Some(started.elapsed());
+                program.load(WHAT);
+            }
+            let (planned, attached) = late_hooks(&engine, &session);
+            if hooked.is_none() && planned > 0 && planned == attached {
                 hooked = Some(started.elapsed());
+                program.call(WHAT);
             }
             std::thread::sleep(Duration::from_millis(10));
         }
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         println!(
-            "{WHAT}: hooked after {hooked:?}, {ticks} ticks, {} views, holder retained {}, {:?}",
+            "{WHAT}: loader hooked after {armed:?}, provider after {hooked:?}, {ticks} ticks, \
+             {} views, {} processes ended unseen; engine time {}",
             engine.view_table.views.len(),
-            engine.view_table.views.iter().any(|view| view.pid() == pid),
-            engine.publish.counters.object_skips,
+            engine.pid_descendant_gaps(),
+            engine.stage_timings.ops_line(),
         );
-        assert_module_joined(&engine, pid, &early, WHAT);
-        group.release_and_wait_ledgers(WHAT);
-        group.terminate_all(WHAT);
+        assert!(hooked.is_some(), "{WHAT}: the provider was never hooked");
+        program.end();
     });
     println!("{WHAT}: {} deep scans", engine.turnover.deep_scans);
     let rows = mid_flight_rows(&engine);
     assert!(rows.is_empty(), "{WHAT}: {rows:?}");
+    let overflowed: Vec<_> = engine
+        .publish
+        .counters
+        .object_skips
+        .iter()
+        .filter(|skip| skip.reason.contains("ledger overflowed"))
+        .collect();
+    assert!(overflowed.is_empty(), "{WHAT}: {overflowed:?}");
 }

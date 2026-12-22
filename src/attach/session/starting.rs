@@ -570,11 +570,6 @@ impl Session {
         })?;
         let load_end = monotonic_ns();
         session.return_probe_admission = Some(admission.clone());
-        #[cfg(test)]
-        crate::first_use_probe::discovery_loss(
-            crate::first_use_probe::DiscoveryStage::LifecycleActive,
-            &session,
-        );
         // Counter sessions stage banks through the Engine after start; the
         // bank guard refuses Detailed slot attach once banks exist.
         let static_attach_ms = if policy.counter_mode().is_none() {
@@ -604,11 +599,6 @@ impl Session {
         if !objects.check_unchanged().map_err(anyhow::Error::msg)? {
             return Err(PinnedProviderChangedWhileAttaching.into());
         }
-        #[cfg(test)]
-        crate::first_use_probe::discovery_loss(
-            crate::first_use_probe::DiscoveryStage::StaticAttached,
-            &session,
-        );
         Ok(session)
     }
 

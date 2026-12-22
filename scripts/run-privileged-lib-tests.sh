@@ -36,10 +36,9 @@
 #   P11SCOPE_I3A_RETIREMENT_* (retirement churn test), P11SCOPE_TEST_DISCOVERY_*
 #     (manifest helper; set by its own fixture), P11SCOPE_TEST_PIDFD_DENIAL_*
 #     (pidfd-denial helper; set by its parent test), P11SCOPE_ALIAS_COLLISION_*
-#     (cross-device scan test), P11SCOPE_FIRST_USE_PROBE_CONFIG (first-use
-#     probe), P11SCOPE_ROOT_RUNTIME_STAGE (root fence): each belongs to a
-#     test on the static SKIP list below, which the script cannot provide a
-#     fixture for, so they are never set here.
+#     (cross-device scan test), P11SCOPE_ROOT_RUNTIME_STAGE (root fence): each
+#     belongs to a test on the static SKIP list below, which the script cannot
+#     provide a fixture for, so they are never set here.
 #   P11SCOPE_T3A_RELOADS (reload race, default 100), P11SCOPE_T3A_SECONDS
 #     and P11SCOPE_T3A_RATE (SoftHSM continuity experiment, defaults 60 s and
 #     0 unrelated mapping ops/s): optional Task 3 Stage A sizing knobs with
@@ -1115,12 +1114,8 @@ discovery::identity::tests::count_manifest_actual_full_copy_and_tail_fit_the_cac
 discovery::identity::tests::map_files_name_timing_per_thousand
 discovery::scan::tests::maps_reuse_timing_per_thousand_reads
 discovery::scan::tests::privileged_cross_device_same_inode_alias_is_refused_on_scan_path
-first_use_probe::native::system_capture_observer_facts
 process::tests::pidfd_denial::pidfd_denial_helper
 run::root_fence_runtime::actual_original_exit_delayed_first_admission_retires_pending
-s1_tests::resource_probe::native_semantic_resource_final_probe
-s1_tests::resource_probe::native_semantic_resource_registry_probe
-semantics_edge::resource_tests::native_semantic_resource_probe
 discovery::sweep_attribution::tests::d4_thread_mapping_helper
 discovery::sweep_attribution::tests::d4_clone_without_files_mapping_helper
 discovery::sweep_attribution::tests::d4_zombie_single_survivor_mapping_helper
@@ -1141,12 +1136,8 @@ SKIP_REASONS=(
 "unprivileged C7 A2 timing loop (indicative wall time, no pass/fail bar); not a campaign cell: run by hand with --exact <path> --ignored --test-threads=1 --nocapture, ideally from a --release build"
 "unprivileged C7 A2 timing loop (indicative wall time, no pass/fail bar); not a campaign cell: run by hand with --exact <path> --ignored --test-threads=1 --nocapture, ideally from a --release build"
 "needs a live root-owned target with two private cross-device mounts (same inode, distinct dev; an overlay lower/merged pair works) plus P11SCOPE_ALIAS_COLLISION_PID/HINT/TARGET/HARDLINK"
-"needs a frozen supervisor config via P11SCOPE_FIRST_USE_PROBE_CONFIG plus an exclusive BPF lane; its verdict requires an external owned oracle"
 "private seccomp helper re-executed by real_pidfd_denial_preserves_proc_identity_without_signal_authority with P11SCOPE_TEST_PIDFD_DENIAL_*; that unprivileged test is its only passing form"
 "needs a separately reviewed native stage via P11SCOPE_ROOT_RUNTIME_STAGE (provider.so, driver, provider.json); the test documents no runtime skip"
-"requires explicit controller-granted host measurement; spawns bounded child probes for the final multi-profile large4096 registry measurement, so schedule under a separate authorized measurement plan"
-"requires explicit controller-granted host measurement; spawns bounded child probes for the multi-profile large4096 registry measurement, so schedule under a separate authorized measurement plan"
-"requires explicit controller-granted host measurement; spawns bounded reducer-profile probes with at most 32 edges per profile, so schedule under a separate authorized measurement plan"
 "private entrypoint re-executed only by the owned live-thread/private-files parity fixture; missing owned configuration fails and this helper never qualifies independently"
 "private re-exec entrypoint for the owned literal-clone parity fixture; missing owned configuration fails and this helper never qualifies independently"
 "private re-exec entrypoint for the owned single-survivor zombie fixture; missing owning socket/source fails and this helper never qualifies independently"

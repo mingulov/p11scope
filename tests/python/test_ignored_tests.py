@@ -2190,12 +2190,8 @@ class IgnoredTestsTests(unittest.TestCase):
              'attach::inventory::activation::privileged_tests::privileged_inventory_retirement_controlled_churn',
              'attach::tests::bpf_loop_probe_reports_helper_presence_on_live_kernel',
              'discovery::scan::tests::privileged_cross_device_same_inode_alias_is_refused_on_scan_path',
-             'first_use_probe::native::system_capture_observer_facts',
              'metrics::counter_reader::tests::counter_bank_session_verifier_complexity_refuses_clean_lp64',
-             'run::root_fence_runtime::actual_original_exit_delayed_first_admission_retires_pending',
-             's1_tests::resource_probe::native_semantic_resource_final_probe',
-             's1_tests::resource_probe::native_semantic_resource_registry_probe',
-             'semantics_edge::resource_tests::native_semantic_resource_probe'])
+             'run::root_fence_runtime::actual_original_exit_delayed_first_admission_retires_pending'])
         for path, until in sorted(versioned.items()):
             with self.subTest(path=path):
                 self.assertEqual(until, "0.9.0")
@@ -2308,7 +2304,7 @@ class IgnoredTestsTests(unittest.TestCase):
             "BTRFS_TESTS=18",
             "OVERLAY_TESTS=14",
             "EXPECTED_FAILURE_TESTS=3",
-            "SKIP_TESTS=21",
+            "SKIP_TESTS=17",
             "COUNTER_FIXTURE_TESTS=29",
             "WRAP_FIXTURE_TESTS=7",
             "BTRFS_TMPDIR_XFAIL_TESTS=2",

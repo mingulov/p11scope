@@ -11,11 +11,7 @@ pub(crate) fn scan_process_view_without_memory(
     view: &ProcessView,
     budget: &mut CaptureWorkBudget,
 ) -> Result<ScanOutcome, String> {
-    let result =
-        scan_process_view_with_io_mode(request, view, budget, &mut ProcScanIo::new(), false);
-    #[cfg(test)]
-    crate::first_use_probe::scan_returned(view, false, budget, &result);
-    result
+    scan_process_view_with_io_mode(request, view, budget, &mut ProcScanIo::new(), false)
 }
 
 pub(crate) fn scan_process_view_with_io(

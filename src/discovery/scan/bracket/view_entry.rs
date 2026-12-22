@@ -19,16 +19,7 @@ pub(crate) fn scan_process_view_examined(
     view: &ProcessView,
     budget: &mut CaptureWorkBudget,
 ) -> Result<(ScanOutcome, Vec<ExaminedObject>, bool, BTreeSet<ObjectKey>), String> {
-    let result = scan_view_with_examined(request, view, budget, &mut ProcScanIo::new(), true);
-    #[cfg(test)]
-    {
-        let probe = result
-            .as_ref()
-            .map(|(outcome, _, _, _)| outcome.clone())
-            .map_err(Clone::clone);
-        crate::first_use_probe::scan_returned(view, true, budget, &probe);
-    }
-    result
+    scan_view_with_examined(request, view, budget, &mut ProcScanIo::new(), true)
 }
 
 pub(in crate::discovery::scan) fn scan_process_view_with_io_mode(

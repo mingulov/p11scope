@@ -183,11 +183,6 @@ impl Engine {
                     )
                 );
             }
-            #[cfg(test)]
-            crate::first_use_probe::discovery_loss(
-                crate::first_use_probe::DiscoveryStage::LoaderArmingFinished,
-                &session,
-            );
             let exports_start = crate::attach::monotonic_ns();
             // The owned prearm presented exactly the owned child; every
             // other current view skipped arming and is a stamp candidate.
@@ -231,11 +226,6 @@ impl Engine {
                     )
                 );
             }
-            #[cfg(test)]
-            crate::first_use_probe::discovery_loss(
-                crate::first_use_probe::DiscoveryStage::InitialExportsFinished,
-                &session,
-            );
             // The cleanup pass's nested pulls share one budget seeded
             // from the shared allowance after all staging settled.
             let nested_budget = Cell::new(self.shared_allowance_remaining(&session, records.len()));
@@ -361,11 +351,6 @@ impl Engine {
                 )
             );
         }
-        #[cfg(test)]
-        crate::first_use_probe::discovery_loss(
-            crate::first_use_probe::DiscoveryStage::LoaderArmingFinished,
-            &*session,
-        );
         // The fatal arm moves out of `fatal` below; the window gap needs
         // the outcome afterwards.
         let arm_failed = fatal.is_some();
@@ -409,11 +394,6 @@ impl Engine {
         } else if let Some(error) = fatal {
             self.mark_partial(INITIAL_ARMING_SUBJECT, &format!("{error:#}"));
         }
-        #[cfg(test)]
-        crate::first_use_probe::discovery_loss(
-            crate::first_use_probe::DiscoveryStage::InitialExportsFinished,
-            &*session,
-        );
         // The cleanup pass's nested pulls share one budget seeded
         // from the shared allowance after all staging settled.
         let nested_budget = Cell::new(self.shared_allowance_remaining(session, records.len()));

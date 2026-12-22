@@ -75,8 +75,6 @@ pub mod events;
 pub(crate) mod fanotify;
 pub(crate) mod fd_budget;
 #[cfg(test)]
-mod first_use_probe;
-#[cfg(test)]
 pub(crate) mod fixture_guard;
 pub mod inspect;
 pub(crate) mod inspect_identity;

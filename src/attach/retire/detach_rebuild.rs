@@ -160,10 +160,6 @@ impl Session {
         // as an attach for pause thread-birth dating.
         let _attach_window =
             (!regrouped.is_empty()).then(crate::discovery::pause::hook_attach_window);
-        #[cfg(test)]
-        if !regrouped.is_empty() {
-            crate::first_use_probe::unsupported_rebuild();
-        }
         let targets: BTreeMap<u32, (PathBuf, ElfAbi)> = survivors
             .iter()
             .map(|target| (target.slot.index, (target.path.clone(), target.abi)))

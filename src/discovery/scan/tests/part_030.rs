@@ -130,3 +130,23 @@ fn map_files_fallback_stacks_after_a_failed_host_fallback_in_a_shared_namespace(
         fixture.log.borrow()
     );
 }
+
+#[test]
+fn a_scan_request_for_another_pid_than_its_view_is_refused() {
+    let pid = std::process::id();
+    let view = ProcessView::open(crate::process::ProcessViewId(71), pid).unwrap();
+    let result = scan_process_view(
+        &ScanRequest {
+            pid: pid + 1,
+            hints: &[],
+            hooks: &HookRegistry::default(),
+        },
+        &view,
+        &mut CaptureWorkBudget::default(),
+    );
+    assert_eq!(
+        result.err().as_deref(),
+        Some("scan request pid does not match its process view"),
+        "tables read from one process must never be filed under another"
+    );
+}

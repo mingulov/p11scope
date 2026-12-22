@@ -430,8 +430,6 @@ impl Session {
                 ],
             );
         });
-        #[cfg(test)]
-        crate::first_use_probe::attached(&self.events_domain, targets, objects, &completed);
         // Retain the first real per-slot completion stamp per slot (packet
         // 6.13, R2-D1-5): per-provider evidence reads these.
         for (slot, stamp) in &completed {

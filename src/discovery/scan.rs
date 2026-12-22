@@ -518,8 +518,6 @@ pub fn scan_process_view(
     budget: &mut CaptureWorkBudget,
 ) -> Result<ScanOutcome, String> {
     let result = scan_process_view_with_io(request, view, budget, &mut ProcScanIo::new());
-    #[cfg(test)]
-    crate::first_use_probe::scan_returned(view, true, budget, &result);
     result
 }
 

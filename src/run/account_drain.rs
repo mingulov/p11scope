@@ -238,8 +238,6 @@ pub(super) fn reduce_profile_event(
     scope: &Scope,
     ev: p11scope_ebpf_common::Event,
 ) -> Result<()> {
-    #[cfg(test)]
-    crate::first_use_probe::call(domain, &ev);
     tracker.check_root_event(domain, ev.root_affiliation)?;
     if !observe_fork(domain, tracker, state, scope, &ev)
         && let Some(process) = identify_tracked(domain, tracker, state, &ev)

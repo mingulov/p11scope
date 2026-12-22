@@ -440,12 +440,6 @@ impl Engine {
         position: usize,
         hook_ts_ns: u64,
     ) -> Result<(PinnedObjects, Vec<Skipped>)> {
-        #[cfg(test)]
-        crate::first_use_probe::publication_validated(
-            &self.view_table.views[position],
-            lowered,
-            hook_ts_ns,
-        );
         let view = &self.view_table.views()[position];
         let pin_start = crate::attach::monotonic_ns();
         let pinned = pin_scanned_view_objects_with_table(

@@ -1482,13 +1482,6 @@
       "cell": "privileged"
     },
     {
-      "file": "src/first_use_probe/native.rs",
-      "path": "first_use_probe::native::system_capture_observer_facts",
-      "reason": "owned root first-use observer; frozen config, supervisor and exclusive BPF lane required; re-deferred to 0.9.0: frozen config, supervisor and exclusive BPF lane with external owned oracle; run by hand",
-      "cell": "privileged",
-      "until": "0.9.0"
-    },
-    {
       "file": "src/inspect_system/privileged_tests.rs",
       "path": "inspect_system::privileged_tests::privileged_identity_515_denial_is_disclosed",
       "reason": "privileged: real kernel BTF identity-denial disclosure; lane-classified",
@@ -1995,27 +1988,6 @@
       "file": "src/run/root_fence_runtime.rs",
       "path": "run::root_fence_runtime::actual_original_exit_delayed_first_admission_retires_pending",
       "reason": "requires separately reviewed native stage, capture activation derivative, and kernel privileges; re-deferred to 0.9.0: separately reviewed native stage; run by hand",
-      "cell": "privileged",
-      "until": "0.9.0"
-    },
-    {
-      "file": "src/s1_tests/resource_probe.rs",
-      "path": "s1_tests::resource_probe::native_semantic_resource_final_probe",
-      "reason": "explicit controller-granted host measurement; spawns bounded children; re-deferred to 0.9.0: controller-authorized measurement plan",
-      "cell": "privileged",
-      "until": "0.9.0"
-    },
-    {
-      "file": "src/s1_tests/resource_probe.rs",
-      "path": "s1_tests::resource_probe::native_semantic_resource_registry_probe",
-      "reason": "explicit controller-granted host measurement; spawns bounded children; re-deferred to 0.9.0: controller-authorized measurement plan",
-      "cell": "privileged",
-      "until": "0.9.0"
-    },
-    {
-      "file": "src/semantics_edge/resource_tests.rs",
-      "path": "semantics_edge::resource_tests::native_semantic_resource_probe",
-      "reason": "explicit controller-granted host measurement; spawns bounded children; re-deferred to 0.9.0: controller-authorized measurement plan",
       "cell": "privileged",
       "until": "0.9.0"
     },

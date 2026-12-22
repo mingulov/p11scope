@@ -29,11 +29,12 @@ observer readiness wait. Retain an independent workload ledger and physical
 file identity in both forms. A post-call receipt may extend residency; that
 extension must be visible and must not be mistaken for pre-call coverage.
 
-Use the [owned workload fixture](system-first-use-fixture.md) and
-[observer test adapter](system-first-use-observer.md) with an independent
-oracle. Compare an uninstrumented public command as well: test metadata
-collection can alter scheduling. Ordinary fixture or cold-start tests do not
-substitute for the gated/ungated native matrix.
+Use the [owned workload fixture](system-first-use-fixture.md) with an
+independent oracle. The former in-binary observer adapter was removed, so
+observer facts need a collector of their own. Compare an uninstrumented
+public command as well: collecting metadata can alter scheduling. Ordinary
+fixture or cold-start tests do not substitute for the gated/ungated native
+matrix.
 
 ## Independent transition facts
 

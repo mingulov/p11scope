@@ -100,11 +100,11 @@ pub(crate) fn discovery_json(engine: &Engine) -> serde_json::Value {
     serde_json::to_value(engine.discovery()).expect("discovery evidence serializes")
 }
 
-pub(crate) fn manifest_key(path: &Path) -> p11scope_manifest::maps::ObjectKey {
+pub(crate) fn manifest_key(path: &Path) -> scopekit_procfs::maps::ObjectKey {
     let file = scopekit_heldfile::open_object(path).unwrap();
     let key = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
-    p11scope_manifest::maps::ObjectKey {
-        device: p11scope_manifest::maps::Device {
+    scopekit_procfs::maps::ObjectKey {
+        device: scopekit_procfs::maps::Device {
             major: key.device_major,
             minor: key.device_minor,
         },

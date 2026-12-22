@@ -731,7 +731,7 @@
         let id = kept
             .id_for_prearm(fd_key, PATH)
             .expect("the merged object keeps its fd alias");
-        let other_fd_key = p11scope_manifest::maps::ObjectKey {
+        let other_fd_key = scopekit_procfs::maps::ObjectKey {
             device: fd_key.device,
             inode: INODE + 1,
         };

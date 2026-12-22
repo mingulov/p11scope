@@ -11,7 +11,7 @@ fn remap_match_yields_to_the_exact_live_match() {
     // match (the address-based fallback binder refuses ambiguous
     // addresses outright).
     let key = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 42,
     };
     let table = |address: u64, live_return: bool| ScannedTable {
@@ -110,7 +110,7 @@ fn same_table_redecode_refuses_version_walk_and_hole_mismatches() {
     // take the address-insensitive match in either direction: a live
     // observation twins with a static row at another address.
     let key = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 42,
     };
     let entry = ScannedEntry {
@@ -259,7 +259,7 @@ fn incomplete_rescan_preserves_highest_load_count() {
             inode: 2,
         },
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         path: "/opt/p.so".into(),

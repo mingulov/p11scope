@@ -16,7 +16,7 @@ fn stable_same_file_load_count_resolves_benignly() {
         view,
         mount_namespace,
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         double_loaded: true,
@@ -64,7 +64,7 @@ fn incomplete_loader_record_scan_keeps_its_hit_unresolved() {
         view,
         mount_namespace,
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         double_loaded: false,

@@ -14,7 +14,7 @@ use scan::{hits_in_file, production_hits, scan_text, single_item_inner_in_file};
 /// reviewed entry below: the bridge, or a same-domain encoder with its
 /// justification. `makedev` builds the userspace `st_dev` layout, so any
 /// new production use either compares across device domains (the btrfs
-/// trap in `crates/manifest/src/maps.rs`) or needs a reviewed
+/// trap in `crates/shared/scopekit-procfs/src/maps.rs`) or needs a reviewed
 /// same-domain justification in the allowlist. Test fixtures may build
 /// `st_dev` values freely; they are excluded by [`scan::test_ranges`] and the
 /// test-file rules, never by name.

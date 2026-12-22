@@ -34,7 +34,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use p11scope_manifest::maps::ObjectKey;
+use scopekit_procfs::maps::ObjectKey;
 
 use crate::discovery::scan::Skipped;
 use crate::history::ExitCallTally;

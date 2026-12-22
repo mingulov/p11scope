@@ -799,7 +799,7 @@ fn merge_ownership_entry_outcomes_follow_the_case_table() {
 
 fn mo_merge_key() -> ObjectKey {
     ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 42,
     }
 }

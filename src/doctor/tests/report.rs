@@ -662,7 +662,7 @@ fn static_anchor_uses_the_self_exe_link_not_the_install_path() {
     );
     let anchor = anchor.unwrap();
     assert_eq!(anchor.0, PathBuf::from("/proc/self/exe"));
-    let entries = p11scope_manifest::maps::parse_maps(&maps).expect("parse own maps");
+    let entries = scopekit_procfs::maps::parse_maps(&maps).expect("parse own maps");
     let expected = entries
         .into_iter()
         .find_map(|entry| {

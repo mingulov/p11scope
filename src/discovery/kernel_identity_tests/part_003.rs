@@ -143,7 +143,7 @@ fn d3c_successive_pass_same_slot_different_file_clears_old_kernel_authority() {
         let mut installed = session.install_anchors(pass, 2, deadline).unwrap();
         let entries: Vec<_> = ADAPTER_RANGES
             .into_iter()
-            .map(|(start, end)| p11scope_manifest::maps::MapEntry {
+            .map(|(start, end)| scopekit_procfs::maps::MapEntry {
                 start,
                 end,
                 file_offset: 0,
@@ -229,7 +229,7 @@ impl Drop for SegmentPin {
 }
 
 struct SegmentIo<'w> {
-    world: &'w BTreeMap<u32, Vec<p11scope_manifest::maps::MapEntry>>,
+    world: &'w BTreeMap<u32, Vec<scopekit_procfs::maps::MapEntry>>,
     identities: &'w BTreeMap<ObjectKey, FileIdentity>,
     events: Arc<std::sync::Mutex<SegmentEvents>>,
     runs: Arc<std::sync::Mutex<FixtureRunTrace>>,
@@ -307,7 +307,7 @@ impl ConfirmIo for SegmentIo<'_> {
         &mut self,
         pid: u32,
         budget: &mut crate::discovery::scan::CaptureWorkBudget,
-    ) -> Result<Vec<p11scope_manifest::maps::MapEntry>, String> {
+    ) -> Result<Vec<scopekit_procfs::maps::MapEntry>, String> {
         let file =
             <Self as super::super::confirm_shards::ShardableIo>::open_maps(self, pid).unwrap();
         crate::discovery::scan::read_maps_or_refuse(file, budget, crate::attach::monotonic_ns)
@@ -453,7 +453,7 @@ fn segment_cell_with_deadline(
                 keys.iter()
                     .map(|&number| {
                         let (start, end) = segment_range(number);
-                        p11scope_manifest::maps::MapEntry {
+                        scopekit_procfs::maps::MapEntry {
                             start,
                             end,
                             permissions: *b"r-xp",
@@ -785,7 +785,7 @@ fn d3c_segments_postproof_capture_deadline_discards_current_positive() {
 
 fn ledger_key(inode: u64) -> ObjectKey {
     ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode,
     }
 }

@@ -4,7 +4,6 @@
 //! The helper never calls C_Initialize and performs only the fixed v5
 //! C_GetInterface compatibility matrix.
 
-use crate::maps::{self, Device, MappedPath, ObjectKey};
 use libloading::Library;
 use p11scope_manifest::identity::{self, ObjectIdentity, maps_file_key};
 use p11scope_manifest::manifest::*;
@@ -13,6 +12,7 @@ use scopekit_heldfile::{ProbeBudget, UnboundedProbeBudget};
 use scopekit_identity::file::probe::{
     KernelSelfMappingProbe, SelfMappingProbe, opened_file_matches_maps, self_mapped_fallback_key,
 };
+use scopekit_procfs::maps::{self, Device, MappedPath, ObjectKey};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -423,7 +423,7 @@ fn read_self_maps_with(
     let mut torn = String::new();
     for _ in 0..SELF_MAPS_ATTEMPTS {
         let bytes = read().map_err(|e| format!("/proc/self/maps: {e}"))?;
-        let entries = maps::parse_maps(&bytes)?;
+        let entries = maps::parse_maps(&bytes).map_err(|error| error.to_string())?;
         match maps::MapIndex::new(&entries) {
             Ok(_) => return Ok(entries),
             Err(error) => torn = format!("invalid /proc maps snapshot: {error}"),

@@ -396,7 +396,7 @@ fn retained_provider_prefix_binds_independent_stores_before_staging_or_reading()
 #[test]
 fn physical_endpoint_duplicates_refuse_even_with_distinct_local_ids() {
     use crate::discovery::identity::test_fixture::real_scan_pin;
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("provider.so");
     std::fs::write(&path, b"one owned kernel file through two mapping keys").unwrap();

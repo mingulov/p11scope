@@ -105,8 +105,8 @@
                 let file = open_object(path).unwrap();
                 let inspected = inspect_file(&file).unwrap();
                 let mapping = mapping_file_key(&file).unwrap();
-                let key = p11scope_manifest::maps::ObjectKey {
-                    device: p11scope_manifest::maps::Device {
+                let key = scopekit_procfs::maps::ObjectKey {
+                    device: scopekit_procfs::maps::Device {
                         major: mapping.device_major,
                         minor: mapping.device_minor,
                     },

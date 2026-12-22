@@ -323,7 +323,7 @@ fn loader_collision_candidate_keeps_provider_retirement_without_loader_id() {
             end: 0x5000,
             file_offset: 0x2000,
             permissions: *b"r-xp",
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 7,
             raw_path: Some(b"/lib/ld.so".to_vec()),
         }),
@@ -449,7 +449,7 @@ fn live_candidate_captures_rejected_keys_before_fallible_plan_extension() {
     engine.modules = modules;
 
     let rejected = ObjectKey {
-        device: p11scope_manifest::maps::Device {
+        device: scopekit_procfs::maps::Device {
             major: 254,
             minor: 1,
         },

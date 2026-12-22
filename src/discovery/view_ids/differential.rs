@@ -39,7 +39,7 @@ use super::MAX_SCAN_PIDS;
 use crate::discovery::identity::{PinnedObjectId, ReconciledModule};
 use crate::discovery::scan::ScannedModule;
 use crate::process::{MountNamespaceId, ProcessViewId};
-use p11scope_manifest::maps::{Device, ObjectKey};
+use scopekit_procfs::maps::{Device, ObjectKey};
 
 /// One committed row naming `view`, with every other field inert: the
 /// allocator paths under test read only `scanned.view`.

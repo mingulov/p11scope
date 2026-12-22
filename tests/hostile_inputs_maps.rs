@@ -6,8 +6,8 @@
 //! decimal fields never overflow, and a malformed snapshot never resolves a
 //! file attribution outside its own mappings.
 
-use p11scope_manifest::maps::{
-    Device, InvalidMapSnapshot, MapEntry, MapIndex, MappedPath, Resolved, executable_file_keys,
+use scopekit_procfs::maps::{
+    Device, InvalidMapSnapshot, MapEntry, MapIndex, MappedPath, Resolved, executable_keys,
     mapped_path, parse_maps, resolve,
 };
 use std::path::PathBuf;
@@ -91,7 +91,7 @@ fn valid_seed_parses_and_resolves() {
     assert_eq!(index.resolve(0x7f8a1c000500), Resolved::Anonymous);
     assert_eq!(index.resolve(0x1), Resolved::Unmapped);
     assert_eq!(index.resolve(0x0045_2000), Resolved::Unmapped);
-    assert_eq!(executable_file_keys(&entries).len(), 2);
+    assert_eq!(executable_keys(&entries).len(), 2);
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn truncation_at_every_byte_boundary_is_refused_or_consistent() {
             }
             Err(error) => {
                 refused += 1;
-                assert!(error.contains("line"), "prefix {len}: {error}");
+                assert!(error.to_string().contains("line"), "prefix {len}: {error}");
             }
         }
     }
@@ -164,7 +164,7 @@ fn address_and_offset_extremes_never_overflow() {
             Err(error) => {
                 assert!(!valid, "line {line:?} must parse, got {error}");
                 assert!(
-                    error.contains("line 1"),
+                    error.to_string().contains("line 1"),
                     "error must name the line: {error}"
                 );
             }
@@ -220,7 +220,10 @@ fn permission_and_shape_extremes_are_refused() {
     let mut poisoned = seed();
     poisoned.extend_from_slice(b"bogus line here\n");
     let error = parse_maps(&poisoned).unwrap_err();
-    assert!(error.contains("line 5"), "must name line 5: {error}");
+    assert!(
+        error.to_string().contains("line 5"),
+        "must name line 5: {error}"
+    );
 }
 
 #[test]
@@ -413,7 +416,10 @@ fn seeded_mutations_are_refused_or_consistent() {
             }
             Err(error) => {
                 refused += 1;
-                assert!(error.contains("line"), "mutation {iteration}: {error}");
+                assert!(
+                    error.to_string().contains("line"),
+                    "mutation {iteration}: {error}"
+                );
             }
         }
     }
@@ -440,9 +446,9 @@ fn executable_keys_stay_bounded_on_large_snapshots() {
     }
     let entries = parse_maps(&snapshot).expect("large snapshot must parse");
     assert_eq!(entries.len(), 10_000);
-    let keys = executable_file_keys(&entries);
+    let keys = executable_keys(&entries);
     assert_eq!(keys.len(), 97, "duplicate inodes must collapse");
     // Anonymous, non-executable and inode-zero mappings contribute no keys.
     let entries = parse_maps(b"1000-2000 rw-p 00000000 08:01 7 /lib/x.so\n2000-3000 r--p 00000000 08:01 8 /lib/y.so\n3000-4000 r-xp 00000000 08:01 0 /lib/z.so\n").unwrap();
-    assert!(executable_file_keys(&entries).is_empty());
+    assert!(executable_keys(&entries).is_empty());
 }

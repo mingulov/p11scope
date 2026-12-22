@@ -294,7 +294,7 @@ fn unavailable_guard_falls_back_to_scan_lane_with_an_authority_gap() {
 #[test]
 fn cold_owner_refusal_preserves_scan_pinned_counter_target() {
     use crate::process::cold_view_tests::ColdLeaderSubject;
-    use p11scope_manifest::maps::{MapIndex, parse_maps};
+    use scopekit_procfs::maps::{MapIndex, parse_maps};
 
     let mut group = ColdLeaderSubject::spawn(1);
     group.leave_leader();

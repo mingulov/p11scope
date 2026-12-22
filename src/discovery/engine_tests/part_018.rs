@@ -192,7 +192,7 @@ fn bound_loader_arm_replaces_a_stale_unbound_entry() {
             end: 0x5000,
             file_offset: 0x2000,
             permissions: *b"r-xp",
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 7,
             raw_path: Some(b"/lib/ld.so".to_vec()),
         }),

@@ -2,7 +2,7 @@
 #[test]
 fn corroboration_marks_the_exact_reconciled_object_not_the_raw_key_peer() {
     let key = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 42,
     };
     let module = |view, object, path: &str, offset| ReconciledModule {
@@ -103,7 +103,7 @@ fn corroboration_marks_the_exact_reconciled_object_not_the_raw_key_peer() {
 #[test]
 fn pending_fallback_outcome_follows_the_final_overlay_canonical_id_without_authority() {
     let key = ObjectKey {
-        device: p11scope_manifest::maps::Device {
+        device: scopekit_procfs::maps::Device {
             major: 0,
             minor: 102,
         },
@@ -185,7 +185,7 @@ fn pending_fallback_outcome_follows_the_final_overlay_canonical_id_without_autho
 #[test]
 fn pending_corroboration_rebuild_resolves_the_current_final_id() {
     let key = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 42,
     };
     let module = |object| ReconciledModule {
@@ -465,7 +465,7 @@ fn coordinator_reuses_one_budget_across_process_scans_and_hashes() {
     let exe = std::fs::read_link(format!("/proc/{pid}/exe")).unwrap();
     let inode = std::fs::metadata(&exe).unwrap().ino();
     let maps_bytes = std::fs::read(format!("/proc/{pid}/maps")).unwrap();
-    let maps = p11scope_manifest::maps::parse_maps(&maps_bytes).unwrap();
+    let maps = scopekit_procfs::maps::parse_maps(&maps_bytes).unwrap();
     let scan_bytes: u64 = maps
         .iter()
         .filter(|m| m.inode == inode && m.permissions[0] == b'r' && m.permissions[2] != b'x')
@@ -670,7 +670,7 @@ fn a_table_entry_whose_object_was_not_pinned_never_becomes_a_slot() {
     let (mut modules, mut pinned) = pinned_owned_fixture();
     let pinned_key = pinned.pinned().next().unwrap().key;
     let unpinned_key = ObjectKey {
-        device: p11scope_manifest::maps::Device {
+        device: scopekit_procfs::maps::Device {
             major: 0xffff,
             minor: 0xffff,
         },

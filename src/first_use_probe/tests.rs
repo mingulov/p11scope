@@ -215,7 +215,7 @@ fn real_scan_boundary_records_failure_without_inventing_a_completed_scan() {
 fn scan_identity_truncation_is_bounded_and_invalidates_the_journal() {
     use crate::discovery::scan::ScannedModule;
     use crate::process::ProcessViewId;
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
     let pid = std::process::id();
     let view = ProcessView::open(ProcessViewId(73), pid).unwrap();
     let module = ScannedModule {

@@ -350,7 +350,7 @@ fn discovery_evidence_attaches_an_exact_note_for_an_unproven_scan_object() {
 #[test]
 fn discovery_evidence_keeps_a_distinct_learned_note_off_the_row() {
     use crate::discovery::identity::test_fixture::{INODE, overlay};
-    use p11scope_manifest::maps::ObjectKey;
+    use scopekit_procfs::maps::ObjectKey;
     let (engine, _, _, _) = split_terminal_state();
     let other_fd_key = ObjectKey {
         device: overlay(41).device,
@@ -377,7 +377,7 @@ fn discovery_evidence_keeps_a_distinct_learned_note_off_the_row() {
 fn discovery_evidence_without_a_pin_for_a_planned_slot_files_a_gap() {
     use crate::discovery::identity::test_fixture::pin_set;
     let key = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 42,
     };
     let pins = pin_set(&[(key, "sha-module", 7)], false);
@@ -427,11 +427,11 @@ fn discovery_evidence_without_a_pin_for_a_planned_slot_files_a_gap() {
 fn discovery_evidence_without_a_module_pin_gaps_its_live_slot_rows() {
     use crate::discovery::identity::test_fixture::pin_set;
     let key_a = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 42,
     };
     let key_b = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 43,
     };
     let pins = pin_set(&[(key_a, "sha-a", 7), (key_b, "sha-b", 7)], false);
@@ -488,11 +488,11 @@ fn discovery_evidence_without_a_module_pin_gaps_its_live_slot_rows() {
 fn missing_fallback_replacement_files_a_named_gap() {
     use crate::discovery::identity::test_fixture::pin_set;
     let key_plan = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 42,
     };
     let key_repl = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 43,
     };
     let mut pins = pin_set(
@@ -564,7 +564,7 @@ fn missing_fallback_replacement_files_a_named_gap() {
 fn resolve_merge_inputs_accepts_pinless_plan_objects() {
     use crate::discovery::identity::test_fixture::pin_set;
     let key = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 42,
     };
     let pins = pin_set(&[(key, "sha-module", 7)], false);
@@ -603,7 +603,7 @@ fn discovery_pair_rows_share_the_merge_view_key() {
     // (observed-profile-v3 copy-up section).
     use crate::discovery::identity::test_fixture::{mark_pre_copy_up, pin_set, repath_single_pin};
     let key = ObjectKey {
-        device: p11scope_manifest::maps::Device {
+        device: scopekit_procfs::maps::Device {
             major: 0,
             minor: 140,
         },

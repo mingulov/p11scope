@@ -199,7 +199,7 @@
 
     #[test]
     fn pin_fallback_ranges_match_key_and_path_bytes_exactly() {
-        use p11scope_manifest::maps::MapEntry;
+        use scopekit_procfs::maps::MapEntry;
         let key = ObjectKey {
             device: Device { major: 8, minor: 1 },
             inode: INODE,

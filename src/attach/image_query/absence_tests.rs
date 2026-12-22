@@ -12,18 +12,18 @@ fn absence_entry(
     major: u64,
     minor: u64,
     inode: u64,
-) -> p11scope_manifest::maps::MapEntry {
-    p11scope_manifest::maps::MapEntry {
+) -> scopekit_procfs::maps::MapEntry {
+    scopekit_procfs::maps::MapEntry {
         start,
         end,
         file_offset: 0,
         permissions: *b"r-xp",
-        device: p11scope_manifest::maps::Device { major, minor },
+        device: scopekit_procfs::maps::Device { major, minor },
         inode,
         raw_path: None,
     }
 }
-fn absence_free_entries() -> Vec<p11scope_manifest::maps::MapEntry> {
+fn absence_free_entries() -> Vec<scopekit_procfs::maps::MapEntry> {
     // A complete process enumeration with no watched-provider
     // mapping: exe/libc/stack-style entries under unrelated
     // identities.
@@ -33,9 +33,9 @@ fn absence_free_entries() -> Vec<p11scope_manifest::maps::MapEntry> {
         absence_entry(0x7fff_0000, 0x7fff_1000, 0, 0, 0),
     ]
 }
-fn watched_key() -> p11scope_manifest::maps::ObjectKey {
-    p11scope_manifest::maps::ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+fn watched_key() -> scopekit_procfs::maps::ObjectKey {
+    scopekit_procfs::maps::ObjectKey {
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 999,
     }
 }
@@ -53,9 +53,9 @@ enum ConfirmMode {
 }
 struct AbsenceScript {
     script: Script,
-    keys: Vec<p11scope_manifest::maps::ObjectKey>,
+    keys: Vec<scopekit_procfs::maps::ObjectKey>,
     identity: crate::discovery::instances::MappedFileIdentity,
-    entries: Vec<p11scope_manifest::maps::MapEntry>,
+    entries: Vec<scopekit_procfs::maps::MapEntry>,
     attach: u64,
     confirm_mode: ConfirmMode,
     confirms: usize,
@@ -81,13 +81,13 @@ impl ScanSource for AbsenceScript {
     }
 }
 impl AbsenceScanSource for AbsenceScript {
-    fn watched_keys(&self) -> &[p11scope_manifest::maps::ObjectKey] {
+    fn watched_keys(&self) -> &[scopekit_procfs::maps::ObjectKey] {
         &self.keys
     }
     fn watched_identity(&self) -> crate::discovery::instances::MappedFileIdentity {
         self.identity
     }
-    fn entries(&mut self) -> Result<Vec<p11scope_manifest::maps::MapEntry>, ImageQueryRefusal> {
+    fn entries(&mut self) -> Result<Vec<scopekit_procfs::maps::MapEntry>, ImageQueryRefusal> {
         Ok(self.entries.clone())
     }
     fn attach_generation(&mut self) -> Result<u64, ImageQueryRefusal> {
@@ -234,8 +234,8 @@ fn absence_seal_finds_calibration_keyed_provider_present() {
     // keys select the backing-keyed entry and confirmation reports
     // Present; raw-only keys still seal (the old hole, shown so
     // the positive half cannot pass vacuously).
-    let raw = p11scope_manifest::maps::ObjectKey {
-        device: p11scope_manifest::maps::Device {
+    let raw = scopekit_procfs::maps::ObjectKey {
+        device: scopekit_procfs::maps::Device {
             major: 0,
             minor: 66,
         },
@@ -327,10 +327,10 @@ fn absence_seal_rejects_empty_unstable_and_fence() {
 struct ConfirmRace {
     image: ImageIdentity,
     epoch: CompleteEpochs,
-    before: Vec<p11scope_manifest::maps::MapEntry>,
-    after: Vec<p11scope_manifest::maps::MapEntry>,
+    before: Vec<scopekit_procfs::maps::MapEntry>,
+    after: Vec<scopekit_procfs::maps::MapEntry>,
     attach: u64,
-    keys: Vec<p11scope_manifest::maps::ObjectKey>,
+    keys: Vec<scopekit_procfs::maps::ObjectKey>,
     identity: crate::discovery::instances::MappedFileIdentity,
     foreign: crate::discovery::instances::MappedFileIdentity,
     advance_epoch: bool,
@@ -360,13 +360,13 @@ impl ScanSource for ConfirmRace {
     }
 }
 impl AbsenceScanSource for ConfirmRace {
-    fn watched_keys(&self) -> &[p11scope_manifest::maps::ObjectKey] {
+    fn watched_keys(&self) -> &[scopekit_procfs::maps::ObjectKey] {
         &self.keys
     }
     fn watched_identity(&self) -> crate::discovery::instances::MappedFileIdentity {
         self.identity
     }
-    fn entries(&mut self) -> Result<Vec<p11scope_manifest::maps::MapEntry>, ImageQueryRefusal> {
+    fn entries(&mut self) -> Result<Vec<scopekit_procfs::maps::MapEntry>, ImageQueryRefusal> {
         Ok(if self.raced {
             self.after.clone()
         } else {
@@ -473,9 +473,9 @@ fn live_race_identity(fd: i32) -> crate::discovery::instances::MappedFileIdentit
     }
 }
 
-fn live_race_maps() -> Vec<p11scope_manifest::maps::MapEntry> {
+fn live_race_maps() -> Vec<scopekit_procfs::maps::MapEntry> {
     let bytes = std::fs::read("/proc/self/maps").expect("read own maps");
-    p11scope_manifest::maps::parse_maps(&bytes).expect("parse own maps")
+    scopekit_procfs::maps::parse_maps(&bytes).expect("parse own maps")
 }
 
 /// N14 with real mappings: the reviewer's probe shape — a watched
@@ -491,7 +491,7 @@ struct LiveConfirmRace {
     image: ImageIdentity,
     epoch: CompleteEpochs,
     attach: u64,
-    keys: Vec<p11scope_manifest::maps::ObjectKey>,
+    keys: Vec<scopekit_procfs::maps::ObjectKey>,
     identity: crate::discovery::instances::MappedFileIdentity,
     watched_fd: i32,
     replacement_fd: i32,
@@ -528,13 +528,13 @@ impl ScanSource for LiveConfirmRace {
     }
 }
 impl AbsenceScanSource for LiveConfirmRace {
-    fn watched_keys(&self) -> &[p11scope_manifest::maps::ObjectKey] {
+    fn watched_keys(&self) -> &[scopekit_procfs::maps::ObjectKey] {
         &self.keys
     }
     fn watched_identity(&self) -> crate::discovery::instances::MappedFileIdentity {
         self.identity
     }
-    fn entries(&mut self) -> Result<Vec<p11scope_manifest::maps::MapEntry>, ImageQueryRefusal> {
+    fn entries(&mut self) -> Result<Vec<scopekit_procfs::maps::MapEntry>, ImageQueryRefusal> {
         Ok(live_race_maps())
     }
     fn attach_generation(&mut self) -> Result<u64, ImageQueryRefusal> {
@@ -655,7 +655,7 @@ fn absence_seal_refuses_move_and_replace_during_confirmation_live_maps() {
     let watched_key = live_race_maps()
         .into_iter()
         .find(|entry| entry.start <= old_addr && old_addr < entry.end)
-        .map(|entry| p11scope_manifest::maps::ObjectKey {
+        .map(|entry| scopekit_procfs::maps::ObjectKey {
             device: entry.device,
             inode: entry.inode,
         })

@@ -465,7 +465,7 @@ fn resume_key(
         pid,
         start_time,
         file: crate::discovery::scan::InspectedFileKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode,
             pin: crate::discovery::identity::pin_of(&file).unwrap(),
             fd_dev: 7,

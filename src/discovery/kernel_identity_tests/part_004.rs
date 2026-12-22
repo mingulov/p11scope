@@ -171,13 +171,13 @@ fn d3c_world_map(
     world: &D3cWorld,
     pids: &[(u32, Vec<usize>)],
 ) -> (
-    BTreeMap<u32, Vec<p11scope_manifest::maps::MapEntry>>,
+    BTreeMap<u32, Vec<scopekit_procfs::maps::MapEntry>>,
     BTreeMap<ObjectKey, super::super::identity::FileIdentity>,
 ) {
     let facts = [world.provider, world.examined];
     let entries = |number: usize| {
         let (start, end) = segment_range(number);
-        p11scope_manifest::maps::MapEntry {
+        scopekit_procfs::maps::MapEntry {
             start,
             end,
             permissions: *b"r-xp",
@@ -252,7 +252,7 @@ pub(super) fn maybe_expire_pre_member_check(work: &mut TargetWorkDeadline) {
 #[allow(clippy::too_many_arguments)]
 fn d3c_packet_with(
     hook: &mut impl SegmentProof,
-    world_map: &BTreeMap<u32, Vec<p11scope_manifest::maps::MapEntry>>,
+    world_map: &BTreeMap<u32, Vec<scopekit_procfs::maps::MapEntry>>,
     identities: &BTreeMap<ObjectKey, super::super::identity::FileIdentity>,
     events: &Arc<std::sync::Mutex<SegmentEvents>>,
     runs: &Arc<std::sync::Mutex<FixtureRunTrace>>,
@@ -287,7 +287,7 @@ fn d3c_packet_with(
 #[allow(clippy::too_many_arguments)]
 fn d3c_packet(
     hook: &mut impl SegmentProof,
-    world_map: &BTreeMap<u32, Vec<p11scope_manifest::maps::MapEntry>>,
+    world_map: &BTreeMap<u32, Vec<scopekit_procfs::maps::MapEntry>>,
     identities: &BTreeMap<ObjectKey, super::super::identity::FileIdentity>,
     events: &Arc<std::sync::Mutex<SegmentEvents>>,
     runs: &Arc<std::sync::Mutex<FixtureRunTrace>>,
@@ -379,7 +379,7 @@ fn d3c_three_target_attempts_include_phase_d() {
     let mut budget = CaptureWorkBudget::default();
     let mut probe = KernelMemberProbe::new(&mut installed, make_seg(), deadline);
     probe.install_expectations(&mut index).unwrap();
-    let sweep: Vec<(u32, Vec<p11scope_manifest::maps::MapEntry>)> = [
+    let sweep: Vec<(u32, Vec<scopekit_procfs::maps::MapEntry>)> = [
         (5100, world_map[&5100].clone()),
         (5101, world_map[&5101].clone()),
     ]

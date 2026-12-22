@@ -15,7 +15,7 @@
 //! stat alone. No argv, environ, key, PIN, or payload is ever read.
 
 use crate::discovery::caller_registry::{ExeIdentity, ExeResolution, UnboundExe};
-use p11scope_manifest::maps::Device;
+use scopekit_procfs::maps::Device;
 use std::collections::HashMap;
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};

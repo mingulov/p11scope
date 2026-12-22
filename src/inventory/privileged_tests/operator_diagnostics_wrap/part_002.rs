@@ -557,7 +557,7 @@ fn check_shared_pair_dispositions(
 fn native_target_files(
     targets: &[&serde_json::Value],
     dir: &Path,
-) -> Result<Vec<p11scope_manifest::maps::ObjectKey>> {
+) -> Result<Vec<scopekit_procfs::maps::ObjectKey>> {
     use scopekit_identity::file::probe::kernel_maps_key_for;
     use scopekit_heldfile::UnboundedProbeBudget;
     ensure!(targets.len() == 32, "need exactly32 native targets");
@@ -652,7 +652,7 @@ fn check_native_ledger_schedule(workload: &WrapWorkload, counted: u64, shared: u
 
 fn check_native_target_mapping(
     targets: &[&serde_json::Value],
-    expected: p11scope_manifest::maps::ObjectKey,
+    expected: scopekit_procfs::maps::ObjectKey,
     length: u64,
 ) -> Result<()> {
     ensure!(
@@ -700,12 +700,12 @@ fn operator_diagnostics_native_target_mapping_uses_kernel_maps_key() -> Result<(
             "foreign native target field accepted: {field}"
         );
     }
-    let stat_device = p11scope_manifest::maps::Device {
+    let stat_device = scopekit_procfs::maps::Device {
         major: u64::from(libc::major(metadata.dev())),
         minor: u64::from(libc::minor(metadata.dev())),
     };
     if stat_device != expected.device {
-        let wrong_domain = p11scope_manifest::maps::ObjectKey {
+        let wrong_domain = scopekit_procfs::maps::ObjectKey {
             device: stat_device,
             inode: expected.inode,
         };

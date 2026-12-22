@@ -2,7 +2,7 @@ use crate::attach::identity_iter::{
     ANCHOR_DUP, ANCHOR_OK, KIND_ANCHOR, KIND_END, RECORD_MAGIC, RECORD_VERSION,
 };
 use crate::fixture_guard::DieWithParent as _;
-use p11scope_manifest::maps::MapEntry;
+use scopekit_procfs::maps::MapEntry;
 use std::cell::{Cell, RefCell};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, MetadataExt};
@@ -23,7 +23,7 @@ fn opened(dir: &std::path::Path, name: &str) -> (File, ExaminedObject) {
         ino: meta.ino(),
     };
     let key = ObjectKey {
-        device: p11scope_manifest::maps::Device {
+        device: scopekit_procfs::maps::Device {
             major: libc::major(meta.dev()) as u64,
             minor: libc::minor(meta.dev()) as u64,
         },
@@ -263,7 +263,7 @@ fn mapped(address: u64) -> bool {
 
 fn anchor_mapping(address: u64) -> MapEntry {
     let maps = std::fs::read("/proc/self/maps").unwrap();
-    let entry = p11scope_manifest::maps::parse_maps(&maps)
+    let entry = scopekit_procfs::maps::parse_maps(&maps)
         .unwrap()
         .into_iter()
         .find(|entry| entry.start <= address && address < entry.end)
@@ -278,7 +278,7 @@ fn anchor_mapping_held(mapping: &MapEntry) -> bool {
     // tests may already have reused the numeric address after arena drop.
     // This is teardown evidence only, never physical-identity or pass authority.
     let maps = std::fs::read("/proc/self/maps").unwrap();
-    p11scope_manifest::maps::parse_maps(&maps)
+    scopekit_procfs::maps::parse_maps(&maps)
         .unwrap()
         .iter()
         .any(|entry| {
@@ -524,7 +524,7 @@ fn d3b_pinned_files_precede_examined_and_are_borrowed_without_reopening() {
     assert_eq!(pass.fallback[&loser], AnchorDeny::AnchorCap);
     let arena = pass.arena.as_ref().unwrap();
     let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
-    let entries = p11scope_manifest::maps::parse_maps(maps.as_bytes()).unwrap();
+    let entries = scopekit_procfs::maps::parse_maps(maps.as_bytes()).unwrap();
     let anchor = entries
         .iter()
         .find(|entry| entry.start == arena.slot_page(0).unwrap())

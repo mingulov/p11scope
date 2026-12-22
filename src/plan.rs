@@ -49,7 +49,7 @@ use p11scope_manifest::manifest::{
     Acquisition, InterfaceClassification, Manifest, ObjectRecord, Resolution, SurfaceSource,
     WalkOutcome,
 };
-use p11scope_manifest::maps::{Device, ObjectKey};
+use scopekit_procfs::maps::{Device, ObjectKey};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 

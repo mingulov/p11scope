@@ -331,7 +331,7 @@ fn terminal_unjoined_gaps_dedupe_at_top_level() {
     use crate::discovery::identity::test_fixture::{
         INODE, SHA, backing_file, overlay, reback, split_prearm_pin,
     };
-    use p11scope_manifest::maps::ObjectKey;
+    use scopekit_procfs::maps::ObjectKey;
     let (mut engine, _, _, maps_key) = split_terminal_state();
     let dir = tempfile::tempdir().unwrap();
     for (name, delta) in [("other.so", 1), ("third.so", 2)] {
@@ -440,7 +440,7 @@ fn learned_cap_names_the_excess_once() {
     for ordinal in 0..crate::fanotify::LEARNED_FILES_PER_CAPTURE_CAP {
         engine.learn.learned_notes.insert(
             ObjectKey {
-                device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+                device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
                 inode: ordinal as u64,
             },
             render::FirstLoadedBy {

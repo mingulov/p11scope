@@ -482,13 +482,13 @@ impl<F: Fn() -> u64> ScanSource for LiveImageScan<'_, F> {
 }
 
 impl<F: Fn() -> u64> AbsenceScanSource for LiveImageScan<'_, F> {
-    fn watched_keys(&self) -> &[p11scope_manifest::maps::ObjectKey] {
+    fn watched_keys(&self) -> &[scopekit_procfs::maps::ObjectKey] {
         &self.watched.maps_keys
     }
     fn watched_identity(&self) -> crate::discovery::instances::MappedFileIdentity {
         self.watched.identity
     }
-    fn entries(&mut self) -> Result<Vec<p11scope_manifest::maps::MapEntry>, ImageQueryRefusal> {
+    fn entries(&mut self) -> Result<Vec<scopekit_procfs::maps::MapEntry>, ImageQueryRefusal> {
         let bytes = self
             .proc
             .read_maps(self.window.deadline(), ABSENCE_MAPS_BYTES)

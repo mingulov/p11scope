@@ -759,7 +759,7 @@ fn capture_facts_reports_active_slots_separately_from_churned_allocations() {
         id: plan::ModuleId(0),
         object: PinnedObjectId(43),
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 43,
         },
         path: "/opt/p11-v2.so".into(),

@@ -38,7 +38,7 @@ use scopekit_identity::dev::{KernelDev, MapsDev, StatDev};
 /// refreshes them from the old file, which then reds the tests below
 /// until the crate follows.
 mod oracle {
-    /// Copy of `Device` (`crates/manifest/src/maps.rs:11`): the shape
+    /// Copy of `Device` (`crates/shared/scopekit-procfs/src/maps.rs`): the shape
     /// the frozen conversions below construct. Not itself a mirror row
     /// (the crate's `MapsDev` is the new shape, not a port).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +48,7 @@ mod oracle {
     }
 
     impl Device {
-        /// Copy of `Device::from_kdev` (`crates/manifest/src/maps.rs:25`).
+        /// Copy of `Device::from_kdev` (`crates/shared/scopekit-procfs/src/maps.rs`).
         pub fn from_kdev(dev: u64) -> Self {
             Self {
                 major: (dev >> 20) & 0xfff,
@@ -56,7 +56,7 @@ mod oracle {
             }
         }
 
-        /// Copy of `Device::to_kdev` (`crates/manifest/src/maps.rs:35`).
+        /// Copy of `Device::to_kdev` (`crates/shared/scopekit-procfs/src/maps.rs`).
         pub fn to_kdev(self) -> u64 {
             (self.major << 20) | self.minor
         }
@@ -181,7 +181,7 @@ fn kernel_decode_matches_frozen_live_and_recorded() {
             "recorded kernel decode of {raw:#x}"
         );
     }
-    let live = p11scope_manifest::maps::Device::from_kdev;
+    let live = scopekit_procfs::maps::Device::from_kdev;
     let mut generated: Vec<u64> = edge_words();
     let mut rng = Lcg(0x1234_5678_9abc_def0);
     for _ in 0..50_000 {
@@ -206,7 +206,7 @@ fn kernel_decode_matches_frozen_live_and_recorded() {
 
 #[test]
 fn kernel_encode_matches_frozen_live_and_kernel_dev() {
-    let live = p11scope_manifest::maps::Device::to_kdev;
+    let live = scopekit_procfs::maps::Device::to_kdev;
     let mut generated: Vec<(u64, u64)> = edge_pairs();
     let mut rng = Lcg(0x0fed_cba9_8765_4321);
     for _ in 0..50_000 {
@@ -214,7 +214,7 @@ fn kernel_encode_matches_frozen_live_and_kernel_dev() {
     }
     for (major, minor) in generated {
         let frozen = oracle::Device { major, minor }.to_kdev();
-        let reference = live(p11scope_manifest::maps::Device { major, minor });
+        let reference = live(scopekit_procfs::maps::Device { major, minor });
         let spelled = oracle::kernel_dev(major, minor);
         let got = MapsDev { major, minor }.to_kernel().word();
         assert_eq!(

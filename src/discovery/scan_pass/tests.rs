@@ -408,7 +408,7 @@ fn admission_owner2_pass_budget_renews_and_resumes() {
 #[test]
 fn admission_owner2c_hash_resume_carries_offsets() {
     use crate::discovery::scan::InspectedFileKey;
-    use p11scope_manifest::maps::Device;
+    use scopekit_procfs::maps::Device;
     fn key_for(pin_ctime: (i64, i64), inode: u64) -> InspectedFileKey {
         let file = tempfile::NamedTempFile::new().unwrap();
         let pin = crate::discovery::identity::pin_of(file.as_file())
@@ -705,7 +705,7 @@ fn owner2_cursor_orders_retry_tier_by_least_spent_first() {
 #[test]
 fn decode_cursor_key_debug_redacts_exec_bytes() {
     use crate::discovery::scan::InspectedFileKey;
-    use p11scope_manifest::maps::Device;
+    use scopekit_procfs::maps::Device;
     let file = tempfile::NamedTempFile::new().unwrap();
     let pin = crate::discovery::identity::pin_of(file.as_file()).unwrap();
     let secret = b"/private/secret-image";

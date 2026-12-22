@@ -5,7 +5,7 @@
 use super::{count_refused_scans_for_test, retain_refused_to_unselected};
 use crate::discovery::identity::PinnedObjectId;
 use crate::discovery::sweep_attribution::RefusedObject;
-use p11scope_manifest::maps::{Device, MapEntry, ObjectKey};
+use scopekit_procfs::maps::{Device, MapEntry, ObjectKey};
 use std::collections::BTreeSet;
 
 fn caller_entry(device: Device, inode: u64) -> MapEntry {

@@ -59,7 +59,7 @@ fn a_manifest_naming_its_object_and_its_provenance_differently_is_still_retarget
     // exists to support), then one colliding with a live pin of another file.
     for recorded in [
         ObjectKey {
-            device: p11scope_manifest::maps::Device {
+            device: scopekit_procfs::maps::Device {
                 major: 0xffff,
                 minor: 0xffff,
             },
@@ -155,7 +155,7 @@ fn scan_view_does_not_choose_the_first_byte_identical_ordinary_file() {
             view: ProcessViewId(0),
             mount_namespace: current_mount_namespace(),
             key: ObjectKey {
-                device: p11scope_manifest::maps::Device {
+                device: scopekit_procfs::maps::Device {
                     major: key.device_major,
                     minor: key.device_minor,
                 },
@@ -231,7 +231,7 @@ fn byte_identical_distinct_entry_objects_conflict_and_attach_the_union() {
     );
     let offset = scanned_inspected.executable_ranges[0].0;
     let key = |mapping: p11scope_manifest::identity::MappingFileKey| ObjectKey {
-        device: p11scope_manifest::maps::Device {
+        device: scopekit_procfs::maps::Device {
             major: mapping.device_major,
             minor: mapping.device_minor,
         },
@@ -435,7 +435,7 @@ fn retargeting_only_adopts_the_matched_scanned_object() {
         view: ProcessViewId(0),
         mount_namespace: current_mount_namespace(),
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 0, minor: 0 },
+            device: scopekit_procfs::maps::Device { major: 0, minor: 0 },
             inode: 7,
         },
         path: "/opt/decoy.so".into(),

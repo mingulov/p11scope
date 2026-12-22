@@ -574,13 +574,13 @@ fn absence_maps_entry(
     major: u64,
     minor: u64,
     inode: u64,
-) -> p11scope_manifest::maps::MapEntry {
-    p11scope_manifest::maps::MapEntry {
+) -> scopekit_procfs::maps::MapEntry {
+    scopekit_procfs::maps::MapEntry {
         start,
         end,
         file_offset: 0,
         permissions: *b"r-xp",
-        device: p11scope_manifest::maps::Device { major, minor },
+        device: scopekit_procfs::maps::Device { major, minor },
         inode,
         raw_path: None,
     }
@@ -589,7 +589,7 @@ fn absence_maps_entry(
 /// A complete process enumeration with no watched-provider
 /// mapping: exe/libc/stack-style entries under unrelated
 /// identities.
-fn absence_entries_free() -> Vec<p11scope_manifest::maps::MapEntry> {
+fn absence_entries_free() -> Vec<scopekit_procfs::maps::MapEntry> {
     vec![
         absence_maps_entry(0x400000, 0x401000, 8, 2, 1001),
         absence_maps_entry(0x7f00_0000, 0x7f00_1000, 8, 2, 2002),
@@ -600,7 +600,7 @@ fn absence_entries_free() -> Vec<p11scope_manifest::maps::MapEntry> {
 /// The mremap shape: the SAME file-backed watched mapping moved
 /// to disjoint addresses. Identity decides, never addresses: this
 /// enumeration is not provider-free.
-fn absence_entries_mremapped() -> Vec<p11scope_manifest::maps::MapEntry> {
+fn absence_entries_mremapped() -> Vec<scopekit_procfs::maps::MapEntry> {
     let mut entries = absence_entries_free();
     entries.push(absence_maps_entry(
         SCAN_BASE + 0x50000,
@@ -612,9 +612,9 @@ fn absence_entries_mremapped() -> Vec<p11scope_manifest::maps::MapEntry> {
     entries
 }
 
-fn absence_watched_keys() -> Vec<p11scope_manifest::maps::ObjectKey> {
-    vec![p11scope_manifest::maps::ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+fn absence_watched_keys() -> Vec<scopekit_procfs::maps::ObjectKey> {
+    vec![scopekit_procfs::maps::ObjectKey {
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 999,
     }]
 }
@@ -639,7 +639,7 @@ fn absence_proof(
     file_slot: u32,
     local: u64,
     attach: u64,
-    entries: Vec<p11scope_manifest::maps::MapEntry>,
+    entries: Vec<scopekit_procfs::maps::MapEntry>,
     fence: u64,
 ) -> crate::attach::image_query::ImageAbsenceProof {
     crate::attach::image_query::acquire_test_absence(

@@ -32,7 +32,7 @@ fn merge_scanned_module_entry_bounds_live_tables_with_counted_overflow() {
             inode: 2,
         },
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         path: "/opt/p.so".into(),
@@ -111,7 +111,7 @@ fn merge_scanned_module_keeps_the_proxy_live_table_in_arrival_order() {
             inode: 2,
         },
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         path: "/opt/p.so".into(),
@@ -189,7 +189,7 @@ fn merge_tables_marked_counts_live_overflow_with_a_named_gap() {
             inode: 2,
         },
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         path: "/opt/p.so".into(),
@@ -268,7 +268,7 @@ fn normalize_carried_modules_routes_live_overflow_through_the_choke() {
             inode: 2,
         },
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         path: "/opt/p.so".into(),
@@ -377,7 +377,7 @@ fn rescan_same_table_new_address_unions_without_reopening_finished() {
         entries: vec![ScannedEntry {
             name,
             object: ObjectKey {
-                device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+                device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
                 inode: 42,
             },
             object_path: "/opt/p.so".into(),
@@ -405,7 +405,7 @@ fn rescan_same_table_new_address_unions_without_reopening_finished() {
             inode: 2,
         },
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         path: "/opt/p.so".into(),
@@ -492,7 +492,7 @@ fn incomplete_rescan_preserves_double_load_detection() {
             inode: 2,
         },
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         path: "/opt/p.so".into(),
@@ -542,7 +542,7 @@ fn incomplete_rescan_unions_the_extension_proof() {
             inode: 2,
         },
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         path: "/opt/p.so".into(),
@@ -599,7 +599,7 @@ fn remapped_legacy_prefix_carries_only_the_fresh_extension_proof() {
     // fixture blocks the sole leg, so linkage is the only leg that can
     // grant here.
     let key = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 42,
     };
     let entries = || {

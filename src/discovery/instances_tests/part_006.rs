@@ -17,7 +17,7 @@ fn colliding_maps_keys_are_confirmed_by_map_files_identity() {
 7f0000001000-7f0000003000 r-xp 00001000 00:23 45598 /usr/lib/provider.so\n\
 7f1000000000-7f1000001000 r--p 00000000 00:23 45598 /home/user/other.so\n\
 7f1000001000-7f1000003000 r-xp 00001000 00:23 45598 /home/user/other.so\n";
-    let entries = p11scope_manifest::maps::parse_maps(maps).expect("valid maps");
+    let entries = scopekit_procfs::maps::parse_maps(maps).expect("valid maps");
     let candidates = ranges_for(&entries, 0, 0x23, 45598);
     assert_eq!(
         candidates.len(),

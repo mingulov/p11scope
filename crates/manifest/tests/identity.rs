@@ -2,12 +2,12 @@
 //! SPDX-FileCopyrightText: 2026 Denis Mingulov <denis@mingulov.com>
 use object::elf;
 use p11scope_manifest::identity::{
-    IdentityKind, MappingFileKey, identify, inspect_file, inspect_file_with_reader_bounded,
+    IdentityKind, identify, inspect_file, inspect_file_with_reader_bounded,
     inspect_file_with_reader_exporting,
 };
-use p11scope_manifest::maps::{executable_file_keys, parse_maps};
 use scopekit_elf::{ElfAbi, ElfSnapshot};
 use scopekit_heldfile::open_object;
+use scopekit_procfs::maps::{Device, ObjectKey, executable_keys, parse_maps};
 use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -53,18 +53,14 @@ fn strict_maps_refuse_malformed_lines_and_report_executable_inodes() {
 ";
     let maps = parse_maps(input).unwrap();
     assert_eq!(
-        executable_file_keys(&maps),
+        executable_keys(&maps),
         [
-            MappingFileKey {
-                mount_id: 0,
-                device_major: 8,
-                device_minor: 2,
+            ObjectKey {
+                device: Device { major: 8, minor: 2 },
                 inode: 173521,
             },
-            MappingFileKey {
-                mount_id: 0,
-                device_major: 8,
-                device_minor: 3,
+            ObjectKey {
+                device: Device { major: 8, minor: 3 },
                 inode: 173523,
             },
         ]
@@ -100,7 +96,10 @@ fn strict_maps_refuse_malformed_lines_and_report_executable_inodes() {
         b"1000-2000 r-xp 0 08:01".as_slice(),
     ] {
         let error = parse_maps(malformed).unwrap_err();
-        assert!(error.contains("line 1"), "{malformed:?}: {error}");
+        assert!(
+            error.to_string().contains("line 1"),
+            "{malformed:?}: {error}"
+        );
     }
 }
 

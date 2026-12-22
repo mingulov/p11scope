@@ -39,8 +39,8 @@ fn module(id: u32) -> crate::plan::ModuleSummary {
     crate::plan::ModuleSummary {
         id: ModuleId(id),
         object,
-        key: p11scope_manifest::maps::ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        key: scopekit_procfs::maps::ObjectKey {
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: u64::from(object.0),
         },
         path: format!("/proc/self/fd/{}", object.0),
@@ -358,7 +358,7 @@ fn unnamed_rows_carry_their_target_and_ordinals() {
     use crate::discovery::identity::ReconciledModule;
     use crate::discovery::scan::{ScannedEntry, ScannedModule, ScannedTable, standard_ordinal};
     use crate::process::{MountNamespaceId, ProcessViewId};
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
     use serde_json::json;
 
     let key = ObjectKey {

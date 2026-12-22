@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::discovery::identity::{FileIdentity, MappedFile, ProvedEntry};
-use p11scope_manifest::maps::{Device, ObjectKey};
+use scopekit_procfs::maps::{Device, ObjectKey};
 use std::os::unix::fs::MetadataExt as _;
 
 fn fixture_bytes(name: &str, bytes: &[u8]) -> (tempfile::TempDir, std::path::PathBuf) {

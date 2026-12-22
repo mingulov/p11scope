@@ -27,8 +27,6 @@ use std::os::unix::fs::FileExt as _;
 use std::path::Path;
 
 #[cfg(feature = "identify")]
-use crate::maps::{Device, ObjectKey};
-#[cfg(feature = "identify")]
 use scopekit_elf::ProofMeter;
 #[cfg(feature = "identify")]
 use scopekit_elf::ranged_exports_authoritative;
@@ -45,6 +43,8 @@ use scopekit_heldfile::{
 };
 #[cfg(feature = "identify")]
 use scopekit_identity::file::keys::MapsFileKey;
+#[cfg(feature = "identify")]
+use scopekit_procfs::maps::{Device, ObjectKey};
 
 #[cfg(feature = "identify")]
 mod proof_gaps;

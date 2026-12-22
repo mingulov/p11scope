@@ -33,8 +33,8 @@ fn split_prearm_join_fixture() -> (
     ScannedModule,
     PinnedObjects,
     PrearmInput,
-    p11scope_manifest::maps::ObjectKey,
-    p11scope_manifest::maps::ObjectKey,
+    scopekit_procfs::maps::ObjectKey,
+    scopekit_procfs::maps::ObjectKey,
 ) {
     use crate::discovery::identity::test_fixture::{
         PATH as PROVIDER_PATH, split_prearm_pin, split_scan_pin,
@@ -173,11 +173,11 @@ fn scan_and_prearm_for_distinct_same_content_files_keep_two_providers() {
     // A different file with the same bytes: its own inode under both the
     // maps rendering and the opened fd.
     let other_inode = INODE + 1;
-    let other_maps_key = p11scope_manifest::maps::ObjectKey {
+    let other_maps_key = scopekit_procfs::maps::ObjectKey {
         device: maps_key.device,
         inode: other_inode,
     };
-    let other_fd_key = p11scope_manifest::maps::ObjectKey {
+    let other_fd_key = scopekit_procfs::maps::ObjectKey {
         device: Device {
             major: 0,
             minor: 41,

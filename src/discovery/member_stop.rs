@@ -14,7 +14,7 @@
 
 use super::{Engine, EngineSession};
 use p11scope_ebpf_common::{MemberFileKey, MemberStop};
-use p11scope_manifest::maps::ObjectKey;
+use scopekit_procfs::maps::ObjectKey;
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::MetadataExt as _;
 

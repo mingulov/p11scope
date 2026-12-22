@@ -535,6 +535,58 @@ mod tests {
             MapIndex::new(&maps),
             Err(InvalidMapSnapshot::UnsortedOrOverlapping { left: 0, right: 1 })
         ));
+
+        let overlapping = vec![
+            MapEntry {
+                start: 0x1000,
+                end: 0x3000,
+                ..maps[0].clone()
+            },
+            MapEntry {
+                start: 0x2000,
+                end: 0x4000,
+                ..maps[0].clone()
+            },
+        ];
+        assert!(matches!(
+            MapIndex::new(&overlapping),
+            Err(InvalidMapSnapshot::UnsortedOrOverlapping { left: 0, right: 1 })
+        ));
+
+        let descending_disjoint = vec![
+            MapEntry {
+                start: 0x3000,
+                end: 0x4000,
+                ..maps[0].clone()
+            },
+            MapEntry {
+                start: 0x1000,
+                end: 0x2000,
+                ..maps[0].clone()
+            },
+        ];
+        assert!(matches!(
+            MapIndex::new(&descending_disjoint),
+            Err(InvalidMapSnapshot::UnsortedOrOverlapping { .. })
+        ));
+
+        let equal_starts = vec![
+            MapEntry {
+                start: 0x1000,
+                end: 0x2000,
+                ..maps[0].clone()
+            },
+            MapEntry {
+                start: 0x1000,
+                end: 0x3000,
+                ..maps[0].clone()
+            },
+        ];
+        assert!(matches!(
+            MapIndex::new(&equal_starts),
+            Err(InvalidMapSnapshot::UnsortedOrOverlapping { .. })
+        ));
+
         for (start, end) in [(0x1000, 0x1000), (0x2000, 0x1000)] {
             let invalid_range = vec![MapEntry {
                 start,
@@ -549,6 +601,118 @@ mod tests {
     }
 
     #[test]
+    fn invalid_snapshot_is_distinguishable_from_valid_absence() {
+        let file = MapEntry {
+            start: 0x1000,
+            end: 0x2000,
+            file_offset: 0,
+            permissions: *b"r-xp",
+            device: Device { major: 8, minor: 1 },
+            inode: 7,
+            raw_path: Some(b"/opt/provider.so".to_vec()),
+        };
+        let anonymous = MapEntry {
+            start: 0x3000,
+            end: 0x4000,
+            file_offset: 0,
+            permissions: *b"rw-p",
+            device: Device { major: 0, minor: 0 },
+            inode: 0,
+            raw_path: None,
+        };
+        let valid = vec![file.clone(), anonymous.clone()];
+        let invalid = vec![
+            file,
+            anonymous,
+            MapEntry {
+                start: 0x3800,
+                end: 0x4800,
+                file_offset: 0,
+                permissions: *b"rw-p",
+                device: Device { major: 0, minor: 0 },
+                inode: 0,
+                raw_path: None,
+            },
+        ];
+
+        assert!(matches!(
+            resolve(&invalid, 0x1000),
+            Err(InvalidMapSnapshot::UnsortedOrOverlapping { .. })
+        ));
+        assert!(matches!(
+            resolve(&invalid, 0x9000),
+            Err(InvalidMapSnapshot::UnsortedOrOverlapping { .. })
+        ));
+        assert!(matches!(resolve(&valid, 0x1000), Ok(Resolved::File { .. })));
+        assert_eq!(resolve(&valid, 0x9000), Ok(Resolved::Unmapped));
+    }
+
+    #[test]
+    fn map_index_rejects_file_offset_overflow() {
+        let overflowing = vec![MapEntry {
+            start: 0x1000,
+            end: 0x1002,
+            file_offset: u64::MAX,
+            permissions: *b"r-xp",
+            device: Device { major: 8, minor: 1 },
+            inode: 7,
+            raw_path: Some(b"/opt/provider.so".to_vec()),
+        }];
+        assert!(matches!(
+            MapIndex::new(&overflowing),
+            Err(InvalidMapSnapshot::FileOffsetOverflow { index: 0 })
+        ));
+
+        let representable = vec![MapEntry {
+            file_offset: u64::MAX - 1,
+            ..overflowing[0].clone()
+        }];
+        let index = MapIndex::new(&representable).unwrap();
+        assert!(matches!(
+            index.resolve(0x1001),
+            Resolved::File {
+                file_offset: u64::MAX,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn map_index_resolves_gaps_adjacency_and_exclusive_ends() {
+        let maps = vec![
+            MapEntry {
+                start: 0x1000,
+                end: 0x2000,
+                ..sorted_fixture()[0].clone()
+            },
+            MapEntry {
+                start: 0x2000,
+                end: 0x3000,
+                ..sorted_fixture()[0].clone()
+            },
+            MapEntry {
+                start: 0x4000,
+                end: 0x5000,
+                ..sorted_fixture()[0].clone()
+            },
+        ];
+        let index = MapIndex::new(&maps).unwrap();
+        assert_eq!(index.containing(0x1000).unwrap().start, 0x1000);
+        assert_eq!(index.containing(0x1fff).unwrap().end, 0x2000);
+        assert_eq!(index.containing(0x2000).unwrap().start, 0x2000);
+        assert!(index.containing(0x3000).is_none());
+        assert!(index.containing(0x3fff).is_none());
+        assert_eq!(index.containing(0x4000).unwrap().start, 0x4000);
+        assert!(index.containing(0x5000).is_none());
+        assert_eq!(index.resolve(0x3000), Resolved::Unmapped);
+    }
+
+    /// The kernel `s_dev` word round-trips through the shared
+    /// decode/encode on every device family the observer meets:
+    /// spinning disk, device-mapper, NVMe, loop, and a big overlay
+    /// minor. Each twin pins the exact raw word, so a `makedev`
+    /// regression fails here instead of silently passing on btrfs.
+    #[test]
     fn kdev_word_round_trips_on_every_device_family() {
         for (major, minor, raw) in [
             (8u64, 1u64, (8u64 << 20) | 1),
@@ -560,6 +724,11 @@ mod tests {
             let device = Device::from_kdev(raw);
             assert_eq!((device.major, device.minor), (major, minor));
             assert_eq!(device.to_kdev(), raw);
+            assert_eq!(
+                Device { major, minor }.to_kdev(),
+                raw,
+                "maps {major:x}:{minor:x} encodes the kernel word"
+            );
         }
         assert_eq!(Device::from_kdev(0), Device { major: 0, minor: 0 });
     }

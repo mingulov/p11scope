@@ -178,7 +178,7 @@ pub(super) fn manifest_object_key(manifest: &Manifest, object: u32) -> Option<(O
     let provenance = &manifest.provenance_objects[plan::provenance_of(manifest, object)?];
     Some((
         ObjectKey {
-            device: p11scope_manifest::maps::Device {
+            device: scopekit_procfs::maps::Device {
                 major: provenance.device_major,
                 minor: provenance.device_minor,
             },

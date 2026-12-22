@@ -441,8 +441,8 @@ fn scanned_future_minor_prefix_is_a_surface_gap_not_a_version_skip() {
     assert!(out.contains("1 provider table incompletely read"), "{out}");
     assert!(!out.contains("unsupported function-table"), "{out}");
 }
-fn fedora_fixture_maps() -> Vec<p11scope_manifest::maps::MapEntry> {
-    p11scope_manifest::maps::parse_maps(
+fn fedora_fixture_maps() -> Vec<scopekit_procfs::maps::MapEntry> {
+    scopekit_procfs::maps::parse_maps(
         b"1000-3000 r-xp 00000000 08:01 7 /lib/provider.so\n\
           4000-5000 rw-p 00001000 08:01 7 /lib/provider.so\n\
           7000-9000 r--p 00002000 08:01 7 /lib/provider.so\n",
@@ -464,10 +464,10 @@ fn fedora_shaped_snapshot() -> Vec<u8> {
 }
 fn decode_table_with_maps(
     snapshot: &[u8],
-    maps: &[p11scope_manifest::maps::MapEntry],
+    maps: &[scopekit_procfs::maps::MapEntry],
 ) -> crate::discovery::scan::ScannedTable {
     use crate::discovery::scan::{CaptureWorkBudget, decode_exact_table};
-    use p11scope_manifest::maps::MapIndex;
+    use scopekit_procfs::maps::MapIndex;
     let map_index = MapIndex::new(maps).unwrap();
     decode_exact_table(
         snapshot,
@@ -487,8 +487,8 @@ fn decode_fedora_table(snapshot: &[u8]) -> crate::discovery::scan::ScannedTable 
 /// The Fedora shape plus the four first-failure kinds: executable
 /// anonymous memory, an executable `(deleted)` mapping, writable
 /// anonymous data, and unmapped space (no range covers `0xdead000`).
-fn structural_failure_maps() -> Vec<p11scope_manifest::maps::MapEntry> {
-    p11scope_manifest::maps::parse_maps(
+fn structural_failure_maps() -> Vec<scopekit_procfs::maps::MapEntry> {
+    scopekit_procfs::maps::parse_maps(
         b"1000-3000 r-xp 00000000 08:01 7 /lib/provider.so\n\
           4000-5000 rw-p 00001000 08:01 7 /lib/provider.so\n\
           7000-9000 r--p 00002000 08:01 7 /lib/provider.so\n\

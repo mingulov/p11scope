@@ -134,7 +134,7 @@ pub(super) fn parse_module(o: &Object<'_>) -> Result<Module> {
                         // to the kernel word through the one shared encode
                         // so diff comparisons stay on the join key.
                         let dev = e.object("dev")?;
-                        let device = p11scope_manifest::maps::Device {
+                        let device = scopekit_procfs::maps::Device {
                             major: u64::from(dev.uint32("major")?),
                             minor: u64::from(dev.uint32("minor")?),
                         };

@@ -51,7 +51,7 @@ fn ambiguous_row_stays_at_capture_end_when_the_ambiguity_collapses_to_unique() {
                 end: 0x5000,
                 file_offset: 0x2000,
                 permissions: *b"r-xp",
-                device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+                device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
                 inode: 7,
                 raw_path: Some(b"/lib/ld.so".to_vec()),
             }),
@@ -684,7 +684,7 @@ fn queued_retirement_postpones_only_ending_cleanup_exactly() {
         "a released view was queued only by a leaving retirement"
     );
     engine.retire.pending_rejected_keys.insert(ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 0, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 0, minor: 1 },
         inode: 1,
     });
     assert!(

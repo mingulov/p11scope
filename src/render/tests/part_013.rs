@@ -113,7 +113,7 @@ fn genuine_104_slot_32_table_stays_full() {
     use crate::plan::build_from_reconciled_modules;
     use crate::process::{MountNamespaceId, ProcessViewId};
     use scopekit_elf::ElfAbi;
-    use p11scope_manifest::maps::MapIndex;
+    use scopekit_procfs::maps::MapIndex;
     let maps = fedora_fixture_maps();
     let map_index = MapIndex::new(&maps).unwrap();
     let mut snapshot = vec![0u8; 8 + 104 * 8];

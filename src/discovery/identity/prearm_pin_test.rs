@@ -9,7 +9,7 @@ thread_local! {
     static PAD_MOUNTINFO: Cell<Option<(u32, usize)>> = const { Cell::new(None) };
     static PAD_OVERLAY_MAPS: Cell<Option<(u32, usize)>> = const { Cell::new(None) };
     static LAST_OVERLAY_PROBE: Cell<
-        Option<(Option<p11scope_manifest::maps::ObjectKey>, u64)>,
+        Option<(Option<scopekit_procfs::maps::ObjectKey>, u64)>,
     > = const { Cell::new(None) };
 }
 
@@ -77,7 +77,7 @@ pub fn overlay_maps_padding_armed_for_test() -> bool {
 }
 
 pub(crate) fn record_overlay_probe_answer(
-    answer: Option<p11scope_manifest::maps::ObjectKey>,
+    answer: Option<scopekit_procfs::maps::ObjectKey>,
     consumed_bytes: u64,
 ) {
     LAST_OVERLAY_PROBE.with(|slot| slot.set(Some((answer, consumed_bytes))));
@@ -88,7 +88,7 @@ pub(crate) fn record_overlay_probe_answer(
 /// probe ran. Tests assert the filed entry matches the answer
 /// and the consumed bytes crossed the asserted boundary, proving
 /// the padding was really in the proof's path.
-pub fn take_last_overlay_probe_for_test()
--> Option<(Option<p11scope_manifest::maps::ObjectKey>, u64)> {
+pub fn take_last_overlay_probe_for_test() -> Option<(Option<scopekit_procfs::maps::ObjectKey>, u64)>
+{
     LAST_OVERLAY_PROBE.with(|slot| slot.replace(None))
 }

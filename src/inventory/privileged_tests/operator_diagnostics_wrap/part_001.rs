@@ -194,7 +194,7 @@ impl WrapWorkload {
         let path = self.dir.path().join(name);
         let file = std::fs::File::open(&path)?;
         let held = self_mapped_identity(&file).map_err(anyhow::Error::msg)?;
-        let maps = p11scope_manifest::maps::parse_maps(&std::fs::read(format!(
+        let maps = scopekit_procfs::maps::parse_maps(&std::fs::read(format!(
             "/proc/{}/maps",
             self.process.pid()
         ))?)

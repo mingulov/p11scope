@@ -21,8 +21,8 @@ use crate::discovery::sweep_attribution::{
     prepare_confirmation, proof_ranges, read_ranges_reserved, unreached_confirmation,
 };
 use crate::discovery::sweep_shards::{Transcript, record_read, replay_one};
-use p11scope_manifest::maps::{MapEntry, ObjectKey};
 use scopekit_hostenv::lease::{FdLease, IoResources, ReservationOwner};
+use scopekit_procfs::maps::{MapEntry, ObjectKey};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Read;
 use std::sync::Arc;

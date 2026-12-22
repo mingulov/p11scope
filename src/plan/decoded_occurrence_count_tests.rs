@@ -30,7 +30,7 @@ fn piece(
     Discovered {
         object: PinnedObjectId(1),
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 0, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 0, minor: 1 },
             inode: 1,
         },
         path: "/lib/provider.so",

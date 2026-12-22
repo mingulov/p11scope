@@ -7,7 +7,7 @@ use super::*;
 pub(super) fn parse_absence_maps(
     bytes: &[u8],
     max_rows: usize,
-) -> Result<Vec<p11scope_manifest::maps::MapEntry>, ImageQueryRefusal> {
+) -> Result<Vec<scopekit_procfs::maps::MapEntry>, ImageQueryRefusal> {
     if !bytes.is_empty() && bytes.last() != Some(&b'\n') {
         return Err(ImageQueryRefusal::Stream);
     }
@@ -22,7 +22,7 @@ pub(super) fn parse_absence_maps(
     {
         return Err(ImageQueryRefusal::Capacity);
     }
-    p11scope_manifest::maps::parse_maps(bytes).map_err(|_| ImageQueryRefusal::Stream)
+    scopekit_procfs::maps::parse_maps(bytes).map_err(|_| ImageQueryRefusal::Stream)
 }
 
 /// The complete retained maps read plus full parse, shared by the
@@ -34,7 +34,7 @@ pub(super) fn read_parsed_maps_with(
     deadline: Instant,
     max_bytes: usize,
     after_maps: impl FnOnce(),
-) -> Result<Vec<p11scope_manifest::maps::MapEntry>, ImageQueryRefusal> {
+) -> Result<Vec<scopekit_procfs::maps::MapEntry>, ImageQueryRefusal> {
     let bytes = proc
         .read_maps(deadline, max_bytes)
         .map_err(|_| ImageQueryRefusal::Custody)?;
@@ -42,7 +42,7 @@ pub(super) fn read_parsed_maps_with(
         return Err(ImageQueryRefusal::Stream);
     }
     let entries =
-        p11scope_manifest::maps::parse_maps(&bytes).map_err(|_| ImageQueryRefusal::Stream)?;
+        scopekit_procfs::maps::parse_maps(&bytes).map_err(|_| ImageQueryRefusal::Stream)?;
     // A live process always maps something, so a listing that parses
     // to no entries — the 0-byte read or a blank listing — is a
     // corrupt read, never a witness: refuse exactly like the absence
@@ -58,7 +58,7 @@ pub(super) fn read_parsed_maps_with(
 /// bounded I/O controls. No parser or identity decision is reimplemented.
 pub(super) fn read_confirmed_ranges_with(
     proc: &crate::process::ProcPin<'_>,
-    maps_keys: &[p11scope_manifest::maps::ObjectKey],
+    maps_keys: &[scopekit_procfs::maps::ObjectKey],
     identity: crate::discovery::instances::MappedFileIdentity,
     deadline: Instant,
     max_bytes: usize,

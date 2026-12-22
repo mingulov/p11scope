@@ -5,7 +5,7 @@ use crate::process::{ProcessView, ProcessViewId};
 use p11scope_ebpf_common::SlotSemantics;
 use p11scope_manifest::identity::{inspect_file, mapping_file_key};
 use scopekit_heldfile::open_object;
-use p11scope_manifest::maps::{Device, ObjectKey};
+use scopekit_procfs::maps::{Device, ObjectKey};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::os::unix::fs::MetadataExt as _;

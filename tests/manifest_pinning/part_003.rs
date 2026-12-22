@@ -216,11 +216,11 @@ fn manifest_v4_is_rejected_precisely() {
 
 /// The `(device, inode)` a mapping of this file would show — the key every pin is
 /// stored under.
-fn manifest_key(path: &Path) -> p11scope_manifest::maps::ObjectKey {
+fn manifest_key(path: &Path) -> scopekit_procfs::maps::ObjectKey {
     let file = scopekit_heldfile::open_object(path).unwrap();
     let key = p11scope_manifest::identity::mapping_file_key(&file).unwrap();
-    p11scope_manifest::maps::ObjectKey {
-        device: p11scope_manifest::maps::Device {
+    scopekit_procfs::maps::ObjectKey {
+        device: scopekit_procfs::maps::Device {
             major: key.device_major,
             minor: key.device_minor,
         },

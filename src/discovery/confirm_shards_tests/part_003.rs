@@ -51,7 +51,7 @@ fn d3a_segment_replay_preview_is_uncommitted() {
 fn d3a_idle_candidates_fix_the_pid_prefix_and_boundary_promotions() {
     let mut world = d3a_caller_world(&[1001, 1002, 1003]);
     world.get_mut(&1001).unwrap().phase_one.clear();
-    world.get_mut(&1002).unwrap().phase_one = p11scope_manifest::maps::parse_maps(
+    world.get_mut(&1002).unwrap().phase_one = scopekit_procfs::maps::parse_maps(
         object_lines(0x2000_0000, LIBC, "/usr/lib/libc.so.6").as_bytes(),
     )
     .unwrap();
@@ -103,7 +103,7 @@ fn d3a_oversized_pid_is_one_immediate_segment() {
             "/usr/lib/softhsm/libsofthsm2.so",
         );
     world.get_mut(&1001).unwrap().phase_one =
-        p11scope_manifest::maps::parse_maps(text.as_bytes()).unwrap();
+        scopekit_procfs::maps::parse_maps(text.as_bytes()).unwrap();
     world.get_mut(&1001).unwrap().confirm_maps = Some(text.clone());
     let mut policy = SegmentPolicy::from_headroom(64, 4, world.len());
     policy.max_ranges = 1;
@@ -332,7 +332,7 @@ fn d3a_replay_mark_rejection_releases_before_reread() {
     let idle = object_lines(0x2000_0000, LIBC, "/usr/lib/libc.so.6");
     for (pid, text) in [(1001, first.clone()), (1002, heavy), (1003, idle)] {
         world.get_mut(&pid).unwrap().phase_one =
-            p11scope_manifest::maps::parse_maps(text.as_bytes()).unwrap();
+            scopekit_procfs::maps::parse_maps(text.as_bytes()).unwrap();
         world.get_mut(&pid).unwrap().confirm_maps = Some(text);
     }
     let policy = SegmentPolicy::from_headroom(14, 2, world.len());

@@ -832,7 +832,7 @@ fn object_facts(path: &Path) -> (ObjectKey, p11scope_manifest::identity::ObjectI
     let inspected = p11scope_manifest::identity::inspect_file(&file).unwrap();
     (
         ObjectKey {
-            device: p11scope_manifest::maps::Device {
+            device: scopekit_procfs::maps::Device {
                 major: mapping.device_major,
                 minor: mapping.device_minor,
             },

@@ -86,7 +86,7 @@ pub(in crate::discovery::scan) fn read_and_parse_maps(
     budget
         .spend(bytes.iter().filter(|byte| **byte == b'\n').count() as u64)
         .map_err(|error| AcquireMapsError::refused(error.to_owned()))?;
-    let maps = parse_maps(&bytes).map_err(AcquireMapsError::refused)?;
+    let maps = parse_maps(&bytes).map_err(|error| AcquireMapsError::refused(error.to_string()))?;
     if maps.is_empty() {
         return Err(AcquireMapsError::refused(
             "empty /proc maps snapshot".into(),

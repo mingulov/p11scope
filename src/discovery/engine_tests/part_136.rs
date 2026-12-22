@@ -109,7 +109,7 @@ fn member_stop_bind_entry_drop_keeps_the_hold_waiting() {
         module.key, staged_key,
         "the fixture scan names the staged key"
     );
-    let entry_key = p11scope_manifest::maps::ObjectKey {
+    let entry_key = scopekit_procfs::maps::ObjectKey {
         device: staged_key.device,
         inode: staged_key.inode.wrapping_add(1),
     };

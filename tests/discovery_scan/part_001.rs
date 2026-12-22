@@ -4,7 +4,7 @@ use p11scope::discovery::scan::{
 use p11scope_manifest::manifest::{
     FunctionRecord, Manifest, Resolution, SurfaceRecord, SurfaceSource, Version, WalkOutcome,
 };
-use p11scope_manifest::maps::{Device, MapEntry, ObjectKey};
+use scopekit_procfs::maps::{Device, MapEntry, ObjectKey};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::fd::AsRawFd as _;
 use std::os::unix::fs::FileExt as _;

@@ -48,8 +48,8 @@ use crate::discovery::identity::{
     PinnedContentKey, PinnedObjectId, PinnedObjects, RetainedInventoryTarget,
 };
 use crate::plan::{AdmissionPolicy, AttachPlan, ModuleId};
-use p11scope_manifest::maps::ObjectKey;
 use scopekit_elf::ElfAbi;
+use scopekit_procfs::maps::ObjectKey;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod absorb;

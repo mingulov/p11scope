@@ -250,7 +250,7 @@ fn assert_legacy_shared_words(so: &Path, table: &ScannedTable, owner: ObjectKey)
     ));
     assert!(!typed.functions.is_empty());
     let maps =
-        p11scope_manifest::maps::parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
+        scopekit_procfs::maps::parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
     let hooks = HookRegistry::builtin();
     let exports = scopekit_elf::exports_matching(
         &scopekit_heldfile::open_object(so).unwrap(),
@@ -505,7 +505,7 @@ fn sparse_words_keep_null_ordinals_but_unknown_raw_headers_still_need_an_anchor(
             assert_eq!(table.entries.len(), 1);
             assert_eq!(table.null_entries.len(), 67);
             let maps =
-                p11scope_manifest::maps::parse_maps(&std::fs::read("/proc/self/maps").unwrap())
+                scopekit_procfs::maps::parse_maps(&std::fs::read("/proc/self/maps").unwrap())
                     .unwrap();
             let (observed, available, anchor) = scanned_word_oracle(
                 table,
@@ -586,7 +586,7 @@ fn scanned_tables_agree_with_the_helper_manifest_for_every_walked_version() {
     assert!(!module.tables.is_empty(), "the scan must decode tables");
     let object_ids = helper_object_ids(&manifest);
     let maps =
-        p11scope_manifest::maps::parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
+        scopekit_procfs::maps::parse_maps(&std::fs::read("/proc/self/maps").unwrap()).unwrap();
     let hooks = HookRegistry::builtin();
     let exports = scopekit_elf::exports_matching(
         &scopekit_heldfile::open_object(&so).unwrap(),

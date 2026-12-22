@@ -52,7 +52,7 @@ pub(in crate::discovery::scan) fn scan_skip(subject: &str, reason: String) -> Sk
 /// and unknown future reasons fail closed — an unrecognized omission
 /// retains coverage rather than retiring it.
 ///
-/// The unusable-path reasons are `p11scope_manifest::maps` vocabulary (see
+/// The unusable-path reasons are `scopekit_procfs::maps` vocabulary (see
 /// `mapped_path`); a test below pins them so a drift fails loudly instead
 /// of silently stalling retirement. `deleted mapping` is deliberately
 /// absent: a deleted mapping may still carry executable code, so it

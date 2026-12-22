@@ -688,7 +688,7 @@ fn scan_channels_typed_pin_wait_causes() {
     let view = ProcessView::open(ProcessViewId(0), pid).unwrap();
     let hooks = HookRegistry::builtin();
     let key = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 56_317_450,
     };
     let mut module = crate::discovery::identity::test_fixture::module(key);

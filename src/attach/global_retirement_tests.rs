@@ -75,7 +75,7 @@ fn global_retirement_session_stop_failed_slot_and_pid_are_excluded() {
 #[test]
 fn global_retirement_session_cross_store_uses_held_file_not_ids_keys_or_cookie() {
     use crate::discovery::identity::test_fixture;
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
     let (dir, _pins, target) = fixture();
     let mut session = GlobalSession::default();
     session.attach(std::slice::from_ref(&target), &[10, 20, 30], false);

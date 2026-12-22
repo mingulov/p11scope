@@ -473,7 +473,7 @@ fn plan_with(slots: usize, refused: usize) -> plan::AttachPlan {
         id: plan::ModuleId(0),
         object: PinnedObjectId(42),
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         path: "/opt/p11.so".into(),

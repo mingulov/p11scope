@@ -766,7 +766,7 @@ fn owned_tree_watch_repeat_with_hook_bearing_hit_still_reproves() {
                     device: ns_meta.dev(),
                     inode: ns_meta.ino(),
                 },
-                p11scope_manifest::maps::Device { major, minor },
+                scopekit_procfs::maps::Device { major, minor },
                 inode,
                 &target,
             );

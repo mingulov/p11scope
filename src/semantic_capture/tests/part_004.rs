@@ -198,12 +198,12 @@ impl JointBirthHarness {
                 sticky: 0,
                 record_flags: 0,
             },
-            vec![p11scope_manifest::maps::MapEntry {
+            vec![scopekit_procfs::maps::MapEntry {
                 start: 0x4000,
                 end: 0x5000,
                 file_offset: 0,
                 permissions: *b"r-xp",
-                device: p11scope_manifest::maps::Device { major: 8, minor: 2 },
+                device: scopekit_procfs::maps::Device { major: 8, minor: 2 },
                 inode: 1001,
                 raw_path: None,
             }],

@@ -576,7 +576,7 @@ fn a_later_provider_prefix_replaces_the_earlier_whole_refusal() {
         provider
     };
     let publish = |engine: &mut Engine, scans: &[ScannedModule]| {
-        let entries: Vec<(p11scope_manifest::maps::ObjectKey, &str, i64)> = scans
+        let entries: Vec<(scopekit_procfs::maps::ObjectKey, &str, i64)> = scans
             .iter()
             .map(|scan| (scan.key, OVERLAY_SHA, 1))
             .collect();

@@ -5,8 +5,8 @@ use p11scope_ebpf_common::{LOADER_CONTEXT_ID_MASK, valid_loader_cookie};
 use p11scope_ebpf_common::{
     LOADER_STATE_ABSENT_SENTINEL, LOADER_STATE_PRESENT, LOADER_STATE_SHIFT,
 };
-use p11scope_manifest::maps::MapEntry;
 use scopekit_elf::SymbolFact;
+use scopekit_procfs::maps::MapEntry;
 
 use crate::attach::monotonic_ns;
 use crate::discovery::identity::{PinnedObjectId, PinnedObjects};

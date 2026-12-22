@@ -20,7 +20,7 @@ use super::scan::{
     ScanCheckpoint, ScanLimits, ScannedEntry, ScannedInterface, ScannedTable,
     TABLE_WINDOW_CEILING_REASON, WORK_CEILING_REASON, WindowId, WindowReceipt, WindowToken,
 };
-use p11scope_manifest::maps::{Device, MapEntry, ObjectKey};
+use scopekit_procfs::maps::{Device, MapEntry, ObjectKey};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 

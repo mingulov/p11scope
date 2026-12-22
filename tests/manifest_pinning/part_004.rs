@@ -616,7 +616,7 @@ fn scanned_objects_are_pinned_hashed_and_attachable() {
 #[test]
 fn a_retargeted_path_is_skipped_as_an_identity_mismatch() {
     use p11scope::discovery::scan::ScannedModule;
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
 
     // The path the scan named still resolves — to a different inode than the mapping
     // reported. That is what a retargeted path looks like, and it must never be pinned.
@@ -677,7 +677,7 @@ fn unlisted_memfd() -> std::fs::File {
 #[test]
 fn a_memfd_magic_link_is_refused_before_target_identity() {
     use p11scope::discovery::scan::ScannedModule;
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
     use std::os::fd::AsRawFd as _;
 
     let memfd = unlisted_memfd();

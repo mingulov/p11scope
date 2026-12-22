@@ -494,7 +494,7 @@ fn system_replay_with_rejected_keys_keeps_the_lossy_window() {
     engine.retire.exit_proven_views.insert(view);
     engine.retire.pending_retirements.insert(view);
     engine.retire.pending_rejected_keys.insert(ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 0, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 0, minor: 1 },
         inode: 1,
     });
     engine.replay_pending_conservative(&mut session, &mut true, &mut PendingViewRetirements::new());

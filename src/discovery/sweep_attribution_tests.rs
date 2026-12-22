@@ -7,7 +7,7 @@ use super::*;
 use crate::discovery::engine::{ScanPreference, select_scan_candidates};
 use crate::discovery::proof_stats::{MAX_PROOF_STAT_THREADS, MIN_PARALLEL_BATCH};
 use crate::fixture_guard::{DieWithParent as _, RetainCoverageProfile as _};
-use p11scope_manifest::maps::Device;
+use scopekit_procfs::maps::Device;
 use std::cell::RefCell;
 use std::collections::HashMap;
 include!("sweep_attribution_tests/part_001.rs");

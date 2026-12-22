@@ -16,7 +16,7 @@ fn broad_refuses_whole_when_validated_set_exceeds_budget() {
         inode: metadata.ino(),
     };
     let key = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 42,
     };
     let object = PinnedObjectId(7);

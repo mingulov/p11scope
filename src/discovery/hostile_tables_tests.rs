@@ -10,8 +10,8 @@
 use super::{
     CaptureWorkBudget, ScannedTable, decode_exact_table, exact_table_addresses, exact_table_bytes,
 };
-use p11scope_manifest::maps::{MapIndex, parse_maps};
 use pkcs11_module::LinuxLayout;
+use scopekit_procfs::maps::{MapIndex, parse_maps};
 
 /// Fixed seeds for the mutation loops below; recorded so failures reproduce.
 const LP64_SEED: u64 = 0xC2E1_F00D_0000_0009;

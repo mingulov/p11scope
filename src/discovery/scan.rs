@@ -32,9 +32,6 @@ use crate::process::{
     MappedOpenError, MountNamespaceId, MountTableCache, PidPin, ProcessView, ProcessViewId,
 };
 use p11scope_manifest::identity::InspectedObject;
-use p11scope_manifest::maps::{
-    Device, MapEntry, MapIndex, MappedPath, ObjectKey, Resolved, parse_maps,
-};
 use pkcs11_module::{
     LinuxLayout, Surface, TableSet, TableSpan, function_name, read_function_pointer, read_word_le,
     table_bytes, tables_for,
@@ -42,6 +39,9 @@ use pkcs11_module::{
 use scopekit_elf::{ElfAbi, ElfSnapshot, SymbolFact};
 use scopekit_heldfile::MAX_CONSECUTIVE_INTERRUPTED_READS;
 use scopekit_heldfile::open_object;
+use scopekit_procfs::maps::{
+    Device, MapEntry, MapIndex, MappedPath, ObjectKey, Resolved, parse_maps,
+};
 use scopekit_procfs::metered::LinkRead;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::File;

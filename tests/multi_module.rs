@@ -8,8 +8,8 @@ use p11scope::plan::{AttachPlan, ModuleId, build_from_reconciled_modules};
 use p11scope::process::{MountNamespaceId, ProcessViewId};
 use p11scope::semantics::{ProcessKey, State};
 use p11scope_ebpf_common::{Event, SESSION_NONE, event_type};
-use p11scope_manifest::maps::{Device, ObjectKey};
 use pkcs11_types::CkRv;
+use scopekit_procfs::maps::{Device, ObjectKey};
 
 fn key(inode: u64) -> ObjectKey {
     ObjectKey {

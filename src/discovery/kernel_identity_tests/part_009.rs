@@ -333,7 +333,7 @@ mod partial_kernel_mixed {
     use crate::discovery::scan::CaptureWorkBudget;
     use crate::discovery::sweep_attribution::{ConfirmIo, Confirmation, KnownKeyIndex, MappedIdentities, ObjectChecks, RangeProof, SegmentPolicy};
     use scopekit_hostenv::lease::{IoResources, ReservationOwner};
-    use p11scope_manifest::maps::{Device, MapEntry, ObjectKey};
+    use scopekit_procfs::maps::{Device, MapEntry, ObjectKey};
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::{Arc, Mutex};
 

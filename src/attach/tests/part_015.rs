@@ -100,8 +100,8 @@ impl CollectedSessionCell {
         let mapping = mapping_file_key(&file).map_err(anyhow::Error::msg)?;
         let elf = scopekit_elf::ElfSnapshot::read(&file).map_err(anyhow::Error::msg)?;
         anyhow::ensure!(elf.abi() == super::ElfAbi::Lp64);
-        let key = p11scope_manifest::maps::ObjectKey {
-            device: p11scope_manifest::maps::Device {
+        let key = scopekit_procfs::maps::ObjectKey {
+            device: scopekit_procfs::maps::Device {
                 major: mapping.device_major,
                 minor: mapping.device_minor,
             },
@@ -753,8 +753,8 @@ impl DowngradeTightLoopCell {
         let mapping = mapping_file_key(&file).map_err(anyhow::Error::msg)?;
         let elf = scopekit_elf::ElfSnapshot::read(&file).map_err(anyhow::Error::msg)?;
         anyhow::ensure!(elf.abi() == super::ElfAbi::Lp64);
-        let key = p11scope_manifest::maps::ObjectKey {
-            device: p11scope_manifest::maps::Device {
+        let key = scopekit_procfs::maps::ObjectKey {
+            device: scopekit_procfs::maps::Device {
                 major: mapping.device_major,
                 minor: mapping.device_minor,
             },

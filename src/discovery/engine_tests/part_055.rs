@@ -2,7 +2,7 @@
 #[test]
 fn attached_context_is_processed_and_removed_before_same_view_rearm() {
     use scopekit_elf::SymbolFact;
-    use p11scope_manifest::maps::Device;
+    use scopekit_procfs::maps::Device;
 
     let mapping = MapEntry {
         start: 0x4000,
@@ -148,7 +148,7 @@ fn attached_context_is_processed_and_removed_before_same_view_rearm() {
 #[test]
 fn serial_terminal_drain_never_claims_another_attached_context() {
     use scopekit_elf::SymbolFact;
-    use p11scope_manifest::maps::Device;
+    use scopekit_procfs::maps::Device;
 
     let mapping = MapEntry {
         start: 0x4000,
@@ -305,7 +305,7 @@ fn merge_scanned_modules_retains_names_and_exact_decoder_provenance() {
             inode: 2,
         },
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         path: "/opt/p.so".into(),
@@ -391,7 +391,7 @@ fn live_union_preserves_finished_scan_without_new_static_table() {
             inode: 2,
         },
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         path: "/opt/p.so".into(),
@@ -460,7 +460,7 @@ fn merge_scanned_module_caps_tables_per_module_with_counted_overflow() {
             inode: 2,
         },
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         path: "/opt/p.so".into(),
@@ -550,7 +550,7 @@ fn merge_scanned_module_unions_the_decode_attempt() {
             inode: 2,
         },
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         path: "/opt/p.so".into(),
@@ -597,7 +597,7 @@ fn merge_scanned_module_ors_the_decode_stopped() {
             inode: 2,
         },
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         path: "/opt/p.so".into(),
@@ -644,7 +644,7 @@ fn merge_with_an_unattempted_shell_keeps_the_decode_verdict() {
             inode: 2,
         },
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         path: "/opt/p.so".into(),
@@ -720,7 +720,7 @@ fn merge_scanned_module_keeps_live_tables_past_the_merge_cap() {
             inode: 2,
         },
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         path: "/opt/p.so".into(),
@@ -847,7 +847,7 @@ fn merge_scanned_module_bounds_live_tables_past_the_live_allowance() {
             inode: 2,
         },
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         path: "/opt/p.so".into(),

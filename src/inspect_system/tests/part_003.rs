@@ -10,7 +10,7 @@ fn d3b_failed_strict_census_never_reenumerates_or_restores_batch() {
         let fd = file.as_raw_fd();
         let meta = file.metadata().unwrap();
         let key = ObjectKey {
-            device: p11scope_manifest::maps::Device {
+            device: scopekit_procfs::maps::Device {
                 major: libc::major(meta.dev()) as u64,
                 minor: libc::minor(meta.dev()) as u64,
             },
@@ -647,7 +647,7 @@ return 0;
         assert!(text.contains("/opt/b/app"));
     }
 }
-use p11scope_manifest::maps::{Device, ObjectKey};
+use scopekit_procfs::maps::{Device, ObjectKey};
 
 fn key(inode: u64) -> ObjectKey {
     ObjectKey {

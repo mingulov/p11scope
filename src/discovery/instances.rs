@@ -71,7 +71,7 @@ use crate::attach::capture::NativeDomainId;
 use crate::attach::image_query::{CompleteEpochs, ImageScanProof};
 use crate::discovery::metered_map::MeteredMap;
 use p11scope_ebpf_common::{ImageIdentity, InstanceStamp, instance};
-use p11scope_manifest::maps::MapEntry;
+use scopekit_procfs::maps::MapEntry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 

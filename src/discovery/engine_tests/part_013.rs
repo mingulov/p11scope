@@ -320,7 +320,7 @@ fn release_view_id_clears_the_released_views_pin_records() {
     let mut engine = Engine::empty();
     let view = ProcessViewId(7);
     let key = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 56_317_450,
     };
     let mut module_v = test_fixture::module(key);
@@ -331,7 +331,7 @@ fn release_view_id_clears_the_released_views_pin_records() {
     assert!(engine.pinned.absorb(filed).is_empty());
     test_fixture::record_scan_ownership(&mut engine.pinned, view, key, test_fixture::PATH);
     let key2 = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 2 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 2 },
         inode: 56_317_451,
     };
     let mut module2 = test_fixture::module(key2);

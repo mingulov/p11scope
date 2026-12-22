@@ -7,7 +7,7 @@
 #[test]
 fn owed_table_gap_retracts_only_its_own_absence_rows() {
     let key = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 42,
     };
     let table = || ScannedTable {
@@ -422,7 +422,7 @@ pub(crate) fn table_gap_backstop_engine(
     rows: Vec<Skipped>,
 ) -> (tempfile::TempDir, Engine) {
     let key = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 42,
     };
     let tables = with_tables.then(|| ScannedTable {
@@ -722,7 +722,7 @@ fn metadata_restoration_carries_decode_attempt_provenance() {
             inode: 2,
         },
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         double_loaded: false,
@@ -779,7 +779,7 @@ fn metadata_only_replacement_keeps_the_table_gap_backstop_row() {
             inode: 2,
         },
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         double_loaded: false,

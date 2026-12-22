@@ -3,7 +3,7 @@
 //! split-from: src/inspect_system.rs
 
 use super::{ScanPriors, digest_maps_snapshot, unchanged_skip_set};
-use p11scope_manifest::maps::{Device, MapEntry};
+use scopekit_procfs::maps::{Device, MapEntry};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn entry(start: u64, inode: u64, path: &str) -> MapEntry {

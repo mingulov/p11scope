@@ -388,11 +388,11 @@ fn absence_query_envelope_exact_charge_includes_timns_reads() {
     }
     let (keys, target, sides) = (1usize, 1024usize, 30usize);
     let maps = growth::<u8>(ABSENCE_MAPS_BYTES)
-        + growth::<p11scope_manifest::maps::MapEntry>(ABSENCE_MAPS_ROWS)
+        + growth::<scopekit_procfs::maps::MapEntry>(ABSENCE_MAPS_ROWS)
         + ABSENCE_MAPS_BYTES
         + ABSENCE_MAPS_ROWS * PAD;
     let ranges = ABSENCE_MAPS_ROWS * 6 * size_of::<MapRange>() + 6 * PAD;
-    let watched = keys * size_of::<p11scope_manifest::maps::ObjectKey>() + PAD + target;
+    let watched = keys * size_of::<scopekit_procfs::maps::ObjectKey>() + PAD + target;
     let readback = sides
         * (4 * size_of::<super::super::StaticEndpoint>()
             + tree_node::<super::super::StaticEndpoint, ()>())

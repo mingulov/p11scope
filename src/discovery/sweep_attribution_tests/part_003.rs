@@ -728,7 +728,7 @@ fn pin_file_via_self_view(
     let view = ProcessView::open(ProcessViewId(0), std::process::id()).unwrap();
     let file = std::fs::File::open(path).unwrap();
     let mapping = mapping_file_key(&file).unwrap();
-    let key = p11scope_manifest::maps::ObjectKey {
+    let key = scopekit_procfs::maps::ObjectKey {
         device: Device {
             major: mapping.device_major,
             minor: mapping.device_minor,

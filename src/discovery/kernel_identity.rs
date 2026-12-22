@@ -21,9 +21,9 @@ use crate::attach::identity_iter::{
     AnchorArena, Expect, OwnedRunError, ProbeError, RunKind, RunMode, ScopeBitmap, StrictIdentity,
     consume_owned_run, encode_tid_selector, iter_create, link_create_task_vma_tid_encoded, parse,
 };
-use p11scope_manifest::maps::ObjectKey;
 use scopekit_hostenv::lease::IoResources;
 use scopekit_hostenv::lease::ReservationOwner;
+use scopekit_procfs::maps::ObjectKey;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;

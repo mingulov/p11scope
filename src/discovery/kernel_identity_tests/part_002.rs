@@ -327,7 +327,7 @@ impl Drop for AdapterPin {
 }
 
 struct AdapterIo {
-    entries: Vec<p11scope_manifest::maps::MapEntry>,
+    entries: Vec<scopekit_procfs::maps::MapEntry>,
     identity: FileIdentity,
     trace: Rc<RefCell<AdapterTrace>>,
     exe_reads: Cell<usize>,
@@ -389,7 +389,7 @@ impl ConfirmIo for AdapterIo {
         &mut self,
         _: u32,
         _: &mut crate::discovery::scan::CaptureWorkBudget,
-    ) -> Result<Vec<p11scope_manifest::maps::MapEntry>, String> {
+    ) -> Result<Vec<scopekit_procfs::maps::MapEntry>, String> {
         self.trace.borrow_mut().events.push("maps");
         Ok(self.entries.clone())
     }
@@ -480,7 +480,7 @@ fn adapter_cell(cell: AdapterCell) -> AdapterObservation {
         .ranges
         .unwrap_or_else(|| ADAPTER_RANGES.to_vec())
         .into_iter()
-        .map(|(start, end)| p11scope_manifest::maps::MapEntry {
+        .map(|(start, end)| scopekit_procfs::maps::MapEntry {
             start,
             end,
             permissions: *b"r-xp",

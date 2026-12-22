@@ -764,8 +764,8 @@ fn scripted_collection(work_units: usize) -> CgroupCollection {
             device: 0,
             inode: 0,
         },
-        key: p11scope_manifest::maps::ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        key: scopekit_procfs::maps::ObjectKey {
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 4242,
         },
         double_loaded: false,

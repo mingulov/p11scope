@@ -634,7 +634,7 @@ fn t_l3_repeated_settled_finish_changes_no_state() {
 
 #[test]
 fn t_l3_context_token_bridge_resolves_allocated_storage_only() {
-    use p11scope_manifest::maps::{Device, MapEntry};
+    use scopekit_procfs::maps::{Device, MapEntry};
 
     let mut registry = LoaderRegistry::default();
     let spec = LoaderContextSpec {

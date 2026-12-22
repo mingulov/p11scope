@@ -159,7 +159,7 @@ fn open_spawned_view(
         let observed = std::fs::read_link(format!("/proc/{pid}/exe"));
         let maps = std::fs::read(format!("/proc/{pid}/maps"))
             .ok()
-            .and_then(|bytes| p11scope_manifest::maps::parse_maps(&bytes).ok());
+            .and_then(|bytes| scopekit_procfs::maps::parse_maps(&bytes).ok());
         // As in engine_tests' exec-settling helper, the exe link can switch
         // before load_elf_binary maps the new executable. Require both, and
         // exactly the owned image rather than merely leaving the test runner.

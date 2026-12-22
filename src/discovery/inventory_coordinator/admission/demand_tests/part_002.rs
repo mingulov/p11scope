@@ -130,7 +130,7 @@ fn lane_over_file(
 /// one (libc, libgcc, the loader); a static binary cannot run
 /// that test and fails loudly here instead of vacuously.
 fn self_mapped_shared_object() -> std::path::PathBuf {
-    use p11scope_manifest::maps::{MappedPath, mapped_path, parse_maps};
+    use scopekit_procfs::maps::{MappedPath, mapped_path, parse_maps};
     let bytes = std::fs::read("/proc/self/maps").expect("own maps read");
     let entries = parse_maps(&bytes).expect("own maps parse");
     entries

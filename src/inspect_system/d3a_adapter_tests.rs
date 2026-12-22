@@ -12,8 +12,8 @@ use crate::discovery::sweep_attribution::{
     AttributionLoss, ConfirmIo, KnownKeyIndex, ObjectChecks, OsConfirmIo, ProofTrace, SegmentPolicy,
 };
 use crate::fixture_guard::DieWithParent as _;
-use p11scope_manifest::maps::{Device, MapEntry, ObjectKey};
 use scopekit_hostenv::lease::{FdLease, ReservationOwner};
+use scopekit_procfs::maps::{Device, MapEntry, ObjectKey};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -146,7 +146,7 @@ fn d3a_r2_immediate_adapter_preserves_proof_pool() {
                 .collect::<String>()
                 .into_bytes();
             let text = Arc::new(text);
-            let entries = p11scope_manifest::maps::parse_maps(text.as_slice()).unwrap();
+            let entries = scopekit_procfs::maps::parse_maps(text.as_slice()).unwrap();
             let sweep: Vec<_> = pids.iter().map(|&pid| (pid, entries.clone())).collect();
             let mut policy = SegmentPolicy::from_headroom(headroom, 4, sweep.len());
             if oversized {

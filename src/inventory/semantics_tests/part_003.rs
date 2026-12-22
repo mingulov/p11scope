@@ -736,7 +736,7 @@ fn native_semantic_scan_subset_mints_beside_huge_cross_object_provider() {
         .raw_keys_for(host.pins.pinned().next().unwrap().id)[0];
     fn grow(
         module: &mut ReconciledModule,
-        key: p11scope_manifest::maps::ObjectKey,
+        key: scopekit_procfs::maps::ObjectKey,
         object_path: Option<String>,
         base: u64,
         tables: usize,

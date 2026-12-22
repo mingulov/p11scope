@@ -559,7 +559,7 @@ fn midfinal_res2_proven_generation_retries_failed_endpoint() {
 /// which endpoints their tables contain.
 fn midfinal_res3_provider_module(view: ProcessViewId, offsets: &[u64]) -> ReconciledModule {
     let key = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 42,
     };
     let object = PinnedObjectId(100);

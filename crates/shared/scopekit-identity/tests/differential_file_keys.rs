@@ -423,7 +423,7 @@ fn corpus_keys_round_trip_and_match_live_layouts() {
                     "{provenance}"
                 );
                 // The kernel half agrees with the live manifest decode.
-                let live = p11scope_manifest::maps::Device::from_kdev(dev);
+                let live = scopekit_procfs::maps::Device::from_kdev(dev);
                 assert_eq!(
                     (live.major, live.minor),
                     (key.dev.decode().major, key.dev.decode().minor),
@@ -438,8 +438,8 @@ fn corpus_keys_round_trip_and_match_live_layouts() {
                     "{provenance}"
                 );
                 // The row shape is the live manifest `ObjectKey` shape.
-                let live = p11scope_manifest::maps::ObjectKey {
-                    device: p11scope_manifest::maps::Device { major, minor },
+                let live = scopekit_procfs::maps::ObjectKey {
+                    device: scopekit_procfs::maps::Device { major, minor },
                     inode: ino,
                 };
                 assert_eq!(
@@ -610,8 +610,8 @@ fn self_mapped_maps_line_parses_to_the_live_ino() {
     let maps_key = MapsFileKey::from_row(major, minor, ino);
     let stat_key = StatFileId::from_metadata(&md);
     assert_eq!(maps_key.ino, stat_key.ino);
-    let live = p11scope_manifest::maps::ObjectKey {
-        device: p11scope_manifest::maps::Device { major, minor },
+    let live = scopekit_procfs::maps::ObjectKey {
+        device: scopekit_procfs::maps::Device { major, minor },
         inode: ino,
     };
     assert_eq!(

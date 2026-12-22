@@ -7,7 +7,7 @@
 //! coordinator engine table and one-shot inspect tables are separate.
 
 use crate::discovery::identity::{EntryMeta, FileIdentity, MappedFile, Pin, pin_of};
-use p11scope_manifest::maps::ObjectKey;
+use scopekit_procfs::maps::ObjectKey;
 use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::sync::{Arc, Weak};
@@ -596,7 +596,7 @@ impl HandleTable {
         self.next_nonce = self.next_nonce.wrapping_add(1).max(1);
         ProvenKey {
             maps: ObjectKey {
-                device: p11scope_manifest::maps::Device { major: 0, minor: 0 },
+                device: scopekit_procfs::maps::Device { major: 0, minor: 0 },
                 inode: 0,
             },
             file: identity.unwrap_or(FileIdentity {

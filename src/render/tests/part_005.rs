@@ -294,7 +294,7 @@ fn retire_rename_cycles_keep_reasons_on_unknown_rows_only() {
     // JSON seam.
     use crate::discovery::identity::PinnedObjectId;
     use crate::plan::{AttachKey, AttachPlan, ModuleSummary, SelectionTableTarget};
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
     let object = PinnedObjectId(7);
     let module = || ModuleSummary {
         id: ModuleId(0),

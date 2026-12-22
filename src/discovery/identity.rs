@@ -25,12 +25,12 @@ use p11scope_manifest::identity::{
     is_missing_mount_id_error, mapping_file_key_in_mountinfo, maps_file_key, maps_object_key,
 };
 use p11scope_manifest::manifest::{Manifest, Resolution};
-use p11scope_manifest::maps::{Device, MapEntry, ObjectKey};
 use scopekit_elf::ElfAbi;
 use scopekit_heldfile::{open_object, open_regular};
 use scopekit_identity::file::probe::{
     KernelSelfMappingProbe, SelfMappedFallback, SelfMappingProbe,
 };
+use scopekit_procfs::maps::{Device, MapEntry, ObjectKey};
 
 use super::handle_table::{AcquireOutcome, DeferredReason, Filing, HandleTable, Held, TableHandle};
 use super::refresh_queue::RetirementProof;

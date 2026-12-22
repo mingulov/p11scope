@@ -186,11 +186,11 @@
         // Same bytes, same maps device, but its own inode under both the
         // maps rendering and the opened fd.
         let other_inode = INODE + 1;
-        let other_maps_key = p11scope_manifest::maps::ObjectKey {
+        let other_maps_key = scopekit_procfs::maps::ObjectKey {
             device: maps_key.device,
             inode: other_inode,
         };
-        let other_fd_key = p11scope_manifest::maps::ObjectKey {
+        let other_fd_key = scopekit_procfs::maps::ObjectKey {
             device: fd_key.device,
             inode: other_inode,
         };
@@ -228,7 +228,7 @@
             .expect("pre-arm files under the fd key");
         // Same maps key as the kept proof, but a different kernel file
         // (own inode under the opened fd, same bytes).
-        let other_fd_key = p11scope_manifest::maps::ObjectKey {
+        let other_fd_key = scopekit_procfs::maps::ObjectKey {
             device: fd_key.device,
             inode: INODE + 1,
         };
@@ -500,7 +500,7 @@
     #[test]
     fn split_note_for_a_distinct_file_resolves_to_nothing() {
         use super::test_fixture::{INODE, backing_file, overlay};
-        use p11scope_manifest::maps::ObjectKey;
+        use scopekit_procfs::maps::ObjectKey;
         let fd_key = overlay(41);
         let maps_key = overlay(21);
         let dir = tempfile::tempdir().unwrap();

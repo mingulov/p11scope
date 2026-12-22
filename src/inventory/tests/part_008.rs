@@ -386,7 +386,7 @@ fn progress_lines_render_attach_decision_notes() {
     use crate::discovery::inventory_attach_set::{
         AttachDecisionNote, DecisionLog, PairLinkDirection,
     };
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
     let mut staged = coordinator();
     let mut decisions = DecisionLog::default();
     decisions.push(AttachDecisionNote {
@@ -485,7 +485,7 @@ fn dashboard_progress_hides_attach_notes_unless_verbose() {
     // while the headline (and every non-attach line) always shows.
     use crate::discovery::engine::inventory_coordinator::PassReport;
     use crate::discovery::inventory_attach_set::{AttachDecisionNote, DecisionLog};
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
     let mut staged = coordinator();
     let mut decisions = DecisionLog::default();
     decisions.push(AttachDecisionNote {

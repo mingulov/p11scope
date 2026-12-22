@@ -288,7 +288,7 @@ fn scoped_collection_skips_the_witness() {
         &file,
         &held,
         ObjectKey {
-            device: p11scope_manifest::maps::Device {
+            device: scopekit_procfs::maps::Device {
                 major: 0,
                 minor: 42,
             },
@@ -331,7 +331,7 @@ fn sweep_witness_with_budget_caps_at_its_cap() {
     let mut budget = CaptureWorkBudget::default();
     let file = File::open("/dev/null").unwrap();
     let key = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 7_101,
     };
     let mut witness = KernelSweepWitness::with_budget(2);
@@ -371,7 +371,7 @@ fn diagnosed_collection_work_skips_the_query_with_stage() {
         &file,
         &held,
         ObjectKey {
-            device: p11scope_manifest::maps::Device {
+            device: scopekit_procfs::maps::Device {
                 major: 0,
                 minor: 42,
             },
@@ -414,7 +414,7 @@ fn diagnosed_spent_deadline_skips_the_query_with_stage() {
         &file,
         &held,
         ObjectKey {
-            device: p11scope_manifest::maps::Device {
+            device: scopekit_procfs::maps::Device {
                 major: 0,
                 minor: 42,
             },
@@ -771,7 +771,7 @@ fn sweep_witness_budget_exhaustion_skips_the_run() {
     let mut budget = CaptureWorkBudget::default();
     let file = File::open("/dev/null").unwrap();
     let key = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 7_101,
     };
     let mut witness = KernelSweepWitness::new();

@@ -131,8 +131,8 @@ fn handle_table_owner_scan_holds_len_within_cap() {
         let path = dir.path().join(format!("fill{n:02}.so"));
         std::fs::write(&path, format!("fill-{n}")).unwrap();
         let metadata = std::fs::metadata(&path).unwrap();
-        let maps = p11scope_manifest::maps::ObjectKey {
-            device: p11scope_manifest::maps::Device {
+        let maps = scopekit_procfs::maps::ObjectKey {
+            device: scopekit_procfs::maps::Device {
                 major: u64::from(libc::major(metadata.dev())),
                 minor: u64::from(libc::minor(metadata.dev())),
             },
@@ -280,8 +280,8 @@ fn handle_table_owner_scan_files_only_budget_stop_rows() {
         let path = dir.path().join(format!("fill{n:02}.so"));
         std::fs::write(&path, format!("fill-{n}")).unwrap();
         let metadata = std::fs::metadata(&path).unwrap();
-        let maps = p11scope_manifest::maps::ObjectKey {
-            device: p11scope_manifest::maps::Device {
+        let maps = scopekit_procfs::maps::ObjectKey {
+            device: scopekit_procfs::maps::Device {
                 major: u64::from(libc::major(metadata.dev())),
                 minor: u64::from(libc::minor(metadata.dev())),
             },

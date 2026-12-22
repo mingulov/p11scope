@@ -63,7 +63,7 @@ fn mem_access_for_a_same_uid_non_descendant_follows_the_documented_ptrace_rules(
         maps.is_ok(),
         "/proc/{pid}/maps must be readable (PTRACE_MODE_READ): {maps:?}"
     );
-    let maps = p11scope_manifest::maps::parse_maps(maps.unwrap().as_bytes()).unwrap();
+    let maps = scopekit_procfs::maps::parse_maps(maps.unwrap().as_bytes()).unwrap();
     let readable_address = maps
         .iter()
         .find(|entry| entry.permissions[0] == b'r')
@@ -108,7 +108,7 @@ fn self_mem_is_always_readable_and_agrees_with_maps() {
     // The scan's unprivileged test path: read our own mapped bytes and confirm
     // they match what the mapping says is there.
     let maps = std::fs::read("/proc/self/maps").unwrap();
-    let entries = p11scope_manifest::maps::parse_maps(&maps).unwrap();
+    let entries = scopekit_procfs::maps::parse_maps(&maps).unwrap();
     let exe = entries
         .iter()
         .find(|e| e.permissions[2] == b'x' && e.inode != 0)
@@ -123,7 +123,7 @@ fn self_mem_is_always_readable_and_agrees_with_maps() {
 #[test]
 fn proc_root_path_opens_the_same_inode_the_mapping_names() {
     let maps = std::fs::read("/proc/self/maps").unwrap();
-    let entries = p11scope_manifest::maps::parse_maps(&maps).unwrap();
+    let entries = scopekit_procfs::maps::parse_maps(&maps).unwrap();
     let exe = entries
         .iter()
         .find(|e| {

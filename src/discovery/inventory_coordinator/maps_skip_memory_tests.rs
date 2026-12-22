@@ -143,7 +143,7 @@ fn every_stable_pid_reproves_within_four_passes() {
 #[test]
 fn rolling_spreads_reproofs_uniformly_across_passes() {
     use crate::inspect_system::{digest_maps_snapshot, unchanged_skip_set};
-    use p11scope_manifest::maps::{Device, MapEntry};
+    use scopekit_procfs::maps::{Device, MapEntry};
     let entry = MapEntry {
         start: 0x1000,
         end: 0x2000,
@@ -198,7 +198,7 @@ fn rolling_spreads_reproofs_uniformly_across_passes() {
 #[test]
 fn rolling_backstop_cohort_rescans_through_the_skip_set() {
     use crate::inspect_system::{digest_maps_snapshot, unchanged_skip_set};
-    use p11scope_manifest::maps::{Device, MapEntry};
+    use scopekit_procfs::maps::{Device, MapEntry};
     let entry = MapEntry {
         start: 0x1000,
         end: 0x2000,
@@ -253,7 +253,7 @@ fn rolling_backstop_cohort_rescans_through_the_skip_set() {
 #[test]
 fn swapped_library_surfaces_within_four_rolling_passes() {
     use crate::inspect_system::{digest_maps_snapshot, unchanged_skip_set};
-    use p11scope_manifest::maps::{Device, MapEntry};
+    use scopekit_procfs::maps::{Device, MapEntry};
     let entry = MapEntry {
         start: 0x1000,
         end: 0x2000,
@@ -288,7 +288,7 @@ fn swapped_library_surfaces_within_four_rolling_passes() {
 #[test]
 fn new_library_scans_on_the_next_pass_under_rolling() {
     use crate::inspect_system::{digest_maps_snapshot, unchanged_skip_set};
-    use p11scope_manifest::maps::{Device, MapEntry};
+    use scopekit_procfs::maps::{Device, MapEntry};
     let before = MapEntry {
         start: 0x1000,
         end: 0x2000,
@@ -374,7 +374,7 @@ fn applied_pass_records_pinned_mappers_and_rolling_keeps_them() {
 #[test]
 fn applied_pass_groups_co_mappers_of_one_object_together() {
     use crate::inspect_system::{AdmissionRecord, CatalogObject, MemberStatus, ProcessRecord};
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
     let mut coordinator = skip_coordinator();
     let mut catalog = catalog_with_digests([(11, (Some(110), 1))].into_iter().collect());
     catalog.objects = vec![CatalogObject {
@@ -464,7 +464,7 @@ fn dangling_mappers_never_share_a_group() {
 #[test]
 fn only_admitted_object_mappers_join_the_never_skip_set() {
     use crate::inspect_system::{AdmissionRecord, CatalogObject, MemberStatus, ProcessRecord};
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
     let mut coordinator = skip_coordinator();
     let mut catalog = catalog_with_digests([(11, (Some(110), 1))].into_iter().collect());
     let key = |inode| ObjectKey {
@@ -534,7 +534,7 @@ fn only_admitted_object_mappers_join_the_never_skip_set() {
 #[test]
 fn dangling_mapper_in_a_mixed_catalog_files_as_its_own_singleton() {
     use crate::inspect_system::{AdmissionRecord, CatalogObject, MemberStatus, ProcessRecord};
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
     let mut coordinator = skip_coordinator();
     let mut catalog = catalog_with_digests([(11, (Some(110), 1))].into_iter().collect());
     let key = |inode| ObjectKey {

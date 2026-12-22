@@ -6,7 +6,7 @@
 use super::*;
 use anyhow::Context as _;
 use p11scope_ebpf_common::{DISCOVERY_KIND_EXEC, DISCOVERY_KIND_LEADER_EXIT, DiscoveryRecord};
-use p11scope_manifest::maps::parse_maps;
+use scopekit_procfs::maps::parse_maps;
 use sha2::Digest as _;
 use std::io::Read as _;
 use std::os::unix::fs::{FileExt as _, MetadataExt as _};

@@ -24,3 +24,4 @@ scopekit-heldfile = { version = "0.0.0", path = "../scopekit-heldfile" }
 # differential tests become recorded corpora. Needs its row in
 # architecture/crates.toml (baseline lane) naming that packet.
 p11scope-manifest = { version = "0.0.0", path = "../../manifest", features = ["identify"] }
+scopekit-procfs = { version = "0.0.0", path = "../scopekit-procfs" }

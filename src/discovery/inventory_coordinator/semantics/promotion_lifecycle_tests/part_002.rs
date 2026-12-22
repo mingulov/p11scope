@@ -437,7 +437,7 @@ impl SelectedProviderFixture {
 #[test]
 fn manifest_pinning_records_probe_rendered_split_key() {
     use crate::discovery::identity::test_fixture::FakeSelfMappingProbe;
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
     let fixture = SelectedProviderFixture::new();
     let fd_key = fixture
         .pins
@@ -588,7 +588,7 @@ fn manifest_pinning_records_probe_rendered_split_key() {
 #[test]
 fn manifest_pinning_without_a_split_keeps_the_fd_key_only() {
     use crate::discovery::identity::test_fixture::FakeSelfMappingProbe;
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
     let fixture = SelectedProviderFixture::new();
     let fd_key = fixture
         .pins
@@ -752,7 +752,7 @@ fn manifest_pinning_agreeing_probe_records_no_maps_note() {
 #[test]
 fn manifest_pinning_split_key_labels_through_the_joint_prefilter() {
     use crate::discovery::identity::test_fixture::FakeSelfMappingProbe;
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
     let fixture = SelectedProviderFixture::new();
     let fd_key = fixture
         .pins

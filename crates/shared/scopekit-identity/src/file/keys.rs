@@ -145,7 +145,7 @@ impl MapsFileKey {
     /// Build from a maps row's rendered pair and inode number.
     ///
     /// Ports the `ObjectKey { device, inode }` construction
-    /// (`crates/manifest/src/maps.rs`): the pair is carried as
+    /// (`crates/shared/scopekit-procfs/src/maps.rs`): the pair is carried as
     /// [`MapsDev`] with the in-tree `u64` range.
     pub fn from_row(major: u64, minor: u64, ino: u64) -> Self {
         Self {

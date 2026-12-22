@@ -819,7 +819,7 @@ fn ranges_for_selects_exactly_the_maps_visible_file_key() {
 7f0000004000-7f0000005000 r-xp 00001000 00:24 100 /other-dev\n\
 7f0000006000-7f0000007000 r-xp 00001000 00:23 101 /other-ino\n\
 7f0000008000-7f0000009000 rw-p 00000000 00:00 0\n";
-    let entries = p11scope_manifest::maps::parse_maps(maps).expect("valid maps");
+    let entries = scopekit_procfs::maps::parse_maps(maps).expect("valid maps");
     let ranges = ranges_for(&entries, 0, 0x23, 100);
     assert_eq!(
         ranges,

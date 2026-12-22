@@ -394,7 +394,7 @@ fn a_started_terminal_journal_retries_registry_cleanup_without_replaying_records
 
 #[test]
 fn pt_interp_alias_binds_the_mapped_dev_inode_and_mapping_path() {
-    use p11scope_manifest::maps::Device;
+    use scopekit_procfs::maps::Device;
 
     let interpreter = PathBuf::from("/lib64/ld-linux-x86-64.so.2");
     let mapped = PathBuf::from("/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2");
@@ -761,7 +761,7 @@ fn loader_pin_match_accepts_split_identity_on_probe_proof() {
 #[test]
 fn loader_pin_match_refuses_genuine_mismatch() {
     use crate::discovery::identity::test_fixture::FakeSelfMappingProbe;
-    use p11scope_manifest::maps::Device;
+    use scopekit_procfs::maps::Device;
     let (fd_key, maps_key, _maps, _dir, file) = overlay_split_snapshot_fixture();
     let mut budget = CaptureWorkBudget::default();
     let other = ObjectKey {
@@ -823,8 +823,8 @@ fn split_manifest_join_fixture() -> (
     tempfile::TempDir,
     Manifest,
     PinnedObjects,
-    p11scope_manifest::maps::ObjectKey,
-    p11scope_manifest::maps::ObjectKey,
+    scopekit_procfs::maps::ObjectKey,
+    scopekit_procfs::maps::ObjectKey,
     std::sync::Arc<std::fs::File>,
 ) {
     use crate::discovery::identity::test_fixture::{

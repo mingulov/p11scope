@@ -281,7 +281,7 @@ fn stamp_pass_past_stride_without_queue_entry_files_instead_of_deferring() {
 
 fn exit_rescan_provider_key(inode: u64) -> ObjectKey {
     ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode,
     }
 }

@@ -193,7 +193,7 @@ pub(crate) fn read_maps_or_refuse_with_buffers<R: Read, F: FnMut() -> Option<u64
     bufs: &mut MapsReadBuffers,
 ) -> Result<Vec<MapEntry>, String> {
     read_maps_checked(reader, budget, MapsReadLimits::LIVE, now, bufs)?;
-    parse_maps(&bufs.bytes)
+    parse_maps(&bufs.bytes).map_err(|error| error.to_string())
 }
 
 /// The per-snapshot bounds of one live maps read. Production always uses

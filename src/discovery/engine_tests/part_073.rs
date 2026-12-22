@@ -258,11 +258,11 @@ fn merge_preflight_success_implies_identical_merge_results() {
 fn missing_replacement_merges_identically_with_its_gap() {
     use crate::discovery::identity::test_fixture::pin_set;
     let key_plan = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 42,
     };
     let key_repl = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 43,
     };
     let mut pins = pin_set(

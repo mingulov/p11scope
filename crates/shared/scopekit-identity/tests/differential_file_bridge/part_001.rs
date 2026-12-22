@@ -48,14 +48,14 @@ mod oracle {
     use std::os::fd::AsRawFd as _;
     use std::os::unix::fs::MetadataExt as _;
 
-    /// Copy of `Device` (`crates/manifest/src/maps.rs:11`).
+    /// Copy of `Device` (`crates/shared/scopekit-procfs/src/maps.rs`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     pub struct Device {
         pub major: u64,
         pub minor: u64,
     }
 
-    /// Copy of `ObjectKey` (`crates/manifest/src/maps.rs:55`).
+    /// Copy of `ObjectKey` (`crates/shared/scopekit-procfs/src/maps.rs`).
     #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     pub struct ObjectKey {
         pub device: Device,

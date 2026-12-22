@@ -10,7 +10,7 @@ mod c1b {
         Observation, ObservationEvidence, PidGap, ProcessRecord,
     };
     use crate::process::ProcessViewId;
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
     use std::collections::BTreeMap;
 
     const REP: u32 = 10_000;

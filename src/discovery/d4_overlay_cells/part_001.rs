@@ -329,7 +329,7 @@ impl OverlayTruth {
     /// parser (a line that refuses to parse fails the row, never joins
     /// by luck).
     fn maps_key(&self) -> ObjectKey {
-        let entries = p11scope_manifest::maps::parse_maps(self.maps_line.as_bytes())
+        let entries = scopekit_procfs::maps::parse_maps(self.maps_line.as_bytes())
             .expect("recorded maps line parses");
         assert_eq!(entries.len(), 1, "one recorded line");
         ObjectKey::of(&entries[0])

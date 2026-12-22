@@ -79,7 +79,7 @@ fn privileged_sharded_confirmation_equals_the_serial_production_probe() {
             let execed = image.as_ref().is_some_and(|image| image != &self_exe);
             let libc_mapped = std::fs::read(&maps_path)
                 .ok()
-                .and_then(|text| p11scope_manifest::maps::parse_maps(&text).ok())
+                .and_then(|text| scopekit_procfs::maps::parse_maps(&text).ok())
                 .is_some_and(|entries| {
                     entries.iter().any(|entry| {
                         entry.permissions[2] == b'x'
@@ -105,7 +105,7 @@ fn privileged_sharded_confirmation_equals_the_serial_production_probe() {
             let text = std::fs::read(format!("/proc/{}/maps", child.id())).unwrap();
             (
                 child.id(),
-                p11scope_manifest::maps::parse_maps(&text).unwrap(),
+                scopekit_procfs::maps::parse_maps(&text).unwrap(),
             )
         })
         .collect();
@@ -205,7 +205,7 @@ fn sharded_confirmation_equals_serial_when_a_replay_spends_less_than_its_shard()
                 .map(|r| line(0x2000_0000 + r * 0x2000, "r-xp", LIBC, "/usr/lib/libc.so.6"))
                 .collect(),
         };
-        let phase_one = p11scope_manifest::maps::parse_maps(text.as_bytes()).unwrap();
+        let phase_one = scopekit_procfs::maps::parse_maps(text.as_bytes()).unwrap();
         world.insert(
             pid,
             Script {
@@ -398,7 +398,7 @@ fn d3a_caller_world(pids: &[u32]) -> BTreeMap<u32, Script> {
             (
                 pid,
                 Script {
-                    phase_one: p11scope_manifest::maps::parse_maps(text.as_bytes()).unwrap(),
+                    phase_one: scopekit_procfs::maps::parse_maps(text.as_bytes()).unwrap(),
                     confirm_maps: Some(text),
                 },
             )
@@ -493,7 +493,7 @@ fn d3a_prepare_prove_finish_order() {
 #[test]
 fn d3a_promotions_charge_after_segment() {
     let mut world = d3a_caller_world(&[1001, 1002]);
-    world.get_mut(&1001).unwrap().phase_one = p11scope_manifest::maps::parse_maps(
+    world.get_mut(&1001).unwrap().phase_one = scopekit_procfs::maps::parse_maps(
         object_lines(0x2000_0000, LIBC, "/usr/lib/libc.so.6").as_bytes(),
     )
     .unwrap();
@@ -570,9 +570,9 @@ fn d3a_requested_ranges_and_every_range() {
             "/usr/lib/softhsm/libsofthsm2.so",
         );
     world.get_mut(&1001).unwrap().phase_one =
-        p11scope_manifest::maps::parse_maps(text.as_bytes()).unwrap();
+        scopekit_procfs::maps::parse_maps(text.as_bytes()).unwrap();
     world.get_mut(&1001).unwrap().confirm_maps = Some(text);
-    world.get_mut(&1002).unwrap().phase_one = p11scope_manifest::maps::parse_maps(
+    world.get_mut(&1002).unwrap().phase_one = scopekit_procfs::maps::parse_maps(
         line(
             0x1000_0000,
             "r--p",
@@ -727,7 +727,7 @@ fn d3a_policy_run(
 #[test]
 fn d3a_headroom_zero_one_and_multiple_workers() {
     let mut world = d3a_caller_world(&[1001, 1002, 1003]);
-    world.get_mut(&1003).unwrap().phase_one = p11scope_manifest::maps::parse_maps(
+    world.get_mut(&1003).unwrap().phase_one = scopekit_procfs::maps::parse_maps(
         line(
             0x1000_0000,
             "r--p",
@@ -820,7 +820,7 @@ fn d3a_zero_headroom_preserves_settled_facts() {
         ),
     ] {
         world.get_mut(&pid).unwrap().phase_one =
-            p11scope_manifest::maps::parse_maps(text.as_bytes()).unwrap();
+            scopekit_procfs::maps::parse_maps(text.as_bytes()).unwrap();
     }
     let sweep: Vec<_> = world
         .iter()

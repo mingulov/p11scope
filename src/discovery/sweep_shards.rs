@@ -31,7 +31,7 @@ use crate::discovery::scan::{
     CaptureWorkBudget, MapsReadBudget, MapsReadBuffers, MapsReadLimits, MapsShadowBudget,
     read_maps_checked,
 };
-use p11scope_manifest::maps::{MapEntry, parse_maps};
+use scopekit_procfs::maps::{MapEntry, parse_maps};
 use std::io::Read;
 use std::ops::Range;
 
@@ -234,7 +234,7 @@ pub(crate) fn sweep_maps_serial<R, O, C>(
             .map_err(|error| error.to_string())
             .and_then(|maps| {
                 read_maps_checked(maps, budget, limits, now, &mut bufs)
-                    .and_then(|()| parse_maps(bufs.bytes()))
+                    .and_then(|()| parse_maps(bufs.bytes()).map_err(|error| error.to_string()))
             });
         record(pid, result);
     }
@@ -416,7 +416,7 @@ where
     );
     let reached_eof = matches!(reader.reads.last(), Some(Recorded::Eof));
     let clean = checked.is_ok() && reached_eof;
-    let here = checked.and_then(|()| parse_maps(bufs.bytes()));
+    let here = checked.and_then(|()| parse_maps(bufs.bytes()).map_err(|error| error.to_string()));
     let (clean, unclean, bytes) = if clean {
         (Some(here), None, Vec::new())
     } else {
@@ -544,7 +544,7 @@ pub(crate) fn replay_one<C: Fn() -> Option<u64> + ?Sized>(
         Some(parsed) if reader.reached_eof => parsed,
         // A read that did not end cleanly kept its bytes: parse what the
         // replay accepted, as the serial sweep would.
-        None => parse_maps(bufs.bytes()),
+        None => parse_maps(bufs.bytes()).map_err(|error| error.to_string()),
         // Unreachable: a clean transcript's replay is accepted only after
         // it reaches end of file. Refuse rather than parse zero fill.
         Some(_) => {

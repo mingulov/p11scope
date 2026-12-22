@@ -8,7 +8,7 @@ use crate::discovery::sweep_attribution::{
     finish_confirmation, preparation_kind, prepare_confirmation, unreached_confirmation,
 };
 use crate::fixture_guard::DieWithParent as _;
-use p11scope_manifest::maps::{Device, ObjectKey};
+use scopekit_procfs::maps::{Device, ObjectKey};
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Mutex;
@@ -83,7 +83,7 @@ fn world(n: u32) -> BTreeMap<u32, Script> {
                 9 => None,
                 _ => Some(text.clone()),
             };
-            let phase_one = p11scope_manifest::maps::parse_maps(text.as_bytes()).unwrap();
+            let phase_one = scopekit_procfs::maps::parse_maps(text.as_bytes()).unwrap();
             (
                 pid,
                 Script {
@@ -462,7 +462,7 @@ fn sharded_executor_collection_stop_counts_the_tail_and_keeps_finished_work() {
 
 fn collection_stop_counts_the_tail(policy: SegmentPolicy) {
     let world = world(60);
-    let sweep: Vec<(u32, Vec<p11scope_manifest::maps::MapEntry>)> = world
+    let sweep: Vec<(u32, Vec<scopekit_procfs::maps::MapEntry>)> = world
         .iter()
         .map(|(pid, script)| (*pid, script.phase_one.clone()))
         .collect();
@@ -684,7 +684,7 @@ fn idle_replay_after_a_collection_stop_files_its_budget_loss() {
 #[test]
 fn cancelled_replay_after_a_collection_stop_keeps_its_cause() {
     let world = world(10);
-    let sweep: Vec<(u32, Vec<p11scope_manifest::maps::MapEntry>)> = world
+    let sweep: Vec<(u32, Vec<scopekit_procfs::maps::MapEntry>)> = world
         .iter()
         .map(|(pid, script)| (*pid, script.phase_one.clone()))
         .collect();
@@ -733,7 +733,7 @@ fn cancelled_replay_after_a_collection_stop_keeps_its_cause() {
 #[test]
 fn headroom_refusals_after_a_collection_stop_keep_their_cause() {
     let world = world(10);
-    let sweep: Vec<(u32, Vec<p11scope_manifest::maps::MapEntry>)> = world
+    let sweep: Vec<(u32, Vec<scopekit_procfs::maps::MapEntry>)> = world
         .iter()
         .map(|(pid, script)| (*pid, script.phase_one.clone()))
         .collect();

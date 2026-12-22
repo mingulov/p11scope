@@ -10,8 +10,8 @@ use crate::discovery::scan::CaptureWorkBudget;
 use crate::discovery::sweep_attribution::{
     AttributionLoss, ConfirmIo, KnownKeyIndex, ObjectChecks, RANGE_NOT_MAPPED, SegmentPolicy,
 };
-use p11scope_manifest::maps::{Device, MapEntry, ObjectKey};
 use scopekit_hostenv::lease::ReservationOwner;
+use scopekit_procfs::maps::{Device, MapEntry, ObjectKey};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::fd::{AsFd as _, AsRawFd as _};
 use std::sync::{Arc, Mutex};

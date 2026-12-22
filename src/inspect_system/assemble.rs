@@ -142,7 +142,7 @@ pub(crate) struct Observation {
 /// verdict beside it is the separate record the brief requires.
 pub(crate) struct CatalogObject {
     pub path: String,
-    pub key: p11scope_manifest::maps::ObjectKey,
+    pub key: scopekit_procfs::maps::ObjectKey,
     pub sha256: Option<String>,
     pub build_id: Option<String>,
     pub identity_source: Option<&'static str>,

@@ -496,7 +496,7 @@ fn accepted_empty_bundle_return_clears_the_stashed_scan_progress() {
         pid: 7,
         start_time: 9,
         file: crate::discovery::scan::InspectedFileKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 11,
             pin: crate::discovery::identity::pin_of(&file).unwrap(),
             fd_dev: 7,
@@ -566,7 +566,7 @@ fn departed_test_key(
         pid,
         start_time,
         file: crate::discovery::scan::InspectedFileKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode,
             pin: crate::discovery::identity::pin_of(&file).unwrap(),
             fd_dev: 7,

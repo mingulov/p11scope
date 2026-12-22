@@ -402,7 +402,7 @@ fn collected_graph_pool_engine() -> (
     use crate::discovery::identity::test_fixture;
     use crate::discovery::identity::{PinnedObjects, reconcile_scanned_modules};
     use crate::process::{ProcessView, ProcessViewId};
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
 
     let mut coordinator = coordinator();
     let view = ProcessViewId(coordinator.engine.view_ids.next_view_id);

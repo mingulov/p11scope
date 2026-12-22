@@ -20,8 +20,8 @@
 use crate::discovery::identity::PinnedObjects;
 use crate::process::ProcessView;
 use p11scope_ebpf_common::DiscoveryRecord;
-use p11scope_manifest::maps::{Device, ObjectKey};
 use scopekit_heldfile::open_regular;
+use scopekit_procfs::maps::{Device, ObjectKey};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::os::unix::ffi::OsStrExt as _;

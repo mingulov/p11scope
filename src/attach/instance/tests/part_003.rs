@@ -161,7 +161,7 @@ fn lto_config_roots_never_skip_the_init_root() {
 #[test]
 fn pre_68_overlay_maps_select_through_the_calibration_key() {
     use p11scope_ebpf_common::InstanceFileKey;
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
 
     // A 6.6 guest maps snapshot for a provider on the virtme /tmp
     // overlay: maps shows the backing (upper tmpfs) device 0x19 = 25,
@@ -170,7 +170,7 @@ fn pre_68_overlay_maps_select_through_the_calibration_key() {
     let snapshot = b"771234560000-771234561000 r--p 00000000 00:19 802 /tmp/provider.so\n\
             771234561000-771234571000 r-xp 00001000 00:19 802 /tmp/provider.so\n\
             00400000-00401000 r-xp 00000000 08:01 111 /usr/bin/driver\n";
-    let entries = p11scope_manifest::maps::parse_maps(snapshot).expect("fixture parses");
+    let entries = scopekit_procfs::maps::parse_maps(snapshot).expect("fixture parses");
     assert_eq!(entries.len(), 3);
     let raw = ObjectKey {
         device: Device {
@@ -210,7 +210,7 @@ fn pre_68_overlay_maps_select_through_the_calibration_key() {
 #[test]
 fn calibration_key_uses_kernel_kdev_t_decoding() {
     use p11scope_ebpf_common::InstanceFileKey;
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
 
     // An ext4 provider on 8:1: the hook reports the raw `s_dev`
     // (8 << 20) | 1, and maps shows 08:01. Userspace `st_dev`
@@ -267,7 +267,7 @@ fn calibration_key_uses_kernel_kdev_t_decoding() {
 fn watched_file_constructor_keeps_raw_and_calibration_keys() {
     use crate::discovery::identity::test_fixture::real_scan_pin;
     use p11scope_ebpf_common::InstanceFileKey;
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
     use std::os::unix::fs::MetadataExt as _;
 
     // `watch()` builds every `WatchedFile` through `for_watch` (the

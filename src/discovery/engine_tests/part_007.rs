@@ -776,7 +776,7 @@ fn double_load_transition_keeps_its_hit_unresolved() {
         view,
         mount_namespace,
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         double_loaded,
@@ -827,7 +827,7 @@ fn same_file_load_count_change_keeps_its_hit_unresolved() {
         view,
         mount_namespace,
         key: ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 42,
         },
         double_loaded,

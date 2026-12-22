@@ -102,7 +102,7 @@ fn member_stop_coverage_classifies_every_end() {
 #[test]
 fn staged_keys_record_every_staging_under_the_cap() {
     let key = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 0, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 0, minor: 1 },
         inode: 7,
     };
     let mut state = MemberStopState::default();
@@ -110,7 +110,7 @@ fn staged_keys_record_every_staging_under_the_cap() {
     state.note_staged_key((0, 1), key);
     assert_eq!(state.staged_keys.get(&(0, 1)), Some(&key));
     let key2 = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 0, minor: 2 },
+        device: scopekit_procfs::maps::Device { major: 0, minor: 2 },
         inode: 8,
     };
     state.note_staged_key((0, 1), key2);
@@ -139,14 +139,14 @@ fn staged_keys_rerecord_in_a_full_map_without_overflow() {
     let mut state = MemberStopState::default();
     for index in 0..(MEMBER_STOP_STAGED_CAP as u64) {
         let key = ObjectKey {
-            device: p11scope_manifest::maps::Device { major: 0, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 0, minor: 1 },
             inode: 100 + index,
         };
         state.note_staged_key((0, index), key);
     }
     assert_eq!(state.staged_keys.len(), MEMBER_STOP_STAGED_CAP);
     let moved = ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 0, minor: 2 },
+        device: scopekit_procfs::maps::Device { major: 0, minor: 2 },
         inode: 999_999,
     };
     state.note_staged_key((0, 0), moved);

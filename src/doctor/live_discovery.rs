@@ -159,7 +159,7 @@ pub(super) fn own_libc_path() -> Result<PathBuf, String> {
 /// build fact, not a failure, and the self-probe falls back to the entry
 /// point below instead of reporting it as one.
 pub(super) fn libc_path_in_maps(bytes: &[u8]) -> Option<PathBuf> {
-    let entries = p11scope_manifest::maps::parse_maps(bytes).ok()?;
+    let entries = scopekit_procfs::maps::parse_maps(bytes).ok()?;
     entries.into_iter().find_map(|entry| {
         if entry.permissions[2] != b'x' {
             return None;
@@ -217,7 +217,7 @@ pub(crate) fn self_probe_anchor() -> Result<(PathBuf, u64)> {
 /// already relies on.
 pub(super) fn static_probe_anchor(maps: &[u8], address: u64) -> Result<(PathBuf, u64)> {
     let entries =
-        p11scope_manifest::maps::parse_maps(maps).map_err(|error| anyhow::anyhow!(error))?;
+        scopekit_procfs::maps::parse_maps(maps).map_err(|error| anyhow::anyhow!(error))?;
     let offset = entries
         .into_iter()
         .find_map(|entry| {

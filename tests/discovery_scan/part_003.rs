@@ -70,7 +70,7 @@ fn interface_names_do_not_cross_readable_vmas() {
     let setter: extern "C" fn(*mut libc::c_char) = unsafe { std::mem::transmute(setter) };
     setter(name.cast());
 
-    let maps = p11scope_manifest::maps::parse_maps(
+    let maps = scopekit_procfs::maps::parse_maps(
         &std::fs::read(format!("/proc/{}/maps", std::process::id())).unwrap(),
     )
     .unwrap();
@@ -288,7 +288,7 @@ fn readable_data_bytes_for(pid: u32, so: &Path) -> u64 {
     use std::os::unix::fs::MetadataExt as _;
     let inode = std::fs::metadata(so).unwrap().ino();
     let maps =
-        p11scope_manifest::maps::parse_maps(&std::fs::read(format!("/proc/{pid}/maps")).unwrap())
+        scopekit_procfs::maps::parse_maps(&std::fs::read(format!("/proc/{pid}/maps")).unwrap())
             .unwrap();
     maps.iter()
         .filter(|m| m.inode == inode && m.permissions[0] == b'r' && m.permissions[2] != b'x')

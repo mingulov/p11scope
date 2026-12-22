@@ -334,7 +334,7 @@ fn admitted_tables_carry_provenance_and_unlinked_tables_are_unknown() {
     use crate::discovery::identity::ReconciledModule;
     use crate::discovery::scan::{ScannedEntry, ScannedInterface, ScannedModule, ScannedTable};
     use crate::process::{MountNamespaceId, ProcessViewId};
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
     let key = ObjectKey {
         device: Device { major: 8, minor: 1 },
         inode: 42,
@@ -453,7 +453,7 @@ fn scan_only_count_only_event_keeps_aggregate_output_and_no_semantic_payload() {
     use crate::discovery::scan::{ScannedEntry, ScannedModule, ScannedTable};
     use crate::process::{MountNamespaceId, ProcessViewId};
     use p11scope_ebpf_common::{Event, SlotSemantics, bucket_of, capture};
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
     let key = ObjectKey {
         device: Device { major: 8, minor: 1 },
         inode: 42,

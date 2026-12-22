@@ -583,7 +583,7 @@ fn d4_overlay_kernel_no_run_for_pid(
 /// branch input instead of the plan-default rendering.
 #[test]
 fn overlay_truth_recording_names_maps_and_map_files() {
-    use p11scope_manifest::maps::Device;
+    use scopekit_procfs::maps::Device;
     // Pre-6.8: maps line carries the backing inode (loop 7:2, ino 13);
     // map_files stat carries the overlay inode (s_dev 0:42, ino 7).
     let pre = OverlayTruth {

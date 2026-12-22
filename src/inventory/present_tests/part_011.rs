@@ -14,7 +14,7 @@ fn concise_cap_keeps_run_wide_and_terminal_progress_rows() {
             pid: 2000,
             start_time: 9,
             file: crate::discovery::scan::InspectedFileKey {
-                device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+                device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
                 inode: 11,
                 pin: crate::discovery::identity::pin_of(&file).unwrap(),
                 fd_dev: 7,
@@ -364,7 +364,7 @@ fn member_continuation_filter_drops_pin_mount_table_stops() {
         pid: 2000,
         start_time: 9,
         file: crate::discovery::scan::InspectedFileKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 11,
             pin: crate::discovery::identity::pin_of(&file).unwrap(),
             fd_dev: 7,
@@ -543,7 +543,7 @@ fn member_continuation_filter_keeps_no_table_diagnosis() {
         pid: 2000,
         start_time: 9,
         file: crate::discovery::scan::InspectedFileKey {
-            device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+            device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
             inode: 11,
             pin: crate::discovery::identity::pin_of(&file).unwrap(),
             fd_dev: 7,

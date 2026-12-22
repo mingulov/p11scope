@@ -397,8 +397,8 @@ fn learned_run_learned_prearmed_file_dedupes_by_identity_not_spelling() {
 fn split_terminal_state() -> (
     Engine,
     PinnedObjectId,
-    p11scope_manifest::maps::ObjectKey,
-    p11scope_manifest::maps::ObjectKey,
+    scopekit_procfs::maps::ObjectKey,
+    scopekit_procfs::maps::ObjectKey,
 ) {
     use crate::discovery::identity::test_fixture::{
         PATH, SHA, backing_file, overlay, reback, split_prearm_pin, split_scan_pin,
@@ -430,7 +430,7 @@ fn split_terminal_state() -> (
     (engine, scan_id, fd_key, maps_key)
 }
 
-fn split_live_row(maps_key: p11scope_manifest::maps::ObjectKey) -> render::DiscoveredModule {
+fn split_live_row(maps_key: scopekit_procfs::maps::ObjectKey) -> render::DiscoveredModule {
     use crate::discovery::identity::test_fixture::PATH;
     render::DiscoveredModule {
         id: plan::ModuleId(0),
@@ -519,7 +519,7 @@ fn terminal_learned_note_for_a_distinct_file_keeps_its_row() {
     use crate::discovery::identity::test_fixture::{
         INODE, SHA, backing_file, overlay, reback, split_prearm_pin,
     };
-    use p11scope_manifest::maps::ObjectKey;
+    use scopekit_procfs::maps::ObjectKey;
     let (mut engine, _, _, maps_key) = split_terminal_state();
     let dir = tempfile::tempdir().unwrap();
     let other = backing_file(&dir, "other.so");
@@ -618,8 +618,8 @@ fn terminal_learned_note_for_an_unprojected_object_still_publishes() {
 fn split_merged_terminal_state() -> (
     Engine,
     PinnedObjectId,
-    p11scope_manifest::maps::ObjectKey,
-    p11scope_manifest::maps::ObjectKey,
+    scopekit_procfs::maps::ObjectKey,
+    scopekit_procfs::maps::ObjectKey,
 ) {
     use crate::discovery::identity::test_fixture::{
         PATH, SHA, backing_file, overlay, reback, split_prearm_pin, split_scan_pin,
@@ -651,8 +651,8 @@ fn split_merged_terminal_state() -> (
 fn split_refiled_terminal_state() -> (
     Engine,
     PinnedObjectId,
-    p11scope_manifest::maps::ObjectKey,
-    p11scope_manifest::maps::ObjectKey,
+    scopekit_procfs::maps::ObjectKey,
+    scopekit_procfs::maps::ObjectKey,
 ) {
     use crate::discovery::identity::test_fixture::{
         PATH, SHA, backing_file, overlay, reback, split_prearm_pin, split_scan_pin,
@@ -729,7 +729,7 @@ fn terminal_unjoined_note_publishes_a_named_gap() {
     use crate::discovery::identity::test_fixture::{
         INODE, PATH, SHA, backing_file, overlay, reback, split_prearm_pin,
     };
-    use p11scope_manifest::maps::ObjectKey;
+    use scopekit_procfs::maps::ObjectKey;
     let (mut engine, _, _, maps_key) = split_terminal_state();
     let dir = tempfile::tempdir().unwrap();
     let other = backing_file(&dir, "other.so");

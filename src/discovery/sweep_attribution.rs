@@ -59,8 +59,8 @@ use crate::discovery::scan::{
     SCAN_CLOCK_REASON, SCAN_DEADLINE_REASON, WORK_CEILING_REASON, duplicate_exec_coverage,
     is_provider_mapping,
 };
-use p11scope_manifest::maps::{MapEntry, MappedPath, ObjectKey, mapped_path};
 use scopekit_hostenv::lease::{FdLease, IoResources, ReservationOwner};
+use scopekit_procfs::maps::{MapEntry, MappedPath, ObjectKey, mapped_path};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};

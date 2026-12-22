@@ -101,7 +101,7 @@ fn d4_ext4_kernel_live_holder_for_pid(
 /// no-proof evidence — while kernel-proof evidence is rejected.
 #[test]
 fn ext4_reuse_kernel_leg_runs_zero_targets() {
-    use p11scope_manifest::maps::Device;
+    use scopekit_procfs::maps::Device;
     let key = ObjectKey {
         device: Device { major: 7, minor: 2 },
         inode: 13,
@@ -407,7 +407,7 @@ fn ext4_live_copy_evaluator_refuses_despite_identical_bytes() {
 /// proof.
 #[test]
 fn ext4_row_proof_classification_matches_index_shape() {
-    use p11scope_manifest::maps::Device;
+    use scopekit_procfs::maps::Device;
     let key = ObjectKey {
         device: Device { major: 7, minor: 2 },
         inode: 13,

@@ -590,7 +590,7 @@ impl crate::inventory_semantics::JointMachineIo for HeldMachineIo<'_> {
             .map(|(file, watched)| {
                 let key = watched.object_key();
                 let (base, _, _) = io.scan_input(file as u32);
-                p11scope_manifest::maps::MapEntry {
+                scopekit_procfs::maps::MapEntry {
                     start: base,
                     end: base + 0x10000,
                     file_offset: 0,

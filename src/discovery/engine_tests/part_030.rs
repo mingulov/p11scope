@@ -811,7 +811,7 @@ fn preopen_entry_expires_after_ttl() {
 fn preopen_key_separates_mount_namespaces() {
     use crate::discovery::scan::PreopenFileKey;
     use crate::process::MountNamespaceId;
-    use p11scope_manifest::maps::Device;
+    use scopekit_procfs::maps::Device;
     let dir = tempfile::tempdir().expect("key dir");
     let file = dir.path().join("lib.so");
     std::fs::write(&file, b"fake library bytes").expect("write fake library");

@@ -1,7 +1,7 @@
 use crate::discovery::scan::{
     ScannedEntry, ScannedInterface, ScannedModule, ScannedTable, Skipped,
 };
-use p11scope_manifest::maps::{Device, ObjectKey};
+use scopekit_procfs::maps::{Device, ObjectKey};
 
 fn key(inode: u64) -> ObjectKey {
     ObjectKey {

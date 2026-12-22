@@ -10,7 +10,7 @@ fn opened_file_identity_rejects_same_size_inode_before_hint_matching() {
     let original_file = scopekit_heldfile::open_object(&original_path).unwrap();
     let original_identity = p11scope_manifest::identity::mapping_file_key(&original_file).unwrap();
     let captured = ObjectKey {
-        device: p11scope_manifest::maps::Device {
+        device: scopekit_procfs::maps::Device {
             major: original_identity.device_major,
             minor: original_identity.device_minor,
         },

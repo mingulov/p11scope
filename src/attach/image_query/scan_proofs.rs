@@ -215,9 +215,9 @@ pub(super) trait ScanSource {
 /// colliding file's ranges drop, an unreadable identity refuses the
 /// whole seal).
 pub(super) trait AbsenceScanSource: ScanSource {
-    fn watched_keys(&self) -> &[p11scope_manifest::maps::ObjectKey];
+    fn watched_keys(&self) -> &[scopekit_procfs::maps::ObjectKey];
     fn watched_identity(&self) -> crate::discovery::instances::MappedFileIdentity;
-    fn entries(&mut self) -> Result<Vec<p11scope_manifest::maps::MapEntry>, ImageQueryRefusal>;
+    fn entries(&mut self) -> Result<Vec<scopekit_procfs::maps::MapEntry>, ImageQueryRefusal>;
     fn attach_generation(&mut self) -> Result<u64, ImageQueryRefusal>;
     fn confirm(
         &mut self,
@@ -487,9 +487,9 @@ pub(crate) fn acquire_test_absence(
     image: ImageIdentity,
     file_slot: u32,
     epochs: CompleteEpochs,
-    entries: Vec<p11scope_manifest::maps::MapEntry>,
+    entries: Vec<scopekit_procfs::maps::MapEntry>,
     attach_generation: u64,
-    keys: Vec<p11scope_manifest::maps::ObjectKey>,
+    keys: Vec<scopekit_procfs::maps::ObjectKey>,
     identity: crate::discovery::instances::MappedFileIdentity,
     mut confirm: impl FnMut(
         u64,
@@ -503,9 +503,9 @@ pub(crate) fn acquire_test_absence(
     struct Reads<F> {
         image: ImageIdentity,
         epochs: CompleteEpochs,
-        entries: Vec<p11scope_manifest::maps::MapEntry>,
+        entries: Vec<scopekit_procfs::maps::MapEntry>,
         attach_generation: u64,
-        keys: Vec<p11scope_manifest::maps::ObjectKey>,
+        keys: Vec<scopekit_procfs::maps::ObjectKey>,
         identity: crate::discovery::instances::MappedFileIdentity,
         confirm: F,
         fence: u64,
@@ -545,13 +545,13 @@ pub(crate) fn acquire_test_absence(
             -> Result<crate::discovery::instances::MappedFileIdentity, ImageQueryRefusal>,
     > AbsenceScanSource for Reads<F>
     {
-        fn watched_keys(&self) -> &[p11scope_manifest::maps::ObjectKey] {
+        fn watched_keys(&self) -> &[scopekit_procfs::maps::ObjectKey] {
             &self.keys
         }
         fn watched_identity(&self) -> crate::discovery::instances::MappedFileIdentity {
             self.identity
         }
-        fn entries(&mut self) -> Result<Vec<p11scope_manifest::maps::MapEntry>, ImageQueryRefusal> {
+        fn entries(&mut self) -> Result<Vec<scopekit_procfs::maps::MapEntry>, ImageQueryRefusal> {
             Ok(self.entries.clone())
         }
         fn attach_generation(&mut self) -> Result<u64, ImageQueryRefusal> {

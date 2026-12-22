@@ -79,7 +79,7 @@ pub(crate) fn absence_query_storage_bytes(
             .checked_add(crate::semantics_edge::resources::OWNED_ALLOCATION_PADDING)
     }
     let maps = growth::<u8>(ABSENCE_MAPS_BYTES)?
-        .checked_add(growth::<p11scope_manifest::maps::MapEntry>(
+        .checked_add(growth::<scopekit_procfs::maps::MapEntry>(
             ABSENCE_MAPS_ROWS,
         )?)?
         .checked_add(ABSENCE_MAPS_BYTES)?
@@ -91,7 +91,7 @@ pub(crate) fn absence_query_storage_bytes(
         .checked_mul(size_of::<MapRange>())?
         .checked_add(6 * PAD)?;
     let watched = watched_keys
-        .checked_mul(size_of::<p11scope_manifest::maps::ObjectKey>())?
+        .checked_mul(size_of::<scopekit_procfs::maps::ObjectKey>())?
         .checked_add(PAD)?
         .checked_add(target_copy)?;
     // current_static_sides' collect/sort buffer and one internal-node bound

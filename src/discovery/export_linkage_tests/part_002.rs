@@ -276,7 +276,7 @@ fn an_unpinned_entry_whose_name_is_exported_contradicts_the_table() {
     use super::{
         ExportAgreement, ObjectExports, ScannedEntry, ScannedTable, Skipped, export_agreement,
     };
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
 
     let object = ObjectKey {
         device: Device { major: 8, minor: 1 },
@@ -342,7 +342,7 @@ fn an_unpinned_entry_whose_name_is_exported_contradicts_the_table() {
 #[test]
 fn forwarded_bootstrap_with_agreeing_rest_keeps_its_name() {
     use super::{ExportAgreement, ObjectExports, ScannedEntry, ScannedTable, export_agreement};
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
 
     let object = ObjectKey {
         device: Device { major: 8, minor: 1 },
@@ -407,7 +407,7 @@ fn forwarded_bootstrap_with_agreeing_rest_keeps_its_name() {
 #[test]
 fn forwarded_bootstrap_without_agreeing_rest_still_contradicts() {
     use super::{ExportAgreement, ObjectExports, ScannedEntry, ScannedTable, export_agreement};
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
 
     let object = ObjectKey {
         device: Device { major: 8, minor: 1 },
@@ -460,7 +460,7 @@ fn forwarded_bootstrap_without_agreeing_rest_still_contradicts() {
 #[test]
 fn forwarded_non_bootstrap_with_agreeing_rest_still_contradicts() {
     use super::{ExportAgreement, ObjectExports, ScannedEntry, ScannedTable, export_agreement};
-    use p11scope_manifest::maps::{Device, ObjectKey};
+    use scopekit_procfs::maps::{Device, ObjectKey};
 
     let object = ObjectKey {
         device: Device { major: 8, minor: 1 },

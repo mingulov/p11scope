@@ -28,7 +28,7 @@ use p11scope_manifest::manifest::{
     Acquisition, AliasEntry, AliasGroup, FunctionRecord, InterfaceClassification, SurfaceRecord,
     SurfaceSource, Version, WalkOutcome,
 };
-use p11scope_manifest::maps::{Device, ObjectKey, parse_maps};
+use scopekit_procfs::maps::{Device, ObjectKey, parse_maps};
 use std::cell::Cell;
 use std::io::Write as _;
 use std::path::PathBuf;

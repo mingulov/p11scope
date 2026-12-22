@@ -5,7 +5,7 @@
 use super::*;
 
 pub(super) fn assess_target_readability(pid: u32) -> Result<usize, &'static str> {
-    use p11scope_manifest::maps::{MapIndex, MappedPath, ObjectKey, Resolved};
+    use scopekit_procfs::maps::{MapIndex, MappedPath, ObjectKey, Resolved};
 
     let view = crate::process::ProcessView::open(crate::process::ProcessViewId(0), pid)
         .map_err(|_| "generation unavailable")?;
@@ -15,7 +15,7 @@ pub(super) fn assess_target_readability(pid: u32) -> Result<usize, &'static str>
         .map_err(|_| "generation changed")
         .and_then(|result| result.map_err(|_| "maps unavailable"));
     let maps = maps_opened.as_ref().map_err(|reason| *reason)?;
-    let entries = p11scope_manifest::maps::parse_maps(maps).map_err(|_| "maps invalid")?;
+    let entries = scopekit_procfs::maps::parse_maps(maps).map_err(|_| "maps invalid")?;
     let index = MapIndex::new(&entries).map_err(|_| "maps invalid")?;
     let mem_opened = view
         .run_while_same(|| std::fs::File::open(format!("/proc/{pid}/mem")))

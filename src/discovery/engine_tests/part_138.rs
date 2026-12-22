@@ -824,7 +824,7 @@ fn owned_run_reused_view_id_starts_a_fresh_incomplete_scan_budget() {
 #[test]
 fn table_gap_predicate_matches_unproven_modules_only() {
     let object_key = || ObjectKey {
-        device: p11scope_manifest::maps::Device { major: 8, minor: 1 },
+        device: scopekit_procfs::maps::Device { major: 8, minor: 1 },
         inode: 42,
     };
     let table = || ScannedTable {

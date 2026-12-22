@@ -72,7 +72,7 @@ fn d2_same_file_double_load_with_scan_evidence_forces_unknown_with_named_gap() {
     // and the REAL detector.
     let maps_text = std::fs::read(format!("/proc/{}/maps", child.child.id()))
         .expect("read the owned child's maps while both loads live");
-    let maps = p11scope_manifest::maps::parse_maps(&maps_text).unwrap();
+    let maps = scopekit_procfs::maps::parse_maps(&maps_text).unwrap();
     let groups = crate::discovery::scan::candidate_groups(&maps);
     let provider_name = b"s1-dlmopen-provider.so";
     let provider_key = maps
@@ -83,7 +83,7 @@ fn d2_same_file_double_load_with_scan_evidence_forces_unknown_with_named_gap() {
                 .as_ref()
                 .is_some_and(|path| path.ends_with(provider_name))
         })
-        .map(p11scope_manifest::maps::ObjectKey::of)
+        .map(scopekit_procfs::maps::ObjectKey::of)
         .expect("the provider maps in the owned child");
     let provider_group = groups.get(&provider_key).unwrap();
     let exec_starts: Vec<u64> = provider_group
@@ -102,7 +102,7 @@ fn d2_same_file_double_load_with_scan_evidence_forces_unknown_with_named_gap() {
     let driver_key = maps
         .iter()
         .find(|entry| entry.raw_path.as_deref() == Some(driver_bytes))
-        .map(p11scope_manifest::maps::ObjectKey::of)
+        .map(scopekit_procfs::maps::ObjectKey::of)
         .expect("the driver maps in the owned child");
     assert!(
         !crate::discovery::scan::duplicate_exec_coverage(groups.get(&driver_key).unwrap()),

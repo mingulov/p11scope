@@ -478,7 +478,7 @@ struct ProcFixture {
     pin: crate::process::PidPin,
     original: std::path::PathBuf,
     successor: std::path::PathBuf,
-    key: p11scope_manifest::maps::ObjectKey,
+    key: scopekit_procfs::maps::ObjectKey,
     identity: crate::discovery::instances::MappedFileIdentity,
 }
 impl ProcFixture {
@@ -505,8 +505,8 @@ impl ProcFixture {
             .unwrap();
         // A maps key may collide across subvolumes; map_files resolves
         // another device domain. Neither is reconstructed from pathname.
-        let key = p11scope_manifest::maps::ObjectKey {
-            device: p11scope_manifest::maps::Device {
+        let key = scopekit_procfs::maps::ObjectKey {
+            device: scopekit_procfs::maps::Device {
                 major: 0,
                 minor: 99,
             },
@@ -607,8 +607,8 @@ fn calibration_keyed_ranges_keep_own_mount_and_drop_second_mount() {
         dev: metadata.dev(),
         ino: metadata.ino(),
     };
-    let raw = p11scope_manifest::maps::ObjectKey {
-        device: p11scope_manifest::maps::Device {
+    let raw = scopekit_procfs::maps::ObjectKey {
+        device: scopekit_procfs::maps::Device {
             major: 0,
             minor: 66,
         },

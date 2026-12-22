@@ -294,7 +294,7 @@ fn census_fallback_custody() -> ExaminedCustody {
     let file = tempfile::tempfile().unwrap();
     let meta = file.metadata().unwrap();
     let key = ObjectKey {
-        device: p11scope_manifest::maps::Device {
+        device: scopekit_procfs::maps::Device {
             major: libc::major(meta.dev()) as u64,
             minor: libc::minor(meta.dev()) as u64,
         },

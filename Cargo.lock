@@ -943,6 +943,7 @@ dependencies = [
  "libc",
  "p11scope-manifest",
  "scopekit-heldfile",
+ "scopekit-procfs",
 ]
 
 [[package]]

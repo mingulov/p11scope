@@ -7,7 +7,7 @@
 //! - [`KernelDev`]: the raw kernel `dev_t` word (`s_dev` as the kernel
 //!   stores it: 12-bit major at bits 20-31, 20-bit minor). From BPF
 //!   records and kernel-side identity. Ports `Device::from_kdev` and
-//!   `Device::to_kdev` (`crates/manifest/src/maps.rs`) and `kernel_dev`
+//!   `Device::to_kdev` (`crates/shared/scopekit-procfs/src/maps.rs`) and `kernel_dev`
 //!   (`src/discovery/member_stop.rs`).
 //! - [`StatDev`]: the userspace `st_dev` word (fstat; the glibc layout,
 //!   the exact inverse of `libc::makedev`). Ports `stat_dev_pair`
